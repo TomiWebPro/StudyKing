@@ -15,40 +15,48 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class _FakeSessionRepository extends SessionRepository {
   final List<Session> _sessions;
   final bool shouldThrow;
+  final bool shouldFail;
 
-  _FakeSessionRepository(this._sessions, {this.shouldThrow = false});
+  _FakeSessionRepository(this._sessions, {this.shouldThrow = false, this.shouldFail = false});
 
   @override
   Future<Result<List<Session>>> getAll() async {
     if (shouldThrow) throw Exception('test error');
+    if (shouldFail) return Result.failure('sessions box broken');
     return Result.success(_sessions);
   }
 }
 
 class _FakeTopicRepository extends TopicRepository {
   final List<Topic> _topics;
+  final bool shouldFail;
 
-  _FakeTopicRepository([this._topics = const []]);
+  _FakeTopicRepository([this._topics = const [], this.shouldFail = false]);
 
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<List<Topic>>> getBySubject(String subjectId) async =>
-      Result.success(_topics.where((t) => t.subjectId == subjectId).toList());
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async {
+    if (shouldFail) return Result.failure('topics box broken');
+    return Result.success(_topics.where((t) => t.subjectId == subjectId).toList());
+  }
 }
 
 class _FakeMasteryStateRepository extends MasteryStateRepository {
   final List<MasteryState> _states;
+  final bool shouldFail;
 
-  _FakeMasteryStateRepository([this._states = const []]);
+  _FakeMasteryStateRepository([this._states = const [], this.shouldFail = false]);
 
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<List<MasteryState>>> getAllMasteryStates(String studentId) async =>
-      Result.success(_states.where((s) => s.studentId == studentId).toList());
+  Future<Result<List<MasteryState>>> getAllMasteryStates(String studentId) async {
+    if (shouldFail) return Result.failure('mastery box broken');
+    return Result.success(_states.where((s) => s.studentId == studentId).toList());
+  }
 }
 
 class _FakeStudentIdService extends StudentIdService {
@@ -64,12 +72,14 @@ SubjectStatsTab _createTab(
   SessionRepository repo, {
   List<Topic> topics = const [],
   List<MasteryState> masteryStates = const [],
+  bool topicsShouldFail = false,
+  bool masteryShouldFail = false,
 }) {
   return SubjectStatsTab(
     subjectId: subjectId,
     sessionRepository: repo,
-    topicRepository: _FakeTopicRepository(topics),
-    masteryStateRepository: _FakeMasteryStateRepository(masteryStates),
+    topicRepository: _FakeTopicRepository(topics, topicsShouldFail),
+    masteryStateRepository: _FakeMasteryStateRepository(masteryStates, masteryShouldFail),
     studentIdService: _FakeStudentIdService(),
   );
 }
@@ -164,6 +174,61 @@ void main() {
 
       expect(find.byIcon(Icons.error_outline), findsOneWidget);
       expect(find.byIcon(Icons.refresh), findsOneWidget);
+      expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+    });
+
+    testWidgets('shows error state when session repo returns Result.failure', (tester) async {
+      final repo = _FakeSessionRepository([], shouldFail: true);
+      await tester.pumpWidget(_buildTestApp(_createTab(testSubjectId, repo)));
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.byIcon(Icons.refresh), findsOneWidget);
+      expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+      expect(find.text('Sessions'), findsNothing);
+      expect(find.text('0.0%'), findsNothing);
+    });
+
+    testWidgets('surfaces failing mastery read instead of 0 mastered', (tester) async {
+      tester.view.physicalSize = const Size(1200, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final repo = _FakeSessionRepository([]);
+      await tester.pumpWidget(
+        _buildTestApp(
+          _createTab(
+            testSubjectId,
+            repo,
+            topics: [_topic('topic-1', testSubjectId), _topic('topic-2', testSubjectId)],
+            masteryShouldFail: true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Mastered 0 / 2'), findsNothing);
+      expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+      expect(find.byIcon(Icons.error_outline), findsWidgets);
+    });
+
+    testWidgets('surfaces failing topics read instead of empty syllabus', (tester) async {
+      tester.view.physicalSize = const Size(1200, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final repo = _FakeSessionRepository([]);
+      await tester.pumpWidget(
+        _buildTestApp(
+          _createTab(
+            testSubjectId,
+            repo,
+            topics: [_topic('topic-1', testSubjectId)],
+            topicsShouldFail: true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Mastered 0 / 1'), findsNothing);
       expect(find.text('An error occurred. Please try again.'), findsOneWidget);
     });
 

@@ -35,7 +35,7 @@ class MistakeReviewWidget extends StatelessWidget {
     this.onScheduleLesson,
   });
 
-  static void show(
+  static Future<void> show(
     BuildContext context, {
     required List<MistakeEntry> mistakes,
     VoidCallback? onRedo,
@@ -43,7 +43,7 @@ class MistakeReviewWidget extends StatelessWidget {
     void Function(MistakeEntry mistake)? onTryVariant,
     void Function(MistakeEntry mistake)? onScheduleLesson,
   }) {
-    showModalBottomSheet(
+    return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       shape: AppTheme.bottomSheetShape,

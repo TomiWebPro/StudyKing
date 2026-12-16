@@ -354,17 +354,31 @@ class SpacedRepetitionEngine {
   ///
   /// Use this to schedule the next practice of the underlying concept: the
   /// family becomes due as soon as its most urgent variant is due.
-  DateTime variantGroupNextReview(List<QuestionSRData> datas) {
-    if (datas.isEmpty) return DateTime.now();
-    var earliest = datas.first.lastReview?.add(const Duration(days: 1)) ??
-        DateTime.now();
+  DateTime variantGroupNextReview(List<QuestionSRData> datas, {DateTime? now}) {
+    final currentTime = now ?? DateTime.now();
+    if (datas.isEmpty) return currentTime;
+    DateTime? earliest;
     for (final data in datas) {
       final review = data.reviewLog.isNotEmpty
           ? data.reviewLog.last.nextReview
-          : (data.lastReview?.add(const Duration(days: 1)) ?? DateTime.now());
-      if (review.isBefore(earliest)) earliest = review;
+          : _nextReviewWithoutLog(data, fallback: currentTime);
+      if (earliest == null || review.isBefore(earliest)) earliest = review;
     }
-    return earliest;
+    return earliest!;
+  }
+
+  /// Next-review for log-less data (e.g. legacy `{"r","ef","pi","lr"}`
+  /// payloads): the stored interval still applies, so derive the review from
+  /// `lastReview + previousInterval` and fall back to +1 day only when no
+  /// interval was ever recorded. Data with no scheduling info at all is due
+  /// immediately ([fallback]).
+  DateTime _nextReviewWithoutLog(
+    QuestionSRData data, {
+    required DateTime fallback,
+  }) {
+    final last = data.lastReview;
+    if (last == null) return fallback;
+    return last.add(data.previousInterval ?? const Duration(days: 1));
   }
 
   /// Whether a variant family needs review now.
@@ -377,7 +391,7 @@ class SpacedRepetitionEngine {
     for (final data in datas) {
       final next = data.reviewLog.isNotEmpty
           ? data.reviewLog.last.nextReview
-          : currentTime;
+          : _nextReviewWithoutLog(data, fallback: currentTime);
       if (!next.isAfter(currentTime)) return true;
     }
     return false;

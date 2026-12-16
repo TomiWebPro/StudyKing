@@ -208,12 +208,56 @@ void main() {
         expect(fakeLlm.lastTaskType, equals(PrepCategory.pdfIngestion.taskTypeKey));
       });
 
-      test('handles non-JSON LLM response gracefully', () async {
+      test('reports malformed LLM JSON as failure, not empty success',
+          () async {
         final llm = FakeLlmService(Result.success('not valid json'));
         final tool = IngestPdfToKbTool(llmService: llm, modelId: 'test');
         final result = await tool.execute({'textContent': 'some content'});
-        expect(result['success'], isTrue);
+        expect(result['success'], isFalse);
         expect(result['chunkCount'], 0);
+        expect(result['error'], contains('unparseable'));
+      });
+
+      test('reports a non-list LLM response as failure', () async {
+        final llm = FakeLlmService(
+          Result.success('{"heading":"Section 1","content":"body"}'),
+        );
+        final tool = IngestPdfToKbTool(llmService: llm, modelId: 'test');
+        final result = await tool.execute({'textContent': 'some content'});
+        expect(result['success'], isFalse);
+        expect(result['chunkCount'], 0);
+        expect(result['error'], contains('unparseable'));
+      });
+
+      test('reports zero usable chunks as failure', () async {
+        final llm = FakeLlmService(Result.success('[]'));
+        final tool = IngestPdfToKbTool(llmService: llm, modelId: 'test');
+        final result = await tool.execute({'textContent': 'some content'});
+        expect(result['success'], isFalse);
+        expect(result['chunkCount'], 0);
+        expect(result['error'], contains('no usable chunks'));
+      });
+
+      test('fails the LlmTask and persists nothing on malformed JSON',
+          () async {
+        final llm = FakeLlmService(Result.success('[{"heading":'));
+        final tm = LlmTaskManager();
+        final tool = IngestPdfToKbTool(
+          llmService: llm,
+          modelId: 'test',
+          taskManager: tm,
+        );
+        final result = await tool.execute({'textContent': 'some content'});
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('unparseable'));
+        expect(
+          tm.tasks.any((t) => t.status == LlmTaskStatus.failed),
+          isTrue,
+        );
+        expect(
+          tm.tasks.any((t) => t.status == LlmTaskStatus.done),
+          isFalse,
+        );
       });
     });
 
@@ -277,9 +321,13 @@ void main() {
         );
         final result = await tool.execute({'textContent': 'content'});
         expect(result['success'], isFalse);
-        // Task should be completed (the service returns failure, not throw)
-        // but the task tracking still happens.
-        expect(tm.tasks.any((t) => t.status == LlmTaskStatus.done), isTrue);
+        expect(result['error'], contains('API error'));
+        // A failed LLM call must fail the task, not complete it.
+        expect(
+          tm.tasks.any((t) => t.status == LlmTaskStatus.failed),
+          isTrue,
+        );
+        expect(tm.tasks.any((t) => t.status == LlmTaskStatus.done), isFalse);
       });
     });
 
@@ -556,7 +604,8 @@ void main() {
 
         final result = await tool.execute({'textContent': 'Organic chemistry'});
 
-        expect(result['success'], isTrue);
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('unparseable'));
         expect(result['chunkCount'], 0);
         expect(result['sourceId'], '');
         expect(repo.saved, isEmpty);

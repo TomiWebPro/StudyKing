@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -9,12 +12,18 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class _FakeSessionRepository extends SessionRepository {
   final List<Session> _sessions;
   final bool shouldThrow;
+  final bool shouldFail;
+  final Completer<List<Session>>? pending;
+  int getAllCallCount = 0;
 
-  _FakeSessionRepository(this._sessions, {this.shouldThrow = false});
+  _FakeSessionRepository(this._sessions, {this.shouldThrow = false, this.shouldFail = false, this.pending});
 
   @override
   Future<Result<List<Session>>> getAll() async {
+    getAllCallCount++;
+    if (pending != null) return Result.success(await pending!.future);
     if (shouldThrow) throw Exception('test error');
+    if (shouldFail) return Result.failure('sessions box broken');
     return Result.success(_sessions);
   }
 }
@@ -73,7 +82,7 @@ void main() {
       expect(find.byIcon(Icons.history), findsOneWidget);
     });
 
-    testWidgets('shows empty state when repository throws', (tester) async {
+    testWidgets('shows error state when repository throws', (tester) async {
       final repo = _FakeSessionRepository([], shouldThrow: true);
       await tester.pumpWidget(
         _buildTestApp(
@@ -86,7 +95,71 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(find.text('No sessions yet'), findsNothing);
+      expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.byIcon(Icons.refresh), findsOneWidget);
+    });
+
+    testWidgets('shows error state when repository returns Result.failure', (tester) async {
+      final repo = _FakeSessionRepository([], shouldFail: true);
+      await tester.pumpWidget(
+        _buildTestApp(
+          SubjectHistoryTab(
+            subjectId: testSubjectId,
+            onSessionTap: (_) {},
+            sessionRepository: repo,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('No sessions yet'), findsNothing);
+      expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+    });
+
+    testWidgets('shows loading indicator on first frame, not empty state', (tester) async {
+      final completer = Completer<List<Session>>();
+      final repo = _FakeSessionRepository([], pending: completer);
+      await tester.pumpWidget(
+        _buildTestApp(
+          SubjectHistoryTab(
+            subjectId: testSubjectId,
+            onSessionTap: (_) {},
+            sessionRepository: repo,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.byType(LoadingIndicator), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsWidgets);
+      expect(find.text('No sessions yet'), findsNothing);
+
+      completer.complete([]);
+      await tester.pumpAndSettle();
       expect(find.text('No sessions yet'), findsOneWidget);
+    });
+
+    testWidgets('rebuild does not trigger another getAll', (tester) async {
+      final repo = _FakeSessionRepository([_session(id: 's1', subjectId: testSubjectId)]);
+      Widget app() => _buildTestApp(
+        SubjectHistoryTab(
+          subjectId: testSubjectId,
+          onSessionTap: (_) {},
+          sessionRepository: repo,
+        ),
+      );
+
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      expect(repo.getAllCallCount, 1);
+      expect(find.text('Session 1'), findsOneWidget);
+
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      expect(repo.getAllCallCount, 1);
     });
 
     testWidgets('shows session card with session number', (tester) async {

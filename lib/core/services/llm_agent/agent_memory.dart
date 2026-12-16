@@ -2,12 +2,19 @@ import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:convert';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 
 class AgentMemoryStore {
   static final Logger _logger = const Logger('AgentMemoryStore');
   Box? _box;
   bool _migrated = false;
+
+  /// Whether [init] has opened the backing Hive box.
+  ///
+  /// Writes before initialization used to vanish silently (`_box?.put` is a
+  /// no-op on null). All write methods now fail loudly when this is false.
+  bool get isInitialized => _box != null && _box!.isOpen;
 
   Future<void> init() async {
     _box = await HiveInitializer.box<dynamic>(HiveBoxNames.agentMemory);
@@ -39,9 +46,9 @@ class AgentMemoryStore {
     }
   }
 
-  Future<void> rememberFact(String studentId, String key, String value) async {
+  Future<Result<void>> rememberFact(String studentId, String key, String value) async {
     final storeKey = 'agent_fact_${studentId}_$key';
-    await _box?.put(storeKey, value);
+    return _put(storeKey, value, context: 'rememberFact');
   }
 
   String? recallFact(String studentId, String key) {
@@ -49,9 +56,10 @@ class AgentMemoryStore {
     return _box?.get(storeKey) as String?;
   }
 
-  Future<void> storeSessionSummary(String studentId, String sessionId, String summary) async {
+  Future<Result<void>> storeSessionSummary(String studentId, String sessionId, String summary) async {
     final storeKey = 'agent_session_${studentId}_$sessionId';
-    await _box?.put(storeKey, summary);
+    final putResult = await _put(storeKey, summary, context: 'storeSessionSummary');
+    if (putResult.isFailure) return putResult;
 
     final listKey = 'agent_sessions_$studentId';
     final existing = _getSessionList(studentId);
@@ -60,8 +68,9 @@ class AgentMemoryStore {
       if (existing.length > 100) {
         existing.removeAt(0);
       }
-      await _box?.put(listKey, jsonEncode(existing));
+      return _put(listKey, jsonEncode(existing), context: 'storeSessionSummary/list');
     }
+    return Result.success(null);
   }
 
   String? getSessionSummary(String studentId, String sessionId) {
@@ -90,9 +99,9 @@ class AgentMemoryStore {
     return raw.split(',');
   }
 
-  Future<void> storeStudentProfile(String studentId, Map<String, dynamic> profile) async {
+  Future<Result<void>> storeStudentProfile(String studentId, Map<String, dynamic> profile) async {
     final storeKey = 'agent_profile_$studentId';
-    await _box?.put(storeKey, jsonEncode(profile));
+    return _put(storeKey, jsonEncode(profile), context: 'storeStudentProfile');
   }
 
   Map<String, dynamic>? getStudentProfile(String studentId) {
@@ -107,10 +116,40 @@ class AgentMemoryStore {
     }
   }
 
-  Future<void> clearStudentMemory(String studentId) async {
-    final keys = _box?.keys.where((k) => k.toString().contains(studentId)).toList() ?? [];
-    for (final key in keys) {
-      await _box?.delete(key);
+  Future<Result<void>> clearStudentMemory(String studentId) async {
+    final box = _box;
+    if (box == null || !box.isOpen) {
+      _logger.w('clearStudentMemory dropped: AgentMemoryStore not initialized');
+      return Result.failure('AgentMemoryStore not initialized; call init() first');
+    }
+    try {
+      final keys = box.keys.where((k) => k.toString().contains(studentId)).toList();
+      for (final key in keys) {
+        await box.delete(key);
+      }
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('clearStudentMemory failed', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Shared write path: fails loudly (logged + [Result.failure]) when the
+  /// store was never initialized, instead of the previous silent `_box?.put`
+  /// no-op that discarded facts, summaries and profiles while reporting
+  /// success to callers.
+  Future<Result<void>> _put(String key, Object value, {required String context}) async {
+    final box = _box;
+    if (box == null || !box.isOpen) {
+      _logger.w('$context dropped: AgentMemoryStore not initialized');
+      return Result.failure('AgentMemoryStore not initialized; call init() first');
+    }
+    try {
+      await box.put(key, value);
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('$context failed', e);
+      return Result.failure(e.toString());
     }
   }
 }

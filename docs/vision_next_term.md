@@ -134,13 +134,14 @@ failure modes. Grant compute must be spent on exactly that.
     see `agent_must_read.md` §Mentor).
 - Validator loop: a scheduled agent re-traces scenarios against current
   code, marks `COMPLETED/PARTIAL/NOT_COMPLETED`, deletes done scenarios
-  (>80% complete), files `issues/open/dry_run_*.md` for the rest.
+  (>80% complete), files GitHub issues (`dry_run_*`) for the rest.
 
 ### 3.2 Acceptance criteria
 
 - ≥10 scenarios covering the personas above; no duplicates.
-- Every `FAIL/PARTIAL` maps to one `issues/open/*.md` with `Status: open`,
-  severity, affected files, repro, expected-vs-actual, suggested approach.
+- Every `FAIL/PARTIAL` maps to one open GitHub issue (TomiWebPro/StudyKing,
+  the single source of truth) with severity, affected files, repro,
+  expected-vs-actual, suggested approach.
 - Quarterly prompt/tool review driven by scenario scores, not vibes.
 
 ---
@@ -247,9 +248,11 @@ Issue format — one gap per file, `Status: open` line right after title:
 Slug prefixes so the board stays triageable: core uses
 `vision-`, `teaching-`, `mentor-`, `practice-`, `ingestion-`, `planner-`;
 next-term uses `visual-`, `e2e-`, `scenario-`, `prep-`, `budget-`, `sysmon-`.
-Skip slugs already present in `issues/open/` (claimed or not) or
-`issues/closed/`; never edit another issue's `Status:`; never touch `closed/`.
-`issues/open/` + `issues/closed/` stay untracked — never `git add` them.
+Search GitHub issues first (`gh issue list --search "<keywords>" --state all`)
+and skip anything already filed open or closed there; never claim or edit
+another agent's claimed issue. Issues live only on GitHub — never create
+local `issues/open/*.md` files (retired 2026-12-14; `issues/closed/` is a
+pre-migration archive, never add to it).
 Each finder run ends with a short closer-or-deviating verdict even when it
 files nothing.
 

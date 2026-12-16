@@ -13,7 +13,7 @@ class ChunkedContentProcessor {
   final String _feature;
   static final Logger _logger = const Logger('ChunkedContentProcessor');
 
-  static const int _maxCharsPerChunk = 3000;
+  static const int maxCharsPerChunk = 3000;
   static const int _parallelBatchSize = 3;
   static const Duration _delayBetweenBatches = Duration(milliseconds: 500);
 
@@ -53,7 +53,7 @@ class ChunkedContentProcessor {
 
   List<SourceChunk> splitIntoChunks(String text) {
     if (text.isEmpty) return [];
-    if (text.length <= _maxCharsPerChunk) {
+    if (text.length <= maxCharsPerChunk) {
       return [
         SourceChunk(chunkIndex: 0, text: text),
       ];
@@ -65,48 +65,48 @@ class ChunkedContentProcessor {
     if (sections.length > 1) {
       var currentBuffer = StringBuffer();
 
-      for (var i = 0; i < sections.length; i++) {
-        final section = sections[i];
-        if (currentBuffer.length + section.length > _maxCharsPerChunk &&
-            currentBuffer.isNotEmpty) {
-          chunks.add(SourceChunk(
-            chunkIndex: chunks.length,
-            text: currentBuffer.toString().trim(),
-            heading: _extractLeadingHeading(currentBuffer.toString()),
-          ));
-          currentBuffer = StringBuffer();
-        }
-        currentBuffer.write(section);
-      }
-
-      if (currentBuffer.isNotEmpty) {
+      void flushBuffer() {
+        if (currentBuffer.isEmpty) return;
         chunks.add(SourceChunk(
           chunkIndex: chunks.length,
           text: currentBuffer.toString().trim(),
           heading: _extractLeadingHeading(currentBuffer.toString()),
         ));
+        currentBuffer = StringBuffer();
       }
-    } else {
-      var start = 0;
-      while (start < text.length) {
-        var end = start + _maxCharsPerChunk;
-        if (end < text.length) {
-          final lastNewline = text.lastIndexOf('\n', end);
-          if (lastNewline > start + _maxCharsPerChunk ~/ 2) {
-            end = lastNewline + 1;
-          }
-        } else {
-          end = text.length;
-        }
 
-        final chunkText = text.substring(start, end).trim();
-        if (chunkText.isNotEmpty) {
-          chunks.add(SourceChunk(
-            chunkIndex: chunks.length,
-            text: chunkText,
-          ));
+      for (var i = 0; i < sections.length; i++) {
+        final section = sections[i];
+        // A single section longer than the ceiling would otherwise be
+        // emitted whole (#2335): flush any pending buffer, then hard-split
+        // the section so every produced chunk respects maxCharsPerChunk.
+        // Order is preserved and every piece keeps the section heading.
+        if (section.length > maxCharsPerChunk) {
+          flushBuffer();
+          final heading = _extractLeadingHeading(section);
+          for (final piece in _hardSplitText(section)) {
+            chunks.add(SourceChunk(
+              chunkIndex: chunks.length,
+              text: piece,
+              heading: heading,
+            ));
+          }
+          continue;
         }
-        start = end;
+        if (currentBuffer.length + section.length > maxCharsPerChunk &&
+            currentBuffer.isNotEmpty) {
+          flushBuffer();
+        }
+        currentBuffer.write(section);
+      }
+
+      flushBuffer();
+    } else {
+      for (final piece in _hardSplitText(text)) {
+        chunks.add(SourceChunk(
+          chunkIndex: chunks.length,
+          text: piece,
+        ));
       }
     }
 
@@ -123,6 +123,32 @@ class ChunkedContentProcessor {
     }
 
     return chunks;
+  }
+
+  /// Newline-aware hard split used for text/sections longer than
+  /// [maxCharsPerChunk]: each window ends at the last newline past the
+  /// halfway point when one exists, otherwise at the size ceiling.
+  /// Returned pieces are trimmed, non-empty, in order, and each is at
+  /// most [maxCharsPerChunk] characters.
+  List<String> _hardSplitText(String text) {
+    final pieces = <String>[];
+    var start = 0;
+    while (start < text.length) {
+      var end = start + maxCharsPerChunk;
+      if (end < text.length) {
+        final lastNewline = text.lastIndexOf('\n', end);
+        if (lastNewline > start + maxCharsPerChunk ~/ 2) {
+          end = lastNewline + 1;
+        }
+      } else {
+        end = text.length;
+      }
+
+      final piece = text.substring(start, end).trim();
+      if (piece.isNotEmpty) pieces.add(piece);
+      start = end;
+    }
+    return pieces;
   }
 
   List<String> _splitBySections(String text) {
@@ -223,11 +249,20 @@ class ChunkedContentProcessor {
 
     if (votes.isEmpty) return ClassificationResult(topicId: '', confidence: 0);
 
+    // Deterministic winner: most votes first, ties break on the topic
+    // name (Dart's sort is not stable, so insertion order must not win).
     final sortedVotes = votes.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
+      ..sort((a, b) {
+        final byValue = b.value.compareTo(a.value);
+        if (byValue != 0) return byValue;
+        return a.key.compareTo(b.key);
+      });
 
     final winningTopic = sortedVotes.first.key;
-    final confidence = sortedVotes.first.value / votes.values.reduce((a, b) => a + b);
+    // Denominator is every chunk attempted, not only successful votes:
+    // failed/empty classifications count against confidence, so a run
+    // where most chunks failed cannot be persisted as high-confidence (#2337).
+    final confidence = sortedVotes.first.value / chunks.length;
 
     return ClassificationResult(
       topicId: winningTopic,

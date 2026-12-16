@@ -216,6 +216,23 @@ void main() {
       expect(completed, isTrue);
     });
 
+    testWidgets('each button label appears exactly once in semantics (#1757)',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        const FocusTimerWidget(
+          plannedDurationMinutes: 25,
+          elapsedSeconds: 60,
+          isActive: true,
+          isPaused: false,
+        ),
+      ));
+
+      for (final label in ['Pause', 'End', 'Mark Complete']) {
+        expect(find.text(label), findsOneWidget);
+        expect(tester.getSemantics(find.text(label)).label, label);
+      }
+    });
+
     testWidgets('hides Mark Complete when remaining is 0', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         const FocusTimerWidget(

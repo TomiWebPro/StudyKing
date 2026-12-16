@@ -49,12 +49,16 @@ class _FakeLessonRepository extends LessonRepository {
 
 class _FakeSessionRepository extends SessionRepository {
   final List<Session> _sessions;
+  bool failLoad = false;
+  int getByStudentCalls = 0;
 
   _FakeSessionRepository({List<Session>? sessions})
     : _sessions = sessions ?? [];
 
   @override
   Future<Result<List<Session>>> getByStudent(String studentId) async {
+    getByStudentCalls++;
+    if (failLoad) return Result.failure('Unavailable');
     return Result.success(_sessions);
   }
 
@@ -74,10 +78,16 @@ Widget _buildTestApp({
   List<Session>? sessions,
   bool shouldThrow = false,
   TestNavigatorObserver? navigatorObserver,
+  _FakeSessionRepository? sessionRepository,
+  _FakeLessonRepository? lessonRepository,
+  WidgetBuilder? lessonDetailBuilder,
+  WidgetBuilder? tutorBuilder,
 }) {
-  final lessonRepo = _FakeLessonRepository(lessons: lessons);
+  final lessonRepo =
+      lessonRepository ?? _FakeLessonRepository(lessons: lessons);
   lessonRepo.shouldThrow = shouldThrow;
-  final sessionRepo = _FakeSessionRepository(sessions: sessions);
+  final sessionRepo =
+      sessionRepository ?? _FakeSessionRepository(sessions: sessions);
 
   return ProviderScope(
     overrides: [
@@ -97,13 +107,15 @@ Widget _buildTestApp({
         if (settings.name == AppRoutes.lessonDetail) {
           return MaterialPageRoute(
             settings: settings,
-            builder: (_) => const Scaffold(body: Text('Lesson Detail')),
+            builder: lessonDetailBuilder ??
+                (_) => const Scaffold(body: Text('Lesson Detail')),
           );
         }
         if (settings.name == AppRoutes.tutor) {
           return MaterialPageRoute(
             settings: settings,
-            builder: (_) => const Scaffold(body: Text('Tutor Screen')),
+            builder: tutorBuilder ??
+                (_) => const Scaffold(body: Text('Tutor Screen')),
           );
         }
         return null;
@@ -463,6 +475,109 @@ void main() {
       expect(find.byIcon(Icons.book), findsOneWidget);
     });
 
+    testWidgets(
+      'shows status-load error with retry when session load fails, not no-status',
+      (tester) async {
+        final now = DateTime.now();
+        final sessionRepo = _FakeSessionRepository(
+          sessions: [
+            Session(
+              id: 's1',
+              studentId: 'test-student',
+              subjectId: 's1',
+              topicId: 't1',
+              lessonIds: ['l1'],
+              type: SessionType.tutoring,
+              startTime: now,
+              endTime: now.add(const Duration(minutes: 30)),
+              completed: true,
+              status: SessionStatus.completed,
+            ),
+          ],
+        )..failLoad = true;
+        await tester.pumpWidget(
+          _buildTestApp(
+            lessons: [
+              Lesson(
+                id: 'l1',
+                subjectId: 's1',
+                title: 'Lesson 1',
+                topicId: 't1',
+                blocks: [_introBlock],
+                createdAt: now,
+              ),
+            ],
+            sessionRepository: sessionRepo,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Lesson 1'), findsOneWidget);
+        expect(find.text('Could not load lesson progress.'), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
+        expect(find.byIcon(Icons.check_circle), findsNothing);
+        expect(find.text('Completed'), findsNothing);
+      },
+    );
+
+    testWidgets('retry reloads tutor statuses after a session load failure', (
+      tester,
+    ) async {
+      final now = DateTime.now();
+      final sessionRepo = _FakeSessionRepository(
+        sessions: [
+          Session(
+            id: 's1',
+            studentId: 'test-student',
+            subjectId: 's1',
+            topicId: 't1',
+            lessonIds: ['l1', 'l2'],
+            type: SessionType.tutoring,
+            startTime: now,
+            endTime: now.add(const Duration(minutes: 30)),
+            completed: true,
+            status: SessionStatus.completed,
+          ),
+        ],
+      )..failLoad = true;
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: [
+            Lesson(
+              id: 'l1',
+              subjectId: 's1',
+              title: 'Lesson 1',
+              topicId: 't1',
+              blocks: [_introBlock],
+              createdAt: now,
+            ),
+            Lesson(
+              id: 'l2',
+              subjectId: 's1',
+              title: 'Lesson 2',
+              topicId: 't1',
+              blocks: [_introBlock],
+              createdAt: now,
+            ),
+          ],
+          sessionRepository: sessionRepo,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Could not load lesson progress.'), findsOneWidget);
+      expect(sessionRepo.getByStudentCalls, 1);
+
+      sessionRepo.failLoad = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(sessionRepo.getByStudentCalls, greaterThanOrEqualTo(2));
+      expect(find.text('Could not load lesson progress.'), findsNothing);
+      expect(find.byIcon(Icons.check_circle), findsAtLeastNWidgets(2));
+      expect(find.text('Completed'), findsAtLeastNWidgets(2));
+    });
+
     testWidgets('shows AI Tutoring icon button in app bar when lessons exist', (
       tester,
     ) async {
@@ -699,6 +814,140 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(observer.poppedRoutes, hasLength(1));
+    });
+  });
+
+  // #2346: returning from a pushed screen must reload lessons + statuses.
+  group('LessonListScreen reload on return (#2346)', () {
+    Lesson lesson(String id, String title) => Lesson(
+          id: id,
+          subjectId: 's1',
+          title: title,
+          topicId: 't1',
+          blocks: [_introBlock],
+          createdAt: DateTime(2026),
+        );
+
+    testWidgets('return from lesson detail refreshes tutor status chip',
+        (tester) async {
+      final now = DateTime.now();
+      final sessions = <Session>[];
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: [lesson('l1', 'Lesson 1')],
+          sessions: sessions,
+          navigatorObserver: observer,
+          lessonDetailBuilder: (ctx) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () {
+                sessions.add(
+                  Session(
+                    id: 's1',
+                    studentId: 'test-student',
+                    subjectId: 's1',
+                    topicId: 't1',
+                    lessonIds: ['l1'],
+                    type: SessionType.tutoring,
+                    startTime: now,
+                    endTime: now.add(const Duration(minutes: 30)),
+                    completed: true,
+                    status: SessionStatus.completed,
+                  ),
+                );
+                Navigator.pop(ctx);
+              },
+              child: const Text('CompleteAndBack'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Lesson 1'), findsOneWidget);
+      expect(find.text('Completed'), findsNothing);
+
+      await tester.tap(find.text('Lesson 1'));
+      await tester.pumpAndSettle();
+      expect(find.text('CompleteAndBack'), findsOneWidget);
+
+      await tester.tap(find.text('CompleteAndBack'));
+      await tester.pumpAndSettle();
+
+      expect(
+        observer.poppedRoutes.any(
+          (r) => r.settings.name == AppRoutes.lessonDetail,
+        ),
+        isTrue,
+      );
+      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+      expect(find.text('Completed'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('return from tutor refreshes newly generated lessons',
+        (tester) async {
+      final lessons = <Lesson>[];
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: lessons,
+          tutorBuilder: (ctx) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () {
+                lessons.add(lesson('l-new', 'Generated Lesson'));
+                Navigator.pop(ctx);
+              },
+              child: const Text('AddLessonAndBack'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('No lessons yet'), findsOneWidget);
+
+      await tester.tap(find.text('Start AI Tutoring'));
+      await tester.pumpAndSettle();
+      expect(find.text('AddLessonAndBack'), findsOneWidget);
+
+      await tester.tap(find.text('AddLessonAndBack'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No lessons yet'), findsNothing);
+      expect(find.text('Generated Lesson'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('failed reload on return surfaces error-retry widget',
+        (tester) async {
+      final lessonRepo = _FakeLessonRepository(
+        lessons: [lesson('l1', 'Lesson 1')],
+      );
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessonRepository: lessonRepo,
+          lessonDetailBuilder: (ctx) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () {
+                lessonRepo.failLoad = true;
+                Navigator.pop(ctx);
+              },
+              child: const Text('FailAndBack'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Lesson 1'), findsOneWidget);
+
+      await tester.tap(find.text('Lesson 1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('FailAndBack'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ErrorRetryWidget), findsOneWidget);
+      expect(find.text('Could not load lessons.'), findsOneWidget);
+      expect(find.text('Lesson 1'), findsNothing);
+      expect(find.text('No lessons yet'), findsNothing);
+      expect(tester.takeException(), isNull);
     });
   });
 

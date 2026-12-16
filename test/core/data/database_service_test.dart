@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -52,6 +53,23 @@ class _FakeLessonRepository extends LessonRepository {
 }
 
 class _FakeSessionRepository extends SessionRepository {
+  int initCallCount = 0;
+
+  @override
+  Future<Result<void>> init() async {
+    initCallCount++;
+    return Result.success(null);
+  }
+}
+
+class _ResultFailingTopicRepository extends TopicRepository {
+  @override
+  Future<Result<void>> init() async => Result.failure('topic box failed');
+}
+
+class _ResultFailingSessionRepository extends SessionRepository {
+  @override
+  Future<Result<void>> init() async => Result.failure('session box failed');
 }
 
 class _FakeSubjectRepository extends SubjectRepository {
@@ -99,6 +117,18 @@ class _FailingQuestionRepo extends QuestionRepository {
 }
 
 final _logger = Logger('DatabaseServiceTest');
+
+List<String> _capturedLogs = [];
+void _installLogCapture() {
+  _capturedLogs.clear();
+  debugPrint = (String? message, {int? wrapWidth}) {
+    if (message != null) _capturedLogs.add(message);
+  };
+}
+
+void _uninstallLogCapture() {
+  debugPrint = debugPrintThrottled;
+}
 
 void main() {
   group('DatabaseService', () {
@@ -159,6 +189,7 @@ void main() {
       expect(questionRepo.initCallCount, 1);
       expect(attemptRepo.initCallCount, 1);
       expect(lessonRepo.initCallCount, 1);
+      expect(sessionRepo.initCallCount, 1);
       expect(subjectRepo.initCallCount, 1);
       expect(conversationRepo.initCallCount, 1);
       expect(tutorSessionRepo.initCallCount, 1);
@@ -177,6 +208,61 @@ void main() {
       );
       final result = await service.init();
       expect(result.isFailure, isTrue);
+    });
+
+    test('init returns failure when a repository returns Result.failure', () async {
+      _installLogCapture();
+      addTearDown(_uninstallLogCapture);
+
+      final service = DatabaseService(
+        topicRepository: _ResultFailingTopicRepository(),
+        questionRepository: questionRepo,
+        attemptRepository: attemptRepo,
+        lessonRepository: lessonRepo,
+        sessionRepository: sessionRepo,
+        subjectRepository: subjectRepo,
+        conversationRepository: conversationRepo,
+        tutorSessionRepository: tutorSessionRepo,
+      );
+
+      final result = await service.init();
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'topic box failed');
+      expect(questionRepo.initCallCount, 0);
+      expect(
+        _capturedLogs.any((l) => l.contains('All repositories initialized successfully')),
+        isFalse,
+      );
+    });
+
+    test('init returns failure when a later repository returns Result.failure',
+        () async {
+      _installLogCapture();
+      addTearDown(_uninstallLogCapture);
+
+      final service = DatabaseService(
+        topicRepository: topicRepo,
+        questionRepository: questionRepo,
+        attemptRepository: attemptRepo,
+        lessonRepository: lessonRepo,
+        sessionRepository: _ResultFailingSessionRepository(),
+        subjectRepository: subjectRepo,
+        conversationRepository: conversationRepo,
+        tutorSessionRepository: tutorSessionRepo,
+      );
+
+      final result = await service.init();
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'session box failed');
+      expect(topicRepo.initCallCount, 1);
+      expect(subjectRepo.initCallCount, 0);
+      expect(conversationRepo.initCallCount, 0);
+      expect(
+        _capturedLogs.any((l) => l.contains('All repositories initialized successfully')),
+        isFalse,
+      );
     });
 
     test('init stops at first failure and does not init remaining repos', () async {

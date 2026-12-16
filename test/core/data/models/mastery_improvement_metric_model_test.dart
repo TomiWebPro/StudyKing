@@ -128,5 +128,159 @@ void main() {
       expect(json['metadata'], isNull);
       expect(json['leveledUp'], isFalse);
     });
+
+    test('fromJson round-trips a toJson map', () {
+      final original = MasteryImprovementMetric(
+        date: baseDate,
+        studentId: 'stu1',
+        topicId: 'topic1',
+        previousAccuracy: 0.5,
+        currentAccuracy: 0.8,
+        accuracyDelta: 0.3,
+        previousMasteryLevel: 0.4,
+        currentMasteryLevel: 0.7,
+        previousLevel: MasteryLevel.browsing,
+        currentLevel: MasteryLevel.developing,
+        metadata: {'source': 'mock'},
+      );
+
+      final restored = MasteryImprovementMetric.fromJson(original.toJson());
+
+      expect(restored.date, original.date);
+      expect(restored.studentId, 'stu1');
+      expect(restored.topicId, 'topic1');
+      expect(restored.previousAccuracy, 0.5);
+      expect(restored.currentAccuracy, 0.8);
+      expect(restored.accuracyDelta, 0.3);
+      expect(restored.previousMasteryLevel, 0.4);
+      expect(restored.currentMasteryLevel, 0.7);
+      expect(restored.previousLevel, MasteryLevel.browsing);
+      expect(restored.currentLevel, MasteryLevel.developing);
+      expect(restored.metadata, {'source': 'mock'});
+      expect(restored.leveledUp, isTrue);
+    });
+
+    test('fromJson ignores computed and envelope keys', () {
+      final restored = MasteryImprovementMetric.fromJson({
+        'date': baseDate.toIso8601String(),
+        'studentId': 'stu1',
+        'topicId': 'topic1',
+        'previousAccuracy': 0.5,
+        'currentAccuracy': 0.8,
+        'accuracyDelta': 0.3,
+        'previousMasteryLevel': 0.4,
+        'currentMasteryLevel': 0.7,
+        'previousLevel': MasteryLevel.novice.index,
+        'currentLevel': MasteryLevel.developing.index,
+        'leveledUp': true,
+        '_backupRecordType': 'MasteryImprovementMetric',
+      });
+
+      expect(restored.previousLevel, MasteryLevel.novice);
+      expect(restored.currentLevel, MasteryLevel.developing);
+      expect(restored.metadata, isNull);
+    });
+
+    test('fromJson falls back to defaults for missing or malformed values',
+        () {
+      final restored = MasteryImprovementMetric.fromJson({
+        'previousLevel': 99,
+        'currentLevel': -3,
+      });
+
+      expect(restored.studentId, isEmpty);
+      expect(restored.previousAccuracy, 0.0);
+      expect(restored.previousLevel, MasteryLevel.expert);
+      expect(restored.currentLevel, MasteryLevel.novice);
+    });
+
+    test('fromJson round-trips toJson (backup restore regression)', () {
+      final metric = MasteryImprovementMetric(
+        date: baseDate,
+        studentId: 'stu1',
+        topicId: 'topic1',
+        previousAccuracy: 0.5,
+        currentAccuracy: 0.8,
+        accuracyDelta: 0.3,
+        previousMasteryLevel: 0.4,
+        currentMasteryLevel: 0.7,
+        previousLevel: MasteryLevel.browsing,
+        currentLevel: MasteryLevel.proficient,
+        metadata: {'source': 'backup'},
+      );
+
+      final restored = MasteryImprovementMetric.fromJson(metric.toJson());
+
+      expect(restored.date, metric.date);
+      expect(restored.studentId, metric.studentId);
+      expect(restored.topicId, metric.topicId);
+      expect(restored.previousAccuracy, metric.previousAccuracy);
+      expect(restored.currentAccuracy, metric.currentAccuracy);
+      expect(restored.accuracyDelta, metric.accuracyDelta);
+      expect(restored.previousMasteryLevel, metric.previousMasteryLevel);
+      expect(restored.currentMasteryLevel, metric.currentMasteryLevel);
+      expect(restored.previousLevel, metric.previousLevel);
+      expect(restored.currentLevel, metric.currentLevel);
+      expect(restored.leveledUp, isTrue);
+      expect(restored.metadata, {'source': 'backup'});
+    });
+
+    test('fromJson accepts int numbers and null metadata', () {
+      final restored = MasteryImprovementMetric.fromJson({
+        'date': baseDate.toIso8601String(),
+        'studentId': 'stu1',
+        'topicId': 'topic1',
+        'previousAccuracy': 0,
+        'currentAccuracy': 1,
+        'accuracyDelta': 1,
+        'previousMasteryLevel': 0,
+        'currentMasteryLevel': 1,
+        'previousLevel': 0,
+        'currentLevel': 1,
+        'metadata': null,
+      });
+
+      expect(restored.previousAccuracy, 0.0);
+      expect(restored.currentAccuracy, 1.0);
+      expect(restored.previousLevel, MasteryLevel.novice);
+      expect(restored.currentLevel, MasteryLevel.browsing);
+      expect(restored.metadata, isNull);
+    });
+
+    test('fromJson bounds-checks out-of-range level indices', () {
+      final restored = MasteryImprovementMetric.fromJson({
+        'date': baseDate.toIso8601String(),
+        'studentId': 'stu1',
+        'topicId': 'topic1',
+        'previousAccuracy': 0.5,
+        'currentAccuracy': 0.8,
+        'accuracyDelta': 0.3,
+        'previousMasteryLevel': 0.4,
+        'currentMasteryLevel': 0.7,
+        'previousLevel': -5,
+        'currentLevel': 999,
+      });
+
+      expect(restored.previousLevel, MasteryLevel.novice);
+      expect(restored.currentLevel, MasteryLevel.values.last);
+    });
+
+    test('fromJson accepts a DateTime instance and malformed date', () {
+      final withDateTime = MasteryImprovementMetric.fromJson({
+        'date': baseDate,
+        'studentId': 'stu1',
+        'topicId': 'topic1',
+      });
+      expect(withDateTime.date, baseDate);
+
+      final malformed = MasteryImprovementMetric.fromJson({
+        'date': 'not-a-date',
+        'studentId': 42,
+        'topicId': null,
+      });
+      expect(malformed.date, DateTime.fromMillisecondsSinceEpoch(0));
+      expect(malformed.studentId, isEmpty);
+      expect(malformed.topicId, isEmpty);
+    });
   });
 }
