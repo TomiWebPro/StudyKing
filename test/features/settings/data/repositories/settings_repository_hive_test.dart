@@ -21,6 +21,7 @@ final _logger = Logger('SettingsRepoHiveTest');
 class _FakeProfileBox implements Box<dynamic> {
   final Map<dynamic, dynamic> storage;
   final Set<String> failPutKeys;
+  final Set<String> failDeleteKeys;
   final bool failAllPuts;
   final Duration putDelay;
   int putAttempts = 0;
@@ -28,6 +29,7 @@ class _FakeProfileBox implements Box<dynamic> {
   _FakeProfileBox({
     Map<dynamic, dynamic>? initial,
     this.failPutKeys = const {},
+    this.failDeleteKeys = const {},
     this.failAllPuts = false,
     this.putDelay = Duration.zero,
   }) : storage = initial ?? {};
@@ -72,6 +74,9 @@ class _FakeProfileBox implements Box<dynamic> {
 
   @override
   Future<void> delete(dynamic key) async {
+    if (failDeleteKeys.contains('$key')) {
+      throw StateError('delete failed for $key');
+    }
     storage.remove(key);
   }
 
@@ -914,6 +919,32 @@ void main() {
         final stored = box.storage['p1'] as UserProfile;
         expect(stored.name, equals('Original'));
         expect(box.storage['current_profile'], equals('p1'));
+      });
+
+      test('#1131 rollback failure is logged and the original failure is returned', () async {
+        final box = _FakeProfileBox(
+          failPutKeys: {'current_profile'},
+          failDeleteKeys: {'new'},
+        );
+        final repo = SettingsRepository()..attachProfileBox(box);
+
+        final result = await repo.saveProfileData(UserProfile(id: 'new', name: 'New'));
+
+        expect(result.isFailure, isTrue);
+        // The compensating delete failed too, so the orphan record stays,
+        // but the pointer was never advanced.
+        expect(box.storage.containsKey('new'), isTrue);
+        expect(box.storage.containsKey('current_profile'), isFalse);
+      });
+
+      test('#1131 record put failure is caught and returned as failure', () async {
+        final box = _FakeProfileBox(failPutKeys: {'boom'});
+        final repo = SettingsRepository()..attachProfileBox(box);
+
+        final result = await repo.saveProfileData(UserProfile(id: 'boom', name: 'Boom'));
+
+        expect(result.isFailure, isTrue);
+        expect(box.storage, isEmpty);
       });
 
       test('#1131 concurrent saves leave pointer on the last saved profile', () async {
