@@ -113,6 +113,14 @@ class _ThrowingSpacedRepetitionService extends _FakeSpacedRepetitionService {
       List<String> subjectIds) async {
     throw Exception('SR unavailable');
   }
+
+  // The due-counts row loads through the single-pass grouped API (#2673),
+  // so the error path must be driven from this call too (#2708).
+  @override
+  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
+      List<String> subjectIds) async {
+    throw Exception('SR unavailable');
+  }
 }
 
 class _FakeAttemptRepo extends AttemptRepository {
