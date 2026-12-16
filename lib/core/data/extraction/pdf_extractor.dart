@@ -853,21 +853,25 @@ class _PdfParser {
       return;
     }
     _FontInfo? activeFont;
+    // #2582: the font is part of the graphics state that `q`/`Q` save and
+    // restore (PDF 32000-1 §8.4.4, §9.3). A stateful scanner tracks it; the
+    // text-matching regex below must not grow another alternation for it.
+    final fontEvents = _scanFontState(content, resources);
+    var nextFontEvent = 0;
     final tokenRe = RegExp(
       r'\((?:[^()\\]|\\.)*\)\s*Tj'
       r'|<[0-9A-Fa-f\s]*>\s*Tj'
       r'|\[[\s\S]*?\]\s*TJ'
-      r'|/([^\s\(\)\<\>\[\]\{\}/%]+)\s+[+-]?[\d.]+\s+Tf(?![A-Za-z])'
       r'|/([^\s\(\)\<\>\[\]\{\}/%]+)\s+Do(?![A-Za-z])',
     );
 
     for (final m in tokenRe.allMatches(content)) {
-      final tfName = m.group(1);
-      if (tfName != null) {
-        activeFont = _fontForName(_decodePdfName(tfName), resources);
-        continue;
+      while (nextFontEvent < fontEvents.length &&
+          fontEvents[nextFontEvent].offset <= m.start) {
+        activeFont = fontEvents[nextFontEvent].font;
+        nextFontEvent++;
       }
-      final doName = m.group(2);
+      final doName = m.group(1);
       if (doName != null) {
         _appendFormText(
           _decodePdfName(doName),
@@ -902,6 +906,193 @@ class _PdfParser {
         }
       }
     }
+  }
+
+  /// Tracks font changes across the graphics-state stack: `q` saves the
+  /// active font, `Q` restores it, `Tf` sets it (PDF 32000-1 §8.4.4, §9.3).
+  /// Returns the state changes in stream order so the text loop can apply the
+  /// font that is active at each shown string's position.
+  ///
+  /// The stream is walked with a hand-written scanner rather than a regex:
+  /// literal strings, hex strings, arrays, dictionaries, comments and inline
+  /// image data are skipped as operands instead of being mistaken for
+  /// operators.
+  List<_FontStateEvent> _scanFontState(String content, dynamic resources) {
+    final events = <_FontStateEvent>[];
+    _FontInfo? current;
+    final stack = <_FontInfo?>[];
+    String? lastName;
+
+    var i = 0;
+    while (i < content.length) {
+      final c = content[i];
+      if (_isContentWhitespace(c)) {
+        i++;
+        continue;
+      }
+      if (c == '%') {
+        while (i < content.length && content[i] != '\n' && content[i] != '\r') {
+          i++;
+        }
+        continue;
+      }
+      if (c == '(') {
+        i = _literalStringEnd(content, i);
+        continue;
+      }
+      if (c == '<') {
+        if (i + 1 < content.length && content[i + 1] == '<') {
+          i = _dictionaryEnd(content, i);
+          continue;
+        }
+        final close = content.indexOf('>', i + 1);
+        i = close == -1 ? content.length : close + 1;
+        continue;
+      }
+      if (c == '[') {
+        i = _arrayEnd(content, i);
+        continue;
+      }
+      if (c == ']' || c == ')' || c == '>' || c == '{' || c == '}') {
+        i++;
+        continue;
+      }
+      if (c == '/') {
+        final start = i;
+        i++;
+        while (i < content.length && !_isNameDelimiter(content[i])) {
+          i++;
+        }
+        lastName = content.substring(start, i);
+        continue;
+      }
+      final start = i;
+      while (i < content.length && !_isNameDelimiter(content[i])) {
+        i++;
+      }
+      if (start == i) {
+        i++;
+        continue;
+      }
+      final token = content.substring(start, i);
+      // Numbers are operands (e.g. the font size before `Tf`), not operators.
+      if (double.tryParse(token) != null) continue;
+
+      switch (token) {
+        case 'q':
+          stack.add(current);
+        case 'Q':
+          if (stack.isNotEmpty) {
+            current = stack.removeLast();
+            events.add(_FontStateEvent(i, current));
+          }
+        case 'Tf':
+          if (lastName != null) {
+            current = _fontForName(_decodePdfName(lastName.substring(1)), resources);
+            events.add(_FontStateEvent(i, current));
+          }
+        case 'BI':
+          i = _skipInlineImage(content, i);
+        default:
+          break;
+      }
+      lastName = null;
+    }
+    return events;
+  }
+
+  static bool _isContentWhitespace(String c) =>
+      c == ' ' ||
+      c == '\t' ||
+      c == '\n' ||
+      c == '\r' ||
+      c == '\f' ||
+      c.codeUnitAt(0) == 0;
+
+  /// Returns the index just past the literal string starting at [start]
+  /// (which must point at `(`), honouring backslash escapes and balanced
+  /// unescaped inner parentheses.
+  static int _literalStringEnd(String s, int start) {
+    var depth = 0;
+    var i = start;
+    while (i < s.length) {
+      final c = s[i];
+      if (c == '\\') {
+        i += 2;
+        continue;
+      }
+      if (c == '(') {
+        depth++;
+      } else if (c == ')') {
+        depth--;
+        if (depth == 0) return i + 1;
+      }
+      i++;
+    }
+    return s.length;
+  }
+
+  /// Returns the index just past the inline dictionary starting at [start]
+  /// (which must point at `<<`).
+  static int _dictionaryEnd(String s, int start) {
+    var depth = 0;
+    var i = start;
+    while (i < s.length) {
+      if (s.startsWith('<<', i)) {
+        depth++;
+        i += 2;
+        continue;
+      }
+      if (s.startsWith('>>', i)) {
+        depth--;
+        i += 2;
+        if (depth == 0) return i;
+        continue;
+      }
+      if (s[i] == '(') {
+        i = _literalStringEnd(s, i);
+        continue;
+      }
+      i++;
+    }
+    return s.length;
+  }
+
+  /// Returns the index just past the array starting at [start] (which must
+  /// point at `[`), skipping literal strings so a `]` inside one does not end
+  /// the array early.
+  static int _arrayEnd(String s, int start) {
+    var i = start + 1;
+    while (i < s.length) {
+      final c = s[i];
+      if (c == '(') {
+        i = _literalStringEnd(s, i);
+        continue;
+      }
+      if (c == ']') return i + 1;
+      i++;
+    }
+    return s.length;
+  }
+
+  /// Returns the index just past the inline image whose `BI` operator ends at
+  /// [start]: the binary payload between `ID` and `EI` is skipped so it is
+  /// never scanned as operators (PDF 32000-1 §8.9.7).
+  static int _skipInlineImage(String content, int start) {
+    final idMatch = RegExp(r'\bID\b').firstMatch(content.substring(start));
+    if (idMatch == null) return content.length;
+    var i = start + idMatch.end + 1; // one whitespace after ID starts the data
+    while (i < content.length) {
+      final ei = content.indexOf('EI', i);
+      if (ei == -1) return content.length;
+      final before = ei == 0 ? ' ' : content[ei - 1];
+      final after = ei + 2 < content.length ? content[ei + 2] : ' ';
+      if (_isContentWhitespace(before) && _isContentWhitespace(after)) {
+        return ei + 2;
+      }
+      i = ei + 2;
+    }
+    return content.length;
   }
 
   void _appendFormText(
@@ -2172,6 +2363,15 @@ class _PdfParser {
 /// (Type0/CID) font whose codes need a `/ToUnicode` CMap, the CMap itself
 /// keyed by code length in bytes, the CMap codespace lengths, and any
 /// simple-font `/Encoding /Differences` mapping (#817).
+/// A font-state change at a content-stream offset: the font active from
+/// [offset] onward (#2582).
+class _FontStateEvent {
+  final int offset;
+  final _FontInfo? font;
+
+  const _FontStateEvent(this.offset, this.font);
+}
+
 class _FontInfo {
   final bool isComposite;
   final Map<int, Map<int, String>> cmapByLength;

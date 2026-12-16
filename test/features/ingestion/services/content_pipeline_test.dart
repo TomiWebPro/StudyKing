@@ -875,6 +875,94 @@ void main() {
       expect(second.isFailure, isTrue);
       expect(second.error, contains('DUPLICATE'));
     });
+
+    test('persists scraped page metadata into extractionMeta (#2483)',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final result = await pipeline.processUpload(
+        title: 'T',
+        content: 'page content',
+        type: SourceType.externalResource,
+        studentId: 's1',
+        sourceUrl: 'https://example.com/page',
+        pageMetadata: const PageMetadata(
+          title: 'Page Title',
+          author: 'An Author',
+          canonicalUrl: 'https://example.com/page',
+        ),
+      );
+
+      expect(result.isSuccess, isTrue);
+      final meta =
+          jsonDecode(result.data!.extractionMeta) as Map<String, dynamic>;
+      final page = meta[ContentPipeline.pageMetadataKey] as Map<String, dynamic>;
+      expect(page['title'], 'Page Title');
+      expect(page['author'], 'An Author');
+      expect(page['canonicalUrl'], 'https://example.com/page');
+    });
+
+    test('detects duplicates by canonical URL across URL variants (#2483)',
+        () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final first = await pipeline.processUpload(
+        title: 'First',
+        content: 'first content',
+        type: SourceType.externalResource,
+        studentId: 's1',
+        sourceUrl: 'https://example.com/article?id=1',
+        pageMetadata: const PageMetadata(
+          canonicalUrl: 'https://example.com/article',
+        ),
+      );
+      expect(first.isSuccess, isTrue);
+
+      // Different content hash, same canonical page: the trailing slash and
+      // query string must not hide the duplicate.
+      final second = await pipeline.processUpload(
+        title: 'Second',
+        content: 'second content',
+        type: SourceType.externalResource,
+        studentId: 's1',
+        sourceUrl: 'https://example.com/article/',
+        pageMetadata: const PageMetadata(
+          canonicalUrl: 'https://example.com/article',
+        ),
+      );
+      expect(second.isFailure, isTrue);
+      expect(second.error, contains('DUPLICATE'));
+    });
   });
 
   group('ContentPipeline.processFullPipeline', () {
@@ -2639,7 +2727,10 @@ void main() {
       final result = await pipeline.fetchAndScrapeUrl('https://example.com');
 
       expect(result.isSuccess, isTrue);
-      expect(result.data, 'scraped content');
+      expect(result.data, isNotNull);
+      expect(result.data!.content, 'scraped content');
+      // The metadata is preserved instead of being dropped (#2483).
+      expect(result.data!.metadata.title, 'Scraped');
     });
   });
 

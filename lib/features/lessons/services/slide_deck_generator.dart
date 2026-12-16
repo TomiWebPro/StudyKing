@@ -705,17 +705,68 @@ class SlideDeckGenerator {
   }
 
   String _buildStructureAnalysisPrompt(String sourceContent, String topicTitle) {
+    final totalLength = sourceContent.length;
+    final sampled = totalLength > _structurePromptBudget;
+    final visible = sampled
+        ? _sampleSourceWindows(sourceContent, _structurePromptBudget)
+        : sourceContent;
     return 'Analyze the following source material and identify its chapter/section structure.\n\n'
         'Topic: $topicTitle\n\n'
-        'Source content (may be truncated):\n${_truncate(sourceContent, 8000)}\n\n'
+        'Total source length: $totalLength characters.\n\n'
+        'Source content${sampled ? ' (sampled excerpts; each excerpt is labelled with its absolute character range)' : ''}:\n$visible\n\n'
         'Return a JSON object with a "chapters" array. Each chapter should have:\n'
         '- "title": the chapter/section title\n'
         '- "sections": an array of subsection titles within the chapter\n'
-        '- "startIndex": approximate character offset where this chapter starts in the source\n'
-        '- "endIndex": approximate character offset where this chapter ends\n\n'
+        '- "startIndex": approximate character offset where this chapter starts, as an ABSOLUTE offset in the full source (0..$totalLength)\n'
+        '- "endIndex": approximate character offset where this chapter ends, as an ABSOLUTE offset in the full source (0..$totalLength)\n\n'
         'If the document has no clear chapter structure, create logical sections based on '
         'topic shifts, headings, or content blocks. Aim for 3-10 chapters.\n\n'
         'Return ONLY the JSON, no explanation.';
+  }
+
+  /// Maximum source characters sent to the structure-analysis call. The
+  /// call is a single prompt, so longer documents are sampled rather than
+  /// silently truncated to their head (#2536).
+  static const int _structurePromptBudget = 8000;
+
+  /// Splits [budget] excerpt characters across the head, middle and tail of
+  /// [source], prefixing every excerpt with its absolute character range.
+  /// The ranges are what lets the model return offsets that are valid for
+  /// the full source instead of only for the visible head (#2536).
+  String _sampleSourceWindows(String source, int budget) {
+    final length = source.length;
+    // Reserve room for the three `[source chars A-B]\n` labels.
+    final available = budget - 120;
+    final headLength = available ~/ 3;
+    final middleLength = available ~/ 3;
+    final tailLength = available - headLength - middleLength;
+    final middleStart = (length - middleLength) ~/ 2;
+    final windows = <(int, int)>[
+      (0, headLength),
+      (middleStart, middleStart + middleLength),
+      (length - tailLength, length),
+    ];
+
+    final buffer = StringBuffer();
+    for (final (rawStart, rawEnd) in windows) {
+      final start = _codePointBoundary(source, rawStart);
+      final end = _codePointBoundary(source, rawEnd);
+      if (end <= start) continue;
+      buffer.writeln('[source chars $start-$end]');
+      buffer.writeln(source.substring(start, end));
+    }
+    return buffer.toString().trimRight();
+  }
+
+  /// Clamps [index] into [text] and moves it off a UTF-16 surrogate-pair
+  /// midpoint so `substring` never splits a code point.
+  static int _codePointBoundary(String text, int index) {
+    var i = index.clamp(0, text.length);
+    if (i > 0 && i < text.length) {
+      final unit = text.codeUnitAt(i);
+      if (unit >= 0xDC00 && unit <= 0xDFFF) i--;
+    }
+    return i;
   }
 
   String _structureAnalysisSystemPrompt() {
@@ -771,10 +822,6 @@ class SlideDeckGenerator {
         'for textbook chapters in $localeName. Return valid JSON only.';
   }
 
-  String _truncate(String text, int maxLength) {
-    if (text.length <= maxLength) return text;
-    return '${text.substring(0, maxLength)}\n...[truncated]';
-  }
 }
 
 class _ChapterInfo {

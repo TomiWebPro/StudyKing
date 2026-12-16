@@ -16,6 +16,7 @@ import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/chunked_content_processor.dart';
 import 'package:studyking/features/ingestion/services/document_extractor.dart';
 import 'package:studyking/features/ingestion/services/web_scraper.dart';
+import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
 import 'package:studyking/features/lessons/services/slide_deck_generator.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
@@ -130,10 +131,12 @@ class ContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
   }) async {
     try {
       final contentHash = _computeContentHash(content);
-      final duplicate = await _findDuplicateByHash(contentHash);
+      final duplicate = await _findDuplicateByHash(contentHash) ??
+          await _findDuplicateByCanonicalUrl(pageMetadata?.canonicalUrl);
       if (duplicate != null) {
         return Result.failure(
           'DUPLICATE:${duplicate.id}:${duplicate.title}',
@@ -153,6 +156,7 @@ class ContentPipeline {
         processingStatus: ProcessingStatus.pending.name,
         createdAt: DateTime.now(),
         contentHash: contentHash,
+        extractionMeta: _pageMetadataJson(pageMetadata) ?? '',
       );
 
       final createResult = await _sourceRepository.create(source);
@@ -235,6 +239,7 @@ class ContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -252,7 +257,8 @@ class ContentPipeline {
     try {
       final contentHash = _computeContentHash(content);
       if (existingSourceId == null) {
-        final duplicate = await _findDuplicateByHash(contentHash);
+        final duplicate = await _findDuplicateByHash(contentHash) ??
+            await _findDuplicateByCanonicalUrl(pageMetadata?.canonicalUrl);
         if (duplicate != null && duplicate.id != sourceId) {
           return Result.failure(
             'DUPLICATE:${duplicate.id}:${duplicate.title}',
@@ -294,6 +300,10 @@ class ContentPipeline {
                   language.isNotEmpty ? language : existingSource.language,
               processingStatus: ProcessingStatus.pending.name,
               contentHash: contentHash,
+              extractionMeta: _mergePageMetadataJson(
+                existingSource.extractionMeta,
+                pageMetadata,
+              ),
               errorMessage: '',
             )
           : Source(
@@ -310,6 +320,7 @@ class ContentPipeline {
               processingStatus: ProcessingStatus.pending.name,
               createdAt: DateTime.now(),
               contentHash: contentHash,
+              extractionMeta: _pageMetadataJson(pageMetadata) ?? '',
             );
       final persistResult = existingSourceId != null
           ? await _sourceRepository.save(sourceId, source)
@@ -359,7 +370,10 @@ class ContentPipeline {
           // stored source; they are only replaced when a run regenerates
           // them (fresh sources have '' here anyway).
           figuresJson: updated.figuresJson,
-          extractionMeta: jsonEncode(extractionResult.toMetaJson()),
+          extractionMeta: jsonEncode(_mergePageMetadataMap(
+            extractionResult.toMetaJson(),
+            pageMetadata,
+          )),
           errorMessage: extractionResult.errorMessage ?? 'Extraction failed',
         );
         final failedSave = await _saveSource(failed);
@@ -427,7 +441,10 @@ class ContentPipeline {
         figuresJson: extractionResult.figures.isNotEmpty
             ? extractionResult.figuresToJson()
             : updated.figuresJson,
-        extractionMeta: jsonEncode(extractionResult.toMetaJson()),
+        extractionMeta: jsonEncode(_mergePageMetadataMap(
+          extractionResult.toMetaJson(),
+          pageMetadata,
+        )),
       );
       final extractionSave = await _saveSource(updated);
       if (extractionSave.isFailure) {
@@ -1098,9 +1115,108 @@ class ContentPipeline {
     );
   }
 
-  Future<Result<String>> fetchAndScrapeUrl(String url) async {
-    final result = await _webScraper.fetchPageContent(url);
-    return result.map((page) => page.content);
+  /// Fetches and cleans [url]. The full [ScrapedPage] is returned (not just
+  /// its text) so the caller can use the page title, provenance and
+  /// canonical URL instead of dropping the extracted metadata (#2483).
+  Future<Result<ScrapedPage>> fetchAndScrapeUrl(String url) async {
+    return _webScraper.fetchPageContent(url);
+  }
+
+  /// Key under which a scraped page's metadata is stored in a Source's
+  /// `extractionMeta` JSON (#2483).
+  static const String pageMetadataKey = 'pageMetadata';
+
+  static Map<String, dynamic> _mergePageMetadataMap(
+    Map<String, dynamic> meta,
+    PageMetadata? pageMetadata,
+  ) {
+    if (pageMetadata == null || pageMetadata.isEmpty) return meta;
+    return {...meta, pageMetadataKey: pageMetadata.toMap()};
+  }
+
+  /// Merges scraped [pageMetadata] into an existing `extractionMeta` JSON
+  /// string. Returns it unchanged when there is nothing to persist.
+  static String _mergePageMetadataJson(
+    String existingJson,
+    PageMetadata? pageMetadata,
+  ) {
+    if (pageMetadata == null || pageMetadata.isEmpty) return existingJson;
+    Map<String, dynamic> meta = <String, dynamic>{};
+    if (existingJson.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(existingJson);
+        if (decoded is Map<String, dynamic>) {
+          meta = Map<String, dynamic>.from(decoded);
+        }
+      } catch (e) {
+        _logger.w('Failed to decode existing extractionMeta', e);
+      }
+    }
+    return jsonEncode(_mergePageMetadataMap(meta, pageMetadata));
+  }
+
+  static String? _pageMetadataJson(PageMetadata? pageMetadata) {
+    if (pageMetadata == null || pageMetadata.isEmpty) return null;
+    return jsonEncode({pageMetadataKey: pageMetadata.toMap()});
+  }
+
+  /// Finds an existing source that already represents [canonicalUrl], either
+  /// as its submitted URL or as scraped metadata. Canonical URLs collapse
+  /// tracking-parameter/redirect variants, so this catches duplicates the
+  /// content hash cannot (#2483).
+  Future<Source?> _findDuplicateByCanonicalUrl(String? canonicalUrl) async {
+    final target = _normalizeUrlForDuplicateCheck(canonicalUrl);
+    if (target == null) return null;
+    try {
+      final allResult = await _sourceRepository.getAll();
+      for (final source in allResult.data ?? const <Source>[]) {
+        if (_normalizeUrlForDuplicateCheck(source.sourceUrl) == target) {
+          return source;
+        }
+        if (_normalizeUrlForDuplicateCheck(
+              _canonicalUrlFromMeta(source.extractionMeta),
+            ) ==
+            target) {
+          return source;
+        }
+      }
+    } catch (e) {
+      _logger.w('Failed to check duplicates by canonical URL', e);
+    }
+    return null;
+  }
+
+  static String? _canonicalUrlFromMeta(String extractionMeta) {
+    if (extractionMeta.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(extractionMeta);
+      if (decoded is! Map<String, dynamic>) return null;
+      final page = decoded[pageMetadataKey];
+      if (page is Map) return page['canonicalUrl']?.toString();
+    } catch (e) {
+      _logger.w('Failed to decode extractionMeta for canonical URL', e);
+    }
+    return null;
+  }
+
+  /// Lower-cases scheme and host, drops the fragment and a trailing slash so
+  /// the same page compares equal across its common URL spellings.
+  static String? _normalizeUrlForDuplicateCheck(String? url) {
+    final trimmed = url?.trim() ?? '';
+    if (trimmed.isEmpty) return null;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || uri.host.isEmpty) return trimmed.toLowerCase();
+    final path = uri.path.length > 1 && uri.path.endsWith('/')
+        ? uri.path.substring(0, uri.path.length - 1)
+        : uri.path;
+    return uri
+        .replace(
+          scheme: uri.scheme.toLowerCase(),
+          host: uri.host.toLowerCase(),
+          path: path,
+          fragment: '',
+        )
+        .toString();
   }
 
   Source _updateStatus(Source source, ProcessingStatus status) {
