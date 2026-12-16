@@ -261,6 +261,11 @@ class _FakeDashboardSpacedRepetitionService extends SpacedRepetitionService {
   Future<Result<int>> getSubjectDueCount(String subjectId) async {
     return Result.success(0);
   }
+
+  @override
+  Future<Result<Map<String, int>>> getDueCountsBySubject({DateTime? asOf}) async {
+    return Result.success(const {});
+  }
 }
 
 class _FakeDashboardQuestionRepo extends QuestionRepository {

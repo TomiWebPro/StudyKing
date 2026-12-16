@@ -360,6 +360,11 @@ class _FakeDashboardSpacedRepetitionService extends SpacedRepetitionService {
   }
 
   @override
+  Future<Result<Map<String, int>>> getDueCountsBySubject({DateTime? asOf}) async {
+    return Result.success(const {});
+  }
+
+  @override
   Future<Result<List<Question>>> getQuestionsDueForReview({
     DateTime? asOf,
   }) async {

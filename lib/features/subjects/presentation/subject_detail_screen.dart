@@ -310,13 +310,20 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                 leading: const Icon(Icons.dashboard),
                 title: Text(l10n.dashboard),
                 onTap: () {
-                  Navigator.pop(context);
-                  Navigator.pushNamed(
-                    context,
+                  // #2280: capture the navigator before popping the
+                  // sheet, then reset the stack to the first route plus
+                  // a single dashboard route. Plain pop+push grew the
+                  // stack on every dashboard -> subject -> dashboard
+                  // cycle.
+                  final navigator = Navigator.of(context);
+                  final studentId =
+                      ref.read(studentIdServiceProvider).getStudentId().data ??
+                          '';
+                  navigator.pop();
+                  navigator.pushNamedAndRemoveUntil(
                     AppRoutes.dashboard,
-                    arguments: DashboardArgs(
-                      studentId: ref.read(studentIdServiceProvider).getStudentId().data ?? '',
-                    ),
+                    (route) => route.isFirst,
+                    arguments: DashboardArgs(studentId: studentId),
                   );
                 },
               ),

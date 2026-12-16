@@ -46,7 +46,8 @@ import 'package:studyking/features/practice/providers/practice_providers.dart'
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart'
     show subjectRepositoryProvider;
 import 'package:studyking/features/planner/services/planner_service.dart';
-import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider;
+import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, clockProvider;
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 
 class _FakeMasteryGraphService extends MasteryGraphService {
@@ -99,6 +100,13 @@ class _FakeAttemptRepo extends AttemptRepository {
   Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async => Result.success([]);
 }
 
+class _MutableClock implements Clock {
+  DateTime current;
+  _MutableClock(this.current);
+  @override
+  DateTime now() => current;
+}
+
 class _FakeProgressTracker extends StudyProgressTracker {
   final Map<String, dynamic>? _overallStats;
   final List<Map<String, dynamic>> _weeklyTrend;
@@ -124,8 +132,12 @@ class _FakeProgressTracker extends StudyProgressTracker {
         _throwOnGetDailyTrend = throwOnGetDailyTrend,
         super(attemptRepo: _FakeAttemptRepo(), l10n: lookupAppLocalizations(const Locale('en')));
 
+  int overallStatsCalls = 0;
+  DateTime? lastDailyTrendNow;
+
   @override
   Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+    overallStatsCalls++;
     if (failStats) return Result.failure('stats unavailable');
     return Result.success(_overallStats ?? {
       'totalAttempts': 0,
@@ -148,6 +160,7 @@ class _FakeProgressTracker extends StudyProgressTracker {
   @override
   Future<Result<List<Map<String, dynamic>>>> getDailyTrend(int days,
       {String? studentId, DateTime? now}) async {
+    lastDailyTrendNow = now;
     if (_throwOnGetDailyTrend) throw Exception('getDailyTrend error');
     return Result.success(_dailyTrend);
   }
@@ -205,6 +218,7 @@ class _FakeSessionRepo extends SessionRepository {
   final List<Session> _sessions;
   final bool _throwOnGetByDate;
   bool used = false;
+  final List<DateTime> getByDateCalls = [];
 
   _FakeSessionRepo({List<Session> sessions = const [], bool throwOnGetByDate = false})
       : _sessions = sessions,
@@ -212,6 +226,7 @@ class _FakeSessionRepo extends SessionRepository {
 
   @override
   Future<Result<List<Session>>> getByDate(DateTime date) async {
+    getByDateCalls.add(date);
     if (_throwOnGetByDate) throw Exception('getByDate error');
     final start = DateTime(date.year, date.month, date.day);
     final end = start.add(const Duration(days: 1));
@@ -242,6 +257,7 @@ ProviderContainer _createContainer({
   EngagementNudgeRepository? nudgeRepo,
   LearningMethodAnalyticsService? learningAnalytics,
   bool stubDashboardInit = true,
+  Clock? clock,
 }) {
   return ProviderContainer(
     overrides: [
@@ -279,6 +295,7 @@ ProviderContainer _createContainer({
       if (learningAnalytics != null)
         learningMethodAnalyticsServiceProvider
             .overrideWithValue(learningAnalytics),
+      if (clock != null) clockProvider.overrideWithValue(clock),
     ],
   );
 }
@@ -309,6 +326,9 @@ class _FakeLearningMethodAnalyticsService
 
 class _FakeSpacedRepetitionService extends SpacedRepetitionService {
   final Map<String, int> _dueCounts;
+  int dueCountsCalls = 0;
+  int subjectDueCountCalls = 0;
+  bool failDueCounts = false;
 
   _FakeSpacedRepetitionService(this._dueCounts)
       : super(
@@ -319,10 +339,14 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
 
   @override
   Future<Result<int>> getSubjectDueCount(String subjectId) async {
+    subjectDueCountCalls++;
     return Result.success(_dueCounts[subjectId] ?? 0);
   }
 
-  Future<Result<Map<String, int>>> getDueCountsBySubject() async {
+  @override
+  Future<Result<Map<String, int>>> getDueCountsBySubject({DateTime? asOf}) async {
+    dueCountsCalls++;
+    if (failDueCounts) return Result.failure('due counts unavailable');
     return Result.success(Map<String, int>.from(_dueCounts));
   }
 }
@@ -922,6 +946,26 @@ void main() {
       expect(result.subjectBreakdown[0].dueCount, 5);
       expect(result.subjectBreakdown[1].subjectName, 'Physics');
       expect(result.subjectBreakdown[1].dueCount, 3);
+      // #2297: one single-pass call, no per-subject copies.
+      expect(srService.dueCountsCalls, 1);
+      expect(srService.subjectDueCountCalls, 0);
+    });
+
+    test('returns null when the single-pass due count call fails', () async {
+      final srService = _FakeSpacedRepetitionService({'subj-1': 5})
+        ..failDueCounts = true;
+      final container = _createContainer(
+        srService: srService,
+        subjectRepo: _FakeSubjectRepo(subjects: [
+          Subject(id: 'subj-1', name: 'Mathematics', code: 'MATH'),
+        ]),
+      );
+      addTearDown(container.dispose);
+
+      final result =
+          await container.read(dashboardDueReviewsProvider('s1').future);
+      expect(result, isNull);
+      expect(srService.dueCountsCalls, 1);
     });
 
     test('returns 0 total when no subjects exist', () async {
@@ -1337,6 +1381,74 @@ void main() {
 
       final result = await container.read(dashboardDailyTrendProvider('s1').future);
       expect(result, isEmpty);
+    });
+  });
+
+  group('dashboard midnight rollover (#2294)', () {
+    test('calendar-day helpers are DST-safe calendar constructions', () {
+      // Spring-forward weekend in many zones; fields must name the
+      // next calendar day at local midnight, not now + 24h elapsed.
+      expect(dashboardCalendarDay(DateTime(2026, 3, 29, 23, 30)),
+          DateTime(2026, 3, 29));
+      expect(dashboardNextCalendarMidnight(DateTime(2026, 3, 29, 23, 30)),
+          DateTime(2026, 3, 30));
+      expect(dashboardNextCalendarMidnight(DateTime(2026, 12, 31, 23, 59)),
+          DateTime(2027, 1, 1));
+    });
+
+    test('focus stats roll to the new day after midnight', () async {
+      final clock = _MutableClock(DateTime(2026, 6, 15, 23, 0));
+      final sessionRepo = _FakeSessionRepo(sessions: [
+        Session(
+          id: 's1',
+          studentId: 's1',
+          type: SessionType.focus,
+          startTime: DateTime(2026, 6, 15, 10, 0),
+          actualDurationMs: 1800000,
+          completed: true,
+          plannedDurationMinutes: 30,
+        ),
+      ]);
+      final container =
+          _createContainer(sessionRepo: sessionRepo, clock: clock);
+      addTearDown(container.dispose);
+
+      final before =
+          await container.read(dashboardFocusStatsProvider('s1').future);
+      expect(before!.totalSessions, 1);
+      expect(sessionRepo.getByDateCalls.last, DateTime(2026, 6, 15));
+
+      // Advance the fake clock past midnight and fire the same state
+      // update the provider's midnight timer performs.
+      clock.current = DateTime(2026, 6, 16, 0, 30);
+      container.read(dashboardCalendarDayProvider.notifier).state =
+          dashboardCalendarDay(clock.now());
+
+      final after =
+          await container.read(dashboardFocusStatsProvider('s1').future);
+      expect(after, isNull);
+      expect(sessionRepo.getByDateCalls.last, DateTime(2026, 6, 16));
+    });
+
+    test('daily trend and overall stats recompute after midnight', () async {
+      final clock = _MutableClock(DateTime(2026, 6, 15, 23, 0));
+      final tracker = _FakeProgressTracker();
+      final container = _createContainer(tracker: tracker, clock: clock);
+      addTearDown(container.dispose);
+
+      await container.read(dashboardDailyTrendProvider('s1').future);
+      await container.read(dashboardOverallStatsProvider('s1').future);
+      expect(tracker.lastDailyTrendNow, DateTime(2026, 6, 15));
+      expect(tracker.overallStatsCalls, 1);
+
+      clock.current = DateTime(2026, 6, 16, 0, 30);
+      container.read(dashboardCalendarDayProvider.notifier).state =
+          dashboardCalendarDay(clock.now());
+
+      await container.read(dashboardDailyTrendProvider('s1').future);
+      await container.read(dashboardOverallStatsProvider('s1').future);
+      expect(tracker.lastDailyTrendNow, DateTime(2026, 6, 16));
+      expect(tracker.overallStatsCalls, 2);
     });
   });
 }

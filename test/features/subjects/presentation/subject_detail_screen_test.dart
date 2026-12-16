@@ -75,6 +75,33 @@ class _FakeSourceRepository extends SourceRepository {
   }
 }
 
+/// Tracks the live route stack across push/pop/remove/replace so tests
+/// can assert its depth (#2280), including `pushNamedAndRemoveUntil`.
+class _StackObserver extends NavigatorObserver {
+  final List<Route<dynamic>> stack = [];
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    stack.add(route);
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    stack.remove(route);
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    stack.remove(route);
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    if (oldRoute != null) stack.remove(oldRoute);
+    if (newRoute != null) stack.add(newRoute);
+  }
+}
+
 Session _session({
   required String id,
   required String subjectId,
@@ -111,7 +138,23 @@ Route<dynamic>? _testRoute(RouteSettings settings) {
   }
   if (settings.name == AppRoutes.dashboard) {
     return MaterialPageRoute(
-      builder: (_) => const Scaffold(body: Text('Dashboard Mock')),
+      builder: (context) => Scaffold(
+        body: Column(
+          children: [
+            const Text('Dashboard Mock'),
+            Builder(
+              builder: (buttonContext) => ElevatedButton(
+                onPressed: () => Navigator.of(buttonContext).push(
+                  MaterialPageRoute(
+                    builder: (_) => SubjectDetailScreen(subject: _testSubject),
+                  ),
+                ),
+                child: const Text('Open Subject Mock'),
+              ),
+            ),
+          ],
+        ),
+      ),
       settings: settings,
     );
   }
@@ -575,6 +618,64 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Dashboard Mock'), findsOneWidget);
+    });
+
+    testWidgets('repeated dashboard navigation does not grow the stack (#2280)',
+        (tester) async {
+      final observer = _StackObserver();
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            navigatorObservers: [observer],
+            onGenerateRoute: _testRoute,
+            home: SubjectDetailScreen(subject: _testSubject),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      Future<void> goToDashboardFromSubjectDetail() async {
+        // Invoke the more-options button directly: its header position
+        // is not reliably hit-testable while the sliver is laid out.
+        IconButton? moreVert;
+        for (final el in find.byType(IconButton).evaluate()) {
+          final btn = el.widget as IconButton;
+          if (btn.icon is Icon && (btn.icon as Icon).icon == Icons.more_vert) {
+            moreVert = btn;
+            break;
+          }
+        }
+        moreVert!.onPressed!.call();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.text('Dashboard'));
+        await tester.pumpAndSettle();
+      }
+
+      List<String?> routeNames() =>
+          observer.stack.map((r) => r.settings.name).toList();
+
+      await goToDashboardFromSubjectDetail();
+      expect(find.text('Dashboard Mock'), findsOneWidget);
+      expect(routeNames(), ['/', AppRoutes.dashboard]);
+
+      // dashboard -> subject detail -> dashboard again: depth must
+      // stay the same, with exactly one dashboard route.
+      await tester.tap(find.text('Open Subject Mock'));
+      await tester.pumpAndSettle();
+      expect(observer.stack.length, 3);
+
+      await goToDashboardFromSubjectDetail();
+      expect(find.text('Dashboard Mock'), findsOneWidget);
+      expect(routeNames(), ['/', AppRoutes.dashboard]);
+      expect(
+        observer.stack
+            .where((r) => r.settings.name == AppRoutes.dashboard)
+            .length,
+        1,
+      );
     });
 
     testWidgets('session details dialog shows session info with correct answers', (tester) async {

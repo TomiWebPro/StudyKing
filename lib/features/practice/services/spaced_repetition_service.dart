@@ -232,24 +232,35 @@ class SpacedRepetitionService {
     }
   }
 
-  /// Get subject due count
-  Future<Result<int>> getSubjectDueCount(String subjectId) async {
+  /// Get due counts for every subject in a single pass over the question
+  /// box (#2297): one iteration of `box.values`, no copy, instead of
+  /// copying and scanning the whole box once per subject.
+  Future<Result<Map<String, int>>> getDueCountsBySubject({DateTime? asOf}) async {
     try {
       if (!_questionRepo.isOpen) {
         return Result.failure(SpacedRepetitionErrorCode.boxClosed.name);
       }
 
-      final all = _questionRepo.box.values.toList();
-      final now = DateTime.now();
-      final dueCount = all
-          .where((q) =>
-              q.subjectId == subjectId && isDue(q.nextReview, now))
-          .length;
+      final reviewDate = asOf ?? DateTime.now();
+      final counts = <String, int>{};
+      for (final question in _questionRepo.box.values) {
+        if (!isDue(question.nextReview, reviewDate)) continue;
+        counts[question.subjectId] = (counts[question.subjectId] ?? 0) + 1;
+      }
 
-      return Result.success(dueCount);
+      return Result.success(counts);
     } catch (e) {
-      _logger.w('Error getting subject due count', e);
+      _logger.w('getDueCountsBySubject failed', e);
       return Result.failure(e.toString());
     }
+  }
+
+  /// Get subject due count
+  Future<Result<int>> getSubjectDueCount(String subjectId) async {
+    final result = await getDueCountsBySubject();
+    if (result.isFailure) {
+      return Result.failure(result.error);
+    }
+    return Result.success(result.data?[subjectId] ?? 0);
   }
 }

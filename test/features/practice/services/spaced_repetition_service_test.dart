@@ -13,9 +13,13 @@ import 'package:studyking/core/data/repositories/attempt_repository.dart';
 /// In-memory [Box] implementation that backs the fake repositories.
 class _FakeBox<T> implements Box<T> {
   final Map<dynamic, T> _storage = {};
+  int valuesAccessCount = 0;
 
   @override
-  Iterable<T> get values => _storage.values;
+  Iterable<T> get values {
+    valuesAccessCount++;
+    return _storage.values;
+  }
 
   @override
   T? get(dynamic key, {T? defaultValue}) => _storage[key] ?? defaultValue;
@@ -388,6 +392,44 @@ void main() {
     });
   });
 
+  group('SpacedRepetitionService.getDueCountsBySubject (#2297)', () {
+    late FakeQuestionRepository questionRepo;
+    late SpacedRepetitionService service;
+
+    setUp(() {
+      questionRepo = FakeQuestionRepository();
+      service = SpacedRepetitionService(
+        questionRepo: questionRepo,
+        attemptRepo: FakeAttemptRepository(),
+      );
+    });
+
+    test('counts due questions per subject in one box pass', () async {
+      questionRepo._storage['old'] =
+          _makeQuestion('old', nextReview: DateTime(2020, 1, 1));
+      questionRepo._storage['new'] = _makeQuestion('new');
+      questionRepo._storage['future'] =
+          _makeQuestion('future', nextReview: DateTime(2099, 1, 1));
+      questionRepo._storage['other'] = _makeQuestion(
+        'other',
+        nextReview: DateTime(2020, 1, 1),
+        subjectId: 'physics',
+      );
+
+      questionRepo._box.valuesAccessCount = 0;
+      final result =
+          await service.getDueCountsBySubject(asOf: DateTime(2026, 1, 1));
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, {'math': 2, 'physics': 1});
+      expect(questionRepo._box.valuesAccessCount, 1,
+          reason: 'one box snapshot/pass, not one copy per subject');
+      // Agreement with the per-subject badge count.
+      expect((await service.getSubjectDueCount('math')).data, 2);
+      expect((await service.getSubjectDueCount('physics')).data, 1);
+    });
+  });
+
   group('SpacedRepetitionService.removeDueQuestions', () {
     late FakeQuestionRepository questionRepo;
     late SpacedRepetitionService service;
@@ -602,6 +644,13 @@ void main() {
     test('getSubjectDueCount returns typed boxClosed instead of StateError',
         () async {
       final result = await service.getSubjectDueCount('math');
+      expect(result.isFailure, isTrue);
+      expect(result.error, SpacedRepetitionErrorCode.boxClosed.name);
+    });
+
+    test('getDueCountsBySubject returns typed boxClosed instead of StateError',
+        () async {
+      final result = await service.getDueCountsBySubject();
       expect(result.isFailure, isTrue);
       expect(result.error, SpacedRepetitionErrorCode.boxClosed.name);
     });

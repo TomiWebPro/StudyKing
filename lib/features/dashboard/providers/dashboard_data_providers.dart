@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/providers/app_providers.dart';
@@ -19,12 +21,51 @@ import 'package:studyking/features/subjects/providers/subject_repository_provide
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider, sourceRepositoryProvider;
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart' show SyllabusGoal;
-import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, activePlanIdProvider;
+import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, activePlanIdProvider, clockProvider;
 import 'package:studyking/features/planner/services/mastery_remaining_lessons_estimator.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/providers/service_providers.dart' show learningMethodAnalyticsServiceProvider;
 
 final _dashboardLogger = const Logger('DashboardDataProviders');
+
+/// Local calendar day (midnight) containing [now], built from calendar
+/// fields rather than elapsed-time arithmetic so DST transitions
+/// (23h/25h local days) cannot shift it to a neighbouring day (#2294).
+DateTime dashboardCalendarDay(DateTime now) =>
+    DateTime(now.year, now.month, now.day);
+
+/// Next local calendar midnight after [now]. `day + 1` calendar
+/// construction is DST-safe and normalises month/year overflow.
+DateTime dashboardNextCalendarMidnight(DateTime now) =>
+    DateTime(now.year, now.month, now.day + 1);
+
+/// Current local calendar day, driven by the injected [clockProvider].
+///
+/// A timer scheduled for the next local midnight updates the state when
+/// the day rolls over, so today-dependent providers watching this
+/// provider recompute after midnight even if the app stays open (#2294).
+/// Tests advance a fake clock past midnight and either set this state
+/// (mirroring the timer callback) or invalidate it to recompute.
+final StateProvider<DateTime> dashboardCalendarDayProvider =
+    StateProvider<DateTime>((ref) {
+  final clock = ref.watch(clockProvider);
+  Timer? timer;
+
+  void scheduleNext() {
+    final now = clock.now();
+    final delay = dashboardNextCalendarMidnight(now).difference(now);
+    timer?.cancel();
+    timer = Timer(delay.isNegative ? Duration.zero : delay, () {
+      ref.read(dashboardCalendarDayProvider.notifier).state =
+          dashboardCalendarDay(clock.now());
+      scheduleNext();
+    });
+  }
+
+  scheduleNext();
+  ref.onDispose(() => timer?.cancel());
+  return dashboardCalendarDay(clock.now());
+});
 
 final dashboardInitProvider = FutureProvider<void>((ref) async {
   final initSteps = [
@@ -67,6 +108,10 @@ final dashboardMasterySnapshotProvider =
 
 final dashboardOverallStatsProvider =
     FutureProvider.family<OverallStats?, String>((ref, studentId) async {
+  // Recompute when the local calendar day rolls over (#2294); the
+  // tracker reads the wall clock at call time, so a midnight rebuild
+  // picks up the new day's daily/weekly windows.
+  ref.watch(dashboardCalendarDayProvider);
   await ref.watch(dashboardInitProvider.future);
   final tracker = ref.watch(dashboardStudyProgressTrackerProvider);
   final result = await tracker.getOverallStats(studentId);
@@ -94,10 +139,12 @@ final dashboardWeeklyTrendProvider =
 final dashboardDailyTrendProvider =
     FutureProvider.family<List<DailyTrendEntry>, String>(
         (ref, studentId) async {
+  final today = ref.watch(dashboardCalendarDayProvider);
   await ref.watch(dashboardInitProvider.future);
   try {
     final tracker = ref.watch(dashboardStudyProgressTrackerProvider);
-    final result = await tracker.getDailyTrend(365, studentId: studentId);
+    final result = await tracker.getDailyTrend(365,
+        studentId: studentId, now: today);
     final trend = result.data ?? [];
     return trend.map((m) => DailyTrendEntry(
       date: DateTime.parse(m['date'] as String),
@@ -115,10 +162,16 @@ final dashboardDailyTrendProvider =
 
 final dashboardFocusStatsProvider =
     FutureProvider.family<FocusTodayStats?, String>((ref, studentId) async {
+  final today = ref.watch(dashboardCalendarDayProvider);
   await ref.watch(dashboardInitProvider.future);
   try {
     final sessionRepo = ref.watch(sessionRepositoryProvider);
-    final todayResult = await sessionRepo.getByDate(DateTime.now());
+    final todayResult = await sessionRepo.getByDate(today);
+    if (todayResult.isFailure) {
+      _dashboardLogger.w(
+          'Failed to get focus stats for $today: ${todayResult.error}');
+      return null;
+    }
     final todaySessions = todayResult.data ?? [];
     final focusToday = todaySessions.where((s) => s.type == SessionType.focus).toList();
     if (focusToday.isEmpty) return null;
@@ -245,15 +298,28 @@ final dashboardDueReviewsProvider =
     final subjectRepo = ref.watch(subjectRepositoryProvider);
     final srService = ref.watch(spacedRepetitionServiceProvider);
     final subjectsResult = await subjectRepo.getAll();
+    if (subjectsResult.isFailure) {
+      _dashboardLogger.w(
+          'Failed to load subjects for due reviews: ${subjectsResult.error}');
+      throw StateError(subjectsResult.error ?? 'unknown error');
+    }
     final subjects = subjectsResult.data ?? [];
+    if (subjects.isEmpty) {
+      return DueReviewsData(totalDue: 0, subjectBreakdown: const []);
+    }
+
+    // Single box pass for all subjects (#2297) instead of one
+    // `getSubjectDueCount` copy/scan of the question box per subject.
+    final dueCountsResult = await srService.getDueCountsBySubject();
+    if (dueCountsResult.isFailure) {
+      _dashboardLogger.w(
+          'Failed to load due counts by subject: ${dueCountsResult.error}');
+      throw StateError(dueCountsResult.error ?? 'unknown error');
+    }
+    final dueCounts = dueCountsResult.data ?? <String, int>{};
 
     int totalDue = 0;
     final breakdown = <SubjectDueCount>[];
-    final dueCounts = <String, int>{};
-    for (final subject in subjects) {
-      final result = await srService.getSubjectDueCount(subject.id);
-      dueCounts[subject.id] = result.data ?? 0;
-    }
     for (final subject in subjects) {
       final count = dueCounts[subject.id] ?? 0;
       totalDue += count;
