@@ -566,6 +566,56 @@ void main() {
       );
     });
 
+    group('indirect /Kids array (#2316)', () {
+      test('extracts text when /Kids is an indirect array', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithIndirectKids(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('IndirectKidsText'));
+        expect(data.pageCount, 1);
+      });
+    });
+
+    group('object streams (#2315)', () {
+      test('extracts text with catalog/pages inside an ObjStm', () async {
+        final result = await extractor.extractFromBytes(_buildPdfWithObjStm());
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('ObjStmText'));
+        expect(data.pageCount, 1);
+      });
+
+      test('reads /Root from an XRef stream dictionary', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithObjStmAndXRefRoot(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('XRefRootText'));
+        expect(data.pageCount, 1);
+      });
+    });
+
+    group('huge bfrange cap (#2317)', () {
+      test('completes quickly with an enormous bfrange', () async {
+        final stopwatch = Stopwatch()..start();
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithHugeBfrange(),
+        );
+        stopwatch.stop();
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Hello'));
+        expect(
+          stopwatch.elapsed,
+          lessThan(const Duration(seconds: 10)),
+          reason: 'huge bfrange expansion must be capped',
+        );
+      });
+    });
+
     group('extractFromFile', () {
       test('returns file_not_found for missing file', () async {
         final result = await extractor.extractFromFile('/nonexistent/file.pdf');
@@ -759,6 +809,129 @@ Uint8List _buildPdfWithCidText({required bool withToUnicode}) {
         '/Resources << /Font << /F1 5 0 R >> >> >>',
     _streamBody('', content.codeUnits),
     fontBody,
+    '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FakeCID '
+        '/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) '
+        '/Supplement 0 >> /CIDToGIDMap /Identity >>',
+    _streamBody('', cmap.codeUnits),
+  ]);
+}
+
+/// One-page PDF whose `/Kids 7 0 R` is an indirect array object (#2316);
+/// object 7 holds `[3 0 R]`.
+Uint8List _buildPdfWithIndirectKids() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids 7 0 R /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    _streamBody('', 'BT /F1 12 Tf (IndirectKidsText) Tj ET'.codeUnits),
+    '<< >>',
+    '<< >>',
+    '[3 0 R]',
+  ]);
+}
+
+/// One-page PDF with the catalog (1) and pages node (2) packed into a
+/// FlateDecode object stream (6), qpdf-style (#2315). Objects 3-5 stay
+/// literal; the classic trailer still declares `/Root 1 0 R`.
+Uint8List _buildPdfWithObjStm() {
+  const catalogBody = '<< /Type /Catalog /Pages 2 0 R >>';
+  const pagesBody = '<< /Type /Pages /Kids [3 0 R] /Count 1 >>';
+  final header = '1 0 2 ${catalogBody.length + 1} ';
+  final plain = '$header$catalogBody $pagesBody';
+  final compressed = const ZLibEncoder().encode(plain.codeUnits);
+  // Objects 1-2 exist ONLY inside the ObjStm (6); emitting literal
+  // placeholders for them would shadow the embedded ones.
+  final bodies = <int, String>{
+    3: '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    4: _streamBody('', 'BT /F1 12 Tf (ObjStmText) Tj ET'.codeUnits),
+    5: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    6: _streamBody(
+      '/Type /ObjStm /N 2 /First ${header.length} /Filter /FlateDecode',
+      compressed,
+    ),
+  };
+  final buffer = StringBuffer('%PDF-1.5\n');
+  bodies.forEach((objNum, body) {
+    buffer.writeln('$objNum 0 obj');
+    buffer.writeln(body);
+    buffer.writeln('endobj');
+  });
+  buffer.writeln('trailer');
+  buffer.writeln('<< /Root 1 0 R >>');
+  buffer.writeln('startxref');
+  buffer.writeln('0');
+  buffer.writeln('%%EOF');
+  return Uint8List.fromList(buffer.toString().codeUnits);
+}
+
+/// Like [_buildPdfWithObjStm] but with no classic trailer: `/Root` is
+/// declared only in the dictionary of a literal `/Type /XRef` stream
+/// object (7), exercising the xref-stream root lookup (#2315).
+Uint8List _buildPdfWithObjStmAndXRefRoot() {
+  const catalogBody = '<< /Type /Catalog /Pages 2 0 R >>';
+  const pagesBody = '<< /Type /Pages /Kids [3 0 R] /Count 1 >>';
+  final header = '1 0 2 ${catalogBody.length + 1} ';
+  final plain = '$header$catalogBody $pagesBody';
+  final compressed = const ZLibEncoder().encode(plain.codeUnits);
+  // Objects 1-2 exist ONLY inside the ObjStm (6).
+  final bodies = <int, String>{
+    3: '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    4: _streamBody('', 'BT /F1 12 Tf (XRefRootText) Tj ET'.codeUnits),
+    5: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    6: _streamBody(
+      '/Type /ObjStm /N 2 /First ${header.length} /Filter /FlateDecode',
+      compressed,
+    ),
+    7: _streamBody('/Type /XRef /Size 8 /Root 1 0 R /W [1 4 2]', const [0, 0]),
+  };
+  final buffer = StringBuffer('%PDF-1.5\n');
+  bodies.forEach((objNum, body) {
+    buffer.writeln('$objNum 0 obj');
+    buffer.writeln(body);
+    buffer.writeln('endobj');
+  });
+  buffer.writeln('startxref');
+  buffer.writeln('0');
+  buffer.writeln('%%EOF');
+  return Uint8List.fromList(buffer.toString().codeUnits);
+}
+
+/// One-page CID PDF whose `/ToUnicode` CMap declares a maliciously huge
+/// `bfrange` (`<00000000> <FFFFFFFF> <0041>`, ~4.3B entries) alongside the
+/// real `bfchar` mappings used by the content (#2317). Extraction must
+/// cap the expansion instead of iterating billions of times.
+Uint8List _buildPdfWithHugeBfrange() {
+  const content = 'BT /F1 24 Tf [<00010002000300040005>] TJ ET';
+  final cmap = <String>[
+    '/CIDInit /ProcSet findresource begin',
+    '12 dict begin',
+    'begincmap',
+    '1 begincodespacerange',
+    '<0000> <FFFF>',
+    'endcodespacerange',
+    '5 beginbfchar',
+    '<0001> <0048>',
+    '<0002> <0065>',
+    '<0003> <006C>',
+    '<0004> <006C>',
+    '<0005> <006F>',
+    'endbfchar',
+    '1 beginbfrange',
+    '<00000000> <FFFFFFFF> <0041>',
+    'endbfrange',
+    'endcmap',
+    'end',
+    'end',
+  ].join('\n');
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    '<< /Type /Font /Subtype /Type0 /BaseFont /FakeCID '
+        '/Encoding /Identity-H /DescendantFonts [6 0 R] '
+        '/ToUnicode 7 0 R >>',
     '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FakeCID '
         '/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) '
         '/Supplement 0 >> /CIDToGIDMap /Identity >>',
