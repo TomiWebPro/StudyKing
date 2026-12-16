@@ -575,6 +575,18 @@ void main() {
         expect(result.isFailure, isTrue);
         expect(result.error, contains('Lesson_not_found'));
       });
+
+      test('returns the intended failure instead of throwing when the box is closed', () async {
+        final closedRepo = LessonRepository();
+
+        final result = await closedRepo.setValidationStatus(
+          'any-lesson',
+          ValidationStatus.approved,
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'Lesson_box_not_open');
+      });
     });
   });
 
