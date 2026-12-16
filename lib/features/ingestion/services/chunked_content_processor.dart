@@ -336,6 +336,13 @@ class ChunkedContentProcessor {
         }
       }
 
+      // #2482: a cancel during the per-chunk loop must stop the run before
+      // the consolidation call; never spend an LLM call after cancellation.
+      if (_cancelled) {
+        _logger.i('Consolidation skipped: processing was cancelled');
+        return Result.failure('Pipeline cancelled');
+      }
+
       if (chunkSummaries.isEmpty) {
         _logger.w('Failed to generate consolidated summary: no chunk summaries produced');
         return Result.failure('No chunk summaries produced');
@@ -350,12 +357,13 @@ class ChunkedContentProcessor {
       );
 
       try {
-        final result = await _llmService.chat(
+        // #2482: consolidation is a normal LLM call and must get the same
+        // transient-failure retry as the per-chunk calls.
+        final result = await _chatWithRetry(
           message: consolidatedPrompt,
           modelId: modelId,
           systemPrompt: l10n.summarizeSystemPrompt,
           feature: _feature,
-          taskType: _feature,
         );
         if (result.isFailure) {
           _logger.w('Summary consolidation failed: ${result.error}');

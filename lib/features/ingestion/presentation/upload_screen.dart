@@ -19,6 +19,7 @@ import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class UploadScreen extends ConsumerStatefulWidget {
@@ -46,6 +47,11 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   final _titleController = TextEditingController();
   final _contentController = TextEditingController();
   final _urlController = TextEditingController();
+
+  /// Metadata captured by the last successful Fetch & Scrape, kept only
+  /// while [_scrapedMetadataUrl] still matches the submitted URL (#2483).
+  PageMetadata? _scrapedMetadata;
+  String? _scrapedMetadataUrl;
 
   String? _selectedSubjectId;
   List<Subject> _subjects = [];
@@ -385,8 +391,17 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       if (!mounted) return;
       final l10n = AppLocalizations.of(context)!;
       if (result.isSuccess && result.data != null) {
+        final page = result.data!;
         setState(() {
-          _contentController.text = result.data!;
+          _contentController.text = page.content;
+          // Prefill the required title from the page's own metadata so the
+          // student does not have to retype it (#2483).
+          final pageTitle = page.metadata.title?.trim() ?? '';
+          if (_titleController.text.trim().isEmpty && pageTitle.isNotEmpty) {
+            _titleController.text = pageTitle;
+          }
+          _scrapedMetadata = page.metadata;
+          _scrapedMetadataUrl = url;
         });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.urlFetchSuccess)),
@@ -419,6 +434,12 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     final content = _useUrlInput
         ? _urlController.text.trim()
         : _contentController.text.trim();
+    // Only attach scraped metadata when it belongs to the URL being
+    // submitted; an edited URL must not inherit the previous page's title
+    // or canonical URL (#2483).
+    final pageMetadata = _useUrlInput && _scrapedMetadataUrl == content
+        ? _scrapedMetadata
+        : null;
 
     // The title is required on every path, including bulk file upload,
     // which returns before the legacy required-fields guard below.
@@ -584,6 +605,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           generationModelId: generationModelId,
           subjectId: _selectedSubjectId ?? '',
           sourceUrl: _useUrlInput ? content : '',
+          pageMetadata: pageMetadata,
           possibleTopics: possibleTopics,
           generateQuestions: _generateQuestions,
           generateLessons: _generateLessons,
@@ -625,6 +647,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           studentId: widget.fixedStudentId ?? (ref.read(studentIdServiceProvider).getStudentId().data ?? ''),
           subjectId: _selectedSubjectId ?? '',
           sourceUrl: _useUrlInput ? content : '',
+          pageMetadata: pageMetadata,
         );
         if (!mounted) return;
         if (result.isFailure) {
@@ -651,6 +674,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         _titleController.clear();
         _contentController.clear();
         _urlController.clear();
+        _scrapedMetadata = null;
+        _scrapedMetadataUrl = null;
         _selectedFiles = [];
         _useFilePicker = false;
       });

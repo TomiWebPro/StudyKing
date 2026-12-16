@@ -458,6 +458,52 @@ void main() {
       // "3.14" starts mid-line, not at start of a paragraph, so should not be a heading
       expect(result.chunks.first.heading, isNull);
     });
+
+    test('does not treat uncased-script lines as headings (#2592)', () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      // None of these scripts has upper/lower case, so the old
+      // `line == line.toUpperCase()` fallback labelled every short line a
+      // heading.
+      final text = 'これは日本語の普通の段落です。次の文も続きます。\n\n'
+          '短い行\n\n'
+          'مرحبا بالعالم هذا نص عادي';
+
+      final result = await extractor.extractText(
+        rawContent: text,
+        sourceType: SourceType.pdf,
+      );
+
+      expect(result.chunks, isNotEmpty);
+      for (final chunk in result.chunks) {
+        expect(chunk.heading, isNull, reason: 'chunk: ${chunk.text}');
+      }
+    });
+
+    test('keeps a CJK chapter title that comes from document structure (#2592)',
+        () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      // HTML headings survive as Markdown structure, and the chunker then
+      // reads the CJK title as a heading without any locale keyword table.
+      final structured = DocumentExtractor.stripHtmlToText(
+        '<html><body><h1>第1章 導入</h1>'
+        '<p>この章では基礎を学びます。</p></body></html>',
+      );
+      expect(structured, contains('# 第1章 導入'));
+
+      final result = await extractor.extractText(
+        rawContent: structured,
+        sourceType: SourceType.pdf,
+      );
+
+      expect(result.chunks, isNotEmpty);
+      expect(result.chunks.first.heading, '第1章 導入');
+    });
   });
 
   group('DocumentExtractor static helpers', () {
@@ -492,6 +538,14 @@ void main() {
       expect(text, contains('Setup'));
       expect(text, contains('Yes'));
       expect(text, contains('42'));
+    });
+
+    test('stripHtmlToText keeps heading structure as Markdown (#2592)', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><h2>第2章</h2><p>Body text.</p></body></html>',
+      );
+
+      expect(text, contains('## 第2章'));
     });
 
     test('extractPageMetadata parses head metadata', () {
@@ -1025,6 +1079,18 @@ void main() {
         await dir.delete(recursive: true);
       }
     }
+
+    test('Heading N paragraph styles become Markdown headings (#2592)',
+        () async {
+      final text = await extractDocx(
+        '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>'
+        '<w:r><w:t>第1章 導入</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>Body paragraph.</w:t></w:r></w:p>',
+      );
+
+      expect(text, contains('# 第1章 導入'));
+      expect(text, contains('Body paragraph.'));
+    });
 
     test('extracts paragraph inside w:sdt/w:sdtContent (#689)', () async {
       final text = await extractDocx(

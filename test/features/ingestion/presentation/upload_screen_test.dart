@@ -18,6 +18,7 @@ import 'package:studyking/features/ingestion/data/repositories/source_repository
 import 'package:studyking/features/ingestion/presentation/upload_screen.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/features/questions/services/question_validator.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
@@ -104,6 +105,8 @@ class _FakeContentPipeline extends ContentPipeline {
   SourceType? lastSourceType;
   bool fetchAndScrapeUrlCalled = false;
   String? lastFetchUrl;
+  PageMetadata fetchAndScrapeMetadata = const PageMetadata();
+  PageMetadata? lastPageMetadata;
   bool? lastGenerateSlideDecks;
   bool fetchAndScrapeReturnsSuccess = true;
   String? fetchAndScrapeContent;
@@ -120,6 +123,7 @@ class _FakeContentPipeline extends ContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
   }) async {
     if (processUploadShouldThrow) {
       throw Exception('Network error');
@@ -130,6 +134,7 @@ class _FakeContentPipeline extends ContentPipeline {
     lastContent = content;
     lastSourceType = type;
     lastSourceUrl = sourceUrl;
+    lastPageMetadata = pageMetadata;
     return Result.success(Source(
       id: 'src_test',
       title: title,
@@ -153,6 +158,7 @@ class _FakeContentPipeline extends ContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -174,6 +180,7 @@ class _FakeContentPipeline extends ContentPipeline {
     lastContent = content;
     lastSourceType = type;
     lastSourceUrl = sourceUrl;
+    lastPageMetadata = pageMetadata;
     return Result.success(Source(
       id: existingSourceId ?? 'src_test',
       title: title,
@@ -184,12 +191,14 @@ class _FakeContentPipeline extends ContentPipeline {
   }
 
   @override
-  Future<Result<String>> fetchAndScrapeUrl(String url) async {
+  Future<Result<ScrapedPage>> fetchAndScrapeUrl(String url) async {
     fetchAndScrapeUrlCalled = true;
     lastFetchUrl = url;
     if (fetchAndScrapeReturnsSuccess) {
-      return Result.success(
-          fetchAndScrapeContent ?? 'Fetched content for $url');
+      return Result.success(ScrapedPage(
+        content: fetchAndScrapeContent ?? 'Fetched content for $url',
+        metadata: fetchAndScrapeMetadata,
+      ));
     } else {
       return Result.failure('Server error');
     }
@@ -208,6 +217,7 @@ class _FailingPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
   }) async {
     return Result.failure('Upload failed: server error');
   }
@@ -226,6 +236,7 @@ class _FailingPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -260,6 +271,7 @@ class _ErrorPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
   }) async {
     processUploadCalled = true;
     return Result.failure(errorToReturn);
@@ -279,6 +291,7 @@ class _ErrorPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -309,6 +322,7 @@ class _DelayedPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
   }) async {
     processUploadCalled = true;
     await completer.future;
@@ -335,6 +349,7 @@ class _DelayedPipeline extends _FakeContentPipeline {
     String syllabusId = '',
     String sourceUrl = '',
     String language = '',
+    PageMetadata? pageMetadata,
     List<String> possibleTopics = const [],
     bool generateQuestions = false,
     bool generateLessons = false,
@@ -360,7 +375,7 @@ class _DelayedPipeline extends _FakeContentPipeline {
 
 class _ThrowingFetchPipeline extends _FakeContentPipeline {
   @override
-  Future<Result<String>> fetchAndScrapeUrl(String url) async {
+  Future<Result<ScrapedPage>> fetchAndScrapeUrl(String url) async {
     throw Exception('Network error');
   }
 }
@@ -996,6 +1011,49 @@ void main() {
 
         expect(pipeline.fetchAndScrapeUrlCalled, isTrue);
         expect(pipeline.lastFetchUrl, 'https://example.com/notes');
+      });
+
+      testWidgets(
+          'prefills the title from scraped metadata and passes it to the pipeline',
+          (tester) async {
+        final pipeline = _FakeContentPipeline()
+          ..fetchAndScrapeMetadata = const PageMetadata(
+            title: 'Scraped page title',
+            canonicalUrl: 'https://example.com/notes',
+          );
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+
+        await enterTextInLastField(tester, 'https://example.com/notes');
+        await tester.tap(find.text('Fetch & Scrape'));
+        await tester.pump();
+
+        // The required title is prefilled from the page's own metadata.
+        expect(
+          tester
+              .widget<TextField>(find.byType(TextField).first)
+              .controller!
+              .text,
+          'Scraped page title',
+        );
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+
+        expect(pipeline.processFullPipelineCalled, isTrue);
+        expect(pipeline.lastPageMetadata, isNotNull);
+        expect(
+          pipeline.lastPageMetadata!.canonicalUrl,
+          'https://example.com/notes',
+        );
       });
 
       testWidgets('shows success snackbar after successful URL fetch',
