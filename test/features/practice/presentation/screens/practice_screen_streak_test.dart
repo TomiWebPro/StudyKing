@@ -6,7 +6,7 @@ import 'package:studyking/features/practice/presentation/screens/practice_screen
 /// True when the local zone observes the 2026-03-29 spring-forward
 /// (a 23h day), e.g. Europe/Berlin. The DST regression tests below
 /// can only reproduce the elapsed-time bug under such a zone; in
-/// zones without the transition they are skipped.
+/// zones without the transition they are reported as skipped.
 bool _zoneObservesBerlinSpringForward() {
   return DateTime(2026, 3, 30).difference(DateTime(2026, 3, 29)) ==
       const Duration(hours: 23);
@@ -18,6 +18,14 @@ bool _zoneObservesBerlinFallBack() {
   return DateTime(2026, 10, 26).difference(DateTime(2026, 10, 25)) ==
       const Duration(hours: 25);
 }
+
+/// Skip reason for tests that only reproduce under a DST-observing
+/// zone, or null when the zone observes [observes]. Using `skip:`
+/// (instead of an early `return`) means an unexecuted DST test is
+/// reported as skipped, never as passed (issue #2661).
+String? _skipUnless(bool observes) => observes
+    ? null
+    : 'requires a DST-observing zone; CI runs tests with TZ=Europe/Berlin';
 
 Session _sessionOn(int day, {bool completed = true}) => Session(
       id: 's$day',
@@ -42,7 +50,6 @@ void main() {
       // lands on 2026-03-28 23:00 for i = 2, so the transition
       // day was never tested and the streak broke one day early
       // (reported 2 instead of 3).
-      if (!_zoneObservesBerlinSpringForward()) return;
       final sessions = [
         for (final day in [29, 30, 31]) _sessionOn(day),
       ];
@@ -54,7 +61,7 @@ void main() {
         ),
         3,
       );
-    });
+    }, skip: _skipUnless(_zoneObservesBerlinSpringForward()));
 
     test('does not count through the spring-forward day when it had no activity',
         () {
@@ -62,7 +69,6 @@ void main() {
       // transition day. The correct streak is 2 (03-31, 03-30). The
       // elapsed-time walk landed i = 2 on 2026-03-28 23:00, matched
       // the 03-28 session, and overcounted to 3.
-      if (!_zoneObservesBerlinSpringForward()) return;
       final sessions = [
         _sessionOn(28),
         _sessionOn(30),
@@ -76,10 +82,9 @@ void main() {
         ),
         2,
       );
-    });
+    }, skip: _skipUnless(_zoneObservesBerlinSpringForward()));
 
     test('counts mastery attempts as activity across the transition', () {
-      if (!_zoneObservesBerlinSpringForward()) return;
       final allMastery = [
         for (final day in [29, 30, 31]) _masteryOn(day),
       ];
@@ -91,13 +96,12 @@ void main() {
         ),
         3,
       );
-    });
+    }, skip: _skipUnless(_zoneObservesBerlinSpringForward()));
 
     test('counts activity on the fall-back transition day', () {
       // Europe/Berlin falls back on 2026-10-25 (25h day). The
       // elapsed-time walk happens to land on 01:00 of the intended
       // day there, but the calendar walk must keep counting it too.
-      if (!_zoneObservesBerlinFallBack()) return;
       final sessions = [
         for (final day in [25, 26, 27])
           Session(
@@ -115,7 +119,7 @@ void main() {
         ),
         3,
       );
-    });
+    }, skip: _skipUnless(_zoneObservesBerlinFallBack()));
 
     test('breaks the streak on the first day without activity', () {
       final sessions = [_sessionOn(30), _sessionOn(31)];

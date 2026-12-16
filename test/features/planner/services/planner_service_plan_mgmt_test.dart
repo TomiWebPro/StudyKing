@@ -16,15 +16,22 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'planner_service_test_helpers.dart';
 
-/// True when the local zone observes the 2026-03-08 US
-/// spring-forward (a 23h day), e.g. America/New_York. The
-/// DST regression test below can only reproduce the
-/// elapsed-time date-skipping under such a zone; in zones
-/// without that transition it is skipped.
-bool _zoneObserves2026UsSpringForward() {
-  return DateTime(2026, 3, 9).difference(DateTime(2026, 3, 8)) ==
+/// True when the local zone observes the 2026-03-29 Berlin
+/// spring-forward (a 23h day), e.g. Europe/Berlin. The DST
+/// regression test below can only reproduce the elapsed-time
+/// date-skipping under such a zone; in zones without that
+/// transition it is reported as skipped.
+bool _zoneObservesBerlinSpringForward() {
+  return DateTime(2026, 3, 30).difference(DateTime(2026, 3, 29)) ==
       const Duration(hours: 23);
 }
+
+/// Skip reason for tests that only reproduce under a DST-observing
+/// zone: an unexecuted DST test must be reported as skipped, never
+/// as passed (issue #2661).
+String? _skipUnlessBerlinSpringForward() => _zoneObservesBerlinSpringForward()
+    ? null
+    : 'requires a DST-observing zone; CI runs tests with TZ=Europe/Berlin';
 
 void main() {
   late String hivePath;
@@ -656,19 +663,17 @@ void main() {
       // Regression: the compressed-plan re-labeling in
       // `adjustPace` dated days with elapsed-time
       // `add(Duration(days: i))`. From a 23:30 anchor
-      // on the eve of the 2026-03-08 spring-forward,
-      // the second compressed day landed on 2026-03-09
-      // 00:30 EDT, skipping the 2026-03-08 transition
+      // on the eve of the 2026-03-29 Berlin spring-forward,
+      // the second compressed day landed on 2026-03-30
+      // 00:30 CEST, skipping the 2026-03-29 transition
       // day.
-      if (!_zoneObserves2026UsSpringForward()) return;
-
       final plan = PersonalLearningPlan(
         studentId: 'test-student',
-        generatedAt: DateTime(2026, 3, 7, 23, 30),
+        generatedAt: DateTime(2026, 3, 28, 23, 30),
         dailyPlans: [
           for (var i = 0; i < 3; i++)
             DailyPlan(
-              date: DateTime(2026, 3, 7 + i, 23, 30),
+              date: DateTime(2026, 3, 28 + i, 23, 30),
               dayNumber: i + 1,
               priorityTopics: [
                 PlannedTopic(
@@ -709,9 +714,9 @@ void main() {
       // days; both must keep consecutive calendar dates.
       final compressed = loaded.data!.dailyPlans;
       expect(compressed, hasLength(2));
-      expect(compressed[0].date.isSameDay(DateTime(2026, 3, 7)), isTrue);
-      expect(compressed[1].date.isSameDay(DateTime(2026, 3, 8)), isTrue);
-    });
+      expect(compressed[0].date.isSameDay(DateTime(2026, 3, 28)), isTrue);
+      expect(compressed[1].date.isSameDay(DateTime(2026, 3, 29)), isTrue);
+    }, skip: _skipUnlessBerlinSpringForward());
 
     test('returns failure when oldTarget is zero', () async {
       final now = DateTime.now();

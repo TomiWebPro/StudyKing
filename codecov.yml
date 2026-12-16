@@ -1,0 +1,6 @@
+# Coverage tracks hand-written code only (#2687): generated localizations and
+# codegen adapters (`*.g.dart`) are loaded by the suite but are not edited by
+# anyone, so counting them diluted regressions in real sources.
+ignore:
+  - "lib/l10n/generated/**"
+  - "**/*.g.dart"

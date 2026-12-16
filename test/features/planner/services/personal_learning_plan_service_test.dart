@@ -29,15 +29,22 @@ import 'package:studyking/features/subjects/data/models/topic_dependency_model.d
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'package:studyking/l10n/generated/app_localizations_es.dart';
 
-/// True when the local zone observes the 2026-03-08 US
-/// spring-forward (a 23h day), e.g. America/New_York. The
-/// DST regression test below can only reproduce the
-/// elapsed-time window bug under such a zone; in zones
-/// without that transition it is skipped.
-bool _zoneObserves2026UsSpringForward() {
-  return DateTime(2026, 3, 9).difference(DateTime(2026, 3, 8)) ==
+/// True when the local zone observes the 2026-03-29 Berlin
+/// spring-forward (a 23h day), e.g. Europe/Berlin. The DST
+/// regression tests below can only reproduce the elapsed-time
+/// window bug under such a zone; in zones without that
+/// transition they are reported as skipped.
+bool _zoneObservesBerlinSpringForward() {
+  return DateTime(2026, 3, 30).difference(DateTime(2026, 3, 29)) ==
       const Duration(hours: 23);
 }
+
+/// Skip reason for tests that only reproduce under a DST-observing
+/// zone: an unexecuted DST test must be reported as skipped, never
+/// as passed (issue #2661).
+String? _skipUnlessBerlinSpringForward() => _zoneObservesBerlinSpringForward()
+    ? null
+    : 'requires a DST-observing zone; CI runs tests with TZ=Europe/Berlin';
 
 /// Clock that always reports [fixed], for pinning the
 /// generation anchor in DST regression tests.
@@ -492,13 +499,11 @@ void main() {
       test('generates consecutive calendar dates across spring-forward', () async {
         // Regression: the empty-mastery plan dated its daily
         // plans with elapsed-time `add(Duration(days: n))`.
-        // Anchored at 23:30 on the eve of the 2026-03-08
-        // spring-forward, each elapsed day crosses the +1h
-        // shift, so the transition day itself (2026-03-08,
-        // a 23h day) was never scheduled and the plan ran
-        // one calendar day long.
-        if (!_zoneObserves2026UsSpringForward()) return;
-
+        // Anchored at 23:30 on the eve of the 2026-03-29
+        // Berlin spring-forward, each elapsed day crosses the
+        // +1h shift, so the transition day itself
+        // (2026-03-29, a 23h day) was never scheduled and the
+        // plan ran one calendar day long.
         mockRepo.injectedMasteryStates = [];
         final dstService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(mockRepo),
@@ -506,7 +511,7 @@ void main() {
           topicRepository: mockTopicRepo,
           config: PlanGenerationConfig(planDurationDays: 3),
           l10n: AppLocalizationsEn(),
-          clock: _FixedClock(DateTime(2026, 3, 7, 23, 30)),
+          clock: _FixedClock(DateTime(2026, 3, 28, 23, 30)),
         );
 
         final result = await dstService.generatePlan(
@@ -517,12 +522,12 @@ void main() {
         expect(result.isSuccess, isTrue);
         final dates = result.data!.dailyPlans.map((d) => d.date).toList();
         expect(dates, hasLength(3));
-        expect(dates[0].isSameDay(DateTime(2026, 3, 7)), isTrue);
-        // Pre-fix, elapsed +24h from 23:30 EST landed on
-        // 2026-03-09 00:30 EDT, skipping 2026-03-08 entirely.
-        expect(dates[1].isSameDay(DateTime(2026, 3, 8)), isTrue);
-        expect(dates[2].isSameDay(DateTime(2026, 3, 9)), isTrue);
-      });
+        expect(dates[0].isSameDay(DateTime(2026, 3, 28)), isTrue);
+        // Pre-fix, elapsed +24h from 23:30 CET landed on
+        // 2026-03-30 00:30 CEST, skipping 2026-03-29 entirely.
+        expect(dates[1].isSameDay(DateTime(2026, 3, 29)), isTrue);
+        expect(dates[2].isSameDay(DateTime(2026, 3, 30)), isTrue);
+      }, skip: _skipUnlessBerlinSpringForward());
 
       test('returns failure when mastery states fail', () async {
         final failingRepo = _FailingMasteryGraphRepository();
@@ -1868,16 +1873,14 @@ void main() {
           // measured as redistributeDays and wrongly
           // received extra minutes — one day of
           // over-redistribution.
-          if (!_zoneObserves2026UsSpringForward()) return;
-
-          final today = DateTime(2026, 3, 7);
+          final today = DateTime(2026, 3, 28);
           final plan = PersonalLearningPlan(
             studentId: 'student1',
             generatedAt: today,
             dailyPlans: [
               for (var i = 1; i <= 5; i++)
                 DailyPlan(
-                  date: DateTime(2026, 3, 7 + i), // 03-08 .. 03-12
+                  date: DateTime(2026, 3, 28 + i), // 03-29 .. 04-02
                   dayNumber: i,
                   priorityTopics: [],
                   reviewQuestionIds: [],
@@ -2346,18 +2349,16 @@ void main() {
           expect(saved.summary.estimatedCoverage, 0.4);
           expect(saved.summary.focusAreas, ['focus-a']);
           expect(saved.summary.workloadDistribution, {'mon': 30});
-        });
+        }, skip: _skipUnlessBerlinSpringForward());
 
         test('extends with consecutive calendar dates across spring-forward', () async {
           // Regression: `extendPlan` advanced the extension
           // base with elapsed-time `add(Duration(days: i))`.
-          // From a 23:30 anchor on the eve of the 2026-03-08
-          // spring-forward, the first extension day landed on
-          // 2026-03-09 00:30 EDT, skipping the 2026-03-08
-          // transition day.
-          if (!_zoneObserves2026UsSpringForward()) return;
-
-          final anchor = DateTime(2026, 3, 7, 23, 30);
+          // From a 23:30 anchor on the eve of the 2026-03-29
+          // Berlin spring-forward, the first extension day
+          // landed on 2026-03-30 00:30 CEST, skipping the
+          // 2026-03-29 transition day.
+          final anchor = DateTime(2026, 3, 28, 23, 30);
           final plan = PersonalLearningPlan(
             studentId: 'student1',
             generatedAt: anchor,
@@ -2388,9 +2389,9 @@ void main() {
           expect(result.isSuccess, isTrue);
           final extended = planRepo.storedPlan!.dailyPlans;
           expect(extended, hasLength(3));
-          expect(extended[1].date.isSameDay(DateTime(2026, 3, 8)), isTrue);
-          expect(extended[2].date.isSameDay(DateTime(2026, 3, 9)), isTrue);
-        });
+          expect(extended[1].date.isSameDay(DateTime(2026, 3, 29)), isTrue);
+          expect(extended[2].date.isSameDay(DateTime(2026, 3, 30)), isTrue);
+        }, skip: _skipUnlessBerlinSpringForward());
 
         test('returns success when no plan exists', () async {
           final result = await svc.extendPlan('student1', 2);

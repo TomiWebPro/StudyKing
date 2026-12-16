@@ -14,13 +14,13 @@ import 'package:studyking/features/planner/presentation/widgets/pace_adjustment_
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-/// True when the local zone observes the 2026-03-08 US
-/// spring-forward (a 23h day), e.g. America/New_York. The
+/// True when the local zone observes the 2026-03-29 Berlin
+/// spring-forward (a 23h day), e.g. Europe/Berlin. The
 /// estimated-finish DST regression below can only reproduce the
 /// elapsed-time date-skipping under such a zone; in zones without
-/// that transition it is skipped.
-bool _zoneObserves2026UsSpringForward() {
-  return DateTime(2026, 3, 9).difference(DateTime(2026, 3, 8)) ==
+/// that transition it is reported as skipped.
+bool _zoneObservesBerlinSpringForward() {
+  return DateTime(2026, 3, 30).difference(DateTime(2026, 3, 29)) ==
       const Duration(hours: 23);
 }
 
@@ -287,19 +287,18 @@ void main() {
         '24h periods, across spring-forward', (tester) async {
       // Regression: _estimateCompletionDate advanced the plan's first
       // date with elapsed-time `add(Duration(days: n))`. Anchored at
-      // 23:30 on the eve of the 2026-03-08 spring-forward, one elapsed
-      // day crosses the +1h shift and lands on 2026-03-09 00:30 EDT,
-      // skipping the transition day — so a 1-day plan showed a finish
-      // date of March 9 instead of the correct March 8.
-      if (!_zoneObserves2026UsSpringForward()) return;
-
+      // 23:30 on the eve of the 2026-03-29 Berlin spring-forward, one
+      // elapsed day crosses the +1h shift and lands on 2026-03-30
+      // 00:30 CEST, skipping the transition day — so a 1-day plan
+      // showed a finish date of March 30 instead of the correct
+      // March 29.
       final plan = PersonalLearningPlan(
         studentId: 'student-1',
         planId: 'plan-dst',
-        generatedAt: DateTime(2026, 3, 7, 23, 30),
+        generatedAt: DateTime(2026, 3, 28, 23, 30),
         dailyPlans: [
           DailyPlan(
-            date: DateTime(2026, 3, 7, 23, 30),
+            date: DateTime(2026, 3, 28, 23, 30),
             dayNumber: 1,
             priorityTopics: [],
             reviewQuestionIds: [],
@@ -343,13 +342,15 @@ void main() {
 
       // targetMinutesPerDay = 60 -> 1.0 h/day; totalMinutes = 60 ->
       // daysNeeded = ceil(60 / (1 * 60)) = 1, so the finish is the
-      // calendar day after the 2026-03-07 anchor: 2026-03-08. Under
-      // the old elapsed-time arithmetic it landed on 2026-03-09.
-      final mar8 = DateFormat.yMd('en').format(DateTime(2026, 3, 8));
-      final mar9 = DateFormat.yMd('en').format(DateTime(2026, 3, 9));
-      expect(find.textContaining(mar8), findsOneWidget);
-      expect(find.textContaining(mar9), findsNothing);
-    });
+      // calendar day after the 2026-03-28 anchor: 2026-03-29. Under
+      // the old elapsed-time arithmetic it landed on 2026-03-30.
+      final mar29 = DateFormat.yMd('en').format(DateTime(2026, 3, 29));
+      final mar30 = DateFormat.yMd('en').format(DateTime(2026, 3, 30));
+      expect(find.textContaining(mar29), findsOneWidget);
+      expect(find.textContaining(mar30), findsNothing);
+      // testWidgets only accepts a bool skip; the reason lives in the
+      // helper's doc: requires a DST-observing zone (CI: TZ=Europe/Berlin).
+    }, skip: !_zoneObservesBerlinSpringForward());
 
     testWidgets('dragging a per-subject slider updates that subject goal, '
         'not the global pace', (tester) async {

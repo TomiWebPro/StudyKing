@@ -14,15 +14,22 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'planner_service_test_helpers.dart';
 
-/// True when the local zone observes the 2026-03-08 US
-/// spring-forward (a 23h day), e.g. America/New_York.
+/// True when the local zone observes the 2026-03-29 Berlin
+/// spring-forward (a 23h day), e.g. Europe/Berlin.
 /// The DST regression tests below can only reproduce the
 /// elapsed-time date-skipping under such a zone; in zones
-/// without that transition they are skipped.
-bool _zoneObserves2026UsSpringForward() {
-  return DateTime(2026, 3, 9).difference(DateTime(2026, 3, 8)) ==
+/// without that transition they are reported as skipped.
+bool _zoneObservesBerlinSpringForward() {
+  return DateTime(2026, 3, 30).difference(DateTime(2026, 3, 29)) ==
       const Duration(hours: 23);
 }
+
+/// Skip reason for tests that only reproduce under a DST-observing
+/// zone: an unexecuted DST test must be reported as skipped, never
+/// as passed (issue #2661).
+String? _skipUnlessBerlinSpringForward() => _zoneObservesBerlinSpringForward()
+    ? null
+    : 'requires a DST-observing zone; CI runs tests with TZ=Europe/Berlin';
 
 /// Clock that always reports [fixed], for pinning the
 /// roadmap-creation anchor in DST regression tests.
@@ -303,13 +310,11 @@ void main() {
       // Regression: `createRoadmap` advanced the target
       // date and milestone deadlines with elapsed-time
       // `add(Duration(days: n))`. Anchored at 23:30 on
-      // the eve of the 2026-03-08 spring-forward, each
-      // elapsed day crosses the +1h shift, so a 14-day
-      // roadmap reported a 2026-03-22 target and
-      // 2026-03-15/2026-03-22 deadlines — each one
+      // the eve of the 2026-03-29 Berlin spring-forward,
+      // each elapsed day crosses the +1h shift, so a 14-day
+      // roadmap reported a 2026-04-12 target and
+      // 2026-04-05/2026-04-12 deadlines — each one
       // calendar day late.
-      if (!_zoneObserves2026UsSpringForward()) return;
-
       final dstService = createPlannerService(
         repository: masteryRepo,
         topicRepository: topicRepo,
@@ -324,7 +329,7 @@ void main() {
           topicRepository: topicRepo,
           masteryRepository: masteryRepo,
         ),
-        clock: _FixedClock(DateTime(2026, 3, 7, 23, 30)),
+        clock: _FixedClock(DateTime(2026, 3, 28, 23, 30)),
       );
 
       final roadmap = await dstService.createRoadmap(
@@ -335,14 +340,14 @@ void main() {
 
       expect(roadmap.data, isNotNull);
       final target = roadmap.data!.targetCompletionDate!;
-      // 14 calendar days after 2026-03-07 is 2026-03-21.
-      expect(target.isSameDay(DateTime(2026, 3, 21)), isTrue);
+      // 14 calendar days after 2026-03-28 is 2026-04-11.
+      expect(target.isSameDay(DateTime(2026, 4, 11)), isTrue);
       // Two weekly milestones, 7 and 14 calendar days out.
       final deadlines =
           roadmap.data!.milestones.map((m) => m.deadline).toList();
-      expect(deadlines[0].isSameDay(DateTime(2026, 3, 14)), isTrue);
-      expect(deadlines[1].isSameDay(DateTime(2026, 3, 21)), isTrue);
-    });
+      expect(deadlines[0].isSameDay(DateTime(2026, 4, 4)), isTrue);
+      expect(deadlines[1].isSameDay(DateTime(2026, 4, 11)), isTrue);
+    }, skip: _skipUnlessBerlinSpringForward());
   });
 
   group('toggleMilestoneCompletion', () {
@@ -453,8 +458,6 @@ void main() {
       // which lands one calendar day late when the anchor's
       // time-of-day is at/after 23:00 on the eve of a
       // spring-forward transition.
-      if (!_zoneObserves2026UsSpringForward()) return;
-
       final roadmap = await service.createRoadmap(
         goal: 'Original goal',
         days: 14,
@@ -476,7 +479,7 @@ void main() {
           topicRepository: topicRepo,
           masteryRepository: masteryRepo,
         ),
-        clock: _FixedClock(DateTime(2026, 3, 7, 23, 30)),
+        clock: _FixedClock(DateTime(2026, 3, 28, 23, 30)),
       );
 
       final updated = await dstService.updateRoadmap(
@@ -487,15 +490,15 @@ void main() {
       );
 
       expect(updated.data, isNotNull);
-      // 14 calendar days after the 2026-03-07 23:30
-      // anchor is 2026-03-21, not the 2026-03-22 that
+      // 14 calendar days after the 2026-03-28 23:30
+      // anchor is 2026-04-11, not the 2026-04-12 that
       // elapsed-time arithmetic produced.
       expect(
         updated.data!.targetCompletionDate!
-            .isSameDay(DateTime(2026, 3, 21)),
+            .isSameDay(DateTime(2026, 4, 11)),
         isTrue,
       );
-    });
+    }, skip: _skipUnlessBerlinSpringForward());
 
     test('returns null when roadmap does not exist', () async {
       final result = await service.updateRoadmap(

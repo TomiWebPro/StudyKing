@@ -9,6 +9,38 @@ on:
   pull_request:
 
 jobs:
+  # `flutter test` only compiles the Dart VM test targets: nothing in CI ever
+  # built the app, so web-conditional code and the platform hosts could break
+  # undetected (#2689). The platform directories are gitignored, so they are
+  # generated first. Web and Android are the gated targets; the macOS/iOS
+  # hosts would need a macos runner and are out of scope here.
+  build:
+    runs-on: ubuntu-latest
+    # Architect direction on #2689: start non-blocking (the job still shows
+    # red when a build breaks) and make it required once it has been green.
+    continue-on-error: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Generate platform hosts (gitignored)
+        run: flutter create --platforms=web,android .
+
+      - name: Build web
+        run: flutter build web
+
+      - name: Build Android debug APK
+        run: flutter build apk --debug
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -35,6 +67,12 @@ jobs:
       # step converts to the JUnit XML Codecov Test Analytics expects.
       # Flutter itself has no JUnit reporter.
       - name: Run tests with coverage
+        env:
+          # Dart's DateTime honours TZ on Linux (#2661). The DST regression
+          # tests only execute in a zone that observes a spring-forward /
+          # fall-back; GitHub's ubuntu runners default to UTC, where they
+          # used to silently return and pass without asserting anything.
+          TZ: Europe/Berlin
         run: flutter test --coverage --file-reporter json:test-results.json
 
       # --base strips the checkout path so test classnames are stable
