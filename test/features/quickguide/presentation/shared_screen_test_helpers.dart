@@ -20,11 +20,15 @@ class FakeLlmService extends LlmService {
   String? capturedModelId;
   String? capturedFeature;
   ConversationMemory? capturedMemory;
+  String? capturedMessage;
+  List<Map<String, String>>? capturedSentMessages;
 
-  FakeLlmService({String apiKey = 'fake-key-for-testing'})
-      : super(
+  FakeLlmService({
+    String apiKey = 'fake-key-for-testing',
+    LlmProvider provider = LlmProvider.openRouter,
+  }) : super(
           config: LlmConfiguration(
-            provider: LlmProvider.openRouter,
+            provider: provider,
             apiKey: apiKey,
           ),
         );
@@ -46,6 +50,17 @@ class FakeLlmService extends LlmService {
     capturedModelId = modelId;
     capturedFeature = feature;
     capturedMemory = memory;
+    capturedMessage = message;
+    // Snapshot the messages exactly as LlmService._buildMessages would
+    // assemble them at call time: history from memory/history, then the
+    // single `message` user turn appended last.
+    final historySnapshot = memory != null
+        ? ConversationMemory.fromConversationMessages(memory.getHistory())
+        : <Map<String, String>>[...?history];
+    capturedSentMessages = [
+      ...historySnapshot,
+      {'role': 'user', 'content': message},
+    ];
     for (final chunk in chunks) {
       await Future<void>.delayed(chunkDelay);
       yield chunk;

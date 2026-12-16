@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/utils/study_chart.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -61,6 +63,9 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
   bool _isStreaming = false;
   bool _hasInteracted = false;
   bool _showSuggestions = true;
+  bool _userScrolledUp = false;
+  bool _autoScrollInFlight = false;
+  int _autoScrollGeneration = 0;
 
   @override
   void didChangeDependencies() {
@@ -130,9 +135,12 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       _isStreaming = true;
     });
 
-    { final memResult = await _getMemory().addUserMessage(text); if (memResult.isFailure) _logger.w('Failed to persist quick guide message: ${memResult.error}'); }
+    // The user turn is persisted to memory only after the stream
+    // completes (see below): LlmService._buildMessages appends the
+    // `message` argument after the full memory history, so adding it
+    // before the call would send the same user turn twice (#2760).
     if (!mounted) return;
-    _scrollToBottom();
+    _scrollToBottom(force: true);
 
     final tutorMessageId = _uuid.v4();
     final placeholder = ConversationMessage(
@@ -149,15 +157,15 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     final buffer = StringBuffer();
     try {
       final llm = _getLlmService();
-      if (llm.config.apiKey.isEmpty) {
+      if (llm.config.needsApiKey) {
         await _showNoApiKeyMessage(l10n);
         if (mounted) {
           final idx = _messages.length - 1;
           setState(() {
             _messages[idx] = _messages[idx].copyWith(isStreaming: false);
+            _isStreaming = false;
           });
         }
-        _isStreaming = false;
         return;
       }
 
@@ -205,6 +213,14 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
         _isStreaming = false;
       });
     }
+    // Persist the user turn now that the stream is done, immediately
+    // before the assistant reply, so the next turn's history reads
+    // user -> assistant in order and the just-sent message was sent
+    // exactly once (as the `message` argument) (#2760). The no-key
+    // early return above never reaches here, so no unanswered user
+    // turn is left dangling in memory.
+    final memResult = await _getMemory().addUserMessage(text);
+    if (memResult.isFailure) _logger.w('Failed to persist quick guide message: ${memResult.error}');
     await _getMemory().addAssistantMessage(buffer.toString());
     _scrollToBottom();
   }
@@ -261,25 +277,71 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       timestamp: DateTime.now(),
     );
     setState(() => _messages.add(configureMsg));
-    _scrollToBottom();
+    _scrollToBottom(force: true);
   }
 
-  void _scrollToBottom() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        final reduceMotion = ref.read(settingsProvider).reduceMotion;
-        if (reduceMotion) {
-          _scrollController.jumpTo(
-            _scrollController.position.maxScrollExtent,
-          );
-        } else {
-          _scrollController.animateTo(
-            _scrollController.position.maxScrollExtent,
-            duration: Timeouts.ms100,
-            curve: Curves.easeOut,
-          );
-        }
+  /// How close to the bottom (in logical pixels) the transcript must be
+  /// for streaming updates to keep auto-scrolling (#2685).
+  static const double _autoScrollNearBottomThreshold = 48;
+
+  bool get _isNearBottom {
+    if (!_scrollController.hasClients) return true;
+    final position = _scrollController.position;
+    return position.maxScrollExtent - position.pixels < _autoScrollNearBottomThreshold;
+  }
+
+  /// Tracks whether the reader has scrolled away from the bottom.
+  /// User drags always update the flag; other scroll updates (wheel,
+  /// fling settling) update it too, except while one of our own
+  /// auto-scroll animations is in flight — those updates merely lag
+  /// behind the growing extent and must not trip the gate (#2685).
+  bool _handleScrollNotification(ScrollNotification notification) {
+    if (notification is ScrollUpdateNotification) {
+      final metrics = notification.metrics;
+      final distanceToBottom = metrics.maxScrollExtent - metrics.pixels;
+      if (notification.dragDetails != null || !_autoScrollInFlight) {
+        _userScrolledUp =
+            distanceToBottom >= _autoScrollNearBottomThreshold;
       }
+    }
+    return false;
+  }
+
+  /// Scrolls the transcript to the bottom unless the reader has
+  /// scrolled up to re-read earlier messages. A chunk arriving while
+  /// the previous auto-scroll animation is still in flight counts as
+  /// "at the bottom": the pixels legitimately lag the extent then.
+  /// [force] is used for the reader's own send, whose new exchange
+  /// should always scroll into view (and clears the scrolled-up flag).
+  void _scrollToBottom({bool force = false}) {
+    if (force) _userScrolledUp = false;
+    if (!force &&
+        (_userScrolledUp || !(_isNearBottom || _autoScrollInFlight))) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scrollController.hasClients) return;
+      if (!force && _userScrolledUp) return;
+      final reduceMotion = ref.read(settingsProvider).reduceMotion;
+      final target = _scrollController.position.maxScrollExtent;
+      final Future<void> scrollFuture;
+      if (reduceMotion) {
+        _scrollController.jumpTo(target);
+        scrollFuture = Future<void>.value();
+      } else {
+        scrollFuture = _scrollController.animateTo(
+          target,
+          duration: Timeouts.ms100,
+          curve: Curves.easeOut,
+        );
+      }
+      _autoScrollInFlight = true;
+      final generation = ++_autoScrollGeneration;
+      unawaited(scrollFuture.whenComplete(() {
+        if (generation == _autoScrollGeneration) {
+          _autoScrollInFlight = false;
+        }
+      }));
     });
   }
 
@@ -352,17 +414,20 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
           constraints: BoxConstraints(maxWidth: ResponsiveUtils.formMaxWidth + ResponsiveUtils.screenPadding(context).horizontal),
           child: Column(
           children: [
-            if (_getLlmService().config.apiKey.isEmpty)
+            if (_getLlmService().config.needsApiKey)
               _buildApiKeyBanner(l10n, theme),
             if (_showSuggestions && !_hasInteracted && widget.showModeNavigation)
               const ModeNavigationWidget(),
             Expanded(
               child: _messages.isEmpty
                   ? _buildEmptyState(l10n)
-                  : MessageListWidget(
-                      messages: _messages,
-                      scrollController: _scrollController,
-                      reduceMotion: reduceMotion,
+                  : NotificationListener<ScrollNotification>(
+                      onNotification: _handleScrollNotification,
+                      child: MessageListWidget(
+                        messages: _messages,
+                        scrollController: _scrollController,
+                        reduceMotion: reduceMotion,
+                      ),
                     ),
             ),
             if (_showSuggestions && !_hasInteracted)
