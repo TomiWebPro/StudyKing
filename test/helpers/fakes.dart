@@ -245,6 +245,34 @@ class FakePendingActionRepository extends PendingActionRepository {
   }
 
   @override
+  Future<Result<void>> markExecuting(String id) async {
+    final action = _storage[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'pending') {
+      return Result.failure(
+          'Pending action $id is not pending (status: ${action.status})');
+    }
+    _storage[id] = action.copyWith(status: 'executing');
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> markPending(String id) async {
+    final action = _storage[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'executing') {
+      return Result.failure(
+          'Pending action $id is not executing (status: ${action.status})');
+    }
+    _storage[id] = action.copyWith(status: 'pending');
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<void>> markRejected(String id) async {
     final action = _storage[id];
     if (action != null) {
@@ -328,7 +356,7 @@ class FakeSessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     final allResult = await getAll();
     if (allResult.isFailure) return Result.failure(allResult.error);
     final start = DateTime(date.year, date.month, date.day);
@@ -350,8 +378,8 @@ class FakeSessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<int>> getTodayDurationMs() async {
-    final todayResult = await getByDate(DateTime.now());
+  Future<Result<int>> getTodayDurationMs(String studentId) async {
+    final todayResult = await getByDate(studentId, DateTime.now());
     if (todayResult.isFailure) return Result.failure(todayResult.error);
     return Result.success(
       todayResult.data!.fold<int>(0, (sum, s) => sum + s.actualDurationMs),
@@ -570,7 +598,7 @@ class FakePlannerService {
     return Result.success([]);
   }
 
-  Future<Result<List<Session>>> getScheduledLessons(String studentId) async {
+  Future<Result<List<Session>>> getScheduledLessons() async {
     getScheduledLessonsCalled = true;
     return Result.success([]);
   }

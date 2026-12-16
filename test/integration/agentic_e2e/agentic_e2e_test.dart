@@ -191,8 +191,7 @@ void main() {
         expect(fakeLlm.chatMessages.length, 3);
       });
 
-      test('malformed JSON arguments degrade to empty args, not crash',
-          () async {
+      test('malformed JSON arguments are not executed, not crash', () async {
         final fakeLlm = FakeAgentLlmService([
           'TOOL_CALL: record\nARGUMENTS: {this is not valid json}',
           'I will try again with valid input.',
@@ -212,13 +211,15 @@ void main() {
           systemPrompt: 'You are a tutor.',
         );
 
-        // The tool was still called (with empty args due to parse error).
-        expect(tool.callCount, 1);
-        expect(tool.receivedArgs.first, isEmpty);
+        // The strict matcher only returns a call whose ARGUMENTS decode
+        // to a Map, so the malformed payload never executes the tool.
+        expect(tool.callCount, 0);
+        expect(tool.receivedArgs, isEmpty);
 
         // AgentLoop produced a final content rather than crashing.
-        expect(response.content, 'I will try again with valid input.');
-        expect(response.toolCalls, hasLength(1));
+        expect(response.content, contains('{this is not valid json}'));
+        expect(response.toolCalls, isEmpty);
+        expect(response.error, isNull);
       });
 
       test('unknown tool name surfaces descriptive error', () async {

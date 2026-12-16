@@ -36,9 +36,11 @@ import '../../../helpers/navigator_observer_helper.dart';
 /// export flow fully synchronous-friendly and deterministic.
 class _FakeSharePlatform extends SharePlatform {
   bool fail = false;
+  int shareCount = 0;
 
   @override
   Future<ShareResult> share(ShareParams params) async {
+    shareCount++;
     if (fail) throw Exception('share unavailable');
     return const ShareResult('ok', ShareResultStatus.success);
   }
@@ -53,6 +55,7 @@ class _FakeSessionRepository extends SessionRepository {
     this.failOnDelete = false,
     this.failOnSave = false,
     this.throwOnGetAll = false,
+    this.failOnGetAll = false,
   }) : sessions = List<Session>.from(seed ?? []);
 
   final List<Session> sessions;
@@ -60,10 +63,12 @@ class _FakeSessionRepository extends SessionRepository {
   final bool failOnDelete;
   final bool failOnSave;
   final bool throwOnGetAll;
+  bool failOnGetAll;
 
   @override
   Future<Result<List<Session>>> getAll() async {
     if (throwOnGetAll) throw Exception('load failed');
+    if (failOnGetAll) return Result.failure('load failed');
     return Result.success(List<Session>.from(sessions));
   }
 
@@ -674,6 +679,99 @@ void main() {
 
       expect(find.byKey(const Key('s1')), findsOneWidget);
     });
+
+    testWidgets('live in-progress session cannot be deleted, so timer completion cannot resurrect it (#2657)', (tester) async {
+      final now = DateTime.now();
+      final running = Session(
+        id: 'live1', studentId: 'u1', subjectId: 'math',
+        startTime: now.subtract(const Duration(minutes: 5)),
+        endTime: null, completed: false,
+        status: SessionStatus.inProgress,
+        plannedDurationMinutes: 25,
+        actualDurationMs: 0,
+        type: SessionType.focus,
+      );
+      final repo = _FakeSessionRepository(seed: [running]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      // While the timer is live, no destructive affordance is offered.
+      expect(find.byIcon(Icons.delete_outline), findsNothing);
+      expect(find.byIcon(Icons.timer_outlined), findsOneWidget);
+
+      // Swipe-to-delete is refused with an explanation and keeps the row:
+      // deleting it would only remove the Hive entry while the timer keeps
+      // running and re-saves the same id on completion.
+      await tester.drag(find.byKey(const Key('live1')), const Offset(-600, 0));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('This session is still running. Stop the timer before deleting it.'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('live1')), findsOneWidget);
+      expect(repo.sessions, hasLength(1));
+
+      // Timer completion later updates the same record: exactly one row,
+      // completed, never a resurrected duplicate.
+      await repo.save(
+        running.id,
+        running.copyWith(
+          completed: true,
+          status: SessionStatus.completed,
+          endTime: now,
+          actualDurationMs: 300000,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.sessions.where((s) => s.id == 'live1'), hasLength(1));
+      expect(repo.sessions.single.status, SessionStatus.completed);
+    });
+
+    testWidgets('undo restore failure is logged and reported (#760)', (tester) async {
+      final logs = <String>[];
+      final original = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      try {
+        final now = DateTime.now();
+        final repo = _FakeSessionRepository(failOnSave: true, seed: [
+          Session(
+            id: 's1', studentId: 'u1', subjectId: 'math',
+            startTime: now, actualDurationMs: 600000,
+            type: SessionType.manual,
+          ),
+        ]);
+
+        await tester.pumpWidget(_buildTestApp(repo));
+        await tester.pumpAndSettle();
+
+        await tester.drag(find.byKey(const Key('s1')), const Offset(-600, 0));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('s1')), findsNothing);
+
+        await tester.tap(find.text('Undo'));
+        await tester.pumpAndSettle();
+
+        // Failed restore: error reported, session not silently reloaded
+        // or resurrected, and the checked save Result is logged.
+        expect(find.textContaining('Failed to save session'), findsOneWidget);
+        expect(find.textContaining('save failed'), findsOneWidget);
+        expect(
+          logs.where((l) =>
+              l.contains('[W]') && l.contains('Failed to restore session on undo')),
+          isNotEmpty,
+        );
+        expect(find.byKey(const Key('s1')), findsNothing);
+        expect(repo.sessions, isEmpty);
+      } finally {
+        debugPrint = original;
+      }
+    });
   });
 
   group('SessionHistoryScreen - Export functionality', () {
@@ -749,6 +847,41 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('No sessions yet'), findsAtLeastNWidgets(1));
+    });
+
+    // #1122: session-list formats stay gated on an empty list.
+    testWidgets('export PDF with no sessions is gated and shares nothing', (tester) async {
+      final repo = _FakeSessionRepository();
+      final sharesBefore = _fakeSharePlatform.shareCount;
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Export PDF'));
+      await tester.pumpAndSettle();
+
+      expect(_fakeSharePlatform.shareCount, equals(sharesBefore));
+      expect(find.text('Session history exported to PDF'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('export JSON with no sessions is gated and shares nothing', (tester) async {
+      final repo = _FakeSessionRepository();
+      final sharesBefore = _fakeSharePlatform.shareCount;
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('JSON'));
+      await tester.pumpAndSettle();
+
+      expect(_fakeSharePlatform.shareCount, equals(sharesBefore));
+      expect(find.text('Session history exported to JSON'), findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('comprehensive export options show in menu', (tester) async {
@@ -864,6 +997,28 @@ void main() {
 
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.byType(Dismissible), findsOneWidget);
+    });
+
+    testWidgets('read failure (Result.failure) shows error/retry, not empty history (#1013)', (tester) async {
+      final repo = _FakeSessionRepository(failOnGetAll: true);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      // The repository reports the failure as a Result, not a throw: the
+      // screen must show its error/retry state, distinct from a genuinely
+      // empty history.
+      expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Retry'), findsOneWidget);
+      expect(find.text('No sessions yet'), findsNothing);
+
+      // Retrying once the read recovers lands on the genuine empty state.
+      repo.failOnGetAll = false;
+      await tester.tap(find.widgetWithText(FilledButton, 'Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('An error occurred. Please try again.'), findsNothing);
+      expect(find.text('No sessions yet'), findsOneWidget);
     });
   });
 
@@ -990,6 +1145,59 @@ void main() {
       // stale banner is gone after the reload (session itself remains).
       expect(find.text('Not completed'), findsNothing);
       expect(find.byKey(const Key('s1')), findsOneWidget);
+      // Dismissal writes a proper end state (#1014): closed out with an
+      // end time and completed status, recorded duration preserved.
+      final dismissed = repo.sessions.singleWhere((s) => s.id == 's1');
+      expect(dismissed.completed, isTrue);
+      expect(dismissed.status, SessionStatus.completed);
+      expect(dismissed.endTime, isNotNull);
+      expect(dismissed.actualDurationMs, 600000);
+    });
+
+    testWidgets('running 90-minute timer session is neither stale nor dismissable (#1014)', (tester) async {
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 'running1', studentId: 'u1', subjectId: 'math',
+          startTime: DateTime.now().subtract(const Duration(minutes: 90)),
+          endTime: null, completed: false,
+          status: SessionStatus.inProgress,
+          plannedDurationMinutes: 180,
+          actualDurationMs: 0,
+          type: SessionType.focus,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      // A legitimately running session older than the 1-hour window must
+      // not be flagged stale or offered dismissal-as-completed.
+      expect(find.byKey(const Key('running1')), findsOneWidget);
+      expect(find.text('Not completed'), findsNothing);
+      expect(find.widgetWithText(TextButton, 'Dismiss All Missed'), findsNothing);
+      // It is live, so no destructive delete is offered (#2657).
+      expect(find.byIcon(Icons.delete_outline), findsNothing);
+      expect(find.byIcon(Icons.timer_outlined), findsOneWidget);
+    });
+
+    testWidgets('in-progress session without planned duration gets the full timer ceiling (#1014)', (tester) async {
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 'running2', studentId: 'u1', subjectId: 'math',
+          startTime: DateTime.now().subtract(const Duration(minutes: 90)),
+          endTime: null, completed: false,
+          status: SessionStatus.inProgress,
+          actualDurationMs: 0,
+          type: SessionType.focus,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('running2')), findsOneWidget);
+      expect(find.text('Not completed'), findsNothing);
+      expect(find.widgetWithText(TextButton, 'Dismiss All Missed'), findsNothing);
     });
   });
 
@@ -1282,6 +1490,62 @@ void main() {
 
       expect(find.text('Comprehensive progress report exported'), findsNothing);
       expect(find.text('Export failed: Something went wrong'), findsAtLeastNWidgets(1));
+    });
+
+    // #1122 regression: comprehensive formats never read the filtered
+    // session list, so they must work with zero sessions.
+    testWidgets('comprehensive CSV export works with zero sessions', (tester) async {
+      final repo = _FakeSessionRepository();
+      final sharesBefore = _fakeSharePlatform.shareCount;
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Full Progress CSV'));
+      await tester.pumpAndSettle();
+
+      expect(_fakeSharePlatform.shareCount, equals(sharesBefore + 1));
+      expect(find.text('Comprehensive progress report exported'), findsAtLeastNWidgets(1));
+      expect(find.text('Export failed: Something went wrong'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('comprehensive PDF export works with zero sessions', (tester) async {
+      final repo = _FakeSessionRepository();
+      final sharesBefore = _fakeSharePlatform.shareCount;
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Full Progress PDF'));
+      await tester.pumpAndSettle();
+
+      expect(_fakeSharePlatform.shareCount, equals(sharesBefore + 1));
+      expect(find.text('Comprehensive progress report exported'), findsAtLeastNWidgets(1));
+      expect(find.text('Export failed: Something went wrong'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('comprehensive JSON export works with zero sessions', (tester) async {
+      final repo = _FakeSessionRepository();
+      final sharesBefore = _fakeSharePlatform.shareCount;
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Full Progress JSON'));
+      await tester.pumpAndSettle();
+
+      expect(_fakeSharePlatform.shareCount, equals(sharesBefore + 1));
+      expect(find.text('Comprehensive progress report exported'), findsAtLeastNWidgets(1));
+      expect(find.text('Export failed: Something went wrong'), findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('successful comprehensive CSV export shows success snackbar', (tester) async {

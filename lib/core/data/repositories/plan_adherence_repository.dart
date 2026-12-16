@@ -71,16 +71,23 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
 
   Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId,
       {double threshold = lowAdherenceThreshold}) async {
-    return Result.capture(() async {
+    try {
       final metricsResult = await getByStudent(studentId);
-      if (metricsResult.isFailure) return 0;
-      final metrics = metricsResult.data!;
-      if (metrics.isEmpty) return 0;
+      if (metricsResult.isFailure) {
+        _logger.w(
+          'getConsecutiveLowAdherenceDays failed to read adherence '
+          'records for $studentId',
+          metricsResult.error,
+        );
+        return Result.failure(
+            metricsResult.error ?? 'Failed to read adherence records');
+      }
+      final metrics = metricsResult.data ?? [];
+      if (metrics.isEmpty) return Result.success(0);
 
-      // Adherence records are written per session, so one calendar day
-      // can hold several records. Collapse to one mean score per day
-      // (matching adherenceSummaryProvider) before counting, so three
-      // low sessions on a single day count as one low day.
+      // Adherence records are written per finished session (several per
+      // day), so collapse to one mean score per calendar day first:
+      // three bad sessions on one day must count as a single low day.
       final dayTotals = <DateTime, double>{};
       final dayCounts = <DateTime, int>{};
       for (final metric in metrics) {
@@ -93,22 +100,29 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
           day: dayTotals[day]! / dayCounts[day]!,
       };
 
-      // Walk backwards from today requiring adjacent calendar days.
-      // A missing day (gap) or a non-low day ends the streak, so stale
-      // records from weeks ago never surface as a current streak.
-      // Calendar construction (not Duration arithmetic) steps whole
-      // days, staying correct across DST transitions.
+      // Walk back from today one calendar day at a time (construction,
+      // not Duration arithmetic, so DST days step correctly). A good
+      // day or a missing day breaks the chain, so stale records from
+      // weeks ago never surface as a current streak. If today has no
+      // record yet, yesterday's streak is still current; a latest
+      // record older than yesterday is stale and counts as 0.
       var consecutive = 0;
       var expected = _clock.now().dateOnly;
+      if (!dayScores.containsKey(expected)) {
+        expected = DateTime(expected.year, expected.month, expected.day - 1);
+      }
       while (true) {
         final score = dayScores[expected];
         if (score == null || score >= threshold) break;
         consecutive++;
-        expected =
-            DateTime(expected.year, expected.month, expected.day - 1);
+        expected = DateTime(expected.year, expected.month, expected.day - 1);
       }
-      return consecutive;
-    }, context: 'getConsecutiveLowAdherenceDays');
+      return Result.success(consecutive);
+    } catch (e) {
+      _logger.w(
+          'getConsecutiveLowAdherenceDays failed for $studentId', e);
+      return Result.failure(e.toString());
+    }
   }
 
   Future<Result<PlanAdherenceModel?>> getToday(String studentId) async {

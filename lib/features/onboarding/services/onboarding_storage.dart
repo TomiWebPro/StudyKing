@@ -31,8 +31,12 @@ class HiveOnboardingStorage implements OnboardingStorage {
     try {
       final box = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
       await box.put(key, value);
-    } catch (e) {
-      _logger.w('Failed to write onboarding key', e);
+    } catch (e, stackTrace) {
+      // Propagate so OnboardingService can return Result.failure;
+      // swallowing here made a failed write look like success and
+      // the dialog navigated away although nothing was persisted.
+      _logger.w('Failed to write onboarding key', e, stackTrace);
+      rethrow;
     }
   }
 }

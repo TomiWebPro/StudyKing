@@ -616,5 +616,37 @@ void main() {
 
       expect(find.byType(RichText), findsOneWidget);
     });
+
+    testWidgets('renders less-than operator in x < 5', (tester) async {
+      await tester.pumpWidget(buildWidget(expression: 'x < 5'));
+      final cs = Theme.of(tester.element(find.byType(MathExpressionWidget))).colorScheme;
+
+      final spans = _getSpans(tester);
+      final ltSpan = spans.whereType<TextSpan>().where((s) => s.text == '<').toList();
+      expect(ltSpan, isNotEmpty);
+      expect(ltSpan.first.style?.color, cs.primary);
+      expect(spans.whereType<TextSpan>().map((s) => s.text ?? '').join(), 'x < 5');
+    });
+
+    testWidgets('renders direct unicode symbols instead of dropping them', (tester) async {
+      await tester.pumpWidget(buildWidget(expression: 'a ≤ b ≥ c × d ÷ e √ π'));
+
+      final spans = _getSpans(tester);
+      final text = spans.whereType<TextSpan>().map((s) => s.text ?? '').join();
+      expect(text, contains('≤'));
+      expect(text, contains('≥'));
+      expect(text, contains('×'));
+      expect(text, contains('÷'));
+      expect(text, contains('√'));
+      expect(text, contains('π'));
+    });
+
+    testWidgets('renders decimal point and unsupported characters', (tester) async {
+      await tester.pumpWidget(buildWidget(expression: '3.14 x!y'));
+
+      final spans = _getSpans(tester);
+      final text = spans.whereType<TextSpan>().map((s) => s.text ?? '').join();
+      expect(text, '3.14 x!y');
+    });
   });
 }

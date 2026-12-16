@@ -66,7 +66,7 @@ import 'package:studyking/core/providers/study_progress_provider.dart' show stud
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
 import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
 import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorServiceProvider;
-import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, backupApiKeyProvider, backupModelProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, llmUsageRevisionProvider, backupApiKeyProvider, backupModelProvider;
 import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
@@ -153,6 +153,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     return false;
   }
 
+  /// Persists [update] and surfaces a failure instead of letting the
+  /// control imply the change was saved. Returns whether the write
+  /// succeeded; dialog callers must not pop/close-as-saved on `false`.
+  /// On failure the settings state is unchanged (the controller only
+  /// updates state after a successful write), so switches render the
+  /// persisted value again.
+  Future<bool> _persistSettings(SettingsUpdate update, AppLocalizations l10n) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final failureText = l10n.somethingWentWrong;
+    final result = await ref.read(settingsProvider.notifier).updateSettings(update);
+    if (result.isFailure) {
+      _logger.w('Failed to persist settings change', result.error);
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(failureText)));
+      }
+      return false;
+    }
+    return true;
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -162,6 +182,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       final apiKey = ref.watch(apiKeyProvider);
       final llmProvider = ref.watch(llmProviderProvider);
       final apiBaseUrl = ref.watch(apiBaseUrlProvider);
+      // Rebuild the token/cost summary when the usage meter records new
+      // usage while this screen is open; watching the meter instance alone
+      // never rebuilds because it is stable (#992).
+      ref.watch(llmUsageRevisionProvider);
       return _buildSettingsBody(context, l10n, settings, apiKey.reveal(), llmProvider, apiBaseUrl);
     } catch (e) {
       _logger.w('Failed to build settings screen', e);
@@ -208,32 +232,36 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 title: Text(l10n.boldText),
                 subtitle: Text(l10n.boldTextDescription),
                 value: settings.boldText,
-                onChanged: (value) =>
-                    ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(boldText: value)),
+                onChanged: (value) async {
+                  await _persistSettings(SettingsUpdate(boldText: value), l10n);
+                },
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.contrast),
                 title: Text(l10n.highContrastMode),
                 subtitle: Text(l10n.highContrastDescription),
                 value: settings.highContrastEnabled,
-                onChanged: (value) =>
-                    ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(highContrastEnabled: value)),
+                onChanged: (value) async {
+                  await _persistSettings(SettingsUpdate(highContrastEnabled: value), l10n);
+                },
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.touch_app),
                 title: Text(l10n.largeTouchTargets),
                 subtitle: Text(l10n.largeTouchTargetsDescription),
                 value: settings.largeTouchTargets,
-                onChanged: (value) =>
-                    ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(largeTouchTargets: value)),
+                onChanged: (value) async {
+                  await _persistSettings(SettingsUpdate(largeTouchTargets: value), l10n);
+                },
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.animation),
                 title: Text(l10n.reduceMotion),
                 subtitle: Text(l10n.reduceMotionDescription),
                 value: settings.reduceMotion,
-                onChanged: (value) =>
-                    ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(reduceMotion: value)),
+                onChanged: (value) async {
+                  await _persistSettings(SettingsUpdate(reduceMotion: value), l10n);
+                },
               ),
             ]),
             _section(l10n.aiConfiguration, [
@@ -256,9 +284,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 child: SegmentedButton<OcrMode>(
                   showSelectedIcon: false,
                   selected: {ref.watch(ocrModeProvider)},
-                  onSelectionChanged: (selected) {
-                    if (selected.isNotEmpty) {
-                      ref.read(ocrModeProvider.notifier).state = selected.first;
+                  onSelectionChanged: (selected) async {
+                    if (selected.isEmpty) return;
+                    final mode = selected.first;
+                    final scaffoldMessenger = ScaffoldMessenger.of(context);
+                    final result = await ref
+                        .read(settingsProvider.notifier)
+                        .updateSettings(SettingsUpdate(ocrMode: mode.name));
+                    if (!mounted) return;
+                    if (result.isFailure) {
+                      _logger.w('Failed to persist OCR mode', result.error);
+                      scaffoldMessenger.showSnackBar(
+                        SnackBar(content: Text(l10n.somethingWentWrong)),
+                      );
                     }
                   },
                   segments: [
@@ -287,8 +325,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 title: Text(l10n.enableNotifications),
                 subtitle: Text(l10n.enableNotificationAlerts),
                 value: settings.studyRemindersEnabled,
-                onChanged: (value) =>
-                    ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(studyRemindersEnabled: value)),
+                onChanged: (value) async {
+                  await _persistSettings(SettingsUpdate(studyRemindersEnabled: value), l10n);
+                },
               ),
               if (settings.studyRemindersEnabled) ...[
                 SwitchListTile(
@@ -296,8 +335,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   title: Text(l10n.dailyReminders),
                   subtitle: Text(l10n.dailyReminderDescription),
                   value: settings.dailyReminderEnabled,
-                  onChanged: (value) =>
-                      ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(dailyReminderEnabled: value)),
+                  onChanged: (value) async {
+                    await _persistSettings(SettingsUpdate(dailyReminderEnabled: value), l10n);
+                  },
                 ),
                 if (settings.dailyReminderEnabled)
                   _tile(
@@ -312,37 +352,42 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   secondary: const Icon(Icons.repeat),
                   title: Text(l10n.revisionReminders),
                   value: settings.revisionRemindersEnabled,
-                  onChanged: (value) =>
-                      ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(revisionRemindersEnabled: value)),
+                  onChanged: (value) async {
+                    await _persistSettings(SettingsUpdate(revisionRemindersEnabled: value), l10n);
+                  },
                 ),
                 SwitchListTile(
                   secondary: const Icon(Icons.school),
                   title: Text(l10n.notifChannelLessons),
                   value: settings.lessonNotificationsEnabled,
-                  onChanged: (value) =>
-                      ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(lessonNotificationsEnabled: value)),
+                  onChanged: (value) async {
+                    await _persistSettings(SettingsUpdate(lessonNotificationsEnabled: value), l10n);
+                  },
                 ),
                 SwitchListTile(
                   secondary: const Icon(Icons.warning_amber),
                   title: Text(l10n.overworkAlerts),
                   value: settings.overworkAlertsEnabled,
-                  onChanged: (value) =>
-                      ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(overworkAlertsEnabled: value)),
+                  onChanged: (value) async {
+                    await _persistSettings(SettingsUpdate(overworkAlertsEnabled: value), l10n);
+                  },
                 ),
                 SwitchListTile(
                   secondary: const Icon(Icons.tune),
                   title: Text(l10n.planAdjustmentNotifications),
                   value: settings.planAdjustmentNotificationsEnabled,
-                  onChanged: (value) =>
-                      ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(planAdjustmentNotificationsEnabled: value)),
+                  onChanged: (value) async {
+                    await _persistSettings(SettingsUpdate(planAdjustmentNotificationsEnabled: value), l10n);
+                  },
                 ),
                 SwitchListTile(
                   secondary: const Icon(Icons.insights),
                   title: Text(l10n.weeklyDigest),
                   subtitle: Text(l10n.weeklyDigestDescription),
                   value: settings.weeklyDigestEnabled,
-                  onChanged: (value) =>
-                      ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(weeklyDigestEnabled: value)),
+                  onChanged: (value) async {
+                    await _persistSettings(SettingsUpdate(weeklyDigestEnabled: value), l10n);
+                  },
                 ),
               ],
               ListTile(
@@ -580,27 +625,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           title: Text(l10n.light),
           leading: const Icon(Icons.light_mode),
           selected: currentMode == ThemeMode.light,
-          onTap: () {
-            ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(themeMode: ThemeMode.light));
-            Navigator.pop(context);
+          onTap: () async {
+            final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.light), l10n);
+            if (saved && mounted) Navigator.pop(context);
           },
         ),
         ListTile(
           title: Text(l10n.dark),
           leading: const Icon(Icons.dark_mode),
           selected: currentMode == ThemeMode.dark,
-          onTap: () {
-            ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(themeMode: ThemeMode.dark));
-            Navigator.pop(context);
+          onTap: () async {
+            final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.dark), l10n);
+            if (saved && mounted) Navigator.pop(context);
           },
         ),
         ListTile(
           title: Text(l10n.system),
           leading: const Icon(Icons.settings_brightness),
           selected: currentMode == ThemeMode.system,
-          onTap: () {
-            ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(themeMode: ThemeMode.system));
-            Navigator.pop(context);
+          onTap: () async {
+            final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.system), l10n);
+            if (saved && mounted) Navigator.pop(context);
           },
         ),
       ]),
@@ -633,7 +678,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     onChanged: (value) {
                       final validSize = value.clamp(UiConfig.minFontSize, UiConfig.maxFontSize).toDouble();
                       setInnerState(() => localSize = validSize);
-                      ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(fontSize: validSize));
+                    },
+                    onChangeEnd: (value) async {
+                      final validSize = value.clamp(UiConfig.minFontSize, UiConfig.maxFontSize).toDouble();
+                      final saved = await _persistSettings(SettingsUpdate(fontSize: validSize), l10n);
+                      if (!saved && context.mounted) {
+                        setInnerState(() => localSize = currentSize);
+                      }
                     },
                   ),
                 ),
@@ -676,9 +727,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         searchController: _modelSearchController,
         llmProvider: llmProvider,
         apiBaseUrl: apiBaseUrl,
-        onModelSelected: (modelId) {
-          ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(selectedModel: modelId));
-          ref.read(selectedModelProvider.notifier).state = modelId;
+        onModelSelected: (modelId) async {
+          final saved = await _persistSettings(SettingsUpdate(selectedModel: modelId), l10n);
+          if (saved) {
+            ref.read(selectedModelProvider.notifier).state = modelId;
+          }
+          return saved;
         },
       ),
     );
@@ -710,11 +764,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.cancel)),
             FilledButton(
-              onPressed: () {
-                ref
-                    .read(settingsProvider.notifier)
-                    .updateSettings(SettingsUpdate(requestTimeoutSeconds: selected.round()));
-                Navigator.pop(ctx);
+              onPressed: () async {
+                final saved = await _persistSettings(
+                  SettingsUpdate(requestTimeoutSeconds: selected.round()),
+                  l10n,
+                );
+                if (saved && ctx.mounted) Navigator.pop(ctx);
               },
               child: Text(l10n.save),
             ),
@@ -748,16 +803,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     trailing: m == current
                         ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                         : null,
-                  onTap: () {
+                  onTap: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      final failureText = l10n.somethingWentWrong;
                       try {
-                        if (Hive.isBoxOpen(HiveBoxNames.settings)) {
-                          Hive.box(HiveBoxNames.settings).put('dailyCapMinutes', m);
+                        if (!Hive.isBoxOpen(HiveBoxNames.settings)) {
+                          throw StateError('Settings box is not open');
                         }
+                        await Hive.box(HiveBoxNames.settings).put('dailyCapMinutes', m);
                       } catch (e) {
-                        _logger.w('Failed to set daily cap: $e', e);
+                        _logger.w('Failed to set daily cap', e);
+                        if (mounted) {
+                          messenger.showSnackBar(SnackBar(content: Text(failureText)));
+                        }
+                        return;
                       }
                       ref.invalidate(settingsProvider);
-                      Navigator.pop(context);
+                      if (mounted) Navigator.pop(context);
                     },
                   ))
               .toList(),
@@ -832,10 +894,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 trailing: current == days
                     ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                     : null,
-                onTap: () {
-                  box.put('autoBackupIntervalDays', days);
+                onTap: () async {
+                  final messenger = ScaffoldMessenger.of(ctx);
+                  final failureText = l10n.somethingWentWrong;
+                  try {
+                    await box.put('autoBackupIntervalDays', days);
+                  } catch (e) {
+                    _logger.w('Failed to set auto-backup interval', e);
+                    if (ctx.mounted) {
+                      messenger.showSnackBar(SnackBar(content: Text(failureText)));
+                    }
+                    return;
+                  }
                   ref.invalidate(settingsProvider);
-                  Navigator.pop(ctx);
+                  if (ctx.mounted) Navigator.pop(ctx);
                 },
               );
             }),
@@ -856,7 +928,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       helpText: l10n.dailyReminderTimeHelp,
     );
     if (picked != null) {
-      await ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(dailyReminderHour: picked.hour, dailyReminderMinute: picked.minute));
+      final saved = await _persistSettings(
+        SettingsUpdate(dailyReminderHour: picked.hour, dailyReminderMinute: picked.minute),
+        l10n,
+      );
+      if (!saved) return;
       // The reminder-time tile is only offered while daily reminders
       // are enabled, but re-check the persisted setting so an alarm can
       // never be registered while the feature is switched off.
@@ -888,9 +964,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   trailing: s == currentSeconds
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
-                  onTap: () {
-                    ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(breakDurationSeconds: s));
-                    Navigator.pop(context);
+                  onTap: () async {
+                    final saved = await _persistSettings(SettingsUpdate(breakDurationSeconds: s), l10n);
+                    if (saved && mounted) Navigator.pop(context);
                   },
                 ))
             .toList(),
@@ -908,14 +984,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     }
   }
 
-  void _setSrValue(String key, int value) {
+  Future<bool> _setSrValue(String key, int value, AppLocalizations l10n) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final failureText = l10n.somethingWentWrong;
     try {
       final box = Hive.box(HiveBoxNames.settings);
-      box.put(key, value);
-      ref.invalidate(settingsProvider);
+      await box.put(key, value);
     } catch (e) {
-      _logger.w('Failed to set SR config: $e');
+      _logger.w('Failed to set SR config', e);
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(failureText)));
+      }
+      return false;
     }
+    ref.invalidate(settingsProvider);
+    return true;
   }
 
   void _showSrMinIntervalDialog() {
@@ -931,9 +1014,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   trailing: d == current
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
-                  onTap: () {
-                    _setSrValue(SrConfig.keyMinIntervalDays, d);
-                    Navigator.pop(context);
+                  onTap: () async {
+                    final saved = await _setSrValue(SrConfig.keyMinIntervalDays, d, l10n);
+                    if (saved && mounted) Navigator.pop(context);
                   },
                 ))
             .toList(),
@@ -954,9 +1037,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   trailing: d == current
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
-                  onTap: () {
-                    _setSrValue(SrConfig.keyMaxIntervalDays, d);
-                    Navigator.pop(context);
+                  onTap: () async {
+                    final saved = await _setSrValue(SrConfig.keyMaxIntervalDays, d, l10n);
+                    if (saved && mounted) Navigator.pop(context);
                   },
                 ))
             .toList(),
@@ -982,9 +1065,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   trailing: d == current
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
-                  onTap: () {
-                    _setSrValue(SrConfig.keyDailyReviewLimit, d);
-                    Navigator.pop(context);
+                  onTap: () async {
+                    final saved = await _setSrValue(SrConfig.keyDailyReviewLimit, d, l10n);
+                    if (saved && mounted) Navigator.pop(context);
                   },
                 ))
             .toList(),
@@ -1004,9 +1087,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   trailing: m == currentMinutes
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
-                  onTap: () {
-                    ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(sessionDurationMinutes: m));
-                    Navigator.pop(context);
+                  onTap: () async {
+                    final saved = await _persistSettings(SettingsUpdate(sessionDurationMinutes: m), l10n);
+                    if (saved && mounted) Navigator.pop(context);
                   },
                 ))
             .toList(),
@@ -1261,14 +1344,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   : '$fileSize B';
         }
         final shareText = l10n.exportBackup;
-        await SharePlus.instance.share(
-          ShareParams(
-            files: [XFile(filePath)],
-            text: '$shareText — ${DateTime.now().toIso8601String().substring(0, 10)}'
-                ' — ${l10n.recordCount(totalRecords)}, $sizeStr',
+        // The export lives in the temp directory; delete it once the
+        // share completes so the full backup does not linger there. A
+        // failed share keeps the file so the user can retry (#921).
+        final shareResult = await backupService.shareBackupFileAndCleanup(
+          filePath: filePath,
+          share: () => SharePlus.instance.share(
+            ShareParams(
+              files: [XFile(filePath)],
+              text: '$shareText — ${DateTime.now().toIso8601String().substring(0, 10)}'
+                  ' — ${l10n.recordCount(totalRecords)}, $sizeStr',
+            ),
           ),
         );
-        if (mounted) {
+        if (shareResult.isFailure) {
+          _logger.w('Backup share failed', shareResult.error);
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  l10n.backupExportFailedWithError(l10n.somethingWentWrong),
+                ),
+              ),
+            );
+          }
+        } else if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(l10n.backupExported)),
           );
@@ -1455,6 +1555,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       final currentStudentId = ref.read(studentIdServiceProvider).getStudentId().data ?? '';
       final idMismatch = backupStudentId != null && backupStudentId != currentStudentId;
 
+      // Storage keys derived from the previous student id (availability and
+      // plan-context entries, agent-memory keys). Passed to applyRestore so
+      // restored records land under the current id instead of becoming
+      // invisible under the old one.
+      ({String previousId, String currentId})? studentIdRemap;
+      if (idMismatch) {
+        studentIdRemap =
+            (previousId: backupStudentId, currentId: currentStudentId);
+      }
+
       if (idMismatch) {
         final reconcileStudentId = await showDialog<bool>(
           context: context,
@@ -1494,6 +1604,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         filteredData,
         merge: restoreMethod == 'merge',
         deserialize: _deserializeRecord,
+        studentIdRemap: studentIdRemap,
       );
       if (restore.isFailure) {
         if (mounted) {
@@ -1652,8 +1763,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         // ok: stored as raw Map<String, dynamic> — metric aggregates
         return json;
       case HiveBoxNames.masteryImprovementMetrics:
-        // ok: stored as raw Map<String, dynamic> — metric aggregates
-        return json;
+        // Metrics export as maps but live in a typed box: rebuild the
+        // object so the restore `accepts` check passes.
+        return DataBackupService.decodeMasteryMetricRecord(json);
       case HiveBoxNames.conversations:
         return ConversationMessage.fromJson(json);
       case HiveBoxNames.tutorSessions:
@@ -1676,7 +1788,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       case HiveBoxNames.tasks:
         return TaskModel.fromJson(json);
       case HiveBoxNames.settings:
-        return SettingsBox.fromJson(json).toJson();
+        // The settings box mixes a SettingsBox payload with unrelated raw
+        // values (prepBudgetCaps, quiet hours, ...): only the SettingsBox
+        // record may go through SettingsBox.fromJson.
+        return DataBackupService.decodeSettingsRecord(json);
       case HiveBoxNames.profile:
         return UserProfile.fromJson(json);
       case HiveBoxNames.studentAvailability:
@@ -1904,13 +2019,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       return;
     }
 
-    await ref.read(settingsProvider.notifier).updateSettings(const SettingsUpdate(
+    final clearedSettings = await ref.read(settingsProvider.notifier).updateSettings(const SettingsUpdate(
       apiKey: '',
       selectedModel: '',
       backupApiKey: '',
       backupModel: '',
     ));
     if (!mounted) return;
+    if (clearedSettings.isFailure) {
+      _logger.w('Failed to clear settings on sign out', clearedSettings.error);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.somethingWentWrong)),
+      );
+      return;
+    }
     ref.read(apiKeyProvider.notifier).state = const ApiCredential('');
     ref.read(selectedModelProvider.notifier).state = '';
     ref.read(backupApiKeyProvider.notifier).state = const ApiCredential('');
@@ -1965,7 +2087,7 @@ class _AiModelLoadingSheet extends StatefulWidget {
   final TextEditingController searchController;
   final LlmProvider llmProvider;
   final String apiBaseUrl;
-  final void Function(String modelId) onModelSelected;
+  final Future<bool> Function(String modelId) onModelSelected;
 
   const _AiModelLoadingSheet({
     required this.apiKey,
@@ -2010,7 +2132,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
         });
         return;
       }
-      final items = result.data!.take(100).map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id)).toList();
+      final items = result.data!.map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id)).toList();
       setState(() {
         _models = items;
         _isLoading = false;
@@ -2061,6 +2183,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
 
     final filtered = _models!
         .where((m) => m.name.normalized.contains(widget.searchController.text.normalized))
+        .take(100)
         .toList();
 
     return Column(
@@ -2086,9 +2209,9 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
                   trailing: m.id == widget.currentModel
                       ? Icon(Icons.check_circle, color: Theme.of(context).colorScheme.primary)
                       : null,
-                  onTap: () {
-                    widget.onModelSelected(m.id);
-                    Navigator.pop(context);
+                  onTap: () async {
+                    final saved = await widget.onModelSelected(m.id);
+                    if (saved && context.mounted) Navigator.pop(context);
                   },
                 ))
                 .toList(),
@@ -2217,11 +2340,37 @@ class _PrepBudgetSection extends ConsumerWidget {
     final budget = ref.watch(prepBudgetSettingsProvider);
     final service = ref.watch(prepBudgetServiceProvider);
     final controller = ref.read(prepBudgetSettingsProvider.notifier);
+    // A failed persisted-budget load must be visible (with retry), never
+    // silently replaced by permissive defaults — while it is showing, the
+    // budget above stays in its fail-closed/last-known state (issue #1068).
+    final loadError = ref.watch(prepBudgetLoadErrorProvider) ??
+        controller.loadError;
+
+    final loadErrorBanner = loadError == null
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.error_outline,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Expanded(child: Text(l10n.somethingWentWrong)),
+                TextButton(
+                  onPressed: controller.reload,
+                  child: Text(l10n.retry),
+                ),
+              ],
+            ),
+          );
 
     if (!budget.enabled) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          loadErrorBanner,
           SwitchListTile(
             secondary: const Icon(Icons.account_tree),
             title: Text(l10n.prepareWhileAway),
@@ -2248,6 +2397,7 @@ class _PrepBudgetSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        loadErrorBanner,
         SwitchListTile(
           secondary: const Icon(Icons.account_tree),
           title: Text(l10n.prepareWhileAway),

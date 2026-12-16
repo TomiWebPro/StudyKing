@@ -63,6 +63,19 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     });
     try {
       final sessionsResult = await _sessionRepository.getAll();
+      if (sessionsResult.isFailure) {
+        // getAll() reports read failures as Result.failure (it does not
+        // throw), so without this check the failure would render as an
+        // empty history and the error/retry state would be unreachable.
+        _logger.w('Failed to load sessions', sessionsResult.error);
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+            _hasError = true;
+          });
+        }
+        return;
+      }
       final sessions = sessionsResult.data ?? [];
       if (mounted) {
         setState(() {
@@ -109,11 +122,41 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     _filterSessions();
   }
 
+  /// Resolve display names for the subjects referenced by [sessions]
+  /// so the (user-facing, localized) PDF shows names instead of raw
+  /// IDs (#1119). Unknown subjects are simply absent from the map and
+  /// the PDF falls back to the ID. CSV stays invariant raw-ID data.
+  Future<Map<String, String>> _loadSubjectNames(List<Session> sessions) async {
+    final subjectIds = sessions.map((s) => s.subjectId).nonNulls.toSet();
+    if (subjectIds.isEmpty) return const {};
+    try {
+      final subjectRepo = SubjectRepository();
+      await subjectRepo.init();
+      final result = await subjectRepo.getAll();
+      if (result.isFailure) {
+        _logger.w('Failed to load subjects for PDF export', result.error);
+        return const {};
+      }
+      final byId = {for (final subject in result.data ?? []) subject.id: subject.name};
+      return {
+        for (final id in subjectIds)
+          if (byId[id] != null) id: byId[id]!,
+      };
+    } catch (e) {
+      _logger.w('Failed to load subjects for PDF export', e);
+      return const {};
+    }
+  }
+
   Future<void> _handleExport(String format) async {
     final l10n = AppLocalizations.of(context)!;
     final sessions = _filteredSessions;
 
-    if (sessions.isEmpty) {
+    // Only the session-list formats need sessions. The comprehensive
+    // formats export attempts/mastery/badges and never read this list,
+    // so they must stay reachable with an empty/filtered list (#1122).
+    const sessionFormats = {'csv', 'pdf', 'json'};
+    if (sessions.isEmpty && sessionFormats.contains(format)) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.noSessionsYet)),
@@ -139,7 +182,8 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
             }
           }
         case 'pdf':
-          final pdfResult = await SessionExportService.sharePDF(sessions, filename, l10n);
+          final subjectNames = await _loadSubjectNames(sessions);
+          final pdfResult = await SessionExportService.sharePDF(sessions, filename, l10n, subjectNames: subjectNames);
           if (mounted) {
             if (pdfResult.isSuccess) {
               ScaffoldMessenger.of(context).showSnackBar(
@@ -274,8 +318,27 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     );
   }
 
+  /// True while a session's timer is plausibly still running app-wide.
+  ///
+  /// Such a row must not be deleted: deleting only removes the Hive entry,
+  /// while the live timer later re-saves the same id when it completes,
+  /// resurrecting the record as a completed session (#2657). The stale
+  /// path ([_isStale]) is different: there the timer would already have
+  /// auto-completed, so dismissal is safe.
+  bool _isRunningLive(Session session) =>
+      session.status == SessionStatus.inProgress &&
+      session.endTime == null &&
+      !session.completed &&
+      !_isStale(session);
+
   Future<bool> _deleteSession(Session session) async {
     final l10n = AppLocalizations.of(context)!;
+    if (_isRunningLive(session)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.sessionRunningCannotDelete)),
+      );
+      return false;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -317,9 +380,37 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
               content: Text(l10n.sessionDeleted),
               action: SnackBarAction(
                 label: l10n.undo,
-                onPressed: () {
-                  _sessionRepository.save(session.id, session);
-                  _loadSessions();
+                onPressed: () async {
+                  try {
+                    final saveResult =
+                        await _sessionRepository.save(session.id, session);
+                    if (saveResult.isFailure) {
+                      _logger.w(
+                          'Failed to restore session on undo', saveResult.error);
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(l10n.failedToSaveSession(
+                                saveResult.error ?? l10n.somethingWentWrong)),
+                          ),
+                        );
+                      }
+                      return;
+                    }
+                  } catch (e) {
+                    _logger.w('Failed to restore session on undo', e);
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(l10n.failedToSaveSession(
+                              l10n.somethingWentWrong)),
+                        ),
+                      );
+                    }
+                    return;
+                  }
+                  if (!mounted) return;
+                  await _loadSessions();
                 },
               ),
             ),
@@ -520,9 +611,29 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
   }
 
   bool _isStale(Session session) {
-    return session.endTime == null &&
-        !session.completed &&
-        session.startTime.isBefore(DateTime.now().subtract(Timeouts.recentSessionWindow));
+    if (session.endTime != null || session.completed) return false;
+    if (session.status == SessionStatus.completed ||
+        session.status == SessionStatus.cancelled) {
+      return false;
+    }
+    final elapsed = DateTime.now().difference(session.startTime);
+    final planned = session.plannedDuration;
+    if (planned != null) {
+      // Timer sessions are persisted at start with endTime == null and can
+      // run up to their planned duration (180 minutes in the focus timer),
+      // so a session still within its planned length (plus the recent
+      // window of grace) is plausibly running and never stale. Past that
+      // the timer would have auto-completed it, so it is abandoned.
+      return elapsed > planned + Timeouts.recentSessionWindow;
+    }
+    if (session.status == SessionStatus.inProgress) {
+      // No planned duration recorded (legacy rows): an explicitly running
+      // session gets the maximum timer length, plus the recent window,
+      // before it can be considered abandoned.
+      const maxTimerDuration = Duration(minutes: 180);
+      return elapsed > maxTimerDuration + Timeouts.recentSessionWindow;
+    }
+    return elapsed > Timeouts.recentSessionWindow;
   }
 
   Future<void> _dismissStaleSession(Session session) async {
@@ -545,7 +656,25 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       ),
     );
     if (confirmed == true && mounted) {
-      final dismissed = session.copyWith(completed: true);
+      // Dismissal must write a proper end state, not just completed:true
+      // with endTime still null and a zero persisted duration: close the
+      // session out with an end time and the elapsed duration. A recorded
+      // duration is kept; otherwise elapsed time is capped at the planned
+      // duration when one was recorded (the timer would have stopped there).
+      final now = DateTime.now();
+      final elapsedMs = now.difference(session.startTime).inMilliseconds;
+      final plannedMs = session.plannedDuration?.inMilliseconds;
+      final dismissedDurationMs = session.actualDurationMs > 0
+          ? session.actualDurationMs
+          : (plannedMs != null && elapsedMs > plannedMs)
+              ? plannedMs
+              : elapsedMs;
+      final dismissed = session.copyWith(
+        completed: true,
+        status: SessionStatus.completed,
+        endTime: now,
+        actualDurationMs: dismissedDurationMs,
+      );
       final saveResult = await _sessionRepository.save(dismissed.id, dismissed);
       if (saveResult.isFailure) {
         _logger.w('Failed to dismiss stale session', saveResult.error);
@@ -671,15 +800,27 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Semantics(
-                      label: l10n.deleteSession,
-                      button: true,
-                      child: IconButton(
-                        icon: Icon(Icons.delete_outline, color: theme.colorScheme.error),
-                        tooltip: l10n.deleteSession,
-                        onPressed: () => _deleteSession(session),
+                    if (_isRunningLive(session))
+                      // The timer is still running: deleting the row would
+                      // be resurrected by its completion write (#2657), so
+                      // no destructive action is offered while it is live.
+                      Semantics(
+                        label: l10n.inProgress,
+                        child: Icon(
+                          Icons.timer_outlined,
+                          color: theme.colorScheme.primary,
+                        ),
+                      )
+                    else
+                      Semantics(
+                        label: l10n.deleteSession,
+                        button: true,
+                        child: IconButton(
+                          icon: Icon(Icons.delete_outline, color: theme.colorScheme.error),
+                          tooltip: l10n.deleteSession,
+                          onPressed: () => _deleteSession(session),
+                        ),
                       ),
-                    ),
                   ],
                 ],
               ),

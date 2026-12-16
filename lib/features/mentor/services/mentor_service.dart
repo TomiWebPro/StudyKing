@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/data/database_service.dart';
-import 'package:studyking/features/mentor/services/mentor_keywords.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/utils/date_utils.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/features/mentor/services/mentor_planning_intent_resolver.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/llm_agent.dart';
 import 'package:studyking/core/services/long_term_memory.dart';
@@ -61,6 +64,7 @@ class MentorService {
   final LongTermMemory? _longTermMemory;
   final SyllabusFocusService? _focusService;
   final ReadinessScorer? _readinessScorer;
+  final MentorPlanningIntentResolver _planningIntentResolver;
 
   late final MentorContextBuilder _contextBuilder;
   late final MentorWellbeingService _wellbeingService;
@@ -92,7 +96,10 @@ class MentorService {
     ReadinessScorer? readinessScorer,
     LessonRecapRepository? lessonRecapRepository,
     LearningMethodAnalyticsService? learningAnalyticsService,
-  })  : _database = database,
+    MentorPlanningIntentResolver? planningIntentResolver,
+  })  : _planningIntentResolver = planningIntentResolver ??
+            LlmMentorPlanningIntentResolver(llmService: llmService, modelId: modelId),
+        _database = database,
         _llmService = llmService,
         _masteryService = masteryService,
         _progressTracker = progressTracker,
@@ -230,16 +237,19 @@ class MentorService {
       }
       final context = contextResult.data ?? '';
       final systemPrompt = '${_mentorSystemPrompt()}\n\n$context\n\n$memoryContext\n\n$emptyStartContext\n\n$_agentSchedulingRule\n\n$_agentPlanMutationRule';
-      final history = _memory.getHistory().map((m) => {
-        'role': m.role == MessageRole.student ? 'user' : 'assistant',
-        'content': m.content,
-      }).toList();
+      // Canonical converter: student→user, tutor/mentor→assistant,
+      // system→system (tool results, reschedule notices, compression
+      // summaries), and streaming placeholders are skipped (#1744).
+      final history = ConversationMemory.fromConversationMessages(
+        _memory.getHistory(),
+      );
 
       // Stream the agent's reply progressively so the UI shows a live,
       // word-by-word response while tool calls are executing (vision
       // next-term §2.1 + agent_must_read.md conversational mentor mode).
       final buffer = StringBuffer();
       var agentHandledSchedule = false;
+      var agentHandledPlan = false;
       await for (final chunk in _agent.chatStream(
         message: message,
         systemPrompt: systemPrompt,
@@ -249,7 +259,14 @@ class MentorService {
           if (call.toolName == 'schedule_lesson') {
             agentHandledSchedule = true;
           }
-          final toolMsg = '[${call.toolName}] ${call.result ?? 'executed'}';
+          if (call.toolName == 'create_plan') {
+            agentHandledPlan = true;
+          }
+          // Tool results are persisted to conversation memory: redact any key
+          // material (notably the switch_provider API key) so secrets never
+          // reach long-term storage outside the secure credential store.
+          final toolMsg = '[${call.toolName}] '
+              '${redactApiKeyValues(call.result ?? 'executed')}';
           await _memory.addSystemMessage(toolMsg);
         },
       )) {
@@ -260,15 +277,20 @@ class MentorService {
       final content = buffer.toString();
       await _memory.addAssistantMessage(content);
       await _storeMentorSessionSummary(content);
-      // The agent's schedule_lesson tool owns the confirmation flow (it
-      // returns a proposal token on the first call). Running the keyword
-      // intent again would surface a second confirmation dialog and could
-      // double-book the same lesson — Vision §Mentor "no silent schedule
-      // changes" demands exactly one confirmation path per turn.
-      await _checkAndHandlePlanningIntent(
+      // The agent's schedule_lesson/create_plan tools own their confirmation
+      // flows (they return proposal tokens on the first call). The resolver
+      // below must not surface a second proposal for an intent the agent
+      // already handled — Vision §Mentor "no silent schedule changes"
+      // demands exactly one confirmation path per turn.
+      final clarification = await _checkAndHandlePlanningIntent(
         message,
         agentHandledSchedule: agentHandledSchedule,
+        agentHandledPlan: agentHandledPlan,
       );
+      if (clarification != null) {
+        yield clarification;
+        await _memory.addAssistantMessage(clarification);
+      }
       return;
     }
 
@@ -280,7 +302,11 @@ class MentorService {
       yield guidedMessage;
       await _memory.addAssistantMessage(guidedMessage);
       await _storeMentorSessionSummary(guidedMessage);
-      await _checkAndHandlePlanningIntent(message);
+      final clarification = await _checkAndHandlePlanningIntent(message);
+      if (clarification != null) {
+        yield clarification;
+        await _memory.addAssistantMessage(clarification);
+      }
       return;
     }
 
@@ -319,7 +345,11 @@ class MentorService {
     await _memory.addAssistantMessage(buffer.toString());
     await _storeMentorSessionSummary(buffer.toString());
 
-    await _checkAndHandlePlanningIntent(message);
+    final clarification = await _checkAndHandlePlanningIntent(message);
+    if (clarification != null) {
+      yield clarification;
+      await _memory.addAssistantMessage(clarification);
+    }
   }
 
   /// Agent-mode clarification for schedule_lesson. The localized mentor prompt
@@ -337,13 +367,15 @@ class MentorService {
       'appears, so the chat message itself must ask for confirmation.';
 
   static const String _agentPlanMutationRule =
-      'AGENT PLAN-MUTATION RULE: modify_plan and add_subject_to_plan never '
-      'change the plan on their first call either. They return '
-      'requiresConfirmation=true and a confirmationToken. Present the proposed '
-      'pace/duration/subject change to the student and ask them to explicitly '
-      'confirm. Do NOT say the plan was changed yet. Only after the student '
-      'agrees, call the same tool again with the same arguments plus the '
-      'confirmationToken.';
+      'AGENT PLAN-MUTATION RULE: create_plan, modify_plan and '
+      'add_subject_to_plan never change the plan on their first call either. '
+      'They return requiresConfirmation=true and a confirmationToken. '
+      'Present the proposed new/replacement plan, pace/duration/subject '
+      'change to the student and ask them to explicitly confirm. Do NOT say '
+      'the plan was created or changed yet. Only after the student agrees, '
+      'call the same tool again with the same arguments plus the '
+      'confirmationToken. For create_plan replacing an active plan, the '
+      'arguments must also carry replaceExisting=true.';
 
   String _mentorSystemPrompt() {
     final l10n = lookupAppLocalizations(Locale(_localeName));
@@ -409,114 +441,120 @@ class MentorService {
     }
   }
 
-  String _extractTopic(String message) {
-    final lower = message.normalized;
-    // `lower` is the trimmed + lowercased message, so keyword indices only
-    // align with the trimmed string. Slicing the original message with them
-    // corrupts the topic whenever the message has leading whitespace.
-    final trimmed = message.trim();
-    final keywords = MentorKeywords.extractKeywordsByLocale[_localeName] ?? MentorKeywords.extractKeywordsByLocale['en']!;
-    for (final kw in keywords) {
-      final idx = lower.indexOf(kw);
-      if (idx != -1) {
-        final after = trimmed.substring(idx + kw.length).trim();
-        final end = after.indexOf(RegExp(r'[.,!?\n]'));
-        return end != -1 ? after.substring(0, end).trim() : after;
-      }
-    }
-    final topicKeywords = MentorKeywords.extractTopicKeywordsByLocale[_localeName] ?? MentorKeywords.extractTopicKeywordsByLocale['en']!;
-    for (final kw in topicKeywords) {
-      final idx = lower.indexOf(kw);
-      if (idx != -1) {
-        final after = trimmed.substring(idx + kw.length).trim();
-        final end = after.indexOf(RegExp(r'[.,!?\n]'));
-        return end != -1 ? after.substring(0, end).trim() : after;
-      }
-    }
-    return 'general';
-  }
-
-  int _extractDurationMinutes(String message) {
-    final lower = message.normalized;
-    final enMinPattern = RegExp(r'(\d+)\s*mins?\b');
-    final esMinPattern = RegExp(r'(\d+)\s*minutos?\b');
-    final enHourPattern = RegExp(r'(\d+(?:\.\d+)?)\s*hours?\b');
-    final esHourPattern = RegExp(r'(\d+(?:\.\d+)?)\s*hora?s?\b');
-
-    for (final pattern in [enMinPattern, esMinPattern]) {
-      final match = pattern.firstMatch(lower);
-      if (match != null) {
-        final value = int.parse(match.group(1)!);
-        if (value > 0 && value <= 480) return value;
-      }
-    }
-
-    for (final pattern in [enHourPattern, esHourPattern]) {
-      final match = pattern.firstMatch(lower);
-      if (match != null) {
-        final value = double.parse(match.group(1)!);
-        final minutes = (value * 60).round();
-        if (minutes > 0 && minutes <= 480) return minutes;
-      }
-    }
-
-    return 0;
-  }
-
-  Future<void> _checkAndHandlePlanningIntent(
+  /// Resolves the planning intent of [originalMessage] through the LLM
+  /// tool-call decision ([_planningIntentResolver]) — never through keyword
+  /// matching over the student's text (AGENTS.md binding rule; #1468).
+  ///
+  /// Returns a clarification question the caller must yield to the student
+  /// when the decision is ambiguous, and null otherwise. A `no_match`
+  /// decision (or a failed resolution) leaves every pending proposal unset so
+  /// the message flows on untouched.
+  Future<String?> _checkAndHandlePlanningIntent(
     String originalMessage, {
     bool agentHandledSchedule = false,
+    bool agentHandledPlan = false,
   }) async {
-    final lower = originalMessage.normalized;
-    final scheduleKeywords = MentorKeywords.scheduleKeywordsByLocale[_localeName] ?? MentorKeywords.scheduleKeywordsByLocale['en']!;
-    final planKeywords = MentorKeywords.planKeywordsByLocale[_localeName] ?? MentorKeywords.planKeywordsByLocale['en']!;
-    final rescheduleKeywords = MentorKeywords.rescheduleKeywordsByLocale[_localeName] ?? MentorKeywords.rescheduleKeywordsByLocale['en']!;
-    // When the agent invoked schedule_lesson, that tool is the source of truth
-    // for the confirmation flow; skip the keyword-based duplicate proposal.
-    final hasScheduleIntent = !agentHandledSchedule &&
-        scheduleKeywords.any((kw) => lower.contains(kw));
-    final hasPlanIntent = planKeywords.any((kw) => lower.contains(kw));
-    final hasRescheduleIntent = rescheduleKeywords.any((kw) => lower.contains(kw));
-
-    if (!hasScheduleIntent && !hasPlanIntent && !hasRescheduleIntent) return;
-
-    if (hasRescheduleIntent) {
-      await _handleRescheduleIntent(originalMessage);
-    } else if (hasScheduleIntent) {
-      final topicTitle = _extractTopic(originalMessage);
-      final durationMinutes = _extractDurationMinutes(originalMessage);
-      _pendingSchedule = _scheduleHandler.extractScheduleProposal(topicTitle, durationMinutes);
-    } else if (hasPlanIntent) {
-      _pendingPlan = _extractPlanProposal(originalMessage);
-    }
-  }
-
-  Future<void> _handleRescheduleIntent(String originalMessage) async {
-    final topicTitle = _extractTopic(originalMessage);
     final lessonsResult = await _plannerService.getScheduledLessons();
-    final lessons = lessonsResult.data ?? [];
-    if (lessons.isEmpty) return;
-
-    Session? targetSession;
-    if (topicTitle.isNotEmpty && topicTitle != 'general') {
-      final lowerTopic = topicTitle.normalized;
-      targetSession = lessons.where(
-        (s) => (s.tutorMetadata?.topicTitle?.normalized.contains(lowerTopic) ?? false)
-            || (s.topicId?.normalized.contains(lowerTopic) ?? false),
-      ).firstOrNull;
+    if (lessonsResult.isFailure) {
+      _logger.w(
+        'Failed to load scheduled lessons for planning intent resolution: '
+        '${lessonsResult.error}',
+      );
     }
-    targetSession ??= lessons.first;
+    final lessons = lessonsResult.data ?? [];
+    final candidates = lessons
+        .map(
+          (s) => MentorLessonCandidate(
+            sessionId: s.id,
+            topicTitle: s.tutorMetadata?.topicTitle,
+            topicId: s.topicId,
+            startTime: s.startTime,
+          ),
+        )
+        .toList();
 
-    _pendingRescheduleSessionId = targetSession.id;
+    final result = await _planningIntentResolver.resolve(
+      message: originalMessage,
+      candidates: candidates,
+      topicCandidates: (await loadTopicChoices()).data ?? const [],
+    );
+    if (result.isFailure) {
+      // No structured decision (no API key, LLM failure, unparseable
+      // output): pass the message through untouched. Never guess.
+      _logger.w(
+        'Planning intent resolution failed; treating message as no-match: '
+        '${result.error}',
+      );
+      return null;
+    }
+
+    final decision = result.data!;
+    switch (decision.intent) {
+      case MentorPlanningIntent.noMatch:
+        return null;
+      case MentorPlanningIntent.ambiguous:
+        if (decision.ambiguousAction == MentorPlanningIntent.schedule) {
+          // Topic unresolved: open the schedule dialog with a topic picker
+          // (Confirm stays disabled until the student picks one).
+          _pendingSchedule = _scheduleHandler.extractScheduleProposal(
+            '',
+            decision.durationMinutes ?? 0,
+          );
+          return null;
+        }
+        return _buildPlanningClarification(candidates);
+      case MentorPlanningIntent.schedule:
+        if (agentHandledSchedule) return null;
+        final topic = decision.topic;
+        if (topic == null) {
+          // Unresolved topic: the dialog shows the picker and cannot confirm
+          // until a topic is selected. Never guess a topic.
+          _pendingSchedule = _scheduleHandler.extractScheduleProposal(
+            '',
+            decision.durationMinutes ?? 0,
+          );
+          return null;
+        }
+        _pendingSchedule = _scheduleHandler.extractScheduleProposal(
+          topic.title,
+          decision.durationMinutes ?? 0,
+          topicId: topic.topicId,
+          subjectId: topic.subjectId,
+        );
+        return null;
+      case MentorPlanningIntent.plan:
+        if (agentHandledPlan) return null;
+        _pendingPlan = PlanProposal(
+          days: decision.days ?? 30,
+          goal: decision.goal,
+        );
+        return null;
+      case MentorPlanningIntent.reschedule:
+        // The resolver already validated candidate membership; re-check
+        // against the freshly fetched lessons so a stale decision can never
+        // target an unknown session. Never fall back to the first lesson.
+        final known = lessons.any((s) => s.id == decision.lessonId);
+        if (!known) return _buildPlanningClarification(candidates);
+        _pendingRescheduleSessionId = decision.lessonId;
+        return null;
+    }
   }
 
-  PlanProposal _extractPlanProposal(String originalMessage) {
-    final lower = originalMessage.normalized;
-    final daysMatch = RegExp(r'(\d+)\s*days?').firstMatch(lower);
-    final days = daysMatch != null ? int.parse(daysMatch.group(1)!) : 30;
-    final goalMatch = RegExp(r'(?:roadmap|hoja de ruta|plan|planificar)\s+(?:for|de|para|to|of|por)\s+(.+?)(?:\.|$|in\s+\d|\s+with\s+)', caseSensitive: false).firstMatch(originalMessage);
-    final goal = goalMatch?.group(1)?.trim();
-    return PlanProposal(days: days, goal: goal);
+  /// Localized "which lesson do you mean?" follow-up for ambiguous planning
+  /// decisions, listing the candidate lessons the student can pick from.
+  String _buildPlanningClarification(
+    List<MentorLessonCandidate> candidates,
+  ) {
+    final l10n = lookupAppLocalizations(Locale(_localeName));
+    final buffer = StringBuffer(l10n.mentorPlanningWhichLesson);
+    for (final candidate in candidates) {
+      final label =
+          candidate.topicTitle ?? candidate.topicId ?? candidate.sessionId;
+      buffer.write(
+        '\n- $label (${localizedDateTime(candidate.startTime, _localeName)})',
+      );
+    }
+    return buffer.toString();
   }
 
   Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
@@ -533,6 +571,38 @@ class MentorService {
     return _scheduleHandler.confirmSchedule(proposal);
   }
 
+  /// Topics the student can schedule against, as structured candidates for
+  /// the LLM tool call and the confirmation picker (#2836).
+  ///
+  /// Ordered by title so the picker and the prompt are stable. A failed read
+  /// is a failure (never an empty "free choice" list): callers treat it as
+  /// "no candidates" and the UI keeps Confirm disabled.
+  Future<Result<List<MentorTopicCandidate>>> loadTopicChoices() async {
+    final initResult = await _database.topicRepository.init();
+    if (initResult.isFailure) {
+      _logger.w(
+        'Failed to init topic repository for scheduling',
+        initResult.error,
+      );
+    }
+    final allResult = await _database.topicRepository.getAll();
+    if (allResult.isFailure) {
+      _logger.w('Failed to load topics for scheduling', allResult.error);
+      return Result.failure(allResult.error);
+    }
+    final topics = (allResult.data ?? const <Topic>[])
+        .map(
+          (t) => MentorTopicCandidate(
+            topicId: t.id,
+            subjectId: t.subjectId,
+            title: t.title,
+          ),
+        )
+        .toList()
+      ..sort((a, b) => a.title.normalized.compareTo(b.title.normalized));
+    return Result.success(topics);
+  }
+
   Future<Result<String>> suggestReschedule(String sessionId) async {
     return _scheduleHandler.suggestReschedule(sessionId);
   }
@@ -544,23 +614,64 @@ class MentorService {
   }
 
   // Returns a Result to keep the public API consistent with the project's
-  // Result<T> convention. It is exception-safe: underlying repo/service
-  // failures degrade to an empty/zeroed report instead of throwing.
+  // Result<T> convention. It is exception-safe: a failed read (stats, weak
+  // topics, recommendations, badges, or completed lessons) is logged and
+  // propagated as the first failure instead of being masked as zero data
+  // (#1738) — `mentor_screen` already renders a failure Result as an error.
   Future<Result<ProgressReport>> getProgressReport() async {
-    return Result.capture(() async {
+    try {
       final statsResult = await _progressTracker.getOverallStats(_studentId);
+      if (statsResult.isFailure) {
+        _logger.w(
+          'Failed to load overall stats for progress report',
+          statsResult.error,
+        );
+        return Result.failure(statsResult.error);
+      }
       final stats = statsResult.data ?? <String, dynamic>{};
+
       final weakResult = await _masteryService.getWeakTopics(_studentId);
-      final recommendationsResult = await _progressTracker.getRecommendations(_studentId);
+      if (weakResult.isFailure) {
+        _logger.w(
+          'Failed to load weak topics for progress report',
+          weakResult.error,
+        );
+        return Result.failure(weakResult.error);
+      }
+
+      final recommendationsResult =
+          await _progressTracker.getRecommendations(_studentId);
+      if (recommendationsResult.isFailure) {
+        _logger.w(
+          'Failed to load recommendations for progress report',
+          recommendationsResult.error,
+        );
+        return Result.failure(recommendationsResult.error);
+      }
       final recommendations = recommendationsResult.data ?? [];
+
       final badgesResult = await _progressTracker.getBadges(_studentId);
+      if (badgesResult.isFailure) {
+        _logger.w(
+          'Failed to load badges for progress report',
+          badgesResult.error,
+        );
+        return Result.failure(badgesResult.error);
+      }
       final badges = badgesResult.data ?? [];
 
       final completedResult =
           await _database.tutorSessionRepository.getCompletedSessions(_studentId);
+      if (completedResult.isFailure) {
+        _logger.w(
+          'Failed to load completed lessons for progress report',
+          completedResult.error,
+        );
+        return Result.failure(completedResult.error);
+      }
       final completedLessons = completedResult.data?.length ?? 0;
 
-      return ProgressReport(
+      return Result.success(ProgressReport(
         totalAttempts: stats['totalAttempts'] as int? ?? 0,
         correctAttempts: stats['correctAttempts'] as int? ?? 0,
         accuracy: (stats['accuracy'] as num?)?.toDouble() ?? 0.0,
@@ -568,11 +679,14 @@ class MentorService {
         completedLessons: completedLessons,
         weeklyActivity: stats['weeklyActivity'] as int? ?? 0,
         totalStudyTimeHours: (stats['totalStudyTimeHours'] as num?)?.toDouble() ?? 0,
-        weakTopics: weakResult.isSuccess ? weakResult.data! : [],
+        weakTopics: weakResult.data ?? [],
         badges: badges,
         recommendations: recommendations,
-      );
-    }, context: 'getProgressReport');
+      ));
+    } catch (e) {
+      _logger.w('Failed to build progress report', e);
+      return Result.failure(e.toString());
+    }
   }
 
   Future<Result<MentorAction>> suggestNextAction() async {

@@ -4,10 +4,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/config/locale_config.dart';
 import 'package:studyking/core/utils/responsive.dart';
-import 'package:studyking/core/providers/app_providers.dart' show settingsRepositoryProvider, localeProvider;
+import 'package:studyking/core/providers/app_providers.dart' show settingsRepositoryProvider, localeProvider, settingsProvider;
+import '../data/models/settings_update.dart';
+import 'package:studyking/core/errors/result.dart' show Result;
+import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
+import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
 import '../data/models/user_profile_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../core/utils/logger.dart';
+import '../../../../core/utils/string_extensions.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 
 extension _AppLocaleLabel on AppLocale {
@@ -36,6 +41,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   bool _isSaving = false;
   String _profileId = 'default_profile';
   bool _notificationsEnabled = true;
+  // Last value known to be persisted in SettingsBox.studyRemindersEnabled
+  // (the effective notifications gate). The Profile switch is wired to
+  // that setting, not only to the legacy UserProfile.notificationsEnabled.
+  bool _persistedNotificationsEnabled = true;
+  // Profile as loaded from the repository, used as the merge base on save
+  // so fields the form does not edit round-trip instead of being dropped.
+  UserProfile? _loadedProfile;
   String _language = 'en';
 
   @override
@@ -68,21 +80,48 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       }
 
       final profile = profileResult.data;
+      // The effective notifications gate is SettingsBox.studyRemindersEnabled
+      // (consumed by EngagementScheduler); UserProfile.notificationsEnabled
+      // is only a legacy mirror. Initialise the switch from the effective
+      // setting and fall back to the profile field if settings cannot load.
+      final settingsResult = await repository.getSettings();
+      final bool effectiveNotifications;
+      if (settingsResult.isSuccess && settingsResult.data != null) {
+        effectiveNotifications = settingsResult.data!.studyRemindersEnabled;
+      } else {
+        _logger.w('Error loading settings for notifications switch: ${settingsResult.error}');
+        effectiveNotifications = profile?.notificationsEnabled ?? true;
+      }
       if (profile != null && mounted) {
+        // '' means no language chosen yet: fall back to the active locale
+        // (device-detected at startup) so the dropdown always has a value.
+        final requestedLanguage = profile.language.normalized.isNotEmpty
+            ? profile.language.normalized
+            : ref.read(localeProvider).languageCode;
+        final effectiveLanguage = AppLocale.values.any(
+          (l) => l.locale.languageCode == requestedLanguage,
+        )
+            ? requestedLanguage
+            : 'en';
         setState(() {
           _isLoading = false;
+          _loadedProfile = profile;
           _profileId = profile.id;
           _avatarIconKey = profile.avatarIcon;
           _nameController.text = profile.name;
           _learningGoalController.text = profile.learningGoal ?? '';
-          _notificationsEnabled = profile.notificationsEnabled;
-          _language = profile.language;
+          _notificationsEnabled = effectiveNotifications;
+          _persistedNotificationsEnabled = effectiveNotifications;
+          _language = effectiveLanguage;
         });
-        ref.read(localeProvider.notifier).state = Locale(profile.language);
+        ref.read(localeProvider.notifier).state = Locale(effectiveLanguage);
       } else if (mounted) {
         setState(() {
           _isLoading = false;
+          _loadedProfile = null;
           _avatarIconKey = 'Icons.person';
+          _notificationsEnabled = effectiveNotifications;
+          _persistedNotificationsEnabled = effectiveNotifications;
         });
       }
     } catch (e) {
@@ -94,6 +133,28 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         });
       }
     }
+  }
+
+  /// Persists the Notifications switch to the settings master switch
+  /// (SettingsBox.studyRemindersEnabled) through the settings controller,
+  /// so EngagementScheduler (which main feeds from settingsProvider)
+  /// actually suppresses reminders when it is off. Reverts the switch
+  /// if the persisted update fails.
+  Future<void> _setNotificationsEnabled(bool value) async {
+    setState(() => _notificationsEnabled = value);
+    final result = await ref
+        .read(settingsProvider.notifier)
+        .updateSettings(SettingsUpdate(studyRemindersEnabled: value));
+    if (!mounted) return;
+    if (result.isFailure) {
+      _logger.w('Error updating notifications setting: ${result.error}');
+      setState(() => _notificationsEnabled = _persistedNotificationsEnabled);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+      );
+      return;
+    }
+    _persistedNotificationsEnabled = value;
   }
 
   Future<void> _saveProfile() async {
@@ -109,18 +170,47 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     setState(() => _isSaving = true);
 
     try {
-      // Create profile data
+      final repository = ref.read(settingsRepositoryProvider);
+
+      // Persist any notifications toggle that has not reached the
+      // effective settings gate yet (e.g. toggled just before Save).
+      if (_notificationsEnabled != _persistedNotificationsEnabled) {
+        final updateResult = await ref
+            .read(settingsProvider.notifier)
+            .updateSettings(SettingsUpdate(studyRemindersEnabled: _notificationsEnabled));
+        if (updateResult.isFailure) {
+          _logger.w('Error saving notifications setting: ${updateResult.error}');
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(l10n.errorSavingProfile(updateResult.error!))),
+            );
+          }
+          return;
+        }
+        _persistedNotificationsEnabled = _notificationsEnabled;
+      }
+
+      // Merge onto the loaded profile so fields this form does not edit
+      // (studentId, preferredStudyTime, accessibilityPrefs) round-trip
+      // instead of being dropped by a freshly built record. Built
+      // explicitly rather than via copyWith because copyWith cannot
+      // clear the nullable edited fields (learningGoal/avatarIcon).
+      final base = _loadedProfile ?? UserProfile(id: _profileId, name: trimmedName);
+      final trimmedGoal = _learningGoalController.text.trim();
       final profile = UserProfile(
-        id: _profileId,
+        id: base.id,
         name: trimmedName,
+        studentId: base.studentId,
         avatarIcon: _avatarIconKey,
-        learningGoal: _learningGoalController.text.trim().isEmpty ? null : _learningGoalController.text.trim(),
+        learningGoal: trimmedGoal.isEmpty ? null : trimmedGoal,
+        preferredStudyTime: base.preferredStudyTime,
         notificationsEnabled: _notificationsEnabled,
         language: _language,
+        accessibilityPrefs: base.accessibilityPrefs,
       );
 
       // Save to repository
-      final saveResult = await ref.read(settingsRepositoryProvider).saveProfileData(profile);
+      final saveResult = await repository.saveProfileData(profile);
       if (saveResult.isFailure) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -129,6 +219,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         }
         return;
       }
+
+      _loadedProfile = profile;
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -464,9 +556,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       label: l10n.notifications,
                       child: SwitchListTile(
                         value: _notificationsEnabled,
-                        onChanged: (value) {
-                          setState(() => _notificationsEnabled = value);
-                        },
+                        onChanged: _setNotificationsEnabled,
                         secondary: const Icon(Icons.notifications_active),
                         title: Text(l10n.notifications),
                       ),
@@ -524,8 +614,28 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
           FilledButton(
             onPressed: () async {
-              final clearResult = await ref.read(settingsRepositoryProvider).clearProfile();
-              if (clearResult.isFailure) return;
+              // Match the confirmation copy: purge the same data the
+              // sign-out flow purges (study data, secure API keys, the
+              // settings box) plus the profile, before reporting success.
+              final settingsRepository = ref.read(settingsRepositoryProvider);
+              final purgeSteps = <String, Future<Result<void>> Function()>{
+                'study data': () => ref.read(dataBackupServiceProvider).clearStudyData(),
+                'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
+                'settings': settingsRepository.clearSettings,
+                'profile': settingsRepository.clearProfile,
+              };
+              for (final step in purgeSteps.entries) {
+                final result = await step.value();
+                if (result.isFailure) {
+                  _logger.w('Delete account purge failed at ${step.key}: ${result.error}');
+                  if (!context.mounted) return;
+                  // Keep the dialog open so the user can retry or cancel.
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(l10n.somethingWentWrong)),
+                  );
+                  return;
+                }
+              }
               if (!context.mounted) return;
               Navigator.of(context).pop();
               if (!context.mounted) return;

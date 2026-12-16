@@ -37,6 +37,7 @@ import 'package:studyking/core/services/llm_agent/llm_agent.dart';
 import 'package:studyking/core/services/long_term_memory.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
+import 'package:studyking/features/mentor/services/mentor_planning_intent_resolver.dart';
 import 'package:studyking/features/mentor/services/mentor_service.dart';
 import 'package:studyking/features/mentor/services/mentor_schedule_handler.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -45,8 +46,22 @@ import 'package:studyking/features/subjects/data/repositories/subject_repository
 
 class FakeTutorSessionRepository extends TutorSessionRepository {
   final List<TutorSession> _sessions = [];
+  Result<List<TutorSession>>? _completedResult;
 
   void addSession(TutorSession session) => _sessions.add(session);
+  void setCompletedSessionsResult(Result<List<TutorSession>> result) =>
+      _completedResult = result;
+
+  @override
+  Future<Result<List<TutorSession>>> getCompletedSessions(
+      String studentId) async {
+    return _completedResult ??
+        Result.success(_sessions
+            .where((s) =>
+                s.studentId == studentId &&
+                s.status == SessionStatus.completed)
+            .toList());
+  }
 
   @override
   Future<Result<void>> saveSession(TutorSession session) async {
@@ -139,6 +154,51 @@ class FakeLlmService extends LlmService {
     yield 'Mentor response';
   }
 }
+
+/// Hand-written fake [MentorPlanningIntentResolver] returning a scripted
+/// structured decision — the test-side stand-in for the LLM tool call
+/// (#1468). The LLM judgement/JSON parsing itself is exercised in
+/// mentor_planning_intent_resolver_test.dart via a scripted fake LLM.
+class ScriptedMentorPlanningIntentResolver implements MentorPlanningIntentResolver {
+  MentorPlanningIntentDecision decision;
+  int resolveCallCount = 0;
+  List<MentorLessonCandidate>? lastCandidates;
+
+  ScriptedMentorPlanningIntentResolver(this.decision);
+
+  @override
+  Future<Result<MentorPlanningIntentDecision>> resolve({
+    required String message,
+    required List<MentorLessonCandidate> candidates,
+    List<MentorTopicCandidate> topicCandidates = const [],
+  }) async {
+    resolveCallCount++;
+    lastCandidates = candidates;
+    return Result.success(decision);
+  }
+}
+
+MentorPlanningIntentDecision scheduleIntent({
+  String topicTitle = 'math',
+  int? durationMinutes,
+  String? topicId,
+  String? subjectId,
+}) =>
+    MentorPlanningIntentDecision(
+      MentorPlanningIntent.schedule,
+      topic: MentorTopicCandidate(
+        topicId: topicId ?? 'topic-${topicTitle.toLowerCase()}',
+        subjectId: subjectId ?? 'subject-1',
+        title: topicTitle,
+      ),
+      durationMinutes: durationMinutes,
+    );
+
+MentorPlanningIntentDecision planIntent({int? days, String? goal}) =>
+    MentorPlanningIntentDecision(MentorPlanningIntent.plan, days: days, goal: goal);
+
+MentorPlanningIntentDecision rescheduleIntent(String lessonId) =>
+    MentorPlanningIntentDecision(MentorPlanningIntent.reschedule, lessonId: lessonId);
 
 class FakePendingActionRepository extends PendingActionRepository {
   final List<PendingActionModel> _actions = [];
@@ -290,6 +350,8 @@ class FakeProgressTracker extends StudyProgressTracker {
   List<Map<String, dynamic>> _recommendations = [];
   List<Map<String, dynamic>> _badges = [];
   Result<List<Map<String, dynamic>>>? _recommendationsResult;
+  Result<Map<String, dynamic>>? _statsResult;
+  Result<List<Map<String, dynamic>>>? _badgesResult;
 
   FakeProgressTracker({
     AttemptRepository? attemptRepo,
@@ -305,9 +367,14 @@ class FakeProgressTracker extends StudyProgressTracker {
   void setRecommendationsResult(Result<List<Map<String, dynamic>>> result) =>
       _recommendationsResult = result;
   void setBadges(List<Map<String, dynamic>> badges) => _badges = badges;
+  void setStatsResult(Result<Map<String, dynamic>> result) =>
+      _statsResult = result;
+  void setBadgesResult(Result<List<Map<String, dynamic>>> result) =>
+      _badgesResult = result;
 
   @override
   Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
+    if (_statsResult != null) return _statsResult!;
     if (_stats.containsKey('throw')) throw Exception('Simulated error');
     return Result.success(_stats);
   }
@@ -319,7 +386,7 @@ class FakeProgressTracker extends StudyProgressTracker {
 
   @override
   Future<Result<List<Map<String, dynamic>>>> getBadges(String studentId) async =>
-      Result.success(_badges);
+      _badgesResult ?? Result.success(_badges);
 }
 
 MentorService createMentorService({
@@ -334,6 +401,7 @@ MentorService createMentorService({
   SourceRepository? sourceRepository,
   LongTermMemory? longTermMemory,
   LlmAgent? agent,
+  MentorPlanningIntentResolver? planningIntentResolver,
   String modelId = 'test-model',
   String studentId = 'test-student',
   String localeName = 'en',
@@ -371,6 +439,7 @@ MentorService createMentorService({
     pendingActionRepo: pendingActionRepo,
     longTermMemory: longTermMemory,
     agent: agent,
+    planningIntentResolver: planningIntentResolver,
   );
 }
 
@@ -412,10 +481,10 @@ class _FakeSessionRepo extends SessionRepository {
   Future<Result<List<Session>>> getAll() async => Result.success([]);
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async => Result.success([]);
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async => Result.success([]);
 
   @override
-  Future<Result<int>> getTodayDurationMs() async => Result.success(0);
+  Future<Result<int>> getTodayDurationMs(String studentId) async => Result.success(0);
 }
 
 class _FakeFailingLTM extends LongTermMemory {
@@ -481,6 +550,7 @@ class _FakeStreamingAgent extends LlmAgent {
   final AgentToolCall? _toolCallToReport;
   final List<String> capturedMessages = [];
   final List<String> capturedSystemPrompts = [];
+  final List<List<Map<String, String>>> capturedHistories = [];
   int chatStreamCallCount = 0;
 
   _FakeStreamingAgent(List<String> chunks, {AgentToolCall? toolCallToReport})
@@ -510,6 +580,11 @@ class _FakeStreamingAgent extends LlmAgent {
     chatStreamCallCount++;
     capturedMessages.add(message);
     capturedSystemPrompts.add(systemPrompt);
+    capturedHistories.add(
+      history == null
+          ? const <Map<String, String>>[]
+          : history.map(Map<String, String>.from).toList(),
+    );
     final reported = _toolCallToReport;
     if (reported != null) {
       await onToolCall?.call(reported);
@@ -597,7 +672,7 @@ void main() {
 
       test('planning intent still recognized with agent streaming', () async {
         final agent = _FakeStreamingAgent(['I ', 'will ', 'schedule ', 'that']);
-        final service = createMentorService(agent: agent);
+        final service = createMentorService(agent: agent, planningIntentResolver: ScriptedMentorPlanningIntentResolver(scheduleIntent()));
 
         await service.chat('schedule a math lesson').toList();
 
@@ -605,7 +680,7 @@ void main() {
       });
 
       test(
-          'agent-issued schedule_lesson does not also create a keyword proposal',
+          'agent-issued schedule_lesson does not also create a planning proposal',
           () async {
         final agent = _FakeStreamingAgent(
           ['Here is the proposal. Please confirm.'],
@@ -615,13 +690,13 @@ void main() {
             arguments: const {},
           ),
         );
-        final service = createMentorService(agent: agent);
+        final service = createMentorService(agent: agent, planningIntentResolver: ScriptedMentorPlanningIntentResolver(scheduleIntent()));
 
         await service.chat('schedule a math lesson').toList();
 
         // The tool owns the confirmation flow (proposal token + later turn).
-        // A second keyword-derived proposal would show a duplicate dialog and
-        // could double-book the same lesson.
+        // A second resolver-derived proposal would show a duplicate dialog
+        // and could double-book the same lesson.
         expect(service.pendingScheduleProposal, isNull);
         expect(
           service.memory.getHistory().map((m) => m.content),
@@ -631,6 +706,48 @@ void main() {
           agent.capturedSystemPrompts.single,
           contains('AGENT SCHEDULING RULE'),
         );
+      });
+
+      // #1744: canonical role mapping — system stays `system` (tool
+      // results / notices must not become assistant turns), tutor/mentor
+      // become `assistant`, student becomes `user`, streaming skipped.
+      test('agent history preserves system role and skips streaming', () async {
+        final agent = _FakeStreamingAgent(['ok']);
+        final service = createMentorService(agent: agent);
+        final now = DateTime.now();
+        ConversationMessage seed(
+          String id,
+          MessageRole role,
+          String content, {
+          bool isStreaming = false,
+        }) =>
+            ConversationMessage(
+              id: id,
+              sessionId: 'mentor_test-student',
+              role: role,
+              type: MessageType.text,
+              content: content,
+              timestamp: now,
+              isStreaming: isStreaming,
+            );
+        service.memory.messages.addAll([
+          seed('s1', MessageRole.system, '[schedule_lesson] executed'),
+          seed('s2', MessageRole.tutor, 'tutor reply'),
+          seed('s3', MessageRole.mentor, 'mentor reply'),
+          seed('s4', MessageRole.student, 'earlier question'),
+          seed('s5', MessageRole.tutor, 'partial stream', isStreaming: true),
+        ]);
+
+        await service.chat('new question').toList();
+
+        expect(agent.capturedHistories, hasLength(1));
+        expect(agent.capturedHistories.single, [
+          {'role': 'system', 'content': '[schedule_lesson] executed'},
+          {'role': 'assistant', 'content': 'tutor reply'},
+          {'role': 'assistant', 'content': 'mentor reply'},
+          {'role': 'user', 'content': 'earlier question'},
+          {'role': 'user', 'content': 'new question'},
+        ]);
       });
     });
 
@@ -765,6 +882,87 @@ void main() {
 
         final result = await service.getProgressReport();
         expect(result.isFailure, isTrue);
+      });
+
+      // #1738: a failed read must not be masked as an all-zero success.
+      test('returns failure when stats read fails', () async {
+        final tracker = FakeProgressTracker(attemptRepo: AttemptRepository());
+        tracker.setStatsResult(Result.failure('stats unavailable'));
+        final service = createMentorService(progressTracker: tracker);
+
+        final result = await service.getProgressReport();
+
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(result.error, contains('stats unavailable'));
+      });
+
+      test('returns failure when weak topics read fails', () async {
+        final mastery = FakeMasteryGraphService();
+        mastery.setWeakTopicsResult(Result.failure('weak unavailable'));
+        final tracker = FakeProgressTracker(
+          attemptRepo: AttemptRepository(),
+          masteryService: mastery,
+        );
+        final service =
+            createMentorService(masteryService: mastery, progressTracker: tracker);
+
+        final result = await service.getProgressReport();
+
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(result.error, contains('weak unavailable'));
+      });
+
+      test('returns failure when recommendations read fails', () async {
+        final tracker = FakeProgressTracker(attemptRepo: AttemptRepository());
+        tracker.setRecommendationsResult(Result.failure('recs unavailable'));
+        final service = createMentorService(progressTracker: tracker);
+
+        final result = await service.getProgressReport();
+
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(result.error, contains('recs unavailable'));
+      });
+
+      test('returns failure when badges read fails', () async {
+        final tracker = FakeProgressTracker(attemptRepo: AttemptRepository());
+        tracker.setBadgesResult(Result.failure('badges unavailable'));
+        final service = createMentorService(progressTracker: tracker);
+
+        final result = await service.getProgressReport();
+
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(result.error, contains('badges unavailable'));
+      });
+
+      test('returns failure when completed lessons read fails', () async {
+        final tutorRepo = FakeTutorSessionRepository();
+        tutorRepo.setCompletedSessionsResult(
+            Result.failure('completed unavailable'));
+        final db = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: FakeSessionRepository(),
+          subjectRepository: FakeSubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: tutorRepo,
+        );
+        final tracker = FakeProgressTracker(attemptRepo: AttemptRepository());
+        final service = createMentorService(
+          database: db,
+          progressTracker: tracker,
+        );
+
+        final result = await service.getProgressReport();
+
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(result.error, contains('completed unavailable'));
       });
     });
 
@@ -1009,118 +1207,163 @@ void main() {
         fakePlanner = FakePlannerService();
       });
 
-      test('schedule keyword creates pending schedule proposal', () async {
+      test('schedule decision creates pending schedule proposal', () async {
         final service = createMentorService(
           llmService: llm,
           plannerService: fakePlanner,
+          planningIntentResolver:
+              ScriptedMentorPlanningIntentResolver(scheduleIntent()),
         );
         await service.chat('schedule a math lesson').toList();
         expect(service.pendingScheduleProposal, isNotNull);
         expect(fakePlanner.scheduleCallCount, equals(0));
       });
 
-      test('plan keyword creates pending plan proposal', () async {
+      test('plan decision creates pending plan proposal', () async {
         final service = createMentorService(
           llmService: llm,
           plannerService: fakePlanner,
+          planningIntentResolver:
+              ScriptedMentorPlanningIntentResolver(planIntent()),
         );
         await service.chat('plan a study roadmap').toList();
         expect(service.pendingPlanProposal, isNotNull);
       });
 
-      test('roadmap keyword creates pending plan proposal', () async {
-        final service = createMentorService(
-          llmService: llm,
-          plannerService: fakePlanner,
-        );
-        await service.chat('create a roadmap for chemistry').toList();
-        expect(service.pendingPlanProposal, isNotNull);
-      });
-
-      test('programar keyword (Spanish) creates schedule proposal', () async {
+      test('solicitar un plan routes to plan, not schedule (#1468)', () async {
         final service = createMentorService(
           llmService: llm,
           plannerService: fakePlanner,
           localeName: 'es',
+          planningIntentResolver: ScriptedMentorPlanningIntentResolver(
+            planIntent(goal: 'plan de estudio'),
+          ),
         );
-        await service.chat('programar estudos de matematica').toList();
-        expect(service.pendingScheduleProposal, isNotNull);
-        expect(fakePlanner.scheduleCallCount, equals(0));
-      });
-
-      test('agendar keyword (Spanish) creates schedule proposal', () async {
-        final service = createMentorService(
-          llmService: llm,
-          plannerService: fakePlanner,
-          localeName: 'es',
-        );
-        await service.chat('agendar sessoes').toList();
-        expect(service.pendingScheduleProposal, isNotNull);
-        expect(fakePlanner.scheduleCallCount, equals(0));
-      });
-
-      test('planificar keyword (Spanish) creates plan proposal', () async {
-        final service = createMentorService(
-          llmService: llm,
-          plannerService: fakePlanner,
-        );
-        await service.chat('planificar el estudio').toList();
+        await service.chat('Quiero solicitar un plan de estudio').toList();
         expect(service.pendingPlanProposal, isNotNull);
+        expect(service.pendingScheduleProposal, isNull);
       });
 
-      test('non-planning message does not trigger any intent', () async {
+      test('no-match decision creates no pending proposal', () async {
         final service = createMentorService(
           llmService: llm,
           plannerService: fakePlanner,
+          planningIntentResolver: ScriptedMentorPlanningIntentResolver(
+            const MentorPlanningIntentDecision.noMatch(),
+          ),
         );
         await service.chat('hello how are you').toList();
         expect(service.pendingScheduleProposal, isNull);
         expect(service.pendingPlanProposal, isNull);
+        expect(service.pendingRescheduleSessionId, isNull);
       });
 
-      test('topic is extracted from schedule message', () async {
+      test(
+          'remove the lesson is no-match passthrough, no reschedule action '
+          '(#1468)', () async {
+        fakePlanner.setScheduledLessons([
+          Session(
+            id: 'session-1',
+            studentId: 'test-student',
+            startTime: DateTime.now().add(const Duration(hours: 2)),
+          ),
+        ]);
         final service = createMentorService(
           llmService: llm,
           plannerService: fakePlanner,
+          planningIntentResolver: ScriptedMentorPlanningIntentResolver(
+            const MentorPlanningIntentDecision.noMatch(),
+          ),
+        );
+        final chunks =
+            await service.chat('Can you remove the lesson tomorrow?').toList();
+        expect(service.pendingRescheduleSessionId, isNull);
+        expect(service.pendingScheduleProposal, isNull);
+        // Message flowed through normally: reply streamed, history intact.
+        expect(chunks.join(), contains('Mentor response'));
+        expect(service.memory.getHistory().length, equals(2));
+      });
+
+      test('ambiguous decision asks which lesson and sets nothing', () async {
+        fakePlanner.setScheduledLessons([
+          Session(
+            id: 'session-1',
+            studentId: 'test-student',
+            startTime: DateTime.now().add(const Duration(hours: 2)),
+            tutorMetadata: const TutorMetadata(topicTitle: 'Algebra'),
+          ),
+          Session(
+            id: 'session-2',
+            studentId: 'test-student',
+            startTime: DateTime.now().add(const Duration(hours: 4)),
+            tutorMetadata: const TutorMetadata(topicTitle: 'Calculus'),
+          ),
+        ]);
+        final service = createMentorService(
+          llmService: llm,
+          plannerService: fakePlanner,
+          planningIntentResolver: ScriptedMentorPlanningIntentResolver(
+            const MentorPlanningIntentDecision.ambiguous(),
+          ),
+        );
+        final chunks = await service.chat('reschedule my lesson').toList();
+        expect(service.pendingRescheduleSessionId, isNull);
+        expect(chunks.join(), contains('Which lesson do you mean?'));
+        expect(chunks.join(), contains('Algebra'));
+        expect(chunks.join(), contains('Calculus'));
+      });
+
+      test(
+          'reschedule decision for unknown lesson never falls back to first',
+          () async {
+        fakePlanner.setScheduledLessons([
+          Session(
+            id: 'session-1',
+            studentId: 'test-student',
+            startTime: DateTime.now().add(const Duration(hours: 2)),
+          ),
+        ]);
+        final service = createMentorService(
+          llmService: llm,
+          plannerService: fakePlanner,
+          planningIntentResolver:
+              ScriptedMentorPlanningIntentResolver(rescheduleIntent('nope')),
+        );
+        final chunks = await service.chat('reschedule it').toList();
+        expect(service.pendingRescheduleSessionId, isNull);
+        expect(chunks.join(), contains('Which lesson do you mean?'));
+      });
+
+      test('decision topicTitle becomes the proposal topic', () async {
+        final service = createMentorService(
+          llmService: llm,
+          plannerService: fakePlanner,
+          planningIntentResolver: ScriptedMentorPlanningIntentResolver(
+            scheduleIntent(topicTitle: 'calculus'),
+          ),
         );
         await service.chat('schedule a lesson about calculus').toList();
-        expect(service.pendingScheduleProposal!.topicTitle, equals('calculus'));
-      });
-
-      test('topic with punctuation is trimmed', () async {
-        final service = createMentorService(
-          llmService: llm,
-          plannerService: fakePlanner,
+        expect(
+          service.pendingScheduleProposal!.topicTitle,
+          equals('calculus'),
         );
-        await service.chat('schedule study linear algebra, please').toList();
-        expect(service.pendingScheduleProposal!.topicTitle, equals('linear algebra'));
       });
 
-      test('topic after learn keyword is extracted', () async {
+      test('schedule decision without a resolved topic opens the picker',
+          () async {
         final service = createMentorService(
           llmService: llm,
           plannerService: fakePlanner,
-        );
-        await service.chat('schedule learn dart').toList();
-        expect(service.pendingScheduleProposal!.topicTitle, equals('dart'));
-      });
-
-      test('topic after topic keyword is extracted', () async {
-        final service = createMentorService(
-          llmService: llm,
-          plannerService: fakePlanner,
-        );
-        await service.chat('schedule topic world history').toList();
-        expect(service.pendingScheduleProposal!.topicTitle, equals('world history'));
-      });
-
-      test('fallback to general when no topic keyword found', () async {
-        final service = createMentorService(
-          llmService: llm,
-          plannerService: fakePlanner,
+          planningIntentResolver: ScriptedMentorPlanningIntentResolver(
+            const MentorPlanningIntentDecision.ambiguous(
+              MentorPlanningIntent.schedule,
+            ),
+          ),
         );
         await service.chat('schedule something').toList();
-        expect(service.pendingScheduleProposal!.topicTitle, equals('general'));
+        expect(service.pendingScheduleProposal, isNotNull);
+        expect(service.pendingScheduleProposal!.topicId, isNull);
+        expect(service.pendingScheduleProposal!.topicTitle, isEmpty);
       });
 
       test('chat completes when LLM response triggers planning intent',
@@ -1128,6 +1371,8 @@ void main() {
         final service = createMentorService(
           llmService: llm,
           plannerService: fakePlanner,
+          planningIntentResolver:
+              ScriptedMentorPlanningIntentResolver(scheduleIntent()),
         );
         final chunks = await service.chat('schedule math review').toList();
         expect(chunks, isNotEmpty);
@@ -1139,6 +1384,8 @@ void main() {
         final service = createMentorService(
           llmService: llm,
           plannerService: planner,
+          planningIntentResolver:
+              ScriptedMentorPlanningIntentResolver(scheduleIntent()),
         );
         final chunks = await service.chat('schedule a lesson').toList();
         expect(chunks, isNotEmpty);
@@ -1399,7 +1646,7 @@ void main() {
 
       test('clearPendingSchedule sets pending schedule to null', () async {
         final llm = FakeLlmService();
-        final service = createMentorService(llmService: llm);
+        final service = createMentorService(llmService: llm, planningIntentResolver: ScriptedMentorPlanningIntentResolver(scheduleIntent()));
         await service.chat('schedule a lesson').toList();
         expect(service.pendingScheduleProposal, isNotNull);
         service.clearPendingSchedule();
@@ -1408,7 +1655,7 @@ void main() {
 
       test('clearPendingPlan sets pending plan to null', () async {
         final llm = FakeLlmService();
-        final service = createMentorService(llmService: llm);
+        final service = createMentorService(llmService: llm, planningIntentResolver: ScriptedMentorPlanningIntentResolver(planIntent()));
         await service.chat('plan a roadmap').toList();
         expect(service.pendingPlanProposal, isNotNull);
         service.clearPendingPlan();
@@ -1508,6 +1755,8 @@ void main() {
 
         final proposal = ScheduleProposal(
           topicTitle: 'general',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
           proposedTime: DateTime.now().add(const Duration(hours: 2)),
         );
         final result = await service.confirmSchedule(proposal);
@@ -1524,6 +1773,8 @@ void main() {
 
         final proposal = ScheduleProposal(
           topicTitle: 'general',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
           proposedTime: DateTime.now().add(const Duration(hours: 2)),
         );
         final result = await service.confirmSchedule(proposal);
@@ -1539,6 +1790,8 @@ void main() {
 
         final proposal = ScheduleProposal(
           topicTitle: 'general',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
           proposedTime: DateTime.now().add(const Duration(hours: 2)),
         );
         final result = await service.confirmSchedule(proposal);
@@ -1548,100 +1801,139 @@ void main() {
       });
     });
 
-    group('_extractTopic locale-awareness', () {
-      test('extracts topic using Spanish sobre keyword', () async {
+    group('planning decision topic (locale)', () {
+      test('Spanish schedule decision topic passes through', () async {
         final llm = FakeLlmService();
-        final service = createMentorService(llmService: llm, localeName: 'es');
+        final service = createMentorService(
+          llmService: llm,
+          localeName: 'es',
+          planningIntentResolver: ScriptedMentorPlanningIntentResolver(
+            scheduleIntent(topicTitle: 'calculo diferencial'),
+          ),
+        );
         await service.chat('programar sobre calculo diferencial').toList();
         expect(service.pendingScheduleProposal, isNotNull);
-        expect(service.pendingScheduleProposal!.topicTitle, equals('calculo diferencial'));
+        expect(
+          service.pendingScheduleProposal!.topicTitle,
+          equals('calculo diferencial'),
+        );
       });
 
-      test('extracts topic using Spanish materia keyword', () async {
+      test('Spanish materia decision topic passes through', () async {
         final llm = FakeLlmService();
-        final service = createMentorService(llmService: llm, localeName: 'es');
+        final service = createMentorService(
+          llmService: llm,
+          localeName: 'es',
+          planningIntentResolver: ScriptedMentorPlanningIntentResolver(
+            scheduleIntent(topicTitle: 'historia universal'),
+          ),
+        );
         await service.chat('programar materia historia universal').toList();
         expect(service.pendingScheduleProposal, isNotNull);
-        expect(service.pendingScheduleProposal!.topicTitle, equals('historia universal'));
+        expect(
+          service.pendingScheduleProposal!.topicTitle,
+          equals('historia universal'),
+        );
       });
     });
 
-    group('_extractTopic leading whitespace', () {
-      test('extracts correct topic when message has two leading spaces', () async {
-        final service = createMentorService(llmService: FakeLlmService());
+    group('planning decision topic (message padding)', () {
+      test('decision applies when message has two leading spaces', () async {
+        final service = createMentorService(
+          llmService: FakeLlmService(),
+          planningIntentResolver: ScriptedMentorPlanningIntentResolver(
+            scheduleIntent(topicTitle: 'calculus'),
+          ),
+        );
         await service.chat('  schedule to learn calculus').toList();
         expect(service.pendingScheduleProposal, isNotNull);
         expect(service.pendingScheduleProposal!.topicTitle, equals('calculus'));
       });
 
-      test('extracts correct topic when message has a single leading space', () async {
-        final service = createMentorService(llmService: FakeLlmService());
+      test('decision applies when message has a single leading space',
+          () async {
+        final service = createMentorService(
+          llmService: FakeLlmService(),
+          planningIntentResolver: ScriptedMentorPlanningIntentResolver(
+            scheduleIntent(topicTitle: 'calculus'),
+          ),
+        );
         await service.chat(' schedule to learn calculus').toList();
         expect(service.pendingScheduleProposal, isNotNull);
         expect(service.pendingScheduleProposal!.topicTitle, equals('calculus'));
       });
 
-      test('extracts correct topic without leading whitespace', () async {
-        final service = createMentorService(llmService: FakeLlmService());
-        await service.chat('schedule to learn calculus').toList();
-        expect(service.pendingScheduleProposal, isNotNull);
-        expect(service.pendingScheduleProposal!.topicTitle, equals('calculus'));
-      });
-
-      test('preserves original topic casing with leading whitespace', () async {
-        final service = createMentorService(llmService: FakeLlmService());
+      test('decision topic casing is preserved verbatim', () async {
+        final service = createMentorService(
+          llmService: FakeLlmService(),
+          planningIntentResolver: ScriptedMentorPlanningIntentResolver(
+            scheduleIntent(topicTitle: 'Calculus'),
+          ),
+        );
         await service.chat('  schedule to learn Calculus').toList();
         expect(service.pendingScheduleProposal, isNotNull);
         expect(service.pendingScheduleProposal!.topicTitle, equals('Calculus'));
       });
-
-      test('stops topic at trailing punctuation with leading whitespace', () async {
-        final service = createMentorService(llmService: FakeLlmService());
-        await service.chat('  schedule to learn calculus.').toList();
-        expect(service.pendingScheduleProposal, isNotNull);
-        expect(service.pendingScheduleProposal!.topicTitle, equals('calculus'));
-      });
     });
 
-    group('chat - reschedule intent with leading whitespace', () {
-      test('targets the matching lesson when message has leading spaces', () async {
+    group('chat - reschedule decision (message padding)', () {
+      test('resolves candidate when message has leading spaces', () async {
         final llm = FakeLlmService();
         final fakePlanner = FakePlannerService();
         fakePlanner.setScheduledLessons([
           Session(id: 'session-1', studentId: 'test-student', startTime: DateTime.now().add(const Duration(hours: 2))),
           Session(id: 'session-2', studentId: 'test-student', startTime: DateTime.now().add(const Duration(hours: 4)), tutorMetadata: const TutorMetadata(topicTitle: 'Calculus')),
         ]);
-        final service = createMentorService(llmService: llm, plannerService: fakePlanner);
+        final service = createMentorService(
+          llmService: llm,
+          plannerService: fakePlanner,
+          planningIntentResolver:
+              ScriptedMentorPlanningIntentResolver(rescheduleIntent('session-2')),
+        );
         await service.chat('  postpone review calculus').toList();
         expect(service.pendingRescheduleSessionId, equals('session-2'));
       });
 
-      test('targets the matching lesson without leading spaces', () async {
+      test('resolves candidate without leading spaces', () async {
         final llm = FakeLlmService();
         final fakePlanner = FakePlannerService();
         fakePlanner.setScheduledLessons([
           Session(id: 'session-1', studentId: 'test-student', startTime: DateTime.now().add(const Duration(hours: 2))),
           Session(id: 'session-2', studentId: 'test-student', startTime: DateTime.now().add(const Duration(hours: 4)), tutorMetadata: const TutorMetadata(topicTitle: 'Calculus')),
         ]);
-        final service = createMentorService(llmService: llm, plannerService: fakePlanner);
+        final service = createMentorService(
+          llmService: llm,
+          plannerService: fakePlanner,
+          planningIntentResolver:
+              ScriptedMentorPlanningIntentResolver(rescheduleIntent('session-2')),
+        );
         await service.chat('postpone review calculus').toList();
         expect(service.pendingRescheduleSessionId, equals('session-2'));
       });
     });
 
-    group('_extractPlanProposal', () {
-      test('extracts days and goal from plan message', () async {
+    group('chat - plan decision args', () {
+      test('decision days and goal become the plan proposal', () async {
         final llm = FakeLlmService();
-        final service = createMentorService(llmService: llm);
+        final service = createMentorService(
+          llmService: llm,
+          planningIntentResolver: ScriptedMentorPlanningIntentResolver(
+            planIntent(days: 60, goal: 'organic chemistry'),
+          ),
+        );
         await service.chat('plan a 60 day roadmap for organic chemistry').toList();
         expect(service.pendingPlanProposal, isNotNull);
         expect(service.pendingPlanProposal!.days, equals(60));
         expect(service.pendingPlanProposal!.goal, contains('organic chemistry'));
       });
 
-      test('defaults to 30 days when no duration specified', () async {
+      test('defaults to 30 days when decision omits days', () async {
         final llm = FakeLlmService();
-        final service = createMentorService(llmService: llm);
+        final service = createMentorService(
+          llmService: llm,
+          planningIntentResolver:
+              ScriptedMentorPlanningIntentResolver(planIntent()),
+        );
         await service.chat('plan a roadmap').toList();
         expect(service.pendingPlanProposal, isNotNull);
         expect(service.pendingPlanProposal!.days, equals(30));
@@ -1649,73 +1941,106 @@ void main() {
       });
     });
 
-    group('chat - duration extraction', () {
+    group('chat - schedule duration from decision', () {
       late FakeLlmService llm;
 
       setUp(() {
         llm = FakeLlmService();
       });
 
-      test('extracts minutes duration from schedule message', () async {
-        final service = createMentorService(llmService: llm);
+      test('decision duration 30 becomes proposal duration', () async {
+        final service = createMentorService(
+          llmService: llm,
+          planningIntentResolver: ScriptedMentorPlanningIntentResolver(
+            scheduleIntent(durationMinutes: 30),
+          ),
+        );
         await service.chat('schedule 30 min math').toList();
         expect(service.pendingScheduleProposal, isNotNull);
         expect(service.pendingScheduleProposal!.durationMinutes, equals(30));
       });
 
-      test('extracts hours duration from schedule message', () async {
-        final service = createMentorService(llmService: llm);
+      test('decision duration 60 becomes proposal duration', () async {
+        final service = createMentorService(
+          llmService: llm,
+          planningIntentResolver: ScriptedMentorPlanningIntentResolver(
+            scheduleIntent(durationMinutes: 60),
+          ),
+        );
         await service.chat('schedule 1 hour physics').toList();
         expect(service.pendingScheduleProposal, isNotNull);
         expect(service.pendingScheduleProposal!.durationMinutes, equals(60));
       });
 
-      test('extracts decimal hours duration', () async {
-        final service = createMentorService(llmService: llm);
+      test('decision duration 90 becomes proposal duration', () async {
+        final service = createMentorService(
+          llmService: llm,
+          planningIntentResolver: ScriptedMentorPlanningIntentResolver(
+            scheduleIntent(durationMinutes: 90),
+          ),
+        );
         await service.chat('schedule 1.5 hours chemistry').toList();
         expect(service.pendingScheduleProposal, isNotNull);
         expect(service.pendingScheduleProposal!.durationMinutes, equals(90));
       });
 
-      test('uses default duration when no duration in message', () async {
-        final service = createMentorService(llmService: llm);
+      test('uses default duration when decision omits duration', () async {
+        final service = createMentorService(
+          llmService: llm,
+          planningIntentResolver:
+              ScriptedMentorPlanningIntentResolver(scheduleIntent()),
+        );
         await service.chat('schedule math').toList();
         expect(service.pendingScheduleProposal, isNotNull);
         expect(service.pendingScheduleProposal!.durationMinutes, equals(30));
       });
 
-      test('ignores duration exceeding 480 minutes', () async {
-        final service = createMentorService(llmService: llm);
-        await service.chat('schedule 500 min math').toList();
-        expect(service.pendingScheduleProposal, isNotNull);
-        expect(service.pendingScheduleProposal!.durationMinutes, equals(30));
-      });
-
-      test('extracts Spanish minutes duration', () async {
-        final esService = createMentorService(llmService: llm, localeName: 'es');
+      test('Spanish decision duration 45 becomes proposal duration', () async {
+        final esService = createMentorService(
+          llmService: llm,
+          localeName: 'es',
+          planningIntentResolver: ScriptedMentorPlanningIntentResolver(
+            scheduleIntent(topicTitle: 'matematicas', durationMinutes: 45),
+          ),
+        );
         await esService.chat('programar 45 minutos matematicas').toList();
         expect(esService.pendingScheduleProposal, isNotNull);
         expect(esService.pendingScheduleProposal!.durationMinutes, equals(45));
       });
 
-      test('extracts Spanish hours duration', () async {
-        final esService = createMentorService(llmService: llm, localeName: 'es');
+      test('Spanish decision duration 120 becomes proposal duration',
+          () async {
+        final esService = createMentorService(
+          llmService: llm,
+          localeName: 'es',
+          planningIntentResolver: ScriptedMentorPlanningIntentResolver(
+            scheduleIntent(topicTitle: 'fisica', durationMinutes: 120),
+          ),
+        );
         await esService.chat('programar 2 horas fisica').toList();
         expect(esService.pendingScheduleProposal, isNotNull);
         expect(esService.pendingScheduleProposal!.durationMinutes, equals(120));
       });
 
-      test('extracts topic using Spanish acerca keyword', () async {
-        final esService = createMentorService(llmService: llm, localeName: 'es');
+      test('Spanish decision topic passes through verbatim', () async {
+        final esService = createMentorService(
+          llmService: llm,
+          localeName: 'es',
+          planningIntentResolver: ScriptedMentorPlanningIntentResolver(
+            scheduleIntent(topicTitle: 'algebra lineal'),
+          ),
+        );
         await esService.chat('programar acerca de algebra lineal').toList();
         expect(esService.pendingScheduleProposal, isNotNull);
-        expect(esService.pendingScheduleProposal!.topicTitle, equals('algebra lineal'));
+        expect(
+          esService.pendingScheduleProposal!.topicTitle,
+          equals('algebra lineal'),
+        );
       });
-
 
     });
 
-    group('chat - reschedule intent', () {
+    group('chat - reschedule decision', () {
       late FakeLlmService llm;
       late FakePlannerService fakePlanner;
 
@@ -1724,37 +2049,61 @@ void main() {
         fakePlanner = FakePlannerService();
       });
 
-      test('sets pending reschedule session id when matching topic found', () async {
+      test('sets pending reschedule session id from decision', () async {
         fakePlanner.setScheduledLessons([
           Session(id: 'session-1', studentId: 'test-student', startTime: DateTime.now().add(const Duration(hours: 2)), tutorMetadata: const TutorMetadata(topicTitle: 'Algebra')),
           Session(id: 'session-2', studentId: 'test-student', startTime: DateTime.now().add(const Duration(hours: 4))),
         ]);
-        final service = createMentorService(llmService: llm, plannerService: fakePlanner);
+        final service = createMentorService(
+          llmService: llm,
+          plannerService: fakePlanner,
+          planningIntentResolver:
+              ScriptedMentorPlanningIntentResolver(rescheduleIntent('session-1')),
+        );
         await service.chat('reschedule algebra lesson').toList();
         expect(service.pendingRescheduleSessionId, equals('session-1'));
       });
 
-      test('uses first lesson when no specific topic match', () async {
+      test('ambiguous decision asks instead of using first lesson (#1468)',
+          () async {
         fakePlanner.setScheduledLessons([
           Session(id: 'session-1', studentId: 'test-student', startTime: DateTime.now().add(const Duration(hours: 2))),
         ]);
-        final service = createMentorService(llmService: llm, plannerService: fakePlanner);
-        await service.chat('reschedule something').toList();
-        expect(service.pendingRescheduleSessionId, equals('session-1'));
+        final service = createMentorService(
+          llmService: llm,
+          plannerService: fakePlanner,
+          planningIntentResolver: ScriptedMentorPlanningIntentResolver(
+            const MentorPlanningIntentDecision.ambiguous(),
+          ),
+        );
+        final chunks = await service.chat('reschedule something').toList();
+        expect(service.pendingRescheduleSessionId, isNull);
+        expect(chunks.join(), contains('Which lesson do you mean?'));
       });
 
       test('does not set pending reschedule when no lessons', () async {
-        final service = createMentorService(llmService: llm, plannerService: fakePlanner);
+        final service = createMentorService(
+          llmService: llm,
+          plannerService: fakePlanner,
+          planningIntentResolver:
+              ScriptedMentorPlanningIntentResolver(rescheduleIntent('session-1')),
+        );
         await service.chat('reschedule math').toList();
         expect(service.pendingRescheduleSessionId, isNull);
       });
 
-      test('matches rescheduled topic by topicId', () async {
+      test('resolves lesson whose topicId matches the decision target',
+          () async {
         fakePlanner.setScheduledLessons([
           Session(id: 'session-1', studentId: 'test-student', topicId: 'topic-french', startTime: DateTime.now().add(const Duration(hours: 2))),
           Session(id: 'session-2', studentId: 'test-student', startTime: DateTime.now().add(const Duration(hours: 4))),
         ]);
-        final service = createMentorService(llmService: llm, plannerService: fakePlanner);
+        final service = createMentorService(
+          llmService: llm,
+          plannerService: fakePlanner,
+          planningIntentResolver:
+              ScriptedMentorPlanningIntentResolver(rescheduleIntent('session-1')),
+        );
         await service.chat('reschedule french lesson').toList();
         expect(service.pendingRescheduleSessionId, equals('session-1'));
       });
@@ -1847,7 +2196,7 @@ void main() {
         planner.setScheduledLessons([
           Session(id: 'session-1', studentId: 'test-student', startTime: DateTime.now().add(const Duration(hours: 2))),
         ]);
-        final service = createMentorService(llmService: llm, plannerService: planner);
+        final service = createMentorService(llmService: llm, plannerService: planner, planningIntentResolver: ScriptedMentorPlanningIntentResolver(rescheduleIntent('session-1')));
         await service.chat('reschedule algebra').toList();
         expect(service.pendingRescheduleSessionId, isNotNull);
         service.clearPendingReschedule();
