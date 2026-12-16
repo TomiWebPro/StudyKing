@@ -166,7 +166,7 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       await loadExistingPlan();
       _ref?.invalidate(planProgressProvider);
       _ref?.invalidate(plansProvider);
-      _ref?.invalidate(syllabusProgressProvider(_service.studentId));
+      _ref?.invalidate(syllabusProgressProvider);
       _ref?.invalidate(syllabusProgressForCardsProvider(_service.studentId));
     } catch (e) {
       _logger.w('Failed to switch active plan', e);
