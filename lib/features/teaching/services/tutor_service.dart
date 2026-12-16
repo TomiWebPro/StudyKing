@@ -1015,7 +1015,7 @@ class TutorService {
     Session? scheduled;
     try {
       final scheduledLessons =
-          await _database.sessionRepository.getScheduledLessons();
+          await _database.sessionRepository.getScheduledLessons(fallbackSession.studentId);
       if (scheduledLessons.isFailure) {
         _logger.w(
           'Failed to load scheduled lessons for prep',
@@ -1536,9 +1536,13 @@ class TutorService {
     return Result.success(null);
   }
 
-  Future<Result<TutorSession?>> getActiveSession() async {
+  /// The most recent in-progress tutor session for [studentId], if any.
+  ///
+  /// Student-scoped and deterministic (newest first) so resuming never picks
+  /// another profile's session from the shared box (#2659).
+  Future<Result<TutorSession?>> getActiveSession(String studentId) async {
     final result =
-        await _database.tutorSessionRepository.getActiveSessions();
+        await _database.tutorSessionRepository.getActiveSessions(studentId);
     if (result.isFailure) {
       _logger.w('Failed to load active session', result.error);
       return Result.failure(result.error);

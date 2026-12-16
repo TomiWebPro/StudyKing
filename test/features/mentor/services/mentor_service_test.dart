@@ -170,6 +170,7 @@ class ScriptedMentorPlanningIntentResolver implements MentorPlanningIntentResolv
   Future<Result<MentorPlanningIntentDecision>> resolve({
     required String message,
     required List<MentorLessonCandidate> candidates,
+    List<MentorTopicCandidate> topicCandidates = const [],
   }) async {
     resolveCallCount++;
     lastCandidates = candidates;
@@ -177,8 +178,21 @@ class ScriptedMentorPlanningIntentResolver implements MentorPlanningIntentResolv
   }
 }
 
-MentorPlanningIntentDecision scheduleIntent({String topicTitle = 'math', int? durationMinutes}) =>
-    MentorPlanningIntentDecision(MentorPlanningIntent.schedule, topicTitle: topicTitle, durationMinutes: durationMinutes);
+MentorPlanningIntentDecision scheduleIntent({
+  String topicTitle = 'math',
+  int? durationMinutes,
+  String? topicId,
+  String? subjectId,
+}) =>
+    MentorPlanningIntentDecision(
+      MentorPlanningIntent.schedule,
+      topic: MentorTopicCandidate(
+        topicId: topicId ?? 'topic-${topicTitle.toLowerCase()}',
+        subjectId: subjectId ?? 'subject-1',
+        title: topicTitle,
+      ),
+      durationMinutes: durationMinutes,
+    );
 
 MentorPlanningIntentDecision planIntent({int? days, String? goal}) =>
     MentorPlanningIntentDecision(MentorPlanningIntent.plan, days: days, goal: goal);
@@ -467,10 +481,10 @@ class _FakeSessionRepo extends SessionRepository {
   Future<Result<List<Session>>> getAll() async => Result.success([]);
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async => Result.success([]);
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async => Result.success([]);
 
   @override
-  Future<Result<int>> getTodayDurationMs() async => Result.success(0);
+  Future<Result<int>> getTodayDurationMs(String studentId) async => Result.success(0);
 }
 
 class _FakeFailingLTM extends LongTermMemory {
@@ -1335,22 +1349,21 @@ void main() {
         );
       });
 
-      test('missing decision topic falls back to general proposal label',
+      test('schedule decision without a resolved topic opens the picker',
           () async {
         final service = createMentorService(
           llmService: llm,
           plannerService: fakePlanner,
           planningIntentResolver: ScriptedMentorPlanningIntentResolver(
-            const MentorPlanningIntentDecision(
+            const MentorPlanningIntentDecision.ambiguous(
               MentorPlanningIntent.schedule,
             ),
           ),
         );
         await service.chat('schedule something').toList();
-        expect(
-          service.pendingScheduleProposal!.topicTitle,
-          equals('general'),
-        );
+        expect(service.pendingScheduleProposal, isNotNull);
+        expect(service.pendingScheduleProposal!.topicId, isNull);
+        expect(service.pendingScheduleProposal!.topicTitle, isEmpty);
       });
 
       test('chat completes when LLM response triggers planning intent',

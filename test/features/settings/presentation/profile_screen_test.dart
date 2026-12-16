@@ -5,6 +5,9 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart' show localeProvider, settingsRepositoryProvider;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
 import 'package:studyking/core/services/secure_api_key_service.dart' show SecureApiKeyService;
+import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
 import 'package:studyking/features/settings/services/data_backup_service.dart' show DataBackupService;
@@ -15,6 +18,36 @@ import '../../../helpers/navigator_observer_helper.dart';
 
 class _FakeSettingsRepository extends SettingsRepository {
   UserProfile? _currentProfile;
+  SettingsBox _currentSettings = SettingsBox();
+  bool _updateSettingsReturnsFailure = false;
+
+  UserProfile? get currentProfile => _currentProfile;
+  SettingsBox get currentSettings => _currentSettings;
+
+  void seedStudyRemindersEnabled(bool val) {
+    _currentSettings = _currentSettings.copyWith(studyRemindersEnabled: val);
+  }
+
+  void setUpdateSettingsReturnsFailure(bool val) => _updateSettingsReturnsFailure = val;
+
+  @override
+  Future<Result<SettingsBox>> getSettings() async => Result.success(_currentSettings.copyWith());
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    if (_updateSettingsReturnsFailure) return Result.failure('Simulated update settings failure');
+    _currentSettings = _currentSettings.copyWith(
+      studyRemindersEnabled: update.studyRemindersEnabled,
+      dailyReminderEnabled: update.dailyReminderEnabled,
+      revisionRemindersEnabled: update.revisionRemindersEnabled,
+      lessonNotificationsEnabled: update.lessonNotificationsEnabled,
+      overworkAlertsEnabled: update.overworkAlertsEnabled,
+      planAdjustmentNotificationsEnabled: update.planAdjustmentNotificationsEnabled,
+      weeklyDigestEnabled: update.weeklyDigestEnabled,
+    );
+    return Result.success(null);
+  }
+
   bool _shouldThrowOnGet = false;
   bool _shouldThrowOnSave = false;
   bool _shouldThrowOnClear = false;
@@ -886,6 +919,8 @@ void main() {
           name: 'Notif User',
           notificationsEnabled: false,
         ));
+        // The switch reflects the effective SettingsBox gate (#2644).
+        fakeRepo.seedStudyRemindersEnabled(false);
 
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
@@ -1605,6 +1640,159 @@ void main() {
       // ...while the repository-provided detail (data, not a localized
       // string) is unchanged.
       expect(find.text('Test failure'), findsOneWidget);
+    });
+  });
+
+  group('profile-save-drops-fields (#2260) and notifications wiring (#2644)', () {
+    testWidgets('saving preserves studentId, preferredStudyTime and accessibilityPrefs while applying edits', (tester) async {
+      await fakeRepo.saveProfileData(UserProfile(
+        id: 'full-profile',
+        name: 'Old Name',
+        studentId: 'stu-42',
+        avatarIcon: 'Icons.person',
+        learningGoal: 'Old goal',
+        preferredStudyTime: '08:00',
+        notificationsEnabled: true,
+        language: 'en',
+        accessibilityPrefs: AccessibilityPreferences(
+          boldText: true,
+          highContrast: true,
+          reduceMotion: false,
+          largeTouchTargets: true,
+        ),
+      ));
+      fakeRepo.seedStudyRemindersEnabled(true);
+
+      await pumpProfileScreen(tester, repo: fakeRepo);
+
+      await tester.enterText(find.byType(TextField).first, 'New Name');
+      await tester.enterText(find.byType(TextField).at(1), 'New goal');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.save));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      final saved = fakeRepo.currentProfile;
+      expect(saved, isNotNull);
+      expect(saved!.id, 'full-profile');
+      expect(saved.name, 'New Name');
+      expect(saved.learningGoal, 'New goal');
+      // Unedited fields must round-trip, not be dropped (#2260).
+      expect(saved.studentId, 'stu-42');
+      expect(saved.preferredStudyTime, '08:00');
+      expect(saved.accessibilityPrefs, isNotNull);
+      expect(saved.accessibilityPrefs!.boldText, isTrue);
+      expect(saved.accessibilityPrefs!.highContrast, isTrue);
+      expect(saved.accessibilityPrefs!.reduceMotion, isFalse);
+      expect(saved.accessibilityPrefs!.largeTouchTargets, isTrue);
+    });
+
+    testWidgets('clearing the learning goal saves null and still preserves unedited fields', (tester) async {
+      await fakeRepo.saveProfileData(UserProfile(
+        id: 'goal-profile',
+        name: 'Goal User',
+        studentId: 'stu-7',
+        learningGoal: 'Old goal',
+        preferredStudyTime: '21:30',
+        language: 'en',
+      ));
+
+      await pumpProfileScreen(tester, repo: fakeRepo);
+
+      await tester.enterText(find.byType(TextField).at(1), '');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.save));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      final saved = fakeRepo.currentProfile;
+      expect(saved, isNotNull);
+      expect(saved!.learningGoal, isNull);
+      expect(saved.studentId, 'stu-7');
+      expect(saved.preferredStudyTime, '21:30');
+    });
+
+    testWidgets('toggling Notifications off flips the effective studyRemindersEnabled setting', (tester) async {
+      await fakeRepo.saveProfileData(UserProfile(
+        id: 'notif-wiring',
+        name: 'Notif Wiring',
+        notificationsEnabled: true,
+        language: 'en',
+      ));
+      fakeRepo.seedStudyRemindersEnabled(true);
+
+      await pumpProfileScreen(tester, repo: fakeRepo);
+
+      final switchTile = find.widgetWithText(SwitchListTile, 'Notifications');
+      expect(tester.widget<SwitchListTile>(switchTile).value, isTrue);
+      expect(fakeRepo.currentSettings.studyRemindersEnabled, isTrue);
+
+      await tester.tap(switchTile);
+      await tester.pumpAndSettle();
+
+      // The effective gate EngagementScheduler reads must flip (#2644).
+      expect(tester.widget<SwitchListTile>(switchTile).value, isFalse);
+      expect(fakeRepo.currentSettings.studyRemindersEnabled, isFalse);
+
+      await tester.tap(switchTile);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(switchTile).value, isTrue);
+      expect(fakeRepo.currentSettings.studyRemindersEnabled, isTrue);
+    });
+
+    testWidgets('toggle then save keeps the effective setting off and syncs the profile field', (tester) async {
+      await fakeRepo.saveProfileData(UserProfile(
+        id: 'notif-save',
+        name: 'Notif Save',
+        notificationsEnabled: true,
+        language: 'en',
+      ));
+      fakeRepo.seedStudyRemindersEnabled(true);
+
+      await pumpProfileScreen(tester, repo: fakeRepo);
+
+      await tester.tap(find.widgetWithText(SwitchListTile, 'Notifications'));
+      await tester.pumpAndSettle();
+      expect(fakeRepo.currentSettings.studyRemindersEnabled, isFalse);
+
+      await tester.enterText(find.byType(TextField).first, 'Sync User');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.save));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(fakeRepo.currentSettings.studyRemindersEnabled, isFalse);
+      expect(fakeRepo.currentProfile!.name, 'Sync User');
+      expect(fakeRepo.currentProfile!.notificationsEnabled, isFalse);
+    });
+
+    testWidgets('failed notifications update reverts the switch', (tester) async {
+      await fakeRepo.saveProfileData(UserProfile(
+        id: 'notif-fail',
+        name: 'Notif Fail',
+        notificationsEnabled: true,
+        language: 'en',
+      ));
+      fakeRepo.seedStudyRemindersEnabled(true);
+      fakeRepo.setUpdateSettingsReturnsFailure(true);
+
+      await pumpProfileScreen(tester, repo: fakeRepo);
+
+      final switchTile = find.widgetWithText(SwitchListTile, 'Notifications');
+      await tester.tap(switchTile);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(switchTile).value, isTrue);
+      expect(fakeRepo.currentSettings.studyRemindersEnabled, isTrue);
+      expect(find.text('Something went wrong'), findsOneWidget);
+
+      // Let the snackbar timer expire so no timer is left pending.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
     });
   });
 }

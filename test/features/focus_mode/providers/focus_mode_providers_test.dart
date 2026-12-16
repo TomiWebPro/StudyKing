@@ -27,7 +27,7 @@ class FakeSessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     if (throwOnGetByDate) return Result.failure('getByDate failed');
     final start = DateTime(date.year, date.month, date.day);
     final end = start.add(const Duration(days: 1));
@@ -40,6 +40,19 @@ class FakeSessionRepository extends SessionRepository {
   @override
   Future<Result<List<Session>>> getByStudent(String studentId) async {
     return Result.success(sessions.where((s) => s.studentId == studentId).toList());
+  }
+
+  @override
+  Future<Result<int>> getTodayDurationMs(String studentId) async {
+    // Canned-data fake: the provider-wiring tests below don't run a Hive
+    // student_id box, so the real student filter is exercised by
+    // session_repository_test.dart instead (#2876).
+    if (throwOnGetAll) return Result.failure('getAll failed');
+    final todayResult = await getByDate(studentId, DateTime.now());
+    if (todayResult.isFailure) return Result.failure(todayResult.error);
+    return Result.success(
+      todayResult.data!.fold<int>(0, (sum, s) => sum + s.actualDurationMs),
+    );
   }
 
   @override
@@ -69,7 +82,7 @@ class _FailingSessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     return Result.failure('Database error');
   }
 
@@ -193,7 +206,7 @@ void main() {
       addTearDown(container.dispose);
 
       final service = container.read(studyTimerServiceProvider);
-      final sessions = await service.repository.getByDate(now);
+      final sessions = await service.repository.getByDate('student-1', now);
       expect(sessions.isFailure, true);
     });
 

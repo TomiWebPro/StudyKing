@@ -25,6 +25,7 @@ import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/mentor/services/mentor_service.dart';
 import 'package:studyking/features/mentor/data/models/mentor_action.dart';
 import 'package:studyking/features/mentor/services/mentor_schedule_handler.dart';
+import 'package:studyking/features/mentor/services/mentor_planning_intent_resolver.dart';
 import 'package:studyking/features/teaching/presentation/widgets/chat_bubble.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/features/mentor/presentation/widgets/reported_feedback_panel.dart';
@@ -525,6 +526,34 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   ) async {
     final l10n = _localizations(context);
     final dateStr = localizedDateTime(proposal.proposedTime, l10n.localeName);
+
+    // Topic candidates come from the same repository the LLM tool call
+    // resolved against. The dialog books the already-resolved topicId and
+    // never re-resolves title text (#2836); a failed read just means no
+    // candidates, so Confirm stays disabled.
+    final topicsResult = await _mentorService.loadTopicChoices();
+    if (topicsResult.isFailure) {
+      _logger.w(
+        'Failed to load topics for the schedule dialog: ${topicsResult.error}',
+      );
+    }
+    final topics = <MentorTopicCandidate>[...(topicsResult.data ?? const [])];
+    final proposalTopic = proposal.topicId == null
+        ? null
+        : MentorTopicCandidate(
+            topicId: proposal.topicId!,
+            subjectId: proposal.subjectId ?? '',
+            title: proposal.topicTitle,
+          );
+    if (proposalTopic != null &&
+        !topics.any((t) => t.topicId == proposalTopic.topicId)) {
+      topics.insert(0, proposalTopic);
+    }
+    MentorTopicCandidate? selectedTopic = proposalTopic == null
+        ? null
+        : topics.where((t) => t.topicId == proposalTopic.topicId).firstOrNull;
+    if (!mounted) return;
+
     // Proposals can carry up to 480 minutes (see
     // MentorService._extractDurationMinutes), but the slider spans
     // 5-180 in 5-minute divisions. Clamp and snap the initial value
@@ -598,7 +627,25 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                 ),
               ),
               const SizedBox(height: 8),
-              Text(l10n.mentorScheduleTopic(proposal.topicTitle)),
+              if (topics.isEmpty)
+                Text(l10n.mentorNoSubjects)
+              else
+                DropdownButtonFormField<MentorTopicCandidate>(
+                  initialValue: selectedTopic,
+                  decoration: InputDecoration(
+                    labelText: l10n.mentorSchedulePickTopic,
+                    border: const OutlineInputBorder(),
+                  ),
+                  items: [
+                    for (final topic in topics)
+                      DropdownMenuItem(
+                        value: topic,
+                        child: Text(topic.title),
+                      ),
+                  ],
+                  onChanged: (topic) =>
+                      setDialogState(() => selectedTopic = topic),
+                ),
             ],
           ),
           actions: [
@@ -607,8 +654,13 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
               child: Text(l10n.cancel),
             ),
             FilledButton(
-              onPressed: () =>
-                  Navigator.of(ctx).pop(snapDuration(editableDuration)),
+              // Unresolved topic = no booking: the handler refuses a
+              // proposal without a resolved topicId anyway (fail closed).
+              onPressed: selectedTopic == null
+                  ? null
+                  : () => Navigator.of(ctx).pop(
+                        snapDuration(editableDuration),
+                      ),
               child: Text(l10n.confirm),
             ),
           ],
@@ -616,12 +668,14 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       ),
     );
 
-    if (resultDuration != null && mounted) {
+    final confirmedTopic = selectedTopic;
+    if (resultDuration != null && confirmedTopic != null && mounted) {
       final l10n = _localizations(context);
       final updatedProposal = ScheduleProposal(
-        topicTitle: proposal.topicTitle,
-        topicId: proposal.topicId,
-        subjectId: proposal.subjectId,
+        topicTitle: confirmedTopic.title,
+        topicId: confirmedTopic.topicId,
+        subjectId:
+            confirmedTopic.subjectId.isEmpty ? null : confirmedTopic.subjectId,
         proposedTime: proposal.proposedTime,
         durationMinutes: resultDuration.clamp(5, 180).toInt(),
       );

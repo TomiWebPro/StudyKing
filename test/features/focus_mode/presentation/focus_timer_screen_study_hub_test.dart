@@ -95,12 +95,17 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
 }
 
 /// SR load always throws, driving `_loadDueCounts` into its error
-/// branch (#2708).
+/// branch (#2708). `_loadDueCounts` reads the grouped counts (#2673),
+/// so the failure must be injected there.
 class _ThrowingSpacedRepetitionService extends _FakeSpacedRepetitionService {
   _ThrowingSpacedRepetitionService() : super(const []);
 
   // #2673 moved `_loadDueCounts` to the grouped query; the error-path
   // test (#2708) only exercises its error branch if this throws too.
+  // #2673 moved `_loadDueCounts` to the grouped query; the error-path
+  // test (#2708) only exercises its error branch if this throws too.
+  // The due-counts row loads through the single-pass grouped API, so a
+  // single throwing override covers both call sites.
   @override
   Future<Result<Map<String, int>>> getPracticeCountsBySubject(
       List<String> subjectIds) async {
@@ -201,7 +206,7 @@ class _FakeSessionRepo extends SessionRepository {
   @override
   Future<Result<List<Session>>> getAll() async => Result.success([]);
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async => Result.success({
+  Future<Result<Map<String, dynamic>>> getTodayStats({required String studentId, required SessionType? type}) async => Result.success({
     'totalMs': 0, 'totalSeconds': 0, 'completedSessions': 0, 'totalSessions': 0,
   });
 }

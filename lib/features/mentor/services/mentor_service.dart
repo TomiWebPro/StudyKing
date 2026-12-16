@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/data/database_service.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/utils/date_utils.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/mentor/services/mentor_planning_intent_resolver.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -474,6 +476,7 @@ class MentorService {
     final result = await _planningIntentResolver.resolve(
       message: originalMessage,
       candidates: candidates,
+      topicCandidates: (await loadTopicChoices()).data ?? const [],
     );
     if (result.isFailure) {
       // No structured decision (no API key, LLM failure, unparseable
@@ -490,15 +493,33 @@ class MentorService {
       case MentorPlanningIntent.noMatch:
         return null;
       case MentorPlanningIntent.ambiguous:
+        if (decision.ambiguousAction == MentorPlanningIntent.schedule) {
+          // Topic unresolved: open the schedule dialog with a topic picker
+          // (Confirm stays disabled until the student picks one).
+          _pendingSchedule = _scheduleHandler.extractScheduleProposal(
+            '',
+            decision.durationMinutes ?? 0,
+          );
+          return null;
+        }
         return _buildPlanningClarification(candidates);
       case MentorPlanningIntent.schedule:
         if (agentHandledSchedule) return null;
-        final topicTitle = decision.topicTitle?.trim();
+        final topic = decision.topic;
+        if (topic == null) {
+          // Unresolved topic: the dialog shows the picker and cannot confirm
+          // until a topic is selected. Never guess a topic.
+          _pendingSchedule = _scheduleHandler.extractScheduleProposal(
+            '',
+            decision.durationMinutes ?? 0,
+          );
+          return null;
+        }
         _pendingSchedule = _scheduleHandler.extractScheduleProposal(
-          (topicTitle == null || topicTitle.isEmpty)
-              ? 'general'
-              : topicTitle,
+          topic.title,
           decision.durationMinutes ?? 0,
+          topicId: topic.topicId,
+          subjectId: topic.subjectId,
         );
         return null;
       case MentorPlanningIntent.plan:
@@ -548,6 +569,38 @@ class MentorService {
 
   Future<Result<String>> confirmSchedule(ScheduleProposal proposal) async {
     return _scheduleHandler.confirmSchedule(proposal);
+  }
+
+  /// Topics the student can schedule against, as structured candidates for
+  /// the LLM tool call and the confirmation picker (#2836).
+  ///
+  /// Ordered by title so the picker and the prompt are stable. A failed read
+  /// is a failure (never an empty "free choice" list): callers treat it as
+  /// "no candidates" and the UI keeps Confirm disabled.
+  Future<Result<List<MentorTopicCandidate>>> loadTopicChoices() async {
+    final initResult = await _database.topicRepository.init();
+    if (initResult.isFailure) {
+      _logger.w(
+        'Failed to init topic repository for scheduling',
+        initResult.error,
+      );
+    }
+    final allResult = await _database.topicRepository.getAll();
+    if (allResult.isFailure) {
+      _logger.w('Failed to load topics for scheduling', allResult.error);
+      return Result.failure(allResult.error);
+    }
+    final topics = (allResult.data ?? const <Topic>[])
+        .map(
+          (t) => MentorTopicCandidate(
+            topicId: t.id,
+            subjectId: t.subjectId,
+            title: t.title,
+          ),
+        )
+        .toList()
+      ..sort((a, b) => a.title.normalized.compareTo(b.title.normalized));
+    return Result.success(topics);
   }
 
   Future<Result<String>> suggestReschedule(String sessionId) async {

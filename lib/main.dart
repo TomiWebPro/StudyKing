@@ -64,12 +64,6 @@ final Logger _mainLogger = const Logger('App');
 EngagementScheduler? _engagementScheduler;
 ApiCredential _effectiveApiKey = const ApiCredential('');
 ApiCredential _effectiveBackupApiKey = const ApiCredential('');
-final _appInitNotifier = ValueNotifier<bool>(false);
-
-/// Whether app initialization (Hive, DB, etc.) has completed.
-/// Widgets can listen to this to switch from splash to main screen.
-bool get isAppInitialized => _appInitNotifier.value;
-ValueNotifier<bool> get appInitNotifier => _appInitNotifier;
 
 /// Bounded budget for the whole post-launch startup sequence (#2268).
 /// A startup that exceeds it lands on the visible error state instead of
@@ -244,7 +238,14 @@ void main() async {
 /// unopened boxes. Optional subsystems (scheduler, locale persistence,
 /// secure-storage reads) log their [Result] failures without failing
 /// startup.
-Future<Result<void>> _runAppInitialization() async {
+///
+/// [onSettingsLoaded] receives the persisted settings as soon as they are
+/// loaded, so the caller can apply them explicitly to the settings
+/// controller (#1790) instead of relying on provider creation order.
+Future<Result<void>> _runAppInitialization({
+  void Function(SettingsBox)? onSettingsLoaded,
+}) async {
+  SettingsBox? settings;
   try {
     // Run database migrations and open all boxes
     await HiveInitializer.initialize();
@@ -327,12 +328,12 @@ Future<Result<void>> _runAppInitialization() async {
 
     // Load initial settings, reading API keys from secure storage if available
     var settingsResult = await initSettingsRepo.getSettings();
-    SettingsBox? settings;
     if (settingsResult.isSuccess) {
       settings = settingsResult.data!;
-      // Pre-load settings into the controller to avoid an async race where the
-      // widget tree renders with default settings before _loadSettings() completes.
-      preloadSettings(settings);
+      // Hand the loaded settings to the caller, which applies them
+      // explicitly to the SettingsController (#1790) so startup settings
+      // do not depend on provider creation order.
+      onSettingsLoaded?.call(settings);
       final secureKeyResult = await secureApiKeyService.getApiKey();
       if (secureKeyResult.isFailure) {
         _mainLogger.w(
@@ -608,9 +609,16 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     if (_startupLaunched) return;
     _startupLaunched = true;
     _startupStateNotifier.value = AppStartupState.initializing;
-    _appInitNotifier.value = false;
 
-    final initializer = widget.startupInitializer ?? _runAppInitialization;
+    final initializer = widget.startupInitializer ??
+        () => _runAppInitialization(
+              onSettingsLoaded: (settings) {
+                if (!mounted) return;
+                ref
+                    .read(settingsProvider.notifier)
+                    .applyPreloadedSettings(settings);
+              },
+            );
     final handle = StartupRunHandle();
     _startupHandle = handle;
     final startupFuture = runStartupWithTimeout(
@@ -631,7 +639,6 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
               return;
             }
             _startupStateNotifier.value = AppStartupState.ready;
-            _appInitNotifier.value = true;
             setState(() => _initialized = true);
             _startAutoBackupTimer();
           })
@@ -875,6 +882,12 @@ class AppMediaQueryOverrides extends StatelessWidget {
         boldText: boldText,
         highContrast: highContrast,
         disableAnimations: disableAnimations,
+        // Documented contract (docs/core/theme.md): the combined system
+        // text scale is clamped to the 1.0–2.0 range.
+        textScaler: MediaQuery.textScalerOf(context).clamp(
+          minScaleFactor: 1.0,
+          maxScaleFactor: 2.0,
+        ),
       ),
       child: child,
     );
@@ -1085,7 +1098,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   Future<void> _checkOrphanedSessions() async {
     try {
       final db = ref.read(databaseProvider);
-      final activeResult = await db.tutorSessionRepository.getActiveSessions();
+      final studentId = await ref.read(studentIdProvider.future);
+      final activeResult =
+          await db.tutorSessionRepository.getActiveSessions(studentId);
       final sessions = activeResult.data ?? [];
       if (sessions.isEmpty || !mounted) return;
 
