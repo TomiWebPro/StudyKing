@@ -13,6 +13,7 @@ import '../../../helpers/navigator_observer_helper.dart';
 class _FakeTopicRepository extends TopicRepository {
   final List<Topic> _topics;
   bool shouldThrow = false;
+  bool shouldFail = false;
   int getAllCallCount = 0;
 
   _FakeTopicRepository({List<Topic>? topics}) : _topics = topics ?? [];
@@ -21,6 +22,7 @@ class _FakeTopicRepository extends TopicRepository {
   Future<Result<List<Topic>>> getAll() async {
     getAllCallCount++;
     if (shouldThrow) throw Exception('Simulated DB error');
+    if (shouldFail) return Result.failure('Simulated storage failure');
     return Result.success(_topics);
   }
 
@@ -122,6 +124,28 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('No topics yet - add some!'), findsOneWidget);
+    });
+
+    testWidgets('shows error with retry, not empty state, when read fails',
+        (tester) async {
+      final repo = _FakeTopicRepository(topics: [
+        Topic(id: 't1', subjectId: 's1', title: 'Algebra', description: '', syllabusText: ''),
+      ]);
+      repo.shouldFail = true;
+      await tester.pumpWidget(_buildTestApp(topicRepo: repo));
+      await tester.pumpAndSettle();
+
+      // A failed read is an error, never the "No topics yet" empty state.
+      expect(find.text('Could not load topics.'), findsOneWidget);
+      expect(find.text('No topics yet - add some!'), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
+
+      repo.shouldFail = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(repo.getAllCallCount, 2);
+      expect(find.text('Algebra'), findsOneWidget);
     });
 
     testWidgets('displays folder and chevron icons for each topic', (tester) async {

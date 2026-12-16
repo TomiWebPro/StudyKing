@@ -149,8 +149,13 @@ class _CacheEntry {
 class HiveScrapeCache implements ScrapeCache {
   static final Logger _logger = const Logger('HiveScrapeCache');
 
+  /// Upper bound on stored pages so the cache cannot grow without bound.
+  static const int defaultMaxEntries = 50;
+
   final String boxName;
   final Duration ttl;
+  final int maxEntries;
+  final Future<Box> Function(String name) _openBox;
 
   Box? _box;
   bool _unavailable = false;
@@ -158,12 +163,14 @@ class HiveScrapeCache implements ScrapeCache {
   HiveScrapeCache({
     this.boxName = 'web_scraper_cache',
     this.ttl = const Duration(hours: 24),
-  });
+    this.maxEntries = defaultMaxEntries,
+    Future<Box> Function(String name)? openBox,
+  }) : _openBox = openBox ?? HiveInitializer.box<dynamic>;
 
   Future<Box> _ensureBox() async {
     if (_unavailable) throw StateError('cache unavailable');
     if (_box != null && _box!.isOpen) return _box!;
-    _box = await HiveInitializer.box<dynamic>(boxName);
+    _box = await _openBox(boxName);
     return _box!;
   }
 
@@ -199,15 +206,56 @@ class HiveScrapeCache implements ScrapeCache {
   Future<void> put(String url, ScrapedPage page) async {
     try {
       final box = await _ensureBox();
+      await _pruneExpired(box);
       await box.put(url, {
         'content': page.content,
         'metadata': page.metadata.toMap(),
         'expiresAt': DateTime.now().add(ttl).millisecondsSinceEpoch,
       });
+      await _enforceBudget(box);
     } catch (e) {
       _unavailable = true;
       _logger.w('Scrape cache write failed; disabling cache', e);
     }
+  }
+
+  /// Removes every entry whose TTL has elapsed so expired pages do not
+  /// accumulate in Hive forever (#2591).
+  Future<void> _pruneExpired(Box box) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final expired = <String>[];
+    for (final key in box.keys) {
+      if (key is! String) continue;
+      final raw = box.get(key);
+      final expiresAt = raw is Map ? raw['expiresAt'] : null;
+      if (expiresAt is int && now >= expiresAt) expired.add(key);
+    }
+    if (expired.isEmpty) return;
+    await box.deleteAll(expired);
+    _logger.d('Pruned ${expired.length} expired scrape-cache entries');
+  }
+
+  /// Evicts the soonest-expiring (oldest) entries until the box is back
+  /// within [maxEntries].
+  Future<void> _enforceBudget(Box box) async {
+    final excess = box.length - maxEntries;
+    if (excess <= 0) return;
+    final oldestFirst = <MapEntry<String, int>>[];
+    for (final key in box.keys) {
+      if (key is! String) continue;
+      final raw = box.get(key);
+      final expiresAt = raw is Map && raw['expiresAt'] is int
+          ? raw['expiresAt'] as int
+          : 0; // Entries without an expiry are evicted first.
+      oldestFirst.add(MapEntry(key, expiresAt));
+    }
+    oldestFirst.sort((a, b) => a.value.compareTo(b.value));
+    final victims = oldestFirst.take(excess).map((e) => e.key).toList();
+    if (victims.isEmpty) return;
+    await box.deleteAll(victims);
+    _logger.d(
+      'Evicted ${victims.length} scrape-cache entries over the $maxEntries-entry budget',
+    );
   }
 
   @override

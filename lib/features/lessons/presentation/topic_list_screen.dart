@@ -6,6 +6,7 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
@@ -17,8 +18,10 @@ class TopicListScreen extends ConsumerStatefulWidget {
 }
 
 class _TopicListScreenState extends ConsumerState<TopicListScreen> {
+  static final Logger _logger = const Logger('TopicListScreen');
   List<Topic> _topics = [];
   bool _isLoading = true;
+  bool _loadFailed = false;
 
   @override
   void initState() {
@@ -27,13 +30,26 @@ class _TopicListScreenState extends ConsumerState<TopicListScreen> {
   }
 
   Future<void> _loadTopics() async {
+    if (_loadFailed) {
+      setState(() {
+        _loadFailed = false;
+        _isLoading = true;
+      });
+    }
     try {
       final repo = ref.read(topicRepositoryProvider);
       final topicsResult = await repo.getAll();
-      final topics = topicsResult.data ?? [];
       if (!mounted) return;
+      if (topicsResult.isFailure) {
+        _logger.w('Failed to load topics', topicsResult.error);
+        setState(() {
+          _loadFailed = true;
+          _isLoading = false;
+        });
+        return;
+      }
       setState(() {
-        _topics = topics;
+        _topics = topicsResult.data ?? [];
         _isLoading = false;
       });
     } catch (e) {
@@ -59,6 +75,15 @@ class _TopicListScreenState extends ConsumerState<TopicListScreen> {
       return Scaffold(
         appBar: AppBar(title: Text(l10n.topics)),
         body: const LoadingIndicator(),
+      );
+    }
+    if (_loadFailed) {
+      return Scaffold(
+        appBar: AppBar(title: Text(l10n.topics)),
+        body: ErrorRetryWidget(
+          title: l10n.topicsLoadFailed,
+          onRetry: _loadTopics,
+        ),
       );
     }
     if (_topics.isEmpty) {

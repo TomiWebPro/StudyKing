@@ -7,6 +7,10 @@
   "@lessonStatusesLoadFailed": {
     "description": "Could not load lesson progress."
   },
+  "topicsLoadFailed": "Could not load topics.",
+  "@topicsLoadFailed": {
+    "description": "Could not load topics."
+  },
   "roadmapsEmptyHelp": "Create a learning roadmap to organize your goals and track milestones.",
   "@roadmapsEmptyHelp": {
     "description": "Create a learning roadmap to organize your goals and track milestones."
