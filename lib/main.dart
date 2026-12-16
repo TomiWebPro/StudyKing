@@ -319,6 +319,10 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
           questionRepo: mainDb.questionRepository,
           l10n: defaultL10n,
         ),
+        // Share the one process-wide notification service with the
+        // Riverpod providers instead of constructing a second one
+        // (#2271).
+        notificationService: sharedNotificationService,
         masteryService: masteryService,
         nudgeRepository: EngagementNudgeRepository(),
         adherenceRepository: PlanAdherenceRepository(),
@@ -329,10 +333,25 @@ Future<void> _runAppInitialization(StudyKingApp appEntry) async {
         config: EngagementSchedulerConfig(studentId: schedulerStudentId),
         l10n: defaultL10n,
       );
-      await schedulerRef.init();
+      final initResult = await schedulerRef.init();
+      if (initResult.isFailure) {
+        _mainLogger.w(
+          'Failed to init EngagementScheduler: ${initResult.error}',
+        );
+      }
+      // Register as the canonical scheduler even when init failed so
+      // provider consumers (settings "Check nudges now") reuse this one
+      // instance — with the user's settings applied — instead of
+      // building a second, uninitialized scheduler (#2269/#2271).
       _engagementScheduler = schedulerRef;
+      setAppEngagementScheduler(schedulerRef);
       if (settings != null) {
-        schedulerRef.updateSettings(settings);
+        final settingsResult = await schedulerRef.updateSettings(settings);
+        if (settingsResult.isFailure) {
+          _mainLogger.w(
+            'Failed to apply settings to EngagementScheduler: ${settingsResult.error}',
+          );
+        }
       }
     } catch (e) {
       _mainLogger.w('Failed to init EngagementScheduler: $e');

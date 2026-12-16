@@ -12,6 +12,7 @@ import 'package:studyking/core/data/repositories/engagement_nudge_repository.dar
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorServiceProvider;
+import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import '../services/engagement_scheduler.dart';
 import '../services/notification_service.dart';
@@ -79,7 +80,87 @@ final engagementSchedulerConfigProvider =
   );
 });
 
+/// The scheduler created during app startup in `main.dart`, once it has
+/// been registered via [setAppEngagementScheduler].
+///
+/// `main()` builds and initializes the canonical scheduler outside the
+/// widget tree (it needs the startup database/settings wiring), while
+/// UI code such as the settings screen's "Check nudges now" reads
+/// [engagementSchedulerProvider]. Returning the registered instance
+/// keeps exactly one scheduler — and, via [sharedNotificationService],
+/// one notification service — per process (#2271). Previously the
+/// provider built a second scheduler that was never initialized and
+/// never received the user's settings, so its notification gates
+/// (which pass when settings are null) always allowed notifications.
+EngagementScheduler? _appEngagementScheduler;
+
+/// Registers [scheduler] as the canonical app scheduler returned by
+/// [engagementSchedulerProvider]. Called by `main.dart` at startup;
+/// `main.dart` retains ownership of its lifecycle, so the provider
+/// never disposes the registered instance.
+void setAppEngagementScheduler(EngagementScheduler? scheduler) {
+  _appEngagementScheduler = scheduler;
+}
+
+/// The canonical app scheduler registered by `main.dart`, if any.
+EngagementScheduler? get appEngagementScheduler => _appEngagementScheduler;
+
+NotificationService? _sharedNotificationService;
+
+/// The single process-wide [NotificationService].
+///
+/// Startup code (`main.dart`) and every provider in this file share
+/// this instance so notification state (localizations, initialization)
+/// cannot diverge between callers (#2271).
+NotificationService get sharedNotificationService =>
+    _sharedNotificationService ??= NotificationService();
+
+/// Applies [settings] to [scheduler], logging a failed sync instead of
+/// discarding the [Result].
+void _applySettingsToScheduler(
+  EngagementScheduler scheduler,
+  SettingsBox settings,
+) {
+  scheduler.updateSettings(settings).then((result) {
+    if (result.isFailure) {
+      _appProvidersLogger.w(
+        'Failed to apply settings to EngagementScheduler: ${result.error}',
+      );
+    }
+  });
+}
+
+/// Initializes [scheduler], logging a failed init instead of discarding
+/// the [Result] (#2269). A failed init leaves the scheduler
+/// uninitialized, so a later retry can still schedule its timers.
+void _initEngagementScheduler(EngagementScheduler scheduler) {
+  scheduler.init().then((result) {
+    if (result.isFailure) {
+      _appProvidersLogger.w(
+        'EngagementScheduler init failed: ${result.error}',
+      );
+    }
+  });
+}
+
 final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
+  final canonical = _appEngagementScheduler;
+  if (canonical != null) {
+    // main() owns this instance's init and timers; the provider only
+    // keeps its settings/localization current so manual checks (e.g.
+    // settings "Check nudges now") honor the user's notification
+    // toggles (#2271).
+    _applySettingsToScheduler(canonical, ref.read(settingsProvider));
+    final currentL10n = ref.read(l10nProvider);
+    if (currentL10n != null) canonical.updateLocalization(currentL10n);
+    ref.listen(settingsProvider, (_, next) {
+      _applySettingsToScheduler(canonical, next);
+    });
+    ref.listen(l10nProvider, (_, next) {
+      if (next != null) canonical.updateLocalization(next);
+    });
+    return canonical;
+  }
   final l10n = ref.watch(l10nProvider);
   final defaultL10n = l10n ?? ((){
     _appProvidersLogger.w('l10nProvider returned null for engagementSchedulerProvider, using English fallback');
@@ -100,12 +181,20 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
     // student. Without this config the scheduler falls back to `'default'`,
     // so every nudge it persists is invisible to the real student.
     config: ref.watch(engagementSchedulerConfigProvider),
+    // Seed the scheduler with the current settings so its notification
+    // gates apply from the first check; the listener below keeps them
+    // current on every settings change (#2271).
+    settingsBox: ref.read(settingsProvider),
     l10n: l10n ?? defaultL10n,
   );
   if (l10n != null) scheduler.updateLocalization(l10n);
   ref.listen(l10nProvider, (_, next) {
     if (next != null) scheduler.updateLocalization(next);
   });
+  ref.listen(settingsProvider, (_, next) {
+    _applySettingsToScheduler(scheduler, next);
+  });
+  _initEngagementScheduler(scheduler);
   ref.onDispose(() {
     scheduler.dispose();
   });
@@ -113,7 +202,7 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
 });
 
 final notificationServiceProvider = Provider<NotificationService>((ref) {
-  return NotificationService();
+  return sharedNotificationService;
 });
 
 final badgeRepositoryProvider = Provider<BadgeRepository>((ref) {

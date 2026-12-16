@@ -248,15 +248,27 @@ class EngagementScheduler {
   }
 
   Future<Result<void>> init() async {
+    if (_isInitialized) return Result.success(null);
     try {
-      if (_isInitialized) return Result.success(null);
-      _isInitialized = true;
+      // Notification init is best-effort: a platform failure is logged
+      // and the scheduler still schedules its timers (nudges keep
+      // persisting; only OS notification delivery degrades). Repository
+      // init failures are fatal instead — without the nudge/adherence
+      // boxes no check can persist anything (#2269).
       final notifResult = await _notificationService.init();
       if (notifResult.isFailure) {
         _logger.w('NotificationService init failed: ${notifResult.error}');
       }
       await _nudgeRepository.init();
-      await _adherenceRepository.init();
+      final adherenceResult = await _adherenceRepository.init();
+      if (adherenceResult.isFailure) {
+        _logger.w(
+          'PlanAdherenceRepository init failed: ${adherenceResult.error}',
+        );
+        return Result.failure(
+          adherenceResult.error ?? 'PlanAdherenceRepository init failed',
+        );
+      }
       await _backfillMissedChecks();
       await _autoFinalizeStaleSessions();
       // Deliver a digest that came due while the app was closed as soon as the
@@ -265,8 +277,19 @@ class EngagementScheduler {
       _scheduleDailyCheck();
       _scheduleEveningCheck();
       _startLessonCheckTimer();
+      // Mark initialized only after every step succeeded (#2269): setting
+      // the flag up front made a failed init look successful, so a retry
+      // returned success immediately without ever scheduling a timer.
+      _isInitialized = true;
       return Result.success(null);
     } catch (e) {
+      // Leave the scheduler uninitialized so a later init() retries the
+      // full sequence, and cancel any timer a partially-completed init
+      // may have armed so the retry starts from a clean slate.
+      _isInitialized = false;
+      _dailyTimer?.cancel();
+      _eveningTimer?.cancel();
+      _lessonCheckTimer?.cancel();
       _logger.w('EngagementScheduler.init failed: $e');
       return Result.failure(e.toString());
     }
