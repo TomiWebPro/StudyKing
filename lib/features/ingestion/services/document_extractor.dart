@@ -973,6 +973,16 @@ class DocumentExtractor {
       }
     }
 
+    // Endnotes mirror footnotes (#1783): `word/endnotes.xml` must be
+    // read and appended, otherwise endnote text is silently dropped.
+    final endnotes = _extractDocxEndnotes(archive);
+    if (endnotes.isNotEmpty) {
+      buffer.writeln('\n---\n**Endnotes:**');
+      for (final entry in endnotes.entries) {
+        buffer.writeln('[${entry.key}] ${entry.value}');
+      }
+    }
+
     return (stripImagePlaceholders(buffer.toString().trim()), figures);
   }
 
@@ -1056,6 +1066,7 @@ class DocumentExtractor {
     List<SourceFigure> figures,
   ) {
     final hasFootnoteRef = paragraph.findAllElements('w:footnoteReference').isNotEmpty;
+    final hasEndnoteRef = paragraph.findAllElements('w:endnoteReference').isNotEmpty;
     final hasImage = paragraph.findAllElements('a:blip').isNotEmpty ||
         paragraph.findAllElements('wp:inline').isNotEmpty ||
         paragraph.findAllElements('wp:anchor').isNotEmpty;
@@ -1064,6 +1075,13 @@ class DocumentExtractor {
 
     if (hasFootnoteRef) {
       for (final ref in paragraph.findAllElements('w:footnoteReference')) {
+        final id = ref.getAttribute('w:id') ?? '?';
+        buffer.write(' [$id]');
+      }
+    }
+
+    if (hasEndnoteRef) {
+      for (final ref in paragraph.findAllElements('w:endnoteReference')) {
         final id = ref.getAttribute('w:id') ?? '?';
         buffer.write(' [$id]');
       }
@@ -1091,16 +1109,60 @@ class DocumentExtractor {
     buffer.writeln();
   }
 
+  /// Whether [ancestor] is the nearest ancestor of [element] with local
+  /// name [localName] (#1773). Used to keep rows/cells of a nested table
+  /// from also being counted as rows/cells of the outer table (recursive
+  /// `findAllElements` would otherwise match them at every level and
+  /// emit nested text up to three times).
+  static bool _nearestAncestorIs(
+    XmlElement element,
+    String localName,
+    XmlElement ancestor,
+  ) {
+    for (final node in element.ancestorElements) {
+      if (node.name.local == localName) {
+        return identical(node, ancestor);
+      }
+    }
+    return false;
+  }
+
+  /// Cell text for one DOCX cell (#1773): paragraphs in document order,
+  /// with a nested `w:tbl` rendered exactly once via [_extractDocxTable]
+  /// instead of also being picked up by the outer row/cell searches.
+  String _docxCellText(XmlElement cell) {
+    final cellText = StringBuffer();
+
+    void writeNode(XmlNode node) {
+      if (node is! XmlElement) return;
+      switch (node.name.local) {
+        case 'tbl':
+          cellText.write(_extractDocxTable(node));
+        case 'p':
+          cellText.write(_docxParagraphText(node));
+        default:
+          for (final child in node.nodes) {
+            writeNode(child);
+          }
+      }
+    }
+
+    for (final child in cell.nodes) {
+      writeNode(child);
+    }
+    return cellText.toString();
+  }
+
   String _extractDocxTable(XmlElement table) {
     final rows = <List<String>>[];
-    for (final row in table.findAllElements('w:tr')) {
+    for (final row in table.findAllElements('w:tr').where(
+          (row) => _nearestAncestorIs(row, 'tbl', table),
+        )) {
       final cells = <String>[];
-      for (final cell in row.findAllElements('w:tc')) {
-        final cellText = StringBuffer();
-        for (final paragraph in cell.findAllElements('w:p')) {
-          cellText.write(_docxParagraphText(paragraph));
-        }
-        cells.add(cellText.toString());
+      for (final cell in row.findAllElements('w:tc').where(
+            (cell) => _nearestAncestorIs(cell, 'tr', row),
+          )) {
+        cells.add(_docxCellText(cell));
       }
       rows.add(cells);
     }
@@ -1150,16 +1212,43 @@ class DocumentExtractor {
   }
 
   Map<int, String> _extractDocxFootnotes(Archive archive) {
-    final footnotes = <int, String>{};
-    final footnotesFile = archive.files.firstWhere(
-      (f) => f.name == 'word/footnotes.xml',
+    return _extractDocxNotes(
+      archive,
+      'word/footnotes.xml',
+      'w:footnote',
+      'footnotes',
+    );
+  }
+
+  Map<int, String> _extractDocxEndnotes(Archive archive) {
+    return _extractDocxNotes(
+      archive,
+      'word/endnotes.xml',
+      'w:endnote',
+      'endnotes',
+    );
+  }
+
+  /// Shared footnotes/endnotes reader (#1783): both parts store one
+  /// element per note (`w:footnote` / `w:endnote`) keyed by `w:id` with
+  /// `w:p` paragraphs, so endnotes are handled exactly like footnotes
+  /// instead of being dropped.
+  Map<int, String> _extractDocxNotes(
+    Archive archive,
+    String path,
+    String elementName,
+    String label,
+  ) {
+    final notes = <int, String>{};
+    final notesFile = archive.files.firstWhere(
+      (f) => f.name == path,
       orElse: () => ArchiveFile('', 0, 0),
     );
-    if (footnotesFile.size == 0) return footnotes;
+    if (notesFile.size == 0) return notes;
 
     try {
-      final doc = XmlDocument.parse(utf8.decode(footnotesFile.content));
-      for (final fn in doc.findAllElements('w:footnote')) {
+      final doc = XmlDocument.parse(utf8.decode(notesFile.content));
+      for (final fn in doc.findAllElements(elementName)) {
         final idStr = fn.getAttribute('w:id');
         if (idStr == null) continue;
         final id = int.tryParse(idStr);
@@ -1175,13 +1264,13 @@ class DocumentExtractor {
           }
         }
         if (text.isNotEmpty) {
-          footnotes[id] = text.toString();
+          notes[id] = text.toString();
         }
       }
     } catch (e) {
-      _logger.w('Failed to extract DOCX footnotes: $e');
+      _logger.w('Failed to extract DOCX $label: $e');
     }
-    return footnotes;
+    return notes;
   }
 
   /// Normalizes a ZIP entry path: drops empty and `.` segments and
@@ -1258,7 +1347,11 @@ class DocumentExtractor {
       if (containerXml.isEmpty) return ('', const []);
 
       final container = XmlDocument.parse(containerXml);
-      final rootfile = container.findAllElements('rootfile').firstOrNull;
+      // Match by local name (#1772): a prefixed rootfile must not yield
+      // an empty lookup.
+      final rootfile = container
+          .findAllElements('rootfile', namespace: '*')
+          .firstOrNull;
       if (rootfile == null) return ('', const []);
 
       final opfPathRaw = rootfile.getAttribute('full-path') ?? '';
@@ -1276,13 +1369,16 @@ class DocumentExtractor {
           ? opfPath.substring(0, opfPath.lastIndexOf('/') + 1)
           : '';
 
-      final spineItemRefs = opf.findAllElements('itemref')
+      // Match by local name (#1772): valid OPFs may prefix every element
+      // (`<opf:package><opf:spine><opf:itemref .../>`); a qualified-name
+      // search finds nothing and the EPUB falls back to raw ZIP bytes.
+      final spineItemRefs = opf.findAllElements('itemref', namespace: '*')
           .map((e) => e.getAttribute('idref'))
           .whereType<String>()
           .toList();
 
       final manifestItems = <String, String>{};
-      for (final item in opf.findAllElements('item')) {
+      for (final item in opf.findAllElements('item', namespace: '*')) {
         final id = item.getAttribute('id');
         final href = item.getAttribute('href');
         if (id != null && href != null) {
@@ -1371,8 +1467,29 @@ class DocumentExtractor {
         final ssDoc = XmlDocument.parse(sharedStringsXml);
         var index = 0;
         for (final si in ssDoc.findAllElements('si')) {
-          final textParts = si.findAllElements('t').map((t) => t.innerText).join();
-          sharedStrings[index++] = textParts;
+          // Join only base `t` runs (#1784): `<t>` inside `<rPh>`
+          // (phonetic/furigana reading) or `<phoneticPr>` is not part of
+          // the cell value, e.g.
+          // `<si><t>漢字</t><rPh><t>かんじ</t></rPh></si>` must round-trip
+          // as `漢字`, not `漢字かんじ`.
+          final textParts = StringBuffer();
+          void writeSharedStringNode(XmlNode node) {
+            if (node is! XmlElement) return;
+            final local = node.name.local;
+            if (local == 'rPh' || local == 'phoneticPr') return;
+            if (local == 't') {
+              textParts.write(node.innerText);
+              return;
+            }
+            for (final child in node.nodes) {
+              writeSharedStringNode(child);
+            }
+          }
+
+          for (final child in si.nodes) {
+            writeSharedStringNode(child);
+          }
+          sharedStrings[index++] = textParts.toString();
         }
       }
 
@@ -1673,18 +1790,46 @@ class DocumentExtractor {
     }
   }
 
+  /// Cell text for one ODT cell (#1773): paragraphs in document order,
+  /// with a nested `table:table` rendered exactly once via
+  /// [_extractOdtTable] instead of also being picked up by the outer
+  /// row/cell searches.
+  String _odtCellText(XmlElement cell) {
+    final cellText = StringBuffer();
+
+    void writeNode(XmlNode node) {
+      if (node is! XmlElement) return;
+      switch (node.name.local) {
+        case 'table':
+          cellText.write(_extractOdtTable(node));
+        case 'p':
+          cellText.write(_odtParagraphText(node));
+        default:
+          for (final child in node.nodes) {
+            writeNode(child);
+          }
+      }
+    }
+
+    for (final child in cell.nodes) {
+      writeNode(child);
+    }
+    return cellText.toString();
+  }
+
   String _extractOdtTable(XmlElement table) {
     final rows = <List<String>>[];
-    for (final row in table.findAllElements('table:table-row')) {
+    for (final row in table.findAllElements('table:table-row').where(
+          (row) => _nearestAncestorIs(row, 'table', table),
+        )) {
       final cells = <String>[];
-      for (final cell in row.findAllElements('table:table-cell')) {
-        final cellText = StringBuffer();
-        for (final paragraph in cell.findAllElements('text:p')) {
-          cellText.write(_odtParagraphText(paragraph));
-        }
+      for (final cell in row.findAllElements('table:table-cell').where(
+            (cell) => _nearestAncestorIs(cell, 'table-row', row),
+          )) {
+        final cellText = _odtCellText(cell);
         final repeat = int.tryParse(cell.getAttribute('table:number-columns-repeated') ?? '1') ?? 1;
         for (var i = 0; i < repeat; i++) {
-          cells.add(cellText.toString());
+          cells.add(cellText);
         }
       }
       rows.add(cells);
