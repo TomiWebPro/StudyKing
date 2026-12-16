@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
@@ -128,6 +129,7 @@ Widget buildApiConfigScreen({
   String initialBackupModel = '',
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
+  http.Client? modelHttpClient,
 }) {
   return ProviderScope(
     overrides: [
@@ -141,6 +143,8 @@ Widget buildApiConfigScreen({
       backupBaseUrlProvider.overrideWith((ref) => initialBackupBaseUrl),
       backupModelProvider.overrideWith((ref) => initialBackupModel),
       secureApiKeyServiceProvider.overrideWith((ref) => FakeSecureApiKeyService()),
+      if (modelHttpClient != null)
+        llmHttpClientFactoryProvider.overrideWithValue(() => modelHttpClient),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -162,6 +166,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
   String initialBackupModel = '',
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
+  http.Client? modelHttpClient,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3500);
@@ -175,6 +180,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
     initialBackupModel: initialBackupModel,
     initialBackupProvider: initialBackupProvider,
     navigatorObserver: navigatorObserver,
+    modelHttpClient: modelHttpClient,
   ));
   await tester.pumpAndSettle();
 }
@@ -560,6 +566,36 @@ class _FakeHttpHeaders implements HttpHeaders {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Hand-written gated model-list client: every request stays pending until
+/// the test completes it, so a response can be delivered after the provider,
+/// key or base URL already changed (#1702).
+class _GatedModelHttpClient extends http.BaseClient {
+  final List<http.BaseRequest> requests = [];
+  final List<Completer<http.StreamedResponse>> _pending = [];
+
+  int get pendingCount => _pending.length;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    requests.add(request);
+    final completer = Completer<http.StreamedResponse>();
+    _pending.add(completer);
+    return completer.future;
+  }
+
+  void complete(int index, List<String> modelIds) {
+    final body = jsonEncode({
+      'data': [
+        for (final id in modelIds) {'id': id, 'name': id},
+      ],
+    });
+    _pending[index].complete(http.StreamedResponse(
+      Stream.value(utf8.encode(body)),
+      200,
+    ));
+  }
 }
 
 class _FakeNon200HttpOverride extends HttpOverrides {
@@ -1980,6 +2016,123 @@ void main() {
 
         expect(find.textContaining('Connection failed'), findsOneWidget);
       });
+    });
+  });
+
+  group('ApiConfigScreen - Model List Race (#1702)', () {
+    Future<void> openModelDropdown(WidgetTester tester) async {
+      await scrollToWidget(tester, find.byType(DropdownButtonFormField<String>));
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> dismissDropdown(WidgetTester tester) async {
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+    }
+
+    // While a model request is pending the loading spinner animates
+    // forever, so pumpAndSettle would run until the request timeout:
+    // advance the menu animations explicitly instead.
+    Future<void> pumpMenuAnimation(WidgetTester tester) async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    Future<void> switchProviderToOllama(WidgetTester tester) async {
+      await tester.tap(find.byType(DropdownButtonFormField<LlmProvider>).first);
+      await pumpMenuAnimation(tester);
+      await tester.tap(find.text('Ollama').last);
+      await pumpMenuAnimation(tester);
+    }
+
+    testWidgets('provider switch during model load discards the stale response',
+        (tester) async {
+      final httpClient = _GatedModelHttpClient();
+      await pumpApiConfigScreen(
+        tester,
+        initialSelectedModel: '',
+        modelHttpClient: httpClient,
+      );
+
+      await scrollToWidget(tester, find.byIcon(Icons.refresh));
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pump();
+      expect(httpClient.pendingCount, 1);
+
+      // Switch provider while the model request is still in flight.
+      await switchProviderToOllama(tester);
+
+      // The superseded OpenRouter response arrives late.
+      httpClient.complete(0, ['openrouter-only-model']);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // It must not repopulate the picker under Ollama.
+      await openModelDropdown(tester);
+      expect(find.text('openrouter-only-model'), findsNothing);
+      await dismissDropdown(tester);
+
+      // The loading flag is reset for the new provider, not left stuck.
+      expect(find.byIcon(Icons.refresh), findsOneWidget);
+    });
+
+    testWidgets('editing the API key during model load discards the in-flight result',
+        (tester) async {
+      final httpClient = _GatedModelHttpClient();
+      await pumpApiConfigScreen(
+        tester,
+        initialApiKey: 'sk-old',
+        modelHttpClient: httpClient,
+      );
+
+      await scrollToWidget(tester, find.byIcon(Icons.refresh));
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pump();
+      expect(httpClient.pendingCount, 1);
+
+      await tester.enterText(find.byType(TextField).first, 'sk-new');
+      await tester.pump();
+
+      httpClient.complete(0, ['stale-key-model']);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await openModelDropdown(tester);
+      expect(find.text('stale-key-model'), findsNothing);
+      await dismissDropdown(tester);
+    });
+
+    testWidgets('saving after a discarded response keeps the model empty',
+        (tester) async {
+      final httpClient = _GatedModelHttpClient();
+      await pumpApiConfigScreen(
+        tester,
+        initialApiKey: 'sk-test',
+        initialSelectedModel: 'gpt-4o-mini',
+        modelHttpClient: httpClient,
+      );
+
+      await scrollToWidget(tester, find.byIcon(Icons.refresh));
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pump();
+
+      await switchProviderToOllama(tester);
+      // A previously selected model triggers the provider-change dialog;
+      // acknowledge it before continuing.
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+
+      httpClient.complete(0, ['openrouter-only-model']);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await scrollToWidget(
+          tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.pump();
+
+      expect(find.text('Please select a model before saving.'), findsOneWidget);
     });
   });
 }

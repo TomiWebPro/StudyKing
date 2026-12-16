@@ -192,9 +192,20 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   Future<void> _loadSubjects() async {
     try {
-      final subjectRepo = ref.read(subjectsRepositoryProvider).valueOrNull;
-      if (subjectRepo == null) return;
+      // The subjects notifier awaits SubjectRepository.init() in build(),
+      // so the first read is AsyncLoading. Reading valueOrNull here would
+      // silently return and never reload once it resolves (#1701): await
+      // the provider future so a pending build is waited on and an
+      // AsyncError surfaces as the error state instead of "no subjects".
+      final subjectRepo = await ref.read(subjectsRepositoryProvider.future);
       final result = await subjectRepo.getAll();
+      if (result.isFailure) {
+        _logger.w('Failed to load subjects: ${result.error}');
+        if (mounted) {
+          setState(() => _subjectsError = true);
+        }
+        return;
+      }
       final subjects = result.data ?? [];
       if (mounted) {
         setState(() {

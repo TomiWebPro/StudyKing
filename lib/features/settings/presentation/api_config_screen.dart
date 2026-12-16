@@ -14,7 +14,7 @@ import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
-    show backupLlmProviderProvider, backupApiKeyProvider, backupBaseUrlProvider, backupModelProvider;
+    show backupLlmProviderProvider, backupApiKeyProvider, backupBaseUrlProvider, backupModelProvider, llmHttpClientFactoryProvider;
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/constants/timeouts.dart';
@@ -57,6 +57,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   List<AiModel> _availableModels = const [];
   bool _isLoadingModels = false;
   String? _modelLoadError;
+
+  /// Monotonic id of the latest model-list request. A response is applied
+  /// only while it is still the latest request for the same provider, key
+  /// and base URL, so a slow response can never repopulate the picker
+  /// after the configuration it was fetched for changed (#1702).
+  int _modelLoadRequestId = 0;
 
   static final _knownDefaultUrls = [
     ApiConfig.openRouterBaseUrlString,
@@ -389,19 +395,31 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
   Future<void> _loadModels() async {
     final l10n = AppLocalizations.of(context)!;
+    final requestId = ++_modelLoadRequestId;
+    final providerAtRequest = _selectedProvider;
+    final baseUrlAtRequest = _baseUrlController.text;
+    final apiKeyAtRequest = _apiKeyController.text;
     setState(() {
       _isLoadingModels = true;
       _modelLoadError = null;
     });
     try {
       final service = ModelListingService(
-        apiKey: _apiKeyController.text.trim(),
-        baseUrl: _baseUrlController.text.trim(),
-        provider: _selectedProvider,
+        apiKey: apiKeyAtRequest.trim(),
+        baseUrl: baseUrlAtRequest.trim(),
+        provider: providerAtRequest,
+        httpClient: ref.read(llmHttpClientFactoryProvider)(),
       );
       final result =
           await service.fetchAvailableModels().timeout(Timeouts.apiCall);
-      if (!mounted) return;
+      if (!mounted ||
+          !_isCurrentModelRequest(
+              requestId, providerAtRequest, baseUrlAtRequest, apiKeyAtRequest)) {
+        // Provider, key or base URL changed while the request was in
+        // flight: this response describes a configuration the user has
+        // already left, so it must not populate the picker (#1702).
+        return;
+      }
       if (result.isFailure) {
         setState(() => _modelLoadError = l10n.somethingWentWrong);
         return;
@@ -411,10 +429,24 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       setState(() => _availableModels = models);
     } catch (e) {
       _logger.w('Failed to load models', e);
-      if (mounted) setState(() => _modelLoadError = l10n.somethingWentWrong);
+      if (mounted &&
+          _isCurrentModelRequest(
+              requestId, providerAtRequest, baseUrlAtRequest, apiKeyAtRequest)) {
+        setState(() => _modelLoadError = l10n.somethingWentWrong);
+      }
     } finally {
-      if (mounted) setState(() => _isLoadingModels = false);
+      if (mounted && requestId == _modelLoadRequestId) {
+        setState(() => _isLoadingModels = false);
+      }
     }
+  }
+
+  bool _isCurrentModelRequest(
+      int requestId, LlmProvider provider, String baseUrl, String apiKey) {
+    return requestId == _modelLoadRequestId &&
+        provider == _selectedProvider &&
+        baseUrl == _baseUrlController.text &&
+        apiKey == _apiKeyController.text;
   }
 
   Future<void> _showCustomModelDialog() async {
@@ -751,6 +783,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
                 _baseUrlController.text = _defaultUrlFor(value);
               }
               _availableModels = const [];
+              // Invalidate any in-flight model request: its response
+              // belongs to the previous provider and is dropped, and its
+              // finally block must not clear this state later (#1702).
+              _modelLoadRequestId++;
+              _isLoadingModels = false;
             });
             _updateUnsavedChanges();
           },
