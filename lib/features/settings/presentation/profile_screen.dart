@@ -4,10 +4,18 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/config/locale_config.dart';
 import 'package:studyking/core/utils/responsive.dart';
-import 'package:studyking/core/providers/app_providers.dart' show settingsRepositoryProvider, localeProvider, settingsProvider;
+import 'package:studyking/core/providers/app_providers.dart' show settingsRepositoryProvider, localeProvider, settingsProvider, apiKeyProvider, selectedModelProvider, engagementSchedulerProvider;
 import '../data/models/settings_update.dart';
 import 'package:studyking/core/errors/result.dart' show Result;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show backupApiKeyProvider, backupModelProvider;
+import 'package:studyking/core/services/secure_api_key_service.dart' show ApiCredential;
+import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
+import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider;
+import 'package:studyking/core/providers/study_progress_provider.dart' show studyProgressTrackerProvider;
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
+import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
+import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorServiceProvider;
 import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
 import '../data/models/user_profile_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -637,20 +645,35 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 }
               }
               if (!context.mounted) return;
-              Navigator.of(context).pop();
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
+              final navigator = Navigator.of(context);
+              final messenger = ScaffoldMessenger.of(context);
+              navigator.pop();
+              // The purge only cleared storage: in-memory providers still hold
+              // the deleted account's key/model/settings (LlmService would keep
+              // using the removed key). Mirror the sign-out resets and rebuild
+              // the data-backed providers so nothing survives the deletion.
+              ref.read(apiKeyProvider.notifier).state = const ApiCredential('');
+              ref.read(selectedModelProvider.notifier).state = '';
+              ref.read(backupApiKeyProvider.notifier).state = const ApiCredential('');
+              ref.read(backupModelProvider.notifier).state = '';
+              final currentStudentId =
+                  ref.read(studentIdServiceProvider).getStudentId().data ?? '';
+              ref.invalidate(settingsProvider);
+              ref.invalidate(databaseProvider);
+              ref.invalidate(subjectListProvider);
+              ref.invalidate(masteryGraphServiceProvider);
+              ref.invalidate(studyProgressTrackerProvider);
+              ref.invalidate(mentorServiceProvider(currentStudentId));
+              ref.invalidate(engagementSchedulerProvider);
+              messenger.showSnackBar(
                 SnackBar(content: Text(l10n.profileDeleted)),
               );
-              if (!context.mounted) return;
-              if (Navigator.of(context).canPop()) {
-                Navigator.of(context).pop();
-              } else {
-                Navigator.of(context).pushNamedAndRemoveUntil(
-                  '/dashboard',
-                  (route) => false,
-                );
-              }
+              // No profile/settings left to show: leave Settings behind and
+              // return to the dashboard (onboarding gate handles a fresh start).
+              navigator.pushNamedAndRemoveUntil(
+                '/dashboard',
+                (route) => false,
+              );
             },
             style: FilledButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
             child: Text(l10n.delete),

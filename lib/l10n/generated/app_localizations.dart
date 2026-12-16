@@ -3632,6 +3632,18 @@ abstract class AppLocalizations {
   /// **'Review Mistakes'**
   String get reviewMistakes;
 
+  /// Title for the practice screen entry listing uncorrected mistakes from earlier sessions
+  ///
+  /// In en, this message translates to:
+  /// **'Review Pending Mistakes'**
+  String get reviewPendingMistakes;
+
+  /// Description for the pending mistake review entry
+  ///
+  /// In en, this message translates to:
+  /// **'Re-practice mistakes from earlier sessions'**
+  String get reviewPendingMistakesDescription;
+
   /// Description for mistake review
   ///
   /// In en, this message translates to:

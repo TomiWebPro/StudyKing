@@ -2129,6 +2129,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get reviewMistakes => 'Revisar errores';
 
   @override
+  String get reviewPendingMistakes => 'Revisar errores pendientes';
+
+  @override
+  String get reviewPendingMistakesDescription =>
+      'Repractica errores de sesiones anteriores';
+
+  @override
   String reviewMistakesDescription(int count) {
     return 'Revisar $count errores de esta sesión';
   }
