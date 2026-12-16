@@ -884,6 +884,19 @@ class LlmService {
           },
     );
 
+    // Truthful success contract (#2739): an HTTP 200 carrying an empty
+    // completion is not a successful answer. Centralising the check here
+    // means every caller of chat()/chatWithImage() inherits it instead of
+    // each tool re-checking (or masking) empty content as success.
+    if (result.isSuccess &&
+        (result.data == null || result.data!.trim().isEmpty)) {
+      _logger.w(
+        'LLM returned an empty completion for feature=$feature, '
+        'model=$modelId',
+      );
+      return Result.failure('LLM returned an empty response');
+    }
+
     // Cache only responses produced by the primary provider under the
     // primary model id. A fallback response is already cached by the
     // backup service under the backup model id; caching it here would

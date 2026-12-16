@@ -193,6 +193,11 @@ class ExplainDifferentlyTool extends AgentTool {
     if (llmResult.isFailure) {
       return Result.failure(llmResult.error ?? 'LLM call failed');
     }
-    return Result.success(llmResult.data ?? '');
+    final explanation = llmResult.data ?? '';
+    if (explanation.trim().isEmpty) {
+      _logger.w('LLM returned an empty alternative explanation');
+      return Result.failure('LLM returned an empty explanation');
+    }
+    return Result.success(explanation);
   }
 }

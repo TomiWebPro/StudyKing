@@ -121,6 +121,33 @@ void main() {
         expect(result['concept'], 'fractions');
       });
 
+      test('returns failure for an empty LLM explanation', () async {
+        final llm = FakeLlmService(Result.success(''));
+        final tool = ExplainDifferentlyTool(llmService: llm, modelId: 'test');
+        final result = await tool.execute({'concept': 'fractions'});
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('empty'));
+        expect(result['concept'], 'fractions');
+        expect(result['style'], 'step_by_step');
+        expect(result.containsKey('explanation'), isFalse);
+        expect(result.containsKey('blockType'), isFalse);
+      });
+
+      test('returns failure for a whitespace-only LLM explanation', () async {
+        final llm = FakeLlmService(Result.success('   \n\t  '));
+        final tool = ExplainDifferentlyTool(llmService: llm, modelId: 'test');
+        final result = await tool.execute({
+          'concept': 'fractions',
+          'style': 'visual',
+        });
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('empty'));
+        expect(result['concept'], 'fractions');
+        expect(result['style'], 'visual');
+        expect(result.containsKey('explanation'), isFalse);
+        expect(result.containsKey('blockType'), isFalse);
+      });
+
       test('default style is step_by_step and maps to text block type',
           () async {
         final llm = FakeLlmService(

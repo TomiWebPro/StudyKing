@@ -333,6 +333,60 @@ void main() {
         expect(result.isFailure, isTrue);
       });
 
+      test('returns failure when provider returns empty content', () async {
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {'message': {'content': ''}}
+              ],
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.openAI,
+          apiKey: 'test_key',
+        );
+        final service = LlmService(config: config, httpClient: client);
+        final result = await service.chat(
+          message: 'Test message',
+          modelId: 'openai-model',
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(result.error, contains('empty'));
+      });
+
+      test('returns failure when provider returns whitespace-only content',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          return http.Response(
+            jsonEncode({
+              'message': {'content': '  \n\t '},
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        const config = LlmConfiguration(
+          provider: LlmProvider.ollama,
+          apiKey: 'key',
+        );
+        final service = LlmService(config: config, httpClient: client);
+        final result = await service.chat(
+          message: 'Hi',
+          modelId: 'ollama-model',
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('empty'));
+      });
+
       test('calls OpenRouter provider successfully', () async {
         final client = _FakeHttpClient();
         client.handler = (request) async {
