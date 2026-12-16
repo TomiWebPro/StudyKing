@@ -18,7 +18,12 @@ import 'package:studyking/core/utils/string_extensions.dart';
 /// `SettingsController.updateSettings`. In tests this callback is a simple
 /// recording stub.
 ///
-/// Ollama (local) does not require an API key; all other providers require one.
+/// The API key is NEVER accepted through chat (#2500): a key carried as a
+/// tool argument has already travelled through the prompt to the previous
+/// provider and into plaintext conversation memory. The key is resolved
+/// from the secure stored settings via [resolveStoredApiKey] instead; when
+/// no stored key exists the switch fails and directs the student to the
+/// API configuration screen's secure fields. Ollama (local) needs no key.
 class SwitchProviderTool extends AgentTool {
   static final Logger _logger = const Logger('SwitchProviderTool');
 
@@ -31,8 +36,14 @@ class SwitchProviderTool extends AgentTool {
     required String? model,
   }) onSwitch;
 
+  /// Resolves the API key already stored in secure settings for [provider].
+  /// Returns null/empty when no key is stored. This is the ONLY source of
+  /// key material for a switch — tool arguments are never consulted.
+  final Future<String?> Function(LlmProvider provider)? resolveStoredApiKey;
+
   SwitchProviderTool({
     required this.onSwitch,
+    this.resolveStoredApiKey,
   });
 
   @override
@@ -41,9 +52,11 @@ class SwitchProviderTool extends AgentTool {
   @override
   String get description =>
       'Switch the active AI provider (openRouter, ollama, openAI, custom) '
-      'and optionally update the API key, base URL, and model. Use this only '
+      'and optionally update the base URL and model. Use this only '
       'after the student explicitly confirms they want to switch providers. '
-      'Ollama is local and does not require an API key; all other providers do. '
+      'Never ask for or accept an API key in chat: the key is read from the '
+      'secure stored settings (Settings API configuration). Ollama is local '
+      'and does not require an API key. '
       'After switching, the new configuration takes effect for subsequent chats.';
 
   @override
@@ -55,11 +68,6 @@ class SwitchProviderTool extends AgentTool {
             'description':
                 'Provider name: openRouter, ollama, openAI, or custom. Required.',
             'enum': LlmProvider.values.map((p) => p.name).toList(),
-          },
-          'apiKey': {
-            'type': 'string',
-            'description': 'API key for the new provider. Required for '
-                'openRouter, openAI, and custom. Omit for ollama (local).',
           },
           'baseUrl': {
             'type': 'string',
@@ -102,19 +110,32 @@ class SwitchProviderTool extends AgentTool {
       };
     }
 
-    final apiKey = args['apiKey'] as String?;
     final baseUrl = args['baseUrl'] as String?;
     final model = args['model'] as String?;
 
-    // Ollama is local and does not require an API key.
-    // All other providers require a non-empty API key.
+    // args['apiKey'] is deliberately never read (#2500): a key supplied as a
+    // tool argument has already travelled through the chat prompt to the
+    // current provider and into conversation memory. The only key source is
+    // the secure stored settings via [resolveStoredApiKey]. Ollama is local
+    // and does not require an API key.
+    String? apiKey;
     if (provider != LlmProvider.ollama) {
+      try {
+        apiKey = await resolveStoredApiKey?.call(provider);
+      } catch (e) {
+        _logger.w('Stored API key lookup failed for $providerName', e);
+        apiKey = null;
+      }
       if (apiKey == null || apiKey.normalized.isEmpty) {
-        _logger.w('Provider switch to $providerName rejected: API key required');
+        _logger.w('Provider switch to $providerName rejected: '
+            'no stored API key');
         return {
           'success': false,
-          'error': 'API key is required for provider: $providerName',
+          'error': 'No stored API key for provider: $providerName. Ask the '
+              'student to add their API key in Settings (API configuration) '
+              '— never ask them to paste a key in chat.',
           'provider': providerName,
+          'apiKeySet': false,
         };
       }
     }

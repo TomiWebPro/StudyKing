@@ -1,4 +1,5 @@
 import 'package:studyking/core/constants/app_api_config.dart';
+import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/app_providers.dart';
@@ -261,6 +262,17 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     // the Riverpod StateProviders so the new config takes effect for subsequent
     // LlmService reads, and persists via SettingsController.
     SwitchProviderTool(
+      // Keys come only from secure stored settings (#2500): never from chat
+      // tool arguments, which would expose them to the previous provider
+      // and persist them in conversation memory. The API configuration
+      // screen's secure fields write the primary slot; a per-provider slot
+      // is the fallback.
+      resolveStoredApiKey: (provider) async {
+        final keys = ref.read(secureApiKeyServiceProvider);
+        final primary = (await keys.getApiKey()).data;
+        if (primary != null && primary.isNotEmpty) return primary;
+        return (await keys.getForService(provider.name)).data;
+      },
       onSwitch: ({
         required LlmProvider provider,
         required String? apiKey,

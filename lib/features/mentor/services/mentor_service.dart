@@ -207,11 +207,16 @@ class MentorService {
     _pendingPlan = null;
     _pendingRescheduleSessionId = null;
 
+    // Scrub key-shaped text once at entry (#2500) so a pasted API key never
+    // reaches conversation memory, the agent prompt, or any downstream
+    // consumer of this turn.
+    final safeMessage = redactKeyShapedText(message);
+
     final hasDataResult = await hasMeaningfulData();
     final hasData = hasDataResult.data ?? true;
     final isEmptyUser = !hasData;
 
-    { final memResult = await _memory.addUserMessage(message); if (memResult.isFailure) _logger.w('Failed to persist mentor message: ${memResult.error}'); }
+    { final memResult = await _memory.addUserMessage(safeMessage); if (memResult.isFailure) _logger.w('Failed to persist mentor message: ${memResult.error}'); }
 
     final memoryContext = await _buildLongTermMemoryContext();
 
@@ -224,7 +229,7 @@ class MentorService {
 
     if (_agent != null) {
       final contextResult = await _contextBuilder.buildContextPrompt(
-        userMessage: message,
+        userMessage: safeMessage,
       );
       if (contextResult.isFailure) {
         _logger.w('Failed to build mentor context: ${contextResult.error}');
@@ -244,7 +249,7 @@ class MentorService {
       final buffer = StringBuffer();
       var agentHandledSchedule = false;
       await for (final chunk in _agent.chatStream(
-        message: message,
+        message: safeMessage,
         systemPrompt: systemPrompt,
         feature: 'mentor',
         history: history,
@@ -253,8 +258,8 @@ class MentorService {
             agentHandledSchedule = true;
           }
           // Tool results are persisted to conversation memory: redact any key
-          // material (notably the switch_provider API key) so secrets never
-          // reach long-term storage outside the secure credential store.
+          // material so secrets never reach long-term storage outside the
+          // secure credential store (defense in depth behind #2500).
           final toolMsg = '[${call.toolName}] '
               '${redactApiKeyValues(call.result ?? 'executed')}';
           await _memory.addSystemMessage(toolMsg);
@@ -273,7 +278,7 @@ class MentorService {
       // double-book the same lesson — Vision §Mentor "no silent schedule
       // changes" demands exactly one confirmation path per turn.
       await _checkAndHandlePlanningIntent(
-        message,
+        safeMessage,
         agentHandledSchedule: agentHandledSchedule,
       );
       return;
@@ -287,18 +292,18 @@ class MentorService {
       yield guidedMessage;
       await _memory.addAssistantMessage(guidedMessage);
       await _storeMentorSessionSummary(guidedMessage);
-      await _checkAndHandlePlanningIntent(message);
+      await _checkAndHandlePlanningIntent(safeMessage);
       return;
     }
 
     final contextResult2 = await _contextBuilder.buildContextPrompt(
-      userMessage: message,
+      userMessage: safeMessage,
     );
     if (contextResult2.isFailure) {
       _logger.w('Failed to build mentor context: ${contextResult2.error}');
     }
     final context2 = contextResult2.data ?? '';
-    final fullPrompt = '$context2\n\n$memoryContext\n\n$emptyStartContext\n\nStudent: $message';
+    final fullPrompt = '$context2\n\n$memoryContext\n\n$emptyStartContext\n\nStudent: $safeMessage';
 
     final buffer = StringBuffer();
     try {
@@ -326,7 +331,7 @@ class MentorService {
     await _memory.addAssistantMessage(buffer.toString());
     await _storeMentorSessionSummary(buffer.toString());
 
-    await _checkAndHandlePlanningIntent(message);
+    await _checkAndHandlePlanningIntent(safeMessage);
   }
 
   /// Agent-mode clarification for schedule_lesson. The localized mentor prompt
