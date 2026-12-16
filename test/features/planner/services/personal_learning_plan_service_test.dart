@@ -794,6 +794,48 @@ void main() {
         );
       });
 
+      test('placeholder topic ids are stable across cycles', () async {
+        final emptyRepo = _EmptyMasteryGraphRepository();
+        final emptyService = PersonalLearningPlanService(
+          masteryService: FakeMasteryGraphService(emptyRepo),
+          repository: emptyRepo,
+          topicRepository: mockTopicRepo,
+          config: PlanGenerationConfig(planDurationDays: 7),
+          l10n: AppLocalizationsEn(),
+        );
+
+        final result = await emptyService.generatePlan(
+          'student1',
+          courseName: 'Quantum Mechanics',
+        );
+
+        expect(result.isSuccess, isTrue);
+        final plan = result.data!;
+
+        // 7 days → 3 placeholder topics, so every title repeats at least
+        // once. A repeated title must keep the same topic id.
+        final idsByTitle = <String, Set<String>>{};
+        for (final day in plan.dailyPlans) {
+          for (final topic in day.priorityTopics) {
+            idsByTitle.putIfAbsent(topic.topicTitle, () => <String>{})
+                .add(topic.topicId);
+          }
+        }
+        expect(idsByTitle, isNotEmpty);
+        for (final entry in idsByTitle.entries) {
+          expect(
+            entry.value,
+            hasLength(1),
+            reason: '${entry.key} must map to one stable topic id',
+          );
+        }
+        // The first cycle keeps the historical index-based id.
+        expect(
+          plan.dailyPlans.first.priorityTopics.first.topicId,
+          'generated_1_student1',
+        );
+      });
+
       test('generates plan with advisor metadata when advisor is provided', () async {
         final advisor = FakePlannerAdvisorStrategy();
         final serviceWithAdvisor = PersonalLearningPlanService(

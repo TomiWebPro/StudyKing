@@ -457,6 +457,25 @@ void main() {
       expect(meter.getTotalTokens(), equals(225));
     });
 
+    test('recordUsage and clear notify listeners (#992)', () {
+      var notifications = 0;
+      void listener() => notifications++;
+      meter.addListener(listener);
+      addTearDown(() => meter.removeListener(listener));
+
+      meter.recordUsage(id: 'r1', feature: 'chat', modelId: 'gpt-4', inputTokens: 100, outputTokens: 50);
+      expect(notifications, 1);
+      expect(meter.getTotalTokens(), 150);
+
+      meter.recordUsage(id: 'r2', feature: 'chat', modelId: 'gpt-4', inputTokens: 10, outputTokens: 5);
+      expect(notifications, 2);
+      expect(meter.getTotalTokens(), 165);
+
+      meter.clear();
+      expect(notifications, 3);
+      expect(meter.getTotalTokens(), 0);
+    });
+
     test('clear removes all records', () {
       meter.recordUsage(id: 'r1', feature: 'chat', modelId: 'gpt-4', inputTokens: 10, outputTokens: 5);
       meter.clear();

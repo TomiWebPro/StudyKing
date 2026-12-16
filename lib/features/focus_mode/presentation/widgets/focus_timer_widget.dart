@@ -40,7 +40,13 @@ class _FocusTimerWidgetState extends State<FocusTimerWidget>
 
   int get totalSeconds => widget.plannedDurationMinutes * 60;
   int get remainingSeconds => (totalSeconds - widget.elapsedSeconds).clamp(0, totalSeconds);
-  double get progress => totalSeconds > 0 ? widget.elapsedSeconds / totalSeconds : 0.0;
+  // elapsedSeconds can legitimately exceed the planned duration (background
+  // reconciliation adds the whole background gap, #1601; a tick can jump past
+  // the planned second after suspension). CircularProgressIndicator asserts
+  // 0..1, so the ring must be clamped even though the raw ratio is > 1.
+  double get progress => totalSeconds > 0
+      ? (widget.elapsedSeconds / totalSeconds).clamp(0.0, 1.0)
+      : 0.0;
 
   @override
   void initState() {
