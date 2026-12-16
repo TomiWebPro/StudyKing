@@ -9134,5 +9134,7 @@
       "saved": { "type": "int" },
       "failed": { "type": "int" }
     }
-  }
+  },
+  "questionTextRequired": "El texto de la pregunta es obligatorio",
+  "optionCannotBeEmpty": "La opción no puede estar vacía"
 }
