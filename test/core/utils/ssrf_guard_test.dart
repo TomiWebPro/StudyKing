@@ -110,4 +110,99 @@ void main() {
       expect(resolverCalls, 0);
     });
   });
+
+  group('SsrfGuard.guardedGet', () {
+    late HttpServer server;
+    String? receivedHostHeader;
+
+    setUp(() async {
+      receivedHostHeader = null;
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) {
+        receivedHostHeader = request.headers.value(HttpHeaders.hostHeader);
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..write('guarded body');
+        request.response.close();
+      });
+    });
+
+    tearDown(() async {
+      await server.close(force: true);
+    });
+
+    test(
+      'pins the connection to the first validated address instead of '
+      're-resolving the host',
+      () async {
+        var resolverCalls = 0;
+        // A rebinding resolver: public on the first lookup, loopback on any
+        // later one. A fetch that resolves again would connect to loopback.
+        Future<List<InternetAddress>> rebindingResolver(String host) async {
+          resolverCalls++;
+          return resolverCalls == 1
+              ? [InternetAddress('93.184.216.34')]
+              : [InternetAddress('127.0.0.1')];
+        }
+
+        InternetAddress? connectedTo;
+        Future<ConnectionTask<Socket>> connector(
+          Uri uri,
+          InternetAddress address,
+        ) {
+          connectedTo = address;
+          return Socket.startConnect(InternetAddress.loopbackIPv4, server.port);
+        }
+
+        final response = await SsrfGuard.guardedGet(
+          Uri.parse('http://rebind.example.com/asset'),
+          allowedSchemes: const {'http'},
+          hostResolver: rebindingResolver,
+          connector: connector,
+        );
+        final body = await response.stream.bytesToString();
+
+        expect(response.statusCode, 200);
+        expect(body, 'guarded body');
+        expect(
+          resolverCalls,
+          1,
+          reason: 'the host must be resolved exactly once',
+        );
+        expect(
+          connectedTo,
+          InternetAddress('93.184.216.34'),
+          reason:
+              'the connect step must receive the validated address, never '
+              'the loopback answer of a second lookup',
+        );
+        expect(
+          receivedHostHeader,
+          'rebind.example.com',
+          reason: 'the Host header must keep the original hostname',
+        );
+      },
+    );
+
+    test('blocks without connecting when the first resolution is private',
+        () async {
+      var connectorCalls = 0;
+      await expectLater(
+        SsrfGuard.guardedGet(
+          Uri.parse('http://internal.example.com/asset'),
+          allowedSchemes: const {'http'},
+          hostResolver: (_) async => [InternetAddress('127.0.0.1')],
+          connector: (uri, address) {
+            connectorCalls++;
+            return Socket.startConnect(
+              InternetAddress.loopbackIPv4,
+              server.port,
+            );
+          },
+        ),
+        throwsA(isA<SsrfBlockedException>()),
+      );
+      expect(connectorCalls, 0);
+    });
+  });
 }

@@ -190,6 +190,19 @@ Uint8List _buildPdfWithFilteredContent({
   ]);
 }
 
+/// One-page PDF with a literal content stream and a `/F1` font resource.
+Uint8List _buildPdfWithContent(String content, {String? fontBody}) {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    fontBody ??
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
+}
+
 void main() {
   group('PdfExtractionResult', () {
     test('stores all properties', () {
@@ -613,6 +626,141 @@ void main() {
           lessThan(const Duration(seconds: 10)),
           reason: 'huge bfrange expansion must be capped',
         );
+      });
+    });
+
+    group('memory ceilings (#1992)', () {
+      test('rejects input bytes above the configured ceiling', () async {
+        final bounded = PdfExtractor(maxInputBytes: 100);
+        final bytes = _buildPdf(['Enough text to push this PDF past 100 bytes']);
+        expect(bytes.length, greaterThan(100));
+
+        final result = await bounded.extractFromBytes(bytes);
+
+        expect(result.isFailure, isTrue);
+        expect(result.fold((_) => '', (e) => e), contains('too large'));
+      });
+
+      test('rejects an oversized file before reading it', () async {
+        final dir = Directory.systemTemp.createTempSync('pdf_ceiling_test_');
+        try {
+          final file = File('${dir.path}/big.pdf');
+          await file.writeAsBytes(
+            _buildPdf(['Enough text to push this PDF past 100 bytes']),
+          );
+          final bounded = PdfExtractor(maxInputBytes: 100);
+
+          final result = await bounded.extractFromFile(file.path);
+
+          expect(result.isFailure, isTrue);
+          expect(result.fold((_) => '', (e) => e), contains('too large'));
+        } finally {
+          dir.deleteSync(recursive: true);
+        }
+      });
+
+      test('rejects a Flate stream expanding past the per-stream cap',
+          () async {
+        final content = Uint8List.fromList([
+          ...'BT (Bomb) Tj ET '.codeUnits,
+          ...List.filled(64 * 1024, 0x20),
+        ]);
+        final compressed = ZLibEncoder().encode(content);
+        final pdf = _buildPdfWithFilteredContent(
+          filterDict: '/Filter /FlateDecode',
+          streamBytes: compressed,
+        );
+
+        final bounded = PdfExtractor(maxStreamBytes: 1024);
+        final capped = await bounded.extractFromBytes(pdf);
+        expect(
+          capped.isFailure,
+          isTrue,
+          reason: 'a stream inflating past the cap must be rejected',
+        );
+
+        // The same PDF under the default cap extracts its text normally.
+        final normal = await extractor.extractFromBytes(pdf);
+        expect(normal.isSuccess, isTrue);
+        final data = normal.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Bomb'));
+      });
+    });
+
+    group('content scanner scope (#2222)', () {
+      test('only the array preceding TJ is its operand, font applies to all',
+          () async {
+        final pdf = _buildPdfWithContent(
+          '[2 2] 0 d BT /F1 12 Tf (Hi) Tj [(A) (B)] TJ',
+          fontBody:
+              '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
+              '/Encoding << /Differences [65 /X] >> >>',
+        );
+
+        final result = await extractor.extractFromBytes(pdf);
+
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        final collapsed = data!.text.replaceAll(RegExp(r'\s+'), '');
+        expect(collapsed, contains('HiXB'));
+      });
+
+      test('inline image payload contributes no text', () async {
+        final pdf = _buildPdfWithContent(
+          'BI /W 4 /H 4 /CS /G /BPC 8 ID (fake) Tj [xx EI\n'
+          'BT /F1 12 Tf (Visible) Tj ET',
+        );
+
+        final result = await extractor.extractFromBytes(pdf);
+
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Visible'));
+        expect(data.text, isNot(contains('fake')));
+      });
+    });
+
+    group('form values and annotation appearances (#2223)', () {
+      test('extracts a filled field value from /AcroForm', () async {
+        final pdf = _wrapPdf([
+          '<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R >>',
+          '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+          '<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Annots [6 0 R] >>',
+          _streamBody('', 'BT (Template) Tj ET'.codeUnits),
+          '<< /Fields [6 0 R] >>',
+          '<< /Type /Annot /Subtype /Widget /FT /Tx /T (answer1) '
+              '/V (TypedAnswer) /Rect [0 0 10 10] >>',
+        ]);
+
+        final result = await extractor.extractFromBytes(pdf);
+
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Template'));
+        expect(data.text, contains('TypedAnswer'));
+      });
+
+      test('paints widget /AP /N without duplicating the field value',
+          () async {
+        final pdf = _wrapPdf([
+          '<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R >>',
+          '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+          '<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Annots [6 0 R] >>',
+          _streamBody('', 'BT (Template) Tj ET'.codeUnits),
+          '<< /Fields [6 0 R] >>',
+          '<< /Type /Annot /Subtype /Widget /FT /Tx /T (answer1) '
+              '/V (PaintedAnswer) /Rect [0 0 10 10] /AP << /N 7 0 R >> >>',
+          _streamBody(
+            '/Type /XObject /Subtype /Form /BBox [0 0 100 20]',
+            'BT (PaintedAnswer) Tj ET'.codeUnits,
+          ),
+        ]);
+
+        final result = await extractor.extractFromBytes(pdf);
+
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect('PaintedAnswer'.allMatches(data!.text).length, 1);
       });
     });
 

@@ -276,6 +276,70 @@ void main() {
     });
   });
 
+  group('DocumentExtractor input byte ceiling (#1993)', () {
+    test('rejects an oversized file before its bytes are loaded', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_size_ceiling');
+      final filePath = '${dir.path}/big.pdf';
+      await File(filePath).writeAsBytes(
+        Uint8List.fromList('%PDF-1.4\n${'x' * 512}'.codeUnits),
+      );
+      final extractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: FakeOcrExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        pdfExtractor: FakePdfExtractor(),
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+        maxBytesPerSource: 128,
+      );
+      try {
+        final result = await extractor.extractText(
+          rawContent: 'file://$filePath',
+          sourceType: SourceType.pdf,
+        );
+
+        expect(result.extractionMethod, 'file_too_large');
+        expect(result.errorMessage, contains('too large'));
+        expect(result.text, isEmpty);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('extracts a file within the ceiling', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_size_ok');
+      final filePath = '${dir.path}/doc.pdf';
+      await File(filePath).writeAsBytes([0x25, 0x50, 0x44, 0x46]);
+      final extractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: FakeOcrExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        pdfExtractor: ConfigurablePdfExtractor(
+          const PdfExtractionResult(
+            text: 'UnderLimit',
+            extractionMethod: 'pdf_parsed',
+          ),
+        ),
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+        maxBytesPerSource: 128,
+      );
+      try {
+        final result = await extractor.extractText(
+          rawContent: 'file://$filePath',
+          sourceType: SourceType.pdf,
+        );
+
+        expect(result.isError, isFalse);
+        expect(result.text, contains('UnderLimit'));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+  });
+
   group('DocumentExtractor size ceiling (chunks)', () {
     test('caps chunks to maxCharsPerSource for oversized single-paragraph pdf text',
         () async {

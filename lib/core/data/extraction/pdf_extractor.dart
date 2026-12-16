@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -97,6 +96,30 @@ class PdfExtractionResult {
 class PdfExtractor {
   static final Logger _logger = const Logger('PdfExtractor');
 
+  /// Default ceiling on the PDF input size in bytes. A PDF is fully buffered
+  /// (and mirrored as a string) by the parser, so an unbounded input is an
+  /// OOM before any text cap applies. Configurable for tests and callers.
+  static const int defaultMaxInputBytes = 64 * 1024 * 1024;
+
+  /// Default ceiling on the inflated size of a single decoded stream
+  /// (content stream, CMap, image, object stream). A few-KB hostile Flate
+  /// stream can otherwise expand to hundreds of MB per stream.
+  static const int defaultMaxStreamBytes = 64 * 1024 * 1024;
+
+  /// Default ceiling on the total decoded bytes of page images retained for
+  /// one document.
+  static const int defaultMaxImageBytes = 32 * 1024 * 1024;
+
+  final int maxInputBytes;
+  final int maxStreamBytes;
+  final int maxImageBytes;
+
+  PdfExtractor({
+    this.maxInputBytes = defaultMaxInputBytes,
+    this.maxStreamBytes = defaultMaxStreamBytes,
+    this.maxImageBytes = defaultMaxImageBytes,
+  });
+
   Future<Result<PdfExtractionResult>> extractFromFile(String filePath) async {
     final file = File(filePath);
     if (!file.existsSync()) {
@@ -106,6 +129,18 @@ class PdfExtractor {
       );
     }
     try {
+      final length = await file.length();
+      if (length > maxInputBytes) {
+        _logger.w(
+          'PDF file exceeds the input ceiling: $filePath '
+          '($length bytes > $maxInputBytes)',
+        );
+        return Result.failure(
+          'PDF is too large to process '
+          '(${length ~/ (1024 * 1024)} MB; limit '
+          '${maxInputBytes ~/ (1024 * 1024)} MB)',
+        );
+      }
       final bytes = await file.readAsBytes();
       return await extractFromBytes(bytes);
     } catch (e, st) {
@@ -120,6 +155,17 @@ class PdfExtractor {
         const PdfExtractionResult(text: '', extractionMethod: 'empty_content'),
       );
     }
+    if (bytes.length > maxInputBytes) {
+      _logger.w(
+        'PDF input exceeds the input ceiling: '
+        '${bytes.length} bytes > $maxInputBytes',
+      );
+      return Result.failure(
+        'PDF is too large to process '
+        '(${bytes.length ~/ (1024 * 1024)} MB; limit '
+        '${maxInputBytes ~/ (1024 * 1024)} MB)',
+      );
+    }
 
     try {
       final header = String.fromCharCodes(
@@ -130,7 +176,11 @@ class PdfExtractor {
         return Result.failure('extraction_failed: not a PDF document');
       }
 
-      final parser = _PdfParser(bytes);
+      final parser = _PdfParser(
+        bytes,
+        maxStreamBytes: maxStreamBytes,
+        maxImageBytes: maxImageBytes,
+      );
       final parsed = parser.parse();
 
       if (parsed.text.trim().isEmpty) {
@@ -195,15 +245,25 @@ class _ParsedPdf {
 /// Minimal but correct PDF object parser tailored to text extraction.
 class _PdfParser {
   final Uint8List bytes;
+  final int maxStreamBytes;
+  final int maxImageBytes;
   late final String _src;
 
-  _PdfParser(this.bytes) {
+  _PdfParser(
+    this.bytes, {
+    required this.maxStreamBytes,
+    required this.maxImageBytes,
+  }) {
     // latin1 mapping keeps a 1:1 correspondence between string indices and
     // byte offsets, which lets us slice bytes precisely from string matches.
     _src = String.fromCharCodes(bytes);
   }
 
   final Map<int, _PdfObject> _objects = {};
+
+  /// Decoded page-image bytes retained so far; bounded by [maxImageBytes].
+  int _retainedImageBytes = 0;
+  bool _imageCapLogged = false;
 
   /// Resolved font decoding information by font object number (#817).
   /// `null` values are cached misses (missing/unresolvable font objects).
@@ -253,8 +313,24 @@ class _PdfParser {
       buffer.write(pageTexts[i].text);
     }
 
+    // Filled form values (#2223): a widget's /AP /N appearance is painted per
+    // page above, but fields without a usable appearance only expose their
+    // value through /AcroForm /Fields /V. Values already painted are skipped.
+    var text = buffer.toString().trim();
+    final formValues = _collectAcroFormValues(catalog);
+    if (formValues.isNotEmpty) {
+      final missing = <String>[];
+      for (final value in formValues) {
+        if (text.contains(value) || missing.contains(value)) continue;
+        missing.add(value);
+      }
+      if (missing.isNotEmpty) {
+        text = [text, ...missing].where((t) => t.isNotEmpty).join('\n');
+      }
+    }
+
     return _ParsedPdf(
-      buffer.toString().trim(),
+      text,
       pageTexts.isNotEmpty ? pageTexts.length : null,
       pageTexts,
       pageImages,
@@ -441,7 +517,23 @@ class _PdfParser {
             hasUnmappedCidText: _hasUnmappedCidText,
           ),
         );
-        imagesOut.addAll(_extractPageImages(effectiveResources, pageNumber));
+        for (final image in _extractPageImages(
+          effectiveResources,
+          pageNumber,
+        )) {
+          if (_retainedImageBytes + image.bytes.length > maxImageBytes) {
+            if (!_imageCapLogged) {
+              _imageCapLogged = true;
+              PdfExtractor._logger.w(
+                'Retained page-image bytes reached the $maxImageBytes-byte '
+                'cap; dropping further images',
+              );
+            }
+            break;
+          }
+          _retainedImageBytes += image.bytes.length;
+          imagesOut.add(image);
+        }
       } else if (_hasType(kidObj.dict, 'Pages')) {
         final childNode = _parseDict(kidObj.dict);
         _collectPages(childNode, out, imagesOut, depth + 1, currentInherited);
@@ -744,9 +836,149 @@ class _PdfParser {
         buffer,
       );
     }
+    _appendAnnotationTexts(pageDict, resources, buffer);
     // NULs are never legitimate extracted text; unmapped CID bytes would
     // otherwise survive as NUL-laden garbage reported as success (#817).
     return buffer.toString().replaceAll('\x00', '').trim();
+  }
+
+  /// Paints the normal appearance (`/AP /N`) of each page annotation through
+  /// the content scanner (#2223), so filled form widgets and free-text
+  /// annotations whose text only exists in appearance streams are extracted.
+  void _appendAnnotationTexts(
+    Map<String, dynamic> pageDict,
+    dynamic resources,
+    StringBuffer buffer,
+  ) {
+    final annots = _resolveArrayValue(pageDict['/Annots']);
+    if (annots == null) return;
+    for (final entry in annots) {
+      final annotDict = _resolveDictValue(entry);
+      if (annotDict == null) continue;
+      final ap = _resolveDictValue(annotDict['/AP']);
+      if (ap == null) continue;
+      final normal = ap['/N'];
+      if (normal == null) continue;
+      final annotResources = _mergeResources(
+        resources,
+        annotDict['/Resources'],
+      );
+      _appendAppearanceText(
+        normal,
+        _nameValue(annotDict['/AS']),
+        annotResources,
+        buffer,
+      );
+    }
+  }
+
+  /// Decodes the appearance stream selected by [normal] (an indirect
+  /// reference to a stream, or a sub-dictionary of appearance states keyed by
+  /// the annotation's [/AS] value) and appends its text.
+  void _appendAppearanceText(
+    dynamic normal,
+    String? state,
+    dynamic resources,
+    StringBuffer buffer,
+  ) {
+    dynamic candidate = normal;
+    final stateDict = _resolveDictValue(normal);
+    if (stateDict != null && !stateDict.containsKey('/Length')) {
+      // /N as a sub-dictionary: pick the active appearance state.
+      if (state != null && stateDict.containsKey('/$state')) {
+        candidate = stateDict['/$state'];
+      } else {
+        for (final value in stateDict.values) {
+          if (value is int) {
+            candidate = value;
+            break;
+          }
+        }
+      }
+    }
+    if (candidate is! int) return;
+    final obj = _objects[candidate];
+    if (obj == null) return;
+    final streamBytes = obj.streamBytes;
+    if (streamBytes == null) return;
+    final decoded = _decodeStreamBytes(streamBytes, obj.dict);
+    if (decoded == null) {
+      PdfExtractor._logger.w(
+        'Could not decode annotation appearance stream object $candidate',
+      );
+      return;
+    }
+    _appendTextFromContent(
+      String.fromCharCodes(decoded),
+      resources,
+      <int>{},
+      0,
+      buffer,
+    );
+  }
+
+  /// Resolves a value that may be an array or an indirect reference to one,
+  /// returning its elements (used for page `/Annots`, #2223).
+  List<dynamic>? _resolveArrayValue(dynamic value) {
+    if (value is List) return value;
+    if (value is int) {
+      final obj = _objects[value];
+      if (obj == null) return null;
+      final parsed = _parseTopLevelValue(obj.dict);
+      if (parsed is List) return parsed;
+    }
+    return null;
+  }
+
+  /// Text-field values declared in the document's `/AcroForm /Fields`,
+  /// walking the field tree (`/Kids`) so values on child widgets are found
+  /// too (#2223). Values are the field `/V` strings (literal or hex) and
+  /// names; empty values are ignored.
+  List<String> _collectAcroFormValues(Map<String, dynamic> catalog) {
+    final acroForm = _resolveDictValue(catalog['/AcroForm']);
+    if (acroForm == null) return const [];
+    final values = <String>[];
+    final visited = <int>{};
+
+    void addValue(dynamic raw) {
+      if (raw is String) {
+        final decoded = raw.startsWith('/')
+            ? raw.substring(1)
+            : _decodeStringToken(raw, null).trim();
+        if (decoded.isNotEmpty && !values.contains(decoded)) {
+          values.add(decoded);
+        }
+      } else if (raw is int) {
+        final obj = _objects[raw];
+        if (obj != null) addValue(obj.dict.trim());
+      }
+    }
+
+    void walk(dynamic fieldValue, int depth) {
+      if (depth > 16) return;
+      if (fieldValue is int && !visited.add(fieldValue)) return;
+      final field = _resolveDictValue(fieldValue);
+      if (field == null) return;
+      addValue(field['/V']);
+      final kids = field['/Kids'];
+      if (kids is List) {
+        for (final kid in kids) {
+          walk(kid, depth + 1);
+        }
+      } else if (kids is int) {
+        walk(kids, depth + 1);
+      }
+    }
+
+    final fields = acroForm['/Fields'];
+    if (fields is List) {
+      for (final field in fields) {
+        walk(field, 0);
+      }
+    } else if (fields is int) {
+      walk(fields, 0);
+    }
+    return values;
   }
 
   /// Resolves a page `/Contents` value to the object numbers of its content
@@ -835,10 +1067,15 @@ class _PdfParser {
     return result;
   }
 
-  /// Scans decoded content in operator order, following `/Name Do` into
-  /// Form XObjects so text painted only inside a form is extracted.
-  /// Tracks the active font (`Tf`) so strings can be decoded through the
-  /// font's `/ToUnicode` CMap / `/Encoding` instead of byte-by-byte (#817).
+  /// Scans decoded content in operator order with a real tokenizer: strings,
+  /// arrays, names, numbers, dictionaries and operators are read in sequence,
+  /// so only the operands actually preceding an operator are used (an earlier
+  /// `[2 2] 0 d` can never swallow a later `TJ`). Follows `/Name Do` into Form
+  /// XObjects so text painted only inside a form is extracted. Tracks the
+  /// active font (`Tf`) so strings can be decoded through the font's
+  /// `/ToUnicode` CMap / `/Encoding` instead of byte-by-byte (#817), and skips
+  /// `BI … ID … EI` inline images as binary so their payload is never read as
+  /// text (#2222).
   void _appendTextFromContent(
     String content,
     dynamic resources,
@@ -852,56 +1089,370 @@ class _PdfParser {
       );
       return;
     }
-    _FontInfo? activeFont;
-    final tokenRe = RegExp(
-      r'\((?:[^()\\]|\\.)*\)\s*Tj'
-      r'|<[0-9A-Fa-f\s]*>\s*Tj'
-      r'|\[[\s\S]*?\]\s*TJ'
-      r'|/([^\s\(\)\<\>\[\]\{\}/%]+)\s+[+-]?[\d.]+\s+Tf(?![A-Za-z])'
-      r'|/([^\s\(\)\<\>\[\]\{\}/%]+)\s+Do(?![A-Za-z])',
-    );
 
-    for (final m in tokenRe.allMatches(content)) {
-      final tfName = m.group(1);
-      if (tfName != null) {
-        activeFont = _fontForName(_decodePdfName(tfName), resources);
-        continue;
-      }
-      final doName = m.group(2);
-      if (doName != null) {
-        _appendFormText(
-          _decodePdfName(doName),
-          resources,
-          visitedForms,
-          depth,
-          buffer,
-        );
-        continue;
-      }
-      final token = m.group(0)!;
-      if (token.trim().endsWith('TJ')) {
-        final inner = token.substring(
-          token.indexOf('[') + 1,
-          token.lastIndexOf(']'),
-        );
-        final innerStrings = _allStringTokens(inner);
-        final decoded = innerStrings
-            .map((t) => _decodeStringToken(t, activeFont))
-            .join();
-        if (decoded.trim().isNotEmpty) {
-          buffer.writeln(decoded);
-        }
-      } else {
-        final tjIdx = token.lastIndexOf(RegExp(r'\s*Tj'));
-        final decoded = _decodeStringToken(
-          token.substring(0, tjIdx),
-          activeFont,
-        );
-        if (decoded.trim().isNotEmpty) {
-          buffer.writeln(decoded);
-        }
+    _FontInfo? activeFont;
+
+    void showString(_ContentString token) {
+      final decoded = _decodeStringToken(token.raw, activeFont);
+      if (decoded.trim().isNotEmpty) buffer.writeln(decoded);
+    }
+
+    void handleOperator(String op, List<Object> operands) {
+      switch (op) {
+        case 'Tf':
+          if (operands.length >= 2) {
+            final name = operands[operands.length - 2];
+            if (name is _ContentName) {
+              activeFont = _fontForName(name.name, resources);
+            }
+          }
+        case 'Do':
+          final name = operands.isNotEmpty ? operands.last : null;
+          if (name is _ContentName) {
+            _appendFormText(
+              name.name,
+              resources,
+              visitedForms,
+              depth,
+              buffer,
+            );
+          }
+        case 'Tj':
+        case "'":
+        case '"':
+          if (operands.isNotEmpty && operands.last is _ContentString) {
+            showString(operands.last as _ContentString);
+          }
+        case 'TJ':
+          final array = operands.isNotEmpty ? operands.last : null;
+          if (array is List) {
+            final decoded = array
+                .whereType<_ContentString>()
+                .map((token) => _decodeStringToken(token.raw, activeFont))
+                .join();
+            if (decoded.trim().isNotEmpty) buffer.writeln(decoded);
+          }
       }
     }
+
+    final operands = <Object>[];
+    var i = 0;
+    while (i < content.length) {
+      final c = content[i];
+      final unit = content.codeUnitAt(i);
+      if (_isContentWhitespace(unit)) {
+        i++;
+        continue;
+      }
+      if (c == '%') {
+        while (i < content.length &&
+            content[i] != '\n' &&
+            content[i] != '\r') {
+          i++;
+        }
+        continue;
+      }
+      if (c == '(') {
+        final end = _literalStringEnd(content, i);
+        operands.add(_ContentString(content.substring(i, end)));
+        i = end;
+        continue;
+      }
+      if (c == '<') {
+        if (i + 1 < content.length && content[i + 1] == '<') {
+          final end = _dictionaryEnd(content, i);
+          operands.add(_ContentDict(content.substring(i, end)));
+          i = end;
+        } else {
+          final close = content.indexOf('>', i + 1);
+          final end = close == -1 ? content.length : close + 1;
+          operands.add(_ContentString(content.substring(i, end)));
+          i = end;
+        }
+        continue;
+      }
+      if (c == '[') {
+        final (array, next) = _readArrayOperand(content, i, 0);
+        operands.add(array);
+        i = next;
+        continue;
+      }
+      if (c == '/') {
+        final (name, next) = _readNameOperand(content, i);
+        operands.add(_ContentName(name));
+        i = next;
+        continue;
+      }
+      if (_isContentNumberStart(unit)) {
+        final start = i;
+        i++;
+        while (i < content.length &&
+            _isContentNumberPart(content.codeUnitAt(i))) {
+          i++;
+        }
+        final value = num.tryParse(content.substring(start, i));
+        if (value != null) operands.add(value);
+        continue;
+      }
+      if (_isContentLetter(c)) {
+        final start = i;
+        while (i < content.length && _isContentLetter(content[i])) {
+          i++;
+        }
+        final word = content.substring(start, i);
+        if (word == 'BI') {
+          i = _skipInlineImage(content, i);
+          operands.clear();
+          continue;
+        }
+        handleOperator(word, operands);
+        operands.clear();
+        continue;
+      }
+      if (c == "'" || c == '"') {
+        handleOperator(c, operands);
+        operands.clear();
+        i++;
+        continue;
+      }
+      // Stray delimiter (']', ')', '>', '{', '}'): ignore it.
+      i++;
+    }
+  }
+
+  static bool _isContentWhitespace(int unit) =>
+      unit == 0x00 ||
+      unit == 0x09 ||
+      unit == 0x0A ||
+      unit == 0x0C ||
+      unit == 0x0D ||
+      unit == 0x20;
+
+  static bool _isContentDelimiter(int unit) {
+    if (_isContentWhitespace(unit)) return true;
+    return unit == 0x28 || // (
+        unit == 0x29 || // )
+        unit == 0x3C || // <
+        unit == 0x3E || // >
+        unit == 0x5B || // [
+        unit == 0x5D || // ]
+        unit == 0x7B || // {
+        unit == 0x7D || // }
+        unit == 0x2F || // /
+        unit == 0x25; // %
+  }
+
+  static bool _isContentLetter(String c) {
+    final unit = c.codeUnitAt(0);
+    return (unit >= 0x41 && unit <= 0x5A) || (unit >= 0x61 && unit <= 0x7A);
+  }
+
+  static bool _isContentNumberStart(int unit) =>
+      (unit >= 0x30 && unit <= 0x39) ||
+      unit == 0x2B ||
+      unit == 0x2D ||
+      unit == 0x2E;
+
+  static bool _isContentNumberPart(int unit) =>
+      (unit >= 0x30 && unit <= 0x39) ||
+      unit == 0x2E ||
+      unit == 0x2B ||
+      unit == 0x2D;
+
+  /// Index just past the literal string starting at [start] (`(`), honouring
+  /// nested parentheses and `\` escapes.
+  static int _literalStringEnd(String content, int start) {
+    var depth = 0;
+    var i = start;
+    while (i < content.length) {
+      final c = content[i];
+      if (c == '\\') {
+        i += 2;
+        continue;
+      }
+      if (c == '(') {
+        depth++;
+      } else if (c == ')') {
+        depth--;
+        if (depth == 0) return i + 1;
+      }
+      i++;
+    }
+    return content.length;
+  }
+
+  /// Index just past the dictionary starting at [start] (`<<`), skipping
+  /// nested dictionaries and literal strings.
+  static int _dictionaryEnd(String content, int start) {
+    var depth = 0;
+    var i = start;
+    while (i < content.length) {
+      if (content[i] == '(') {
+        i = _literalStringEnd(content, i);
+        continue;
+      }
+      if (i + 1 < content.length &&
+          content[i] == '<' &&
+          content[i + 1] == '<') {
+        depth++;
+        i += 2;
+        continue;
+      }
+      if (i + 1 < content.length &&
+          content[i] == '>' &&
+          content[i + 1] == '>') {
+        depth--;
+        i += 2;
+        if (depth == 0) return i;
+        continue;
+      }
+      i++;
+    }
+    return content.length;
+  }
+
+  /// Reads the name starting at [start] (`/`), returning its decoded value
+  /// and the index just past it.
+  static (String, int) _readNameOperand(String content, int start) {
+    var end = start + 1;
+    while (end < content.length &&
+        !_isContentDelimiter(content.codeUnitAt(end))) {
+      end++;
+    }
+    return (_decodePdfName(content.substring(start + 1, end)), end);
+  }
+
+  /// Reads the array operand starting at [start] (`[`) into PDF-ish values
+  /// (strings as [_ContentString], names as [_ContentName], numbers, nested
+  /// arrays, opaque dictionaries). Returns the elements and the index just
+  /// past the closing `]`. [depth] guards against absurdly nested arrays.
+  (List<Object>, int) _readArrayOperand(String content, int start, int depth) {
+    final elements = <Object>[];
+    var i = start + 1;
+    if (depth > 32) {
+      final close = content.indexOf(']', i);
+      return (elements, close == -1 ? content.length : close + 1);
+    }
+    while (i < content.length) {
+      final c = content[i];
+      final unit = content.codeUnitAt(i);
+      if (_isContentWhitespace(unit)) {
+        i++;
+        continue;
+      }
+      if (c == ']') return (elements, i + 1);
+      if (c == '(') {
+        final end = _literalStringEnd(content, i);
+        elements.add(_ContentString(content.substring(i, end)));
+        i = end;
+        continue;
+      }
+      if (c == '<') {
+        if (i + 1 < content.length && content[i + 1] == '<') {
+          final end = _dictionaryEnd(content, i);
+          elements.add(_ContentDict(content.substring(i, end)));
+          i = end;
+        } else {
+          final close = content.indexOf('>', i + 1);
+          final end = close == -1 ? content.length : close + 1;
+          elements.add(_ContentString(content.substring(i, end)));
+          i = end;
+        }
+        continue;
+      }
+      if (c == '[') {
+        final (nested, next) = _readArrayOperand(content, i, depth + 1);
+        elements.add(nested);
+        i = next;
+        continue;
+      }
+      if (c == '/') {
+        final (name, next) = _readNameOperand(content, i);
+        elements.add(_ContentName(name));
+        i = next;
+        continue;
+      }
+      if (_isContentNumberStart(unit)) {
+        final startNumber = i;
+        i++;
+        while (i < content.length &&
+            _isContentNumberPart(content.codeUnitAt(i))) {
+          i++;
+        }
+        final value = num.tryParse(content.substring(startNumber, i));
+        if (value != null) elements.add(value);
+        continue;
+      }
+      if (_isContentLetter(c)) {
+        final startWord = i;
+        while (i < content.length && _isContentLetter(content[i])) {
+          i++;
+        }
+        elements.add(content.substring(startWord, i));
+        continue;
+      }
+      i++;
+    }
+    return (elements, i);
+  }
+
+  /// Skips an inline image starting just after its `BI` operator: the
+  /// key/value pairs up to `ID`, then the binary payload up to a
+  /// whitespace-delimited `EI`. Returns the index just past `EI` (or the end
+  /// of [content]), so the binary bytes are never tokenized as text.
+  static int _skipInlineImage(String content, int start) {
+    var i = start;
+    var inBinary = false;
+    while (i < content.length) {
+      final c = content[i];
+      final unit = content.codeUnitAt(i);
+      if (!inBinary) {
+        if (_isContentWhitespace(unit)) {
+          i++;
+          continue;
+        }
+        if (c == '/') {
+          final (_, next) = _readNameOperand(content, i);
+          i = next;
+          continue;
+        }
+        if (c == '(') {
+          i = _literalStringEnd(content, i);
+          continue;
+        }
+        if (c == '<') {
+          final close = content.indexOf('>', i + 1);
+          i = close == -1 ? content.length : close + 1;
+          continue;
+        }
+        if (_isContentLetter(c)) {
+          final startWord = i;
+          while (i < content.length && _isContentLetter(content[i])) {
+            i++;
+          }
+          if (content.substring(startWord, i) == 'ID') {
+            inBinary = true;
+            // Exactly one whitespace byte separates ID from the payload.
+            if (i < content.length &&
+                _isContentWhitespace(content.codeUnitAt(i))) {
+              i++;
+            }
+          }
+          continue;
+        }
+        i++;
+        continue;
+      }
+      final ei = content.indexOf('EI', i);
+      if (ei == -1) return content.length;
+      final beforeOk =
+          ei > 0 && _isContentWhitespace(content.codeUnitAt(ei - 1));
+      final afterOk = ei + 2 >= content.length ||
+          _isContentWhitespace(content.codeUnitAt(ei + 2));
+      if (beforeOk && afterOk) return ei + 2;
+      i = ei + 2;
+    }
+    return content.length;
   }
 
   void _appendFormText(
@@ -946,15 +1497,6 @@ class _PdfParser {
     } finally {
       visitedForms.remove(ref);
     }
-  }
-
-  List<String> _allStringTokens(String inner) {
-    final tokens = <String>[];
-    final re = RegExp(r'\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f\s]*>');
-    for (final m in re.allMatches(inner)) {
-      tokens.add(m.group(0)!);
-    }
-    return tokens;
   }
 
   String _decodeStringToken(String token, _FontInfo? font) {
@@ -1835,9 +2377,9 @@ class _PdfParser {
       try {
         switch (filter) {
           case 'FlateDecode':
-            current = Uint8List.fromList(
-              const ZLibDecoder().decodeBytes(current),
-            );
+            final inflated = _inflateBounded(current);
+            if (inflated == null) return null;
+            current = inflated;
             final predicted = _applyDecodeParms(
               current,
               _decodeParmsFor(parsed, i),
@@ -1879,6 +2421,61 @@ class _PdfParser {
       }
     }
     return current;
+  }
+
+  /// Inflates [input] (zlib-wrapped FlateDecode) into a bounded buffer,
+  /// aborting as soon as the output exceeds [maxStreamBytes]. Returns `null`
+  /// (after logging) when the cap is hit or the stream is corrupt, so the
+  /// caller skips the stream instead of materializing a decompression bomb.
+  Uint8List? _inflateBounded(Uint8List input) {
+    final filter = RawZLibFilter.inflateFilter();
+    final out = BytesBuilder(copy: false);
+    const inputChunkSize = 16 * 1024;
+    try {
+      var offset = 0;
+      while (offset < input.length) {
+        final end = offset + inputChunkSize <= input.length
+            ? offset + inputChunkSize
+            : input.length;
+        filter.process(input, offset, end);
+        offset = end;
+        if (!_drainInflate(filter, out)) return null;
+      }
+      filter.process(const [], 0, 0);
+      if (!_drainInflate(filter, out, end: true)) return null;
+    } catch (e, st) {
+      PdfExtractor._logger.w(
+        'Flate stream failed to inflate under the $maxStreamBytes-byte '
+        'cap: $e',
+        e,
+        st,
+      );
+      return null;
+    }
+    return out.takeBytes();
+  }
+
+  /// Moves all currently available inflated bytes into [out]. Returns `false`
+  /// (stopping the decode) once the output would exceed [maxStreamBytes].
+  bool _drainInflate(
+    RawZLibFilter filter,
+    BytesBuilder out, {
+    bool end = false,
+  }) {
+    while (true) {
+      final chunk = end
+          ? filter.processed(end: true)
+          : filter.processed(flush: false);
+      if (chunk == null) return true;
+      if (out.length + chunk.length > maxStreamBytes) {
+        PdfExtractor._logger.w(
+          'Flate stream expands past the $maxStreamBytes-byte inflate '
+          'cap; rejecting it',
+        );
+        return false;
+      }
+      out.add(chunk);
+    }
   }
 
   /// Applies a Flate `/DecodeParms` predictor (PNG row filters and the
@@ -2166,6 +2763,28 @@ class _PdfParser {
     }
     return Uint8List.fromList(out);
   }
+}
+
+/// A PDF string operand from a content stream (literal `(…)` or hex `<…>`),
+/// kept raw so font decoding can inspect its bytes.
+class _ContentString {
+  final String raw;
+
+  const _ContentString(this.raw);
+}
+
+/// A PDF name operand (`/Name`) from a content stream.
+class _ContentName {
+  final String name;
+
+  const _ContentName(this.name);
+}
+
+/// A PDF dictionary operand (`<< … >>`) from a content stream; opaque.
+class _ContentDict {
+  final String raw;
+
+  const _ContentDict(this.raw);
 }
 
 /// Decoding information resolved for one font: whether it is a composite
