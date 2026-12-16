@@ -17,6 +17,7 @@ import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/models/source_figure.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/ingestion/services/chunked_content_processor.dart';
@@ -511,8 +512,8 @@ class FlakyCreateQuestionRepository extends FakeQuestionRepository {
   }
 }
 
-/// LessonAgentService stub returning a configurable lesson (or null, the
-/// failure signal of the real service) from `generateLessonFromSource` (#825).
+/// LessonAgentService stub returning a configurable lesson (or a failure
+/// Result when null) from `generateLessonFromSource` (#825, #2743).
 class FakeLessonAgentService extends LessonAgentService {
   final Lesson? lessonToReturn;
   int generateFromSourceCalls = 0;
@@ -535,7 +536,7 @@ class FakeLessonAgentService extends LessonAgentService {
         );
 
   @override
-  Future<Lesson?> generateLessonFromSource({
+  Future<Result<Lesson>> generateLessonFromSource({
     required String subjectId,
     required String topicId,
     required String topicTitle,
@@ -545,7 +546,10 @@ class FakeLessonAgentService extends LessonAgentService {
     String? taskType,
   }) async {
     generateFromSourceCalls++;
-    return lessonToReturn;
+    final lesson = lessonToReturn;
+    return lesson == null
+        ? Result.failure('simulated lesson generation failure')
+        : Result.success(lesson);
   }
 }
 
@@ -687,6 +691,50 @@ class CountingQuestionRepository extends FakeQuestionRepository {
   Future<Result<void>> create(Question question) async {
     createdQuestions.add(question);
     return super.create(question);
+  }
+}
+
+/// QuestionRepository that actually stores created questions (so the
+/// pipeline validating stage can re-read them, #2746) and can corrupt the
+/// answer key on persist to simulate an invalid persisted question.
+class StoringQuestionRepository extends FakeQuestionRepository {
+  final Map<String, Question> stored = {};
+  bool corruptAllKeysOnCreate = false;
+  final Set<String> corruptKeyTexts = {};
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    var toStore = question;
+    if (corruptAllKeysOnCreate || corruptKeyTexts.contains(question.text)) {
+      toStore = question.copyWith(
+        markscheme: Markscheme(
+          questionId: question.id,
+          correctAnswer: '',
+          acceptableAnswers: const [],
+          explanation: question.markscheme?.explanation,
+        ),
+      );
+    }
+    stored[question.id] = toStore;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<Question?>> get(String key) async =>
+      Result.success(stored[key]);
+
+  @override
+  Future<Result<void>> setValidationStatus(
+    String questionId,
+    ValidationStatus status,
+  ) async {
+    final question = stored[questionId];
+    if (question == null) return Result.failure('Question_not_found');
+    stored[questionId] = question.copyWith(
+      validationStatus: status,
+      updatedAt: DateTime.now(),
+    );
+    return Result.success(null);
   }
 }
 
@@ -3161,6 +3209,159 @@ void main() {
       // No LLM stages should have run.
       expect(chunked.classifyCalled, isFalse);
       expect(chunked.summarizeCalled, isFalse);
+    });
+  });
+
+  group('ContentPipeline validating stage & truncation surfacing (#2746,#2742)', () {
+    ContentPipeline pipelineWithQuestions({
+      required FakeSourceRepository sourceRepo,
+      required QuestionRepository questionRepo,
+      ExtractionResult? extraction,
+    }) {
+      return ContentPipeline(
+        llmService: FakeLlmService(_questionBankJson(2)),
+        sourceRepository: sourceRepo,
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: questionRepo,
+        documentExtractor: FakeDocumentExtractor(
+          extraction ??
+              ExtractionResult(
+                text: 'extracted text',
+                extractionMethod: 'pdf_text_direct',
+              ),
+        ),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+    }
+
+    Future<Result<Source>> run(
+            ({ContentPipeline pipeline, bool generateQuestions}) args) =>
+        args.pipeline.processFullPipeline(
+          title: 'T',
+          content: 'some content',
+          type: SourceType.pdf,
+          studentId: 's1',
+          classificationModelId: 'm',
+          summarizationModelId: 'm',
+          generationModelId: 'm',
+          generateQuestions: args.generateQuestions,
+        );
+
+    test('valid persisted questions are transitioned to approved (#2746)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final questionRepo = StoringQuestionRepository();
+      final pipeline = pipelineWithQuestions(
+        sourceRepo: sourceRepo,
+        questionRepo: questionRepo,
+      );
+
+      final result = await run((pipeline: pipeline, generateQuestions: true));
+
+      expect(result.isSuccess, isTrue);
+      expect(questionRepo.stored.length, 2);
+      expect(
+        questionRepo.stored.values
+            .every((q) => q.validationStatus == ValidationStatus.approved),
+        isTrue,
+        reason: 'valid questions must transition pending -> approved',
+      );
+      final storedSource = sourceRepo.getStored(sourceRepo.lastCreatedId!)!;
+      expect(storedSource.processingStatus, ProcessingStatus.completed.name);
+    });
+
+    test('invalid persisted question (empty key) is flagged needs-review and the source does not silently complete (#2746)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final questionRepo = StoringQuestionRepository()
+        ..corruptAllKeysOnCreate = true;
+      final pipeline = pipelineWithQuestions(
+        sourceRepo: sourceRepo,
+        questionRepo: questionRepo,
+      );
+
+      final result = await run((pipeline: pipeline, generateQuestions: true));
+
+      expect(result.isFailure, isTrue);
+      expect(
+        questionRepo.stored.values.every(
+          (q) => q.validationStatus == ValidationStatus.needsReview,
+        ),
+        isTrue,
+        reason: 'empty-key persisted questions must be flagged needs-review',
+      );
+      final storedSource = sourceRepo.getStored(sourceRepo.lastCreatedId!)!;
+      expect(storedSource.processingStatus, ProcessingStatus.failed.name);
+      expect(storedSource.errorMessage, contains('failed validation'));
+      final meta = jsonDecode(storedSource.extractionMeta);
+      expect(meta['questionValidationRejectedCount'], 2);
+    });
+
+    test('partial validation failure annotates the source but completes (#2746)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final questionRepo = StoringQuestionRepository()
+        ..corruptKeyTexts.add('Question 1');
+      final pipeline = pipelineWithQuestions(
+        sourceRepo: sourceRepo,
+        questionRepo: questionRepo,
+      );
+
+      final result = await run((pipeline: pipeline, generateQuestions: true));
+
+      expect(result.isSuccess, isTrue);
+      final statuses = questionRepo.stored.values
+          .map((q) => (q.text, q.validationStatus))
+          .toList();
+      expect(
+        statuses,
+        contains(('Question 0', ValidationStatus.approved)),
+      );
+      expect(
+        statuses,
+        contains(('Question 1', ValidationStatus.needsReview)),
+      );
+      expect(result.data!.errorMessage, contains('flagged needs-review'));
+      final storedSource = sourceRepo.getStored(sourceRepo.lastCreatedId!)!;
+      expect(storedSource.processingStatus, ProcessingStatus.completed.name);
+      final meta = jsonDecode(storedSource.extractionMeta);
+      expect(meta['questionValidationNeedsReviewCount'], 1);
+    });
+
+    test('truncation note reaches the persisted source errorMessage (#2742)', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = pipelineWithQuestions(
+        sourceRepo: sourceRepo,
+        questionRepo: StoringQuestionRepository(),
+        extraction: ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          truncated: true,
+          truncationNote:
+              'Content truncated to 250000 characters (source exceeds token ceiling). Some material may be missing.',
+        ),
+      );
+
+      final result = await run((pipeline: pipeline, generateQuestions: false));
+
+      expect(result.isSuccess, isTrue);
+      expect(
+        result.data!.errorMessage,
+        contains('Content truncated to 250000 characters'),
+      );
+      final storedSource = sourceRepo.getStored(sourceRepo.lastCreatedId!)!;
+      expect(
+        storedSource.errorMessage,
+        contains('Content truncated to 250000 characters'),
+      );
+      expect(storedSource.processingStatus, ProcessingStatus.completed.name);
     });
   });
 }

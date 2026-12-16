@@ -176,7 +176,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
   /// (`model`), so the pending flag keeps them out of the "Manual" bucket
   /// (agent_must_read.md §9; vision_next_term.md §4.3).
   bool _isAiGenerated(Question q) =>
-      q.model != null || q.validationStatus == ValidationStatus.pending;
+      q.model != null ||
+      q.validationStatus == ValidationStatus.pending ||
+      q.validationStatus == ValidationStatus.needsReview;
 
   bool _isChoiceType(String typeName) =>
       typeName == QuestionType.singleChoice.name ||
@@ -1674,7 +1676,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                                           _isAiGenerated(q) ? l10n.aiGenerated : l10n.manual,
                                                           theme,
                                                         ),
-                                                        if (q.validationStatus == ValidationStatus.pending)
+                                                        if (q.validationStatus == ValidationStatus.pending ||
+                                                            q.validationStatus == ValidationStatus.needsReview)
                                                           _smallChip(l10n.needsReview, theme, warning: true),
                                                       ],
                                                     ),
@@ -1695,7 +1698,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                                     value: 'variants',
                                                     child: Text(l10n.generateVariants),
                                                   ),
-                                                  if (q.validationStatus == ValidationStatus.pending)
+                                                  if (q.validationStatus == ValidationStatus.pending ||
+                                                      q.validationStatus == ValidationStatus.needsReview)
                                                     PopupMenuItem(
                                                       value: 'approve',
                                                       child: Text(l10n.approve),
