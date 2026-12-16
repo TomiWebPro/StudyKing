@@ -103,6 +103,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     super.dispose();
   }
 
+  /// Awaits a settings write and surfaces failures instead of silently
+  /// acting as if the value was saved. Returns true only on success;
+  /// on failure the persisted settings (and thus the bound controls)
+  /// keep their previous values.
+  Future<bool> _updateSettings(SettingsUpdate update) async {
+    final l10n = AppLocalizations.of(context)!;
+    final scaffoldMessenger = ScaffoldMessenger.of(context);
+    final result =
+        await ref.read(settingsProvider.notifier).updateSettings(update);
+    if (result.isFailure) {
+      _logger.w('Failed to save setting', result.error);
+      if (!mounted) return false;
+      scaffoldMessenger.showSnackBar(
+        SnackBar(content: Text(l10n.somethingWentWrong)),
+      );
+      return false;
+    }
+    return true;
+  }
+
   Future<bool> _performAutoBackup() async {
     final l10n = AppLocalizations.of(context)!;
     try {
@@ -209,7 +229,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 subtitle: Text(l10n.boldTextDescription),
                 value: settings.boldText,
                 onChanged: (value) =>
-                    ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(boldText: value)),
+                    _updateSettings(SettingsUpdate(boldText: value)),
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.contrast),
@@ -217,7 +237,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 subtitle: Text(l10n.highContrastDescription),
                 value: settings.highContrastEnabled,
                 onChanged: (value) =>
-                    ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(highContrastEnabled: value)),
+                    _updateSettings(SettingsUpdate(highContrastEnabled: value)),
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.touch_app),
@@ -225,7 +245,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 subtitle: Text(l10n.largeTouchTargetsDescription),
                 value: settings.largeTouchTargets,
                 onChanged: (value) =>
-                    ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(largeTouchTargets: value)),
+                    _updateSettings(SettingsUpdate(largeTouchTargets: value)),
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.animation),
@@ -233,7 +253,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 subtitle: Text(l10n.reduceMotionDescription),
                 value: settings.reduceMotion,
                 onChanged: (value) =>
-                    ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(reduceMotion: value)),
+                    _updateSettings(SettingsUpdate(reduceMotion: value)),
               ),
             ]),
             _section(l10n.aiConfiguration, [
@@ -259,17 +279,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   onSelectionChanged: (selected) async {
                     if (selected.isEmpty) return;
                     final mode = selected.first;
-                    final scaffoldMessenger = ScaffoldMessenger.of(context);
-                    final result = await ref
-                        .read(settingsProvider.notifier)
-                        .updateSettings(SettingsUpdate(ocrMode: mode.name));
-                    if (!mounted) return;
-                    if (result.isFailure) {
-                      _logger.w('Failed to persist OCR mode', result.error);
-                      scaffoldMessenger.showSnackBar(
-                        SnackBar(content: Text(l10n.somethingWentWrong)),
-                      );
-                    }
+                    await _updateSettings(SettingsUpdate(ocrMode: mode.name));
                   },
                   segments: [
                     ButtonSegment<OcrMode>(
@@ -298,7 +308,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 subtitle: Text(l10n.enableNotificationAlerts),
                 value: settings.studyRemindersEnabled,
                 onChanged: (value) =>
-                    ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(studyRemindersEnabled: value)),
+                    _updateSettings(SettingsUpdate(studyRemindersEnabled: value)),
               ),
               if (settings.studyRemindersEnabled) ...[
                 SwitchListTile(
@@ -307,7 +317,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   subtitle: Text(l10n.dailyReminderDescription),
                   value: settings.dailyReminderEnabled,
                   onChanged: (value) =>
-                      ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(dailyReminderEnabled: value)),
+                      _updateSettings(SettingsUpdate(dailyReminderEnabled: value)),
                 ),
                 if (settings.dailyReminderEnabled)
                   _tile(
@@ -323,28 +333,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   title: Text(l10n.revisionReminders),
                   value: settings.revisionRemindersEnabled,
                   onChanged: (value) =>
-                      ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(revisionRemindersEnabled: value)),
+                      _updateSettings(SettingsUpdate(revisionRemindersEnabled: value)),
                 ),
                 SwitchListTile(
                   secondary: const Icon(Icons.school),
                   title: Text(l10n.notifChannelLessons),
                   value: settings.lessonNotificationsEnabled,
                   onChanged: (value) =>
-                      ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(lessonNotificationsEnabled: value)),
+                      _updateSettings(SettingsUpdate(lessonNotificationsEnabled: value)),
                 ),
                 SwitchListTile(
                   secondary: const Icon(Icons.warning_amber),
                   title: Text(l10n.overworkAlerts),
                   value: settings.overworkAlertsEnabled,
                   onChanged: (value) =>
-                      ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(overworkAlertsEnabled: value)),
+                      _updateSettings(SettingsUpdate(overworkAlertsEnabled: value)),
                 ),
                 SwitchListTile(
                   secondary: const Icon(Icons.tune),
                   title: Text(l10n.planAdjustmentNotifications),
                   value: settings.planAdjustmentNotificationsEnabled,
                   onChanged: (value) =>
-                      ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(planAdjustmentNotificationsEnabled: value)),
+                      _updateSettings(SettingsUpdate(planAdjustmentNotificationsEnabled: value)),
                 ),
                 SwitchListTile(
                   secondary: const Icon(Icons.insights),
@@ -352,7 +362,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   subtitle: Text(l10n.weeklyDigestDescription),
                   value: settings.weeklyDigestEnabled,
                   onChanged: (value) =>
-                      ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(weeklyDigestEnabled: value)),
+                      _updateSettings(SettingsUpdate(weeklyDigestEnabled: value)),
                 ),
               ],
               ListTile(
@@ -590,8 +600,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           title: Text(l10n.light),
           leading: const Icon(Icons.light_mode),
           selected: currentMode == ThemeMode.light,
-          onTap: () {
-            ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(themeMode: ThemeMode.light));
+          onTap: () async {
+            final ok = await _updateSettings(SettingsUpdate(themeMode: ThemeMode.light));
+            if (!ok || !mounted) return;
             Navigator.pop(context);
           },
         ),
@@ -599,8 +610,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           title: Text(l10n.dark),
           leading: const Icon(Icons.dark_mode),
           selected: currentMode == ThemeMode.dark,
-          onTap: () {
-            ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(themeMode: ThemeMode.dark));
+          onTap: () async {
+            final ok = await _updateSettings(SettingsUpdate(themeMode: ThemeMode.dark));
+            if (!ok || !mounted) return;
             Navigator.pop(context);
           },
         ),
@@ -608,8 +620,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           title: Text(l10n.system),
           leading: const Icon(Icons.settings_brightness),
           selected: currentMode == ThemeMode.system,
-          onTap: () {
-            ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(themeMode: ThemeMode.system));
+          onTap: () async {
+            final ok = await _updateSettings(SettingsUpdate(themeMode: ThemeMode.system));
+            if (!ok || !mounted) return;
             Navigator.pop(context);
           },
         ),
@@ -619,13 +632,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   void _showFontSizeDialog(double currentSize) {
     final l10n = AppLocalizations.of(context)!;
+    final initialSize = currentSize
+        .clamp(UiConfig.minFontSize, UiConfig.maxFontSize)
+        .toDouble();
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.fontSize),
         content: FocusTraversalGroup(
           child: StatefulBuilder(builder: (context, setInnerState) {
-            double localSize = currentSize;
+            double localSize = initialSize;
             return Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -637,13 +653,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   value: localSize.round().toString(),
                   child: Slider(
                     value: localSize,
-                    min: 10,
-                    max: 30,
+                    min: UiConfig.minFontSize,
+                    max: UiConfig.maxFontSize,
                     divisions: 20,
                     onChanged: (value) {
                       final validSize = value.clamp(UiConfig.minFontSize, UiConfig.maxFontSize).toDouble();
                       setInnerState(() => localSize = validSize);
-                      ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(fontSize: validSize));
+                      _updateSettings(SettingsUpdate(fontSize: validSize));
                     },
                   ),
                 ),
@@ -686,9 +702,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         searchController: _modelSearchController,
         llmProvider: llmProvider,
         apiBaseUrl: apiBaseUrl,
-        onModelSelected: (modelId) {
-          ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(selectedModel: modelId));
-          ref.read(selectedModelProvider.notifier).state = modelId;
+        onModelSelected: (modelId) async {
+          final ok = await _updateSettings(SettingsUpdate(selectedModel: modelId));
+          if (ok) {
+            ref.read(selectedModelProvider.notifier).state = modelId;
+          }
+          return ok;
         },
       ),
     );
@@ -720,10 +739,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.cancel)),
             FilledButton(
-              onPressed: () {
-                ref
-                    .read(settingsProvider.notifier)
-                    .updateSettings(SettingsUpdate(requestTimeoutSeconds: selected.round()));
+              onPressed: () async {
+                final ok = await _updateSettings(
+                    SettingsUpdate(requestTimeoutSeconds: selected.round()));
+                if (!ok || !ctx.mounted) return;
                 Navigator.pop(ctx);
               },
               child: Text(l10n.save),
@@ -866,7 +885,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       helpText: l10n.dailyReminderTimeHelp,
     );
     if (picked != null) {
-      await ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(dailyReminderHour: picked.hour, dailyReminderMinute: picked.minute));
+      final saved = await _updateSettings(SettingsUpdate(dailyReminderHour: picked.hour, dailyReminderMinute: picked.minute));
+      if (!saved) return;
       // The reminder-time tile is only offered while daily reminders
       // are enabled, but re-check the persisted setting so an alarm can
       // never be registered while the feature is switched off.
@@ -898,8 +918,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   trailing: s == currentSeconds
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
-                  onTap: () {
-                    ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(breakDurationSeconds: s));
+                  onTap: () async {
+                    final ok = await _updateSettings(SettingsUpdate(breakDurationSeconds: s));
+                    if (!ok || !mounted) return;
                     Navigator.pop(context);
                   },
                 ))
@@ -1014,8 +1035,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   trailing: m == currentMinutes
                       ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                       : null,
-                  onTap: () {
-                    ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(sessionDurationMinutes: m));
+                  onTap: () async {
+                    final ok = await _updateSettings(SettingsUpdate(sessionDurationMinutes: m));
+                    if (!ok || !mounted) return;
                     Navigator.pop(context);
                   },
                 ))
@@ -1045,6 +1067,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     final includeSensitive = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text(l10n.exportBackup),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1816,6 +1839,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setInnerState) => AlertDialog(
+          scrollable: true,
           title: Text(l10n.signOut),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1836,9 +1860,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                         children: [
                           Icon(Icons.info_outline, size: 16, color: Theme.of(ctx).colorScheme.tertiary),
                           const SizedBox(width: 8),
-                          Text(
-                            l10n.signOutClearList,
-                            style: Theme.of(ctx).textTheme.bodySmall?.copyWith(fontWeight: AppWeight.emphasis),
+                          Expanded(
+                            child: Text(
+                              l10n.signOutClearList,
+                              style: Theme.of(ctx).textTheme.bodySmall?.copyWith(fontWeight: AppWeight.emphasis),
+                            ),
                           ),
                         ],
                       ),
@@ -1852,10 +1878,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                         children: [
                           Icon(Icons.check_circle_outline, size: 16, color: Theme.of(ctx).colorScheme.primary),
                           const SizedBox(width: 8),
-                          Text(
-                            l10n.signOutPreservesStudyData,
-                            style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(ctx).colorScheme.primary,
+                          Expanded(
+                            child: Text(
+                              l10n.signOutPreservesStudyData,
+                              style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                                color: Theme.of(ctx).colorScheme.primary,
+                              ),
                             ),
                           ),
                         ],
@@ -1929,13 +1957,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       return;
     }
 
-    await ref.read(settingsProvider.notifier).updateSettings(const SettingsUpdate(
+    final settingsCleared = await _updateSettings(const SettingsUpdate(
       apiKey: '',
       selectedModel: '',
       backupApiKey: '',
       backupModel: '',
     ));
-    if (!mounted) return;
+    if (!settingsCleared || !mounted) return;
     ref.read(apiKeyProvider.notifier).state = const ApiCredential('');
     ref.read(selectedModelProvider.notifier).state = '';
     ref.read(backupApiKeyProvider.notifier).state = const ApiCredential('');
@@ -1990,7 +2018,7 @@ class _AiModelLoadingSheet extends StatefulWidget {
   final TextEditingController searchController;
   final LlmProvider llmProvider;
   final String apiBaseUrl;
-  final void Function(String modelId) onModelSelected;
+  final Future<bool> Function(String modelId) onModelSelected;
 
   const _AiModelLoadingSheet({
     required this.apiKey,
@@ -2112,8 +2140,9 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
                   trailing: m.id == widget.currentModel
                       ? Icon(Icons.check_circle, color: Theme.of(context).colorScheme.primary)
                       : null,
-                  onTap: () {
-                    widget.onModelSelected(m.id);
+                  onTap: () async {
+                    final ok = await widget.onModelSelected(m.id);
+                    if (!ok || !context.mounted) return;
                     Navigator.pop(context);
                   },
                 ))
@@ -2581,10 +2610,12 @@ class _PrepCategoryRow extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(label,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: AppWeight.medium,
-                      )),
+              Expanded(
+                child: Text(label,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontWeight: AppWeight.medium,
+                        )),
+              ),
               Text(l10n.prepCapPercent(percent),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         fontWeight: AppWeight.emphasis,
