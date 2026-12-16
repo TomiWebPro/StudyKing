@@ -128,6 +128,7 @@ class FakeSourceRepository extends SourceRepository {
 class FakeLlmService extends LlmService {
   String? capturedMessage;
   String? capturedSystemPrompt;
+  List<Map<String, String>>? capturedHistory;
 
   FakeLlmService()
       : super(
@@ -151,6 +152,7 @@ class FakeLlmService extends LlmService {
   }) async* {
     capturedMessage = message;
     capturedSystemPrompt = systemPrompt;
+    capturedHistory = history?.map(Map<String, String>.from).toList();
     yield 'Mentor response';
   }
 }
@@ -748,6 +750,36 @@ void main() {
           {'role': 'user', 'content': 'earlier question'},
           {'role': 'user', 'content': 'new question'},
         ]);
+      });
+
+      // #2626: MentorService persists the message before building the
+      // history snapshot, so the snapshot already ends with it. Running the
+      // real AgentLoop proves the append-once contract at the shared seam:
+      // the LLM receives the current turn exactly once, not twice.
+      test('current user turn reaches the LLM exactly once through AgentLoop',
+          () async {
+        final llm = FakeLlmService();
+        final agent = LlmAgent(
+          loop: AgentLoop(
+            llmService: llm,
+            modelId: 'test-model',
+            toolRegistry: ToolRegistry(),
+          ),
+          toolRegistry: ToolRegistry(),
+          memoryStore: AgentMemoryStore(),
+          idleExecutor: IdleExecutor(),
+          studentId: 'test-student',
+        );
+        final service = createMentorService(agent: agent);
+
+        await service.chat('unique-mentor-turn-probe').toList();
+
+        final inHistory = (llm.capturedHistory ?? const [])
+            .where((m) => m['content'] == 'unique-mentor-turn-probe')
+            .length;
+        final asMessage =
+            llm.capturedMessage == 'unique-mentor-turn-probe' ? 1 : 0;
+        expect(inHistory + asMessage, 1);
       });
     });
 

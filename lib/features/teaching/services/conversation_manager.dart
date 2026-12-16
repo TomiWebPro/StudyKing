@@ -712,13 +712,13 @@ class ConversationManager {
     required String systemPrompt,
     required String feature,
   }) {
-    // #861: both downstream paths append [userMessage] to the request
-    // themselves (AgentLoop.runStream builds `history + userMessage`, and
-    // LlmService._buildMessages appends `message` after the memory
-    // history). The current student message was already persisted into
-    // [_memory] at the start of the turn, so it must be dropped from the
-    // history snapshot or the LLM receives it twice on every turn.
-    final history = _historyWithoutCurrentUserMessage(userMessage);
+    // #2626: both downstream paths enforce the append-once contract at their
+    // shared seams (AgentLoop for agent turns, LlmService for direct turns),
+    // so the full history snapshot is passed here and the just-persisted
+    // current student message is dropped centrally instead of per caller.
+    final history = ConversationMemory.fromConversationMessages(
+      _memory.getHistory(),
+    );
     final agentLoop = _agentLoop;
     if (agentLoop != null) {
       return agentLoop.runStream(
@@ -739,30 +739,6 @@ class ConversationManager {
       feature: feature,
       sessionId: sessionId,
     );
-  }
-
-  /// Conversation history for one live turn with the just-persisted current
-  /// student message removed (#861), so the single `userMessage` argument
-  /// downstream is the only copy sent to the LLM.
-  ///
-  /// Scans from the end and removes only the LAST matching user entry: an
-  /// exercise-evaluation system message appended after the student message
-  /// must not hide it, and an identical message sent on an earlier turn
-  /// must be retained.
-  List<Map<String, String>> _historyWithoutCurrentUserMessage(
-    String userMessage,
-  ) {
-    final history = ConversationMemory.fromConversationMessages(
-      _memory.getHistory(),
-    );
-    for (var i = history.length - 1; i >= 0; i--) {
-      if (history[i]['role'] == 'user' &&
-          history[i]['content'] == userMessage) {
-        history.removeAt(i);
-        break;
-      }
-    }
-    return history;
   }
 
   /// Records a completed tool call as a system message in conversation memory so

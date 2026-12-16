@@ -15,6 +15,7 @@ import '../llm_usage_meter.dart' show LlmUsageMeter;
 import '../../../features/settings/data/models/settings_model.dart' show UsageRecord;
 import 'llm_response_cache.dart' show LlmResponseCache;
 import 'model_router.dart' show LlmTaskType;
+import 'user_turn_dedupe.dart' show withoutRepeatedUserTurn;
 
 enum LlmProvider { openRouter, ollama, openAI, custom }
 
@@ -1033,9 +1034,18 @@ class LlmService {
       sha256.convert(utf8.encode(config.apiKey)).toString(),
       _studentId,
       message,
-      memory == null
-          ? history
-          : ConversationMemory.fromConversationMessages(memory.getHistory()),
+      // The current message is appended after the history entries, so a
+      // history snapshot that already contains it (callers persist the user
+      // turn before building history) must be deduped here, at the single
+      // request-assembly seam shared by every caller. Keeping the cache key
+      // in sync with what is actually sent avoids caching the same request
+      // twice under different keys.
+      withoutRepeatedUserTurn(
+        memory == null
+            ? (history ?? const <Map<String, String>>[])
+            : ConversationMemory.fromConversationMessages(memory.getHistory()),
+        message,
+      ),
       imageDataUrl == null || imageDataUrl.isEmpty
           ? null
           : sha256.convert(utf8.encode(imageDataUrl)).toString(),
@@ -1054,10 +1064,17 @@ class LlmService {
 
     if (memory != null) {
       messages.addAll(
-        ConversationMemory.fromConversationMessages(memory.getHistory()),
+        // Single append-once seam: history built after the current user turn
+        // was persisted already contains it, and the turn is appended again
+        // below as `message` (#2626). Dedupe once here instead of patching
+        // every caller.
+        withoutRepeatedUserTurn(
+          ConversationMemory.fromConversationMessages(memory.getHistory()),
+          message,
+        ),
       );
     } else if (history != null) {
-      messages.addAll(history);
+      messages.addAll(withoutRepeatedUserTurn(history, message));
     }
 
     if (imageDataUrl == null || imageDataUrl.isEmpty) {
@@ -1570,10 +1587,13 @@ class LlmService {
       ];
       if (memory != null) {
         ollamaMessages.addAll(
-          ConversationMemory.fromConversationMessages(memory.getHistory()),
+          withoutRepeatedUserTurn(
+            ConversationMemory.fromConversationMessages(memory.getHistory()),
+            message,
+          ),
         );
       } else if (history != null) {
-        ollamaMessages.addAll(history);
+        ollamaMessages.addAll(withoutRepeatedUserTurn(history, message));
       }
       final userMessage = <String, dynamic>{'role': 'user', 'content': message};
       // Ollama expects raw base64 in an `images` array on the message rather
@@ -1670,10 +1690,13 @@ class LlmService {
       ];
       if (memory != null) {
         ollamaMessages.addAll(
-          ConversationMemory.fromConversationMessages(memory.getHistory()),
+          withoutRepeatedUserTurn(
+            ConversationMemory.fromConversationMessages(memory.getHistory()),
+            message,
+          ),
         );
       } else if (history != null) {
-        ollamaMessages.addAll(history);
+        ollamaMessages.addAll(withoutRepeatedUserTurn(history, message));
       }
       ollamaMessages.add({'role': 'user', 'content': message});
 

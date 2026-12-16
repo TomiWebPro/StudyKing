@@ -412,6 +412,43 @@ void main() {
       expect(historyRoles, ['user', 'assistant']);
     });
 
+    test('history containing the current user turn is sent exactly once',
+        () async {
+      // Mentor/conversation shape: the caller persisted the student message
+      // before building history, so history already ends with it (#2626).
+      final fakeLlm = _FakeLlmService(['Reply.']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final response = await loop.run(
+        userMessage: 'current question',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        history: [
+          {'role': 'user', 'content': 'earlier question'},
+          {'role': 'assistant', 'content': 'earlier answer'},
+          {'role': 'user', 'content': 'current question'},
+        ],
+      );
+
+      expect(response.content, 'Reply.');
+      final occurrences = fakeLlm.historyCalls.single
+              .where((m) => m['content'] == 'current question')
+              .length +
+          fakeLlm.messageCalls
+              .where((m) => m == 'current question')
+              .length;
+      expect(occurrences, 1);
+      // The earlier turn is retained, not swallowed by the dedupe.
+      expect(
+        fakeLlm.historyCalls.single.map((m) => m['content']),
+        contains('earlier question'),
+      );
+    });
+
     test('unknown tool error names the requested tool', () async {
       final fakeLlm = _FakeLlmService([
         'TOOL_CALL: nonexistent\nARGUMENTS: {}',
@@ -814,6 +851,42 @@ void main() {
       expect(chunks, isNotEmpty);
       expect(chunks.length, greaterThan(1)); // progressive, not one chunk
       expect(chunks.join(), 'Sure I can help with that');
+    });
+
+    test('history containing the current user turn is sent exactly once',
+        () async {
+      // Mentor shape: MentorService persists the message, builds history from
+      // memory and passes both to the agent (#2626).
+      final fakeLlm = _StreamingFakeLlmService(['Reply.']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final chunks = await loop.runStream(
+        userMessage: 'current question',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        history: [
+          {'role': 'user', 'content': 'earlier question'},
+          {'role': 'assistant', 'content': 'earlier answer'},
+          {'role': 'user', 'content': 'current question'},
+        ],
+      ).toList();
+
+      expect(chunks.join(), 'Reply.');
+      final occurrences = fakeLlm.historyCalls.single
+              .where((m) => m['content'] == 'current question')
+              .length +
+          fakeLlm.messageCalls
+              .where((m) => m == 'current question')
+              .length;
+      expect(occurrences, 1);
+      expect(
+        fakeLlm.historyCalls.single.map((m) => m['content']),
+        contains('earlier question'),
+      );
     });
 
     test('does not yield tool-call text to the caller', () async {

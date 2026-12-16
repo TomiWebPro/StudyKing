@@ -558,11 +558,14 @@ void main() {
         client.handler = (request) async {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           final messages = body['messages'] as List;
-          expect(messages.length, 3);
+          expect(messages.length, 4);
           expect(messages[0]['role'], 'system');
           expect(messages[1]['role'], 'user');
-          expect(messages[1]['content'], 'User msg');
-          expect(messages[2]['role'], 'user');
+          expect(messages[1]['content'], 'Earlier question');
+          expect(messages[2]['role'], 'assistant');
+          expect(messages[2]['content'], 'Earlier answer');
+          expect(messages[3]['role'], 'user');
+          expect(messages[3]['content'], 'User msg');
           return http.Response(
             jsonEncode({
               'choices': [
@@ -582,7 +585,10 @@ void main() {
         final result = await service.chat(
           message: 'User msg',
           modelId: 'm',
-          history: [{'role': 'user', 'content': 'User msg'}],
+          history: [
+            {'role': 'user', 'content': 'Earlier question'},
+            {'role': 'assistant', 'content': 'Earlier answer'},
+          ],
         );
         expect(result.data, 'From history');
       });
@@ -2788,6 +2794,212 @@ void main() {
       expect(result.data, 'Backup response');
       expect(result.error ?? '', isNot(contains('No model selected')));
       expect(seenModels, ['primary-model', 'primary-model']);
+    });
+  });
+
+  group('append-once user turn at the request seam (#2626)', () {
+    const probe = 'unique-user-turn-probe';
+
+    List<Map<String, dynamic>> requestMessages(http.Request request) {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      return (body['messages'] as List).cast<Map<String, dynamic>>();
+    }
+
+    int userTurnOccurrences(List<Map<String, dynamic>> messages, String text) =>
+        messages
+            .where((m) => m['role'] == 'user' && m['content'] == text)
+            .length;
+
+    LlmService serviceWith(_FakeHttpClient client) => LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+        );
+
+    test('chat sends one user turn when history already contains it',
+        () async {
+      // Mentor/conversation shape: the student message is persisted first,
+      // then history is built from memory and passed with the same message.
+      final client = _FakeHttpClient();
+      late List<Map<String, dynamic>> sent;
+      client.handler = (request) async {
+        sent = requestMessages(request);
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {'message': {'content': 'Reply'}}
+            ],
+          }),
+          200,
+        );
+      };
+      final memory = ConversationMemory(maxTurns: 20)
+        ..addMessage('user', 'earlier question')
+        ..addMessage('assistant', 'earlier answer')
+        ..addMessage('user', probe);
+
+      final result = await serviceWith(client).chat(
+        message: probe,
+        modelId: 'm',
+        history:
+            ConversationMemory.fromConversationMessages(memory.getHistory()),
+      );
+
+      expect(result.data, 'Reply');
+      expect(userTurnOccurrences(sent, probe), 1);
+    });
+
+    test('chatStream sends one user turn when memory already contains it',
+        () async {
+      // Quick guide shape: the message is persisted to memory immediately
+      // before streaming, and memory is passed alongside the message.
+      final client = _FakeHttpClient();
+      late List<Map<String, dynamic>> sent;
+      client.handler = (request) async {
+        sent = requestMessages(request);
+        return http.Response(
+          'data: ${jsonEncode({"choices": [{"delta": {"content": "Reply"}}]})}\n'
+          'data: [DONE]\n'
+          '\n',
+          200,
+        );
+      };
+      final memory = ConversationMemory(maxTurns: 20)
+        ..addMessage('assistant', 'welcome')
+        ..addMessage('user', probe);
+
+      final chunks = await serviceWith(client)
+          .chatStream(message: probe, modelId: 'm', memory: memory)
+          .toList();
+
+      expect(chunks.join(), 'Reply');
+      expect(userTurnOccurrences(sent, probe), 1);
+    });
+
+    test('an identical message from an earlier turn is retained', () async {
+      final client = _FakeHttpClient();
+      late List<Map<String, dynamic>> sent;
+      client.handler = (request) async {
+        sent = requestMessages(request);
+        return http.Response(
+          'data: ${jsonEncode({"choices": [{"delta": {"content": "Reply"}}]})}\n'
+          'data: [DONE]\n'
+          '\n',
+          200,
+        );
+      };
+      final memory = ConversationMemory(maxTurns: 20)
+        ..addMessage('user', probe)
+        ..addMessage('assistant', 'first answer')
+        ..addMessage('user', probe);
+
+      await serviceWith(client)
+          .chatStream(message: probe, modelId: 'm', memory: memory)
+          .toList();
+
+      // Earlier turn + the single current turn, never three copies.
+      expect(userTurnOccurrences(sent, probe), 2);
+    });
+
+    test('dedupes the turn behind a later system message', () async {
+      // Exercise turns append an evaluation system message after the
+      // student answer, so the current turn is not necessarily last.
+      final client = _FakeHttpClient();
+      late List<Map<String, dynamic>> sent;
+      client.handler = (request) async {
+        sent = requestMessages(request);
+        return http.Response(
+          'data: ${jsonEncode({"choices": [{"delta": {"content": "Reply"}}]})}\n'
+          'data: [DONE]\n'
+          '\n',
+          200,
+        );
+      };
+
+      await serviceWith(client)
+          .chatStream(
+            message: probe,
+            modelId: 'm',
+            history: [
+              {'role': 'user', 'content': probe},
+              {'role': 'system', 'content': '{"type":"evaluation"}'},
+            ],
+          )
+          .toList();
+
+      expect(userTurnOccurrences(sent, probe), 1);
+    });
+
+    test('Ollama chat sends one user turn when history already contains it',
+        () async {
+      // Ollama assembles its own request instead of using _buildMessages,
+      // so the seam must be enforced there too.
+      final client = _FakeHttpClient();
+      late List<Map<String, dynamic>> sent;
+      client.handler = (request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        sent = (body['messages'] as List).cast<Map<String, dynamic>>();
+        return http.Response(
+          jsonEncode({
+            'message': {'content': 'Reply'},
+            'prompt_eval_count': 1,
+            'eval_count': 1,
+          }),
+          200,
+        );
+      };
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.ollama,
+          apiKey: 'key',
+        ),
+        httpClient: client,
+      );
+
+      final result = await service.chat(
+        message: probe,
+        modelId: 'm',
+        history: [
+          {'role': 'user', 'content': 'earlier question'},
+          {'role': 'user', 'content': probe},
+        ],
+      );
+
+      expect(result.data, 'Reply');
+      expect(userTurnOccurrences(sent, probe), 1);
+    });
+
+    test('Ollama stream sends one user turn when memory already contains it',
+        () async {
+      final client = _FakeHttpClient();
+      client.responseBody = {
+        'message': {'content': 'Reply'},
+        'done': true,
+      };
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.ollama,
+          apiKey: 'key',
+        ),
+        httpClient: client,
+      );
+      final memory = ConversationMemory(maxTurns: 20)
+        ..addMessage('assistant', 'welcome')
+        ..addMessage('user', probe);
+
+      final chunks =
+          await service.chatStream(message: probe, modelId: 'm', memory: memory)
+              .toList();
+
+      final sent = (jsonDecode(client.lastBody!) as Map<String, dynamic>)['messages']
+          as List;
+      expect(chunks.join(), 'Reply');
+      expect(
+        userTurnOccurrences(sent.cast<Map<String, dynamic>>(), probe),
+        1,
+      );
     });
   });
 }

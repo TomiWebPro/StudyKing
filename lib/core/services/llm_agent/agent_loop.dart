@@ -7,6 +7,8 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
+import 'package:studyking/core/services/llm/user_turn_dedupe.dart'
+    show withoutRepeatedUserTurn;
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
@@ -76,7 +78,10 @@ class AgentLoop {
     final messages = <Map<String, String>>[];
     messages.add({'role': 'system', 'content': _buildAgentSystemPrompt(systemPrompt)});
     if (history != null) {
-      messages.addAll(history);
+      // Append-once contract: callers typically persist the current user turn
+      // before building history, so it already ends the snapshot. Drop it
+      // there and append the single `userMessage` below (#2626).
+      messages.addAll(withoutRepeatedUserTurn(history, userMessage));
     }
     messages.add({'role': 'user', 'content': userMessage});
 
@@ -263,7 +268,10 @@ class AgentLoop {
     final messages = <Map<String, String>>[];
     messages.add({'role': 'system', 'content': _buildAgentSystemPrompt(systemPrompt)});
     if (history != null) {
-      messages.addAll(history);
+      // Append-once contract: callers typically persist the current user turn
+      // before building history, so it already ends the snapshot. Drop it
+      // there and append the single `userMessage` below (#2626).
+      messages.addAll(withoutRepeatedUserTurn(history, userMessage));
     }
     messages.add({'role': 'user', 'content': userMessage});
 

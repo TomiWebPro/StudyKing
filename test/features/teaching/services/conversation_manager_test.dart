@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
+import 'package:studyking/core/services/llm/user_turn_dedupe.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/utils/clock.dart';
@@ -103,10 +104,15 @@ class FakeLlmService extends LlmService {
     lastStreamMessage = message;
     // Render the request the way LlmService._buildMessages does: memory
     // history (materialised now, before the assistant reply is added) or
-    // the explicit history list, followed by `message` appended after.
-    lastStreamHistory = memory != null
-        ? ConversationMemory.fromConversationMessages(memory.getHistory())
-        : history?.map((m) => Map<String, String>.from(m)).toList();
+    // the explicit history list, deduped against `message` at the seam,
+    // followed by `message` appended after.
+    lastStreamHistory = withoutRepeatedUserTurn(
+      memory != null
+          ? ConversationMemory.fromConversationMessages(memory.getHistory())
+          : history?.map((m) => Map<String, String>.from(m)).toList() ??
+              const <Map<String, String>>[],
+      message,
+    );
     if (shouldThrowStream) throw Exception('Simulated stream error');
     if (streamChunks != null) {
       for (final chunk in streamChunks!) {
