@@ -9113,6 +9113,14 @@
   "@generateFlashcardsFromContentHint": {
     "description": "Hint for the upload flashcard generation option"
   },
+  "generateSlideDecksFromContent": "Generate slide deck from this content",
+  "@generateSlideDecksFromContent": {
+    "description": "Upload option to generate a slide deck from the uploaded material"
+  },
+  "generateSlideDecksFromContentHint": "Creates a chapter-by-chapter slide deck from this material",
+  "@generateSlideDecksFromContentHint": {
+    "description": "Hint for the upload slide-deck generation option"
+  },
   "aiProvider": "AI Provider",
   "@aiProvider": {
     "description": "Label for the AI provider picker on the API configuration screen"

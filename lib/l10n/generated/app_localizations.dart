@@ -11421,6 +11421,18 @@ abstract class AppLocalizations {
   /// **'Create flip cards for spaced-repetition review'**
   String get generateFlashcardsFromContentHint;
 
+  /// Upload option to generate a slide deck from the uploaded material
+  ///
+  /// In en, this message translates to:
+  /// **'Generate slide deck from this content'**
+  String get generateSlideDecksFromContent;
+
+  /// Hint for the upload slide-deck generation option
+  ///
+  /// In en, this message translates to:
+  /// **'Creates a chapter-by-chapter slide deck from this material'**
+  String get generateSlideDecksFromContentHint;
+
   /// Label for the AI provider picker on the API configuration screen
   ///
   /// In en, this message translates to:
