@@ -99,6 +99,15 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
 class _ThrowingSpacedRepetitionService extends _FakeSpacedRepetitionService {
   _ThrowingSpacedRepetitionService() : super(const []);
 
+  // `_loadDueCounts` uses the grouped per-subject count pass (#2673); this
+  // override is what actually drives its error branch. Keep
+  // [getPracticeQuestions] throwing too so any SR read path stays unavailable.
+  @override
+  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
+      List<String> subjectIds) async {
+    throw Exception('SR unavailable');
+  }
+
   @override
   Future<Result<List<Question>>> getPracticeQuestions(String subjectId) async {
     throw Exception('SR unavailable');
