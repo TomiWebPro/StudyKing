@@ -1,8 +1,11 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/utils/logger.dart';
 
 class LessonBlockAdapter extends TypeAdapter<LessonBlock> {
+  static final Logger _logger = const Logger('LessonBlockAdapter');
+
   @override
   final int typeId = 6;
 
@@ -15,7 +18,15 @@ class LessonBlockAdapter extends TypeAdapter<LessonBlock> {
     final rawType = fields[3];
     final LessonBlockType type;
     if (rawType is int) {
-      type = LessonBlockType.values[rawType.clamp(0, LessonBlockType.values.length - 1)];
+      if (rawType >= 0 && rawType < LessonBlockType.values.length) {
+        type = LessonBlockType.values[rawType];
+      } else {
+        _logger.w(
+          'Out-of-range LessonBlockType index $rawType; '
+          'falling back to LessonBlockType.text.',
+        );
+        type = LessonBlockType.text;
+      }
     } else if (rawType is LessonBlockType) {
       type = rawType;
     } else {

@@ -5,6 +5,7 @@ import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/features/lessons/data/adapters/lesson_block_adapter.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
 class _LessonBlockTypeAdapter extends TypeAdapter<LessonBlockType> {
   @override
@@ -25,6 +26,17 @@ class _SlideTypeAdapter extends TypeAdapter<SlideType> {
 }
 
 late String _hivePath;
+
+
+TestBinaryReader _frameReader(Map<int, dynamic> fields) {
+  final cache = <int, dynamic>{0: fields.length};
+  var position = 1;
+  fields.forEach((key, value) {
+    cache[position++] = key;
+    cache[position++] = value;
+  });
+  return TestBinaryReader(cache);
+}
 
 void main() {
   setUpAll(() async {
@@ -96,6 +108,28 @@ void main() {
       expect(restored.answerKey, '');
       expect(restored.slideType, isNull);
       await box.close();
+    });
+  });
+
+  group('malformed frames (#2825)', () {
+    LessonBlock readWithRawType(dynamic rawType) {
+      return LessonBlockAdapter().read(_frameReader({
+        0: 'b1',
+        1: 'sub1',
+        2: 'l1',
+        3: rawType,
+        4: 'Content',
+      }));
+    }
+
+    test('out-of-range type index falls back to text, not the last enum', () {
+      expect(readWithRawType(9999).type, LessonBlockType.text);
+      expect(readWithRawType(-5).type, LessonBlockType.text);
+    });
+
+    test('in-range type index still resolves', () {
+      expect(readWithRawType(LessonBlockType.quiz.index).type, LessonBlockType.quiz);
+      expect(readWithRawType(LessonBlockType.analogy.index).type, LessonBlockType.analogy);
     });
   });
 }
