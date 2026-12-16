@@ -5,7 +5,9 @@ import 'package:studyking/core/providers/app_providers.dart'
     show apiKeyProvider, selectedModelProvider;
 import 'package:studyking/features/settings/presentation/settings_screen.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'settings_screen_test_helpers.dart';
 
@@ -55,6 +57,40 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Dark'), findsWidgets);
+    });
+
+    testWidgets('OCR mode change persists through settings', (tester) async {
+      await pumpWithSettings(tester,
+        initialSettings: SettingsBox(ocrMode: 'fast'),
+      );
+
+      await scrollToWidget(tester, find.text('Accurate (AI)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Accurate (AI)'));
+      await tester.pumpAndSettle();
+
+      expect(fakeRepo.settings.ocrMode, 'accurate');
+      final segmented = tester.widget<SegmentedButton<OcrMode>>(
+        find.byType(SegmentedButton<OcrMode>),
+      );
+      expect(segmented.selected, contains(OcrMode.accurate));
+    });
+
+    testWidgets('OCR mode failure is surfaced and does not revert selection', (tester) async {
+      fakeRepo.failUpdateSettings = true;
+      addTearDown(() => fakeRepo.failUpdateSettings = false);
+      await pumpWithSettings(tester,
+        initialSettings: SettingsBox(ocrMode: 'fast'),
+      );
+
+      await scrollToWidget(tester, find.text('Accurate (AI)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Accurate (AI)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(fakeRepo.settings.ocrMode, 'fast');
     });
 
     testWidgets('font size change updates state', (tester) async {
@@ -477,6 +513,31 @@ void main() {
 
       expect(find.text('Token Usage Summary'), findsAtLeastNWidgets(1));
       expect(find.text('Close'), findsOneWidget);
+    });
+
+    testWidgets('token totals update when usage is recorded through the meter (#992)',
+        (tester) async {
+      final meter = LlmUsageMeter();
+      addTearDown(meter.dispose);
+
+      await pumpWithSettings(tester, usageMeter: meter);
+
+      await scrollToWidget(tester, find.text('Total Tokens'));
+      expect(find.text('0 tokens'), findsOneWidget);
+
+      meter.recordUsage(
+        id: 'live-1',
+        feature: 'general',
+        modelId: 'test-model',
+        inputTokens: 100,
+        outputTokens: 50,
+      );
+      await tester.pump();
+
+      // No further interaction: the summary must rebuild from the meter
+      // notification alone.
+      expect(find.text('150 tokens'), findsOneWidget);
+      expect(find.text('0 tokens'), findsNothing);
     });
   });
 

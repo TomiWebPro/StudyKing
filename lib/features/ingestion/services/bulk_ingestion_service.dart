@@ -23,6 +23,7 @@ class BulkUploadFile {
   final String subjectId;
   final bool generateQuestions;
   final bool generateLessons;
+  final bool generateSlideDecks;
   final bool generateFlashcards;
   final bool fullPipeline;
 
@@ -34,6 +35,7 @@ class BulkUploadFile {
     this.subjectId = '',
     this.generateQuestions = false,
     this.generateLessons = false,
+    this.generateSlideDecks = false,
     this.generateFlashcards = false,
     this.fullPipeline = true,
   });
@@ -75,6 +77,7 @@ class BulkIngestionJob {
   final String subjectId;
   final bool generateQuestions;
   final bool generateLessons;
+  final bool generateSlideDecks;
   final bool generateFlashcards;
   final bool fullPipeline;
   final String studentId;
@@ -118,6 +121,7 @@ class BulkIngestionJob {
     this.subjectId = '',
     this.generateQuestions = false,
     this.generateLessons = false,
+    this.generateSlideDecks = false,
     this.generateFlashcards = false,
     this.fullPipeline = true,
     this.possibleTopics = const [],
@@ -138,6 +142,7 @@ class BulkIngestionJob {
         'subjectId': subjectId,
         'generateQuestions': generateQuestions,
         'generateLessons': generateLessons,
+        'generateSlideDecks': generateSlideDecks,
         'generateFlashcards': generateFlashcards,
         'fullPipeline': fullPipeline,
         'studentId': studentId,
@@ -170,6 +175,8 @@ class BulkIngestionJob {
       subjectId: json['subjectId'] as String? ?? '',
       generateQuestions: json['generateQuestions'] as bool? ?? false,
       generateLessons: json['generateLessons'] as bool? ?? false,
+      // Jobs persisted before #2741 have no slide-deck flag; default off.
+      generateSlideDecks: json['generateSlideDecks'] as bool? ?? false,
       generateFlashcards: json['generateFlashcards'] as bool? ?? false,
       fullPipeline: json['fullPipeline'] as bool? ?? true,
       possibleTopics: (json['possibleTopics'] as List<dynamic>?)
@@ -244,6 +251,14 @@ class BulkIngestionService extends ChangeNotifier {
   /// Base delay (seconds) for exponential backoff on retry.
   static const int retryBaseDelaySeconds = 1;
 
+  /// Pre-run token estimates stamped on every enqueued `pdf_ingestion`
+  /// idle task so the executor's prep-budget gate can check the category
+  /// cap before work starts (issue #884). Aligned with
+  /// `IngestPdfToKbTool`'s estimates (10k input / 2k output) for the same
+  /// pipeline work.
+  static const int estimatedIngestionInputTokens = 10000;
+  static const int estimatedIngestionOutputTokens = 2000;
+
   final List<BulkIngestionJob> _jobs = [];
 
   List<BulkIngestionJob> get jobs => List.unmodifiable(_jobs);
@@ -259,6 +274,17 @@ class BulkIngestionService extends ChangeNotifier {
   Future<void> _saveChain = Future<void>.value();
   bool _disposed = false;
 
+  /// Test seam for the box-open await in [init]: lets tests simulate a
+  /// delayed box open while jobs are enqueued (issue #1899). Production
+  /// callers omit it and get [HiveInitializer.box].
+  final Future<Box<dynamic>> Function(String name) _boxOpener;
+
+  /// Ids of jobs whose [_processJob] run is currently in flight. Used to
+  /// scope the shared [ContentPipeline]'s cooperative cancel to the job
+  /// that owns the in-flight run (issue #1900): cancelling a pending job
+  /// must not abort another job's pipeline run.
+  final Set<String> _runningJobIds = {};
+
   /// Completes once every box save scheduled so far has finished.
   @visibleForTesting
   Future<void> get persistenceComplete => _saveChain;
@@ -266,45 +292,67 @@ class BulkIngestionService extends ChangeNotifier {
   BulkIngestionService({
     required ContentPipeline pipeline,
     required IdleExecutor idleExecutor,
+    Future<Box<dynamic>> Function(String name)? boxOpener,
   })  : _pipeline = pipeline,
-        _idleExecutor = idleExecutor;
+        _idleExecutor = idleExecutor,
+        _boxOpener = boxOpener ?? HiveInitializer.box<dynamic>;
 
   /// Opens the jobs box, restores persisted jobs and registers a
   /// [TaskReconstructor] with the [IdleExecutor] so that idle tasks for these
   /// jobs can be re-attached (and thus resumed) after a restart.
   Future<void> init() async {
     try {
-      _box = await HiveInitializer.box<dynamic>(HiveBoxNames.bulkIngestionJobs);
+      _box = await _boxOpener(HiveBoxNames.bulkIngestionJobs);
     } catch (e) {
       _logger.w('Failed to open bulk ingestion jobs box', e);
       return;
     }
     _loadJobsFromBox();
+    // Persist the merged list so jobs enqueued while the box was still
+    // opening (whose `_persistJobs` was a no-op while `_box` was null)
+    // reach disk instead of living only in memory (issue #1899).
+    _persistJobs();
     _registerTaskReconstructor();
   }
 
   void _loadJobsFromBox() {
     final box = _box;
     if (box == null || !box.isOpen) return;
-    _jobs.clear();
+    // Merge restored jobs by id instead of clearing the live list
+    // (issue #1899, mirroring `IdleExecutor._loadFromBox` for #894):
+    // `init()` is fired unawaited by the provider, so jobs may already
+    // have been enqueued while the box was opening. Those live jobs
+    // must survive the restore; a live job wins over a persisted
+    // snapshot with the same id, and restored jobs are not duplicated.
+    final knownIds = {for (final job in _jobs) job.id};
+    var restoredCount = 0;
     for (final entry in box.values) {
       if (entry is Map) {
         try {
           final job = BulkIngestionJob.fromPersistJson(
             Map<String, dynamic>.from(entry),
           );
+          if (knownIds.contains(job.id)) continue;
           // A job that was `running` at termination never finished; reset it
           // to pending so it is retried instead of stuck in a running state.
           if (job.isRunning && !job.isCompleted) {
             job.status = BulkJobStatus.pending;
           }
           _jobs.add(job);
+          knownIds.add(job.id);
+          restoredCount++;
         } catch (e) {
           _logger.w('Failed to restore a bulk ingestion job from box', e);
         }
       }
     }
-    if (_jobs.isNotEmpty) {
+    if (restoredCount > 0) {
+      // Oldest first, so work persisted by a previous process runs before
+      // jobs enqueued while the box was opening.
+      _jobs.sort((a, b) {
+        final byCreatedAt = a.createdAt.compareTo(b.createdAt);
+        return byCreatedAt != 0 ? byCreatedAt : a.id.compareTo(b.id);
+      });
       notifyListeners();
     }
   }
@@ -333,7 +381,7 @@ class BulkIngestionService extends ChangeNotifier {
   /// pending/deferred. This is what lets a deferred bulk upload resume after
   /// the process restarts (Vision Next-Term §4.2).
   void _registerTaskReconstructor() {
-    _idleExecutor.setTaskReconstructor((task) {
+    _idleExecutor.addTaskReconstructor((task) {
       if (task.feature != PrepCategory.pdfIngestion.taskTypeKey) return null;
       final jobId = task.jobId;
       if (jobId == null) return null;
@@ -381,6 +429,7 @@ class BulkIngestionService extends ChangeNotifier {
         subjectId: file.subjectId,
         generateQuestions: file.generateQuestions,
         generateLessons: file.generateLessons,
+        generateSlideDecks: file.generateSlideDecks,
         generateFlashcards: file.generateFlashcards,
         fullPipeline: file.fullPipeline,
         studentId: studentId,
@@ -402,6 +451,8 @@ class BulkIngestionService extends ChangeNotifier {
         feature: PrepCategory.pdfIngestion.taskTypeKey,
         taskType: PrepCategory.pdfIngestion.taskTypeKey,
         subjectId: job.subjectId.isNotEmpty ? job.subjectId : null,
+        estimatedInputTokens: estimatedIngestionInputTokens,
+        estimatedOutputTokens: estimatedIngestionOutputTokens,
         jobId: job.id,
       );
     }
@@ -418,6 +469,13 @@ class BulkIngestionService extends ChangeNotifier {
   /// backoff. On permanent failure, the job status is set to
   /// [BulkJobStatus.failed] with the error captured.
   Future<Map<String, dynamic>> _processJob(BulkIngestionJob job) async {
+    // Cancelled jobs must never (re)start: a pending/deferred idle task
+    // (or a delayed retry closure) may fire long after `cancelJob`
+    // marked the job cancelled (issue #1900).
+    if (job.isCancelled) {
+      return {'success': false, 'error': 'Job cancelled'};
+    }
+    _runningJobIds.add(job.id);
     job.status = BulkJobStatus.running;
     job.startedAt = DateTime.now();
     job.error = '';
@@ -439,8 +497,10 @@ class BulkIngestionService extends ChangeNotifier {
           possibleTopics: job.possibleTopics,
           generateQuestions: job.generateQuestions,
           generateLessons: job.generateLessons,
+          generateSlideDecks: job.generateSlideDecks,
           generateFlashcards: job.generateFlashcards,
           onProgress: (status, description) {
+            if (job.isCancelled) return;
             job.processingStage = status;
             job.description = description;
             notifyListeners();
@@ -454,6 +514,12 @@ class BulkIngestionService extends ChangeNotifier {
           studentId: job.studentId,
           subjectId: job.subjectId,
         );
+      }
+
+      // A job cancelled while the pipeline was in flight stays cancelled
+      // after the pipeline returns, whatever it returned (issue #1900).
+      if (job.isCancelled) {
+        return {'success': false, 'error': 'Job cancelled'};
       }
 
       if (result.isSuccess && result.data != null) {
@@ -474,6 +540,9 @@ class BulkIngestionService extends ChangeNotifier {
         return {'success': true};
       }
     } catch (e) {
+      if (job.isCancelled) {
+        return {'success': false, 'error': 'Job cancelled'};
+      }
       _logger.w('Job "${job.fileName}" failed: $e', e);
       job.error = e.toString();
       _handleTransientFailure(job);
@@ -482,6 +551,7 @@ class BulkIngestionService extends ChangeNotifier {
       }
       return {'success': true};
     } finally {
+      _runningJobIds.remove(job.id);
       notifyListeners();
       _persistJobs();
     }
@@ -491,6 +561,9 @@ class BulkIngestionService extends ChangeNotifier {
   /// so schedules a retry via the [IdleExecutor]. Otherwise marks the job
   /// as permanently failed.
   void _handleTransientFailure(BulkIngestionJob job) {
+    // Never overwrite `cancelled` with `pending` (retry) or `failed`
+    // (issue #1900).
+    if (job.isCancelled) return;
     final isTransient = _isTransientError(job.error);
 
     if (isTransient && job.retryCount < maxRetries) {
@@ -505,6 +578,9 @@ class BulkIngestionService extends ChangeNotifier {
       Future.delayed(
         Duration(seconds: delaySeconds),
         () async {
+          // The retry closure must not resurrect a job cancelled during
+          // the backoff window (issue #1900).
+          if (job.isCancelled) return;
           await _idleExecutor.enqueuePrepTool(
             'Retry "${job.fileName}"',
             () => _processJob(job),
@@ -512,6 +588,8 @@ class BulkIngestionService extends ChangeNotifier {
             feature: PrepCategory.pdfIngestion.taskTypeKey,
             taskType: PrepCategory.pdfIngestion.taskTypeKey,
             subjectId: job.subjectId.isNotEmpty ? job.subjectId : null,
+            estimatedInputTokens: estimatedIngestionInputTokens,
+            estimatedOutputTokens: estimatedIngestionOutputTokens,
             jobId: job.id,
           );
         },
@@ -544,6 +622,8 @@ class BulkIngestionService extends ChangeNotifier {
       feature: PrepCategory.pdfIngestion.taskTypeKey,
       taskType: PrepCategory.pdfIngestion.taskTypeKey,
       subjectId: job.subjectId.isNotEmpty ? job.subjectId : null,
+      estimatedInputTokens: estimatedIngestionInputTokens,
+      estimatedOutputTokens: estimatedIngestionOutputTokens,
       jobId: job.id,
     );
     _persistJobs();
@@ -551,6 +631,14 @@ class BulkIngestionService extends ChangeNotifier {
 
   /// Cancel a job. If it is currently running, the underlying pipeline
   /// is cancelled via its cooperative cancel flag.
+  ///
+  /// Single-job cancel contract (issue #1900): [ContentPipeline] is a
+  /// shared singleton whose cooperative cancel flag aborts whichever run
+  /// is in flight, so it is only signalled when *this* job owns that
+  /// in-flight run (tracked in [_runningJobIds]). Cancelling a
+  /// pending/deferred job never touches the pipeline — the `_processJob`
+  /// entry guard ensures its queued idle task becomes a no-op — so an
+  /// unrelated job's run is never aborted by someone else's cancel.
   Result<void> cancelJob(String jobId) {
     final job = _jobs.where((j) => j.id == jobId).firstOrNull;
     if (job == null) {
@@ -562,9 +650,12 @@ class BulkIngestionService extends ChangeNotifier {
     job.status = BulkJobStatus.cancelled;
     job.completedAt = DateTime.now();
     job.description = 'Cancelled';
-    // The pipeline's cooperative cancel flag will cause the in-flight
-    // pipeline to abort on its next cancellation checkpoint.
-    _pipeline.cancel();
+    // Only signal the shared pipeline when this job owns the in-flight
+    // run; its cooperative cancel flag will abort that run on its next
+    // cancellation checkpoint (issue #1900).
+    if (_runningJobIds.contains(job.id)) {
+      _pipeline.cancel();
+    }
     notifyListeners();
     _persistJobs();
     return Result.success(null);
@@ -588,12 +679,18 @@ class BulkIngestionService extends ChangeNotifier {
 
   @override
   void dispose() {
-    _disposed = true;
     // Flush the current job list to disk so queued/failed jobs are not lost
     // when the service is torn down (Vision Next-Term §4.2). Best-effort:
     // no-op when no box is open (e.g. tests). The jobs themselves are NOT
     // cleared - they persist for the next init().
-    _persistJobs();
+    //
+    // Schedule the final save on the ordered save chain *before* setting
+    // `_disposed` (issue #1902): `_persistJobs()` is a no-op once disposed,
+    // so calling it after the flag flip silently dropped the flush. The
+    // chained save reads the live `_jobs` list when it runs, so mutations
+    // made just before dispose are captured.
+    _saveChain = _saveChain.then((_) => _saveJobsToBox());
+    _disposed = true;
     _idleExecutor.dispose();
     super.dispose();
   }

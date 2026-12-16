@@ -34,6 +34,8 @@ class ScheduleLessonTool extends AgentTool {
   /// grow the in-memory store without limit.
   static const int _maxPendingProposals = 32;
   static const Duration _proposalTtl = Duration(minutes: 15);
+  static const int minDurationMinutes = 1;
+  static const int maxDurationMinutes = 240;
 
   final PlannerService _plannerService;
   final String _localeName;
@@ -74,8 +76,10 @@ class ScheduleLessonTool extends AgentTool {
       },
       'durationMinutes': {
         'type': 'integer',
-        'description': 'Duration in minutes',
+        'description': 'Duration in minutes (1-240)',
         'default': 30,
+        'minimum': minDurationMinutes,
+        'maximum': maxDurationMinutes,
       },
       'confirmationToken': {
         'type': 'string',
@@ -130,6 +134,19 @@ class ScheduleLessonTool extends AgentTool {
     }
 
     final durationMinutes = AgentTool.intArg(args, 'durationMinutes') ?? 30;
+    if (durationMinutes < minDurationMinutes ||
+        durationMinutes > maxDurationMinutes) {
+      _logger.w(
+        'schedule_lesson rejected durationMinutes=$durationMinutes '
+        '(must be $minDurationMinutes-$maxDurationMinutes)',
+      );
+      return {
+        'success': false,
+        'message':
+            'durationMinutes must be between $minDurationMinutes and '
+            '$maxDurationMinutes minutes (got $durationMinutes).',
+      };
+    }
     final token = args['confirmationToken']?.toString().trim() ?? '';
     var tokenExpired = false;
 
@@ -170,6 +187,23 @@ class ScheduleLessonTool extends AgentTool {
           scheduledTime: scheduledTime,
           durationMinutes: durationMinutes,
         );
+        if (successResult.isFailure) {
+          // Surface the planner's actionable reason (e.g. the daily-cap
+          // explanation) to the model instead of discarding it behind a
+          // generic failure, so it can propose a shorter lesson or another
+          // day instead of retrying the identical request (#2025).
+          _logger.w(
+            'schedule_lesson failed to schedule "$topicTitle"',
+            successResult.error,
+          );
+          final reason = successResult.error?.trim() ?? '';
+          return {
+            'success': false,
+            'message': reason.isEmpty
+                ? l10n.toolScheduleLessonFail
+                : '${l10n.toolScheduleLessonFail} Reason: $reason',
+          };
+        }
         final success = successResult.data ?? false;
         return {
           'success': success,

@@ -3,6 +3,8 @@ import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show localeProvider;
 import 'package:studyking/core/providers/llm_providers.dart';
+import 'package:studyking/core/providers/ocr_provider.dart'
+    show ocrModeProvider;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
@@ -35,6 +37,10 @@ final visionInterpretationServiceProvider =
     preferredModelId: router.resolve(LlmTaskType.transcription),
   );
   final ocrExtractor = OcrExtractor(
+    // Honor the student's OCR mode setting (fast = on-device only) just
+    // like the ingestion path does, instead of always defaulting to
+    // hybrid and potentially sending the image to the LLM (#1071).
+    mode: ref.watch(ocrModeProvider),
     llmService: llmService,
     modelId: modelId,
     localeName: locale.languageCode,
@@ -48,6 +54,12 @@ final studentIdProvider = FutureProvider<String>((ref) async {
   return service.getStudentId().data ?? '';
 });
 
+/// Synchronous view of the student id. Returns `''` until
+/// [studentIdProvider]'s future resolves (e.g. on the very first read
+/// after a fresh launch), so async callbacks must not trust a single
+/// synchronous read: read this first and, when empty, await
+/// `ref.read(studentIdProvider.future)` (#765). Synchronous `watch`
+/// consumers rebuild automatically once the future resolves.
 final studentIdValueProvider = Provider<String>((ref) {
   return ref.watch(studentIdProvider).valueOrNull ?? '';
 });

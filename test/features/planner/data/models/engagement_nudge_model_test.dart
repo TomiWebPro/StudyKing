@@ -43,6 +43,7 @@ void main() {
           wasActedUpon: true,
           actedUponAt: now,
           hoursStudied: 4.5,
+          dayCount: 5,
         );
 
         expect(nudge.severity, severity);
@@ -51,6 +52,7 @@ void main() {
         expect(nudge.wasActedUpon, isTrue);
         expect(nudge.actedUponAt, now);
         expect(nudge.hoursStudied, 4.5);
+        expect(nudge.dayCount, 5);
       });
 
       test('hoursStudied defaults to null', () {
@@ -94,6 +96,16 @@ void main() {
         final copy = nudge.copyWith(hoursStudied: 6.0);
         expect(copy.hoursStudied, 6.0);
         expect(nudge.hoursStudied, 4.5);
+      });
+
+      test('updates dayCount', () {
+        final nudge = EngagementNudgeModel(
+          id: id, studentId: studentId, nudgeType: nudgeType, message: message,
+          dayCount: 5,
+        );
+        final copy = nudge.copyWith(dayCount: 9);
+        expect(copy.dayCount, 9);
+        expect(nudge.dayCount, 5);
       });
     });
 
@@ -171,6 +183,7 @@ void main() {
           wasActedUpon: true,
           actedUponAt: now,
           hoursStudied: 4.5,
+          dayCount: 5,
         );
         final json = original.toJson();
         final restored = EngagementNudgeModel.fromJson(json);
@@ -184,6 +197,18 @@ void main() {
         expect(restored.wasActedUpon, original.wasActedUpon);
         expect(restored.actedUponAt, original.actedUponAt);
         expect(restored.hoursStudied, original.hoursStudied);
+        expect(restored.dayCount, original.dayCount);
+      });
+
+      test('dayCount defaults to null in JSON round-trip', () {
+        final original = EngagementNudgeModel(
+          id: 'rt-3',
+          studentId: 'student-1',
+          nudgeType: 'revision',
+          message: 'Review soon.',
+        );
+        final restored = EngagementNudgeModel.fromJson(original.toJson());
+        expect(restored.dayCount, isNull);
       });
 
       test('toJson/fromJson round-trip with null optionals', () {

@@ -5,6 +5,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
@@ -245,6 +246,29 @@ void main() {
       expect(find.byType(Tab), findsNWidgets(6));
     });
 
+    testWidgets('tab bar does not override the theme indicator or label colours', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: AppTheme.lightTheme(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            onGenerateRoute: _testRoute,
+            home: SubjectDetailScreen(subject: _testSubject),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final tabBar = tester.widget<TabBar>(find.byType(TabBar));
+      expect(tabBar.labelColor, isNull);
+      expect(tabBar.unselectedLabelColor, isNull);
+      expect(tabBar.indicatorColor, isNull);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('renders more option icon', (tester) async {
       await tester.pumpWidget(_buildTestApp());
       await tester.pump();
@@ -285,12 +309,11 @@ void main() {
     });
 
     testWidgets('history tab shows empty state', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
+      await tester.pumpWidget(_buildTestAppWithSessionRepo(_FakeSessionRepository([])));
       await tester.pump();
 
       await tester.tap(find.text('History'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
 
       expect(find.text('No sessions yet'), findsOneWidget);
     });
@@ -646,7 +669,7 @@ void main() {
       expect(find.text('Questions'), findsOneWidget);
     });
 
-    testWidgets('history tab shows empty state when sessionRepository throws', (tester) async {
+    testWidgets('history tab shows error state when sessionRepository throws', (tester) async {
       final repo = _FakeSessionRepository.throwing();
       await tester.pumpWidget(_buildTestAppWithSessionRepo(repo));
       await tester.pump();
@@ -654,7 +677,8 @@ void main() {
       await tester.tap(find.text('History'));
       await tester.pumpAndSettle();
 
-      expect(find.text('No sessions yet'), findsOneWidget);
+      expect(find.text('No sessions yet'), findsNothing);
+      expect(find.text('An error occurred. Please try again.'), findsOneWidget);
     });
 
     testWidgets('edit subject navigates to subject selection screen', (tester) async {

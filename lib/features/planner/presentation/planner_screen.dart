@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/features/planner/presentation/widgets/catch_up_sheet.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
+import 'package:studyking/core/widgets/dialog_utils.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -251,6 +252,39 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
     }
   }
 
+  // Both actions overwrite the stored plan (regenerate persists a
+  // brand-new plan, redistribute rewrites upcoming days), so they must
+  // ask first and do nothing on cancel — mirroring _confirmDeleteRoadmap.
+  Future<void> _confirmRegeneratePlan(AppLocalizations l10n) async {
+    final confirmed = await showConfirmationDialog(
+      context,
+      title: l10n.regeneratePlan,
+      message: l10n.regeneratePlanConfirm,
+      confirmLabel: l10n.regeneratePlan,
+      destructive: true,
+    );
+    if (confirmed && mounted) {
+      await ref.read(plannerProvider.notifier).regenerateFromAdherence(l10n);
+    }
+  }
+
+  Future<void> _confirmRedistributeWorkload(
+    AppLocalizations l10n,
+    int missedMinutes,
+  ) async {
+    final confirmed = await showConfirmationDialog(
+      context,
+      title: l10n.redistribute,
+      message: l10n.redistributeConfirm,
+      confirmLabel: l10n.redistribute,
+    );
+    if (confirmed && mounted) {
+      await ref
+          .read(plannerProvider.notifier)
+          .redistributeWorkload(missedMinutes, l10n);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -300,19 +334,15 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
             AppBarAction(
               Icons.refresh,
               l10n.redistribute,
-              () => ref
-                  .read(plannerProvider.notifier)
-                  .redistributeWorkload(
-                    state.plan!.targetMinutesPerDay.toInt(),
-                    l10n,
-                  ),
+              () => _confirmRedistributeWorkload(
+                l10n,
+                state.plan!.targetMinutesPerDay.toInt(),
+              ),
             ),
             AppBarAction(
               Icons.restart_alt,
               l10n.regeneratePlan,
-              () => ref
-                  .read(plannerProvider.notifier)
-                  .regenerateFromAdherence(l10n),
+              () => _confirmRegeneratePlan(l10n),
               destructive: true,
             ),
           ],

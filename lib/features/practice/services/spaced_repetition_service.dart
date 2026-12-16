@@ -70,7 +70,7 @@ class SpacedRepetitionService {
   /// Get questions due for review with proper error handling
   Future<Result<List<Question>>> getQuestionsDue({DateTime? asOf}) async {
     try {
-      if (!_questionRepo.box.isOpen) {
+      if (!_questionRepo.isOpen) {
         return Result.failure(SpacedRepetitionErrorCode.boxClosed.name);
       }
       final dueQuestionsResult = await getQuestionsDueForReview(asOf: asOf);
@@ -180,7 +180,7 @@ class SpacedRepetitionService {
   Future<Result<List<Question>>> getPracticeQuestions(
       String subjectId) async {
     try {
-      if (!_questionRepo.box.isOpen) {
+      if (!_questionRepo.isOpen) {
         return Result.failure(SpacedRepetitionErrorCode.boxClosed.name);
       }
 
@@ -199,10 +199,43 @@ class SpacedRepetitionService {
     }
   }
 
+  /// Practiceable-question counts for many subjects in a single pass over
+  /// the question box (#2673).
+  ///
+  /// Uses exactly the predicate of [getPracticeQuestions] (never-scheduled
+  /// or past-due questions), so the counts match what per-subject
+  /// `getPracticeQuestions(subjectId).length` returned — at the cost of
+  /// one box scan instead of one scan per subject. Every requested
+  /// subject appears in the result, with 0 when nothing is due.
+  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
+      List<String> subjectIds) async {
+    try {
+      if (!_questionRepo.isOpen) {
+        return Result.failure(SpacedRepetitionErrorCode.boxClosed.name);
+      }
+
+      final wanted = subjectIds.toSet();
+      final counts = <String, int>{
+        for (final subjectId in wanted) subjectId: 0,
+      };
+      final now = DateTime.now();
+      for (final q in _questionRepo.box.values) {
+        if (!wanted.contains(q.subjectId)) continue;
+        if (q.nextReview == null || q.nextReview!.isBefore(now)) {
+          counts[q.subjectId] = counts[q.subjectId]! + 1;
+        }
+      }
+      return Result.success(counts);
+    } catch (e) {
+      _logger.w('Error getting practice counts by subject', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   /// Get topic questions due for tracking
   Future<Result<List<Question>>> getTopicTimeDue(String topicId) async {
     try {
-      if (!_questionRepo.box.isOpen) {
+      if (!_questionRepo.isOpen) {
         return Result.failure(SpacedRepetitionErrorCode.boxClosed.name);
       }
 
@@ -235,7 +268,7 @@ class SpacedRepetitionService {
   /// Get subject due count
   Future<Result<int>> getSubjectDueCount(String subjectId) async {
     try {
-      if (!_questionRepo.box.isOpen) {
+      if (!_questionRepo.isOpen) {
         return Result.failure(SpacedRepetitionErrorCode.boxClosed.name);
       }
 

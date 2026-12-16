@@ -64,8 +64,25 @@ class RevisitSourcesTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final limit = AgentTool.intArg(args, 'limit') ?? 10;
-    final offset = AgentTool.intArg(args, 'offset') ?? 0;
+    // LLM-emitted numbers are untrusted (#2023/#2057): a negative
+    // limit/offset makes skip/take throw RangeError, limit 0 yields an
+    // empty page with hasMore:true, and a huge limit dumps everything
+    // into the prompt. Clamp with the shared bounded cap used by the
+    // other tools (limit 1..50, offset 0..10000).
+    final limit = AgentTool.boundedIntArg(
+      args,
+      'limit',
+      fallback: 10,
+      min: 1,
+      max: 50,
+    );
+    final offset = AgentTool.boundedIntArg(
+      args,
+      'offset',
+      fallback: 0,
+      min: 0,
+      max: 10000,
+    );
     final subjectId = (args['subjectId'] as String?)?.trim() ?? '';
 
     final studentId = _studentIdService.getStudentId().data ?? '';

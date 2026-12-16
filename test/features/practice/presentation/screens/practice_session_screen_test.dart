@@ -42,6 +42,23 @@ class _ControllableQuestionRepository extends QuestionRepository {
       _completer.future;
 }
 
+/// Fails [getBySubject] for its first [failures] calls, then succeeds,
+/// counting calls so a test can prove the retry re-ran the read (#1659).
+class _FlakyQuestionRepository extends QuestionRepository {
+  _FlakyQuestionRepository({required this.failures, required this.questions});
+
+  final int failures;
+  final List<Question> questions;
+  int calls = 0;
+
+  @override
+  Future<Result<List<Question>>> getBySubject(String subjectId) async {
+    calls++;
+    if (calls <= failures) return Result.failure('Load error');
+    return Result.success(questions);
+  }
+}
+
 class _SessionTopics extends FakeTopicRepository {
   @override
   Future<Result<List<Topic>>> getBySubject(String subjectId) async {
@@ -635,13 +652,38 @@ void main() {
         expect(find.text(_l10n.noQuestionsAvailable), findsOneWidget);
       });
 
-      testWidgets('shows no-questions dialog on load failure', (tester) async {
-        await tester.pumpWidget(sessionApp(result: Result.failure('Load error')));
+      testWidgets('shows error with retry on load failure, not no-questions dialog', (tester) async {
+        final repo = _FlakyQuestionRepository(
+          failures: 1,
+          questions: [
+            question(id: 'q1', text: 'Q1', type: QuestionType.typedAnswer, markschemeText: 'a'),
+          ],
+        );
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.failure('Load error'),
+          questionRepository: repo,
+        ));
         await tester.tap(find.text('Open Session'));
+        await tester.pump();
+        // Let the error snackbar finish animating in before tapping it.
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 500));
+
+        // #1659: a failed read is an error, not an empty bank. The
+        // snackbar is rendered by every mounted scaffold (home + pushed
+        // session), so match at least one.
+        expect(find.text(_l10n.noQuestionsAvailable), findsNothing);
+        expect(find.text(_l10n.errorUnexpected), findsWidgets);
+        final retryButton = find.text(_l10n.retry);
+        expect(retryButton, findsWidgets);
+
+        await tester.tap(retryButton.last);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
 
-        expect(find.text(_l10n.noQuestionsAvailable), findsOneWidget);
+        expect(repo.calls, 2);
+        expect(find.text('Q1'), findsOneWidget);
       });
     });
 
@@ -848,7 +890,7 @@ void main() {
     });
 
     group('session completion and navigation', () {
-      testWidgets('completes session and pops back to previous route', (tester) async {
+      testWidgets('results stay after completion until student leaves, then back pops', (tester) async {
         final observer = TestNavigatorObserver();
         final questions = [
           question(id: 'q1', text: 'One?', type: QuestionType.typedAnswer, markschemeText: 'ok'),
@@ -882,8 +924,17 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
 
+        // Past the old 500 ms exit delay the results screen must still
+        // be showing and the session route must not have popped.
         await tester.pump(const Duration(milliseconds: 600));
+        await tester.pumpAndSettle();
+        expect(find.text(_l10n.practiceComplete), findsOneWidget);
+        expect(observer.poppedRoutes, isEmpty);
+
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
         expect(observer.poppedRoutes.length, greaterThan(0));
+        expect(find.text('Open Session'), findsOneWidget);
       });
     });
 
@@ -1043,7 +1094,7 @@ void main() {
     });
 
     group('validation edge cases', () {
-      testWidgets('handles null markscheme gracefully', (tester) async {
+      testWidgets('refuses to record attempt for null markscheme question', (tester) async {
         final now = DateTime.now();
         final qWithNullMarkscheme = Question(
           id: 'q-null',
@@ -1070,10 +1121,13 @@ void main() {
         await tester.tap(find.text(_l10n.submitAnswer));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.incorrectFeedback), findsWidgets);
+        expect(find.byType(SnackBar), findsOneWidget);
+        expect(find.text(_l10n.somethingWentWrong), findsOneWidget);
+        expect(find.text(_l10n.incorrectFeedback), findsNothing);
+        expect(find.text(_l10n.correctFeedback), findsNothing);
       });
 
-      testWidgets('handles empty correctAnswer in markscheme', (tester) async {
+      testWidgets('refuses to record attempt for empty correctAnswer question', (tester) async {
         final now = DateTime.now();
         final qWithEmptyMarkscheme = Question(
           id: 'q-empty',
@@ -1100,7 +1154,10 @@ void main() {
         await tester.tap(find.text(_l10n.submitAnswer));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.incorrectFeedback), findsWidgets);
+        expect(find.byType(SnackBar), findsOneWidget);
+        expect(find.text(_l10n.somethingWentWrong), findsOneWidget);
+        expect(find.text(_l10n.incorrectFeedback), findsNothing);
+        expect(find.text(_l10n.correctFeedback), findsNothing);
       });
     });
 

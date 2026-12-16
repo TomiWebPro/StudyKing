@@ -143,7 +143,12 @@ class SourceRepository extends Repository<Source> {
           source.subjectId != subjectId) {
         continue;
       }
-      final chunks = SourceChunk.parse(source.chunks);
+      // Sources persisted before the effective chunks were written back
+      // (#827) may carry an empty chunk index while their extractedText is
+      // complete. `parseWithFallback` searches that text as a single chunk
+      // so such sources stay findable instead of silently invisible (#2026).
+      final chunks =
+          SourceChunk.parseWithFallback(source.chunks, source.extractedText);
       for (final chunk in chunks) {
         final text = chunk.text;
         if (text.normalized.contains(normalizedQuery)) {

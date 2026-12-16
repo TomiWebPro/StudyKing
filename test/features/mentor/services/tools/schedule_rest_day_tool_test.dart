@@ -244,6 +244,29 @@ void main() {
       }
     });
 
+    test('reports failure when markRestDay returns a failure (#810)', () async {
+      // A failed savePlan must surface as a tool failure, never as an
+      // applied rest day.
+      planner.markRestDayFailure = true;
+      final tool = ScheduleRestDayTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final date = DateTime(2026, 6, 20);
+      final proposal = await tool.execute({
+        'date': date.toIso8601String(),
+      });
+      final confirmed = await tool.execute({
+        'date': date.toIso8601String(),
+        'confirmationToken': proposal['confirmationToken'] as String,
+      });
+
+      expect(confirmed['success'], isFalse);
+      expect(confirmed['message'], isA<String>());
+      expect(planner.markRestDayCallCount, 1);
+    });
+
     test('reports failure when the date has no matching daily plan', () async {
       planner.markRestDayResult = true;
       planner.markRestDayNoMatch = true;

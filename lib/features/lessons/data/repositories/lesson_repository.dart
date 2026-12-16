@@ -100,6 +100,9 @@ class LessonRepository extends Repository<Lesson> {
   Future<Result<List<LessonBlock>>> getBlocksForLesson(String lessonId) async {
     try {
       final lessonResult = await get(lessonId);
+      if (lessonResult.isFailure) {
+        return Result.failure(lessonResult.error);
+      }
       final lesson = lessonResult.data;
       if (lesson == null) {
         return Result.success([]);
@@ -114,6 +117,9 @@ class LessonRepository extends Repository<Lesson> {
   Future<Result<List<LessonBlock>>> getBlocksBySubject(String subjectId) async {
     try {
       final lessonsResult = await getAll();
+      if (lessonsResult.isFailure) {
+        return Result.failure(lessonsResult.error);
+      }
       final lessons = lessonsResult.data ?? [];
       final blocks = lessons
           .expand((l) => l.blocks)

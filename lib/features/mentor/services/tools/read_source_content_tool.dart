@@ -1,6 +1,7 @@
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
@@ -117,6 +118,17 @@ class ReadSourceContentTool extends AgentTool {
     String sourceId,
     Map<String, dynamic> args,
   ) async {
+    // `sourceId` is untrusted LLM-supplied JSON. Scope the read to the
+    // current student exactly like list mode (#1046): a source owned by
+    // another student (or by nobody, e.g. a legacy empty studentId, or
+    // when no student can be resolved) is indistinguishable from a
+    // missing source, so ids cannot be probed across students.
+    final studentId = _studentIdService.getStudentId().data ?? '';
+    if (studentId.normalized.isEmpty) {
+      _logger.w('Source not found: $sourceId (no current student resolved)');
+      return {'error': 'Source not found: $sourceId'};
+    }
+
     final result = await _sourceRepo.get(sourceId);
     if (result.isFailure || result.data == null) {
       _logger.w('Source not found: $sourceId', result.error);
@@ -124,7 +136,16 @@ class ReadSourceContentTool extends AgentTool {
     }
 
     final source = result.data!;
-    final chunks = SourceChunk.parse(source.chunks);
+    if (source.studentId.normalized != studentId.normalized) {
+      _logger.w('Source not found: $sourceId (not owned by current student)');
+      return {'error': 'Source not found: $sourceId'};
+    }
+    // Legacy sources persisted before effective chunks were written back
+    // (#827) carry an empty chunk index but a complete `extractedText`;
+    // the shared fallback surfaces that text as one chunk instead of an
+    // empty successful read (#2026).
+    final chunks =
+        SourceChunk.parseWithFallback(source.chunks, source.extractedText);
 
     // Single-chunk read by index.
     final requestedIndex = AgentTool.intArg(args, 'chunkIndex');
@@ -145,7 +166,13 @@ class ReadSourceContentTool extends AgentTool {
     // requested range. When per-page info is absent, fall back to chunk index.
     final startPage = AgentTool.intArg(args, 'startPage');
     final endPage = AgentTool.intArg(args, 'endPage');
-    final maxChunks = AgentTool.intArg(args, 'maxChunks') ?? 20;
+    final maxChunks = AgentTool.boundedIntArg(
+      args,
+      'maxChunks',
+      fallback: 20,
+      min: 1,
+      max: 100,
+    );
 
     Iterable<SourceChunk> filtered = chunks;
     if (startPage != null || endPage != null) {
@@ -154,8 +181,9 @@ class ReadSourceContentTool extends AgentTool {
       filtered = chunks.where((c) => _pageOverlapsRange(c, start, end));
     }
 
+    final matched = filtered.length;
     final selected = filtered.take(maxChunks).toList();
-    return _buildReadResult(source, selected);
+    return _buildReadResult(source, selected, totalMatched: matched);
   }
 
   /// True when the chunk's page span overlaps [start, end] (1-based inclusive).
@@ -167,9 +195,12 @@ class ReadSourceContentTool extends AgentTool {
 
   Map<String, dynamic> _buildReadResult(
     Source source,
-    List<SourceChunk> chunks,
-  ) {
+    List<SourceChunk> chunks, {
+    int? totalMatched,
+  }) {
     final pageCount = source.pageCount;
+    final matched = totalMatched ?? chunks.length;
+    final truncated = matched > chunks.length;
     return {
       'success': true,
       'sourceId': source.id,
@@ -180,6 +211,12 @@ class ReadSourceContentTool extends AgentTool {
       'status': source.processingStatus,
       if (pageCount != null) 'pageCount': pageCount,
       'chunkCount': chunks.length,
+      'totalMatched': matched,
+      'truncated': truncated,
+      if (truncated)
+        'hint': 'Read truncated at maxChunks: request the next page '
+            'range (or a higher maxChunks) to read the remaining '
+            '$matched matched chunks.',
       'chunks': chunks.map(_chunkEntry).toList(),
     };
   }
@@ -193,15 +230,23 @@ class ReadSourceContentTool extends AgentTool {
         'text': chunk.text,
       };
 
-  Map<String, dynamic> _sourceEntry(Source source) => {
-        'id': source.id,
-        'title': source.title,
-        'type': source.type.name,
-        'subjectId': source.subjectId,
-        'topicId': source.topicId,
-        'status': source.processingStatus,
-        'chunkCount': SourceChunk.parse(source.chunks).length,
-        'hasContent': source.extractedText.isNotEmpty,
-      };
+  Map<String, dynamic> _sourceEntry(Source source) {
+    // Derive both fields from the same effective chunks the read mode
+    // returns, so a legacy extractedText-only source lists as having
+    // content (#2026) and a chunked source with empty extractedText is
+    // not listed as content-free.
+    final chunks =
+        SourceChunk.parseWithFallback(source.chunks, source.extractedText);
+    return {
+      'id': source.id,
+      'title': source.title,
+      'type': source.type.name,
+      'subjectId': source.subjectId,
+      'topicId': source.topicId,
+      'status': source.processingStatus,
+      'chunkCount': chunks.length,
+      'hasContent': chunks.isNotEmpty,
+    };
+  }
 
 }

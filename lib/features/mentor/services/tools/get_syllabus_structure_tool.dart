@@ -57,7 +57,12 @@ class GetSyllabusStructureTool extends AgentTool {
           'includeProgress': {
             'type': 'boolean',
             'default': true,
-            'description': 'Whether to include mastery and progress data.',
+            'description':
+                'Whether to include mastery and progress data. '
+                'Readiness (isReady/blockedBy) is always evaluated against '
+                'completed topics when prerequisites are requested, even '
+                'when includeProgress is false; progress fields themselves '
+                'are still omitted in that case.',
           },
         },
         'required': [],
@@ -152,7 +157,11 @@ class GetSyllabusStructureTool extends AgentTool {
 
     Result<List<MasteryState>>? masteryResult;
     Map<String, MasteryState> masteryMap = {};
-    if (includeProgress) {
+    // Readiness needs completed-topic data whenever prerequisites are
+    // requested; gating this load on includeProgress alone would mark
+    // every dependent topic blocked even when its prerequisites are
+    // already mastered. Progress fields stay gated in _buildTopicEntry.
+    if (includeProgress || includePrerequisites) {
       masteryResult = await _masteryService.getAllTopicMastery(studentId);
       final allMastery = masteryResult.data ?? [];
       masteryMap = {
@@ -271,7 +280,9 @@ class GetSyllabusStructureTool extends AgentTool {
     }
 
     final completedTopicIds = <String>[];
-    if (includeProgress) {
+    // Same readiness-load rule as _getSubjectTopicTree: prerequisite
+    // readiness must be evaluated even when progress display is off.
+    if (includeProgress || includePrerequisites) {
       final allMasteryResult =
           await _masteryService.getAllTopicMastery(studentId);
       final allMastery = allMasteryResult.data ?? [];
@@ -309,16 +320,21 @@ class GetSyllabusStructureTool extends AgentTool {
       'description': topic.description,
     };
 
-    if (includePrerequisites && dependency != null) {
-      entry['prerequisites'] = dependency.prerequisites;
-      entry['downstreamTopics'] = dependency.downstreamTopics;
-      entry['estimatedMinutes'] = dependency.estimatedMinutes;
-      final isReady = dependency.isReady(completedTopicIds, null);
-      entry['isReady'] = isReady;
-      if (!isReady && dependency.prerequisites.isNotEmpty) {
-        entry['blockedBy'] = dependency.prerequisites
-            .where((p) => !completedTopicIds.contains(p))
-            .toList();
+    if (includePrerequisites) {
+      if (dependency != null) {
+        entry['prerequisites'] = dependency.prerequisites;
+        entry['downstreamTopics'] = dependency.downstreamTopics;
+        entry['estimatedMinutes'] = dependency.estimatedMinutes;
+        final isReady = dependency.isReady(completedTopicIds, null);
+        entry['isReady'] = isReady;
+        if (!isReady && dependency.prerequisites.isNotEmpty) {
+          entry['blockedBy'] = dependency.prerequisites
+              .where((p) => !completedTopicIds.contains(p))
+              .toList();
+        }
+      } else {
+        // No dependency record means no prerequisites: the topic is ready.
+        entry['isReady'] = true;
       }
     }
 
@@ -350,7 +366,8 @@ class GetSyllabusStructureTool extends AgentTool {
       }
 
       if (hasAnyPrerequisites) {
-        if (entry['isReady'] == true) {
+        // A missing isReady (no dependency record) means no prerequisites.
+        if ((entry['isReady'] as bool?) ?? true) {
           final explanation =
               'Ready to study — all prerequisites for $topicId are complete.';
           return {'topicId': topicId, 'explanation': explanation};
