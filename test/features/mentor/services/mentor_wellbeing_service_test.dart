@@ -576,6 +576,93 @@ void main() {
         });
       });
 
+      group('per-category enabled predicate (#2800)', () {
+        test('disabling overwork drops the overwork candidate but keeps '
+            'revision', () async {
+          Hive.init(Directory.systemTemp.path);
+          final box = await Hive.openBox(HiveBoxNames.settings);
+          await box.put('dailyCapMinutes', 60);
+
+          final now = DateTime.now();
+          final sessionRepo = _FakeSessionRepo();
+          sessionRepo.setTodayDurationMs(3600000 * 2);
+          final mastery = _FakeMasteryGraphService();
+          mastery.setAtRiskQuestions(List.generate(3, (i) =>
+              QuestionMasteryState(
+                  studentId: 'test-student',
+                  questionId: 'q-$i',
+                  lastAttempt: now)));
+
+          final nudgeRepo = _FakeNudgeRepo();
+          final service = _createService(
+            sessionRepository: sessionRepo,
+            nudgeRepo: nudgeRepo,
+            masteryService: mastery,
+          );
+
+          final result = await service.checkWellbeingAndGenerateNudges(
+            isNudgeTypeEnabled: (type) => type != NudgeType.overwork.name,
+          );
+
+          expect(result.data, hasLength(1));
+          expect(result.data!.single, contains('revision'));
+          expect(nudgeRepo.createdNudges, hasLength(1));
+          expect(nudgeRepo.createdNudges.single.nudgeType,
+              equals(NudgeType.revision.name));
+
+          await box.clear();
+          await box.close();
+        });
+
+        test('disabling revision drops the revision candidate', () async {
+          final now = DateTime.now();
+          final mastery = _FakeMasteryGraphService();
+          mastery.setAtRiskQuestions(List.generate(3, (i) =>
+              QuestionMasteryState(
+                  studentId: 'test-student',
+                  questionId: 'q-$i',
+                  lastAttempt: now)));
+
+          final nudgeRepo = _FakeNudgeRepo();
+          final service = _createService(
+            nudgeRepo: nudgeRepo,
+            masteryService: mastery,
+          );
+
+          final result = await service.checkWellbeingAndGenerateNudges(
+            isNudgeTypeEnabled: (type) => type != NudgeType.revision.name,
+          );
+
+          expect(result.data, isEmpty);
+          expect(nudgeRepo.createdNudges, isEmpty);
+        });
+
+        test('disabling every category persists and delivers nothing',
+            () async {
+          final now = DateTime.now();
+          final sessionRepo = _FakeSessionRepo();
+          sessionRepo.setTodaySessions([
+            completedLateSession(
+              'late-1',
+              DateTime(now.year, now.month, now.day, 23, 0),
+            ),
+          ]);
+
+          final nudgeRepo = _FakeNudgeRepo();
+          final service = _createService(
+            sessionRepository: sessionRepo,
+            nudgeRepo: nudgeRepo,
+          );
+
+          final result = await service.checkWellbeingAndGenerateNudges(
+            isNudgeTypeEnabled: (_) => false,
+          );
+
+          expect(result.data, isEmpty);
+          expect(nudgeRepo.createdNudges, isEmpty);
+        });
+      });
+
       group('streak messages', () {
         test('adds congratulatory streak message for 7+ consecutive days', () async {
           final now = DateTime.now();
@@ -737,6 +824,64 @@ void main() {
               reason: 'the medium-severity overwork nudge must win the '
                   'last budget slot over the low-severity ones');
           expect(result.data, hasLength(1));
+
+          await box.clear();
+          await box.close();
+        });
+
+        test('duplicate-rejected first candidate backfills from the next '
+            'candidate (#2802)', () async {
+          Hive.init(Directory.systemTemp.path);
+          final box = await Hive.openBox(HiveBoxNames.settings);
+          await box.put('dailyCapMinutes', 60);
+
+          final now = DateTime.now();
+          final sessionRepo = _FakeSessionRepo();
+          // Overwork candidate (medium severity, tried first)…
+          sessionRepo.setTodayDurationMs(3600000 * 2);
+          // …and a late-night candidate (low) behind it.
+          sessionRepo.setTodaySessions([
+            completedLateSession(
+              'late-1',
+              DateTime(now.year, now.month, now.day, 23, 0),
+            ),
+          ]);
+
+          final nudgeRepo = _FakeNudgeRepo();
+          // Seed the exact deterministic per-day overwork id so the
+          // first candidate is rejected as a duplicate.
+          final dayKey = '${now.year.toString().padLeft(4, '0')}'
+              '${now.month.toString().padLeft(2, '0')}'
+              '${now.day.toString().padLeft(2, '0')}';
+          final seedResult = await nudgeRepo.create(EngagementNudgeModel(
+            id: 'overwork_${dayKey}_test-student',
+            studentId: 'test-student',
+            nudgeType: NudgeType.overwork.name,
+            message: 'seeded duplicate',
+            severity: NudgeSeverity.medium.name,
+          ));
+          expect(seedResult.isSuccess, isTrue);
+          // Seeded record (1) + baseline (3) leaves exactly ONE slot:
+          // the duplicate overwork attempt must not waste it (#2802).
+          nudgeRepo.setTodayCount(
+              EngagementNudgeRepository.maxPerStudentPerDay - 2);
+          final service = _createService(
+            sessionRepository: sessionRepo,
+            nudgeRepo: nudgeRepo,
+          );
+
+          final result = await service.checkWellbeingAndGenerateNudges();
+
+          expect(result.data, hasLength(1));
+          expect(result.data!.single, contains('late-night'));
+          expect(
+            nudgeRepo.createdNudges.any((n) => n.id.startsWith('wellbeing_')),
+            isTrue,
+            reason: 'the new late-night candidate must be persisted '
+                'into the slot the duplicate left unused',
+          );
+          expect(nudgeRepo.createdNudges, hasLength(2),
+              reason: 'seeded overwork record + backfilled late-night one');
 
           await box.clear();
           await box.close();

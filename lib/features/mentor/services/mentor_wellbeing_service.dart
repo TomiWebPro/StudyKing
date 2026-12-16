@@ -36,8 +36,19 @@ class MentorWellbeingService {
         _localeName = localeName,
         _studentId = studentId;
 
-  Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
-    return Result.capture(() => _checkWellbeingInner(), context: 'checkWellbeingAndGenerateNudges');
+  /// [isNudgeTypeEnabled] optionally reports whether a nudge category
+  /// (matched against `EngagementNudgeModel.nudgeType`: `overwork`,
+  /// `revision`, `planAdjustment`) is enabled by the user (#2800).
+  /// Candidates in disabled categories are dropped before any write, so
+  /// they neither deliver a message nor consume the shared daily budget.
+  /// A null predicate keeps the legacy behaviour (every category allowed).
+  Future<Result<List<String>>> checkWellbeingAndGenerateNudges({
+    bool Function(String nudgeType)? isNudgeTypeEnabled,
+  }) async {
+    return Result.capture(
+      () => _checkWellbeingInner(isNudgeTypeEnabled: isNudgeTypeEnabled),
+      context: 'checkWellbeingAndGenerateNudges',
+    );
   }
 
   /// `yyyyMMdd` for deterministic per-day nudge ids.
@@ -58,7 +69,9 @@ class MentorWellbeingService {
     }
   }
 
-  Future<List<String>> _checkWellbeingInner() async {
+  Future<List<String>> _checkWellbeingInner({
+    bool Function(String nudgeType)? isNudgeTypeEnabled,
+  }) async {
     final messages = <String>[];
     final todayMinutes = await _getTodayStudyMinutes();
     final dailyCap = SettingsService.getDailyCapMinutes();
@@ -82,12 +95,29 @@ class MentorWellbeingService {
     if (streakOrInactivity != null) candidates.add(streakOrInactivity);
     if (candidates.isEmpty) return messages;
 
+    // Drop candidates whose category the user disabled (#2800) before
+    // ordering/budgeting, so a disabled category never delivers and
+    // never spends a daily-budget slot.
+    final enabledCandidates = <({EngagementNudgeModel nudge, String message})>[];
+    for (final candidate in candidates) {
+      if (isNudgeTypeEnabled != null &&
+          !isNudgeTypeEnabled(candidate.nudge.nudgeType)) {
+        _logger.d(
+          'Skipping wellbeing nudge ${candidate.nudge.id}: category '
+          '${candidate.nudge.nudgeType} disabled by user preferences',
+        );
+        continue;
+      }
+      enabledCandidates.add(candidate);
+    }
+    if (enabledCandidates.isEmpty) return messages;
+
     // Stable severity-descending sort (Dart's sort is not stable, so
     // break ties by collection order).
-    final order = List<int>.generate(candidates.length, (i) => i)
+    final order = List<int>.generate(enabledCandidates.length, (i) => i)
       ..sort((a, b) {
-        final bySeverity = _severityRank(candidates[b].nudge.severity)
-            .compareTo(_severityRank(candidates[a].nudge.severity));
+        final bySeverity = _severityRank(enabledCandidates[b].nudge.severity)
+            .compareTo(_severityRank(enabledCandidates[a].nudge.severity));
         return bySeverity != 0 ? bySeverity : a.compareTo(b);
       });
 
@@ -97,8 +127,16 @@ class MentorWellbeingService {
         EngagementNudgeRepository.maxPerStudentPerDay - todayNudges;
     if (remaining <= 0) return messages;
 
-    for (final index in order.take(remaining)) {
-      final candidate = candidates[index];
+    // Walk the FULL ordered list and stop after [remaining] successes
+    // (#2802): slicing with `take(remaining)` would waste the last
+    // budget slot when a sliced candidate is rejected as a duplicate
+    // (nothing persisted, yet later candidates never tried). The
+    // repository re-enforces the cap at write time, so trying further
+    // candidates after a rejection is safe.
+    var successes = 0;
+    for (final index in order) {
+      if (successes >= remaining) break;
+      final candidate = enabledCandidates[index];
       final createResult = await _nudgeRepo.create(candidate.nudge);
       if (createResult.isFailure) {
         _logger.w(
@@ -107,6 +145,7 @@ class MentorWellbeingService {
         );
         continue;
       }
+      successes++;
       messages.add(candidate.message);
     }
     return messages;

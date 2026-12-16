@@ -118,6 +118,62 @@ class _FakeNudgeRepository extends EngagementNudgeRepository {
     );
   }
 
+  @override
+  Future<Result<List<EngagementNudgeModel>>> getByType(
+      String studentId, String nudgeType) async {
+    return Result.success(
+      _nudgesById.values
+          .where((n) => n.studentId == studentId && n.nudgeType == nudgeType)
+          .toList(),
+    );
+  }
+
+  List<EngagementNudgeModel> get storedNudges => _nudgesById.values.toList();
+}
+
+/// Nudge repository fake that enforces the real shared daily cap
+/// (#1866) at write time, used to regression-test that the evening
+/// overwork warning is not starved by a morning batch that already
+/// spent the budget (#2799).
+class _CapEnforcingNudgeRepository extends EngagementNudgeRepository {
+  final Map<String, EngagementNudgeModel> _nudgesById = {};
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<void>> create(EngagementNudgeModel model) async {
+    final todayCount = _nudgesById.values
+        .where((n) =>
+            n.studentId == model.studentId &&
+            n.sentAt.year == model.sentAt.year &&
+            n.sentAt.month == model.sentAt.month &&
+            n.sentAt.day == model.sentAt.day)
+        .length;
+    if (todayCount >= EngagementNudgeRepository.maxPerStudentPerDay) {
+      return Result.failure('Daily nudge cap reached');
+    }
+    _nudgesById[model.id] = model;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<EngagementNudgeModel>>> getByStudent(String studentId) async {
+    return Result.success(
+      _nudgesById.values.where((n) => n.studentId == studentId).toList(),
+    );
+  }
+
+  @override
+  Future<Result<List<EngagementNudgeModel>>> getByType(
+      String studentId, String nudgeType) async {
+    return Result.success(
+      _nudgesById.values
+          .where((n) => n.studentId == studentId && n.nudgeType == nudgeType)
+          .toList(),
+    );
+  }
+
   List<EngagementNudgeModel> get storedNudges => _nudgesById.values.toList();
 }
 
@@ -373,8 +429,14 @@ class _FakeLlmService extends LlmService {
 class _FakeMentorService extends MentorService {
   final List<String> nudges;
 
+  /// Category the canned [nudges] belong to, used to exercise the
+  /// scheduler's per-category gating (#2800): the fake applies the
+  /// caller's predicate exactly like the real wellbeing service.
+  final String nudgeType;
+
   _FakeMentorService({
     this.nudges = const ['Wellbeing check: remember to take a break.'],
+    this.nudgeType = 'overwork',
   }) : super(
           database: DatabaseService(
             topicRepository: TopicRepository(),
@@ -398,7 +460,12 @@ class _FakeMentorService extends MentorService {
         );
 
   @override
-  Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
+  Future<Result<List<String>>> checkWellbeingAndGenerateNudges({
+    bool Function(String nudgeType)? isNudgeTypeEnabled,
+  }) async {
+    if (isNudgeTypeEnabled != null && !isNudgeTypeEnabled(nudgeType)) {
+      return Result.success([]);
+    }
     return Result.success(nudges);
   }
 }
@@ -480,6 +547,11 @@ class _FailingNudgeRepository extends EngagementNudgeRepository {
 
   @override
   Future<Result<List<EngagementNudgeModel>>> getByStudent(String studentId) async =>
+      Result.success([]);
+
+  @override
+  Future<Result<List<EngagementNudgeModel>>> getByType(
+          String studentId, String nudgeType) async =>
       Result.success([]);
 }
 
@@ -976,8 +1048,8 @@ void main() {
         );
       }
 
-      test('overwork notification is skipped when the nudge cannot be persisted',
-          () async {
+      test('overwork warning still fires when the nudge cannot be persisted '
+          '(#2799)', () async {
         final notif = _FakeNotificationService();
         final failingNudgeRepo = _FailingNudgeRepository();
         final scheduler = failingWriteScheduler(
@@ -994,8 +1066,10 @@ void main() {
         // …the nudge was attempted…
         expect(failingNudgeRepo.createAttempts, hasLength(1));
         expect(failingNudgeRepo.createAttempts.single.nudgeType, 'overwork');
-        // …but no notification is shown for a nudge that was never persisted.
-        expect(notif.overworkHoursStudied, isEmpty);
+        // …but the wellbeing warning is NOT gated on the write: a
+        // spent daily budget (or failed write) must not starve it
+        // (#2799). The dropped record is logged at warning level.
+        expect(notif.overworkHoursStudied, [5.0]);
       });
 
       test('revision notification is skipped when the nudge cannot be persisted',
@@ -2546,6 +2620,98 @@ void main() {
       });
     });
 
+    group('overwork warning vs daily budget (#2799)', () {
+      test('evening overwork warning fires even when the morning batch '
+          'spent the whole daily budget on revision nudges', () async {
+        final notif = _FakeNotificationService();
+        final capRepo = _CapEnforcingNudgeRepository();
+        final mastery = _FakeMasteryForScheduler();
+        // Five stale topics: the morning batch persists (and notifies)
+        // five revision nudges, exhausting the shared 5/day budget.
+        for (var i = 0; i < 5; i++) {
+          mastery.topicsNeedingReview.add(MasteryState(
+            studentId: 'test-student',
+            topicId: 'topic-stale-$i',
+            lastAttempt: DateTime.now().subtract(const Duration(days: 5)),
+            lastUpdated: DateTime.now().subtract(const Duration(days: 5)),
+          ));
+        }
+        final budgetScheduler = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: mastery,
+          notificationService: notif,
+          nudgeRepository: capRepo,
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          // 5h studied today trips the evening overwork threshold.
+          sessionRepository: _TodayDurationSessionRepo(5 * 3600000),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            eveningCheckHour: 21,
+            eveningCheckMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        final result = await budgetScheduler.runDailyChecksNow();
+
+        expect(result.isSuccess, true);
+        // Morning batch filled the budget with revision nudges…
+        expect(notif.revisionTopicNames, hasLength(5));
+        expect(
+          capRepo.storedNudges.where((n) => n.nudgeType == 'revision'),
+          hasLength(5),
+        );
+        // …so the overwork record itself is dropped by the cap…
+        expect(
+          capRepo.storedNudges.where((n) => n.nudgeType == 'overwork'),
+          isEmpty,
+        );
+        // …but the overwork warning still fires (#2799).
+        expect(notif.overworkHoursStudied, [5.0]);
+      });
+
+      test('a repeated evening check does not re-fire the overwork '
+          'warning', () async {
+        final notif = _FakeNotificationService();
+        final dedupeScheduler = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notif,
+          nudgeRepository: nudgeRepo,
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _TodayDurationSessionRepo(5 * 3600000),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            eveningCheckHour: 21,
+            eveningCheckMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        await dedupeScheduler.runEveningChecksNow();
+        await dedupeScheduler.runEveningChecksNow();
+
+        // The first check persisted the overwork nudge; the repeat
+        // check sees it via the same-day dedupe pre-check and stays
+        // silent instead of stacking a second warning.
+        expect(notif.overworkHoursStudied, hasLength(1));
+        expect(
+          nudgeRepo.storedNudges.where((n) => n.nudgeType == 'overwork'),
+          hasLength(1),
+        );
+      });
+    });
+
     group('mentor wellbeing nudge', () {
       test('runDailyChecksNow delivers a mentor wellbeing notification when mentorService is present',
           () async {
@@ -2582,6 +2748,83 @@ void main() {
             lookupAppLocalizations(const Locale('en')).mentorCheckIn);
         expect(notif.mentorMessages.first.body,
             contains('Wellbeing check'));
+      });
+
+      test('mentor check-in respects the overwork sub-toggle (#2800)',
+          () async {
+        final notif = _FakeNotificationService();
+        final scheduler = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notif,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _FakeSessionRepo(),
+          plannerService: _FakePlannerService(),
+          mentorService: _FakeMentorService(
+            nudges: ['You studied over the daily cap today.'],
+            nudgeType: 'overwork',
+          ),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          settingsBox: SettingsBox(overworkAlertsEnabled: false),
+        );
+
+        await scheduler.runMorningChecksNow();
+
+        expect(notif.mentorMessages, isEmpty);
+      });
+
+      test('mentor check-in respects the revision and plan-adjustment '
+          'sub-toggles (#2800)', () async {
+        for (final (nudgeType, settings) in [
+          (
+            'revision',
+            SettingsBox(revisionRemindersEnabled: false),
+          ),
+          (
+            'planAdjustment',
+            SettingsBox(planAdjustmentNotificationsEnabled: false),
+          ),
+        ]) {
+          final notif = _FakeNotificationService();
+          final scheduler = EngagementScheduler(
+            tracker: _FakeTracker(),
+            masteryService: _FakeMasteryForScheduler(),
+            notificationService: notif,
+            nudgeRepository: _FakeNudgeRepository(),
+            adherenceRepository: _FakeAdherenceRepo(),
+            planOrchestrator: _FakePlanAdherenceOrchestrator(
+              adherenceRepo: _FakeAdherenceRepo(),
+            ),
+            sessionRepository: _FakeSessionRepo(),
+            plannerService: _FakePlannerService(),
+            mentorService: _FakeMentorService(
+              nudges: ['A $nudgeType wellbeing message'],
+              nudgeType: nudgeType,
+            ),
+            config: const EngagementSchedulerConfig(
+              checkHour: 9,
+              checkMinute: 0,
+              studentId: 'test-student',
+            ),
+            l10n: lookupAppLocalizations(const Locale('en')),
+            settingsBox: settings,
+          );
+
+          await scheduler.runMorningChecksNow();
+
+          expect(notif.mentorMessages, isEmpty,
+              reason: 'mentor $nudgeType message must not deliver while '
+                  'its sub-toggle is OFF');
+        }
       });
 
       test('runDailyChecksNow does NOT deliver a mentor notification when mentorService is null',
