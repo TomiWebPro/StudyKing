@@ -7,21 +7,24 @@ import 'package:crypto/crypto.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/constants/app_runtime_config.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/services/init_gate.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
-class LlmResponseCache {
+class LlmResponseCache with InitGate {
   static final Logger _logger = const Logger('LlmResponseCache');
   Box<Map>? _box;
-  // In-flight/completed init (#2282). The provider hands this instance
-  // out before init finishes, so writes made during that window are
-  // deferred until the box is ready instead of being silently dropped.
-  Future<void>? _initFuture;
 
-  /// Completes once the in-flight [init] (if any) has finished. Init
-  /// failures are logged inside [_doInit] and do not complete this
-  /// future with an error (#2282).
-  Future<void> get ready => _initFuture ?? Future<void>.value();
+  @override
+  Logger get initLogger => _logger;
+
+  @override
+  String get initLabel => 'LlmResponseCache';
+
+  @override
+  String get initFailureMessage =>
+      'Could not open the response cache box; caching disabled for this '
+      'instance (#2282)';
 
   /// Opens the backing box and purges expired entries. Idempotent: only
   /// the first call opens the box; later calls return the same future.
@@ -32,16 +35,11 @@ class LlmResponseCache {
   /// open, a failure while reading or deleting expired entries is logged and
   /// the cache keeps serving the session (#1947).
   Future<void> init({@visibleForTesting Box<Map>? box}) =>
-      _initFuture ??= _doInit(box);
+      initOnce(() => _doInit(box));
 
   Future<void> _doInit(Box<Map>? box) async {
     if(kIsWeb) return;
-    try {
-      _box = box ?? await HiveInitializer.box<Map>(HiveBoxNames.llmResponseCache);
-    } catch (e, stackTrace) {
-      _logger.w('Could not open response cache', e, stackTrace);
-      return;
-    }
+    _box = box ?? await HiveInitializer.box<Map>(HiveBoxNames.llmResponseCache);
     try {
       final now = DateTime.now().millisecondsSinceEpoch;
       final expired = _box!.toMap().entries.where((entry) {
@@ -58,9 +56,9 @@ class LlmResponseCache {
   /// box actually opened. Used to defer writes made while init was
   /// in flight (#2282) instead of dropping them.
   void _whenReady(FutureOr<void> Function(Box<Map> box) action) {
-    final initFuture = _initFuture;
-    if (initFuture == null) return;
-    unawaited(initFuture.then((_) {
+    // Never-initialized instances stay no-op; only a started init defers.
+    if (!initStarted) return;
+    unawaited(ready.then((_) {
       final box = _box;
       if (box != null && box.isOpen) {
         return _write(() async {

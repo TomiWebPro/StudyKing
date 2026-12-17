@@ -3,6 +3,7 @@ import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/services/init_gate.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/settings/data/models/settings_model.dart';
 
@@ -76,7 +77,7 @@ class LlmUsageRecord {
 /// summary, see `llmUsageRevisionProvider` in `llm_providers.dart`) rebuild
 /// when usage is recorded or cleared instead of showing stale totals until
 /// an unrelated interaction happens to rebuild them (#992).
-class LlmUsageMeter extends ChangeNotifier {
+class LlmUsageMeter extends ChangeNotifier with InitGate {
   static final Logger _logger = const Logger('LlmUsageMeter');
 
   bool _isDisposed = false;
@@ -97,36 +98,26 @@ class LlmUsageMeter extends ChangeNotifier {
   // Trailing save future: serializes box writes so overlapping
   // mutations cannot interleave their clear/put sequences.
   Future<void> _saveChain = Future<void>.value();
-  // In-flight/completed init. Providers hand this instance out before
-  // init finishes (#2282), so persistence chains await this future and
-  // the box load merges instead of clobbering pre-init records.
-  Future<void>? _initFuture;
-  bool _initFailed = false;
 
-  /// Completes once the in-flight [init] (if any) has finished. Init
-  /// failures are logged inside [_doInit] and do not complete this
-  /// future with an error, so fire-and-forget callers never produce an
-  /// unhandled async error (#2282).
-  Future<void> get ready => _initFuture ?? Future<void>.value();
+  @override
+  Logger get initLogger => _logger;
+
+  @override
+  String get initLabel => 'LlmUsageMeter';
+
+  @override
+  String get initFailureMessage =>
+      'Failed to initialize LlmUsageMeter; usage records will be kept in '
+      'memory only and logged on every save instead of being lost '
+      'silently (#2282)';
 
   /// Idempotent: only the first call opens the box; later calls return
   /// the same future instead of reloading over newer in-memory state.
-  Future<void> init() => _initFuture ??= _doInit();
+  Future<void> init() => initOnce(_doInit);
 
   Future<void> _doInit() async {
-    try {
-      _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmUsageRecords);
-      _loadFromBox();
-    } catch (e, stackTrace) {
-      _initFailed = true;
-      _logger.w(
-        'Failed to initialize LlmUsageMeter; usage records will be '
-        'kept in memory only and logged on every save instead of '
-        'being lost silently (#2282)',
-        e,
-        stackTrace,
-      );
-    }
+    _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmUsageRecords);
+    _loadFromBox();
   }
 
   void _loadFromBox() {
@@ -161,7 +152,7 @@ class LlmUsageMeter extends ChangeNotifier {
   Future<void> _saveToBox() async {
     final box = _box;
     if (box == null || !box.isOpen) {
-      if (_initFailed) {
+      if (initFailed) {
         _logger.w(
           'LlmUsageMeter box unavailable after failed init; '
           '${_records.length} record(s) kept in memory only (#2282)',
@@ -191,8 +182,9 @@ class LlmUsageMeter extends ChangeNotifier {
   /// out is persisted instead of being silently skipped.
   void _persist() {
     _saveChain = _saveChain.then((_) async {
-      final initFuture = _initFuture;
-      if (initFuture != null) await initFuture;
+      // A save scheduled while init is in flight waits for it first
+      // (#2282), so records made right after hand-out are persisted.
+      await ready;
       await _saveToBox();
     });
   }

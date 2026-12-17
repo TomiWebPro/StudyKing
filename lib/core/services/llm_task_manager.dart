@@ -6,6 +6,7 @@ import 'package:meta/meta.dart' show visibleForTesting;
 import '../data/hive_box_names.dart';
 import '../theme/llm_task_status.dart';
 import '../utils/logger.dart';
+import 'init_gate.dart';
 export '../theme/llm_task_status.dart';
 
 class LlmTask {
@@ -146,7 +147,7 @@ class LlmTask {
 /// its own children's tokens instead of every task created mid-run.
 const Symbol prepAttributionKey = #studykingPrepAttribution;
 
-class LlmTaskManager {
+class LlmTaskManager with InitGate {
   static final Logger _logger = const Logger('LlmTaskManager');
   final List<LlmTask> _tasks = [];
   int _counter = 0;
@@ -154,11 +155,6 @@ class LlmTaskManager {
   // Trailing save future: serializes box writes so overlapping
   // mutations cannot interleave their clear/put sequences.
   Future<void> _saveChain = Future<void>.value();
-  // In-flight/completed init. Providers hand this instance out before
-  // init finishes (#2282), so persistence chains await this future and
-  // the box load merges instead of clobbering pre-init mutations.
-  Future<void>? _initFuture;
-  bool _initFailed = false;
   // Set when the persisted history could not be read completely: a save
   // would clear-and-rewrite the box and permanently drop the unread part.
   bool _restoreIncomplete = false;
@@ -172,51 +168,44 @@ class LlmTaskManager {
   List<LlmTask> get activeTasks =>
       _tasks.where((t) => t.status == LlmTaskStatus.running || t.status == LlmTaskStatus.queued).toList();
 
-  /// Completes once the in-flight [init] (if any) has finished. Init
-  /// failures are logged inside [_doInit] and do not complete this
-  /// future with an error, so fire-and-forget callers never produce an
-  /// unhandled async error (#2282).
-  Future<void> get ready => _initFuture ?? Future<void>.value();
+  @override
+  Logger get initLogger => _logger;
+
+  @override
+  String get initLabel => 'LlmTaskManager';
+
+  @override
+  String get initFailureMessage =>
+      'Failed to open the LLM tasks box; persistence disabled and tasks '
+      'kept in memory only (#2282, #2429)';
 
   /// Idempotent: only the first call opens the box; later calls return
   /// the same future instead of reloading over newer in-memory state.
-  Future<void> init() => _initFuture ??= _doInit();
+  Future<void> init() => initOnce(_doInit);
 
   Future<void> _doInit() async {
     try {
       _box ??= await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
-    } catch (e, stackTrace) {
-      // Callers (e.g. the provider) fire init() without awaiting it: a
-      // failed box open must never surface as an unhandled async error.
-      // Without a box the manager keeps working in memory and saves are
-      // no-ops (issue #2429).
-      _initFailed = true;
-      _logger.w(
-        'Failed to open the LLM tasks box; persistence disabled',
-        e,
-        stackTrace,
-      );
-      _notify();
-      return;
-    }
-    try {
-      final reconciled = _loadFromBox();
-      if (reconciled) {
-        // Persist the reconciliation so a second restart does not reload the
-        // ghost running/queued tasks (issue #1678).
-        await _saveToBox();
+      try {
+        final reconciled = _loadFromBox();
+        if (reconciled) {
+          // Persist the reconciliation so a second restart does not reload the
+          // ghost running/queued tasks (issue #1678).
+          await _saveToBox();
+        }
+      } catch (e, stackTrace) {
+        // A partially restored history must never be written back over the
+        // box: the next save would clear the entries that could not be read.
+        _restoreIncomplete = true;
+        _logger.w('Failed to restore persisted LLM tasks', e, stackTrace);
       }
-    } catch (e, stackTrace) {
-      // A partially restored history must never be written back over the
-      // box: the next save would clear the entries that could not be read.
-      _restoreIncomplete = true;
-      _logger.w('Failed to restore persisted LLM tasks', e, stackTrace);
+    } finally {
+      // Consumers (e.g. the portal screen) register their listener before
+      // this future completes and render once from the initially empty
+      // list; notify exactly once so persisted tasks appear on cold start
+      // without waiting for the next task mutation (#1040).
+      _notify();
     }
-    // Consumers (e.g. the portal screen) register their listener before
-    // this future completes and render once from the initially empty
-    // list; notify exactly once so persisted tasks appear on cold start
-    // without waiting for the next task mutation (#1040).
-    _notify();
   }
 
   /// Loads persisted tasks and reconciles tasks that were still
@@ -280,7 +269,7 @@ class LlmTaskManager {
   Future<void> _saveToBox() async {
     final box = _box;
     if (box == null || !box.isOpen) {
-      if (_initFailed) {
+      if (initFailed) {
         _logger.w(
           'LlmTaskManager box unavailable after failed init; '
           '${_tasks.length} task(s) kept in memory only (#2282)',
@@ -321,8 +310,9 @@ class LlmTaskManager {
   /// out is persisted instead of being silently skipped.
   void _persist() {
     _saveChain = _saveChain.then((_) async {
-      final initFuture = _initFuture;
-      if (initFuture != null) await initFuture;
+      // A save scheduled while init is in flight waits for it first
+      // (#2282), so a mutation made right after hand-out is persisted.
+      await ready;
       await _saveToBox();
     });
   }
