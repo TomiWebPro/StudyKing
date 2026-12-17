@@ -2727,6 +2727,10 @@
   "@noSourcesAvailable": {
     "description": "Message when no sources are available"
   },
+  "noSourcesMatchFilters": "No sources match the current filters",
+  "@noSourcesMatchFilters": {
+    "description": "Message when sources exist but none match the active filters"
+  },
   "howConfident": "How confident are you?",
   "@howConfident": {
     "description": "Label for confidence selector"

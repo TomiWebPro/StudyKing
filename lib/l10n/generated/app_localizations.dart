@@ -3632,6 +3632,12 @@ abstract class AppLocalizations {
   /// **'No sources available'**
   String get noSourcesAvailable;
 
+  /// Message when sources exist but none match the active filters
+  ///
+  /// In en, this message translates to:
+  /// **'No sources match the current filters'**
+  String get noSourcesMatchFilters;
+
   /// Label for confidence selector
   ///
   /// In en, this message translates to:
