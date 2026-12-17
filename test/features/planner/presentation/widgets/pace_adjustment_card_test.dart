@@ -366,13 +366,42 @@ void main() {
       await tester.pumpAndSettle();
 
       // The dragged subject's goal is updated through the per-goal path
-      // (a drag fires onChanged multiple times)...
-      expect(fake.updatedGoalSubjectIds, isNotEmpty);
-      expect(fake.updatedGoalSubjectIds.toSet(), {'math'});
-      expect(fake.updatedGoalHours, isNotEmpty);
+      // exactly once per drag (onChanged ticks only update the local draft;
+      // onChangeEnd persists)...
+      expect(fake.updatedGoalSubjectIds, ['math']);
+      expect(fake.updatedGoalHours, hasLength(1));
       // ...and the global pace is NOT overwritten with the single
       // subject's hours (the old bug called adjustPace with goal*60).
       expect(fake.adjustPaceTargets, isEmpty);
+    });
+
+    testWidgets('a per-subject drag only persists when the drag ends',
+        (tester) async {
+      final fake = _FakePlannerService(plan: _twoSubjectPlan());
+      await tester.pumpWidget(buildApp(const PaceAdjustmentCard(), fake));
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PaceAdjustmentCard)),
+        listen: false,
+      );
+      await container.read(plannerProvider.notifier).loadExistingPlan();
+      await tester.pumpAndSettle();
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(Slider).at(0)),
+      );
+      await gesture.moveBy(const Offset(40, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(40, 0));
+      await tester.pump();
+
+      // Mid-drag ticks update only the local draft: no service write, so
+      // no plan reload and no snackbar per tick.
+      expect(fake.updatedGoalHours, isEmpty);
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(fake.updatedGoalHours, hasLength(1));
     });
 
     testWidgets('per-subject sliders only offer whole-hour steps',

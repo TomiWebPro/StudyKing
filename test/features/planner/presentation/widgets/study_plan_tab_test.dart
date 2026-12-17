@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
@@ -13,6 +15,7 @@ import 'package:studyking/features/planner/presentation/widgets/study_plan_tab.d
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../helpers/locale_switch_harness.dart';
 
@@ -55,12 +58,20 @@ class _FakePlannerService extends PlannerService {
   }
 }
 
-Widget buildApp(Widget widget, {SubjectRepository? subjects}) {
+Widget buildApp(
+  Widget widget, {
+  SubjectRepository? subjects,
+  TopicRepository? topics,
+  PlannerService? plannerService,
+}) {
   return ProviderScope(
     overrides: [
-      plannerServiceProvider.overrideWithValue(_FakePlannerService()),
+      plannerServiceProvider.overrideWithValue(
+        plannerService ?? _FakePlannerService(),
+      ),
       if (subjects != null)
         subjectRepositoryProvider.overrideWithValue(subjects),
+      if (topics != null) topicRepositoryProvider.overrideWithValue(topics),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -79,6 +90,52 @@ class _SubjectList extends SubjectRepository {
   Future<Result<List<Subject>>> getAll() async => Result.success([
     Subject(id: 's', name: 'Algebra', topicIds: [], createdAt: DateTime(2026)),
   ]);
+}
+
+class _TwoSubjects extends SubjectRepository {
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<List<Subject>>> getAll() async => Result.success([
+    Subject(id: 's1', name: 'Algebra', topicIds: [], createdAt: DateTime(2026)),
+    Subject(id: 's2', name: 'Biology', topicIds: [], createdAt: DateTime(2026)),
+  ]);
+}
+
+class _TopicList extends TopicRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async =>
+      Result.success([
+        Topic(
+          id: '$subjectId-t1',
+          subjectId: subjectId,
+          title: 'Topic 1',
+          description: '',
+          syllabusText: '',
+        ),
+      ]);
+}
+
+/// Records the hours the UI hands to plan generation so a test can prove
+/// the over-cap warning never falls through to a generation call.
+class _RecordingPlannerService extends _FakePlannerService {
+  final List<int> syllabusHours = [];
+
+  @override
+  Future<Result<PersonalLearningPlan?>> generatePlanFromSyllabus({
+    required List<SyllabusGoal> syllabusGoals,
+    required int daysValue,
+    required int hoursValue,
+    String? name,
+    String? existingPlanId,
+  }) async {
+    syllabusHours.add(hoursValue);
+    return Result.success(null);
+  }
 }
 
 class _RecoveringSubjectRepository extends SubjectRepository {
@@ -175,6 +232,51 @@ void main() {
       await tester.pumpWidget(buildApp(const StudyPlanTab()));
 
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('over-cap multi-syllabus hours warn without generating',
+        (tester) async {
+      final service = _RecordingPlannerService();
+      await tester.pumpWidget(
+        buildApp(
+          const StudyPlanTab(),
+          subjects: _TwoSubjects(),
+          topics: _TopicList(),
+          plannerService: service,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Several subjects'));
+      await tester.pumpAndSettle();
+
+      Future<void> addEntryWith(String subject, String days, String hours) async {
+        await tester.ensureVisible(find.text('Add Course/Subject'));
+        await tester.tap(find.text('Add Course/Subject'));
+        await tester.pumpAndSettle();
+        final dropdowns = find.byType(DropdownButtonFormField<String>);
+        await tester.tap(dropdowns.last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(subject).last);
+        await tester.pumpAndSettle();
+        final numeric = find.byWidgetPredicate(
+          (w) => w is TextField && w.keyboardType == TextInputType.number,
+        );
+        await tester.enterText(numeric.at(numeric.evaluate().length - 2), days);
+        await tester.enterText(numeric.at(numeric.evaluate().length - 1), hours);
+        await tester.pumpAndSettle();
+      }
+
+      // 13h + 12h = 25h summed, over the 24h daily cap.
+      await addEntryWith('Algebra', '10', '13');
+      await addEntryWith('Biology', '10', '12');
+
+      await tester.ensureVisible(find.text('Generate Plan'));
+      await tester.tap(find.text('Generate Plan'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('exceed the 24 hour limit'), findsOneWidget);
+      expect(service.syllabusHours, isEmpty);
     });
   });
 

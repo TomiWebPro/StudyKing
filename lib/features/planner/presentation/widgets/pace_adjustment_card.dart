@@ -26,6 +26,12 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
   /// would persist them onto the new plan.
   String? _initializedPlanId;
 
+  /// Per-subject draft hours while a slider is being dragged. Persisting on
+  /// every `onChanged` tick wrote the goal, reloaded the whole plan and
+  /// queued a snackbar once per tick; the draft keeps the drag smooth and
+  /// is persisted exactly once in `onChangeEnd`.
+  final Map<String, double> _paceDrafts = {};
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -56,6 +62,7 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
       final persistedHours = (state.plan!.targetMinutesPerDay / 60)
           .clamp(0.5, 8.0);
       _paceHours = ((persistedHours * 2).round() / 2).clamp(0.5, 8.0);
+      _paceDrafts.clear();
       _initializedPlanId = state.plan!.planId;
     }
 
@@ -129,7 +136,10 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
           // (0h legacy values, 9h+ single subjects). Clamp before
           // handing the value to Slider so its range assert cannot
           // fire; whole hours stay on the 1h division grid.
-          final goalHours = goal.targetHoursPerDay.clamp(1, 8).toDouble();
+          final goalHours = (_paceDrafts[goal.subjectId] ??
+                  goal.targetHoursPerDay)
+              .clamp(1, 8)
+              .toDouble();
           return Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Column(
@@ -151,6 +161,9 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
                   divisions: 7,
                   label: '${formatDecimal(goalHours, l10n.localeName, minFractionDigits: 1)} ${l10n.hoursPerDay}',
                   onChanged: (value) {
+                    setState(() => _paceDrafts[goal.subjectId] = value);
+                  },
+                  onChangeEnd: (value) {
                     _updateSyllabusHours(goal, value);
                   },
                 ),
@@ -212,12 +225,20 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
     return addCalendarDays(startDate, daysNeeded);
   }
 
-  void _updateSyllabusHours(SyllabusGoal goal, double newHours) {
-    ref.read(plannerProvider.notifier).updateSyllabusGoalHours(
+  Future<void> _updateSyllabusHours(SyllabusGoal goal, double newHours) async {
+    final hours = newHours.clamp(1.0, 8.0);
+    await ref.read(plannerProvider.notifier).updateSyllabusGoalHours(
       goal.subjectId,
-      newHours.clamp(1.0, 8.0),
+      hours,
       AppLocalizations.of(context)!,
     );
+    if (!mounted) return;
+    // The notifier has reloaded the plan, so the persisted goal now
+    // reflects this value: drop the draft unless a newer drag already
+    // replaced it (overlapping write race).
+    if (_paceDrafts[goal.subjectId] == hours) {
+      setState(() => _paceDrafts.remove(goal.subjectId));
+    }
   }
 
   void _applyPerSubjectPace(PlannerState state, AppLocalizations l10n) {

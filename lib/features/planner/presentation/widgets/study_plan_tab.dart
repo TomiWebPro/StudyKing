@@ -172,6 +172,10 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
             content: Text(l10nGen.planHoursExceedsDailyCap(overallHours, 24)),
           ),
         );
+        // Match the single-subject path (:195-207) and adjustPace /
+        // updateSyllabusGoalHours, which all reject >24h: generating here
+        // would persist a daily target the rest of the planner refuses.
+        return;
       }
 
       await ref
