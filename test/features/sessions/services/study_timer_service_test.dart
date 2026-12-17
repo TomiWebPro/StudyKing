@@ -1267,6 +1267,62 @@ void main() {
         expect(after.error, 'No_active_session');
       });
 
+      test('overlapping cancelSession calls persist once and never throw',
+          () async {
+        final started = (await failingSaveService.startSession(
+          plannedDurationMinutes: 25,
+        )).data!;
+        failingSaveService.reconcileElapsedMs(60000);
+
+        // Hold the cancel save open so both calls overlap, as a
+        // double-tapped End button does.
+        failingSaveRepo.saveGate = Completer<void>();
+        failingSaveRepo.saveCalls = 0;
+        final first = failingSaveService.cancelSession();
+        final second = failingSaveService.cancelSession();
+        expect(identical(first, second), isTrue);
+        expect(failingSaveRepo.saveCalls, 1);
+
+        failingSaveRepo.saveGate!.complete();
+        failingSaveRepo.saveGate = null;
+        final results = await Future.wait([first, second]);
+
+        expect(results[0].isSuccess, isTrue);
+        expect(results[1].isSuccess, isTrue);
+        expect(results[0].data!.id, started.id);
+        expect(results[1].data!.id, started.id);
+        expect(results[0].data!.status, SessionStatus.cancelled);
+        expect(failingSaveRepo.saveCalls, 1);
+        expect(failingSaveService.hasActiveSession, isFalse);
+
+        // A call after cancellation is a clean failure, not a crash.
+        final after = await failingSaveService.cancelSession();
+        expect(after.isFailure, isTrue);
+        expect(after.error, 'No_active_session');
+      });
+
+      test('cancelSession joins an in-flight completion instead of racing it',
+          () async {
+        await failingSaveService.startSession(plannedDurationMinutes: 25);
+        failingSaveRepo.saveGate = Completer<void>();
+        failingSaveRepo.saveCalls = 0;
+
+        final completing = failingSaveService.completeSession();
+        final cancelling = failingSaveService.cancelSession();
+        expect(identical(completing, cancelling), isTrue);
+        expect(failingSaveRepo.saveCalls, 1);
+
+        failingSaveRepo.saveGate!.complete();
+        failingSaveRepo.saveGate = null;
+        final results = await Future.wait([completing, cancelling]);
+
+        expect(results[0].isSuccess, isTrue);
+        expect(results[1].isSuccess, isTrue);
+        expect(results[0].data!.completed, isTrue);
+        expect(failingSaveRepo.saveCalls, 1);
+        expect(failingSaveService.hasActiveSession, isFalse);
+      });
+
       test('reconcile-triggered auto-complete failure restores the session',
           () async {
         final started = (await failingSaveService.startSession(

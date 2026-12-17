@@ -402,6 +402,61 @@ class _DelayedPipeline extends _FakeContentPipeline {
   }
 }
 
+/// Pipeline fake that emits the post-validation status sequence the real
+/// pipeline produces (#938) — validating, then lesson/flashcard stages
+/// reusing earlier statuses, then completed — pausing on a [Completer] gate
+/// after each emission so tests can read the progress bar between stages.
+class _StagedProgressPipeline extends _FakeContentPipeline {
+  final List<Completer<void>> gates =
+      List.generate(4, (_) => Completer<void>());
+
+  static const _stages = <(ProcessingStatus, String)>[
+    (ProcessingStatus.validating, 'Validating questions'),
+    (ProcessingStatus.generatingQuestions, 'Generating lesson'),
+    (ProcessingStatus.generatingFlashcards, 'Generating flashcards'),
+    (ProcessingStatus.completed, 'Complete'),
+  ];
+
+  @override
+  Future<Result<Source>> processFullPipeline({
+    required String title,
+    required String content,
+    required SourceType type,
+    required String studentId,
+    required String classificationModelId,
+    required String summarizationModelId,
+    required String generationModelId,
+    String subjectId = '',
+    String topicId = '',
+    String syllabusId = '',
+    String sourceUrl = '',
+    String language = '',
+    List<String> possibleTopics = const [],
+    bool generateQuestions = false,
+    bool generateLessons = false,
+    bool generateSlideDecks = false,
+    bool generateFlashcards = false,
+    QuestionDataValidator? validator,
+    List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
+    ProcessingProgressCallback? onProgress,
+    String? existingSourceId,
+    List<String> oldQuestionIds = const [],
+  }) async {
+    processUploadCalled = true;
+    for (var i = 0; i < _stages.length; i++) {
+      onProgress?.call(_stages[i].$1, _stages[i].$2);
+      await gates[i].future;
+    }
+    return Result.success(Source(
+      id: existingSourceId ?? 'src_test',
+      title: title,
+      type: type,
+      content: content,
+      studentId: studentId,
+    ));
+  }
+}
+
 class _ThrowingFetchPipeline extends _FakeContentPipeline {
   @override
   Future<Result<String>> fetchAndScrapeUrl(String url) async {
@@ -1054,6 +1109,61 @@ void main() {
         // The pipeline's cancellation failure must not render as an error.
         expect(find.textContaining('Upload failed'), findsNothing);
         expect(find.textContaining('Pipeline cancelled'), findsNothing);
+      });
+
+      testWidgets(
+          'progress never goes backwards after validation (#938)',
+          (tester) async {
+        final pipeline = _StagedProgressPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Test Title');
+        await tester.pump();
+        final contentFields = find.byType(TextField);
+        await tester.enterText(contentFields.last, 'Test Content');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+
+        double? progressBarValue() {
+          final bars = find.byType(LinearProgressIndicator);
+          if (bars.evaluate().isEmpty) return null;
+          return tester.widget<LinearProgressIndicator>(bars).value;
+        }
+
+        final observed = <double>[];
+        for (var i = 0; i < pipeline.gates.length; i++) {
+          await tester.pump();
+          final value = progressBarValue();
+          expect(value, isNotNull,
+              reason: 'progress bar must be visible at stage $i');
+          observed.add(value!);
+          if (i < pipeline.gates.length - 1) {
+            pipeline.gates[i].complete();
+          }
+        }
+
+        for (var i = 1; i < observed.length; i++) {
+          expect(observed[i], greaterThanOrEqualTo(observed[i - 1]),
+              reason: 'progress went backwards between stage ${i - 1} and '
+                  '$i: $observed (validating must not be followed by a '
+                  'drop when lesson/flashcard stages reuse earlier '
+                  'statuses)');
+        }
+        expect(observed.last, 1.0,
+            reason: 'completed stage must show full progress');
+
+        pipeline.gates.last.complete();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('Content uploaded successfully!'), findsOneWidget);
       });
     });
 

@@ -479,9 +479,36 @@ class PlannerService {
       final combinedGoals = [...existingGoals, newGoal];
       final dims = PlannerService.computeSyllabusDimensions(combinedGoals);
 
+      // `adjustPace` rescales the daily targets without rewriting
+      // `syllabus_goals`, so the goals alone can be stale. Adding a subject
+      // must extend the plan's current pace by the new subject's hours
+      // instead of recomputing the target from the goals and silently
+      // discarding a pace change (#2546).
+      final double targetMinutesPerDay;
+      if (existingPlan.targetMinutesPerDay > 0) {
+        targetMinutesPerDay =
+            existingPlan.targetMinutesPerDay + newGoal.targetHoursPerDay * 60;
+      } else {
+        // Legacy plan without a pace target: fall back to the goals.
+        targetMinutesPerDay = (dims.hours * 60).toDouble();
+      }
+
+      final capMinutes = _resolveDailyCapMinutes();
+      if (capMinutes > 0 && targetMinutesPerDay > capMinutes) {
+        _logger.w(
+          'addSubjectToPlan blocked by daily cap: requested '
+          '${targetMinutesPerDay.round()}min/day exceeds cap ${capMinutes}min/day',
+        );
+        return Result.failure(
+          'Adding ${newGoal.subjectTitle} would raise the daily target to '
+          '${targetMinutesPerDay.round()} minutes, above the daily study cap '
+          'of $capMinutes minutes',
+        );
+      }
+
       planService.config = PlanGenerationConfig(
         planDurationDays: dims.days.clamp(1, 365),
-        targetMinutesPerDay: (dims.hours * 60).toDouble(),
+        targetMinutesPerDay: targetMinutesPerDay,
         targetQuestionsPerDay: defaultQuestionsPerDay,
       );
 
@@ -1079,6 +1106,27 @@ class PlannerService {
         result.error,
       );
     }
+  }
+
+  /// Cancels the OS-level lesson reminder armed for [sessionId] without
+  /// touching the session itself.
+  ///
+  /// Used when a booked lesson is completed: its reminder must not fire
+  /// afterwards, but the session row is still a completed lesson rather than
+  /// a cancelled one. Returns `true` when a reminder was cancelled, `false`
+  /// when no notification service is wired.
+  Future<Result<bool>> cancelLessonReminderFor(String sessionId) async {
+    final ns = _notificationService;
+    if (ns == null) return Result.success(false);
+    final result = await ns.cancelLessonReminder(sessionId);
+    if (result.isFailure) {
+      _logger.w(
+        'Failed to cancel OS lesson reminder for session $sessionId',
+        result.error,
+      );
+      return Result.failure(result.error);
+    }
+    return Result.success(true);
   }
 
   Future<Result<bool>> cancelLesson(String sessionId) async {

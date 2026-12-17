@@ -5,6 +5,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
@@ -39,10 +40,14 @@ class _FakeSubjectRepository extends SubjectRepository {
 
 class _FakeSubjectsNotifier extends SubjectsRepositoryNotifier {
   final SubjectRepository _repo;
+  int buildCount = 0;
   _FakeSubjectsNotifier(this._repo);
 
   @override
-  Future<SubjectRepository> build() async => _repo;
+  Future<SubjectRepository> build() async {
+    buildCount++;
+    return _repo;
+  }
 }
 
 class _FakeSessionRepository extends SessionRepository {
@@ -243,6 +248,29 @@ void main() {
 
       expect(find.byType(TabBar), findsOneWidget);
       expect(find.byType(Tab), findsNWidgets(6));
+    });
+
+    testWidgets('tab bar does not override the theme indicator or label colours', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: AppTheme.lightTheme(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            onGenerateRoute: _testRoute,
+            home: SubjectDetailScreen(subject: _testSubject),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final tabBar = tester.widget<TabBar>(find.byType(TabBar));
+      expect(tabBar.labelColor, isNull);
+      expect(tabBar.unselectedLabelColor, isNull);
+      expect(tabBar.indicatorColor, isNull);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('renders more option icon', (tester) async {
@@ -705,6 +733,77 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
 
       expect(find.text('Edit Subject Mock'), findsOneWidget);
+    });
+
+    testWidgets(
+        'renaming a subject refreshes the detail header and invalidates the list provider',
+        (tester) async {
+      final subjectRepo = _FakeSubjectRepository();
+      subjectRepo.addSubject(_testSubject);
+      late _FakeSubjectsNotifier notifier;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            subjectsRepositoryProvider.overrideWith(() {
+              return notifier = _FakeSubjectsNotifier(subjectRepo);
+            }),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            // A live listener on the repository provider, like the subject
+            // list screen underneath the detail route: an invalidation is
+            // observable as a provider rebuild.
+            home: Consumer(builder: (context, ref, _) {
+              ref.watch(subjectsRepositoryProvider);
+              return SubjectDetailScreen(subject: _testSubject);
+            }),
+            onGenerateRoute: (settings) {
+              if (settings.name == AppRoutes.subjectSelection) {
+                return MaterialPageRoute(
+                  settings: settings,
+                  builder: (routeContext) => Scaffold(
+                    body: ElevatedButton(
+                      onPressed: () {
+                        subjectRepo.addSubject(
+                            _testSubject.copyWith(name: 'Renamed Math'));
+                        Navigator.pop(routeContext, true);
+                      },
+                      child: const Text('Save Rename'),
+                    ),
+                  ),
+                );
+              }
+              return _testRoute(settings);
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(notifier.buildCount, 1);
+
+      final moreVert = tester
+          .widgetList<IconButton>(find.byType(IconButton))
+          .firstWhere((btn) =>
+              btn.icon is Icon && (btn.icon as Icon).icon == Icons.more_vert);
+      moreVert.onPressed!.call();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.text('Edit Subject'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.tap(find.text('Save Rename'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Renamed Math'), findsWidgets);
+      expect(find.text('Mathematics'), findsNothing);
+      // The list provider was dropped so the subject list re-reads it.
+      await tester.pumpAndSettle();
+      expect(notifier.buildCount, 2);
     });
 
     testWidgets('sources tab shows error state when source repo fails', (tester) async {

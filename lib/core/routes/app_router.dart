@@ -356,6 +356,7 @@ PageRouteBuilder<dynamic> _materialPageRoute(Widget page, RouteSettings settings
     settings: settings,
     pageBuilder: (context, animation, secondaryAnimation) => page,
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      if (MediaQuery.disableAnimationsOf(context)) return child;
       return FadeTransition(
         opacity: animation,
         child: child,
@@ -370,6 +371,7 @@ PageRouteBuilder<dynamic> _errorRoute(RouteSettings routeSettings) {
     settings: routeSettings,
     pageBuilder: (context, animation, secondaryAnimation) => const NotFoundScreen(),
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      if (MediaQuery.disableAnimationsOf(context)) return child;
       return FadeTransition(
         opacity: animation,
         child: child,

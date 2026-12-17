@@ -72,6 +72,7 @@ import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
 import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
@@ -106,13 +107,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   Future<bool> _performAutoBackup() async {
     final l10n = AppLocalizations.of(context)!;
     try {
-      var boxData = _collectAllBoxData();
+      final snapshot = _collectAllBoxData();
+      if (snapshot.isFailure) {
+        _logger.w('Auto-backup failed to read boxes', snapshot.error);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(l10n.backupExportFailedWithError(snapshot.error!)),
+          ));
+        }
+        return false;
+      }
+      if (!snapshot.data!.isComplete) {
+        // Never replace the last good backup with a partial one.
+        _logger.w(
+          'Auto-backup aborted: unavailable boxes '
+          '${snapshot.data!.skippedBoxes.join(', ')}',
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(l10n.backupPartialWarning(
+              snapshot.data!.skippedBoxes.join(', '),
+            )),
+          ));
+        }
+        return false;
+      }
+      final boxData = snapshot.data!.boxData;
       // Exclude sensitive data from auto-backup
       boxData.remove(HiveBoxNames.settings);
       final backupService = ref.read(dataBackupServiceProvider);
       final result = await backupService.exportAllData(
         boxData: boxData,
-        outputDir: 'persistent',
+        outputDir: BackupDirectory.persistent,
       );
       if (result.isSuccess) {
         if (!mounted) return true;
@@ -620,35 +646,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     final l10n = AppLocalizations.of(context)!;
     showModalBottomSheet(
       context: context,
-      builder: (_) => Column(mainAxisSize: MainAxisSize.min, children: [
-        ListTile(
-          title: Text(l10n.light),
-          leading: const Icon(Icons.light_mode),
-          selected: currentMode == ThemeMode.light,
-          onTap: () async {
-            final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.light), l10n);
-            if (saved && mounted) Navigator.pop(context);
-          },
-        ),
-        ListTile(
-          title: Text(l10n.dark),
-          leading: const Icon(Icons.dark_mode),
-          selected: currentMode == ThemeMode.dark,
-          onTap: () async {
-            final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.dark), l10n);
-            if (saved && mounted) Navigator.pop(context);
-          },
-        ),
-        ListTile(
-          title: Text(l10n.system),
-          leading: const Icon(Icons.settings_brightness),
-          selected: currentMode == ThemeMode.system,
-          onTap: () async {
-            final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.system), l10n);
-            if (saved && mounted) Navigator.pop(context);
-          },
-        ),
-      ]),
+      builder: (_) => ListView(
+        shrinkWrap: true,
+        children: [
+          ListTile(
+            title: Text(l10n.light),
+            leading: const Icon(Icons.light_mode),
+            selected: currentMode == ThemeMode.light,
+            onTap: () async {
+              final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.light), l10n);
+              if (saved && mounted) Navigator.pop(context);
+            },
+          ),
+          ListTile(
+            title: Text(l10n.dark),
+            leading: const Icon(Icons.dark_mode),
+            selected: currentMode == ThemeMode.dark,
+            onTap: () async {
+              final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.dark), l10n);
+              if (saved && mounted) Navigator.pop(context);
+            },
+          ),
+          ListTile(
+            title: Text(l10n.system),
+            leading: const Icon(Icons.settings_brightness),
+            selected: currentMode == ThemeMode.system,
+            onTap: () async {
+              final saved = await _persistSettings(SettingsUpdate(themeMode: ThemeMode.system), l10n);
+              if (saved && mounted) Navigator.pop(context);
+            },
+          ),
+        ],
+      ),
     );
   }
 
@@ -1188,7 +1217,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     if (includeSensitive == null || !mounted) return;
 
     try {
-      var boxData = _collectAllBoxData();
+      var snapshot = _collectAllBoxData();
+      if (snapshot.isFailure) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                l10n.backupExportFailedWithError(snapshot.error!),
+              ),
+            ),
+          );
+        }
+        return;
+      }
+      var boxData = snapshot.data!.boxData;
 
       // If user chose to exclude sensitive data
       if (includeSensitive == true) {
@@ -1212,7 +1254,44 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           ),
         );
         if (proceed != true || !mounted) return;
-        boxData = _collectAllBoxData();
+        snapshot = _collectAllBoxData();
+        if (snapshot.isFailure) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  l10n.backupExportFailedWithError(snapshot.error!),
+                ),
+              ),
+            );
+          }
+          return;
+        }
+        boxData = snapshot.data!.boxData;
+      }
+
+      // Warn before exporting a snapshot with unopened boxes instead of
+      // silently sharing a partial backup (#2210).
+      final skippedBoxes = snapshot.data!.skippedBoxes;
+      if (skippedBoxes.isNotEmpty) {
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(l10n.exportBackup),
+            content: Text(l10n.backupPartialWarning(skippedBoxes.join(', '))),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.exportBackup),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true || !mounted) return;
       }
 
       final backupService = ref.read(dataBackupServiceProvider);
@@ -1446,6 +1525,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       if (pickResult == null || pickResult.files.isEmpty) return;
       final filePath = pickResult.files.single.path;
       if (filePath == null) return;
+      // The picker can stay pending arbitrarily long; the screen may have
+      // been popped while it was open, so `ref` is no longer usable here.
+      if (!mounted) return;
 
       final backupService = ref.read(dataBackupServiceProvider);
       var result = await backupService.restoreData(filePath);
@@ -1614,6 +1696,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
         return;
       }
+      final restored = restore.data!;
       if (mounted) {
         ref.invalidate(settingsProvider);
         ref.invalidate(databaseProvider);
@@ -1622,6 +1705,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         ref.invalidate(studyProgressTrackerProvider);
         ref.invalidate(mentorServiceProvider(currentStudentId));
         ref.invalidate(engagementSchedulerProvider);
+        if (restored.allSkipped) {
+          // Nothing was written (an all-skipped merge): reporting the
+          // backup counts as a success would hide the dropped records.
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.importNothingRestored)),
+          );
+          return;
+        }
         showDialog(
           context: context,
           barrierDismissible: false,
@@ -1631,10 +1722,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(l10n.importPreview(
-                  filteredData.length,
-                  filteredData.values.fold(0, (total, records) => total + records.length),
-                )),
+                Text(l10n.importRestoredRecords(restored.appliedRecords)),
+                if (restored.skippedRecords > 0) ...[
+                  const SizedBox(height: 4),
+                  Text(l10n.importSkippedRecords(restored.skippedRecords)),
+                ],
                 const SizedBox(height: 12),
                 Text(
                   l10n.importRestartHint,
@@ -1730,7 +1822,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
-  Map<String, List<Map<String, dynamic>>> _collectAllBoxData() {
+  Result<BackupSnapshot> _collectAllBoxData() {
     final service = ref.read(dataBackupServiceProvider);
     return service.collectAllBoxData();
   }
@@ -2004,7 +2096,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       if (!mounted) return;
       if (cleared.isFailure) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.somethingWentWrong)),
+          SnackBar(content: Text(l10n.clearStudyDataFailed(cleared.error!))),
         );
         return;
       }

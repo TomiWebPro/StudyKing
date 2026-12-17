@@ -101,6 +101,12 @@ class EngagementScheduler {
   MentorService? _mentorService;
   final Clock _clock;
 
+  /// Reads the student's configured daily study cap in minutes
+  /// (0 = no limit). Defaults to [SettingsService.getDailyCapMinutes];
+  /// injectable so unit tests can exercise the cap-aware overwork
+  /// threshold without a Hive settings box.
+  final int Function() _dailyCapMinutes;
+
   Timer? _dailyTimer;
   Timer? _eveningTimer;
   Timer? _lessonCheckTimer;
@@ -147,6 +153,12 @@ class EngagementScheduler {
   /// restarted app does not re-send the same week's digest on every launch.
   static const String _weeklyDigestLastSentKey = 'weekly_digest_last_sent';
 
+  /// Settings-box key holding the ISO timestamp of the last completed daily
+  /// nudge batch. The 09:00 timer fires only while the app runs, so a launch
+  /// after the check time must catch the batch up once; persisting the date
+  /// keeps a same-day relaunch from duplicating it.
+  static const String _dailyCheckLastRunKey = 'daily_check_last_run';
+
   /// Settings-box key holding the ISO timestamp of the last scheduler
   /// activity. Refreshed by the daily/evening checks (not only at
   /// startup) so a long-running app does not report its whole uptime
@@ -156,6 +168,10 @@ class EngagementScheduler {
   /// In-memory mirror of [_weeklyDigestLastSentKey], also used as the baseline
   /// when Hive is unavailable (e.g. unit tests without a settings box).
   DateTime? _lastWeeklyDigestSentAt;
+
+  /// In-memory mirror of [_dailyCheckLastRunKey], also used as the baseline
+  /// when Hive is unavailable (e.g. unit tests without a settings box).
+  DateTime? _lastDailyCheckRunAt;
 
   EngagementScheduler({
     required StudyProgressTracker tracker,
@@ -171,6 +187,7 @@ class EngagementScheduler {
     PlannerService? plannerService,
     MentorService? mentorService,
     Clock? clock,
+    int Function()? dailyCapMinutes,
   })  :         _tracker = tracker,
         _masteryService = masteryService,
         _notificationService = notificationService ?? NotificationService(),
@@ -183,7 +200,8 @@ class EngagementScheduler {
         _settingsBox = settingsBox,
         _plannerService = plannerService,
         _mentorService = mentorService,
-        _clock = clock ?? SystemClock();
+        _clock = clock ?? SystemClock(),
+        _dailyCapMinutes = dailyCapMinutes ?? SettingsService.getDailyCapMinutes;
 
   Future<Result<void>> updateSettings(SettingsBox settingsBox) async {
     _settingsBox = settingsBox;
@@ -300,6 +318,10 @@ class EngagementScheduler {
       // Deliver a digest that came due while the app was closed as soon as the
       // app starts, instead of waiting for the next daily check.
       await _sendWeeklyDigestIfDue();
+      // Catch up the daily nudge batch when the app was not running at the
+      // check time (e.g. launched after 09:00). The persisted per-day guard
+      // keeps a same-day relaunch from duplicating it.
+      await runDailyCheckCatchUpIfDue();
       _scheduleDailyCheck();
       _scheduleEveningCheck();
       _startLessonCheckTimer();
@@ -398,6 +420,46 @@ class EngagementScheduler {
     await runEveningChecksNow();
   }
 
+  /// The check time for [now] has passed once [now] reaches today's
+  /// configured check hour/minute. Compared with the injected [_clock] so
+  /// tests can pin the due check without waiting for wall-clock time.
+  bool _isDailyCheckDue(DateTime now) {
+    final checkTime = DateTime(
+      now.year,
+      now.month,
+      now.day,
+      _config.checkHour,
+      _config.checkMinute,
+    );
+    return !now.isBefore(checkTime);
+  }
+
+  /// Runs the daily nudge batch (morning and evening checks) once when
+  /// today's check is due but has not run yet (app launched or resumed after
+  /// the check time). The per-day persisted guard means a same-day relaunch
+  /// does not duplicate the batch; the 09:00 timer path is untouched and
+  /// still fires while the app stays open.
+  ///
+  /// Public entry point for the app-resume hook. Returns a failure when the
+  /// batch itself cannot run (e.g. the clock or persistence throws); the
+  /// [init] caller ignores the result and keeps starting.
+  Future<Result<void>> runDailyCheckCatchUpIfDue() async {
+    try {
+      final now = _clock.now();
+      if (!_isDailyCheckDue(now)) return Result.success(null);
+      final lastRun = await _readDailyCheckLastRun();
+      if (lastRun != null && _calendarDayDiff(now, lastRun) == 0) {
+        return Result.success(null);
+      }
+      await runMorningChecksNow();
+      await runEveningChecksNow();
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('runDailyCheckCatchUpIfDue failed: $e');
+      return Result.failure(e.toString());
+    }
+  }
+
   Future<void> _sendMentorNudges() async {
     final mentorService = _mentorService;
     if (mentorService == null) return;
@@ -451,6 +513,7 @@ class EngagementScheduler {
       await _sendAdherenceNudges(_config.studentId);
       await _sendMentorNudges();
       await _sendWeeklyDigestIfDue();
+      await _persistDailyCheckLastRun(_clock.now());
       return Result.success(null);
     } catch (e) {
       _logger.w('runMorningChecksNow failed: $e');
@@ -796,6 +859,24 @@ class EngagementScheduler {
     }
   }
 
+  /// The overwork limit for today, in hours.
+  ///
+  /// The student's daily cap, when set, IS the overwork limit: the same cap
+  /// already drives the mentor wellbeing service's overwork check and the
+  /// focus timer's mid-session warning, so the proactive nudge must not
+  /// contradict it with a fixed 4h threshold. `0` means no limit, in which
+  /// case the fixed [Timeouts.overworkThresholdHours] default applies.
+  double _overworkThresholdHours() {
+    int capMinutes;
+    try {
+      capMinutes = _dailyCapMinutes();
+    } catch (e) {
+      _logger.w('Failed to read daily cap for overwork nudge, using default threshold: $e');
+      capMinutes = 0;
+    }
+    return capMinutes > 0 ? capMinutes / 60 : Timeouts.overworkThresholdHours;
+  }
+
   Future<Result<List<EngagementNudgeModel>>> getOverworkNudge(String studentId) async {
     try {
       // The overwork signal must be TODAY's study time only. The all-time
@@ -815,7 +896,7 @@ class EngagementScheduler {
         todayHours = (todayMsResult.data ?? 0) / 3600000;
       }
 
-      if (todayHours > Timeouts.overworkThresholdHours) {
+      if (todayHours > _overworkThresholdHours()) {
         final localeName = _l10n.localeName;
         final hoursStr = formatDecimal(todayHours, localeName, minFractionDigits: 1, maxFractionDigits: 1);
         return Result.success([EngagementNudgeModel(
@@ -1031,6 +1112,36 @@ class EngagementScheduler {
       // Hive unavailable (unit tests / storage failure): the in-memory
       // baseline still prevents duplicate digests for this app session.
       _logger.w('Failed to persist weekly digest baseline: $e');
+    }
+  }
+
+  Future<DateTime?> _readDailyCheckLastRun() async {
+    if (_lastDailyCheckRunAt != null) return _lastDailyCheckRunAt;
+    try {
+      final box = Hive.isBoxOpen(HiveBoxNames.settings)
+          ? Hive.box(HiveBoxNames.settings)
+          : await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+      final raw = box.get(_dailyCheckLastRunKey) as String?;
+      final parsed = raw != null ? DateTime.tryParse(raw) : null;
+      _lastDailyCheckRunAt = parsed;
+      return parsed;
+    } catch (e) {
+      _logger.w('Failed to read daily check last-run baseline: $e');
+      return null;
+    }
+  }
+
+  Future<void> _persistDailyCheckLastRun(DateTime at) async {
+    _lastDailyCheckRunAt = at;
+    try {
+      final box = Hive.isBoxOpen(HiveBoxNames.settings)
+          ? Hive.box(HiveBoxNames.settings)
+          : await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+      await box.put(_dailyCheckLastRunKey, at.toIso8601String());
+    } catch (e) {
+      // Hive unavailable (unit tests / storage failure): the in-memory
+      // baseline still prevents duplicate batches for this app session.
+      _logger.w('Failed to persist daily check last-run baseline: $e');
     }
   }
 
