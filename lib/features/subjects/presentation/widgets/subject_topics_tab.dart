@@ -6,6 +6,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
 import 'package:studyking/features/subjects/services/topic_dependency_graph.dart';
+import 'package:studyking/features/subjects/services/topic_ordering.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
@@ -57,17 +58,10 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
         return;
       }
       final rawTopics = topicsResult.data ?? [];
-      // Stable sort by sortOrder: List.sort is not stable, so decorate
-      // with the original index as tie-breaker to preserve insertion
-      // order for equal sortOrder values.
-      final indexed = [
-        for (var i = 0; i < rawTopics.length; i++) (i, rawTopics[i]),
-      ];
-      indexed.sort((a, b) {
-        final byOrder = a.$2.sortOrder.compareTo(b.$2.sortOrder);
-        return byOrder != 0 ? byOrder : a.$1.compareTo(b.$1);
-      });
-      final topics = [for (final entry in indexed) entry.$2];
+      // Grouped order (#2472): parents followed by their own subtree, with
+      // sibling groups sorted by their persisted sortOrder. A flat sort by
+      // sortOrder alone interleaved groups (A, A1, B, A2).
+      final topics = TopicOrdering.group(rawTopics);
 
       List<TopicDependency> deps = [];
       final depRepo = ref.read(topicDependencyRepositoryProvider);
@@ -527,47 +521,69 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
   }
 
   void _onReorderItem(int oldIndex, int newIndex) {
+    if (oldIndex < 0 || oldIndex >= _topics.length) return;
+    final previousTopics = List<Topic>.of(_topics);
     setState(() {
+      // `onReorderItem` already adjusts [newIndex] for the removed item
+      // (unlike the obsolete `onReorder`), so insert directly.
+      final target = newIndex.clamp(0, _topics.length - 1);
       final topic = _topics.removeAt(oldIndex);
-      _topics.insert(newIndex, topic);
+      _topics.insert(target, topic);
+      // Re-derive the grouped order: the drop position only decides the
+      // order among siblings; groups must never interleave (#2472).
+      _topics = TopicOrdering.group(_topics, honourPersistedOrder: false);
     });
-    _saveTopicOrder();
+    _saveTopicOrder(previousTopics);
   }
 
-  Future<void> _saveTopicOrder() async {
+  /// Persists the current display order as one `sortOrder` per sibling group
+  /// (#2472). Aborts on the first write failure, rolls back the writes already
+  /// made, and restores [previousTopics] so a failure never leaves a
+  /// half-applied order on screen or on disk.
+  Future<void> _saveTopicOrder(List<Topic> previousTopics) async {
+    final topicRepo = ref.read(topicRepositoryProvider);
+    final previousById = {for (final t in previousTopics) t.id: t};
+    final orders = TopicOrdering.sortOrdersFor(_topics);
+    final written = <Topic>[];
     var failed = false;
     try {
-      final topicRepo = ref.read(topicRepositoryProvider);
-      // Assign sortOrder per sibling group (parentId), not as a flat
-      // global index, so siblings under different parents do not
-      // interleave each other's ordering.
-      final counters = <String?, int>{};
       for (var i = 0; i < _topics.length; i++) {
         final topic = _topics[i];
-        final order = counters[topic.parentId] ?? 0;
-        counters[topic.parentId] = order + 1;
+        final order = orders[topic.id];
+        if (order == null || order == topic.sortOrder) continue;
         final updated = topic.copyWith(sortOrder: order);
         final result = await topicRepo.create(updated);
         if (result.isFailure) {
           failed = true;
           _logger.w(
               'Failed to persist topic order for ${updated.id}: ${result.error}');
-        } else {
-          _topics[i] = updated;
+          break;
         }
+        written.add(topic);
+        _topics[i] = updated;
       }
     } catch (e) {
       failed = true;
       _logger.w('Failed to save topic order: $e');
     }
-    if (failed && mounted) {
-      final l10n = AppLocalizations.of(context)!;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(l10n.topicUpdateFailed(l10n.somethingWentWrong)),
-        ),
-      );
+    if (!failed) return;
+    for (final topic in written) {
+      final previous = previousById[topic.id];
+      if (previous == null) continue;
+      final rollback = await topicRepo.create(previous);
+      if (rollback.isFailure) {
+        _logger.w(
+            'Failed to roll back topic order for ${previous.id}: ${rollback.error}');
+      }
     }
+    if (!mounted) return;
+    setState(() => _topics = previousTopics);
+    final l10n = AppLocalizations.of(context)!;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(l10n.topicUpdateFailed(l10n.somethingWentWrong)),
+      ),
+    );
   }
 
   @override

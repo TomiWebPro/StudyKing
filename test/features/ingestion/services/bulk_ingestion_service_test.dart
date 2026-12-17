@@ -169,11 +169,19 @@ class _FakeLlmService extends LlmService {
 }
 
 class _FakeSourceRepo extends SourceRepository {
+  final List<Source> created = [];
+
   @override
   Future<void> init() async {}
 
   @override
-  Future<Result<void>> create(Source source) async => Result.success(null);
+  Future<Result<void>> create(Source source) async {
+    created.add(source);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<Source>>> getAll() async => Result.success(created);
 
   @override
   Future<Result<void>> save(String key, Source item) async {
@@ -198,6 +206,11 @@ class _SyncIdleExecutor extends IdleExecutor {
   final List<String> enqueuedDescriptions = [];
   final List<_EnqueuedPrepTool> enqueuedPrepTools = [];
 
+  /// Optional probe run at enqueue time (e.g. "is the job already in its
+  /// box?"); its result is appended to [probeResults].
+  bool Function(String? jobId)? onEnqueuePrepTool;
+  final List<bool> probeResults = [];
+
   @override
   Future<void> enqueuePrepTool(
     String description,
@@ -211,6 +224,8 @@ class _SyncIdleExecutor extends IdleExecutor {
     String? jobId,
     String? payload,
   }) async {
+    final probe = onEnqueuePrepTool;
+    if (probe != null) probeResults.add(probe(jobId));
     enqueuedDescriptions.add(description);
     enqueuedPrepTools.add(_EnqueuedPrepTool(
       description: description,
@@ -349,6 +364,56 @@ void main() {
         expect(service.completedCount, 3);
         expect(service.queuedCount, 0);
         expect(pipeline.callCount, 3);
+      });
+
+      test('Save Only bulk job stores an app-owned file path (#2471)',
+          () async {
+        final pickerDir = await Directory.systemTemp.createTemp('bulk_picker_');
+        final storeDir = await Directory.systemTemp.createTemp('bulk_store_');
+        addTearDown(() async {
+          for (final dir in [pickerDir, storeDir]) {
+            if (await dir.exists()) await dir.delete(recursive: true);
+          }
+        });
+        final picked = File('${pickerDir.path}/handout.pdf')
+          ..writeAsBytesSync([1, 2, 3]);
+        final sourceRepo = _FakeSourceRepo();
+        final realPipeline = ContentPipeline(
+          llmService: _FakeLlmService(),
+          sourceRepository: sourceRepo,
+          topicRepository: _FakeTopicRepo(),
+          questionRepository: _FakeQuestionRepo(),
+          transcriptionModelId: 'm',
+          localeName: 'en',
+          sourceFilesDirectory: () async => storeDir,
+        );
+        final bulkService = BulkIngestionService(
+          pipeline: realPipeline,
+          idleExecutor: _SyncIdleExecutor(),
+        );
+
+        await bulkService.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: picked.path,
+              fileName: 'handout.pdf',
+              title: 'Handout',
+              sourceType: SourceType.pdf,
+              fullPipeline: false,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        expect(bulkService.jobs.single.isCompleted, isTrue);
+        final saved = sourceRepo.created.single;
+        expect(saved.content, startsWith('file://${storeDir.path}'));
+        expect(saved.content, isNot(contains(pickerDir.path)));
+        expect(File(saved.content.substring(7)).existsSync(), isTrue);
+        bulkService.dispose();
       });
     });
 
@@ -1386,6 +1451,113 @@ void main() {
       service2.dispose();
       await service2.persistenceComplete;
       await executor2.persistenceComplete;
+    });
+
+    test('each job is persisted before its idle task is enqueued (#2474)',
+        () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.bulkIngestionJobs);
+      final executor = _SyncIdleExecutor()
+        ..onEnqueuePrepTool = (jobId) => jobId != null && box.containsKey(jobId);
+      final service = BulkIngestionService(
+        pipeline: FakeContentPipeline(),
+        idleExecutor: executor,
+      );
+      await service.init();
+
+      await service.enqueueBulk(
+        files: const [
+          BulkUploadFile(
+            filePath: '/test/a.pdf',
+            fileName: 'a.pdf',
+            title: 'A',
+            sourceType: SourceType.pdf,
+          ),
+          BulkUploadFile(
+            filePath: '/test/b.pdf',
+            fileName: 'b.pdf',
+            title: 'B',
+            sourceType: SourceType.pdf,
+          ),
+        ],
+        studentId: 's',
+        classificationModelId: 'c',
+        summarizationModelId: 's2',
+        generationModelId: 'g',
+      );
+
+      // At every enqueue the owning job was already on disk, closing the
+      // crash window between task persist and job persist.
+      expect(executor.probeResults, [isTrue, isTrue]);
+
+      service.dispose();
+      await service.persistenceComplete;
+    });
+
+    test('a restored idle task with no persisted job does not block the '
+        'queue (#2474)', () async {
+      final idleBox = Hive.box<dynamic>(HiveBoxNames.idleTasks);
+      final jobsBox = Hive.box<dynamic>(HiveBoxNames.bulkIngestionJobs);
+
+      final job = BulkIngestionJob(
+        id: 'bulk_owned_2474',
+        fileName: 'owned.pdf',
+        title: 'Owned',
+        filePath: '/test/owned.pdf',
+        sourceType: SourceType.pdf,
+        studentId: 's',
+        classificationModelId: 'c',
+        summarizationModelId: 's2',
+        generationModelId: 'g',
+      );
+      await jobsBox.put(job.id, job.toPersistJson());
+
+      // The crash window: the idle task reached disk, its job did not.
+      final orphan = IdleTask(
+        id: 'idle_orphan_2474',
+        description: 'Ingest orphan',
+        createdAt: DateTime(2024, 1, 1),
+        feature: PrepCategory.pdfIngestion.taskTypeKey,
+        taskType: PrepCategory.pdfIngestion.taskTypeKey,
+        requiresHeavy: true,
+        jobId: 'bulk_missing_2474',
+      );
+      final owned = IdleTask(
+        id: 'idle_owned_2474',
+        description: 'Ingest owned',
+        createdAt: DateTime(2024, 1, 1, 0, 0, 1),
+        feature: PrepCategory.pdfIngestion.taskTypeKey,
+        taskType: PrepCategory.pdfIngestion.taskTypeKey,
+        requiresHeavy: true,
+        jobId: job.id,
+      );
+      await idleBox.put(orphan.id, orphan.toPersistJson());
+      await idleBox.put(owned.id, owned.toPersistJson());
+
+      final executor = IdleExecutor();
+      await executor.init();
+      expect(executor.queue.length, 2);
+
+      final pipeline = FakeContentPipeline();
+      final service = BulkIngestionService(
+        pipeline: pipeline,
+        idleExecutor: executor,
+      );
+      await service.init();
+
+      await executor.processNext();
+      await executor.processNext();
+
+      // Without the orphan drain the executor would keep picking the
+      // unmatched first task and the owned task would never run.
+      expect(pipeline.callCount, 1);
+      expect(
+        executor.queue.firstWhere((t) => t.id == orphan.id).isCompleted,
+        isTrue,
+      );
+
+      service.dispose();
+      await service.persistenceComplete;
+      await executor.persistenceComplete;
     });
 
     test(

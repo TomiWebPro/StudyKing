@@ -1051,7 +1051,23 @@ void main() {
       expect(find.text('Introduction'), findsNothing);
       // The extracted-text pane highlights matches instead of plain text.
       expect(find.byType(RichText), findsWidgets);
-      expect(find.text('Newton motion and ALGEBRA basics'), findsNothing);
+      // #2470 moved the highlight path to Text.rich, so find.text matches its
+      // plain-text projection; assert the match is a styled highlight span
+      // rather than relying on the old bare-RichText absence.
+      final highlightedSpans = <String>[];
+      for (final rich in tester.widgetList<RichText>(find.byType(RichText))) {
+        void collect(InlineSpan span) {
+          if (span is TextSpan) {
+            if (span.style?.backgroundColor != null && span.text != null) {
+              highlightedSpans.add(span.text!);
+            }
+            span.children?.forEach(collect);
+          }
+        }
+
+        collect(rich.text);
+      }
+      expect(highlightedSpans, contains('ALGEBRA'));
       expect(find.text('No matches found in this source'), findsNothing);
     });
 
@@ -1095,7 +1111,8 @@ void main() {
         collect(rich.text);
       }
       expect(highlightedTexts, contains('a'));
-      expect(find.text('\u0130\u0130a'), findsNothing);
+      // #2470: the highlight path is Text.rich now; find.text matches its
+      // plain-text projection, so the span assertion above is the real check.
     });
 
     testWidgets('typing an absent term shows the no-match state',
@@ -1119,6 +1136,48 @@ void main() {
       // No-match placeholder appears in both the extracted-text pane and
       // the (now empty) chunk list.
       expect(find.text('No matches found in this source'), findsWidgets);
+    });
+
+    testWidgets(
+        'highlighted text keeps the theme colour and honours text scale (#2470)',
+        (tester) async {
+      // Large accessibility text scale: the search path used to build a bare
+      // RichText, which defaults to TextScaler.noScaling and drops the
+      // ambient DefaultTextStyle.
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo({'src1': searchableSource()}),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      RichText extractedTextPane() => tester
+          .widgetList<RichText>(find.byType(RichText))
+          .firstWhere((rich) =>
+              rich.text.toPlainText().contains('Newton motion'));
+
+      // Non-search path: a plain Text widget.
+      final plain = extractedTextPane();
+      expect(plain.textScaler.scale(10), 20);
+      final plainColor = plain.text.style?.color;
+      expect(plainColor, isNotNull);
+
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), 'algebra');
+      await tester.pump();
+
+      // Search/highlight path: same effective style and scaler as the plain
+      // path, instead of RichText defaults (no scaling, default black paint).
+      final highlighted = extractedTextPane();
+      expect(highlighted.textScaler.scale(10), 20);
+      expect(highlighted.textScaler, isNot(TextScaler.noScaling));
+      expect(highlighted.text.style?.color, plainColor);
+      expect(tester.takeException(), isNull);
     });
   });
 
