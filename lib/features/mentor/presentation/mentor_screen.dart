@@ -18,6 +18,7 @@ import 'package:studyking/features/mentor/providers/mentor_providers.dart'
     show mentorServiceProvider;
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -70,6 +71,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   List<Session> _upcomingLessons = [];
   bool _isLoadingUpcoming = false;
   Timer? _throttleTimer;
+  // Defense-in-depth re-entrancy guard for the reschedule entry paths; the
+  // service-side idempotency in MentorScheduleHandler is authoritative.
+  final InFlightGuard _rescheduleGuard = InFlightGuard();
+
+  String _rescheduleKey(String sessionId) => 'reschedule:$sessionId';
 
   @override
   void initState() {
@@ -433,30 +439,37 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       } else if (rescheduleSessionId != null) {
         _mentorService.clearPendingReschedule();
         if (!mounted) return;
-        final l10n = _localizations(context);
-        final result = await _mentorService.suggestReschedule(
-          rescheduleSessionId,
-        );
-        final content = result.isSuccess
-            ? result.data!
-            : (result.error ?? l10n.errorOccurred);
-        if (mounted) {
-          setState(() {
-            _messages.add(
-              ChatMessageData(
-                message: ConversationMessage(
-                  id: 'resched_${DateTime.now().millisecondsSinceEpoch}',
-                  sessionId: 'mentor',
-                  role: MessageRole.mentor,
-                  type: MessageType.text,
-                  content: content,
-                  timestamp: DateTime.now(),
-                ),
-                isComplete: true,
-              ),
+        final key = _rescheduleKey(rescheduleSessionId);
+        if (_rescheduleGuard.tryEnter(key)) {
+          try {
+            final l10n = _localizations(context);
+            final result = await _mentorService.suggestReschedule(
+              rescheduleSessionId,
             );
-          });
-          _scrollToBottom();
+            final content = result.isSuccess
+                ? result.data!
+                : (result.error ?? l10n.errorOccurred);
+            if (mounted) {
+              setState(() {
+                _messages.add(
+                  ChatMessageData(
+                    message: ConversationMessage(
+                      id: 'resched_${DateTime.now().millisecondsSinceEpoch}',
+                      sessionId: 'mentor',
+                      role: MessageRole.mentor,
+                      type: MessageType.text,
+                      content: content,
+                      timestamp: DateTime.now(),
+                    ),
+                    isComplete: true,
+                  ),
+                );
+              });
+              _scrollToBottom();
+            }
+          } finally {
+            _rescheduleGuard.leave(key);
+          }
         }
       } else if (plan != null) {
         _mentorService.clearPendingPlan();
@@ -1209,6 +1222,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   }
 
   Future<void> _onRescheduleLesson(Session lesson) async {
+    final key = _rescheduleKey(lesson.id);
+    // Defense-in-depth (#2299): a double tap must not reach the service
+    // twice; MentorScheduleHandler is idempotent per session regardless.
+    if (!_rescheduleGuard.tryEnter(key)) return;
+    setState(() {});
     try {
       final l10n = _localizations(context);
       final result = await _mentorService.suggestReschedule(lesson.id);
@@ -1245,6 +1263,9 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           ),
         );
       }
+    } finally {
+      _rescheduleGuard.leave(key);
+      if (mounted) setState(() {});
     }
   }
 
@@ -1299,7 +1320,12 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       TextButton.icon(
-                        onPressed: () => _onRescheduleLesson(lesson),
+                        onPressed:
+                            _rescheduleGuard.isInFlight(
+                              _rescheduleKey(lesson.id),
+                            )
+                            ? null
+                            : () => _onRescheduleLesson(lesson),
                         icon: const Icon(
                           Icons.refresh,
                           size: AppIconSize.small,
