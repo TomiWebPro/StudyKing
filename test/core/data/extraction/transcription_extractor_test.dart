@@ -546,8 +546,10 @@ void main() {
         extractor.dispose();
       });
 
-      test('falls back to plain text body when JSON parsing fails', () async {
+      test('rejects long HTTP 200 text and skips the watch page (#378)', () async {
+        final requests = <Uri>[];
         final mockClient = _MockHttpClient((Uri url) async {
+          requests.add(url);
           if (url.toString().contains('youtubetranscript.com')) {
             return http.Response(
               'This is a plain text transcript that is longer than 50 characters.',
@@ -567,8 +569,10 @@ void main() {
           sourceUrl: null,
         );
 
-        expect(result.text, 'This is a plain text transcript that is longer than 50 characters.');
-        expect(result.extractionMethod, 'youtube_transcript_fetched');
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'youtube_no_transcript');
+        expect(requests, hasLength(2));
+        expect(requests.any((url) => url.path == '/watch'), isFalse);
         extractor.dispose();
       });
 
@@ -840,7 +844,7 @@ void main() {
     });
 
     group('YouTube fetches with stalled HTTP responses', () {
-      test('stalled transcript/page GETs time out instead of hanging forever',
+      test('stalled transcript GETs time out instead of hanging forever',
           () async {
         // Every GET stalls for 500ms; a 50ms HTTP timeout must cut each one
         // short and converge to the explicit no-transcript error.
@@ -867,7 +871,7 @@ void main() {
         expect(result.text, '');
         expect(result.extractionMethod, 'youtube_no_transcript');
         expect(result.errorMessage, isNotNull);
-        // Three bounded GETs at 50ms each — far under the 3x500ms stall.
+        // Two bounded GETs at 50ms each — far under the 3x500ms stall.
         expect(stopwatch.elapsed, lessThan(const Duration(seconds: 2)));
       });
     });

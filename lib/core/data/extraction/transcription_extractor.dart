@@ -269,9 +269,6 @@ class TranscriptionExtractor {
         );
       }
 
-      // No transcript found or fetch failed; try getting page content as fallback context
-      await _fetchYoutubePageContent(videoId);
-
       _logger.w('Pipeline: YouTube video has no captions/transcript available');
       return const TranscriptionResult(
         text: '',
@@ -308,37 +305,20 @@ class TranscriptionExtractor {
             .timeout(httpTimeout);
 
         if (response.statusCode == 200 && response.body.isNotEmpty) {
-          final body = response.body;
-          final trimmed = body.trim();
-
-          if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-            // The body is JSON: either a transcript payload or an error
-            // object/segment list without text. Never fall through to the
-            // plain-text path below for it - a JSON error body must not be
-            // ingested as lecture material.
-            try {
-              final decoded = jsonDecode(body);
-              if (decoded is List && decoded.isNotEmpty) {
-                final textParts = decoded
-                    .map((segment) =>
-                        (segment is Map ? segment['text'] : null) as String?)
-                    .where((t) => t != null && t.isNotEmpty)
-                    .join(' ');
-                if (textParts.isNotEmpty) return textParts;
-              }
-            } catch (e) {
-              _logger.w('Failed to parse YouTube transcript JSON', e);
-            }
-            _logger.w(
-              'YouTube transcript API returned JSON without transcript text; '
-              'ignoring it as a transcript',
-            );
-            continue;
-          }
-
-          if (!trimmed.startsWith('<') && body.length > 50) {
-            return body;
-          }
+          // Long error pages and plain HTTP 200 responses are not captions
+          // (#378). Only accept the transcript service's segment list.
+          final body = response.body.trim();
+          if (!body.startsWith('[')) continue;
+          final decoded = jsonDecode(body);
+          if (decoded is! List) continue;
+          final transcript = decoded
+              .whereType<Map>()
+              .map((segment) => segment['text'])
+              .whereType<String>()
+              .map((text) => text.trim())
+              .where((text) => text.isNotEmpty)
+              .join(' ');
+          if (transcript.isNotEmpty) return transcript;
         }
       } catch (e) {
         // Network error: keep trying other URLs
@@ -349,44 +329,6 @@ class TranscriptionExtractor {
     // All URL attempts exhausted (either network errors or no content returned)
     // We can't distinguish here, so we return a special value to signal caller
     return '';
-  }
-
-  Future<String?> _fetchYoutubePageContent(String videoId) async {
-    try {
-      final response = await _httpClient
-          .get(
-            Uri.parse('https://www.youtube.com/watch?v=$videoId'),
-            headers: {
-              'User-Agent':
-                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-              'Accept-Language': 'en-US,en;q=0.9',
-            },
-          )
-          .timeout(httpTimeout);
-
-      if (response.statusCode == 200) {
-        final body = response.body;
-        final titleMatch =
-            RegExp(r'<title>(.+?)</title>').firstMatch(body);
-        final descMatch = RegExp(
-          r'<meta\s+name="description"\s+content="([^"]+)"',
-        ).firstMatch(body);
-
-        final buffer = StringBuffer();
-        if (titleMatch != null) {
-          buffer.writeln('Title: ${titleMatch.group(1)}');
-        }
-        if (descMatch != null) {
-          buffer.writeln('Description: ${descMatch.group(1)}');
-        }
-
-        if (buffer.isNotEmpty) return buffer.toString().trim();
-      }
-      return null;
-    } catch (e) {
-      _logger.w('Failed to fetch YouTube page', e);
-      return '__URL_FETCH_FAILED__';
-    }
   }
 
   Future<TranscriptionResult> _transcribeWithLlm(String content) async {
