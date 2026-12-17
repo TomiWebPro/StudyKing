@@ -98,11 +98,18 @@ class SpacedRepetitionService {
   Future<Result<void>> updateNextReviewDate(
       String questionId, double masteryLevel) async {
     try {
-      final questionResult = await _questionRepo.get(questionId);
-      final question = questionResult.data;
-      if (question == null) {
-        return Result.failure(SpacedRepetitionErrorCode.notFound.name);
+      final questionResult = (await _questionRepo.get(questionId)).resolveRead(
+        onMissing: () => SpacedRepetitionErrorCode.notFound.name,
+        logger: _logger,
+        context: 'Failed to read question $questionId for next-review update',
+      );
+      if (questionResult.isFailure) {
+        return Result.failure(
+          questionResult.error,
+          errorKind: questionResult.errorKind,
+        );
       }
+      final question = questionResult.data!;
 
       final grade = _masteryLevelToGrade(masteryLevel);
       final srData = _deserializeSrData(question.srDataJson);
