@@ -7,6 +7,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 import 'package:studyking/core/utils/date_utils.dart';
+import 'package:studyking/core/utils/csv_encoding.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/pdf_fonts.dart';
@@ -422,7 +423,7 @@ class ProgressExportService {
       await SharePlus.instance.share(
         ShareParams(
           files: [
-            XFile.fromData(Uint8List.fromList(utf8.encode(csvResult.data!)), name: '$filename.csv', mimeType: 'text/csv'),
+            XFile.fromData(csvBytes(csvResult.data!), name: '$filename.csv', mimeType: 'text/csv'),
           ],
           text: l10n.pdfProgressReport,
           sharePositionOrigin:

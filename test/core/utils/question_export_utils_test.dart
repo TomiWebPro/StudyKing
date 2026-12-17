@@ -111,8 +111,12 @@ void main() {
 
       final file = File(export.path!);
       expect(await file.exists(), true);
-      final content = await file.readAsString();
-      expect(content, utf8.decode(export.bytes));
+      // #2406: the bytes handed to the web share and written to disk carry
+      // the UTF-8 BOM so Excel detects the encoding.
+      final fileBytes = await file.readAsBytes();
+      expect(fileBytes.take(3).toList(), [0xEF, 0xBB, 0xBF]);
+      expect(fileBytes, export.bytes);
+      final content = utf8.decode(fileBytes.sublist(3));
       final lines = content.trim().split('\n');
       expect(lines.length, 3);
       expect(lines[0], contains('id'));
@@ -120,6 +124,29 @@ void main() {
       expect(lines[1], contains('What is 2+2?'));
       expect(lines[1], contains('v1|v2'));
       expect(lines[1], contains('math;basic'));
+    });
+
+    test('exportAsCsv keeps Spanish-accented text round-trippable', () async {
+      final accented = Question(
+        id: 'q_es',
+        text: '¿Cuánto es 2+2? ¡Respondió!',
+        type: QuestionType.typedAnswer,
+        subjectId: '',
+        topicId: '',
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 1),
+      );
+
+      final result = await QuestionExportUtils.exportAsCsv(
+        [accented],
+        directory: tmpDir,
+      );
+
+      expect(result.isSuccess, true);
+      final bytes = await File(result.data!.path!).readAsBytes();
+      expect(bytes.take(3).toList(), [0xEF, 0xBB, 0xBF]);
+      expect(utf8.decode(bytes.sublist(3)),
+          contains('¿Cuánto es 2+2? ¡Respondió!'));
     });
 
     test('exportAsJson writes a file and returns its bytes', () async {
@@ -133,7 +160,11 @@ void main() {
       expect(export.mimeType, QuestionExportUtils.jsonMimeType);
       expect(export.path, isNotNull);
 
-      final content = await File(export.path!).readAsString();
+      final bytes = await File(export.path!).readAsBytes();
+      // JSON is not opened by Excel, so it must stay BOM-free.
+      expect(bytes.take(3).toList(), isNot(equals([0xEF, 0xBB, 0xBF])));
+      expect(bytes.first, '['.codeUnitAt(0));
+      final content = utf8.decode(bytes);
       expect(content, contains('"id": "q_test_1"'));
       expect(content, contains('"allowedAnswerTypes": "text"'));
     });
