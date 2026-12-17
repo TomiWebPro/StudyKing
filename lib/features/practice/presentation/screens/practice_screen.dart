@@ -594,7 +594,19 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
       if (!canProceed) return;
       final result = await _srService.getPracticeQuestions(subject.id);
-      if (result.isFailure || result.data == null || result.data!.isEmpty) {
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to load spaced repetition questions for ${subject.id}',
+          result.error,
+        );
+        if (!mounted) return;
+        SpacedRepetitionSheet.showLoadError(
+          context,
+          onRetry: () => _startSpacedRepetitionSession(subject),
+        );
+        return;
+      }
+      if (result.data == null || result.data!.isEmpty) {
         if (!mounted) return;
         SpacedRepetitionSheet.showAllCaughtUp(context);
         return;
@@ -770,7 +782,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
             child: ListView(
               shrinkWrap: true,
               children: allResults.take(20).map((entry) {
-                final result = entry['result'] as Map<String, dynamic>?;
+                final rawResult = entry['result'];
+                final result = rawResult is Map
+                    ? Map<String, dynamic>.from(rawResult)
+                    : null;
                 if (result == null) return const SizedBox.shrink();
                 final accuracy =
                     (result['accuracy'] as num?)?.toDouble() ?? 0.0;
