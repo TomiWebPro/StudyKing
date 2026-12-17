@@ -308,6 +308,14 @@ class IdleExecutor {
   @visibleForTesting
   Future<void> get persistenceComplete => _saveChain;
 
+  /// Attaches [box] as the persistence box without opening real Hive storage.
+  /// Lets tests exercise save failures (e.g. a box whose `put` throws) and
+  /// assert that enqueue reports them to the caller (issue #1643).
+  @visibleForTesting
+  void attachBox(Box<dynamic> box) {
+    _box = box;
+  }
+
   /// Completes once the in-flight [init()] (box open + queue restore) has
   /// finished. Lets tests deterministically await the fire-and-forget init()
   /// that [AgentFactory.create] invokes, so they can prove the box is opened by
@@ -459,9 +467,12 @@ class IdleExecutor {
     }
   }
 
-  Future<void> _saveToBox() async {
+  /// Writes the full queue to the box, reporting write failures instead of
+  /// swallowing them (issue #1643). Returns success when no box is attached
+  /// (e.g. tests), matching the previous no-op behaviour.
+  Future<Result<void>> _saveToBox() async {
     final box = _box;
-    if (box == null || !box.isOpen) return;
+    if (box == null || !box.isOpen) return Result.success(null);
     try {
       // The clear must fully complete before the puts start. Firing both
       // unawaited lets Hive's async keystore updates interleave, which
@@ -471,16 +482,27 @@ class IdleExecutor {
       for (final task in _queue) {
         await box.put(task.id, task.toPersistJson());
       }
+      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to persist idle tasks to box', e);
+      return Result.failure('Failed to persist idle tasks: $e');
     }
   }
 
-  /// Schedules an ordered box save. Saves run one after another, each writing
-  /// the full current state, so rapid successive mutations coalesce without
-  /// ever interleaving their writes. No-op when no box is open (e.g. tests).
-  void _persist() {
-    _saveChain = _saveChain.then((_) => _saveToBox());
+  /// Schedules an ordered box save and returns the outcome of THAT save.
+  /// Saves run one after another, each writing the full current state, so
+  /// rapid successive mutations coalesce without ever interleaving their
+  /// writes. No-op (success) when no box is open (e.g. tests): returning an
+  /// already-completed future keeps enqueue from adding a turn to the save
+  /// chain when there is nothing to write.
+  Future<Result<void>> _persist() {
+    final box = _box;
+    if (box == null || !box.isOpen) {
+      return Future<Result<void>>.value(Result.success(null));
+    }
+    final save = _saveChain.then((_) => _saveToBox());
+    _saveChain = save;
+    return save;
   }
 
   /// Evicts queued/persisted tasks matching [test] and persists the removal.
@@ -540,19 +562,46 @@ class IdleExecutor {
     _idleCheckTimer = null;
   }
 
-  Future<void> enqueue(
+  /// Enqueues a background task. The returned [Result] reports whether the
+  /// queued task was persisted to the box: a failure means the task will run
+  /// in-process but is lost on restart (issue #1643).
+  Future<Result<void>> enqueue(
     String description,
     Future<void> Function() task, {
     bool requiresHeavy = false,
     String? jobId,
     String? payload,
-  }) async {
+  }) {
     // If the fire-and-forget init() is still opening the box, wait for the
     // restore before touching the queue so this task cannot be wiped (or
     // overtaken) by it (issue #894). No-op when init was never called or
     // has already finished.
     final pendingInit = _initFuture;
-    if (pendingInit != null && !_initDone) await pendingInit;
+    if (pendingInit != null && !_initDone) {
+      return pendingInit.then((_) => _enqueueTask(
+            description,
+            task,
+            requiresHeavy: requiresHeavy,
+            jobId: jobId,
+            payload: payload,
+          ));
+    }
+    return _enqueueTask(
+      description,
+      task,
+      requiresHeavy: requiresHeavy,
+      jobId: jobId,
+      payload: payload,
+    );
+  }
+
+  Future<Result<void>> _enqueueTask(
+    String description,
+    Future<void> Function() task, {
+    required bool requiresHeavy,
+    String? jobId,
+    String? payload,
+  }) {
     final id = 'idle_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
     _queue.add(IdleTask(
       id: id,
@@ -566,11 +615,14 @@ class IdleExecutor {
     if (_queue.length > 50) {
       _queue.removeAt(0);
     }
-    _persist();
+    final persistence = _persist();
     _tryExecuteNext();
+    return persistence;
   }
 
-  Future<void> enqueuePrepTool(
+  /// Enqueues a prep tool. Like [enqueue], the returned [Result] reports
+  /// whether the queued task was persisted (issue #1643).
+  Future<Result<void>> enqueuePrepTool(
     String description,
     Future<Map<String, dynamic>> Function() task, {
     required bool requiresHeavy,
@@ -581,11 +633,50 @@ class IdleExecutor {
     int estimatedOutputTokens = 0,
     String? jobId,
     String? payload,
-  }) async {
+  }) {
     // Same init-pending guard as [enqueue] (issue #894): never touch the
     // queue while the restore is still in flight.
     final pendingInit = _initFuture;
-    if (pendingInit != null && !_initDone) await pendingInit;
+    if (pendingInit != null && !_initDone) {
+      return pendingInit.then((_) => _enqueuePrepTool(
+            description,
+            task,
+            requiresHeavy: requiresHeavy,
+            feature: feature,
+            taskType: taskType,
+            subjectId: subjectId,
+            estimatedInputTokens: estimatedInputTokens,
+            estimatedOutputTokens: estimatedOutputTokens,
+            jobId: jobId,
+            payload: payload,
+          ));
+    }
+    return _enqueuePrepTool(
+      description,
+      task,
+      requiresHeavy: requiresHeavy,
+      feature: feature,
+      taskType: taskType,
+      subjectId: subjectId,
+      estimatedInputTokens: estimatedInputTokens,
+      estimatedOutputTokens: estimatedOutputTokens,
+      jobId: jobId,
+      payload: payload,
+    );
+  }
+
+  Future<Result<void>> _enqueuePrepTool(
+    String description,
+    Future<Map<String, dynamic>> Function() task, {
+    required bool requiresHeavy,
+    required String feature,
+    required String taskType,
+    String? subjectId,
+    int estimatedInputTokens = 0,
+    int estimatedOutputTokens = 0,
+    String? jobId,
+    String? payload,
+  }) {
     final id = 'idle_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
     _queue.add(IdleTask(
       id: id,
@@ -604,8 +695,9 @@ class IdleExecutor {
     if (_queue.length > 50) {
       _queue.removeAt(0);
     }
-    _persist();
+    final persistence = _persist();
     _tryExecuteNext();
+    return persistence;
   }
 
   /// Visible so tests can advance deferred tasks without waiting on the

@@ -891,7 +891,7 @@ class CapturingIdleExecutor extends IdleExecutor {
   bool disposed = false;
 
   @override
-  Future<void> enqueuePrepTool(
+  Future<Result<void>> enqueuePrepTool(
     String description,
     Future<Map<String, dynamic>> Function() task, {
     required bool requiresHeavy,
@@ -912,10 +912,11 @@ class CapturingIdleExecutor extends IdleExecutor {
       estimatedInputTokens: estimatedInputTokens,
       estimatedOutputTokens: estimatedOutputTokens,
     ));
+    return Result.success(null);
   }
 
   @override
-  Future<void> enqueue(
+  Future<Result<void>> enqueue(
     String description,
     Future<void> Function() task, {
     bool requiresHeavy = false,
@@ -923,6 +924,7 @@ class CapturingIdleExecutor extends IdleExecutor {
     String? payload,
   }) async {
     capturedEnqueuedDescriptions.add(description);
+    return Result.success(null);
   }
 
   @override

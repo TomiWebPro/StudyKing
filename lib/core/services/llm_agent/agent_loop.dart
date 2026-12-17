@@ -642,7 +642,7 @@ class AgentLoop {
   ) async {
     assert(_idleExecutor != null, 'IdleExecutor must be wired to defer prep tools');
     final subjectId = args['subjectId'] as String?;
-    await _idleExecutor!.enqueuePrepTool(
+    final enqueued = await _idleExecutor!.enqueuePrepTool(
       '$toolName (preparation)',
       () async {
         final result = await tool.execute(args);
@@ -657,7 +657,14 @@ class AgentLoop {
       estimatedInputTokens: tool.estimatedInputTokens,
       estimatedOutputTokens: tool.estimatedOutputTokens,
     );
-    _logger.d('Deferred prep tool "$toolName" to IdleExecutor for off-period execution');
+    if (enqueued.isFailure) {
+      _logger.w(
+        'Deferred prep tool "$toolName" could not be persisted; '
+        'it will run in this process but is lost on restart: ${enqueued.error}',
+      );
+    } else {
+      _logger.d('Deferred prep tool "$toolName" to IdleExecutor for off-period execution');
+    }
   }
 
   String _buildAgentSystemPrompt(String basePrompt) {
