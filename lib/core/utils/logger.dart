@@ -38,7 +38,10 @@ class Logger {
     }
   }
 
-  static bool _verbose = false;
+  /// Debug logging follows the build mode: enabled in debug builds (where
+  /// the 40+ `.d()` call sites are meant to aid diagnosis) and suppressed in
+  /// release builds unless [setVerbose] explicitly overrides it (#1378).
+  static bool _verbose = kDebugMode;
 
   static void setVerbose(bool v) => _verbose = v;
 

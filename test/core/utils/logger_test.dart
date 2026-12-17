@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -11,6 +12,12 @@ void main() {
 
     test('has correct tag', () {
       expect(logger.tag, equals('TestTag'));
+    });
+
+    test('debug logging defaults to the build mode (#1378)', () {
+      // Runs first: no setVerbose call has changed the default yet. Debug
+      // logs must be on in debug builds and off in release builds.
+      expect(Logger.shouldLog(LogLevel.debug), kDebugMode);
     });
 
     test('setVerbose changes verbose state', () {
