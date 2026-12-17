@@ -629,8 +629,8 @@ class AppLocalizationsEs extends AppLocalizations {
   String get cancel => 'Cancelar';
 
   @override
-  String selectAvatar(String iconKey) {
-    return 'Seleccionar avatar $iconKey';
+  String selectAvatar(String avatarName) {
+    return 'Seleccionar avatar $avatarName';
   }
 
   @override
@@ -6593,6 +6593,27 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get backupEncryptionPasswordHint => 'Dejar vacío sin cifrado';
+
+  @override
+  String get backupPasswordConfirm => 'Confirmar contraseña';
+
+  @override
+  String get backupPasswordMismatch => 'Las contraseñas no coinciden';
+
+  @override
+  String backupPasswordTooShort(int minLength) {
+    return 'Usa al menos $minLength caracteres';
+  }
+
+  @override
+  String get showPassword => 'Mostrar contraseña';
+
+  @override
+  String get hidePassword => 'Ocultar contraseña';
+
+  @override
+  String get backupUnavailableOnWeb =>
+      'La copia de seguridad y la restauración no están disponibles en la versión web. Usa la app móvil o de escritorio.';
 
   @override
   String get practiceTheseTopics => 'Practicar estos temas';
