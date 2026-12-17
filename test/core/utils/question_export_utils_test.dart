@@ -181,7 +181,8 @@ void main() {
       );
       expect(result.isSuccess, true);
       final export = result.data!;
-      expect(export.fileName, QuestionExportUtils.csvFileName);
+      expect(export.fileName, startsWith('questions_export'));
+      expect(export.fileName, endsWith('.csv'));
       expect(export.mimeType, QuestionExportUtils.csvMimeType);
       expect(export.path, isNotNull);
 
@@ -232,7 +233,8 @@ void main() {
       );
       expect(result.isSuccess, true);
       final export = result.data!;
-      expect(export.fileName, QuestionExportUtils.jsonFileName);
+      expect(export.fileName, startsWith('questions_export'));
+      expect(export.fileName, endsWith('.json'));
       expect(export.mimeType, QuestionExportUtils.jsonMimeType);
       expect(export.path, isNotNull);
 
@@ -258,6 +260,51 @@ void main() {
       expect(result.isSuccess, true);
       final content = await File(result.data!.path!).readAsString();
       expect(content, '[]');
+    });
+
+    // #2206: a fire-and-forget second export used to overwrite the file a
+    // first share sheet might still be reading, sending the wrong dataset.
+    test('consecutive CSV exports use distinct paths and keep the first file',
+        () async {
+      final first = await QuestionExportUtils.exportAsCsv(
+        [sampleQuestion],
+        directory: tmpDir,
+      );
+      final firstContent = await File(first.data!.path!).readAsString();
+      final second = await QuestionExportUtils.exportAsCsv(
+        [aiQuestion],
+        directory: tmpDir,
+      );
+
+      expect(second.isSuccess, true);
+      expect(second.data!.path, isNot(first.data!.path));
+      expect(await File(first.data!.path!).readAsString(), firstContent);
+      expect(firstContent, contains('What is 2+2?'));
+      expect(firstContent, isNot(contains('Explain photosynthesis')));
+      expect(
+        await File(second.data!.path!).readAsString(),
+        contains('Explain photosynthesis'),
+      );
+    });
+
+    test('consecutive JSON exports use distinct paths and keep the first file',
+        () async {
+      final first = await QuestionExportUtils.exportAsJson(
+        [sampleQuestion],
+        directory: tmpDir,
+      );
+      final firstContent = await File(first.data!.path!).readAsString();
+      final second = await QuestionExportUtils.exportAsJson(
+        [aiQuestion],
+        directory: tmpDir,
+      );
+
+      expect(second.isSuccess, true);
+      expect(second.data!.path, isNot(first.data!.path));
+      expect(await File(first.data!.path!).readAsString(), firstContent);
+      expect(firstContent, contains('q_test_1'));
+      expect(firstContent, isNot(contains('q_ai_2')));
+      expect(await File(second.data!.path!).readAsString(), contains('q_ai_2'));
     });
 
     test('exportAsCsv escapes commas and quotes in text', () async {
@@ -362,6 +409,8 @@ void main() {
         final params = sharePlatform.calls.single;
         expect(params.files!.single.path, export.path);
         expect(params.sharePositionOrigin, const Rect.fromLTWH(10, 20, 30, 40));
+        // The written export is removed once the share sheet is done.
+        expect(await File(export.path!).exists(), false);
       });
 
       test(
