@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/planner/data/models/student_availability_model.dart';
@@ -1142,6 +1144,10 @@ class _FakeConflictPlannerService extends PlannerService {
     this.conflictResult = false,
     this.conflictShouldFail = false,
   }) : super(fixedStudentId: 'test');
+
+  @override
+  Future<Result<List<Session>>> getScheduledLessons() async =>
+      Result.success(const []);
 
   @override
   Future<Result<bool>> hasSchedulingConflict({

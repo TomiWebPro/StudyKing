@@ -6,14 +6,19 @@ import '../../../l10n/generated/app_localizations.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
+import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/providers/shared_providers.dart'
     show localeProvider, l10nProvider, settingsProvider;
 import 'package:studyking/core/providers/app_providers.dart' show planOrchestratorProvider, notificationServiceProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider, modelRouterProvider;
 import 'package:studyking/core/providers/idle_executor_providers.dart' show idleExecutorProvider;
 import 'package:studyking/features/lessons/providers/lesson_providers.dart' show lessonAgentServiceProvider;
 import '../../../core/services/plan_adherence_orchestrator.dart';
 import '../../../core/services/missed_minutes_calculator.dart';
+import '../../../core/services/llm/model_router.dart' show LlmTaskType;
+import '../services/planner_advisor_strategy.dart';
+import '../services/llm_planner_advisor_strategy.dart';
 import '../../../core/utils/study_utils.dart';
 import '../../../core/utils/clock.dart';
 import '../../../core/utils/time_utils.dart';
@@ -27,6 +32,27 @@ export 'adherence_providers.dart' show AdherenceSummaryData, TodayAdherenceData,
 
 final _logger = const Logger('PlannerProviders');
 
+/// LLM-backed planner advisor: estimates workload and suggests a learning
+/// pathway while a plan is generated. Wired into [plannerServiceProvider] so
+/// the advisor pipeline is live and its output lands in the plan metadata
+/// (`advisor_analysis`), where [PlanSummaryCard] shows it.
+final plannerAdvisorProvider = Provider<PlannerAdvisorStrategy>((ref) {
+  final locale = ref.watch(localeProvider);
+  return LlmPlannerAdvisorStrategy(
+    llmService: ref.watch(llmServiceProvider),
+    modelId: ref.watch(modelRouterProvider).resolve(LlmTaskType.mentor),
+    localeName: locale.languageCode,
+  );
+});
+
+/// Hive-backed store for the student's availability (study days, preferred
+/// hours, max sessions/day, blackout dates). Overridable in tests with an
+/// in-memory fake so no Hive I/O is needed.
+final studentAvailabilityRepositoryProvider =
+    Provider<StudentAvailabilityRepository>((ref) {
+  return StudentAvailabilityRepository();
+});
+
 final plannerServiceProvider = Provider<PlannerService>((ref) {
   final locale = ref.watch(localeProvider);
   final l10n = ref.watch(l10nProvider);
@@ -38,6 +64,7 @@ final plannerServiceProvider = Provider<PlannerService>((ref) {
     l10n: l10n,
     notificationService: ref.watch(notificationServiceProvider),
     dailyCapMinutesProvider: () => ref.read(settingsProvider).dailyCapMinutes,
+    advisor: ref.watch(plannerAdvisorProvider),
   );
 });
 

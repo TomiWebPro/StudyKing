@@ -260,6 +260,9 @@ void main() {
         // Read-only daily-plan lookup (#1480): reads the active plan via the
         // planner service, the same dependency as create/modify_plan above.
         'lib/features/mentor/services/tools/get_daily_plan_tool.dart',
+        // Roadmap mutation tool (#1479): reads/updates roadmaps via the
+        // planner service, the same dependency as create/modify_plan tools.
+        'lib/features/mentor/services/tools/update_roadmap_tool.dart',
         'lib/features/mentor/services/tools/create_practice_session_tool.dart',
         'lib/features/mentor/services/tools/schedule_lesson_tool.dart',
         'lib/features/mentor/services/tools/get_syllabus_structure_tool.dart',
