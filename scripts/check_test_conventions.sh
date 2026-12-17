@@ -16,6 +16,14 @@ REPO="$(dirname "$HERE")"
 cd "$REPO"
 EXIT_CODE=0
 
+# --class-gate runs only the vacuous-test class gate (sections 5-6) so CI can
+# enforce it without inheriting the legacy Hive.init backlog of section 3.
+CLASS_GATE_ONLY=0
+if [ "${1:-}" = "--class-gate" ]; then
+  CLASS_GATE_ONLY=1
+fi
+
+if [ "$CLASS_GATE_ONLY" -eq 0 ]; then
 echo "=== Test Convention Check ==="
 
 # ---- 1. No mockito/mocktail imports ----
@@ -150,6 +158,122 @@ if [ "$MISSING" -eq 0 ]; then
   echo "  PASS: All source files have corresponding test files."
 else
   echo "  FAIL: $MISSING source file(s) missing test files."
+  EXIT_CODE=1
+fi
+fi # end of legacy sections (skipped with --class-gate)
+
+# ---- 5-6. Vacuous-test class gate ----
+# Detects the two generator patterns behind the vacuous-test class
+# (#1682/#1718/#1585):
+#   5. test()/testWidgets() blocks with no expect()/expectLater()/fail().
+#   6. provider test blocks whose every expect() is a construction check
+#      (isA<>/isNotNull only).
+# Both are heuristic (AST-less), so existing offenders are recorded in
+# scripts/test_conventions_baseline.txt and the gate ratchets: it fails on
+# NEW or INCREASED offenders per file, never on the recorded backlog.
+if [ "$CLASS_GATE_ONLY" -eq 1 ]; then
+  echo "=== Vacuous-test class gate ==="
+fi
+
+echo "--- 5. Checking for assertion-free test blocks ---"
+echo "--- 6. Checking provider blocks that only assert construction ---"
+VACUOUS_AWK_FILE="$(mktemp)"
+PROVIDER_AWK_FILE="$(mktemp)"
+trap 'rm -f "$VACUOUS_AWK_FILE" "$PROVIDER_AWK_FILE"' EXIT
+
+cat > "$VACUOUS_AWK_FILE" <<'AWK'
+# Reports VACUOUS <file> for each test()/testWidgets() block with no
+# expect()/expectLater()/fail() call. Blocks are delimited by brace balance
+# from their registration line; comments are ignored.
+FNR == 1 { inblock = 0; local = 0 }
+{
+  line = $0
+  is_comment = (line ~ /^[[:space:]]*\/\//)
+  tmp = line; opened = gsub(/{/, "{", tmp)
+  tmp = line; closed = gsub(/}/, "}", tmp)
+  if (!inblock && !is_comment && line ~ /(^|[^A-Za-z_])(test|testWidgets)\(/) {
+    inblock = 1; local = opened - closed; started_body = (local > 0)
+    has_assertion = (line ~ /(expect|expectLater|fail)\(/)
+  } else if (inblock) {
+    local += opened - closed
+    if (local > 0) started_body = 1
+    if (line ~ /(expect|expectLater|fail)\(/) has_assertion = 1
+    if (started_body && local <= 0) {
+      if (!has_assertion) printf "VACUOUS %s\n", FILENAME
+      inblock = 0
+    }
+  }
+}
+AWK
+
+cat > "$PROVIDER_AWK_FILE" <<'AWK'
+# Reports WEAK-PROVIDER <file> for each test block in a provider test file
+# whose every expect() is a construction check (isA<>/isNotNull alone).
+FNR == 1 { inblock = 0; local = 0 }
+{
+  line = $0
+  is_comment = (line ~ /^[[:space:]]*\/\//)
+  tmp = line; opened = gsub(/{/, "{", tmp)
+  tmp = line; closed = gsub(/}/, "}", tmp)
+  if (!inblock && !is_comment && line ~ /(^|[^A-Za-z_])(test|testWidgets)\(/) {
+    inblock = 1; local = opened - closed; started_body = (local > 0)
+    nexpect = 0; nweak = 0; nstrong = 0
+  } else if (inblock) {
+    local += opened - closed
+    if (local > 0) started_body = 1
+    if (line ~ /expectLater\(/ || line ~ /expect\(/) {
+      nexpect++
+      if ((line ~ /isA</ || line ~ /isNotNull/) && !(line ~ /(equals|isTrue|isFalse|hasLength|contains|greaterThan|lessThan|throwsA|isNull|findsOne|findsN|findsNothing|same\(|predicate|closeTo|inInclusiveRange|startsWith|endsWith|isNotEmpty|isEmpty|isNot\()/)) nweak++; else nstrong++
+    }
+    if (line ~ /fail\(/) nstrong++
+    if (started_body && local <= 0) {
+      if (nexpect > 0 && nstrong == 0 && nweak > 0) printf "WEAK-PROVIDER %s\n", FILENAME
+      inblock = 0
+    }
+  }
+}
+AWK
+
+CLASS_REPORT="$(
+  {
+    find test -name '*_test.dart' -print0 |
+      xargs -0 -n 100 awk -f "$VACUOUS_AWK_FILE" || true
+    find test -path '*providers*' -name '*_test.dart' -print0 |
+      xargs -0 -n 100 awk -f "$PROVIDER_AWK_FILE" || true
+  }
+)"
+BASELINE="scripts/test_conventions_baseline.txt"
+_ratchet_failed=0
+if [ ! -f "$BASELINE" ]; then
+  echo "  FAIL: missing $BASELINE"
+  EXIT_CODE=1
+else
+  actual_counts="$(printf '%s\n' "$CLASS_REPORT" | awk 'NF {counts[$1" "$2]++} END {for (k in counts) print k, counts[k]}' | sort)"
+  while read -r kind file count; do
+    [ -z "${kind:-}" ] && continue
+    baseline_count="$(awk -v k="$kind" -v f="$file" '$1==k && $2==f {print $3}' "$BASELINE" | head -n1)"
+    if [ -z "$baseline_count" ]; then
+      echo "  NEW: $kind in $file ($count block(s)) - fix the test, don't baseline it"
+      _ratchet_failed=1
+    elif [ "$count" -gt "$baseline_count" ]; then
+      echo "  REGRESSED: $kind in $file ($count > baseline $baseline_count)"
+      _ratchet_failed=1
+    fi
+  done <<< "$actual_counts"
+
+  while read -r kind file count; do
+    case "${kind:-}" in ''|'#'*) continue ;; esac
+    if ! printf '%s\n' "$actual_counts" | awk -v k="$kind" -v f="$file" '$1==k && $2==f {found=1} END {exit !found}'; then
+      echo "  note: baseline entry no longer detected ($kind $file $count) - lower it when convenient"
+    fi
+  done < "$BASELINE"
+
+  if [ "$_ratchet_failed" -eq 0 ]; then
+    echo "  PASS: No new assertion-free or construction-only test blocks."
+  else
+    echo "  FAIL: New vacuous test blocks detected (see above)."
+    EXIT_CODE=1
+  fi
 fi
 
 # ---- Summary ----

@@ -27,6 +27,11 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      # Ratcheted vacuous-test gate (assertion-free blocks + provider blocks
+      # that only assert construction) against scripts/test_conventions_baseline.txt.
+      - name: Check test conventions
+        run: bash scripts/check_test_conventions.sh --class-gate
+
       - name: Install JUnit report converter
         run: dart pub global activate junitreport
 

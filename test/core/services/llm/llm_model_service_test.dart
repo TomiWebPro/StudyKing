@@ -313,7 +313,9 @@ void main() {
         ];
         final service = ModelListingService(apiKey: 'key');
         final result = service.getModelById('model1', models);
-        expect(result, isNotNull);
+        // First match wins: the duplicate must not shadow the original.
+        expect(result?.name, equals('Model 1'));
+        expect(result?.provider, equals('Provider A'));
       });
     });
 
