@@ -5517,6 +5517,22 @@
   "@dismissAllMissed": {
     "description": "Botón para descartar todas las lecciones perdidas"
   },
+  "dismissSession": "Descartar sesión",
+  "@dismissSession": {
+    "description": "Acción de fila para descartar una sesión obsoleta"
+  },
+  "dismissStaleSessionConfirmation": "¿Está seguro de que desea descartar esta sesión? Se marcará como completada con el tiempo que ha estudiado hasta ahora.",
+  "@dismissStaleSessionConfirmation": {
+    "description": "Cuerpo de confirmación al descartar una sesión obsoleta"
+  },
+  "dismiss": "Descartar",
+  "@dismiss": {
+    "description": "Botón afirmativo que descarta la sesión obsoleta"
+  },
+  "keepSession": "Conservar sesión",
+  "@keepSession": {
+    "description": "Botón negativo que conserva la sesión obsoleta"
+  },
   "missedLessonsCount": "Lecciones Perdidas ({count})",
   "@missedLessonsCount": {
     "description": "Section header for missed lessons with count",

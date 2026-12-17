@@ -775,6 +775,101 @@ void main() {
         expect(result.data, isNull);
       });
 
+      test('minutes-only target day with no activity classifies as low', () async {
+        final now = DateTime.now();
+        planRepo.storedPlan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: now,
+          dailyPlans: [
+            DailyPlan(
+              date: now,
+              dayNumber: 1,
+              priorityTopics: [],
+              reviewQuestionIds: [],
+              stretchGoalQuestionIds: [],
+              targetQuestions: 0,
+              targetMinutes: 45,
+            ),
+          ],
+          summary: PlanSummary(
+            totalQuestions: 0, totalMinutes: 45, newTopics: 1,
+            reviewTopics: 0, estimatedCoverage: 0.1, focusAreas: [],
+          ),
+          recommendations: [],
+        );
+
+        final result = await adapter.getDailyAdherenceFeedback('student-1');
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNotNull);
+        expect(result.data, contains('redistributing'));
+      });
+
+      test('questions-only target day with no activity classifies as low', () async {
+        final now = DateTime.now();
+        planRepo.storedPlan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: now,
+          dailyPlans: [
+            DailyPlan(
+              date: now,
+              dayNumber: 1,
+              priorityTopics: [],
+              reviewQuestionIds: [],
+              stretchGoalQuestionIds: [],
+              targetQuestions: 10,
+              targetMinutes: 0,
+            ),
+          ],
+          summary: PlanSummary(
+            totalQuestions: 10, totalMinutes: 0, newTopics: 1,
+            reviewTopics: 0, estimatedCoverage: 0.1, focusAreas: [],
+          ),
+          recommendations: [],
+        );
+
+        final result = await adapter.getDailyAdherenceFeedback('student-1');
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNotNull);
+        expect(result.data, contains('redistributing'));
+      });
+
+      test('minutes-only target renormalizes the ratio instead of assuming full questions credit', () async {
+        final now = DateTime.now();
+        planRepo.storedPlan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: now,
+          dailyPlans: [
+            DailyPlan(
+              date: now,
+              dayNumber: 1,
+              priorityTopics: [],
+              reviewQuestionIds: [],
+              stretchGoalQuestionIds: [],
+              targetQuestions: 0,
+              targetMinutes: 45,
+            ),
+          ],
+          summary: PlanSummary(
+            totalQuestions: 0, totalMinutes: 45, newTopics: 1,
+            reviewTopics: 0, estimatedCoverage: 0.1, focusAreas: [],
+          ),
+          recommendations: [],
+        );
+        // 30/45 = 0.667 -> partial; the old 60/40 blend scored 0.8 and
+        // returned null because the unplanned questions dimension counted 1.0.
+        await adherenceRepo.create(PlanAdherenceModel(
+          id: 'fb_minutes_only', studentId: 'student-1', date: now.dateOnly,
+          plannedMinutes: 45, actualMinutes: 30,
+          plannedQuestions: 0, actualQuestions: 0,
+          adherenceScore: 0.667,
+        ));
+
+        final result = await adapter.getDailyAdherenceFeedback('student-1');
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNotNull);
+        expect(result.data, contains('catch up'));
+      });
+
       test('returns low adherence feedback when ratio < 0.3', () async {
         final now = DateTime.now();
         planRepo.storedPlan = PersonalLearningPlan(

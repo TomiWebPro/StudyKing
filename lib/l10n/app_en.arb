@@ -5544,6 +5544,22 @@
   "@dismissAllMissed": {
     "description": "Button to dismiss all missed lessons"
   },
+  "dismissSession": "Dismiss session",
+  "@dismissSession": {
+    "description": "Row action to dismiss a single stale session"
+  },
+  "dismissStaleSessionConfirmation": "Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.",
+  "@dismissStaleSessionConfirmation": {
+    "description": "Confirmation body when dismissing a stale session"
+  },
+  "dismiss": "Dismiss",
+  "@dismiss": {
+    "description": "Affirmative button that dismisses the stale session"
+  },
+  "keepSession": "Keep session",
+  "@keepSession": {
+    "description": "Negative button that keeps the stale session"
+  },
   "missedLessonsCount": "Missed Lessons ({count})",
   "@missedLessonsCount": {
     "description": "Section header for missed lessons with count",

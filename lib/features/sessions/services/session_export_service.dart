@@ -51,9 +51,12 @@ class SessionExportService {
       final startStr = s.startTime.toIso8601String();
       final endStr = s.endTime?.toIso8601String() ?? '';
       final durationMin = (s.actualDurationMs / msPerMinute).toStringAsFixed(1);
+      // Undefined, not zero: a session with no answered questions must not
+      // read as "everything wrong" in spreadsheets. Matches the PDF's '-'
+      // token (#2407); CSV stays invariant en for answered sessions.
       final accuracy = s.questionsAnswered > 0
           ? ((s.correctAnswers / s.questionsAnswered) * 100).toStringAsFixed(1)
-          : '0.0';
+          : '-';
 
       final plannedDuration = s.plannedDurationMinutes?.toString() ?? '';
       buffer.writeln(

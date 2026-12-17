@@ -1200,13 +1200,19 @@ void main() {
 
       // The stale session shows its banner and the dismiss affordance.
       expect(find.text('Not completed'), findsOneWidget);
-      expect(find.widgetWithText(TextButton, 'Dismiss All Missed'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Dismiss session'), findsOneWidget);
 
-      await tester.tap(find.widgetWithText(TextButton, 'Dismiss All Missed'));
+      await tester.tap(find.widgetWithText(TextButton, 'Dismiss session'));
       await tester.pumpAndSettle();
 
-      // Confirm the dismissal dialog (ElevatedButton "Cancel").
-      await tester.tap(find.widgetWithText(ElevatedButton, 'Cancel'));
+      // The dialog must describe a session (not a lesson) and label the
+      // destructive action as dismissal, with a non-destructive keep (#2463).
+      expect(find.textContaining('dismiss this session'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Keep session'), findsOneWidget);
+      expect(find.textContaining('cancel this lesson'), findsNothing);
+
+      // Confirm the dismissal dialog (ElevatedButton "Dismiss").
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Dismiss'));
       await tester.pumpAndSettle();
 
       // Repository.save returned Result.failure: the session must still be
@@ -1224,9 +1230,9 @@ void main() {
 
       expect(find.text('Not completed'), findsOneWidget);
 
-      await tester.tap(find.widgetWithText(TextButton, 'Dismiss All Missed'));
+      await tester.tap(find.widgetWithText(TextButton, 'Dismiss session'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ElevatedButton, 'Cancel'));
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Dismiss'));
       await tester.pumpAndSettle();
 
       // The save succeeded and the session was marked completed, so the
@@ -1262,7 +1268,7 @@ void main() {
       // not be flagged stale or offered dismissal-as-completed.
       expect(find.byKey(const Key('running1')), findsOneWidget);
       expect(find.text('Not completed'), findsNothing);
-      expect(find.widgetWithText(TextButton, 'Dismiss All Missed'), findsNothing);
+      expect(find.widgetWithText(TextButton, 'Dismiss session'), findsNothing);
       // It is live, so no destructive delete is offered (#2657).
       expect(find.byIcon(Icons.delete_outline), findsNothing);
       expect(find.byIcon(Icons.timer_outlined), findsOneWidget);
@@ -1285,7 +1291,7 @@ void main() {
 
       expect(find.byKey(const Key('running2')), findsOneWidget);
       expect(find.text('Not completed'), findsNothing);
-      expect(find.widgetWithText(TextButton, 'Dismiss All Missed'), findsNothing);
+      expect(find.widgetWithText(TextButton, 'Dismiss session'), findsNothing);
     });
   });
 
