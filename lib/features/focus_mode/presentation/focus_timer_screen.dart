@@ -178,9 +178,22 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       if (settings.firstFocusVisit) {
         _showOnboarding = true;
         try {
-          ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(firstFocusVisit: false));
+          // Await the write and inspect the Result: the flag is only
+          // cleared once it actually persisted. A failure is logged (the
+          // flag stays true and the write retries next launch) instead of
+          // being silently discarded and re-showing onboarding forever
+          // (#1571, #2020).
+          final visitResult = await ref
+              .read(settingsProvider.notifier)
+              .updateSettings(const SettingsUpdate(firstFocusVisit: false));
+          if (visitResult.isFailure) {
+            _logger.w(
+              'Failed to persist first focus visit flag; onboarding will show again next launch',
+              visitResult.error,
+            );
+          }
         } catch (e) {
-          _logger.w('Failed to update first focus visit: $e');
+          _logger.w('Failed to update first focus visit', e);
         }
       }
 
@@ -254,6 +267,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   void _onSessionComplete(Session session) {
     if (!mounted) return;
+    _resetMidSessionCapCheck();
     setState(() {
       _completedSession = session;
       _inBreak = true;
@@ -375,6 +389,14 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         _checkMidSessionCap();
       }
     }
+  }
+
+  /// The mid-session cap checkpoint belongs to one session only:
+  /// [StudyTimerService] resets elapsed to 0 for every new session, so a
+  /// checkpoint left over from the previous session would suppress the
+  /// guard until the new session overtook it (#1561).
+  void _resetMidSessionCapCheck() {
+    _lastMidSessionCapCheckMs = 0;
   }
 
   void _startBreakTimer() {
@@ -553,6 +575,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         }
         return;
       }
+      // A fresh session restarts elapsed at 0; drop the previous
+      // session's cap checkpoint so the mid-session guard can fire again
+      // (#1561).
+      _resetMidSessionCapCheck();
       if (_sessionType != FocusSessionType.freeFocus) {
         await _captureMasteryBefore();
       }
@@ -768,6 +794,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         );
         return false;
       }
+      _resetMidSessionCapCheck();
       setState(() {});
       await _loadStats();
     }
@@ -1336,7 +1363,20 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     // mastery delta from the already-consumed baseline (#2700).
     if (_savingSummary) return;
     _savingSummary = true;
+    // Snapshot the practice window, subject and baseline before any
+    // await: the X button can clear the live fields mid-completion, and
+    // reading them afterwards would persist a 0-minute, subject-less
+    // session (#1620).
+    final startedAt = _inlinePracticeStartedAt ?? DateTime.now();
+    final practicedSubject = _inlinePracticeSubject;
+    final masteryBefore = Map<String, double>.of(_masteryBeforeValues);
     var studentId = ref.read(studentIdValueProvider);
+    // Capture every provider-backed dependency synchronously, while the
+    // widget is alive: awaiting them later must not touch a disposed
+    // ref when the user pops the screen mid-completion (#1620).
+    final studentIdFuture = studentId.isEmpty ? ref.read(studentIdProvider.future) : null;
+    final masteryService = ref.read(masteryGraphServiceProvider);
+    final focusSessionRepoFuture = ref.read(focusSessionRepositoryProvider.future);
     final now = DateTime.now();
     final accuracy = total > 0 ? correct / total : 0.0;
 
@@ -1344,10 +1384,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     Map<String, TopicPerformance> topicBreakdown = {};
 
     try {
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
+      if (studentIdFuture != null) {
+        studentId = await studentIdFuture;
       }
-      final masteryService = ref.read(masteryGraphServiceProvider);
 
       for (final entry in perTopic.entries) {
         final topicId = entry.key;
@@ -1365,7 +1404,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       if (currentWeakTopics.isSuccess && currentWeakTopics.data != null) {
         for (final topic in currentWeakTopics.data!) {
           final tid = topic.topicId;
-          final beforeValue = _masteryBeforeValues[tid] ?? 0.0;
+          final beforeValue = masteryBefore[tid] ?? 0.0;
           final afterValue = topic.accuracy;
           masteryChanges[tid] = afterValue - beforeValue;
         }
@@ -1377,55 +1416,59 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     // reuse stale pre-practice values as its baseline.
     _masteryBeforeValues = {};
 
-    if (mounted) {
-      // Persist the real inline-practice window (start captured when
-      // practice began) and the practiced subject — never a hardcoded
-      // 5-minute duration or topic IDs in the subject field.
-      final startedAt = _inlinePracticeStartedAt ?? now;
-      final focusSession = FocusSession(
-        id: 'focus_${now.millisecondsSinceEpoch}',
-        studentId: studentId,
-        startTime: startedAt,
-        endTime: now,
-        durationMinutes: now.difference(startedAt).inMinutes,
-        questionsAnswered: total,
-        correctAnswers: correct,
-        accuracy: accuracy,
-        subjectIds: _inlinePracticeSubject != null
-            ? <String>[_inlinePracticeSubject!.id]
-            : const <String>[],
-        masteryChanges: masteryChanges,
-        sessionType: _sessionType,
-        topicBreakdown: topicBreakdown,
-      );
+    // Persist first, regardless of widget lifetime: a completed practice
+    // must be recorded exactly once even when the user pops the screen
+    // during the awaits above (#1620).
+    final focusSession = FocusSession(
+      id: 'focus_${now.millisecondsSinceEpoch}',
+      studentId: studentId,
+      startTime: startedAt,
+      endTime: now,
+      durationMinutes: now.difference(startedAt).inMinutes,
+      questionsAnswered: total,
+      correctAnswers: correct,
+      accuracy: accuracy,
+      subjectIds: practicedSubject != null
+          ? <String>[practicedSubject.id]
+          : const <String>[],
+      masteryChanges: masteryChanges,
+      sessionType: _sessionType,
+      topicBreakdown: topicBreakdown,
+    );
 
-      try {
-        final repo = await ref.read(focusSessionRepositoryProvider.future);
-        final saveResult = await repo.save(focusSession);
-        if (saveResult.isFailure) {
-          _logger.w('Failed to persist focus session', saveResult.error);
-          if (mounted) {
-            final l10n = AppLocalizations.of(context)!;
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(l10n.somethingWentWrong)),
-            );
-          }
+    var saved = false;
+    try {
+      final repo = await focusSessionRepoFuture;
+      final saveResult = await repo.save(focusSession);
+      if (saveResult.isFailure) {
+        _logger.w('Failed to persist focus session', saveResult.error);
+        if (mounted) {
+          final l10n = AppLocalizations.of(context)!;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.somethingWentWrong)),
+          );
         }
-      } catch (e) {
-        _logger.w('Failed to persist focus session', e);
+      } else {
+        saved = true;
       }
+    } catch (e) {
+      _logger.w('Failed to persist focus session', e);
+    }
 
-      if (mounted) {
-        setState(() {
-          _inlinePracticeActive = false;
-          _inlinePracticeSubject = null;
-          _inlinePracticeStartedAt = null;
+    if (mounted) {
+      setState(() {
+        _inlinePracticeActive = false;
+        _inlinePracticeSubject = null;
+        _inlinePracticeStartedAt = null;
+        // Only publish a session that actually persisted: a failed save
+        // must never render as the latest practice in the summary (#2018).
+        if (saved) {
           _lastFocusSession = focusSession;
-        });
-      }
+        }
+      });
+      await _loadDueCounts();
     }
     _savingSummary = false;
-    _loadDueCounts();
   }
 
   Widget _buildBreakView(ThemeData theme, ColorScheme cs, AppLocalizations l10n) {
@@ -1535,6 +1578,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                           );
                           return;
                         }
+                        _resetMidSessionCapCheck();
                         setState(() {});
                         _loadStats();
                       } finally {
