@@ -32,8 +32,10 @@ import 'package:studyking/features/subjects/providers/subject_repository_provide
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider;
 import 'package:studyking/features/practice/services/exam_session_service.dart';
+import 'package:studyking/features/practice/services/mistake_review_service.dart';
 import 'package:studyking/features/practice/services/practice_data_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
+import 'package:studyking/features/practice/presentation/widgets/mistake_review_widget.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_empty_state.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_grid.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_sheet.dart';
@@ -98,6 +100,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   static final Logger _logger = const Logger('PracticeScreen');
   late final PracticeDataService _dataService;
   late final SpacedRepetitionService _srService;
+  late final MistakeReviewService _mistakeReviewService;
   late final QuestionRepository _questionRepo;
   late final StudentIdService _studentIdService;
   late final SessionRepository _sessionRepo;
@@ -132,6 +135,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   void initState() {
     super.initState();
     _srService = ref.read(spacedRepetitionServiceProvider);
+    _mistakeReviewService = ref.read(mistakeReviewServiceProvider);
     _questionRepo = ref.read(questionRepositoryProvider);
     _studentIdService = ref.read(studentIdServiceProvider);
     _sessionRepo = ref.read(sessionRepositoryProvider);
@@ -974,6 +978,69 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     );
   }
 
+  /// Opens the review of uncorrected mistakes from earlier sessions
+  /// (#2898): with one subject go straight in, otherwise ask which subject.
+  void _openPendingMistakeReview() {
+    if (_subjects.isEmpty) return;
+    if (_subjects.length == 1) {
+      _reviewPendingMistakes(_subjects.first);
+      return;
+    }
+    SubjectSelectionSheet.show(
+      context,
+      subjects: _subjects,
+      onSubjectSelected: _reviewPendingMistakes,
+    );
+  }
+
+  Future<void> _reviewPendingMistakes(Subject subject) async {
+    final studentId = _studentIdService.getStudentId().data ?? '';
+    final result = await _mistakeReviewService.getPendingMistakes(
+      studentId: studentId,
+      subjectId: subject.id,
+    );
+    if (!mounted) return;
+    if (result.isFailure) {
+      _logger.w('Failed to load pending mistakes', result.error);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+      );
+      return;
+    }
+    final mistakes = result.data ?? [];
+    if (mistakes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.noMistakesToReview)),
+      );
+      return;
+    }
+    MistakeReviewWidget.show(
+      context,
+      mistakes: mistakes,
+      onRedo: () {
+        Navigator.pop(context);
+        _startPendingMistakeRedo(subject, mistakes);
+      },
+      onDismiss: () => Navigator.pop(context),
+    );
+  }
+
+  /// Launches a focused redo session with the questions behind [mistakes],
+  /// so mistakes from earlier sessions become practice instead of dead ends.
+  void _startPendingMistakeRedo(Subject subject, List<MistakeEntry> mistakes) {
+    final redoQuestions = _mistakeReviewService.extractRedoQuestions(mistakes);
+    if (redoQuestions.isEmpty) return;
+    Navigator.pushNamed(
+      context,
+      AppRoutes.practiceSession,
+      arguments: PracticeSessionArgs(
+        subjectId: subject.id,
+        orderedQuestionIds: redoQuestions.map((q) => q.id).toList(),
+        questionCount: redoQuestions.length,
+      ),
+    ).then((result) => _onSessionResult(result as PracticeSessionResult?));
+  }
+
   Future<void> _showTopicSelector() async {
     final l10n = AppLocalizations.of(context)!;
     try {
@@ -1538,6 +1605,13 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         title: l10n.atRiskQuestions,
         description: l10n.atRiskQuestionsDescription,
         onTap: _startAtRiskPractice,
+      ),
+      _ExtraModeCard(
+        icon: Icons.refresh,
+        iconColor: Theme.of(context).colorScheme.error,
+        title: l10n.reviewPendingMistakes,
+        description: l10n.reviewPendingMistakesDescription,
+        onTap: _openPendingMistakeReview,
       ),
       _ExtraModeCard(
         icon: Icons.quiz_outlined,
