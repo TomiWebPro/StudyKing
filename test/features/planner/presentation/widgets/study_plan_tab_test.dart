@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
@@ -9,15 +10,32 @@ import 'package:studyking/features/planner/data/models/personal_learning_plan_mo
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
+import 'package:studyking/features/planner/data/models/student_availability_model.dart';
+import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/planner/presentation/widgets/study_plan_tab.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../helpers/locale_switch_harness.dart';
 
 class _FakePlannerService extends PlannerService {
   _FakePlannerService() : super(lessonAgentService: null, localeName: 'en');
+
+  int generatePlanCallCount = 0;
+
+  @override
+  Future<Result<PersonalLearningPlan?>> generatePlan({
+    required String course,
+    required int daysValue,
+    required int hoursValue,
+    String? name,
+  }) async {
+    generatePlanCallCount++;
+    return Result.success(null);
+  }
 
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
@@ -55,12 +73,20 @@ class _FakePlannerService extends PlannerService {
   }
 }
 
-Widget buildApp(Widget widget, {SubjectRepository? subjects}) {
+Widget buildApp(
+  Widget widget, {
+  SubjectRepository? subjects,
+  TopicRepository? topics,
+  PlannerService? planner,
+}) {
   return ProviderScope(
     overrides: [
-      plannerServiceProvider.overrideWithValue(_FakePlannerService()),
+      plannerServiceProvider.overrideWithValue(planner ?? _FakePlannerService()),
+      studentAvailabilityRepositoryProvider
+          .overrideWithValue(_FakeAvailabilityRepository()),
       if (subjects != null)
         subjectRepositoryProvider.overrideWithValue(subjects),
+      if (topics != null) topicRepositoryProvider.overrideWithValue(topics),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -101,6 +127,40 @@ class _ThrowingSubjectRepository extends SubjectRepository {
   Future<Result<List<Subject>>> getAll() async {
     throw Exception('Failed to load subjects');
   }
+}
+
+class _FakeAvailabilityRepository extends StudentAvailabilityRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<StudentAvailabilityModel?>> getByStudent(
+    String studentId,
+  ) async =>
+      Result.success(null);
+}
+
+class _TopicList extends TopicRepository {  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async =>
+      Result.success([
+        Topic(
+          id: 't1',
+          subjectId: subjectId,
+          title: 'Introduction',
+          description: '',
+          syllabusText: '',
+        ),
+        Topic(
+          id: 't2',
+          subjectId: subjectId,
+          title: 'Advanced',
+          description: '',
+          syllabusText: '',
+        ),
+      ]);
 }
 
 void main() {
@@ -178,6 +238,94 @@ void main() {
     });
   });
 
+  group('StudyPlanTab - workload feasibility', () {
+    Future<void> fillForm(WidgetTester tester) async {
+      final fields = find.byWidgetPredicate(
+        (w) => w is TextField && w.keyboardType == TextInputType.number,
+      );
+      await tester.enterText(fields.first, '1'); // days
+      await tester.enterText(fields.last, '1'); // hours per day
+    }
+
+    testWidgets('warns before generating an unrealistic plan', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 1200);
+      addTearDown(tester.view.reset);
+      final planner = _FakePlannerService();
+      await tester.pumpWidget(buildApp(
+        const StudyPlanTab(),
+        subjects: _SubjectList(),
+        topics: _TopicList(),
+        planner: planner,
+      ));
+      await tester.pumpAndSettle();
+
+      await fillForm(tester);
+      final generate = find.widgetWithText(FilledButton, 'Generate Plan');
+      await tester.ensureVisible(generate);
+      await tester.tap(generate);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Check your plan'), findsOneWidget);
+      expect(find.textContaining('too ambitious'), findsOneWidget);
+      expect(planner.generatePlanCallCount, 0,
+          reason: 'nothing is generated while the warning is open');
+    });
+
+    testWidgets('cancelling the warning does not generate a plan',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 1200);
+      addTearDown(tester.view.reset);
+      final planner = _FakePlannerService();
+      await tester.pumpWidget(buildApp(
+        const StudyPlanTab(),
+        subjects: _SubjectList(),
+        topics: _TopicList(),
+        planner: planner,
+      ));
+      await tester.pumpAndSettle();
+
+      await fillForm(tester);
+      final generate = find.widgetWithText(FilledButton, 'Generate Plan');
+      await tester.ensureVisible(generate);
+      await tester.tap(generate);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Let me adjust'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Check your plan'), findsNothing);
+      expect(planner.generatePlanCallCount, 0);
+    });
+
+    testWidgets('confirming the warning generates the plan anyway',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 1200);
+      addTearDown(tester.view.reset);
+      final planner = _FakePlannerService();
+      await tester.pumpWidget(buildApp(
+        const StudyPlanTab(),
+        subjects: _SubjectList(),
+        topics: _TopicList(),
+        planner: planner,
+      ));
+      await tester.pumpAndSettle();
+
+      await fillForm(tester);
+      final generate = find.widgetWithText(FilledButton, 'Generate Plan');
+      await tester.ensureVisible(generate);
+      await tester.tap(generate);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Generate anyway'));
+      await tester.pumpAndSettle();
+
+      expect(planner.generatePlanCallCount, 1);
+    });
+  });
+
   group('StudyPlanTab - locale switch', () {
     testWidgets('a failed subject lookup can be retried', (tester) async {
       final subjects = _RecoveringSubjectRepository();
@@ -201,6 +349,8 @@ void main() {
           child: ProviderScope(
             overrides: [
               plannerServiceProvider.overrideWithValue(_FakePlannerService()),
+              studentAvailabilityRepositoryProvider
+                  .overrideWithValue(_FakeAvailabilityRepository()),
               subjectRepositoryProvider.overrideWithValue(
                 _ThrowingSubjectRepository(),
               ),

@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/mentor/services/tools/modify_plan_tool.dart';
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'test_helpers.dart';
 
@@ -597,6 +598,132 @@ void main() {
         isTrue,
         reason: 'expected logged output to include underlying exception',
       );
+    });
+
+    group('change_syllabus_target', () {
+      late FakePlannerService syllabusPlanner;
+
+      setUp(() {
+        syllabusPlanner = FakePlannerService(
+          samplePlanWithGoals(goals: const [
+            SyllabusGoal(
+              subjectId: 'subj-1',
+              subjectTitle: 'Algebra',
+              targetHoursPerDay: 1,
+            ),
+            SyllabusGoal(
+              subjectId: 'subj-2',
+              subjectTitle: 'Physics',
+              targetHoursPerDay: 2,
+            ),
+          ]),
+        );
+      });
+
+      test('changes one subject\'s hours and leaves the others untouched',
+          () async {
+        final tool = ModifyPlanTool(
+          plannerService: syllabusPlanner,
+          localeName: 'en',
+        );
+
+        final result = await _proposeAndConfirm(tool, {
+          'action': 'change_syllabus_target',
+          'subjectId': 'subj-1',
+          'targetHoursPerDay': 3,
+        });
+
+        expect(result['success'], isTrue);
+        expect(result['subjectId'], equals('subj-1'));
+        expect(result['subjectTitle'], equals('Algebra'));
+        expect(result['targetHoursPerDay'], equals(3));
+        expect(syllabusPlanner.lastSyllabusGoalSubjectId, equals('subj-1'));
+        expect(syllabusPlanner.lastSyllabusGoalHours, equals(3.0));
+
+        final goals = syllabusPlanner.plan!.syllabusGoals;
+        expect(
+          goals.firstWhere((g) => g.subjectId == 'subj-1').targetHoursPerDay,
+          equals(3),
+        );
+        expect(
+          goals.firstWhere((g) => g.subjectId == 'subj-2').targetHoursPerDay,
+          equals(2),
+          reason: 'other subjects must keep their own hours',
+        );
+      });
+
+      test('rejects an unknown subject id without changing anything',
+          () async {
+        final tool = ModifyPlanTool(
+          plannerService: syllabusPlanner,
+          localeName: 'en',
+        );
+
+        final result = await tool.execute({
+          'action': 'change_syllabus_target',
+          'subjectId': 'missing',
+          'targetHoursPerDay': 2,
+        });
+
+        expect(result['success'], isFalse);
+        expect(result['requiresConfirmation'], isNull);
+        expect(result['availableSubjectIds'],
+            equals(['subj-1', 'subj-2']));
+        expect(syllabusPlanner.lastSyllabusGoalHours, isNull);
+      });
+
+      test('requires subjectId and targetHoursPerDay', () async {
+        final tool = ModifyPlanTool(
+          plannerService: syllabusPlanner,
+          localeName: 'en',
+        );
+
+        final missingSubject = await tool.execute({
+          'action': 'change_syllabus_target',
+          'targetHoursPerDay': 2,
+        });
+        expect(missingSubject['success'], isFalse);
+
+        final missingHours = await tool.execute({
+          'action': 'change_syllabus_target',
+          'subjectId': 'subj-1',
+        });
+        expect(missingHours['success'], isFalse);
+        expect(syllabusPlanner.lastSyllabusGoalHours, isNull);
+      });
+
+      test('rejects hours outside the per-subject range', () async {
+        final tool = ModifyPlanTool(
+          plannerService: syllabusPlanner,
+          localeName: 'en',
+        );
+
+        final result = await tool.execute({
+          'action': 'change_syllabus_target',
+          'subjectId': 'subj-1',
+          'targetHoursPerDay': 25,
+        });
+
+        expect(result['success'], isFalse);
+        expect(syllabusPlanner.lastSyllabusGoalHours, isNull);
+      });
+
+      test('reports a service failure instead of claiming success', () async {
+        syllabusPlanner.updateSyllabusGoalHoursShouldFail = true;
+        final tool = ModifyPlanTool(
+          plannerService: syllabusPlanner,
+          localeName: 'en',
+        );
+
+        final result = await _proposeAndConfirm(tool, {
+          'action': 'change_syllabus_target',
+          'subjectId': 'subj-1',
+          'targetHoursPerDay': 3,
+        });
+
+        expect(result['success'], isFalse);
+        expect(result['error'], equals('updateSyllabusGoalHours failed'));
+      });
     });
   });
 }

@@ -404,6 +404,174 @@ abstract class AppLocalizations {
   /// **'Total daily hours ({totalHours}) exceed the {cap} hour recommendation. Consider reducing study load; the plan will still be generated with the full schedule.'**
   String planHoursExceedsDailyCap(int totalHours, int cap);
 
+  /// Title of the workload feasibility dialog shown before generating a plan
+  ///
+  /// In en, this message translates to:
+  /// **'Check your plan'**
+  String get planFeasibilityTitle;
+
+  /// Feasibility warning when the plan allows much less time than the syllabus needs
+  ///
+  /// In en, this message translates to:
+  /// **'This goal looks too ambitious: your plan covers about {percent}% of the estimated workload. Consider about {days} days at {hours} h/day.'**
+  String planFeasibilityTooAmbitious(int percent, int days, int hours);
+
+  /// Feasibility warning when the plan allows much more time than the syllabus needs
+  ///
+  /// In en, this message translates to:
+  /// **'This goal leaves a lot of spare time: your plan covers about {percent}% of the estimated workload. Consider about {days} days at {hours} h/day.'**
+  String planFeasibilityTooLight(int percent, int days, int hours);
+
+  /// Dialog action that returns to the plan form without generating
+  ///
+  /// In en, this message translates to:
+  /// **'Let me adjust'**
+  String get letMeAdjust;
+
+  /// Dialog action that generates the plan despite the feasibility warning
+  ///
+  /// In en, this message translates to:
+  /// **'Generate anyway'**
+  String get generateAnyway;
+
+  /// Label for the advisor's workload estimate in the plan summary
+  ///
+  /// In en, this message translates to:
+  /// **'Workload estimate'**
+  String get advisorWorkloadEstimate;
+
+  /// Label for the advisor's learning pathway suggestion in the plan summary
+  ///
+  /// In en, this message translates to:
+  /// **'Suggested pathway'**
+  String get advisorPathwaySuggestion;
+
+  /// Title of the availability card and editor
+  ///
+  /// In en, this message translates to:
+  /// **'Student availability'**
+  String get studentAvailabilityTitle;
+
+  /// Label for the weekday selector in the availability editor
+  ///
+  /// In en, this message translates to:
+  /// **'Study days'**
+  String get availabilityStudyDays;
+
+  /// Label for the preferred hour window in the availability editor
+  ///
+  /// In en, this message translates to:
+  /// **'Preferred hours'**
+  String get availabilityPreferredHours;
+
+  /// Start-hour dropdown label
+  ///
+  /// In en, this message translates to:
+  /// **'Start'**
+  String get availabilityStartHour;
+
+  /// End-hour dropdown label
+  ///
+  /// In en, this message translates to:
+  /// **'End'**
+  String get availabilityEndHour;
+
+  /// Label for the daily session cap stepper
+  ///
+  /// In en, this message translates to:
+  /// **'Max sessions per day'**
+  String get availabilityMaxSessionsPerDay;
+
+  /// Label for the default session duration stepper
+  ///
+  /// In en, this message translates to:
+  /// **'Default session (min)'**
+  String get availabilitySessionDuration;
+
+  /// Label for the blackout date list
+  ///
+  /// In en, this message translates to:
+  /// **'Blackout dates'**
+  String get availabilityBlackoutDates;
+
+  /// Button that opens a date picker to add a blackout date
+  ///
+  /// In en, this message translates to:
+  /// **'Add date'**
+  String get availabilityAddBlackoutDate;
+
+  /// Button that persists the edited availability
+  ///
+  /// In en, this message translates to:
+  /// **'Save availability'**
+  String get availabilitySave;
+
+  /// Snackbar after a successful availability save
+  ///
+  /// In en, this message translates to:
+  /// **'Availability saved'**
+  String get availabilitySaved;
+
+  /// Snackbar after a failed availability save
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to save availability'**
+  String get availabilitySaveFailed;
+
+  /// Subtitle when the availability read failed
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to load availability'**
+  String get availabilityLoadFailed;
+
+  /// Button that opens the availability editor
+  ///
+  /// In en, this message translates to:
+  /// **'Edit'**
+  String get availabilityEdit;
+
+  /// Empty-state text for missing days or blackout dates
+  ///
+  /// In en, this message translates to:
+  /// **'None'**
+  String get availabilityNone;
+
+  /// Validation error for an inverted preferred-hour window
+  ///
+  /// In en, this message translates to:
+  /// **'End hour must be after start hour'**
+  String get availabilityInvalidHours;
+
+  /// One-line availability summary on the card
+  ///
+  /// In en, this message translates to:
+  /// **'{days} · {start}:00–{end}:00 · max {max}/day'**
+  String availabilitySummary(String days, int start, int end, int max);
+
+  /// Booking warning when the chosen time is outside preferred hours
+  ///
+  /// In en, this message translates to:
+  /// **'Outside your availability ({start}:00–{end}:00)'**
+  String availabilityOutsideHours(int start, int end);
+
+  /// Booking warning when the chosen day is unavailable
+  ///
+  /// In en, this message translates to:
+  /// **'This day is not in your study days'**
+  String get availabilityUnavailableDay;
+
+  /// Booking warning when the daily session cap is reached
+  ///
+  /// In en, this message translates to:
+  /// **'You already have {max} session(s) that day'**
+  String availabilityMaxSessionsReached(int max);
+
+  /// Mentor message when a confirmed time violates availability
+  ///
+  /// In en, this message translates to:
+  /// **'That time is outside your availability. Next available slot: {next}.'**
+  String mentorScheduleOutsideAvailability(String next);
+
   /// Pluralized phrase for days
   ///
   /// In en, this message translates to:
@@ -7157,7 +7325,7 @@ abstract class AppLocalizations {
   /// Error message when an invalid modify_plan action is provided
   ///
   /// In en, this message translates to:
-  /// **'Invalid modification action. Supported actions are: adjust_pace, extend, redistribute, change_targets.'**
+  /// **'Invalid modification action. Supported actions are: adjust_pace, extend, redistribute, change_targets, change_syllabus_target.'**
   String get toolModifyPlanInvalidAction;
 
   /// Generic error message when plan modification fails
@@ -7201,6 +7369,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Daily targets updated successfully.'**
   String get toolModifyPlanTargetsChanged;
+
+  /// Success message when one subject's daily hours are changed
+  ///
+  /// In en, this message translates to:
+  /// **'Daily hours for {subject} updated to {hours}.'**
+  String toolModifyPlanSyllabusTargetChanged(String subject, int hours);
+
+  /// Error message when a subject id does not match any syllabus goal
+  ///
+  /// In en, this message translates to:
+  /// **'No syllabus goal found for subject \"{subjectId}\" in the active plan.'**
+  String toolModifyPlanNoSyllabusGoal(String subjectId);
+
+  /// Error message when a required update_roadmap parameter is missing
+  ///
+  /// In en, this message translates to:
+  /// **'Missing required parameter: {param}.'**
+  String toolUpdateRoadmapMissingParam(String param);
+
+  /// Error message when update_roadmap receives no change
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing to change: provide goal and days, or milestoneId and milestoneCompleted.'**
+  String get toolUpdateRoadmapNothingToChange;
+
+  /// Generic error message when roadmap update fails
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to update the roadmap. Please try again.'**
+  String get toolUpdateRoadmapError;
+
+  /// Error message when the roadmap does not exist
+  ///
+  /// In en, this message translates to:
+  /// **'Roadmap not found.'**
+  String get toolUpdateRoadmapNoRoadmap;
+
+  /// Error message when the milestone does not exist
+  ///
+  /// In en, this message translates to:
+  /// **'Roadmap or milestone not found.'**
+  String get toolUpdateRoadmapNoMilestone;
+
+  /// Success message when a roadmap is updated
+  ///
+  /// In en, this message translates to:
+  /// **'Roadmap \"{goal}\" updated.'**
+  String toolUpdateRoadmapUpdated(String goal);
 
   /// Message when the session to reschedule is not found
   ///

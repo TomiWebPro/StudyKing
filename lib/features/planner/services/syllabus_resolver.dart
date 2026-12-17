@@ -258,6 +258,14 @@ class SyllabusResolver {
   /// Question volume above which the practice-time factor stops growing.
   static const int _questionCountCap = 40;
 
+  /// Below this available/needed ratio a goal is considered too ambitious
+  /// (the syllabus needs substantially more time than the plan allows).
+  static const double workloadTightThreshold = 0.7;
+
+  /// Above this available/needed ratio a goal is considered too light
+  /// (far more time is available than the syllabus needs).
+  static const double workloadLooseThreshold = 1.8;
+
   /// Estimates the plan feasibility ratio (available minutes / needed
   /// minutes, clamped to 0..3) for a syllabus.
   ///
@@ -287,27 +295,70 @@ class SyllabusResolver {
     if (targetDays <= 0) return 0;
     final minutesPerDay = hoursPerDay * 60.0;
     final totalMinutesAvailable = targetDays * minutesPerDay;
-
-    double minutesPerTopic;
-    if (topics.isEmpty) {
-      minutesPerTopic = _baseMinutesPerTopic;
-    } else {
-      final depths = _prerequisiteDepths(topics);
-      var totalMinutes = 0.0;
-      for (final node in topics) {
-        totalMinutes += _estimatedTopicMinutes(
-          node,
-          questionCount: questionCounts[node.topic.id] ??
-              node.dependency?.estimatedQuestions ??
-              0,
-          prerequisiteDepth: depths[node.topic.id] ?? 0,
-        );
-      }
-      minutesPerTopic = totalMinutes / topics.length;
-    }
-
-    final totalMinutesNeeded = totalTopics * minutesPerTopic;
+    final totalMinutesNeeded = _totalMinutesNeeded(
+      totalTopics: totalTopics,
+      topics: topics,
+      questionCounts: questionCounts,
+    );
     return (totalMinutesAvailable / totalMinutesNeeded).clamp(0.0, 3.0);
+  }
+
+  /// Turns [estimateWorkload]'s ratio into an actionable verdict: whether the
+  /// goal is far from feasible and which day count / daily hours would fit
+  /// the estimated workload.
+  ///
+  /// Returns `null` for degenerate input (no topics, no days, no hours) where
+  /// there is nothing meaningful to suggest.
+  WorkloadAssessment? assessWorkload({
+    required int totalTopics,
+    required int targetDays,
+    required int hoursPerDay,
+    List<SyllabusTopicNode> topics = const [],
+    Map<String, int> questionCounts = const {},
+  }) {
+    if (totalTopics <= 0 || targetDays <= 0 || hoursPerDay <= 0) return null;
+    final totalMinutesNeeded = _totalMinutesNeeded(
+      totalTopics: totalTopics,
+      topics: topics,
+      questionCounts: questionCounts,
+    );
+    if (totalMinutesNeeded <= 0) return null;
+    final totalMinutesAvailable = targetDays * hoursPerDay * 60.0;
+    final ratio =
+        (totalMinutesAvailable / totalMinutesNeeded).clamp(0.0, 3.0);
+    // Days that fit the estimate at the chosen daily hours, and hours/day
+    // that fit it inside the chosen duration. Both are suggestions only.
+    final suggestedDays =
+        (totalMinutesNeeded / (hoursPerDay * 60.0)).ceil().clamp(1, 3650);
+    final suggestedHours =
+        (totalMinutesNeeded / targetDays / 60.0).ceil().clamp(1, 24);
+    return WorkloadAssessment(
+      ratio: ratio,
+      suggestedDays: suggestedDays,
+      suggestedHoursPerDay: suggestedHours,
+    );
+  }
+
+  /// Total minutes estimated for [totalTopics] topics, averaged over the
+  /// resolved syllabus when one is provided (weighted per-topic estimate).
+  double _totalMinutesNeeded({
+    required int totalTopics,
+    required List<SyllabusTopicNode> topics,
+    required Map<String, int> questionCounts,
+  }) {
+    if (topics.isEmpty) return totalTopics * _baseMinutesPerTopic;
+    final depths = _prerequisiteDepths(topics);
+    var totalMinutes = 0.0;
+    for (final node in topics) {
+      totalMinutes += _estimatedTopicMinutes(
+        node,
+        questionCount: questionCounts[node.topic.id] ??
+            node.dependency?.estimatedQuestions ??
+            0,
+        prerequisiteDepth: depths[node.topic.id] ?? 0,
+      );
+    }
+    return totalTopics * (totalMinutes / topics.length);
   }
 
   /// Weighted minutes for a single topic.
@@ -375,4 +426,27 @@ class SyllabusResolver {
     }
     return depths;
   }
+}
+
+/// Feasibility verdict for plan-creation input, derived from
+/// [SyllabusResolver.estimateWorkload]'s ratio.
+///
+/// [suggestedDays] keeps the chosen daily hours and fits the estimated
+/// workload; [suggestedHoursPerDay] keeps the chosen duration and fits it.
+class WorkloadAssessment {
+  final double ratio;
+  final int suggestedDays;
+  final int suggestedHoursPerDay;
+
+  const WorkloadAssessment({
+    required this.ratio,
+    required this.suggestedDays,
+    required this.suggestedHoursPerDay,
+  });
+
+  bool get isTooAmbitious => ratio < SyllabusResolver.workloadTightThreshold;
+
+  bool get isTooLight => ratio > SyllabusResolver.workloadLooseThreshold;
+
+  bool get needsAdjustment => isTooAmbitious || isTooLight;
 }

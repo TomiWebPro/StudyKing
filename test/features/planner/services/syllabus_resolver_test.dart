@@ -826,6 +826,90 @@ void main() {
         expect(workload, isNull);
       });
 
+      group('assessWorkload', () {
+        test('flags an over-ambitious goal and suggests more days', () {
+          // 10 topics x 45 min = 450 needed; 2 days x 1h = 120 available.
+          final assessment = resolver.assessWorkload(
+            totalTopics: 10,
+            targetDays: 2,
+            hoursPerDay: 1,
+          );
+          expect(assessment, isNotNull);
+          expect(assessment!.isTooAmbitious, isTrue);
+          expect(assessment.isTooLight, isFalse);
+          expect(assessment.needsAdjustment, isTrue);
+          // 450 min at 1h/day needs 8 days (ceil 7.5).
+          expect(assessment.suggestedDays, 8);
+          // 450 min over 2 days needs 4h/day (ceil 3.75).
+          expect(assessment.suggestedHoursPerDay, 4);
+        });
+
+        test('flags a too-light goal and suggests fewer days', () {
+          // 2 topics x 45 min = 90 needed; 60 days x 4h = 14400 available.
+          final assessment = resolver.assessWorkload(
+            totalTopics: 2,
+            targetDays: 60,
+            hoursPerDay: 4,
+          );
+          expect(assessment, isNotNull);
+          expect(assessment!.isTooLight, isTrue);
+          expect(assessment.isTooAmbitious, isFalse);
+          expect(assessment.suggestedDays, lessThan(60));
+        });
+
+        test('a balanced goal needs no adjustment', () {
+          // 2 topics x 45 min = 90 needed; 1 day x 2h = 120 available.
+          final assessment = resolver.assessWorkload(
+            totalTopics: 2,
+            targetDays: 1,
+            hoursPerDay: 2,
+          );
+          expect(assessment, isNotNull);
+          expect(assessment!.needsAdjustment, isFalse);
+          expect(assessment.ratio, closeTo(120 / 90, 0.001));
+        });
+
+        test('returns null for degenerate input', () {
+          expect(
+            resolver.assessWorkload(totalTopics: 0, targetDays: 5, hoursPerDay: 2),
+            isNull,
+          );
+          expect(
+            resolver.assessWorkload(totalTopics: 5, targetDays: 0, hoursPerDay: 2),
+            isNull,
+          );
+          expect(
+            resolver.assessWorkload(totalTopics: 5, targetDays: 5, hoursPerDay: 0),
+            isNull,
+          );
+        });
+
+        test('weights resolved topics like estimateWorkload', () {
+          final nodes = [
+            SyllabusTopicNode(
+              topic: Topic(id: 'a', subjectId: 'sub', title: 'A', description: '', syllabusText: ''),
+            ),
+            SyllabusTopicNode(
+              topic: Topic(id: 'b', subjectId: 'sub', title: 'B', description: '', syllabusText: ''),
+            ),
+          ];
+          final flat = resolver.assessWorkload(
+            totalTopics: 2,
+            targetDays: 1,
+            hoursPerDay: 1,
+          )!;
+          final weighted = resolver.assessWorkload(
+            totalTopics: 2,
+            targetDays: 1,
+            hoursPerDay: 1,
+            topics: nodes,
+            questionCounts: {'a': 40, 'b': 40},
+          )!;
+          // More practice volume means more needed minutes -> lower ratio.
+          expect(weighted.ratio, lessThan(flat.ratio));
+        });
+      });
+
       test('resolveSyllabus handles empty topic list from repo', () async {
         final emptyRepo = _FakeTopicRepository();
         final res = SyllabusResolver(

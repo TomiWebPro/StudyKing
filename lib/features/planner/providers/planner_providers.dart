@@ -5,21 +5,47 @@ import '../../../l10n/generated/app_localizations.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
+import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/providers/shared_providers.dart' show localeProvider, l10nProvider;
 import 'package:studyking/core/providers/app_providers.dart' show planOrchestratorProvider, notificationServiceProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider, modelRouterProvider;
 import 'package:studyking/core/providers/idle_executor_providers.dart' show idleExecutorProvider;
 import 'package:studyking/features/lessons/providers/lesson_providers.dart' show lessonAgentServiceProvider;
 import '../../../core/services/plan_adherence_orchestrator.dart';
+import '../../../core/services/llm/model_router.dart' show LlmTaskType;
 import '../../../core/utils/study_utils.dart';
 import '../../../core/utils/clock.dart';
 import '../../../core/utils/time_utils.dart';
+import '../services/planner_advisor_strategy.dart';
+import '../services/llm_planner_advisor_strategy.dart';
 import '../services/planner_service.dart';
 import 'plan_providers.dart' show planProgressProvider;
 import 'syllabus_providers.dart' show syllabusProgressProvider, syllabusProgressForCardsProvider;
 export 'plan_providers.dart' show PlanProgressData, DailyProgress, planProgressProvider;
 export 'syllabus_providers.dart' show SyllabusProgressData, SyllabusProgressScope, RoadmapListData, syllabusProgressProvider, syllabusProgressForCardsProvider, roadmapListProvider;
 export 'adherence_providers.dart' show AdherenceSummaryData, TodayAdherenceData, adherenceSummaryProvider, todayAdherenceProvider;
+
+/// LLM-backed planner advisor: estimates workload and suggests a learning
+/// pathway while a plan is generated. Wired into [plannerServiceProvider] so
+/// the advisor pipeline is live and its output lands in the plan metadata
+/// (`advisor_analysis`), where [PlanSummaryCard] shows it.
+final plannerAdvisorProvider = Provider<PlannerAdvisorStrategy>((ref) {
+  final locale = ref.watch(localeProvider);
+  return LlmPlannerAdvisorStrategy(
+    llmService: ref.watch(llmServiceProvider),
+    modelId: ref.watch(modelRouterProvider).resolve(LlmTaskType.mentor),
+    localeName: locale.languageCode,
+  );
+});
+
+/// Hive-backed store for the student's availability (study days, preferred
+/// hours, max sessions/day, blackout dates). Overridable in tests with an
+/// in-memory fake so no Hive I/O is needed.
+final studentAvailabilityRepositoryProvider =
+    Provider<StudentAvailabilityRepository>((ref) {
+  return StudentAvailabilityRepository();
+});
 
 final plannerServiceProvider = Provider<PlannerService>((ref) {
   final locale = ref.watch(localeProvider);
@@ -31,6 +57,7 @@ final plannerServiceProvider = Provider<PlannerService>((ref) {
     planOrchestrator: ref.watch(planOrchestratorProvider),
     l10n: l10n,
     notificationService: ref.watch(notificationServiceProvider),
+    advisor: ref.watch(plannerAdvisorProvider),
   );
 });
 

@@ -26,6 +26,7 @@ import 'scheduled_lessons_section.dart';
 import 'subject_progress_tabs.dart';
 import 'plan_summary_card.dart';
 import 'lesson_booking_sheet.dart';
+import 'availability_editor_card.dart';
 import '../../../../../l10n/generated/app_localizations.dart';
 
 class StudyPlanTab extends ConsumerStatefulWidget {
@@ -117,6 +118,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
         return;
       }
 
+      var totalTopics = 0;
       for (final entry in validEntries) {
         final topicRepo = ref.read(topicRepositoryProvider);
         await topicRepo.init();
@@ -134,6 +136,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
           }
           return;
         }
+        totalTopics += topics.length;
       }
 
       final syllabusGoals = validEntries
@@ -172,6 +175,13 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
             content: Text(l10nGen.planHoursExceedsDailyCap(overallHours, 24)),
           ),
         );
+      } else if (!await _confirmWorkloadFeasibility(
+        totalTopics: totalTopics,
+        targetDays: dims.days.clamp(1, 365),
+        hoursPerDay: overallHours,
+        l10n: l10nGen,
+      )) {
+        return;
       }
 
       await ref
@@ -235,6 +245,15 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
       return;
     }
 
+    if (!await _confirmWorkloadFeasibility(
+      totalTopics: (topicsResult.data ?? []).length,
+      targetDays: daysValue,
+      hoursPerDay: hoursValue,
+      l10n: l10nGen,
+    )) {
+      return;
+    }
+
     await ref
         .read(plannerProvider.notifier)
         .generatePlan(
@@ -244,6 +263,58 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
           name: _planNameController.text.trim(),
           l10n: l10nGen,
         );
+  }
+
+  /// Shows a feasibility warning when the requested days/hours are far from
+  /// what the resolved syllabus actually needs. Returns true when the student
+  /// chose to generate anyway (or the estimate is balanced / not applicable).
+  Future<bool> _confirmWorkloadFeasibility({
+    required int totalTopics,
+    required int targetDays,
+    required int hoursPerDay,
+    required AppLocalizations l10n,
+  }) async {
+    if (totalTopics <= 0 || targetDays <= 0 || hoursPerDay <= 0) return true;
+    final resolver = ref.read(plannerServiceProvider).syllabusResolver;
+    final assessment = resolver.assessWorkload(
+      totalTopics: totalTopics,
+      targetDays: targetDays,
+      hoursPerDay: hoursPerDay,
+    );
+    if (assessment == null || !assessment.needsAdjustment) return true;
+    if (!mounted) return false;
+
+    final percent = (assessment.ratio * 100).round();
+    final message = assessment.isTooAmbitious
+        ? l10n.planFeasibilityTooAmbitious(
+            percent,
+            assessment.suggestedDays,
+            assessment.suggestedHoursPerDay,
+          )
+        : l10n.planFeasibilityTooLight(
+            percent,
+            assessment.suggestedDays,
+            assessment.suggestedHoursPerDay,
+          );
+
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.planFeasibilityTitle),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(l10n.letMeAdjust),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l10n.generateAnyway),
+          ),
+        ],
+      ),
+    );
+    return proceed == true;
   }
 
   @override
@@ -552,6 +623,11 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
               _ => state.error!,
             }, style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer)),
           ),
+        SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
+        AvailabilityEditorCard(
+          studentId:
+              widget.fixedStudentId ?? ref.read(plannerServiceProvider).studentId,
+        ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
         if (state.plan != null) ...[
           if (state.plan!.syllabusGoals.isNotEmpty)
@@ -560,6 +636,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
             PlanSummaryCard(
               summary: state.plan!.summary,
               syllabusGoals: state.plan!.syllabusGoals,
+              advisorAnalysis: PlanSummaryCard.analysisFromPlan(state.plan),
             ),
             SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
           ],

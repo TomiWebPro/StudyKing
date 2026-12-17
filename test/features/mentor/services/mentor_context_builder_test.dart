@@ -487,6 +487,103 @@ void main() {
         expect(result.data, contains('day 1 of 7'));
       });
 
+      test('includes remaining workload for future uncompleted days',
+          () async {
+        final planner = _FakePlannerService(
+          planOrchestrator: _FakePlanAdherenceOrchestrator(),
+        );
+        final now = DateTime.now();
+        planner.setPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: now,
+          dailyPlans: [
+            DailyPlan(
+              date: now.subtract(const Duration(days: 1)),
+              dayNumber: 1,
+              priorityTopics: [],
+              reviewQuestionIds: [],
+              stretchGoalQuestionIds: [],
+              targetQuestions: 10,
+              targetMinutes: 500,
+              isCompleted: true,
+            ),
+            DailyPlan(
+              date: now,
+              dayNumber: 2,
+              priorityTopics: [],
+              reviewQuestionIds: [],
+              stretchGoalQuestionIds: [],
+              targetQuestions: 10,
+              targetMinutes: 30,
+            ),
+            DailyPlan(
+              date: now.add(const Duration(days: 1)),
+              dayNumber: 3,
+              priorityTopics: [],
+              reviewQuestionIds: [],
+              stretchGoalQuestionIds: [],
+              targetQuestions: 10,
+              targetMinutes: 60,
+            ),
+          ],
+          summary: PlanSummary(
+            totalQuestions: 30,
+            totalMinutes: 90,
+            newTopics: 2,
+            reviewTopics: 1,
+            estimatedCoverage: 0.7,
+            focusAreas: const [],
+          ),
+          recommendations: const [],
+        ));
+
+        final builder = _createBuilder(plannerService: planner);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        expect(
+          result.data,
+          contains('Remaining workload: 90 min over 2 day(s) (~45 min/day).'),
+          reason: 'completed and past days must not count as remaining work',
+        );
+      });
+
+      test('omits remaining workload when every day is completed', () async {
+        final planner = _FakePlannerService(
+          planOrchestrator: _FakePlanAdherenceOrchestrator(),
+        );
+        final now = DateTime.now();
+        planner.setPlan(PersonalLearningPlan(
+          studentId: 'test-student',
+          generatedAt: now,
+          dailyPlans: [
+            DailyPlan(
+              date: now,
+              dayNumber: 1,
+              priorityTopics: [],
+              reviewQuestionIds: [],
+              stretchGoalQuestionIds: [],
+              targetQuestions: 10,
+              targetMinutes: 30,
+              isCompleted: true,
+            ),
+          ],
+          summary: PlanSummary(
+            totalQuestions: 10,
+            totalMinutes: 30,
+            newTopics: 1,
+            reviewTopics: 0,
+            estimatedCoverage: 1.0,
+            focusAreas: const [],
+          ),
+          recommendations: const [],
+        ));
+
+        final builder = _createBuilder(plannerService: planner);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNot(contains('Remaining workload')));
+      });
+
       PersonalLearningPlan planFromDays(List<DateTime> dates) => PersonalLearningPlan(
             studentId: 'test-student',
             generatedAt: DateTime.now(),

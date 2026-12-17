@@ -89,6 +89,7 @@ class SubjectProgressTabs extends ConsumerWidget {
         PlanSummaryCard(
           summary: state.plan!.summary,
           syllabusGoals: goals,
+          advisorAnalysis: PlanSummaryCard.analysisFromPlan(state.plan),
         ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
       ],

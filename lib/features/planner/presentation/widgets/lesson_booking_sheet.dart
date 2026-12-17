@@ -6,6 +6,7 @@ import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import '../../../../l10n/generated/app_localizations.dart';
+import '../../data/models/student_availability_model.dart';
 import '../../data/repositories/student_availability_repository.dart';
 import '../../services/planner_service.dart';
 
@@ -56,6 +57,14 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   bool _hasConflict = false;
   bool _conflictCheckFailed = false;
   bool _isCheckingConflict = false;
+
+  /// The student's saved availability, once loaded. Null means "unknown":
+  /// no availability constraint is invented when the read failed (#2552).
+  StudentAvailabilityModel? _availability;
+
+  /// True when the selected date/time falls outside the saved availability
+  /// (non-study day, blackout date, or outside preferred hours).
+  bool _outsideAvailability = false;
 
   @override
   void initState() {
@@ -114,11 +123,13 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
       final availability = availabilityResult.data;
       if (availability != null && mounted) {
         setState(() {
+          _availability = availability;
           // Availability defaults apply only to new bookings. On the
           // reschedule path the lesson's own time/duration (passed via
           // initialDate/initialDuration) must win, so never overwrite a
           // value the caller explicitly provided.
           if (widget.initialDate == null) {
+            _selectedDate = _nextAvailableDate(_selectedDate, availability);
             _selectedTime = TimeOfDay(
               hour: availability.preferredStartHour,
               minute: 0,
@@ -127,6 +138,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
           if (widget.initialDuration == null) {
             _durationMinutes = availability.defaultSessionDurationMinutes;
           }
+          _outsideAvailability = _computeOutsideAvailability();
         });
       }
     } catch (e) {
@@ -138,6 +150,43 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
         );
       }
     }
+  }
+
+  /// First date on/after [date] the student is available (study day and not
+  /// a blackout date), bounded so a fully-unavailable week still terminates.
+  DateTime _nextAvailableDate(
+    DateTime date,
+    StudentAvailabilityModel availability,
+  ) {
+    var candidate = date;
+    for (var i = 0; i < 366 && !availability.isAvailableOn(candidate); i++) {
+      candidate = candidate.add(const Duration(days: 1));
+    }
+    return candidate;
+  }
+
+  static bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  /// Whether the selected date/time violates the saved availability.
+  bool _computeOutsideAvailability() {
+    final availability = _availability;
+    if (availability == null) return false;
+    if (!availability.isAvailableOn(_selectedDate)) return true;
+    final hour = _selectedTime.hour;
+    return hour < availability.preferredStartHour ||
+        hour >= availability.preferredEndHour;
+  }
+
+  String _outsideWarningText(AppLocalizations l10n) {
+    final availability = _availability!;
+    if (!availability.isAvailableOn(_selectedDate)) {
+      return l10n.availabilityUnavailableDay;
+    }
+    return l10n.availabilityOutsideHours(
+      availability.preferredStartHour,
+      availability.preferredEndHour,
+    );
   }
 
   @override
@@ -190,7 +239,10 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
                   lastDate: DateTime.now().add(Timeouts.bookingHorizon),
                 );
                 if (picked != null) {
-                  setState(() => _selectedDate = picked);
+                  setState(() {
+                    _selectedDate = picked;
+                    _outsideAvailability = _computeOutsideAvailability();
+                  });
                   _checkConflicts(_buildScheduledTime());
                 }
               },
@@ -208,7 +260,10 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
                   initialTime: _selectedTime,
                 );
                 if (picked != null) {
-                  setState(() => _selectedTime = picked);
+                  setState(() {
+                    _selectedTime = picked;
+                    _outsideAvailability = _computeOutsideAvailability();
+                  });
                   _checkConflicts(_buildScheduledTime());
                 }
               },
@@ -253,6 +308,32 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
               ],
             ),
           ),
+          if (_outsideAvailability)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.errorContainer,
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.event_busy,
+                        size: AppIconSize.inline,
+                        color: theme.colorScheme.onErrorContainer),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _outsideWarningText(l10n),
+                        style: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.colorScheme.onErrorContainer),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           if (_hasConflict || _conflictCheckFailed)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -357,6 +438,41 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   }
 
   Future<void> _schedule() async {
+    final l10n = AppLocalizations.of(context)!;
+    if (_outsideAvailability) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_outsideWarningText(l10n))),
+      );
+      return;
+    }
+    final availability = _availability;
+    if (availability != null && widget.plannerService != null) {
+      final lessonsResult =
+          await widget.plannerService!.getScheduledLessons();
+      if (lessonsResult.isSuccess) {
+        final sameDayCount = (lessonsResult.data ?? [])
+            .where((s) =>
+                _sameDay(s.startTime, _selectedDate) &&
+                !s.completed &&
+                s.id != widget.excludeSessionId)
+            .length;
+        if (sameDayCount >= availability.maxSessionsPerDay) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  l10n.availabilityMaxSessionsReached(
+                    availability.maxSessionsPerDay,
+                  ),
+                ),
+              ),
+            );
+          }
+          return;
+        }
+      }
+    }
+    if (!mounted) return;
     setState(() => _isScheduling = true);
     try {
       final scheduledTime = DateTime(

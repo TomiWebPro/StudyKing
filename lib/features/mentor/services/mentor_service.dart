@@ -19,6 +19,7 @@ import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/lesson_recap_repository.dart';
 import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
+import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -66,6 +67,10 @@ class MentorService {
   final ReadinessScorer? _readinessScorer;
   final MentorPlanningIntentResolver _planningIntentResolver;
 
+  /// Availability store shared with the schedule handler so proposals respect
+  /// the student's study days, hours, blackout dates and session cap.
+  final StudentAvailabilityRepository? _availabilityRepository;
+
   late final MentorContextBuilder _contextBuilder;
   late final MentorWellbeingService _wellbeingService;
   late final MentorScheduleHandler _scheduleHandler;
@@ -97,6 +102,7 @@ class MentorService {
     LessonRecapRepository? lessonRecapRepository,
     LearningMethodAnalyticsService? learningAnalyticsService,
     MentorPlanningIntentResolver? planningIntentResolver,
+    StudentAvailabilityRepository? availabilityRepository,
   })  : _planningIntentResolver = planningIntentResolver ??
             LlmMentorPlanningIntentResolver(llmService: llmService, modelId: modelId),
         _database = database,
@@ -116,6 +122,7 @@ class MentorService {
         _longTermMemory = longTermMemory,
         _focusService = focusService,
         _readinessScorer = readinessScorer,
+        _availabilityRepository = availabilityRepository,
         _memory = ConversationMemory(
           maxTurns: 50,
           sessionId: 'mentor_$studentId',
@@ -151,6 +158,7 @@ class MentorService {
       pendingActionRepo: _pendingActionRepo,
       localeName: _localeName,
       memory: _memory,
+      availabilityRepository: _availabilityRepository,
     );
   }
 
@@ -482,7 +490,7 @@ class MentorService {
         if (decision.ambiguousAction == MentorPlanningIntent.schedule) {
           // Topic unresolved: open the schedule dialog with a topic picker
           // (Confirm stays disabled until the student picks one).
-          _pendingSchedule = _scheduleHandler.extractScheduleProposal(
+          _pendingSchedule = await _scheduleHandler.extractScheduleProposal(
             '',
             decision.durationMinutes ?? 0,
           );
@@ -494,13 +502,13 @@ class MentorService {
         if (topic == null) {
           // Unresolved topic: the dialog shows the picker and cannot confirm
           // until a topic is selected. Never guess a topic.
-          _pendingSchedule = _scheduleHandler.extractScheduleProposal(
+          _pendingSchedule = await _scheduleHandler.extractScheduleProposal(
             '',
             decision.durationMinutes ?? 0,
           );
           return null;
         }
-        _pendingSchedule = _scheduleHandler.extractScheduleProposal(
+        _pendingSchedule = await _scheduleHandler.extractScheduleProposal(
           topic.title,
           decision.durationMinutes ?? 0,
           topicId: topic.topicId,

@@ -9,7 +9,9 @@ import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
+import 'package:studyking/features/planner/data/models/student_availability_model.dart';
 import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
+import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -38,23 +40,151 @@ class MentorScheduleHandler {
   final String _localeName;
   final ConversationMemory _memory;
 
+  /// Optional availability store. When present, proposals and next-free-slot
+  /// searches respect the student's study days, preferred hours, blackout
+  /// dates and max sessions per day. Null in tests/degraded paths keeps the
+  /// previous behaviour.
+  final StudentAvailabilityRepository? _availabilityRepository;
+
+  /// Cached availability, loaded once per handler instance.
+  StudentAvailabilityModel? _availability;
+
   MentorScheduleHandler({
     required DatabaseService database,
     required PlannerService plannerService,
     required PendingActionRepository pendingActionRepo,
     required String localeName,
     required ConversationMemory memory,
+    StudentAvailabilityRepository? availabilityRepository,
   })  : _database = database,
         _plannerService = plannerService,
         _pendingActionRepo = pendingActionRepo,
         _localeName = localeName,
-        _memory = memory;
+        _memory = memory,
+        _availabilityRepository = availabilityRepository;
 
-  ScheduleProposal extractScheduleProposal(
+  /// Loads (once) the student's saved availability. Returns null when no
+  /// repository is wired or the read fails, so scheduling degrades to the
+  /// previous behaviour instead of inventing availability.
+  Future<StudentAvailabilityModel?> _loadAvailability() async {
+    final cached = _availability;
+    if (cached != null) return cached;
+    final repo = _availabilityRepository;
+    if (repo == null) return null;
+    try {
+      final initResult = await repo.init();
+      if (initResult.isFailure) {
+        _logger.w(
+          'Failed to initialize availability repository',
+          initResult.error,
+        );
+        return null;
+      }
+      final result = await repo.getByStudent(_plannerService.studentId);
+      if (result.isFailure) {
+        _logger.w('Failed to load availability', result.error);
+        return null;
+      }
+      _availability = result.data;
+      return _availability;
+    } catch (e) {
+      _logger.w('Failed to load availability', e);
+      return null;
+    }
+  }
+
+  static bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  /// Whether [time] is inside the availability window and that day still has
+  /// a free session slot.
+  bool _isSlotAvailable(
+    DateTime time,
+    int durationMinutes,
+    StudentAvailabilityModel availability,
+    List<Session> sessions,
+  ) {
+    if (!availability.isAvailableOn(time)) return false;
+    if (time.hour < availability.preferredStartHour) return false;
+    if (time.hour * 60 + time.minute + durationMinutes >
+        availability.preferredEndHour * 60) {
+      return false;
+    }
+    final bookedThatDay = sessions
+        .where((s) => !s.completed && s.endTime == null && _sameDay(s.startTime, time))
+        .length;
+    return bookedThatDay < availability.maxSessionsPerDay;
+  }
+
+  /// First slot on/after [from] that respects study days, preferred hours,
+  /// blackout dates and the daily session cap. Bounded to a year so a fully
+  /// unavailable calendar still terminates.
+  DateTime _nextAvailableSlot(
+    DateTime from,
+    int durationMinutes,
+    StudentAvailabilityModel availability,
+    List<Session> sessions,
+  ) {
+    var candidate = DateTime(from.year, from.month, from.day, from.hour, 0);
+    for (var i = 0; i < 366; i++) {
+      if (!availability.isAvailableOn(candidate)) {
+        candidate = DateTime(
+          candidate.year,
+          candidate.month,
+          candidate.day + 1,
+          availability.preferredStartHour,
+          0,
+        );
+        continue;
+      }
+      final latestStartMinutes =
+          availability.preferredEndHour * 60 - durationMinutes;
+      final candidateMinutes = candidate.hour * 60 + candidate.minute;
+      if (candidateMinutes < availability.preferredStartHour * 60) {
+        candidate = DateTime(
+          candidate.year,
+          candidate.month,
+          candidate.day,
+          availability.preferredStartHour,
+          0,
+        );
+        continue;
+      }
+      if (candidateMinutes > latestStartMinutes) {
+        candidate = DateTime(
+          candidate.year,
+          candidate.month,
+          candidate.day + 1,
+          availability.preferredStartHour,
+          0,
+        );
+        continue;
+      }
+      final bookedThatDay = sessions
+          .where((s) =>
+              !s.completed && s.endTime == null && _sameDay(s.startTime, candidate))
+          .length;
+      if (bookedThatDay >= availability.maxSessionsPerDay) {
+        candidate = DateTime(
+          candidate.year,
+          candidate.month,
+          candidate.day + 1,
+          availability.preferredStartHour,
+          0,
+        );
+        continue;
+      }
+      return candidate;
+    }
+    return candidate;
+  }
+
+  Future<ScheduleProposal> extractScheduleProposal(
       String topicTitle, int extractedDurationMinutes,
-      {String? topicId, String? subjectId}) {
+      {String? topicId, String? subjectId}) async {
+    final availability = await _loadAvailability();
     final proposedTime = DateTime.now().add(Timeouts.hour);
-    final nextHour = DateTime(
+    var nextHour = DateTime(
       proposedTime.year,
       proposedTime.month,
       proposedTime.day,
@@ -65,6 +195,17 @@ class MentorScheduleHandler {
     final durationMinutes = extractedDurationMinutes > 0
         ? extractedDurationMinutes
         : _getDefaultDurationMinutes();
+
+    if (availability != null) {
+      final lessonsResult = await _plannerService.getScheduledLessons();
+      final lessons = lessonsResult.data ?? const <Session>[];
+      nextHour = _nextAvailableSlot(
+        nextHour,
+        durationMinutes,
+        availability,
+        lessons,
+      );
+    }
 
     return ScheduleProposal(
       topicTitle: topicTitle,
@@ -156,6 +297,44 @@ class MentorScheduleHandler {
     final topicId = resolved.topicId;
     final subjectId = resolved.subjectId;
 
+    final availability = await _loadAvailability();
+    if (availability != null) {
+      final lessonsResult = await _plannerService.getScheduledLessons();
+      if (lessonsResult.isFailure) {
+        _logger.w(
+          'Failed to read schedule while checking availability; '
+          'refusing to book',
+          lessonsResult.error,
+        );
+        final msg = l10n.mentorScheduleFail;
+        await _memory.addAssistantMessage(msg);
+        return Result.failure(msg);
+      }
+      final existingLessons = lessonsResult.data ?? [];
+      if (!_isSlotAvailable(
+        proposal.proposedTime,
+        proposal.durationMinutes,
+        availability,
+        existingLessons,
+      )) {
+        final nextAvailable = _nextAvailableSlot(
+          proposal.proposedTime,
+          proposal.durationMinutes,
+          availability,
+          existingLessons,
+        );
+        final msg = l10n.mentorScheduleOutsideAvailability(
+          localizedDateTime(nextAvailable, _localeName),
+        );
+        _logger.w(
+          'confirmSchedule: ${localizedDateTime(proposal.proposedTime, _localeName)} '
+          'is outside the student availability',
+        );
+        await _memory.addAssistantMessage(msg);
+        return Result.failure(msg);
+      }
+    }
+
     final hasConflictResult = await _plannerService.hasSchedulingConflict(
       startTime: proposal.proposedTime,
       durationMinutes: proposal.durationMinutes,
@@ -177,7 +356,16 @@ class MentorScheduleHandler {
     if (hasConflictResult.data ?? false) {
       final existingLessonsResult = await _plannerService.getScheduledLessons();
       final existingLessons = existingLessonsResult.data ?? [];
-      final nextFree = _findNextFreeSlot(existingLessons, proposal.durationMinutes);
+      var nextFree = _findNextFreeSlot(existingLessons, proposal.durationMinutes);
+      final availability = _availability;
+      if (availability != null) {
+        nextFree = _nextAvailableSlot(
+          nextFree,
+          proposal.durationMinutes,
+          availability,
+          existingLessons,
+        );
+      }
       final msg = l10n.mentorScheduleConflict(
         localizedDateTime(proposal.proposedTime, _localeName),
         localizedDateTime(nextFree, _localeName),
@@ -319,10 +507,18 @@ class MentorScheduleHandler {
 
     final existingLessonsResult = await _plannerService.getScheduledLessons();
     final existingLessons = existingLessonsResult.data ?? [];
-    final nextFree = _findNextFreeSlot(
-      existingLessons.where((l) => l.id != sessionId).toList(),
-      durationMinutes,
-    );
+    final otherLessons =
+        existingLessons.where((l) => l.id != sessionId).toList();
+    var nextFree = _findNextFreeSlot(otherLessons, durationMinutes);
+    final availability = await _loadAvailability();
+    if (availability != null) {
+      nextFree = _nextAvailableSlot(
+        nextFree,
+        durationMinutes,
+        availability,
+        otherLessons,
+      );
+    }
 
     final hasConflictResult = await _plannerService.hasSchedulingConflict(
       startTime: nextFree,

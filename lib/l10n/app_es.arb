@@ -244,6 +244,144 @@
       }
     }
   },
+  "planFeasibilityTitle": "Revise su plan",
+  "@planFeasibilityTitle": {
+    "description": "Title of the workload feasibility dialog shown before generating a plan"
+  },
+  "planFeasibilityTooAmbitious": "Este objetivo parece demasiado ambicioso: su plan cubre aproximadamente el {percent}% de la carga de trabajo estimada. Considere unos {days} días a {hours} h/día.",
+  "@planFeasibilityTooAmbitious": {
+    "description": "Feasibility warning when the plan allows much less time than the syllabus needs",
+    "placeholders": {
+      "percent": { "type": "int" },
+      "days": { "type": "int" },
+      "hours": { "type": "int" }
+    }
+  },
+  "planFeasibilityTooLight": "Este objetivo deja mucho tiempo libre: su plan cubre aproximadamente el {percent}% de la carga de trabajo estimada. Considere unos {days} días a {hours} h/día.",
+  "@planFeasibilityTooLight": {
+    "description": "Feasibility warning when the plan allows much more time than the syllabus needs",
+    "placeholders": {
+      "percent": { "type": "int" },
+      "days": { "type": "int" },
+      "hours": { "type": "int" }
+    }
+  },
+  "letMeAdjust": "Déjeme ajustar",
+  "@letMeAdjust": {
+    "description": "Dialog action that returns to the plan form without generating"
+  },
+  "generateAnyway": "Generar de todas formas",
+  "@generateAnyway": {
+    "description": "Dialog action that generates the plan despite the feasibility warning"
+  },
+  "advisorWorkloadEstimate": "Estimación de carga de trabajo",
+  "@advisorWorkloadEstimate": {
+    "description": "Label for the advisor's workload estimate in the plan summary"
+  },
+  "advisorPathwaySuggestion": "Ruta sugerida",
+  "@advisorPathwaySuggestion": {
+    "description": "Label for the advisor's learning pathway suggestion in the plan summary"
+  },
+  "studentAvailabilityTitle": "Disponibilidad del estudiante",
+  "@studentAvailabilityTitle": {
+    "description": "Title of the availability card and editor"
+  },
+  "availabilityStudyDays": "Días de estudio",
+  "@availabilityStudyDays": {
+    "description": "Label for the weekday selector in the availability editor"
+  },
+  "availabilityPreferredHours": "Horario preferido",
+  "@availabilityPreferredHours": {
+    "description": "Label for the preferred hour window in the availability editor"
+  },
+  "availabilityStartHour": "Inicio",
+  "@availabilityStartHour": {
+    "description": "Start-hour dropdown label"
+  },
+  "availabilityEndHour": "Fin",
+  "@availabilityEndHour": {
+    "description": "End-hour dropdown label"
+  },
+  "availabilityMaxSessionsPerDay": "Máx. sesiones por día",
+  "@availabilityMaxSessionsPerDay": {
+    "description": "Label for the daily session cap stepper"
+  },
+  "availabilitySessionDuration": "Sesión predeterminada (min)",
+  "@availabilitySessionDuration": {
+    "description": "Label for the default session duration stepper"
+  },
+  "availabilityBlackoutDates": "Fechas no disponibles",
+  "@availabilityBlackoutDates": {
+    "description": "Label for the blackout date list"
+  },
+  "availabilityAddBlackoutDate": "Agregar fecha",
+  "@availabilityAddBlackoutDate": {
+    "description": "Button that opens a date picker to add a blackout date"
+  },
+  "availabilitySave": "Guardar disponibilidad",
+  "@availabilitySave": {
+    "description": "Button that persists the edited availability"
+  },
+  "availabilitySaved": "Disponibilidad guardada",
+  "@availabilitySaved": {
+    "description": "Snackbar after a successful availability save"
+  },
+  "availabilitySaveFailed": "Error al guardar la disponibilidad",
+  "@availabilitySaveFailed": {
+    "description": "Snackbar after a failed availability save"
+  },
+  "availabilityLoadFailed": "Error al cargar la disponibilidad",
+  "@availabilityLoadFailed": {
+    "description": "Subtitle when the availability read failed"
+  },
+  "availabilityEdit": "Editar",
+  "@availabilityEdit": {
+    "description": "Button that opens the availability editor"
+  },
+  "availabilityNone": "Ninguno",
+  "@availabilityNone": {
+    "description": "Empty-state text for missing days or blackout dates"
+  },
+  "availabilityInvalidHours": "La hora de fin debe ser posterior a la de inicio",
+  "@availabilityInvalidHours": {
+    "description": "Validation error for an inverted preferred-hour window"
+  },
+  "availabilitySummary": "{days} · {start}:00–{end}:00 · máx. {max}/día",
+  "@availabilitySummary": {
+    "description": "One-line availability summary on the card",
+    "placeholders": {
+      "days": { "type": "String" },
+      "start": { "type": "int" },
+      "end": { "type": "int" },
+      "max": { "type": "int" }
+    }
+  },
+  "availabilityOutsideHours": "Fuera de su disponibilidad ({start}:00–{end}:00)",
+  "@availabilityOutsideHours": {
+    "description": "Booking warning when the chosen time is outside preferred hours",
+    "placeholders": {
+      "start": { "type": "int" },
+      "end": { "type": "int" }
+    }
+  },
+  "availabilityUnavailableDay": "Este día no está en sus días de estudio",
+  "@availabilityUnavailableDay": {
+    "description": "Booking warning when the chosen day is unavailable"
+  },
+  "availabilityMaxSessionsReached": "Ya tiene {max} sesión(es) ese día",
+  "@availabilityMaxSessionsReached": {
+    "description": "Booking warning when the daily session cap is reached",
+    "placeholders": {
+      "max": { "type": "int" }
+    }
+  },
+  "mentorScheduleOutsideAvailability": "Ese horario está fuera de su disponibilidad. Próximo espacio disponible: {next}.",
+  "@mentorScheduleOutsideAvailability": {
+    "description": "Mentor message when a confirmed time violates availability",
+    "placeholders": {
+      "next": { "type": "String" }
+    }
+  },
   "overDaysPlural": "en {count, plural, =0{0 días} =1{1 día} other{{count} días}}",
   "@overDaysPlural": {
     "description": "Pluralized phrase for days",
@@ -5644,7 +5782,7 @@
   "@toolCreatePlanFail": {
     "description": "Result message when plan creation fails via tool"
   },
-  "toolModifyPlanInvalidAction": "Acción de modificación no válida. Las acciones compatibles son: adjust_pace, extend, redistribute, change_targets.",
+  "toolModifyPlanInvalidAction": "Acción de modificación no válida. Las acciones compatibles son: adjust_pace, extend, redistribute, change_targets, change_syllabus_target.",
   "@toolModifyPlanInvalidAction": {
     "description": "Error message when an invalid modify_plan action is provided"
   },
@@ -5689,6 +5827,51 @@
   "toolModifyPlanTargetsChanged": "Objetivos diarios actualizados exitosamente.",
   "@toolModifyPlanTargetsChanged": {
     "description": "Success message when daily targets are changed"
+  },
+  "toolModifyPlanSyllabusTargetChanged": "Horas diarias de {subject} actualizadas a {hours}.",
+  "@toolModifyPlanSyllabusTargetChanged": {
+    "description": "Success message when one subject's daily hours are changed",
+    "placeholders": {
+      "subject": { "type": "String" },
+      "hours": { "type": "int" }
+    }
+  },
+  "toolModifyPlanNoSyllabusGoal": "No se encontró un objetivo de temario para la asignatura \"{subjectId}\" en el plan activo.",
+  "@toolModifyPlanNoSyllabusGoal": {
+    "description": "Error message when a subject id does not match any syllabus goal",
+    "placeholders": {
+      "subjectId": { "type": "String" }
+    }
+  },
+  "toolUpdateRoadmapMissingParam": "Falta el parámetro requerido: {param}.",
+  "@toolUpdateRoadmapMissingParam": {
+    "description": "Error message when a required update_roadmap parameter is missing",
+    "placeholders": {
+      "param": { "type": "String" }
+    }
+  },
+  "toolUpdateRoadmapNothingToChange": "Nada que cambiar: proporcione goal y days, o milestoneId y milestoneCompleted.",
+  "@toolUpdateRoadmapNothingToChange": {
+    "description": "Error message when update_roadmap receives no change"
+  },
+  "toolUpdateRoadmapError": "Error al actualizar la hoja de ruta. Por favor, intente de nuevo.",
+  "@toolUpdateRoadmapError": {
+    "description": "Generic error message when roadmap update fails"
+  },
+  "toolUpdateRoadmapNoRoadmap": "No se encontró la hoja de ruta.",
+  "@toolUpdateRoadmapNoRoadmap": {
+    "description": "Error message when the roadmap does not exist"
+  },
+  "toolUpdateRoadmapNoMilestone": "No se encontró la hoja de ruta o el hito.",
+  "@toolUpdateRoadmapNoMilestone": {
+    "description": "Error message when the milestone does not exist"
+  },
+  "toolUpdateRoadmapUpdated": "Hoja de ruta \"{goal}\" actualizada.",
+  "@toolUpdateRoadmapUpdated": {
+    "description": "Success message when a roadmap is updated",
+    "placeholders": {
+      "goal": { "type": "String" }
+    }
   },
   "@mentorScheduleFail": {
     "description": "Failure message when lesson cannot be scheduled"

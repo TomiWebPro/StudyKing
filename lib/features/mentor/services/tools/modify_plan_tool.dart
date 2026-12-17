@@ -31,7 +31,13 @@ class ModifyPlanTool extends AgentTool {
     'extend',
     'redistribute',
     'change_targets',
+    'change_syllabus_target',
   };
+
+  /// Per-subject daily hours range accepted by
+  /// [PlannerService.updateSyllabusGoalHours] (it clamps to 1..8).
+  static const int minSyllabusHours = 1;
+  static const int maxSyllabusHours = 8;
 
   static const int minExtendDays = 1;
   static const int maxExtendDays = 365;
@@ -53,7 +59,7 @@ class ModifyPlanTool extends AgentTool {
 
   @override
   String get description =>
-      'Modify an existing study plan: adjust daily pace, extend or shorten duration, redistribute missed workload, or change daily targets. '
+      'Modify an existing study plan: adjust daily pace, extend or shorten duration, redistribute missed workload, change daily targets, or change one subject\'s daily hours in a multi-subject plan. '
       'Call this only when the student explicitly asks to change their plan. '
       'Do NOT call it for mere mentions of the plan, questions about it, '
       'negations, or hypotheticals. '
@@ -70,7 +76,13 @@ class ModifyPlanTool extends AgentTool {
         'properties': {
           'action': {
             'type': 'string',
-            'enum': ['adjust_pace', 'extend', 'redistribute', 'change_targets'],
+            'enum': [
+              'adjust_pace',
+              'extend',
+              'redistribute',
+              'change_targets',
+              'change_syllabus_target',
+            ],
             'description': 'What modification to perform',
           },
           'planId': {
@@ -110,6 +122,20 @@ class ModifyPlanTool extends AgentTool {
             'type': 'integer',
             'description': 'For change_targets: new daily minute target',
           },
+          'subjectId': {
+            'type': 'string',
+            'description':
+                'For change_syllabus_target: the subject whose daily hours '
+                'should change (must be one of the plan\'s syllabus goals).',
+          },
+          'targetHoursPerDay': {
+            'type': 'integer',
+            'minimum': minSyllabusHours,
+            'maximum': maxSyllabusHours,
+            'description':
+                'For change_syllabus_target: new hours per day for that '
+                'subject (1-8). Other subjects keep their own hours.',
+          },
           'confirmationToken': {
             'type': 'string',
             'description':
@@ -147,6 +173,29 @@ class ModifyPlanTool extends AgentTool {
       return resolved.failure!;
     }
     final activePlan = resolved.plan!;
+
+    // A subject-scoped change must name a subject that exists in the plan
+    // before a proposal is created: proposing a change that can never apply
+    // would make the student confirm a no-op.
+    if (action == 'change_syllabus_target') {
+      final subjectId = args['subjectId']?.toString().trim() ?? '';
+      final goal = activePlan.syllabusGoals
+          .where((g) => g.subjectId == subjectId)
+          .firstOrNull;
+      if (goal == null) {
+        final message = l10n.toolModifyPlanNoSyllabusGoal(subjectId);
+        _logger.w('modify_plan change_syllabus_target: $message');
+        return {
+          'success': false,
+          'message': message,
+          'error': message,
+          'planId': activePlan.planId,
+          'subjectId': subjectId,
+          'availableSubjectIds':
+              activePlan.syllabusGoals.map((g) => g.subjectId).toList(),
+        };
+      }
+    }
 
     final token = args['confirmationToken']?.toString().trim() ?? '';
     if (token.isEmpty) {
@@ -200,6 +249,8 @@ class ModifyPlanTool extends AgentTool {
           return await _redistribute(args, l10n);
         case 'change_targets':
           return await _changeTargets(args, l10n);
+        case 'change_syllabus_target':
+          return await _changeSyllabusTarget(args, l10n);
         default:
           return {
             'success': false,
@@ -337,6 +388,19 @@ class ModifyPlanTool extends AgentTool {
           };
         }
         return null;
+      case 'change_syllabus_target':
+        final subjectId = args['subjectId']?.toString().trim() ?? '';
+        if (subjectId.isEmpty) {
+          return {
+            'success': false,
+            'message': l10n.toolModifyPlanMissingParam('subjectId'),
+          };
+        }
+        return requireRange(
+          'targetHoursPerDay',
+          minSyllabusHours,
+          maxSyllabusHours,
+        );
       default:
         return {
           'success': false,
@@ -671,6 +735,117 @@ class ModifyPlanTool extends AgentTool {
       'newDailyMinutes': newDailyMinutes ?? plan.targetMinutesPerDay.round(),
       'newDailyQuestions': newDailyQuestions ?? plan.targetQuestionsPerDay,
       'message': l10n.toolModifyPlanTargetsChanged,
+    };
+  }
+
+  /// Changes ONE subject's daily hours in a multi-subject plan via
+  /// [PlannerService.updateSyllabusGoalHours]. The other subjects' goals are
+  /// left untouched by the service, which only rewrites the matching goal.
+  Future<Map<String, dynamic>> _changeSyllabusTarget(
+    Map<String, dynamic> args,
+    AppLocalizations l10n,
+  ) async {
+    final subjectId = args['subjectId']?.toString().trim() ?? '';
+    final hours = AgentTool.intArg(args, 'targetHoursPerDay');
+    if (subjectId.isEmpty || hours == null || hours <= 0) {
+      return {
+        'success': false,
+        'message': l10n.toolModifyPlanMissingParam(
+          'subjectId or targetHoursPerDay',
+        ),
+      };
+    }
+
+    final beforeResult = await _plannerService.loadExistingPlan();
+    final before = beforeResult.data;
+    if (beforeResult.isFailure || before == null) {
+      return {
+        'success': false,
+        'message': beforeResult.isFailure
+            ? l10n.toolModifyPlanError
+            : l10n.toolModifyPlanNoPlan,
+        'error': beforeResult.error ?? l10n.toolModifyPlanNoPlan,
+      };
+    }
+    final goal = before.syllabusGoals
+        .where((g) => g.subjectId == subjectId)
+        .firstOrNull;
+    if (goal == null) {
+      final message = l10n.toolModifyPlanNoSyllabusGoal(subjectId);
+      _logger.w('modify_plan change_syllabus_target: $message');
+      return {
+        'success': false,
+        'message': message,
+        'error': message,
+        'planId': before.planId,
+        'subjectId': subjectId,
+        'availableSubjectIds':
+            before.syllabusGoals.map((g) => g.subjectId).toList(),
+      };
+    }
+
+    final result =
+        await _plannerService.updateSyllabusGoalHours(subjectId, hours.toDouble());
+    if (!result.isSuccess) {
+      _logger.w(
+        'modify_plan change_syllabus_target failed: ${result.error}',
+      );
+      return {
+        'success': false,
+        'message': l10n.toolModifyPlanError,
+        'error': result.error ?? l10n.toolModifyPlanError,
+        'planId': before.planId,
+        'subjectId': subjectId,
+      };
+    }
+
+    // Report success only against the persisted goal, read back from the
+    // reloaded plan: a successful Result alone does not prove the stored
+    // goal changed (the service clamps and rescales).
+    final afterResult = await _plannerService.loadExistingPlan();
+    final after = afterResult.data;
+    final persistedGoal = after?.syllabusGoals
+        .where((g) => g.subjectId == subjectId)
+        .firstOrNull;
+    if (afterResult.isFailure || after == null || persistedGoal == null) {
+      final message = l10n.toolModifyPlanError;
+      _logger.w(
+        'modify_plan change_syllabus_target could not reload plan: '
+        '${afterResult.error}',
+      );
+      return {
+        'success': false,
+        'message': message,
+        'error': afterResult.error ?? message,
+        'planId': before.planId,
+        'subjectId': subjectId,
+      };
+    }
+    if (persistedGoal.targetHoursPerDay != hours) {
+      final message =
+          'Syllabus target was not persisted: "${persistedGoal.subjectTitle}" '
+          'still targets ${persistedGoal.targetHoursPerDay} hour(s) per day.';
+      _logger.w(message);
+      return {
+        'success': false,
+        'message': message,
+        'error': message,
+        'planId': after.planId,
+        'subjectId': subjectId,
+      };
+    }
+
+    return {
+      'success': true,
+      'planId': after.planId,
+      'subjectId': subjectId,
+      'subjectTitle': persistedGoal.subjectTitle,
+      'targetHoursPerDay': persistedGoal.targetHoursPerDay,
+      'targetMinutesPerDay': after.targetMinutesPerDay.round(),
+      'message': l10n.toolModifyPlanSyllabusTargetChanged(
+        persistedGoal.subjectTitle,
+        persistedGoal.targetHoursPerDay,
+      ),
     };
   }
 }

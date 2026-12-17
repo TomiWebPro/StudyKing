@@ -217,6 +217,104 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get planFeasibilityTitle => 'Revise su plan';
+
+  @override
+  String planFeasibilityTooAmbitious(int percent, int days, int hours) {
+    return 'Este objetivo parece demasiado ambicioso: su plan cubre aproximadamente el $percent% de la carga de trabajo estimada. Considere unos $days días a $hours h/día.';
+  }
+
+  @override
+  String planFeasibilityTooLight(int percent, int days, int hours) {
+    return 'Este objetivo deja mucho tiempo libre: su plan cubre aproximadamente el $percent% de la carga de trabajo estimada. Considere unos $days días a $hours h/día.';
+  }
+
+  @override
+  String get letMeAdjust => 'Déjeme ajustar';
+
+  @override
+  String get generateAnyway => 'Generar de todas formas';
+
+  @override
+  String get advisorWorkloadEstimate => 'Estimación de carga de trabajo';
+
+  @override
+  String get advisorPathwaySuggestion => 'Ruta sugerida';
+
+  @override
+  String get studentAvailabilityTitle => 'Disponibilidad del estudiante';
+
+  @override
+  String get availabilityStudyDays => 'Días de estudio';
+
+  @override
+  String get availabilityPreferredHours => 'Horario preferido';
+
+  @override
+  String get availabilityStartHour => 'Inicio';
+
+  @override
+  String get availabilityEndHour => 'Fin';
+
+  @override
+  String get availabilityMaxSessionsPerDay => 'Máx. sesiones por día';
+
+  @override
+  String get availabilitySessionDuration => 'Sesión predeterminada (min)';
+
+  @override
+  String get availabilityBlackoutDates => 'Fechas no disponibles';
+
+  @override
+  String get availabilityAddBlackoutDate => 'Agregar fecha';
+
+  @override
+  String get availabilitySave => 'Guardar disponibilidad';
+
+  @override
+  String get availabilitySaved => 'Disponibilidad guardada';
+
+  @override
+  String get availabilitySaveFailed => 'Error al guardar la disponibilidad';
+
+  @override
+  String get availabilityLoadFailed => 'Error al cargar la disponibilidad';
+
+  @override
+  String get availabilityEdit => 'Editar';
+
+  @override
+  String get availabilityNone => 'Ninguno';
+
+  @override
+  String get availabilityInvalidHours =>
+      'La hora de fin debe ser posterior a la de inicio';
+
+  @override
+  String availabilitySummary(String days, int start, int end, int max) {
+    return '$days · $start:00–$end:00 · máx. $max/día';
+  }
+
+  @override
+  String availabilityOutsideHours(int start, int end) {
+    return 'Fuera de su disponibilidad ($start:00–$end:00)';
+  }
+
+  @override
+  String get availabilityUnavailableDay =>
+      'Este día no está en sus días de estudio';
+
+  @override
+  String availabilityMaxSessionsReached(int max) {
+    return 'Ya tiene $max sesión(es) ese día';
+  }
+
+  @override
+  String mentorScheduleOutsideAvailability(String next) {
+    return 'Ese horario está fuera de su disponibilidad. Próximo espacio disponible: $next.';
+  }
+
+  @override
   String overDaysPlural(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -4367,7 +4465,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get toolModifyPlanInvalidAction =>
-      'Acción de modificación no válida. Las acciones compatibles son: adjust_pace, extend, redistribute, change_targets.';
+      'Acción de modificación no válida. Las acciones compatibles son: adjust_pace, extend, redistribute, change_targets, change_syllabus_target.';
 
   @override
   String get toolModifyPlanError =>
@@ -4400,6 +4498,41 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get toolModifyPlanTargetsChanged =>
       'Objetivos diarios actualizados exitosamente.';
+
+  @override
+  String toolModifyPlanSyllabusTargetChanged(String subject, int hours) {
+    return 'Horas diarias de $subject actualizadas a $hours.';
+  }
+
+  @override
+  String toolModifyPlanNoSyllabusGoal(String subjectId) {
+    return 'No se encontró un objetivo de temario para la asignatura \"$subjectId\" en el plan activo.';
+  }
+
+  @override
+  String toolUpdateRoadmapMissingParam(String param) {
+    return 'Falta el parámetro requerido: $param.';
+  }
+
+  @override
+  String get toolUpdateRoadmapNothingToChange =>
+      'Nada que cambiar: proporcione goal y days, o milestoneId y milestoneCompleted.';
+
+  @override
+  String get toolUpdateRoadmapError =>
+      'Error al actualizar la hoja de ruta. Por favor, intente de nuevo.';
+
+  @override
+  String get toolUpdateRoadmapNoRoadmap => 'No se encontró la hoja de ruta.';
+
+  @override
+  String get toolUpdateRoadmapNoMilestone =>
+      'No se encontró la hoja de ruta o el hito.';
+
+  @override
+  String toolUpdateRoadmapUpdated(String goal) {
+    return 'Hoja de ruta \"$goal\" actualizada.';
+  }
 
   @override
   String get mentorRescheduleNotFound =>

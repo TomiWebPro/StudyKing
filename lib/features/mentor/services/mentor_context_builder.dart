@@ -273,6 +273,18 @@ class MentorContextBuilder {
           buffer.writeln('$bullet${l10n.mentorContextLowAdherence(adherenceDeviation.consecutiveLowDays)}');
         }
       }
+      // Remaining workload: how much planned work is still ahead. Lets the
+      // mentor reason about whether the student is on pace instead of only
+      // seeing the day number. LLM-facing: invariant English per AGENTS.md.
+      final remaining = _remainingWorkload(plan);
+      if (remaining != null) {
+        buffer.writeln(
+          '$bullet Remaining workload: '
+          '${formatDecimal(remaining.minutes.toDouble(), _localeName, minFractionDigits: 0)} min '
+          'over ${remaining.days} day(s) '
+          '(~${formatDecimal(remaining.minutesPerDay, _localeName, minFractionDigits: 0)} min/day).',
+        );
+      }
     }
 
     if (_currentSyllabusContext.isNotEmpty) {
@@ -781,11 +793,31 @@ class MentorContextBuilder {
     }
   }
 
+  /// Remaining planned workload from today onwards: minutes on not-completed,
+  /// non-rest days, the number of such days, and the average per day.
+  /// Returns null when nothing remains or the plan has no future days.
+  ({int minutes, int days, double minutesPerDay})? _remainingWorkload(
+    PersonalLearningPlan plan,
+  ) {
+    final today = DateTime.now().dateOnly;
+    final remainingDays = plan.dailyPlans
+        .where((d) =>
+            !d.isCompleted && !d.isRestDay && !d.date.dateOnly.isBefore(today))
+        .toList();
+    if (remainingDays.isEmpty) return null;
+    final minutes =
+        remainingDays.fold<int>(0, (sum, d) => sum + d.targetMinutes);
+    return (
+      minutes: minutes,
+      days: remainingDays.length,
+      minutesPerDay: minutes / remainingDays.length,
+    );
+  }
+
   /// The plan day matching today, or null when today falls outside the plan
   /// (expired plan, or one starting in the future). Callers omit the phase
   /// line for null instead of describing the plan as "day 0 of N" (#1261).
-  int? _getPlanDay(PersonalLearningPlan plan) {
-    final now = DateTime.now();
+  int? _getPlanDay(PersonalLearningPlan plan) {    final now = DateTime.now();
     final today = now.dateOnly;
     for (final day in plan.dailyPlans) {
       final dDay = day.date.dateOnly;

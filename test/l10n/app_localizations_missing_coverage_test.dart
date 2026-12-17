@@ -1423,7 +1423,7 @@ void main() {
     test('toolGenerateBlocksFail', () => expect(l10n.toolGenerateBlocksFail, 'Failed to generate lesson blocks'));
     test('toolLine', () => expect(l10n.toolLine, 'Line'));
     test('toolModifyPlanError', () => expect(l10n.toolModifyPlanError, 'Failed to modify the plan. Please try again.'));
-    test('toolModifyPlanInvalidAction', () => expect(l10n.toolModifyPlanInvalidAction, 'Invalid modification action. Supported actions are: adjust_pace, extend, redistribute, change_targets.'));
+    test('toolModifyPlanInvalidAction', () => expect(l10n.toolModifyPlanInvalidAction, 'Invalid modification action. Supported actions are: adjust_pace, extend, redistribute, change_targets, change_syllabus_target.'));
     test('toolModifyPlanNoPlan', () => expect(l10n.toolModifyPlanNoPlan, 'No active plan found. Please create a plan first.'));
     test('toolModifyPlanTargetsChanged', () => expect(l10n.toolModifyPlanTargetsChanged, 'Daily targets updated successfully.'));
     test('toolPlotPoint', () => expect(l10n.toolPlotPoint, 'Plot Point'));
@@ -3190,7 +3190,7 @@ void main() {
     test('toolGenerateBlocksFail', () => expect(l10n.toolGenerateBlocksFail, 'Error al generar bloques de lección'));
     test('toolLine', () => expect(l10n.toolLine, 'Línea'));
     test('toolModifyPlanError', () => expect(l10n.toolModifyPlanError, 'Error al modificar el plan. Por favor, intente de nuevo.'));
-    test('toolModifyPlanInvalidAction', () => expect(l10n.toolModifyPlanInvalidAction, 'Acción de modificación no válida. Las acciones compatibles son: adjust_pace, extend, redistribute, change_targets.'));
+    test('toolModifyPlanInvalidAction', () => expect(l10n.toolModifyPlanInvalidAction, 'Acción de modificación no válida. Las acciones compatibles son: adjust_pace, extend, redistribute, change_targets, change_syllabus_target.'));
     test('toolModifyPlanNoPlan', () => expect(l10n.toolModifyPlanNoPlan, 'No se encontró un plan activo. Por favor, cree un plan primero.'));
     test('toolModifyPlanTargetsChanged', () => expect(l10n.toolModifyPlanTargetsChanged, 'Objetivos diarios actualizados exitosamente.'));
     test('toolPlotPoint', () => expect(l10n.toolPlotPoint, 'Punto'));

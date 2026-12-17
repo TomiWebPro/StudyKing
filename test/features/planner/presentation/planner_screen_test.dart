@@ -677,6 +677,13 @@ void main() {
         await tester.tap(find.text(_l10n.generatePlan));
         await tester.pump();
 
+        // The workload feasibility dialog may appear for these deliberately
+        // unrealistic inputs; confirm it so generation actually starts.
+        if (find.text(_l10n.generateAnyway).evaluate().isNotEmpty) {
+          await tester.tap(find.text(_l10n.generateAnyway));
+          await tester.pump();
+        }
+
         await tester.pump(const Duration(milliseconds: 100));
         expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
