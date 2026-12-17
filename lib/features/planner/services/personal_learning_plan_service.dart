@@ -736,25 +736,50 @@ class PersonalLearningPlanService {
         planId: planId ?? plan.planId,
       );
 
-      final createResult = await _adherenceRepository.create(model);
-      if (createResult.isFailure) {
-        _logger.w(
-            'Failed to persist daily adherence for $studentId',
-            createResult.error);
-        return Result.failure(createResult.error);
+      // Collapse legacy same-day duplicates BEFORE writing the merged row:
+      // `create` is a put by id, so writing first and then failing to delete
+      // a superseded row would leave the merged totals next to the raw rows,
+      // and the next session would sum them again (double-count, #1336).
+      // Superseded rows already deleted are restored when a later delete (or
+      // the merged write) fails, so the raw rows stay intact and the next
+      // call re-merges correctly.
+      final superseded = existingToday.skip(1).toList();
+      final deleted = <PlanAdherenceModel>[];
+      Future<void> restoreDeleted() async {
+        for (final r in deleted) {
+          final restore = await _adherenceRepository.create(r);
+          if (restore.isFailure) {
+            _logger.w(
+              'Failed to restore superseded adherence record ${r.id}',
+              restore.error,
+            );
+          }
+        }
       }
 
-      // Collapse legacy same-day duplicates: the merged record above now
-      // carries the day totals, so the superseded rows must go for the
-      // one-record-per-day invariant to hold.
-      for (final r in existingToday.skip(1)) {
+      for (final r in superseded) {
         final deleteResult = await _adherenceRepository.delete(r.id);
         if (deleteResult.isFailure) {
           _logger.w(
             'Failed to delete superseded adherence record ${r.id}',
             deleteResult.error,
           );
+          await restoreDeleted();
+          return Result.failure(
+            deleteResult.error ??
+                'Failed to delete superseded adherence record ${r.id}',
+          );
         }
+        deleted.add(r);
+      }
+
+      final createResult = await _adherenceRepository.create(model);
+      if (createResult.isFailure) {
+        _logger.w(
+            'Failed to persist daily adherence for $studentId',
+            createResult.error);
+        await restoreDeleted();
+        return Result.failure(createResult.error);
       }
 
       // A day still in progress must never trigger redistribution: an
@@ -986,6 +1011,21 @@ class PersonalLearningPlanService {
         for (var j = 0; j < windowIndexes.length; j++)
           windowIndexes[j]: extras[j],
       };
+      final applied = extras.fold<int>(0, (sum, e) => sum + e);
+      if (applied < missedMinutes) {
+        // The rest is cap loss tracked in #516; keep a trace here so a
+        // later retry can be reasoned about.
+        _logger.w(
+          'Redistribution for $studentId placed $applied of $missedMinutes '
+          'missed minutes; ${missedMinutes - applied} remain unplaced',
+        );
+      }
+      if (applied == 0) {
+        // Nothing was placed (no budget, or every receiving day was full):
+        // do not stamp lastRedistributionDate, or ranRecently would block
+        // today's catch-up even though no minute was redistributed (#1337).
+        return Result.success(null);
+      }
 
       final updatedPlans = [
         for (var i = 0; i < plan.dailyPlans.length; i++)
