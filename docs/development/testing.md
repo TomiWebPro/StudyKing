@@ -127,3 +127,28 @@ flutter test test/core/utils/string_extensions_test.dart
 # Feature subset
 flutter test test/features/planner/
 ```
+
+## Coverage and Test-Quality Gates
+
+`.github/workflows/coverage.yml` runs two gates on top of `flutter test --coverage`:
+
+- **Coverage floor** (`scripts/check_coverage_floor.py`, baseline `scripts/coverage_floor.json`):
+  parses `coverage/lcov.info` and fails when line coverage drops below the recorded floor.
+  The floor history is a ratchet: entries may only go **up**. Raise it with a dated entry
+  after a coverage improvement; never lower it to make a red PR green.
+- **Vacuous test assertions** (`scripts/check_test_assertions.py`, baseline
+  `scripts/test_assertion_baseline.json`): counts `test`/`testWidgets` blocks whose
+  `expect` calls are all construction matchers (`isA<...>()`, `isNotNull`) or which have
+  no `expect` at all. The baseline is **shrink-only**: it may only decrease, so a new
+  vacuous block fails CI.
+
+`codecov.yml` additionally keeps the Codecov project and patch statuses blocking
+(never `informational`), so an upload cannot silently pass a coverage regression.
+
+Both gates are runnable locally from the repo root:
+
+```bash
+flutter test --coverage
+python3 scripts/check_coverage_floor.py
+python3 scripts/check_test_assertions.py
+```

@@ -225,8 +225,8 @@ void main() {
       final past = DateTime.now().subtract(const Duration(hours: 2));
       final future = DateTime.now().add(const Duration(days: 1));
       final questions = [
-        typedQuestion(id: 'q1', nextReview: past),
-        typedQuestion(id: 'q2', nextReview: future),
+        typedQuestion(id: 'q1', nextReview: past, text: 'Due question'),
+        typedQuestion(id: 'q2', nextReview: future, text: 'Future question'),
       ];
       await tester.pumpWidget(_buildTestApp(
         InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.spacedRepetition),
@@ -234,7 +234,11 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
+      // Only the due question is loaded: the future-dated one is filtered.
       expect(find.byType(PracticeSessionQuestionCard), findsOneWidget);
+      expect(find.text('1 / 1'), findsOneWidget);
+      expect(find.text('Due question'), findsOneWidget);
+      expect(find.text('Future question'), findsNothing);
     });
 
     testWidgets('shows LinearProgressIndicator with correct progress', (tester) async {

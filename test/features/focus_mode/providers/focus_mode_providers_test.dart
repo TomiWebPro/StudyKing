@@ -183,7 +183,7 @@ void main() {
       );
     });
 
-    test('studyTimerServiceProvider wires notificationServiceProvider', () {
+    test('studyTimerServiceProvider is a singleton across reads', () {
       final overrideNotification = NotificationService();
       final container = ProviderContainer(
         overrides: [
@@ -193,7 +193,9 @@ void main() {
       addTearDown(container.dispose);
 
       final service = container.read(studyTimerServiceProvider);
-      expect(service, isA<StudyTimerService>());
+      // A Provider must not rebuild the timer service per read: sessions in
+      // flight would be lost if a second instance were created.
+      expect(identical(service, container.read(studyTimerServiceProvider)), isTrue);
     });
 
     test('studyTimerServiceProvider resolves with null notification service', () {
@@ -280,7 +282,9 @@ void main() {
 
       final service = container.read(studyTimerServiceProvider);
       final stats = await service.getTodayStats(type: null);
-      expect(stats.data ?? {}, isEmpty);
+      // Failure must be distinguishable from a legitimately empty success.
+      expect(stats.isFailure, isTrue);
+      expect(stats.error, contains('getByDate failed'));
     });
 
     test('propagates getByDate failure through getTodaySessionCount', () async {

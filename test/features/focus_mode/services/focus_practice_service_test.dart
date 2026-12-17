@@ -14,12 +14,14 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 class _FakeQuestionRepository extends QuestionRepository {
   final Map<String, Question> _storage = {};
   bool failOnGetAll = false;
+  bool throwOnGetAll = false;
   bool failOnGetBySubject = false;
 
   void seed(Question question) => _storage[question.id] = question;
 
   @override
   Future<Result<List<Question>>> getAll() async {
+    if (throwOnGetAll) throw StateError('getAll exploded');
     if (failOnGetAll) return Result.failure('getAll failed');
     return Result.success(_storage.values.toList());
   }
@@ -270,8 +272,8 @@ void main() {
         expect(questions[0].topicId, 'weak-topic');
       });
 
-      test('returns empty list when repository throws', () async {
-        final throwingRepo = _FakeQuestionRepository();
+      test('returns failure when repository throws', () async {
+        final throwingRepo = _FakeQuestionRepository()..throwOnGetAll = true;
         final brokenSrService = _FakeSpacedRepetitionService(questionRepo: throwingRepo);
 
         final throwingService = FocusPracticeService(
@@ -281,10 +283,8 @@ void main() {
         );
 
         final result = await throwingService.getDueQuestions(studentId: 'student-1');
-        expect(result.isSuccess, isTrue);
-        final questions = result.data!;
-
-        expect(questions, isEmpty);
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('getDueQuestions'));
       });
     });
 
@@ -299,15 +299,28 @@ void main() {
         expect(questions, isEmpty);
       });
 
-      test('returns empty list when repository throws', () async {
-        final result = await service.getWeakAreaQuestions(
+      test('returns failure when repository throws', () async {
+        final throwingRepo = _FakeQuestionRepository()..throwOnGetAll = true;
+        final weakGraph = _FakeMasteryGraphService(weakTopics: [
+          MasteryState(
+            topicId: 't1',
+            studentId: 'student-1',
+            lastAttempt: DateTime.now(),
+            lastUpdated: DateTime.now(),
+          ),
+        ]);
+        final throwingService = FocusPracticeService(
+          srService: srService,
+          masteryGraphService: weakGraph,
+          questionRepository: throwingRepo,
+        );
+
+        final result = await throwingService.getWeakAreaQuestions(
           studentId: 'student-1',
           subjectIds: ['sub-1'],
         );
-        expect(result.isSuccess, isTrue);
-        final questions = result.data!;
-
-        expect(questions, isEmpty);
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('getWeakAreaQuestions'));
       });
 
       test(

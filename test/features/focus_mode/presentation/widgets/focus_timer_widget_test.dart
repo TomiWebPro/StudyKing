@@ -280,20 +280,26 @@ void main() {
     });
 
     testWidgets('timer circle size is responsive', (tester) async {
-      final large = SizedBox(
-        width: 500,
-        height: 800,
-        child: _buildTestApp(
+      addTearDown(tester.view.reset);
+      Future<Size> ringSizeAt(double width) async {
+        tester.view.physicalSize = Size(width, 800);
+        tester.view.devicePixelRatio = 1.0;
+        await tester.pumpWidget(_buildTestApp(
           const FocusTimerWidget(
             plannedDurationMinutes: 25,
             elapsedSeconds: 0,
           ),
-        ),
-      );
-      await tester.pumpWidget(large);
+        ));
+        return tester.getSize(find.byType(CircularProgressIndicator));
+      }
 
-      final sizedBoxes = find.byType(SizedBox);
-      expect(sizedBoxes, findsWidgets);
+      // 0.8 * width clamped to [200, breakpoint cap]:
+      // narrow is clamped up to the 200 minimum,
+      // xs/sm caps at 260, md at 280 and lg at 320.
+      expect(await ringSizeAt(200), const Size(200, 200));
+      expect(await ringSizeAt(400), const Size(260, 260));
+      expect(await ringSizeAt(1000), const Size(280, 280));
+      expect(await ringSizeAt(1300), const Size(320, 320));
     });
 
     testWidgets('renders AnimatedBuilder for pulse effect', (tester) async {
@@ -308,7 +314,18 @@ void main() {
       expect(find.byType(AnimatedBuilder), findsWidgets);
     });
 
-    testWidgets('renders Transform.scale from pulse animation', (tester) async {
+    testWidgets('pulse ring animates while running and is absent when paused', (tester) async {
+      Finder pulseRing() => find.byWidgetPredicate((w) =>
+          w is Container &&
+          w.decoration is BoxDecoration &&
+          (w.decoration! as BoxDecoration).shape == BoxShape.circle);
+
+      double ringAlpha() {
+        final container = tester.widget<Container>(pulseRing());
+        final border = (container.decoration! as BoxDecoration).border! as Border;
+        return border.top.color.a;
+      }
+
       await tester.pumpWidget(_buildTestApp(
         const FocusTimerWidget(
           plannedDurationMinutes: 25,
@@ -317,7 +334,24 @@ void main() {
         ),
       ));
 
-      expect(find.byType(Transform), findsWidgets);
+      expect(pulseRing(), findsOneWidget);
+      final startAlpha = ringAlpha();
+      await tester.pump(const Duration(milliseconds: 500));
+      // The pulse drives the ring's border opacity over time.
+      expect(ringAlpha(), isNot(startAlpha));
+      expect(ringAlpha(), greaterThan(0));
+
+      // Paused: the pulse path returns its child unchanged, so no ring.
+      await tester.pumpWidget(_buildTestApp(
+        const FocusTimerWidget(
+          plannedDurationMinutes: 25,
+          elapsedSeconds: 0,
+          isActive: true,
+          isPaused: true,
+        ),
+      ));
+      await tester.pump();
+      expect(pulseRing(), findsNothing);
     });
 
     testWidgets('didUpdateWidget starts pulse when transitioning to running', (tester) async {
@@ -384,43 +418,42 @@ void main() {
     });
 
     testWidgets('progress color is primary at high progress', (tester) async {
-      await tester.pumpWidget(MaterialApp(
-        theme: AppTheme.lightTheme(),
-        home: Scaffold(
-          body: _buildTestApp(
-            const FocusTimerWidget(
-              plannedDurationMinutes: 25,
-              elapsedSeconds: 1350,
-              isActive: true,
-            ),
-          ),
+      await tester.pumpWidget(_buildTestApp(
+        const FocusTimerWidget(
+          plannedDurationMinutes: 25,
+          elapsedSeconds: 1350,
+          isActive: true,
         ),
       ));
 
       final progress = tester.widget<CircularProgressIndicator>(
         find.byType(CircularProgressIndicator),
       );
-      expect(progress.value, greaterThan(0.8));
+      final context = tester.element(find.byType(FocusTimerWidget));
+      final primary = Theme.of(context).colorScheme.primary;
+      // Progress 0.9 is in the high band: the ring uses the primary colour.
+      expect(progress.valueColor!.value, primary);
+      expect(progress.valueColor!.value, AppTheme.progressColor(0.9, context));
     });
 
     testWidgets('progress color is error at low progress', (tester) async {
-      await tester.pumpWidget(MaterialApp(
-        theme: AppTheme.lightTheme(),
-        home: Scaffold(
-          body: _buildTestApp(
-            const FocusTimerWidget(
-              plannedDurationMinutes: 25,
-              elapsedSeconds: 0,
-              isActive: true,
-            ),
-          ),
+      await tester.pumpWidget(_buildTestApp(
+        const FocusTimerWidget(
+          plannedDurationMinutes: 25,
+          elapsedSeconds: 0,
+          isActive: true,
         ),
       ));
 
       final progress = tester.widget<CircularProgressIndicator>(
         find.byType(CircularProgressIndicator),
       );
-      expect(progress.value, closeTo(0.0, 0.01));
+      final context = tester.element(find.byType(FocusTimerWidget));
+      final primary = Theme.of(context).colorScheme.primary;
+      // Progress 0 is in the low band: the ring must NOT claim the primary
+      // (high-progress) colour; it uses the low-progress warning colour.
+      expect(progress.valueColor!.value, isNot(primary));
+      expect(progress.valueColor!.value, AppTheme.progressColor(0.0, context));
     });
 
     testWidgets('hides Mark Complete when timer is complete and not paused', (tester) async {
@@ -460,6 +493,9 @@ void main() {
 
       await tester.tap(find.text('Pause'));
       await tester.tap(find.text('End'));
+
+      // Null callbacks must be no-ops, not exceptions.
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('renders remaining text for incomplete active timer', (tester) async {
