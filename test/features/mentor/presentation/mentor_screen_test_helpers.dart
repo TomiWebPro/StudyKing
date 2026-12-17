@@ -533,10 +533,14 @@ class FakePlannerNotifier extends PlannerNotifier {
   String? createdGoal;
   int? createdDays;
 
+  /// When set, [createRoadmap] returns this instead of a created roadmap
+  /// (e.g. `Result.failure(...)` to exercise the mentor screen's error path).
+  Result<RoadmapModel?>? roadmapResultOverride;
+
   FakePlannerNotifier() : super(FakePlannerService());
 
   @override
-  Future<void> createRoadmap({
+  Future<Result<RoadmapModel?>> createRoadmap({
     required String goal,
     required int days,
     required AppLocalizations l10n,
@@ -545,6 +549,14 @@ class FakePlannerNotifier extends PlannerNotifier {
     didCreateRoadmap = true;
     createdGoal = goal;
     createdDays = days;
+    final override = roadmapResultOverride;
+    if (override != null) return override;
+    return Result.success(RoadmapModel(
+      id: 'roadmap-test',
+      studentId: 'student-1',
+      goal: goal,
+      createdAt: DateTime.now(),
+    ));
   }
 }
 
