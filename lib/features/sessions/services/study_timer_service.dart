@@ -317,18 +317,19 @@ class StudyTimerService {
     );
   }
 
-  /// Restores the pre-completion state after a failed save and
-  /// restarts the tick timer, so the session is retryable instead of
-  /// stuck (timer cancelled, session already marked completed).
-  void _restoreAfterFailedComplete(
+  /// Restores the pre-completion/pre-cancellation state after a failed
+  /// save and restarts the tick timer, so the session is retryable
+  /// instead of stuck (timer cancelled, session already marked
+  /// completed/cancelled, elapsed time frozen).
+  void _restoreAfterFailedSave(
     Session session,
     int elapsedMs,
     bool isPaused,
-    Session completingSession,
+    Session mutatedSession,
   ) {
     // A newer session may have replaced this one while the save was
     // in flight; never clobber it with the stale snapshot.
-    if (!identical(_currentSession, completingSession)) return;
+    if (!identical(_currentSession, mutatedSession)) return;
     _currentSession = session;
     _elapsedMs = elapsedMs;
     _isPaused = isPaused;
@@ -358,7 +359,7 @@ class StudyTimerService {
       );
     } catch (e) {
       _logger.w('Failed to persist completed session', e);
-      _restoreAfterFailedComplete(
+      _restoreAfterFailedSave(
         previousSession,
         previousElapsedMs,
         previousIsPaused,
@@ -368,7 +369,7 @@ class StudyTimerService {
     }
     if (saveResult.isFailure) {
       _logger.w('Failed to persist completed session', saveResult.error);
-      _restoreAfterFailedComplete(
+      _restoreAfterFailedSave(
         previousSession,
         previousElapsedMs,
         previousIsPaused,
@@ -441,6 +442,11 @@ class StudyTimerService {
     if (session == null) {
       return Result.failure('No_active_session');
     }
+    // Snapshot the live timer state before mutating: a failed save must
+    // restore it, otherwise the session stays active-but-frozen (timer
+    // cancelled, status cancelled) and every later second is lost (#2569).
+    final previousElapsedMs = _elapsedMs;
+    final previousIsPaused = _isPaused;
 
     _timer?.cancel();
     final now = _clock.now();
@@ -457,10 +463,22 @@ class StudyTimerService {
       saveResult = await _repository.save(cancelled.id, cancelled);
     } catch (e) {
       _logger.w('Failed to persist cancelled session', e);
+      _restoreAfterFailedSave(
+        session,
+        previousElapsedMs,
+        previousIsPaused,
+        cancelled,
+      );
       return Result.failure(e.toString());
     }
     if (saveResult.isFailure) {
       _logger.w('Failed to persist cancelled session', saveResult.error);
+      _restoreAfterFailedSave(
+        session,
+        previousElapsedMs,
+        previousIsPaused,
+        cancelled,
+      );
       return Result.failure(saveResult.error);
     }
 
