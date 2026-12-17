@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'settings_screen_test_helpers.dart';
 
@@ -65,6 +66,79 @@ void main() {
       expect(find.text('API Key Required'), findsOneWidget);
       expect(find.text('Please configure your API key first.'), findsOneWidget);
       expect(find.text('OK'), findsOneWidget);
+    });
+
+    testWidgets('model rows show the fetched pricing per 1M tokens (#1437)',
+        (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 200,
+        responseBody: jsonEncode({
+          'data': [
+            {
+              'id': 'openai/gpt-4',
+              'name': 'GPT-4',
+              'pricing': {'prompt': '0.0000015'},
+              'providers': {'openai': {'id': 'openai'}},
+            },
+          ]
+        }),
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      // $0.0000015 per token is $1.50 per 1M tokens, formatted for the locale.
+      final expectedPrice = formatCurrency(
+        1.5,
+        'en',
+        minFractionDigits: 2,
+        maxFractionDigits: 2,
+      );
+      expect(find.textContaining(expectedPrice), findsOneWidget);
+    });
+
+    testWidgets('model pricing follows the app locale (#1437)',
+        (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 200,
+        responseBody: jsonEncode({
+          'data': [
+            {
+              'id': 'openai/gpt-4',
+              'name': 'GPT-4',
+              'pricing': {'prompt': '0.0000015'},
+              'providers': {'openai': {'id': 'openai'}},
+            },
+          ]
+        }),
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(
+        tester,
+        apiKey: 'sk-test-key',
+        locale: const Locale('es'),
+      );
+
+      await scrollToWidget(tester, find.text('Modelo de IA'));
+      await tester.tap(find.text('Modelo de IA'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      final expectedPrice = formatCurrency(
+        1.5,
+        'es',
+        minFractionDigits: 2,
+        maxFractionDigits: 2,
+      );
+      expect(find.textContaining(expectedPrice), findsOneWidget);
     });
   });
 
