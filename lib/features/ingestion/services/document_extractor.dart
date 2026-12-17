@@ -1243,6 +1243,26 @@ class DocumentExtractor {
     return buffer.toString();
   }
 
+  /// Joins the non-empty text of [elements] with [separator] (a space by
+  /// default).
+  ///
+  /// The paragraph text writers add no trailing separator of their own (the
+  /// newline is added only by the paragraph-level writers), so writing
+  /// several paragraphs back to back glued words together (#2332).
+  static String _joinParagraphTexts(
+    Iterable<XmlElement> elements,
+    String Function(XmlElement) textOf, {
+    String separator = ' ',
+  }) {
+    final parts = <String>[];
+    for (final element in elements) {
+      final text = textOf(element);
+      if (text.trim().isEmpty) continue;
+      parts.add(text);
+    }
+    return parts.join(separator);
+  }
+
   void _extractDocxParagraph(
     Archive archive,
     XmlElement paragraph,
@@ -1291,16 +1311,20 @@ class DocumentExtractor {
     for (final row in table.findAllElements('w:tr')) {
       final cells = <String>[];
       for (final cell in row.findAllElements('w:tc')) {
-        final cellText = StringBuffer();
-        for (final paragraph in cell.findAllElements('w:p')) {
-          cellText.write(_docxParagraphText(paragraph));
-        }
+        // A cell often holds several paragraphs (and bulleted lists); the
+        // paragraph text writer adds no separator, so join them explicitly
+        // or `First`/`Second` glue into `FirstSecond` (#2332). A space keeps
+        // a markdown table row on one line.
+        final cellText = _joinParagraphTexts(
+          cell.findAllElements('w:p'),
+          _docxParagraphText,
+        );
         final gridSpan = int.tryParse(
               cell.findAllElements('w:gridSpan').firstOrNull?.getAttribute('w:val') ??
                   '',
             ) ??
             1;
-        cells.add(cellText.toString());
+        cells.add(cellText);
         for (var i = 1; i < (gridSpan > 0 ? gridSpan : 1); i++) {
           cells.add('');
         }
@@ -1435,18 +1459,24 @@ class DocumentExtractor {
         final id = int.tryParse(idStr);
         if (id == null || id < 1) continue;
 
-        final text = StringBuffer();
-        for (final paragraph in fn.findAllElements('w:p')) {
-          text.write(_docxParagraphText(paragraph));
-        }
+        // Multi-paragraph footnotes must keep their paragraph boundary
+        // (#2332); a newline keeps each paragraph readable on its own line.
+        final text = _joinParagraphTexts(
+          fn.findAllElements('w:p'),
+          _docxParagraphText,
+          separator: '\n',
+        );
         if (text.isEmpty) {
+          final fallback = StringBuffer();
           for (final t in fn.findAllElements('w:t')) {
-            text.write(t.innerText);
+            fallback.write(t.innerText);
           }
+          if (fallback.isNotEmpty) {
+            footnotes[id] = fallback.toString();
+          }
+          continue;
         }
-        if (text.isNotEmpty) {
-          footnotes[id] = text.toString();
-        }
+        footnotes[id] = text;
       }
     } catch (e) {
       _logger.w('Failed to extract DOCX footnotes: $e');
@@ -2003,12 +2033,14 @@ class DocumentExtractor {
           }
           continue;
         }
-        final cellText = StringBuffer();
-        for (final paragraph in cell.findAllElements('text:p')) {
-          cellText.write(_odtParagraphText(paragraph));
-        }
+        // Same glued-paragraph hazard as DOCX cells (#2332): join the
+        // cell's paragraphs with a space so word boundaries survive.
+        final cellText = _joinParagraphTexts(
+          cell.findAllElements('text:p'),
+          _odtParagraphText,
+        );
         for (var i = 0; i < repeat; i++) {
-          cells.add(cellText.toString());
+          cells.add(cellText);
         }
       }
       rows.add(cells);
