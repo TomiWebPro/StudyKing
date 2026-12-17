@@ -250,7 +250,11 @@ class ModelRouter {
         'Configured transcription model "$candidate" is not known to be '
         'multimodal; falling back to a multimodal-capable model',
       );
-      return fallbackModelId.isNotEmpty
+      // Capability-based fallback (#1894): only return the global fallback
+      // when it is itself multimodal, mirroring resolveMultimodal. For a
+      // custom provider _multimodalDefault still returns the selected model
+      // (a hardcoded id would 404 there, #892).
+      return (fallbackModelId.isNotEmpty && _isMultimodal(fallbackModelId))
           ? fallbackModelId
           : _multimodalDefault();
     }

@@ -1746,6 +1746,123 @@ void main() {
     });
   });
 
+  group('IdleExecutor queue cap and removeTasksWhere (#1895)', () {
+    test('enqueue cap evicts oldest queued task but never the running task',
+        () async {
+      final executor = IdleExecutor();
+      final started = Completer<void>();
+      final release = Completer<void>();
+
+      await executor.enqueue('running-task', () async {
+        if (!started.isCompleted) started.complete();
+        await release.future;
+      });
+      await started.future;
+      expect(
+        executor.queue.firstWhere((t) => t.description == 'running-task').isRunning,
+        isTrue,
+      );
+
+      for (var i = 0; i < 50; i++) {
+        await executor.enqueue('queued-$i', () async {});
+      }
+
+      expect(
+        executor.queue.any(
+          (t) => t.description == 'running-task' && t.isRunning,
+        ),
+        isTrue,
+        reason: 'the in-flight task must survive cap pruning',
+      );
+      expect(executor.queue.length, lessThanOrEqualTo(50));
+
+      // removeTasksWhere likewise never removes the in-flight task, but
+      // still removes matching queued tasks.
+      executor.removeTasksWhere((t) => t.description == 'running-task');
+      expect(
+        executor.queue.any((t) => t.description == 'running-task'),
+        isTrue,
+      );
+      executor.removeTasksWhere((t) => t.description == 'queued-49');
+      expect(
+        executor.queue.any((t) => t.description == 'queued-49'),
+        isFalse,
+      );
+      expect(
+        executor.queue.any((t) => t.description == 'running-task'),
+        isTrue,
+      );
+
+      release.complete();
+      executor.dispose();
+    });
+
+    test('enqueuePrepTool cap evicts queued work but never the running task',
+        () async {
+      final executor = IdleExecutor();
+      final started = Completer<void>();
+      final release = Completer<void>();
+
+      await executor.enqueuePrepTool(
+        'running-prep-task',
+        () async {
+          if (!started.isCompleted) started.complete();
+          await release.future;
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+      );
+      await started.future;
+
+      for (var i = 0; i < 50; i++) {
+        await executor.enqueuePrepTool(
+          'queued-prep-$i',
+          () async => {'success': true},
+          requiresHeavy: false,
+          feature: 'lesson_prep',
+          taskType: 'lesson_prep',
+        );
+      }
+
+      expect(
+        executor.queue.any(
+          (t) => t.description == 'running-prep-task' && t.isRunning,
+        ),
+        isTrue,
+        reason: 'the in-flight prep task must survive cap pruning',
+      );
+      expect(executor.queue.length, lessThanOrEqualTo(50));
+
+      release.complete();
+      executor.dispose();
+    });
+
+    test('removeTasksWhere(true) removes queued tasks but keeps the running one',
+        () async {
+      final executor = IdleExecutor();
+      final started = Completer<void>();
+      final release = Completer<void>();
+
+      await executor.enqueue('running-task', () async {
+        if (!started.isCompleted) started.complete();
+        await release.future;
+      });
+      await started.future;
+      await executor.enqueue('queued-task', () async {});
+
+      executor.removeTasksWhere((_) => true);
+
+      expect(executor.queue, hasLength(1));
+      expect(executor.queue.first.description, 'running-task');
+      expect(executor.queue.first.isRunning, isTrue);
+
+      release.complete();
+      executor.dispose();
+    });
+  });
+
   // ------------------------------------------------------------------
   // Hive persistence for IdleTask queue (Vision Next-Term §4.2: queue
   // survives termination). Mirrors LlmTaskManager persistence tests.
@@ -1912,6 +2029,56 @@ void main() {
 
       restored.dispose();
       await restored.persistenceComplete;
+    });
+
+    // #1895: cap pruning must not drop the running task from the queue OR
+    // from the persisted box (the ordered save after eviction used to
+    // persist a queue without it, losing its state and outcome).
+    test('running task survives queue-cap pruning in queue and persisted box',
+        () async {
+      final executor = IdleExecutor();
+      await executor.init();
+      final started = Completer<void>();
+      final release = Completer<void>();
+
+      await executor.enqueue('running-task', () async {
+        if (!started.isCompleted) started.complete();
+        await release.future;
+      });
+      await started.future;
+
+      for (var i = 0; i < 50; i++) {
+        await executor.enqueue('queued-$i', () async {});
+      }
+      await executor.persistenceComplete;
+
+      expect(
+        executor.queue.any(
+          (t) => t.description == 'running-task' && t.isRunning,
+        ),
+        isTrue,
+      );
+      final persisted = Hive.box(HiveBoxNames.idleTasks).values
+          .whereType<Map>()
+          .map((m) => m['description'])
+          .toList();
+      expect(
+        persisted,
+        contains('running-task'),
+        reason: 'running task must remain in the persisted box',
+      );
+
+      release.complete();
+      for (var i = 0; i < 100; i++) {
+        if (executor.queue
+            .firstWhere((t) => t.description == 'running-task')
+            .isCompleted) {
+          break;
+        }
+        await Future<void>.delayed(Duration.zero);
+      }
+      executor.dispose();
+      await executor.persistenceComplete;
     });
 
     test(

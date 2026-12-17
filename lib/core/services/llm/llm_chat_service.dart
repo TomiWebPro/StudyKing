@@ -236,6 +236,14 @@ class _LlmTaskCancelled implements Exception {
 
 class LlmService {
   static final Logger _logger = const Logger('LlmService');
+  static const String _customBaseUrlRequired =
+      'Base URL required for custom provider';
+
+  /// A custom provider has no safe default host (#1893): an empty base URL
+  /// must fail closed rather than substituting another provider's host,
+  /// which would send the custom API key to that host.
+  bool get _missingCustomBaseUrl =>
+      config.provider == LlmProvider.custom && config.baseUrl.trim().isEmpty;
   static String defaultSystemPromptForLocale(String localeName) {
     return lookupAppLocalizations(Locale(localeName)).aiDefaultSystemPrompt;
   }
@@ -361,6 +369,9 @@ class LlmService {
   }
 
   String _baseUrl(String defaultUrl) {
+    if (_missingCustomBaseUrl) {
+      throw const FormatException(_customBaseUrlRequired);
+    }
     final url=config.baseUrl.isEmpty?defaultUrl:config.baseUrl;
     if(!isAllowedEndpoint(url,ollama:config.provider==LlmProvider.ollama)){
       throw const FormatException('Insecure or invalid provider endpoint');
@@ -860,6 +871,13 @@ class LlmService {
         'No model selected. Please go to Settings and select an AI model.',
       );
     }
+    // Fail closed before any HTTP/cache/fallback work (#1893): a custom
+    // provider without a base URL has nowhere safe to send its key. Backup
+    // configs are LlmServices too, so a custom backup gets the same guard.
+    if (_missingCustomBaseUrl) {
+      _logger.w('Custom provider chat aborted: $_customBaseUrlRequired');
+      return Result.failure(_customBaseUrlRequired);
+    }
 
     final effectiveSystemPrompt =
         systemPrompt ?? defaultSystemPromptForLocale(localeName);
@@ -985,6 +1003,13 @@ class LlmService {
     }
     if (modelId.isEmpty) {
       yield 'No model selected. Please go to Settings and select an AI model.';
+      return;
+    }
+    // Fail closed before any HTTP work (#1893), mirroring the empty-key /
+    // empty-model yields above: no request is made with a missing custom host.
+    if (_missingCustomBaseUrl) {
+      _logger.w('Custom provider stream aborted: $_customBaseUrlRequired');
+      yield _customBaseUrlRequired;
       return;
     }
 

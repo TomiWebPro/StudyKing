@@ -1469,6 +1469,37 @@ void main() {
         expect(find.text('API key cannot be empty'), findsOneWidget);
       });
 
+      // #1893: a custom provider with an empty base URL must fail closed in
+      // test-connection instead of posting the custom key to api.openai.com.
+      // The fake HTTP success client would report success if any request
+      // were made, so the error snackbar proves no request happened.
+      testWidgets(
+          'test connection with custom provider and empty base URL shows '
+          'error instead of contacting OpenAI', (tester) async {
+        HttpOverrides.global = _FakeHttpSuccess();
+        addTearDown(() => HttpOverrides.global = null);
+
+        await pumpApiConfigScreen(
+          tester,
+          initialProvider: LlmProvider.custom,
+          initialBaseUrl: '',
+          initialApiKey: 'custom-secret-key',
+          initialSelectedModel: 'my-model',
+        );
+
+        await scrollToWidget(
+            tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text(
+              'Connection failed: Base URL required for custom provider'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Connection successful'), findsNothing);
+      });
+
       testWidgets('test connection button disabled during test', (tester) async {
         HttpOverrides.global = _TestTimeoutHttpOverride();
         addTearDown(() => HttpOverrides.global = null);
