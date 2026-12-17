@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/utils/plan_text.dart';
@@ -91,7 +93,7 @@ void main() {
           roadmap: roadmap(milestones: [
             milestone(isCompleted: true),
           ]),
-          onToggleMilestone: (_, __, ___) {},
+          onToggleMilestone: (_, __, ___) async {},
         ),
       ));
 
@@ -107,7 +109,7 @@ void main() {
               topicsCovered: ['topic-1', 'topic-2', 'topic-3', 'topic-4'],
             ),
           ]),
-          onToggleMilestone: (_, __, ___) {},
+          onToggleMilestone: (_, __, ___) async {},
         ),
         locale: const Locale('es'),
       ));
@@ -140,7 +142,7 @@ void main() {
       await tester.pumpWidget(buildApp(
         RoadmapCard(
           roadmap: roadmap(milestones: [milestone(isCompleted: false)]),
-          onToggleMilestone: (rId, mId, val) {
+          onToggleMilestone: (rId, mId, val) async {
             capturedRoadmapId = rId;
             capturedMilestoneId = mId;
             capturedValue = val;
@@ -158,7 +160,7 @@ void main() {
       await tester.pumpWidget(buildApp(
         RoadmapCard(
           roadmap: roadmap(milestones: [milestone(isCompleted: true)]),
-          onToggleMilestone: (_, __, ___) {},
+          onToggleMilestone: (_, __, ___) async {},
         ),
       ));
 
@@ -205,7 +207,7 @@ void main() {
       await tester.pumpWidget(buildApp(
         RoadmapCard(
           roadmap: roadmap(milestones: [milestone()]),
-          onToggleMilestone: (_, __, ___) {},
+          onToggleMilestone: (_, __, ___) async {},
         ),
       ));
 
@@ -216,7 +218,7 @@ void main() {
       await tester.pumpWidget(buildApp(
         RoadmapCard(
           roadmap: roadmap(milestones: [milestone()]),
-          onToggleMilestone: (_, __, ___) {},
+          onToggleMilestone: (_, __, ___) async {},
         ),
       ));
 
@@ -273,7 +275,7 @@ void main() {
                 ],
               ),
             ]),
-            onToggleMilestone: (_, __, ___) {},
+            onToggleMilestone: (_, __, ___) async {},
           ),
           locale: locale,
           textScale: textScale,
@@ -353,7 +355,7 @@ void main() {
                 milestone(order: 1, title: PlanText.weekNumber(1)),
               ],
             ),
-            onToggleMilestone: (_, __, ___) {},
+            onToggleMilestone: (_, __, ___) async {},
           ),
           locale: const Locale('es'),
         ));
@@ -367,13 +369,83 @@ void main() {
         await tester.pumpWidget(buildApp(
           RoadmapCard(
             roadmap: roadmap(milestones: [milestone(title: 'Week 1')]),
-            onToggleMilestone: (_, __, ___) {},
+            onToggleMilestone: (_, __, ___) async {},
           ),
           locale: const Locale('es'),
         ));
 
         expect(find.text('Week 1'), findsWidgets);
       });
+    });
+
+testWidgets(
+        'in-flight toggle disables the checkbox, shows the optimistic value '
+        'and drops duplicate intents (#2301)', (tester) async {
+      final completer = Completer<void>();
+      final calls = <bool>[];
+      await tester.pumpWidget(buildApp(
+        RoadmapCard(
+          roadmap: roadmap(milestones: [milestone(isCompleted: false)]),
+          onToggleMilestone: (_, __, val) {
+            calls.add(val);
+            return completer.future;
+          },
+        ),
+      ));
+
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pump();
+
+      expect(calls, [true]);
+      var checkbox =
+          tester.widget<CheckboxListTile>(find.byType(CheckboxListTile));
+      expect(checkbox.value, isTrue,
+          reason: 'the checkbox shows the intent while the write is pending');
+      expect(checkbox.onChanged, isNull,
+          reason: 'a duplicate intent must not be sent while in flight');
+
+      await tester.tap(find.byType(CheckboxListTile), warnIfMissed: false);
+      await tester.pump();
+      expect(calls, [true], reason: 'second tap is ignored while in flight');
+
+      completer.complete();
+      await tester.pumpAndSettle();
+      checkbox =
+          tester.widget<CheckboxListTile>(find.byType(CheckboxListTile));
+      expect(checkbox.onChanged, isNotNull,
+          reason: 'the checkbox is interactive again once the toggle settles');
+    });
+
+    testWidgets(
+        'toggling a second milestone while the first is in flight is allowed '
+        '(#2301)', (tester) async {
+      final first = Completer<void>();
+      final second = Completer<void>();
+      final calls = <String>[];
+      await tester.pumpWidget(buildApp(
+        RoadmapCard(
+          roadmap: roadmap(milestones: [
+            milestone(id: 'm1'),
+            milestone(id: 'm2', title: 'Milestone 2', order: 2),
+          ]),
+          onToggleMilestone: (_, milestoneId, __) {
+            calls.add(milestoneId);
+            return milestoneId == 'm1' ? first.future : second.future;
+          },
+        ),
+      ));
+
+      final checkboxes = find.byType(CheckboxListTile);
+      await tester.tap(checkboxes.at(0));
+      await tester.pump();
+      await tester.tap(checkboxes.at(1));
+      await tester.pump();
+
+      expect(calls, ['m1', 'm2'],
+          reason: 'a different milestone is not blocked by the first toggle');
+      first.complete();
+      second.complete();
+      await tester.pumpAndSettle();
     });
   });
 }

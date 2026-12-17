@@ -60,6 +60,11 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   bool _hasConflict = false;
   bool _conflictCheckFailed = false;
   bool _isCheckingConflict = false;
+  /// Identity of the latest conflict check (#2310): every check bumps it and
+  /// only the check whose revision is still current may write
+  /// [_hasConflict] / [_conflictCheckFailed] / [_isCheckingConflict]. Without
+  /// it a slow earlier check could overwrite the result of a newer one and
+  /// clear the in-flight flag while the newer check is still running.
   int _conflictRevision = 0;
 
   @override
@@ -363,7 +368,9 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
         durationMinutes: _durationMinutes,
         excludeSessionId: widget.excludeSessionId,
       );
-      if (revision != _conflictRevision) return;
+      // A superseded check must not touch the state (#2310): the newest
+      // check owns _hasConflict / _conflictCheckFailed / _isCheckingConflict.
+      if (!mounted || revision != _conflictRevision) return;
       // Fail closed (#2033/#2048): a failed conflict read is not "no
       // conflict" — block booking until a check succeeds.
       if (conflictResult.isFailure) {
@@ -371,20 +378,16 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
           'Failed to check scheduling conflict; blocking booking',
           conflictResult.error,
         );
-        if (mounted) {
-          setState(() {
-            _conflictCheckFailed = true;
-            _hasConflict = false;
-          });
-        }
+        setState(() {
+          _conflictCheckFailed = true;
+          _hasConflict = false;
+        });
         return;
       }
-      if (mounted) {
-        setState(() {
-          _conflictCheckFailed = false;
-          _hasConflict = conflictResult.data ?? false;
-        });
-      }
+      setState(() {
+        _conflictCheckFailed = false;
+        _hasConflict = conflictResult.data ?? false;
+      });
     } catch (e) {
       _logger.w('Failed to check scheduling conflict', e);
       if (mounted && revision == _conflictRevision) {
