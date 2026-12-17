@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/adapters.dart';
+import 'package:studyking/core/data/adapters/learning_preference_adapter.dart';
 
 late String _hivePath;
 
@@ -22,6 +23,6 @@ void main() {
 
   test('registerCoreDataAdapters registers the learning preference adapter', () {
     registerCoreDataAdapters();
-    expect(Hive.isAdapterRegistered(43), isTrue);
+    expect(Hive.isAdapterRegistered(LearningPreferenceAdapter().typeId), isTrue);
   });
 }
