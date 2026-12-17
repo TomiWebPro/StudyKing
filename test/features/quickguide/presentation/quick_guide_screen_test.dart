@@ -71,6 +71,7 @@ class _DelayedChatLlmService extends FakeLlmService {
 /// so a test can tell which LlmService instance history compression used.
 class _CountingChatLlmService extends FakeLlmService {
   int chatCalls = 0;
+  String? lastModelId;
 
   @override
   Future<Result<String>> chat({
@@ -85,6 +86,34 @@ class _CountingChatLlmService extends FakeLlmService {
     String? sessionId,
   }) async {
     chatCalls++;
+    lastModelId = modelId;
+    return Result.success('summary');
+  }
+}
+
+/// Hand-written fake whose [chat] succeeds only after [chatDelay], so an
+/// in-flight history compression can still be running when the user clears
+/// the conversation.
+class _DelayedSuccessChatLlmService extends FakeLlmService {
+  _DelayedSuccessChatLlmService({required this.chatDelay});
+
+  final Duration chatDelay;
+  int chatCalls = 0;
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    chatCalls++;
+    await Future<void>.delayed(chatDelay);
     return Result.success('summary');
   }
 }
@@ -1822,6 +1851,166 @@ void main() {
 
       expect(first.chatCalls, 0);
       expect(second.chatCalls, 1);
+    });
+  });
+
+  group('QuickGuideScreen - memory compression model resolution', () {
+    testWidgets(
+        'summarizer is called with the same non-empty model id as the chat stream',
+        (tester) async {
+      final llm = _CountingChatLlmService();
+      llm.chunks.add('Answer');
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // 16 exchanges = 32 memory messages: the threshold that triggers
+      // history compression through the LLM-backed summarizer.
+      for (var i = 0; i < 16; i++) {
+        await tester.enterText(find.byType(TextField), 'Message $i');
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      expect(llm.chatCalls, greaterThan(0));
+      expect(llm.lastModelId, isNotNull);
+      expect(llm.lastModelId, isNotEmpty);
+      // Same resolution order as _sendMessage, so the summarizer never
+      // hits LlmChatService's "No model selected" rejection.
+      expect(llm.lastModelId, equals(llm.capturedModelId));
+
+      // The successful summary replaced the oldest turns.
+      final history = llm.capturedMemory!.getHistory();
+      expect(
+        history.any(
+          (m) => m.content.startsWith('[Earlier conversation summary]'),
+        ),
+        isTrue,
+      );
+      expect(history.length, lessThan(32));
+    });
+  });
+
+  group('QuickGuideScreen - keyless local provider', () {
+    testWidgets('keyless Ollama can send and shows no API key banner',
+        (tester) async {
+      final llm = FakeLlmService(apiKey: '', provider: LlmProvider.ollama);
+      llm.chunks.add('Local answer');
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('API Key Required'), findsNothing);
+
+      await tester.enterText(find.byType(TextField), 'Hello local model');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(llm.streamConsumed, isTrue);
+      expect(find.text('Local answer'), findsOneWidget);
+      expect(
+        find.text('StudyKing needs an API key to use AI features. '
+            'Configure one now.'),
+        findsNothing,
+      );
+    });
+
+    testWidgets(
+        'cloud provider without a key still shows the banner and blocks send',
+        (tester) async {
+      final llm = FakeLlmService(apiKey: '');
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('API Key Required'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), 'Hello cloud');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(llm.streamConsumed, isFalse);
+      expect(llm.capturedModelId, isNull);
+      expect(
+        find.text('StudyKing needs an API key to use AI features. '
+            'Configure one now.'),
+        findsOneWidget,
+      );
+      expect(find.text('Please configure your API key first.'), findsOneWidget);
+    });
+  });
+
+  group('QuickGuideScreen - clear vs in-flight compression', () {
+    testWidgets('clear during an in-flight summary does not re-prime memory',
+        (tester) async {
+      final llm = _DelayedSuccessChatLlmService(
+        chatDelay: const Duration(milliseconds: 300),
+      );
+      llm.chunks.add('Answer');
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // 15 exchanges = 30 memory messages, below the compression threshold.
+      for (var i = 0; i < 15; i++) {
+        await tester.enterText(find.byType(TextField), 'Message $i');
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(llm.chatCalls, 0);
+
+      // The 16th answer crosses the threshold; the summarizer is still in
+      // flight while the stream itself has already completed.
+      await tester.enterText(find.byType(TextField), 'Trigger compression');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(llm.chatCalls, 1);
+
+      // Clear is enabled again once the stream completed.
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pump();
+
+      // Let the in-flight summary land on the orphaned memory.
+      await tester.pump(const Duration(milliseconds: 400));
+
+      // The next send must use a memory that was never re-primed with the
+      // orphaned summary after the clear.
+      await tester.enterText(find.byType(TextField), 'After clear');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final history = llm.capturedMemory!.getHistory();
+      expect(
+        history.any(
+          (m) => m.content.startsWith('[Earlier conversation summary]'),
+        ),
+        isFalse,
+      );
+      expect(history.first.content, 'After clear');
     });
   });
 

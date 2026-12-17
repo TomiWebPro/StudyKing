@@ -14,6 +14,8 @@ class FakeVoiceService extends VoiceService {
   bool requestPermissionCalled = false;
   String? lastLocaleName;
   bool _fakePermissionResult = true;
+  Completer<void>? startGate;
+  bool startFails = false;
 
   @override
   bool get isListening => _fakeIsListening;
@@ -26,8 +28,11 @@ class FakeVoiceService extends VoiceService {
 
   @override
   Future<Result<void>> startListening({String? localeName}) async {
-    _fakeIsListening = true;
     lastLocaleName = localeName;
+    final gate = startGate;
+    if (gate != null) await gate.future;
+    if (startFails) return Result.failure('Simulated start failure');
+    _fakeIsListening = true;
     return Result.success(null);
   }
 
@@ -758,6 +763,94 @@ void main() {
         (w) => w is CustomPaint && w.size.width == 24 && w.size.height == 24,
       );
       expect(waveformPaint2, findsOneWidget);
+    });
+
+    testWidgets(
+        'mic tap updates icon and waveform without a transcription event',
+        (tester) async {
+      await tester.pumpWidget(wrapApp(
+        VoiceBar(
+          controller: controller,
+          onTranscriptionSubmitted: (text) => submitted.add(text),
+        ),
+      ));
+
+      final waveformFinder = find.byWidgetPredicate(
+        (w) =>
+            w is SizedBox &&
+            w.width == 24 &&
+            w.height == 24 &&
+            w.child is AnimatedBuilder,
+      );
+
+      expect(find.byIcon(Icons.mic_none), findsOneWidget);
+      expect(waveformFinder, findsNothing);
+
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+
+      expect(find.byIcon(Icons.mic), findsOneWidget);
+      expect(find.byIcon(Icons.mic_none), findsNothing);
+      expect(waveformFinder, findsOneWidget);
+
+      // Stopping also rebuilds immediately, without a transcription event.
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+
+      expect(find.byIcon(Icons.mic_none), findsOneWidget);
+      expect(waveformFinder, findsNothing);
+    });
+
+    testWidgets('failed start does not start the waveform and shows the error',
+        (tester) async {
+      controller.startFails = true;
+
+      await tester.pumpWidget(wrapApp(
+        VoiceBar(
+          controller: controller,
+          onTranscriptionSubmitted: (text) => submitted.add(text),
+        ),
+      ));
+
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+
+      final waveformFinder = find.byWidgetPredicate(
+        (w) =>
+            w is SizedBox &&
+            w.width == 24 &&
+            w.height == 24 &&
+            w.child is AnimatedBuilder,
+      );
+      expect(waveformFinder, findsNothing);
+      expect(find.text('Simulated start failure'), findsOneWidget);
+      expect(find.byIcon(Icons.mic_none), findsOneWidget);
+    });
+
+    testWidgets('dispose during startListening does not restart the ticker',
+        (tester) async {
+      final gate = Completer<void>();
+      controller.startGate = gate;
+
+      await tester.pumpWidget(wrapApp(
+        VoiceBar(
+          controller: controller,
+          onTranscriptionSubmitted: (text) => submitted.add(text),
+        ),
+      ));
+
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+
+      // Dispose while startListening is still awaiting the gate.
+      await tester.pumpWidget(wrapApp(const SizedBox.shrink()));
+      await tester.pump();
+
+      gate.complete();
+      await tester.pump();
+
+      // repeat() on the disposed AnimationController would throw here.
+      expect(tester.takeException(), isNull);
     });
   });
 }
