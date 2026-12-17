@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/constants/app_runtime_config.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -68,28 +69,47 @@ class _FakeHttpClient extends http.BaseClient {
   }
 }
 
-/// Fake client whose response stream emits one SSE chunk and then
-/// stays open until its subscription is cancelled (#728).
+/// Fake client whose response stream emits provider chunks and then
+/// stays open until its subscription is cancelled (#728, #1414).
+///
+/// With [emitEvery] set, a chunk is re-emitted on that interval so a
+/// consumer cancellation can unwind at the next `yield` (a suspended
+/// async* generator only observes cancellation when it yields again).
 class _GatedStreamHttpClient extends http.BaseClient {
+  _GatedStreamHttpClient({String? firstLine, this.emitEvery})
+      : firstLine =
+            firstLine ??
+            'data: ${jsonEncode({"choices": [{"delta": {"content": "Hello"}}]})}\n' {
+    controller = StreamController<List<int>>(
+      onListen: () {
+        void emit() {
+          if (!controller.isClosed) controller.add(utf8.encode(this.firstLine));
+        }
+
+        scheduleMicrotask(emit);
+        final every = emitEvery;
+        if (every != null) {
+          timer = Timer.periodic(every, (_) => emit());
+        }
+      },
+      onCancel: () {
+        streamCancelled = true;
+        timer?.cancel();
+      },
+    );
+  }
+
+  /// Raw line fed to the provider parser (SSE for OpenAI/OpenRouter, a
+  /// JSON line for Ollama).
+  final String firstLine;
+
+  /// When non-null, re-emit [firstLine] on this interval until cancelled.
+  final Duration? emitEvery;
+  Timer? timer;
   final Completer<void> started = Completer<void>();
   bool streamCancelled = false;
   int callCount = 0;
   late final StreamController<List<int>> controller;
-
-  _GatedStreamHttpClient() {
-    controller = StreamController<List<int>>(
-      onListen: () {
-        final line =
-            'data: ${jsonEncode({"choices": [{"delta": {"content": "Hello"}}]})}\n';
-        scheduleMicrotask(() {
-          if (!controller.isClosed) controller.add(utf8.encode(line));
-        });
-      },
-      onCancel: () {
-        streamCancelled = true;
-      },
-    );
-  }
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -1292,6 +1312,100 @@ void main() {
       });
     });
 
+    group('subscription cancellation (#1414)', () {
+      Future<void> expectConsumerCancelMeters({
+        required LlmProvider provider,
+        required String firstLine,
+      }) async {
+        final client = _GatedStreamHttpClient(
+          firstLine: firstLine,
+          emitEvery: const Duration(milliseconds: 5),
+        );
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        final config = LlmConfiguration(provider: provider, apiKey: 'key');
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          usageMeter: usageMeter,
+        );
+
+        final chunks = <String>[];
+        final sub = service
+            .chatStream(
+              message: 'Hi',
+              modelId: 'm',
+              feature: 'cancel-by-consumer',
+            )
+            .listen(chunks.add);
+
+        for (var i = 0; i < 200 && chunks.isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(chunks.first, 'Hello');
+        // Nothing metered while the stream is still live.
+        expect(usageMeter.getRecords(), isEmpty);
+
+        // The consumer (ConversationManager._cancellableTurn) cancels the
+        // source subscription instead of cancelling the task: no error is
+        // thrown into the generator, only its finally blocks run.
+        await sub.cancel();
+
+        for (var i = 0; i < 200 && usageMeter.getRecords().isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(usageMeter.getRecords(), hasLength(1));
+        final record = usageMeter.getRecords().first;
+        expect(record.feature, 'cancel-by-consumer');
+        expect(record.success, isFalse);
+        expect(record.outputTokens, greaterThan(0));
+
+        for (var i = 0; i < 200 && !client.streamCancelled; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(client.streamCancelled, isTrue);
+      }
+
+      test('OpenRouter stream cancelled by the consumer is metered once', () {
+        return expectConsumerCancelMeters(
+          provider: LlmProvider.openRouter,
+          firstLine:
+              'data: ${jsonEncode({
+                "choices": [
+                  {
+                    "delta": {"content": "Hello"},
+                  },
+                ],
+              })}\n',
+        );
+      });
+
+      test('Ollama stream cancelled by the consumer is metered once', () {
+        return expectConsumerCancelMeters(
+          provider: LlmProvider.ollama,
+          firstLine:
+              '${jsonEncode({
+                "message": {"content": "Hello"},
+                "done": false,
+              })}\n',
+        );
+      });
+
+      test('OpenAI stream cancelled by the consumer is metered once', () {
+        return expectConsumerCancelMeters(
+          provider: LlmProvider.openAI,
+          firstLine:
+              'data: ${jsonEncode({
+                "choices": [
+                  {
+                    "delta": {"content": "Hello"},
+                  },
+                ],
+              })}\n',
+        );
+      });
+    });
+
     group('streaming usage payload parsing', () {
       test('OpenRouter stream parses usage and records nonzero tokens and cost', () async {
         final client = _FakeHttpClient();
@@ -1900,6 +2014,79 @@ void main() {
           );
           expect(repeat.data, 'Backup response');
           expect(callCount, 3);
+        },
+      );
+
+      test(
+        'fallback keeps the original feature for the usage bucket and cache TTL',
+        () async {
+          final client = _FakeHttpClient();
+          int callCount = 0;
+          client.handler = (request) async {
+            callCount++;
+            if (callCount == 1) {
+              return http.Response('Server Error', 500);
+            }
+            return http.Response(
+              jsonEncode({
+                'choices': [
+                  {'message': {'content': 'Backup response'}}
+                ],
+                'usage': {'prompt_tokens': 5, 'completion_tokens': 10},
+              }),
+              200,
+              headers: {'Content-Type': 'application/json'},
+            );
+          };
+
+          final cache = LlmResponseCache();
+          await cache.init();
+          final cacheBox =
+              await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+          await cacheBox.clear();
+          addTearDown(cacheBox.clear);
+          final usageMeter = LlmUsageMeter();
+          await usageMeter.init();
+
+          final config = LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'primary-key',
+            backupProvider: LlmProvider.openAI,
+            backupApiKey: 'backup-key',
+            backupModel: 'backup-model',
+          );
+          final service = LlmService(
+            config: config,
+            httpClient: client,
+            cache: cache,
+            usageMeter: usageMeter,
+            retryConfig: const LlmRetryConfig(maxAttempts: 0),
+          );
+
+          final result = await service.chat(
+            message: 'Hi',
+            modelId: 'primary-model',
+            feature: 'generation',
+          );
+          expect(result.data, 'Backup response');
+
+          // #1413: no ' (fallback)' suffix - backup spend lands in the same
+          // feature bucket as primary spend.
+          expect(usageMeter.getRecords(), hasLength(1));
+          expect(usageMeter.getRecords().first.feature, 'generation');
+          expect(usageMeter.getTotalCostPerFeature().keys, ['generation']);
+
+          // The backup answer is cached under the backup model with the
+          // generation TTL, not the 10-minute default TTL.
+          for (var i = 0; i < 200 && cacheBox.isEmpty; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          expect(cacheBox, hasLength(1));
+          final entry = cacheBox.values.first;
+          expect(
+            (entry['expiresAt'] as int) - (entry['createdAt'] as int),
+            CacheConfig.generationCacheTtl.inMilliseconds,
+          );
         },
       );
 

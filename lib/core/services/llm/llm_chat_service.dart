@@ -740,6 +740,11 @@ class LlmService {
           // Propagate the per-session token-usage callback for the fallback call.
           backupService.onTokenUsage = onTokenUsage;
           backupService.setStudentId(_studentId);
+          // #1413: pass the feature unchanged to the backup call. A
+          // ' (fallback)' suffix missed the exact-match TTL registry (backup
+          // answers got the 10-minute default instead of the feature TTL) and
+          // split spend into a separate meter bucket; the provider/model
+          // already identify the fallback request.
           if (imageDataUrl != null && imageDataUrl.isNotEmpty) {
             return await backupService.chatWithImage(
               message: message,
@@ -748,7 +753,7 @@ class LlmService {
               systemPrompt: systemPrompt,
               memory: memory,
               history: history,
-              feature: '$feature (fallback)',
+              feature: feature,
               taskType: taskType,
               sessionId: sessionId,
             );
@@ -759,7 +764,7 @@ class LlmService {
             systemPrompt: systemPrompt,
             memory: memory,
             history: history,
-            feature: '$feature (fallback)',
+            feature: feature,
             taskType: taskType,
             sessionId: sessionId,
           );
@@ -1466,6 +1471,24 @@ class LlmService {
     String fullContent = '';
     Map<String, dynamic>? lastUsage;
     var sawTerminator = false;
+    // Meters partial output at most once: the catch blocks meter a failed
+    // stream and the finally meters a consumer-cancelled one (#1414).
+    var usageRecorded = false;
+    void meterPartial() {
+      if (usageRecorded || fullContent.isEmpty) return;
+      usageRecorded = true;
+      _recordStreamFailure(
+        taskId: taskId,
+        feature: feature,
+        modelId: modelId,
+        message: message,
+        systemPrompt: systemPrompt,
+        partialContent: fullContent,
+        usage: lastUsage,
+        taskType: taskType,
+        sessionId: sessionId,
+      );
+    }
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
@@ -1579,42 +1602,23 @@ class LlmService {
         taskType: taskType,
         sessionId: sessionId,
       );
+      usageRecorded = true;
     } catch (e) {
       if (e is _LlmTaskCancelled) {
         // Portal cancel (#728): meter partial output already spent,
         // but never fail (or complete) the cancelled task.
-        if (fullContent.isNotEmpty) {
-          _recordStreamFailure(
-            taskId: taskId,
-            feature: feature,
-            modelId: modelId,
-            message: message,
-            systemPrompt: systemPrompt,
-            partialContent: fullContent,
-            usage: lastUsage,
-            taskType: taskType,
-            sessionId: sessionId,
-          );
-        }
+        meterPartial();
         _logger.w('LLM task cancelled in portal; stream aborted', e);
         rethrow;
       }
-      if (fullContent.isNotEmpty) {
-        _recordStreamFailure(
-          taskId: taskId,
-          feature: feature,
-          modelId: modelId,
-          message: message,
-          systemPrompt: systemPrompt,
-          partialContent: fullContent,
-          usage: lastUsage,
-          taskType: taskType,
-          sessionId: sessionId,
-        );
-      }
+      meterPartial();
       _failTask(taskId, e.toString());
       rethrow;
     } finally {
+      // Consumer cancelled the subscription (#1414): neither the success nor
+      // the catch path runs, so meter the output already generated (and
+      // billed) by the provider before closing the task.
+      meterPartial();
       if (taskId.isNotEmpty) _taskManager?.cancelTask(taskId);
     }
   }
@@ -1748,6 +1752,26 @@ class LlmService {
     int? promptEvalCount;
     int? evalCount;
     var sawTerminator = false;
+    // Meters partial output at most once: the catch blocks meter a failed
+    // stream and the finally meters a consumer-cancelled one (#1414).
+    var usageRecorded = false;
+    void meterPartial() {
+      if (usageRecorded || fullContent.isEmpty) return;
+      usageRecorded = true;
+      _recordStreamFailure(
+        taskId: taskId,
+        feature: feature,
+        modelId: modelId,
+        message: message,
+        systemPrompt: systemPrompt,
+        partialContent: fullContent,
+        usage: lastUsage,
+        promptEvalCount: promptEvalCount,
+        evalCount: evalCount,
+        taskType: taskType,
+        sessionId: sessionId,
+      );
+    }
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
@@ -1859,46 +1883,23 @@ class LlmService {
         taskType: taskType,
         sessionId: sessionId,
       );
+      usageRecorded = true;
     } catch (e) {
       if (e is _LlmTaskCancelled) {
         // Portal cancel (#728): meter partial output already spent,
         // but never fail (or complete) the cancelled task.
-        if (fullContent.isNotEmpty) {
-          _recordStreamFailure(
-            taskId: taskId,
-            feature: feature,
-            modelId: modelId,
-            message: message,
-            systemPrompt: systemPrompt,
-            partialContent: fullContent,
-            usage: lastUsage,
-            promptEvalCount: promptEvalCount,
-            evalCount: evalCount,
-            taskType: taskType,
-            sessionId: sessionId,
-          );
-        }
+        meterPartial();
         _logger.w('LLM task cancelled in portal; stream aborted', e);
         rethrow;
       }
-      if (fullContent.isNotEmpty) {
-        _recordStreamFailure(
-          taskId: taskId,
-          feature: feature,
-          modelId: modelId,
-          message: message,
-          systemPrompt: systemPrompt,
-          partialContent: fullContent,
-          usage: lastUsage,
-          promptEvalCount: promptEvalCount,
-          evalCount: evalCount,
-          taskType: taskType,
-          sessionId: sessionId,
-        );
-      }
+      meterPartial();
       _failTask(taskId, e.toString());
       rethrow;
     } finally {
+      // Consumer cancelled the subscription (#1414): neither the success nor
+      // the catch path runs, so meter the output already generated (and
+      // billed) by the provider before closing the task.
+      meterPartial();
       if (taskId.isNotEmpty) _taskManager?.cancelTask(taskId);
     }
   }
@@ -2019,6 +2020,24 @@ class LlmService {
     String fullContent = '';
     Map<String, dynamic>? lastUsage;
     var sawTerminator = false;
+    // Meters partial output at most once: the catch blocks meter a failed
+    // stream and the finally meters a consumer-cancelled one (#1414).
+    var usageRecorded = false;
+    void meterPartial() {
+      if (usageRecorded || fullContent.isEmpty) return;
+      usageRecorded = true;
+      _recordStreamFailure(
+        taskId: taskId,
+        feature: feature,
+        modelId: modelId,
+        message: message,
+        systemPrompt: systemPrompt,
+        partialContent: fullContent,
+        usage: lastUsage,
+        taskType: taskType,
+        sessionId: sessionId,
+      );
+    }
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
@@ -2132,42 +2151,23 @@ class LlmService {
         taskType: taskType,
         sessionId: sessionId,
       );
+      usageRecorded = true;
     } catch (e) {
       if (e is _LlmTaskCancelled) {
         // Portal cancel (#728): meter partial output already spent,
         // but never fail (or complete) the cancelled task.
-        if (fullContent.isNotEmpty) {
-          _recordStreamFailure(
-            taskId: taskId,
-            feature: feature,
-            modelId: modelId,
-            message: message,
-            systemPrompt: systemPrompt,
-            partialContent: fullContent,
-            usage: lastUsage,
-            taskType: taskType,
-            sessionId: sessionId,
-          );
-        }
+        meterPartial();
         _logger.w('LLM task cancelled in portal; stream aborted', e);
         rethrow;
       }
-      if (fullContent.isNotEmpty) {
-        _recordStreamFailure(
-          taskId: taskId,
-          feature: feature,
-          modelId: modelId,
-          message: message,
-          systemPrompt: systemPrompt,
-          partialContent: fullContent,
-          usage: lastUsage,
-          taskType: taskType,
-          sessionId: sessionId,
-        );
-      }
+      meterPartial();
       _failTask(taskId, e.toString());
       rethrow;
     } finally {
+      // Consumer cancelled the subscription (#1414): neither the success nor
+      // the catch path runs, so meter the output already generated (and
+      // billed) by the provider before closing the task.
+      meterPartial();
       if (taskId.isNotEmpty) _taskManager?.cancelTask(taskId);
     }
   }
