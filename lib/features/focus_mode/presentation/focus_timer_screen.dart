@@ -552,9 +552,19 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               effectiveSubjectId == widget.preselectedSubjectId
           ? widget.preselectedTopicId
           : null;
+      // Per-student stats and exports key off Session.studentId, so an
+      // empty id silently excludes every focus-timer session (#1548).
+      // Resolve it like the rest of the screen: use the sync value and
+      // await the provider only while it has not loaded yet.
+      var studentId = ref.read(studentIdValueProvider);
+      if (studentId.isEmpty) {
+        studentId = await ref.read(studentIdProvider.future);
+      }
+      if (!mounted) return;
       final result = await _service.startSession(
         plannedDurationMinutes: _selectedMinutes,
         type: SessionType.focus,
+        studentId: studentId,
         subjectId: effectiveSubjectId,
         topicId: topicId,
       );
@@ -1015,7 +1025,12 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   label: _studyMode ? l10n.practice : l10n.focus,
                   child: Switch(
                     value: _studyMode,
-                    onChanged: (_service.hasActiveSession || _inBreak)
+                    // Inline practice wins over both body branches, so
+                    // flipping the toggle while it is active would change
+                    // nothing visible (#2160).
+                    onChanged: (_service.hasActiveSession ||
+                            _inBreak ||
+                            _inlinePracticeActive)
                         ? null
                         : (v) => setState(() => _studyMode = v),
                   ),

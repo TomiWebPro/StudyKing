@@ -7809,9 +7809,9 @@
        "topicNames": { "type": "String" }
      }
    },
-   "inlinePracticeSubtitle": "Practique directamente en modo de enfoque — el temporizador sigue corriendo",
+   "inlinePracticeSubtitle": "Practique directamente en modo de enfoque — el temporizador no corre durante la práctica",
    "@inlinePracticeSubtitle": {
-     "description": "Subtitle for inline practice option in focus mode"
+     "description": "Subtitle for inline practice option in focus mode; practice and the timer are exclusive"
    },
     "fullPracticeSubtitle": "Navegar a la pantalla de práctica completa",
     "@fullPracticeSubtitle": {
