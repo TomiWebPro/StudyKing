@@ -7,6 +7,7 @@ import 'package:studyking/features/lessons/data/adapters/lesson_adapter.dart';
 import 'package:studyking/features/lessons/data/adapters/lesson_block_adapter.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
 class _LessonBlockTypeAdapter extends TypeAdapter<LessonBlockType> {
   @override
@@ -45,6 +46,17 @@ class _ValidationStatusAdapter extends TypeAdapter<ValidationStatus> {
 }
 
 late String _hivePath;
+
+
+TestBinaryReader _frameReader(Map<int, dynamic> fields) {
+  final cache = <int, dynamic>{0: fields.length};
+  var position = 1;
+  fields.forEach((key, value) {
+    cache[position++] = key;
+    cache[position++] = value;
+  });
+  return TestBinaryReader(cache);
+}
 
 void main() {
   setUpAll(() async {
@@ -162,6 +174,28 @@ void main() {
       final restored = box.get('l4')!;
       expect(restored.validationStatus, ValidationStatus.pending);
       await box.close();
+    });
+  });
+
+  group('malformed frames (#2820)', () {
+    test('mixed-type Lesson blocks are filtered at read', () {
+      final now = DateTime(2026, 1, 1);
+      final block = LessonBlock(
+        id: 'b1',
+        subjectId: 'sub1',
+        lessonId: 'l1',
+        type: LessonBlockType.text,
+        content: 'Intro',
+      );
+      final restored = LessonAdapter().read(_frameReader({
+        0: 'l1',
+        1: 'sub1',
+        2: 'Title',
+        3: 't1',
+        4: [block, 'bad', 42],
+        7: now,
+      }));
+      expect(restored.blocks.single.id, 'b1');
     });
   });
 }

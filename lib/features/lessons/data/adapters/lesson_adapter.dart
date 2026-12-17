@@ -2,6 +2,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 
 class LessonAdapter extends TypeAdapter<Lesson> {
   @override
@@ -27,7 +28,7 @@ class LessonAdapter extends TypeAdapter<Lesson> {
       subjectId: fields[1] as String,
       title: fields[2] as String,
       topicId: fields[3] as String,
-      blocks: (fields[4] as List?)?.cast<LessonBlock>() ?? [],
+      blocks: AdapterDecodeUtils.filterTypedList<LessonBlock>(fields[4], context: 'Lesson.blocks'),
       difficulty: fields[5] as int? ?? 1,
       generatedBy: gen,
       createdAt: fields[7] as DateTime,

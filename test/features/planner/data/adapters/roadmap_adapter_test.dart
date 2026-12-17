@@ -5,8 +5,20 @@ import 'package:hive/hive.dart';
 import 'package:studyking/features/planner/data/adapters.dart';
 import 'package:studyking/features/planner/data/adapters/roadmap_adapter.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
 late String _hivePath;
+
+
+TestBinaryReader _frameReader(Map<int, dynamic> fields) {
+  final cache = <int, dynamic>{0: fields.length};
+  var position = 1;
+  fields.forEach((key, value) {
+    cache[position++] = key;
+    cache[position++] = value;
+  });
+  return TestBinaryReader(cache);
+}
 
 void main() {
   setUpAll(() async {
@@ -81,6 +93,20 @@ void main() {
       expect(restored.milestones, isEmpty);
       expect(restored.plannedVsActual, isNull);
       await box.close();
+    });
+  });
+
+  group('malformed frames (#2820)', () {
+    test('mixed-type milestones are filtered at read', () {
+      final now = DateTime(2026, 1, 1);
+      final restored = RoadmapModelAdapter().read(_frameReader({
+        0: 'rm1',
+        1: 'stu1',
+        2: 'Goal',
+        3: now,
+        5: [MilestoneModel(id: 'm1', title: 'Basics', deadline: now), 'bad'],
+      }));
+      expect(restored.milestones.single.id, 'm1');
     });
   });
 }

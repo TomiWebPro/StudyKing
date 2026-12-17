@@ -5,6 +5,18 @@ import 'package:hive/src/binary/binary_writer_impl.dart';
 import 'package:hive/src/registry/type_registry_impl.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
+
+
+TestBinaryReader _frameReader(Map<int, dynamic> fields) {
+  final cache = <int, dynamic>{0: fields.length};
+  var position = 1;
+  fields.forEach((key, value) {
+    cache[position++] = key;
+    cache[position++] = value;
+  });
+  return TestBinaryReader(cache);
+}
 
 void main() {
   group('MasteryStateAdapter', () {
@@ -204,6 +216,37 @@ void main() {
       expect(restored.readinessScore, 1.0);
       expect(restored.reviewUrgency, 1.0);
       expect(restored.weakSubtopics, ['a', 'b', 'c']);
+    });
+  });
+
+  group('malformed frames (#2820)', () {
+    test('mixed-type recentConfidence/weakSubtopics are filtered at read', () {
+      final now = DateTime(2026, 1, 1);
+      final restored = MasteryStateAdapter().read(_frameReader({
+        0: 's1',
+        1: 't1',
+        9: now,
+        10: now,
+        13: [1, 'bad', 3],
+        18: ['algebra', 42, 'geometry'],
+      }));
+      // Iterating must not throw a deferred TypeError.
+      expect(restored.recentConfidence, [1, 3]);
+      expect(restored.weakSubtopics, ['algebra', 'geometry']);
+    });
+
+    test('non-list recentConfidence degrades to empty', () {
+      final now = DateTime(2026, 1, 1);
+      final restored = MasteryStateAdapter().read(_frameReader({
+        0: 's1',
+        1: 't1',
+        9: now,
+        10: now,
+        13: 'corrupt',
+        18: 7,
+      }));
+      expect(restored.recentConfidence, isEmpty);
+      expect(restored.weakSubtopics, isEmpty);
     });
   });
 }

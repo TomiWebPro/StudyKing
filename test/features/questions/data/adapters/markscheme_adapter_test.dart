@@ -4,6 +4,18 @@ import 'package:hive/src/binary/binary_writer_impl.dart';
 import 'package:hive/src/registry/type_registry_impl.dart';
 import 'package:studyking/features/questions/data/adapters/markscheme_adapter.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
+
+
+TestBinaryReader _frameReader(Map<int, dynamic> fields) {
+  final cache = <int, dynamic>{0: fields.length};
+  var position = 1;
+  fields.forEach((key, value) {
+    cache[position++] = key;
+    cache[position++] = value;
+  });
+  return TestBinaryReader(cache);
+}
 
 void main() {
   group('MarkschemeAdapter', () {
@@ -97,6 +109,22 @@ void main() {
       expect(MarkSchemeStepAdapter().hashCode, MarkSchemeStepAdapter().hashCode);
       expect(MarkSchemeStepAdapter() == MarkSchemeStepAdapter(), isTrue);
       expect(MarkSchemeStepAdapter() == Object(), isFalse);
+    });
+  });
+
+  group('malformed frames (#2820)', () {
+    test('mixed-type acceptableAnswers/steps are filtered at read', () {
+      final restored = MarkschemeAdapter().read(_frameReader({
+        0: 'q1',
+        1: 'Paris',
+        2: ['paris', 9, 'french capital'],
+        5: [
+          MarkSchemeStep(stepNumber: '1', requiredAnswer: 'Name city', points: 1.0),
+          'bad',
+        ],
+      }));
+      expect(restored.acceptableAnswers, ['paris', 'french capital']);
+      expect(restored.steps.single.stepNumber, '1');
     });
   });
 }
