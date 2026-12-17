@@ -18,6 +18,7 @@ import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_screen.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
+import 'package:studyking/features/practice/presentation/widgets/spaced_repetition_sheet.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
@@ -144,6 +145,18 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
   Future<Result<List<Question>>> getPracticeQuestions(String subjectId) async {
     if (_questions != null) return Result.success(_questions);
     return Result.success([]);
+  }
+}
+
+class _FailingSpacedRepetitionService extends _FakeSpacedRepetitionService {
+  int practiceQuestionCalls = 0;
+
+  _FailingSpacedRepetitionService([super._dueCounts]);
+
+  @override
+  Future<Result<List<Question>>> getPracticeQuestions(String subjectId) async {
+    practiceQuestionCalls++;
+    return Result.failure('Spaced repetition box not open');
   }
 }
 
@@ -1336,6 +1349,69 @@ void main() {
           await tester.pump(const Duration(milliseconds: 500));
 
           expect(pushCount, greaterThan(0));
+        });
+
+        testWidgets('SR read failure shows an error with retry, not all caught up',
+            (tester) async {
+          final box = _FakeSubjectBox();
+          box.addSubject(_subject(id: '1', name: 'Math'));
+          final repo = _FakeSubjectRepository(box);
+          final srService = _FailingSpacedRepetitionService({'1': 3});
+
+          await tester.pumpWidget(_buildTestApp(
+            subjectRepo: repo, srService: srService,
+          ));
+          await tester.pumpAndSettle();
+
+          await tester.ensureVisible(find.textContaining('Spaced Repetition'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.textContaining('Spaced Repetition'));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.descendant(
+            of: find.byType(SpacedRepetitionSheet),
+            matching: find.text('Math'),
+          ));
+          await tester.pumpAndSettle();
+
+          // A failed read is an error, never a cheerful "all caught up".
+          expect(find.textContaining('No reviews scheduled'), findsNothing);
+          expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+          expect(find.text('Retry'), findsOneWidget);
+          expect(srService.practiceQuestionCalls, 1);
+
+          await tester.tap(find.text('Retry'));
+          await tester.pumpAndSettle();
+
+          expect(srService.practiceQuestionCalls, 2);
+          expect(find.text('Retry'), findsOneWidget);
+        });
+
+        testWidgets('SR successful empty read still shows all caught up',
+            (tester) async {
+          final box = _FakeSubjectBox();
+          box.addSubject(_subject(id: '1', name: 'Math'));
+          final repo = _FakeSubjectRepository(box);
+          final srService = _FakeSpacedRepetitionService({'1': 3}, []);
+
+          await tester.pumpWidget(_buildTestApp(
+            subjectRepo: repo, srService: srService,
+          ));
+          await tester.pumpAndSettle();
+
+          await tester.ensureVisible(find.textContaining('Spaced Repetition'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.textContaining('Spaced Repetition'));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.descendant(
+            of: find.byType(SpacedRepetitionSheet),
+            matching: find.text('Math'),
+          ));
+          await tester.pumpAndSettle();
+
+          expect(find.textContaining('No reviews scheduled'), findsOneWidget);
+          expect(find.text('Retry'), findsNothing);
         });
       });
 

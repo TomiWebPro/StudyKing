@@ -1108,6 +1108,27 @@ class PlannerService {
     }
   }
 
+  /// Cancels the OS-level lesson reminder armed for [sessionId] without
+  /// touching the session itself.
+  ///
+  /// Used when a booked lesson is completed: its reminder must not fire
+  /// afterwards, but the session row is still a completed lesson rather than
+  /// a cancelled one. Returns `true` when a reminder was cancelled, `false`
+  /// when no notification service is wired.
+  Future<Result<bool>> cancelLessonReminderFor(String sessionId) async {
+    final ns = _notificationService;
+    if (ns == null) return Result.success(false);
+    final result = await ns.cancelLessonReminder(sessionId);
+    if (result.isFailure) {
+      _logger.w(
+        'Failed to cancel OS lesson reminder for session $sessionId',
+        result.error,
+      );
+      return Result.failure(result.error);
+    }
+    return Result.success(true);
+  }
+
   Future<Result<bool>> cancelLesson(String sessionId) async {
     try {
       await sessionRepo.init();

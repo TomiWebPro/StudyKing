@@ -392,6 +392,20 @@ class FakePlannerService extends PlannerService {
       Result.success(plan);
 }
 
+/// [FakePlannerService] that records lesson-reminder cancellations so the
+/// lesson-completion path can be asserted without OS notifications.
+class RecordingPlannerService extends FakePlannerService {
+  RecordingPlannerService([super.plan]);
+
+  final List<String> cancelledReminders = [];
+
+  @override
+  Future<Result<bool>> cancelLessonReminderFor(String sessionId) async {
+    cancelledReminders.add(sessionId);
+    return Result.success(true);
+  }
+}
+
 class FixedClock extends Clock {
   final DateTime fixedTime;
   FixedClock(this.fixedTime);
@@ -2345,6 +2359,130 @@ void main() {
         }
 
         realExecutor.dispose();
+      });
+
+      test(
+          'records exercise attempts against the switched syllabus while the '
+          'TutorSession keeps the original identity (#1651)', () async {
+        final plan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: DateTime(2024, 1, 1),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+          metadata: {
+            'syllabus_goals': [
+              SyllabusGoal(subjectId: 'math', subjectTitle: 'Math').toJson(),
+              SyllabusGoal(subjectId: 'phys', subjectTitle: 'Physics').toJson(),
+            ],
+          },
+        );
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+          plannerService: FakePlannerService(plan),
+        );
+
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Fractions',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+        await manager.sendMessage('/syllabus Physics').toList();
+        expect(manager.currentSyllabusId, equals('phys'));
+
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+        expect(manager.evaluatedExercises, hasLength(1));
+
+        await service.endLesson();
+
+        // The mastery attempt and the persisted exercise question are
+        // attributed to the switched syllabus, not the original topic.
+        final attempts = masteryRecorder.recordedAttempts;
+        expect(attempts, hasLength(1));
+        expect(attempts.single.subjectId, equals('phys'));
+        expect(attempts.single.topicId, equals('phys'));
+        expect(fakeQuestionRepo.createdQuestions.single.subjectId, equals('phys'));
+        expect(fakeQuestionRepo.createdQuestions.single.topicId, equals('phys'));
+
+        // The TutorSession row still records the original lesson identity.
+        final completed = tutorSessionRepo.savedSessions
+            .where((s) => s.status == SessionStatus.completed)
+            .last;
+        expect(completed.subjectId, equals('math'));
+        expect(completed.topicId, equals('topic-1'));
+      });
+
+      test(
+          'completing a booked lesson clears reminderScheduled and cancels its '
+          'OS reminder (#2175)', () async {
+        final planner = RecordingPlannerService();
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+          plannerService: planner,
+        );
+        await fakeSessionRepo.save(
+          'scheduled-1',
+          Session(
+            id: 'scheduled-1',
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            type: SessionType.tutoring,
+            startTime: DateTime.now(),
+            completed: false,
+            reminderScheduled: true,
+            tutorMetadata: TutorMetadata(topicTitle: 'Fractions'),
+          ),
+        );
+
+        await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Fractions',
+          scheduledSessionId: 'scheduled-1',
+          localeName: 'en',
+        );
+        await service.endLesson();
+
+        final saved = fakeSessionRepo.savedSessions
+            .where((s) => s.id == 'scheduled-1')
+            .last;
+        expect(saved.status, equals(SessionStatus.completed));
+        expect(saved.completed, isTrue);
+        // Flag cleared so the engagement scheduler no longer skips it, and
+        // the armed one-shot OS reminder was cancelled.
+        expect(saved.reminderScheduled, isFalse);
+        expect(planner.cancelledReminders, equals(['scheduled-1']));
       });
     });
 

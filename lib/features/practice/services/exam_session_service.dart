@@ -425,12 +425,38 @@ class ExamSessionService {
   static Future<Result<List<Map<String, dynamic>>>> getSavedExamResults() async {
     try {
       final box = await HiveInitializer.box<dynamic>(HiveBoxNames.examResults);
-      final list = box.values.cast<Map<String, dynamic>>().toList()
-        ..sort((a, b) {
-          final aTime = a['result']?['startTime'] as String? ?? '';
-          final bTime = b['result']?['startTime'] as String? ?? '';
-          return bTime.compareTo(aTime);
-        });
+      // Hive rebuilds stored maps as Map<dynamic, dynamic> after an app
+      // restart, so casting the values to Map<String, dynamic> directly
+      // throws and hides the whole history. Convert each entry (and its
+      // nested result map) defensively instead.
+      final list = <Map<String, dynamic>>[];
+      for (final value in box.values) {
+        if (value is! Map) {
+          _logger.w(
+            'Corrupted exam result entry of type ${value.runtimeType}',
+          );
+          return Result.failure('Corrupted exam result entry');
+        }
+        final entry = Map<String, dynamic>.from(value);
+        final result = entry['result'];
+        if (result is Map) {
+          entry['result'] = Map<String, dynamic>.from(result);
+        }
+        list.add(entry);
+      }
+      list.sort((a, b) {
+        final aResult = a['result'];
+        final bResult = b['result'];
+        final aTime =
+            aResult is Map && aResult['startTime'] is String
+                ? aResult['startTime'] as String
+                : '';
+        final bTime =
+            bResult is Map && bResult['startTime'] is String
+                ? bResult['startTime'] as String
+                : '';
+        return bTime.compareTo(aTime);
+      });
       return Result.success(list);
     } catch (e) {
       _logger.w('Failed to load saved exam results', e);
