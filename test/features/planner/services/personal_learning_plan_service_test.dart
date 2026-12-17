@@ -710,7 +710,7 @@ void main() {
         expect(result.error, contains('add a subject'));
       });
 
-      test('uses seed curriculum topics (not placeholders) for empty-start Chemistry', () async {
+      test('uses seed curriculum topics (not placeholders) for exact IB Chemistry', () async {
         final emptyRepo = _EmptyMasteryGraphRepository();
         final emptyService = PersonalLearningPlanService(
           masteryService: FakeMasteryGraphService(emptyRepo),
@@ -722,7 +722,7 @@ void main() {
 
         final result = await emptyService.generatePlan(
           'student1',
-          courseName: 'Chemistry',
+          courseName: 'IB Chemistry',
         );
 
         expect(result.isSuccess, isTrue);
@@ -761,6 +761,37 @@ void main() {
         expect(plan.metadata!['ai-generated'], isTrue);
         expect(plan.metadata!['validation_status'], 'seed_curriculum');
         expect(plan.metadata!['seed_curriculum_name'], 'IB Chemistry');
+      });
+
+      test(
+          'does not silently guess a curriculum for "Math AA" (#1694)',
+          () async {
+        // The AA/AI qualifier is not a keyword to score: without an exact
+        // curriculum name the plan keeps placeholders instead of linking a
+        // possibly wrong IB/A-Level Mathematics entry.
+        final emptyRepo = _EmptyMasteryGraphRepository();
+        final emptyService = PersonalLearningPlanService(
+          masteryService: FakeMasteryGraphService(emptyRepo),
+          repository: emptyRepo,
+          topicRepository: mockTopicRepo,
+          config: PlanGenerationConfig(planDurationDays: 3),
+          l10n: AppLocalizationsEn(),
+        );
+
+        final result = await emptyService.generatePlan(
+          'student1',
+          courseName: 'Math AA',
+        );
+
+        expect(result.isSuccess, isTrue);
+        final plan = result.data!;
+        final topicIds = plan.dailyPlans
+            .expand((dp) => dp.priorityTopics)
+            .map((t) => t.topicId)
+            .toList();
+        expect(topicIds.any((id) => id.startsWith('seed_')), isFalse);
+        expect(topicIds.any((id) => id.startsWith('generated_')), isTrue);
+        expect(plan.metadata?['validation_status'], isNot('seed_curriculum'));
       });
 
       test('falls back to placeholders when no seed curriculum matches', () async {
@@ -2690,20 +2721,40 @@ void main() {
         });
 
         test('returns success with consecutive low days from records', () async {
-          final now = DateTime.now();
+          final today = DateTime.now().dateOnly;
           await adherenceRepo.create(PlanAdherenceModel(
             id: 'adh-1', studentId: 'student1',
-            date: now.subtract(const Duration(days: 2)),
+            date: today,
             adherenceScore: 0.3,
           ));
           await adherenceRepo.create(PlanAdherenceModel(
             id: 'adh-2', studentId: 'student1',
-            date: now.subtract(const Duration(days: 1)),
+            date: DateTime(today.year, today.month, today.day - 1),
             adherenceScore: 0.4,
           ));
           final result = await svc.getConsecutiveLowAdherenceDays('student1');
           expect(result.isSuccess, isTrue);
-          expect(result.data, greaterThan(0));
+          expect(result.data, equals(2));
+        });
+
+        test('returns 0 when low records have no activity near today', () async {
+          // Streaks anchor at today (yesterday's run is still current
+          // when today has no record yet): low records from over a week
+          // ago with nothing since must not surface as a current streak.
+          final today = DateTime.now().dateOnly;
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh-stale-1', studentId: 'student1',
+            date: DateTime(today.year, today.month, today.day - 11),
+            adherenceScore: 0.3,
+          ));
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh-stale-2', studentId: 'student1',
+            date: DateTime(today.year, today.month, today.day - 10),
+            adherenceScore: 0.4,
+          ));
+          final result = await svc.getConsecutiveLowAdherenceDays('student1');
+          expect(result.isSuccess, isTrue);
+          expect(result.data, equals(0));
         });
 
         test('returns failure when repository init fails', () async {

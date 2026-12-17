@@ -180,7 +180,9 @@ class Session {
   };
 
   factory Session.fromJson(Map<String, dynamic> json) => Session(
-    id: json['id'],
+    // A persisted record may be missing or have mistyped required fields;
+    // restore must not abort because one session row is malformed (#1845).
+    id: json['id'] is String ? json['id'] as String : '',
     studentId: json['studentId'] ?? '',
     subjectId: json['subjectId'],
     topicId: json['topicId'],
@@ -189,8 +191,13 @@ class Session {
             (e) => e.name == json['type'],
             orElse: () => SessionType.practice)
         : SessionType.practice,
-    startTime: DateTime.parse(json['startTime']),
-    endTime: json['endTime'] != null ? DateTime.parse(json['endTime']) : null,
+    startTime: _parseJsonDate(
+      json['startTime'],
+      DateTime.fromMillisecondsSinceEpoch(0),
+    ),
+    endTime: json['endTime'] != null
+        ? _parseJsonDate(json['endTime'], DateTime.fromMillisecondsSinceEpoch(0))
+        : null,
     plannedDurationMinutes: json['plannedDurationMinutes'],
     actualDurationMs: json['actualDurationMs'] ?? 0,
     questionsAnswered: json['questionsAnswered'] ?? 0,
@@ -208,13 +215,21 @@ class Session {
     lessonReady: json['lessonReady'] as bool? ?? true,
     tags: json['tags'] != null ? List<String>.from(json['tags']) : [],
     createdAt: json['createdAt'] != null
-        ? DateTime.parse(json['createdAt'])
+        ? _parseJsonDate(json['createdAt'], DateTime.now())
         : DateTime.now(),
     tutorMetadata: json['tutorMetadata'] != null
         ? TutorMetadata.fromJson(json['tutorMetadata'])
         : null,
     reminderScheduled: json['reminderScheduled'] as bool? ?? false,
   );
+
+  /// Parses a persisted date without throwing: unparseable input falls back
+  /// to [fallback] so one corrupt record cannot abort a whole restore.
+  static DateTime _parseJsonDate(Object? value, DateTime fallback) {
+    if (value is DateTime) return value;
+    if (value is String) return DateTime.tryParse(value) ?? fallback;
+    return fallback;
+  }
 
   Session copyWith({
     String? id,

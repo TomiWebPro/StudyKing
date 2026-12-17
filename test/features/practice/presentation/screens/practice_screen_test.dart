@@ -48,6 +48,14 @@ const _kExamMode = 'Exam Mode';
 const _kSourcePractice = 'Source Practice';
 const _kExamHistory = 'Exam History';
 
+List<QuestionMasteryState> _atRiskStates({String questionId = 'q1'}) => [
+  QuestionMasteryState(
+    studentId: 'test-student-id',
+    questionId: questionId,
+    lastAttempt: DateTime.now(),
+  ),
+];
+
 class _FakeSubjectBox {
   final Map<String, Subject> _storage = {};
   void addSubject(Subject s) => _storage[s.id] = s;
@@ -127,6 +135,34 @@ class _GatedQuestionRepository extends _FakeQuestionRepository {
   }
 }
 
+/// Question repository whose [getAll] reports a failed read (#2788).
+class _FailingQuestionRepository extends QuestionRepository {
+  @override
+  Future<Result<List<Question>>> getAll() async =>
+      Result.failure('Question box not open');
+}
+
+/// Question repository whose [getAll] throws instead of returning a
+/// [Result] (#2788).
+class _ThrowingQuestionRepository extends QuestionRepository {
+  @override
+  Future<Result<List<Question>>> getAll() async =>
+      throw StateError('offline');
+}
+
+/// Question repository whose read fails once, then succeeds (#1809).
+class _FlakyQuestionRepository extends _FakeQuestionRepository {
+  _FlakyQuestionRepository(super.questions);
+
+  int getAllCalls = 0;
+
+  @override
+  Future<Result<List<Question>>> getAll() async {
+    if (++getAllCalls == 1) throw StateError('offline');
+    return super.getAll();
+  }
+}
+
 class _FakeSpacedRepetitionService extends SpacedRepetitionService {
   final Map<String, int> _dueCounts;
   final List<Question>? _questions;
@@ -160,6 +196,21 @@ class _FailingSpacedRepetitionService extends _FakeSpacedRepetitionService {
   }
 }
 
+/// Spaced repetition service whose due-count read fails once, then
+/// succeeds (#1809).
+class _FlakyDueCountsService extends _FakeSpacedRepetitionService {
+  _FlakyDueCountsService(this._counts) : super();
+
+  final Map<String, int> _counts;
+  int dueCountCalls = 0;
+
+  @override
+  Future<Result<int>> getSubjectDueCount(String subjectId) async {
+    if (++dueCountCalls == 1) throw StateError('offline');
+    return Result.success(_counts[subjectId] ?? 0);
+  }
+}
+
 class _FakeSubjectsRepositoryNotifier extends SubjectsRepositoryNotifier {
   final SubjectRepository repo;
   _FakeSubjectsRepositoryNotifier(this.repo);
@@ -170,7 +221,11 @@ class _FakeSubjectsRepositoryNotifier extends SubjectsRepositoryNotifier {
 
 class _FakeMasteryGraphService extends MasteryGraphService {
   final List<MasteryState> weakTopics;
-  _FakeMasteryGraphService([this.weakTopics = const []]);
+  final List<QuestionMasteryState> atRiskQuestions;
+  _FakeMasteryGraphService([
+    this.weakTopics = const [],
+    this.atRiskQuestions = const [],
+  ]);
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -185,7 +240,7 @@ class _FakeMasteryGraphService extends MasteryGraphService {
     String studentId, {
     double threshold = 0.5,
   }) async {
-    return Result.success([]);
+    return Result.success(atRiskQuestions);
   }
 
   @override
@@ -833,6 +888,69 @@ void main() {
         expect(find.textContaining('At-Risk'), findsOneWidget);
         final extraCards = find.byType(Card);
         expect(extraCards, findsAtLeast(2));
+      });
+
+      // #2788: a failed question read in the at-risk launcher must surface
+      // the error state, not masquerade as "no weak-area questions".
+      testWidgets(
+          'at-risk practice with a failing question read shows error, not no-weak-areas',
+          (tester) async {
+        final logs = <String>[];
+        final original = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null) logs.add(message);
+        };
+        try {
+          final box = _FakeSubjectBox();
+          box.addSubject(_subject(id: '1', name: 'Math'));
+
+          await tester.pumpWidget(_buildTestApp(
+            subjectRepo: _FakeSubjectRepository(box),
+            questionRepo: _FailingQuestionRepository(),
+            masteryService: _FakeMasteryGraphService(const [], _atRiskStates()),
+          ));
+          await tester.pumpAndSettle();
+
+          await tester.ensureVisible(find.textContaining('At-Risk'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.textContaining('At-Risk'));
+          await tester.pump();
+          await tester.pumpAndSettle();
+
+          expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+          expect(find.text('No questions available for your weak areas.'), findsNothing);
+          expect(
+            logs.where((l) =>
+                l.contains('[W]') &&
+                l.contains('Failed to load questions for at-risk practice')),
+            isNotEmpty,
+          );
+        } finally {
+          debugPrint = original;
+        }
+      });
+
+      testWidgets(
+          'at-risk practice with a throwing question read shows error, not no-weak-areas',
+          (tester) async {
+        final box = _FakeSubjectBox();
+        box.addSubject(_subject(id: '1', name: 'Math'));
+
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          questionRepo: _ThrowingQuestionRepository(),
+          masteryService: _FakeMasteryGraphService(const [], _atRiskStates()),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(find.textContaining('At-Risk'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining('At-Risk'));
+        await tester.pump();
+        await tester.pumpAndSettle();
+
+        expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+        expect(find.text('No questions available for your weak areas.'), findsNothing);
       });
     });
 
@@ -1544,6 +1662,100 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(find.text('Question Bank'), findsWidgets);
+        });
+      });
+
+      // #1809: the due-count, question-count and activity failure flags
+      // must be cleared by a later success, otherwise pull-to-refresh
+      // keeps showing an error that no longer exists.
+      group('sticky load failure flags', () {
+        testWidgets(
+            'pull-to-refresh clears stale due/question/activity error flags',
+            (tester) async {
+          tester.view.physicalSize = const Size(1200, 800);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          final box = _FakeSubjectBox()
+            ..addSubject(_subject(id: '1', name: 'Math'));
+          final tracker = _RetryTracker(false);
+
+          await tester.pumpWidget(_buildTestApp(
+            subjectRepo: _FakeSubjectRepository(box),
+            questionRepo: _FlakyQuestionRepository([_makeQuestion()]),
+            srService: _FlakyDueCountsService({'1': 7}),
+            tracker: tracker,
+          ));
+          await tester.pumpAndSettle();
+
+          // First load failed for due counts, question count and
+          // activity: the retry banner and the activity error card are
+          // both shown.
+          expect(find.text('Could not load practice.'), findsNWidgets(2));
+
+          await tester.fling(
+            find
+                .descendant(
+                  of: find.byType(RefreshIndicator),
+                  matching: find.byType(SingleChildScrollView),
+                )
+                .first,
+            const Offset(0, 400),
+            1000,
+          );
+          await tester.pumpAndSettle();
+
+          // The successful reload cleared every flag and refreshed the
+          // values that the failures had hidden.
+          expect(find.text('Could not load practice.'), findsNothing);
+          expect(find.text('85%'), findsOneWidget);
+          expect(find.text('42 questions'), findsOneWidget);
+          expect(
+            find.descendant(
+              of: find.byType(SubjectPracticeCard),
+              matching: find.text('7 due'),
+            ),
+            findsOneWidget,
+          );
+          expect(tracker.calls, 2);
+        });
+      });
+
+      // #2104: the launchers resume after awaiting a pushed route, so
+      // the Practice screen may already be disposed when they call
+      // back into setState.
+      group('dispose during navigation', () {
+        testWidgets(
+            'closing a session after the screen was disposed raises no '
+            'setState-after-dispose', (tester) async {
+          final box = _FakeSubjectBox()
+            ..addSubject(_subject(id: '1', name: 'Math'));
+
+          await tester.pumpWidget(
+            _buildTestApp(subjectRepo: _FakeSubjectRepository(box)),
+          );
+          await tester.pumpAndSettle();
+
+          final card = find.byType(SubjectPracticeCard);
+          await tester.ensureVisible(card);
+          await tester.tap(card);
+          await tester.pumpAndSettle();
+          expect(find.text('Practice Session'), findsOneWidget);
+
+          // Dispose the Practice screen underneath the open session,
+          // then close the session: the awaited push future resumes on
+          // a disposed State.
+          final navigator =
+              tester.state<NavigatorState>(find.byType(Navigator));
+          final practiceRoute = ModalRoute.of(
+            tester.element(find.byType(PracticeScreen, skipOffstage: false)),
+          )!;
+          navigator.removeRoute(practiceRoute);
+          await tester.pump();
+          navigator.pop();
+          await tester.pumpAndSettle();
+
+          expect(tester.takeException(), isNull);
         });
       });
     });

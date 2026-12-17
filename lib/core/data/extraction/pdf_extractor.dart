@@ -854,7 +854,9 @@ class _PdfParser {
     }
     _FontInfo? activeFont;
     final tokenRe = RegExp(
-      r'\((?:[^()\\]|\\.)*\)\s*Tj'
+      // `\\[\s\S]` (not `\\.`) so a backslash-EOL line continuation
+      // inside a literal string still tokenises (#1976).
+      r'\((?:[^()\\]|\\[\s\S])*\)\s*Tj'
       r'|<[0-9A-Fa-f\s]*>\s*Tj'
       r'|\[[\s\S]*?\]\s*TJ'
       r'|/([^\s\(\)\<\>\[\]\{\}/%]+)\s+[+-]?[\d.]+\s+Tf(?![A-Za-z])'
@@ -950,7 +952,9 @@ class _PdfParser {
 
   List<String> _allStringTokens(String inner) {
     final tokens = <String>[];
-    final re = RegExp(r'\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f\s]*>');
+    // `\\[\s\S]` so backslash-EOL line continuations are part of the
+    // string token instead of truncating it (#1976).
+    final re = RegExp(r'\((?:[^()\\]|\\[\s\S])*\)|<[0-9A-Fa-f\s]*>');
     for (final m in re.allMatches(inner)) {
       tokens.add(m.group(0)!);
     }
@@ -1000,6 +1004,16 @@ class _PdfParser {
           bytes.add(0x5C);
         } else if (n == '/') {
           bytes.add(0x2F);
+        } else if (n == '\r' || n == '\n') {
+          // PDF 32000-1 §7.3.4.2: backslash followed by an end-of-line
+          // marker (CR, LF or CRLF) is a line continuation and is
+          // ignored entirely (#1976).
+          if (n == '\r' && i + 2 < s.length && s[i + 2] == '\n') {
+            i += 3;
+          } else {
+            i += 2;
+          }
+          continue;
         } else if (n.codeUnitAt(0) >= 0x30 && n.codeUnitAt(0) <= 0x37) {
           var j = i + 1;
           var digits = '';
@@ -1370,7 +1384,15 @@ class _PdfParser {
         if (src1 is String && src2 is String) {
           final first = srcCode(src1);
           final last = srcCode(src2);
-          if (dst is String) {
+          if (last < first) {
+            // A reversed range is malformed (#1390): expanding it is
+            // meaningless and its negative span would otherwise *grow* the
+            // bfrange budget below, so log the skip and keep the budget.
+            PdfExtractor._logger.w(
+              'ToUnicode bfrange <$src1>..<$src2> is reversed '
+              '(last < first); skipping',
+            );
+          } else if (dst is String) {
             final units = _cmapDstUnits(dst);
             if (units.isNotEmpty) {
               // Cap total bfrange expansion (#2317): a malformed range
@@ -1881,6 +1903,73 @@ class _PdfParser {
     return current;
   }
 
+  /// Number of colour components for a PDF colour space value, or `null`
+  /// when it cannot be determined. Handles plain names as well as array
+  /// colour spaces such as `[/ICCBased 5 0 R]`, `[/CalRGB ...]`,
+  /// `[/DeviceN [/C M Y K] ...]` and indirect references (#1977).
+  int? _colorSpaceComponents(dynamic value, [int depth = 0]) {
+    if (depth > 5) return null;
+    if (value is int) {
+      final obj = _objects[value];
+      if (obj == null) return null;
+      return _colorSpaceComponents(_parseTopLevelValue(obj.dict), depth + 1);
+    }
+    if (value is String) {
+      final name = _nameValue(value);
+      return name == null ? null : _componentsForColorSpace(name);
+    }
+    if (value is List) {
+      if (value.isEmpty) return null;
+      final name = _nameValue(value.first);
+      if (name == null) return _colorSpaceComponents(value.first, depth + 1);
+      switch (name) {
+        case 'ICCBased':
+          final profile = value.length > 1
+              ? _resolveDictValue(value[1])
+              : null;
+          return _intValue(profile?['/N']);
+        case 'DeviceN':
+          final names = value.length > 1 ? value[1] : null;
+          if (names is List) return names.length;
+          if (names is int) {
+            final obj = _objects[names];
+            if (obj != null) {
+              final resolved = _parseTopLevelValue(obj.dict);
+              if (resolved is List) return resolved.length;
+            }
+          }
+          return null;
+        default:
+          return _componentsForColorSpace(name);
+      }
+    }
+    return null;
+  }
+
+  static int? _componentsForColorSpace(String name) {
+    switch (name) {
+      case 'DeviceGray':
+      case 'G':
+      case 'CalGray':
+        return 1;
+      case 'DeviceRGB':
+      case 'RGB':
+      case 'CalRGB':
+      case 'Lab':
+        return 3;
+      case 'DeviceCMYK':
+      case 'CMYK':
+        return 4;
+      case 'Indexed':
+      case 'I':
+      case 'Separation':
+      case 'Pattern':
+        return 1;
+      default:
+        return null;
+    }
+  }
+
   /// Applies a Flate `/DecodeParms` predictor (PNG row filters and the
   /// TIFF horizontal differencing predictor), or returns the data
   /// unchanged for Predictor 1. Unsupported predictors return `null`.
@@ -1898,15 +1987,13 @@ class _PdfParser {
         _intValue(parms['/BitsPerComponent']) ??
         _intValue(parsed['/BitsPerComponent']) ??
         8;
-    var colors = _intValue(parms['/Colors']);
-    if (colors == null) {
-      final cs = _nameValue(parsed['/ColorSpace']);
-      colors = switch (cs) {
-        'DeviceRGB' || 'RGB' => 3,
-        'DeviceCMYK' || 'CMYK' => 4,
-        _ => 1,
-      };
-    }
+    final colors =
+        _intValue(parms['/Colors']) ??
+        // Array colour spaces ([/ICCBased ...], [/CalRGB ...]) have no
+        // single name to read, so resolve their component count instead
+        // of assuming 1 (#1977).
+        _colorSpaceComponents(parsed['/ColorSpace']) ??
+        1;
     if (columns <= 0 || colors <= 0 || bitsPerComponent <= 0) {
       PdfExtractor._logger.w(
         'Invalid DecodeParms (columns=$columns colors=$colors bitsPerComponent=$bitsPerComponent); skipping stream',

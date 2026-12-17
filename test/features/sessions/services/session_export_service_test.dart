@@ -14,9 +14,23 @@ import 'package:studyking/l10n/generated/app_localizations_en.dart';
 class _CapturingSharePlatform extends SharePlatform {
   final calls = <ShareParams>[];
 
+  /// Bytes of every shared file, read while the file still exists: the
+  /// export service deletes its temp files as soon as sharing finishes
+  /// (#2186), so tests cannot read them afterwards.
+  final sharedFileBytes = <List<int>>[];
+
+  bool fail = false;
+
   @override
   Future<ShareResult> share(ShareParams params) async {
     calls.add(params);
+    final files = params.files;
+    if (files != null) {
+      for (final file in files) {
+        sharedFileBytes.add(await file.readAsBytes());
+      }
+    }
+    if (fail) throw Exception('share unavailable');
     return const ShareResult('shared', ShareResultStatus.success);
   }
 }
@@ -112,6 +126,8 @@ void main() {
 
   setUp(() {
     sharePlatform.calls.clear();
+    sharePlatform.sharedFileBytes.clear();
+    sharePlatform.fail = false;
   });
 
   group('SessionExportService', () {
@@ -198,12 +214,18 @@ void main() {
         expect(csv, contains('70.0'));
       });
 
-      test('shows 0.0 accuracy when no questions answered', () {
+      test('uses the PDF undefined token when no questions answered', () async {
         final sessions = [
           createSession(start: startTime),
         ];
         final csv = SessionExportService.sessionsToCSV(sessions);
-        expect(csv, contains('0.0'));
+        final accuracyField = csv.trim().split('\n').last.split(',').last;
+        expect(accuracyField, '-');
+
+        final bytes = await SessionExportService.sessionsToPDF(
+            sessions, AppLocalizationsEn());
+        final rendered = _extractPdfStrings(bytes).join(' ');
+        expect(rendered, contains('-'));
       });
 
       test('escapes commas in values', () {
@@ -383,6 +405,29 @@ void main() {
           );
         }
       });
+      // #1499: the summary total must keep the seconds the rows show.
+      test('total duration keeps seconds for sub-minute totals', () async {
+        final session = _createExportSession(actualDurationMs: 59000);
+        final bytes = await SessionExportService.sessionsToPDF([session], l10n);
+        final rendered = _extractPdfStrings(bytes).join(' ');
+        expect(rendered, isNot(contains('0m')));
+        expect(rendered, contains('59s'));
+      });
+
+      test('total duration keeps leftover seconds above a minute', () async {
+        final session = _createExportSession(actualDurationMs: 90000);
+        final bytes = await SessionExportService.sessionsToPDF([session], l10n);
+        final rendered = _extractPdfStrings(bytes).join(' ');
+        expect(rendered, contains('1m 30s'));
+      });
+
+      test('total duration includes seconds in the hours form', () async {
+        // 1h 1m 40s
+        final session = _createExportSession(actualDurationMs: 3700000);
+        final bytes = await SessionExportService.sessionsToPDF([session], l10n);
+        final rendered = _extractPdfStrings(bytes).join(' ');
+        expect(rendered, contains('1h 1m 40s'));
+      });
     });
 
     group('writeCSVFile', () {
@@ -398,8 +443,10 @@ void main() {
           );
           expect(file.data!.existsSync(), isTrue);
           expect(file.data!.path, contains('test_export.csv'));
-          final content = await file.data!.readAsString();
-          expect(content, contains('session-1'));
+          final bytes = await file.data!.readAsBytes();
+          // #2406: Excel needs the BOM to detect UTF-8.
+          expect(bytes.take(3).toList(), [0xEF, 0xBB, 0xBF]);
+          expect(utf8.decode(bytes.sublist(3)), contains('session-1'));
         } finally {
           await dir.delete(recursive: true);
         }
@@ -454,11 +501,24 @@ void main() {
             [session], 'test',
             directory: dir,
           );
-          final written = await file.data!.readAsString();
-          expect(written, equals(csv));
+          final written = await file.data!.readAsBytes();
+          expect(written.take(3).toList(), [0xEF, 0xBB, 0xBF]);
+          expect(utf8.decode(written.sublist(3)), equals(csv));
         } finally {
           await dir.delete(recursive: true);
         }
+      });
+
+      test('sessionsCsvBytes is UTF-8 with one BOM (#2406)', () {
+        final sessions = [
+          createSession(start: startTime, subjectId: 'Matemáticas'),
+        ];
+        final bytes = SessionExportService.sessionsCsvBytes(sessions);
+
+        expect(bytes.take(3).toList(), [0xEF, 0xBB, 0xBF]);
+        final decoded = utf8.decode(bytes.sublist(3));
+        expect(decoded, SessionExportService.sessionsToCSV(sessions));
+        expect(decoded, contains('Matemáticas'));
       });
     });
 
@@ -475,7 +535,10 @@ void main() {
           );
           expect(file.data!.existsSync(), isTrue);
           expect(file.data!.path, contains('test_export.json'));
-          final content = jsonDecode(await file.data!.readAsString()) as List;
+          final bytes = await file.data!.readAsBytes();
+          // JSON is not opened by Excel, so it must stay BOM-free.
+          expect(bytes.take(3).toList(), isNot(equals([0xEF, 0xBB, 0xBF])));
+          final content = jsonDecode(utf8.decode(bytes)) as List;
           expect(content.length, 1);
           expect(content.first['id'], 'session-1');
         } finally {
@@ -760,6 +823,11 @@ void main() {
         expect(origin, isNotNull);
         expect(origin!.width, greaterThan(0));
         expect(origin.height, greaterThan(0));
+        // #2406: the shared CSV file carries the UTF-8 BOM. The bytes were
+        // captured at share time because the service deletes the temp file
+        // once sharing finishes (#2186).
+        final sharedBytes = sharePlatform.sharedFileBytes.single;
+        expect(sharedBytes.take(3).toList(), [0xEF, 0xBB, 0xBF]);
         final view = PlatformDispatcher.instance.implicitView!;
         final screen = Rect.fromLTWH(
           0,
@@ -787,6 +855,62 @@ void main() {
           sharePlatform.calls.single.sharePositionOrigin,
           const Rect.fromLTWH(5, 6, 7, 8),
         );
+      });
+    });
+
+    group('temporary export files are removed after sharing (#2186)', () {
+      final l10n = AppLocalizationsEn();
+
+      test('shareCSV deletes the file after a successful share', () async {
+        final dir = await Directory.systemTemp.createTemp('pii_csv_');
+        addTearDown(() => dir.delete(recursive: true));
+
+        final result = await SessionExportService.shareCSV(
+          [createSession(start: startTime, end: endTime)],
+          'pii',
+          l10n: l10n,
+          directory: dir,
+        );
+
+        expect(result.isSuccess, isTrue);
+        final sharedPath = sharePlatform.calls.single.files!.single.path;
+        expect(File(sharedPath).existsSync(), isFalse);
+        expect(dir.listSync(), isEmpty);
+      });
+
+      test('shareJSON deletes the file when sharing fails', () async {
+        sharePlatform.fail = true;
+        final dir = await Directory.systemTemp.createTemp('pii_json_');
+        addTearDown(() => dir.delete(recursive: true));
+
+        final result = await SessionExportService.shareJSON(
+          [createSession(start: startTime, end: endTime)],
+          'pii',
+          l10n: l10n,
+          directory: dir,
+        );
+
+        expect(result.isFailure, isTrue);
+        final sharedPath = sharePlatform.calls.single.files!.single.path;
+        expect(File(sharedPath).existsSync(), isFalse);
+        expect(dir.listSync(), isEmpty);
+      });
+
+      test('sharePDF deletes the file after a successful share', () async {
+        final dir = await Directory.systemTemp.createTemp('pii_pdf_');
+        addTearDown(() => dir.delete(recursive: true));
+
+        final result = await SessionExportService.sharePDF(
+          [_createExportSession()],
+          'pii',
+          l10n,
+          directory: dir,
+        );
+
+        expect(result.isSuccess, isTrue);
+        final sharedPath = sharePlatform.calls.single.files!.single.path;
+        expect(File(sharedPath).existsSync(), isFalse);
+        expect(dir.listSync(), isEmpty);
       });
     });
   });

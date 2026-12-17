@@ -1,24 +1,29 @@
-import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:flutter/rendering.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/questions/data/models/drawing_models.dart';
 import 'package:studyking/features/questions/presentation/painters/drawing_painter.dart';
 import 'package:studyking/features/questions/presentation/painters/grid_painter.dart';
+import 'drawing_capture.dart';
 
 class GraphDrawingWidget extends StatefulWidget {
   final String? instruction;
   final ValueChanged<Uint8List> onDrawingComplete;
   final bool largeTouchTargets;
 
+  /// Test seam: replaces the repaint-boundary capture so widget tests can
+  /// force a failed capture without driving the rasterizer.
+  @visibleForTesting
+  final Future<Uint8List?> Function()? captureOverride;
+
   const GraphDrawingWidget({
     super.key,
     this.instruction,
     required this.onDrawingComplete,
     this.largeTouchTargets = false,
+    this.captureOverride,
   });
 
   @override
@@ -393,6 +398,15 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
     });
     try {
       final data = await _generateDrawingData();
+      if (data == null || data.isEmpty) {
+        _logger.w('Drawing capture failed; not reporting an empty drawing as saved');
+        if (mounted) {
+          setState(() {
+            _saveSucceeded = false;
+          });
+        }
+        return;
+      }
       widget.onDrawingComplete(data);
       if (mounted) {
         setState(() {
@@ -415,11 +429,9 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
     }
   }
 
-  Future<Uint8List> _generateDrawingData() async {
-    final boundary = _paintKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
-    if (boundary == null) return Uint8List(0);
-    final image = await boundary.toImage(pixelRatio: 2);
-    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-    return byteData?.buffer.asUint8List() ?? Uint8List(0);
+  Future<Uint8List?> _generateDrawingData() {
+    final override = widget.captureOverride;
+    if (override != null) return override();
+    return captureDrawingPng(_paintKey);
   }
 }

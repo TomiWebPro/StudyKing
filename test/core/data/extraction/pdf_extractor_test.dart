@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 
@@ -145,6 +146,7 @@ Uint8List _buildPdfWithImage({
   required String resourcesMode,
   required List<int> imageStreamBytes,
   String imageDictExtra = '',
+  String colorSpace = '/DeviceRGB',
   int width = 1,
   int height = 1,
 }) {
@@ -170,7 +172,7 @@ Uint8List _buildPdfWithImage({
     '<< >>',
     _streamBody(
       '/Type /XObject /Subtype /Image /Width $width /Height $height '
-      '/ColorSpace /DeviceRGB /BitsPerComponent 8 $imageDictExtra',
+      '/ColorSpace $colorSpace /BitsPerComponent 8 $imageDictExtra',
       imageStreamBytes,
     ),
     resourcesMode == 'indirect' ? '<< /XObject 9 0 R >>' : '<< >>',
@@ -272,6 +274,36 @@ void main() {
         expect(result.isSuccess, isTrue);
         final data = result.fold((d) => d, (_) => null);
         expect(data!.text, contains('Hello (escaped) and'));
+      });
+
+      test('ignores backslash-LF continuation in literal strings', () async {
+        // PDF 32000-1 §7.3.4.2: `\` + EOL inside `( ... )` is ignored.
+        final bytes = _buildPdf(['Hello \\\nWorld']);
+        final result = await extractor.extractFromBytes(bytes);
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Hello World'));
+      });
+
+      test('ignores backslash-CRLF continuation in literal strings', () async {
+        final bytes = _buildPdf(['Hello \\\r\nWorld']);
+        final result = await extractor.extractFromBytes(bytes);
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Hello World'));
+      });
+
+      test('line continuation inside a TJ array string', () async {
+        const content = 'BT /F1 12 Tf [(Hello \\\nWorld)] TJ ET';
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFilteredContent(
+            filterDict: '',
+            streamBytes: content.codeUnits,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Hello World'));
       });
 
       test('extracts text from TJ arrays', () async {
@@ -477,6 +509,65 @@ void main() {
         expect(data!.images, hasLength(1));
         expect(data.images!.single.bytes, [10, 20, 11, 21]);
       });
+
+      test(
+        'PNG predictor resolves ICCBased array /ColorSpace to 3 components',
+        () async {
+          // 2x2 RGB image, /Colors absent: the component count must come
+          // from [/ICCBased <profile>] (/N 3), else rowSize is 2 not 6.
+          // Row 1: filter None, pixels [10,20,30,40,50,60].
+          // Row 2: filter Up, deltas [1..6] -> [11,22,33,44,55,66].
+          final encoded = const ZLibEncoder().encode(
+            const [0, 10, 20, 30, 40, 50, 60, 2, 1, 2, 3, 4, 5, 6],
+          );
+          final pdf = _wrapPdf([
+            '<< /Type /Catalog /Pages 2 0 R >>',
+            '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+                '/Resources << /XObject << /img_1 6 0 R >> >> >>',
+            _streamBody('', 'BT /F1 12 Tf (HelloImageText) Tj ET'.codeUnits),
+            '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+            _streamBody(
+              '/Type /XObject /Subtype /Image /Width 2 /Height 2 '
+              '/ColorSpace [/ICCBased 7 0 R] /BitsPerComponent 8 '
+              '/Filter /FlateDecode '
+              '/DecodeParms << /Predictor 12 /Columns 2 >>',
+              encoded,
+            ),
+            '<< /N 3 >>',
+          ]);
+          final result = await extractor.extractFromBytes(pdf);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.images, hasLength(1));
+          expect(data.images!.single.bytes, [
+            10, 20, 30, 40, 50, 60, //
+            11, 22, 33, 44, 55, 66,
+          ]);
+        },
+      );
+
+      test(
+        'PNG predictor resolves CalRGB array /ColorSpace to 3 components',
+        () async {
+          final encoded = const ZLibEncoder().encode(
+            const [0, 1, 2, 3, 4, 5, 6, 2, 1, 1, 1, 1, 1, 1],
+          );
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithImage(
+              resourcesMode: 'direct',
+              imageStreamBytes: encoded,
+              colorSpace: '[/CalRGB << /WhitePoint [0.95 1 1.09] >>]',
+              imageDictExtra:
+                  '/Filter /FlateDecode /DecodeParms << /Predictor 12 >>',
+              width: 2,
+              height: 2,
+            ),
+          );
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.images, hasLength(1));
+          expect(data.images!.single.bytes, [1, 2, 3, 4, 5, 6, 2, 3, 4, 5, 6, 7]);
+        },
+      );
     });
 
     group('indirect /Length (#930)', () {
@@ -598,8 +689,9 @@ void main() {
       });
     });
 
-    group('huge bfrange cap (#2317)', () {
+    group('huge bfrange cap (#2317, #1390)', () {
       test('completes quickly with an enormous bfrange', () async {
+        final logs = _captureDebugPrint();
         final stopwatch = Stopwatch()..start();
         final result = await extractor.extractFromBytes(
           _buildPdfWithHugeBfrange(),
@@ -612,6 +704,26 @@ void main() {
           stopwatch.elapsed,
           lessThan(const Duration(seconds: 10)),
           reason: 'huge bfrange expansion must be capped',
+        );
+        expect(
+          logs.any((l) => l.contains('bfrange budget')),
+          isTrue,
+          reason: 'a truncated bfrange must be logged',
+        );
+      });
+
+      test('skips a reversed bfrange (last < first) with a log', () async {
+        final logs = _captureDebugPrint();
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithReversedBfrange(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Hello'));
+        expect(
+          logs.any((l) => l.contains('reversed')),
+          isTrue,
+          reason: 'a skipped reversed bfrange must be logged',
         );
       });
     });
@@ -900,7 +1012,29 @@ Uint8List _buildPdfWithObjStmAndXRefRoot() {
 /// `bfrange` (`<00000000> <FFFFFFFF> <0041>`, ~4.3B entries) alongside the
 /// real `bfchar` mappings used by the content (#2317). Extraction must
 /// cap the expansion instead of iterating billions of times.
-Uint8List _buildPdfWithHugeBfrange() {
+Uint8List _buildPdfWithHugeBfrange() =>
+    _buildPdfWithBfrange('<00000000> <FFFFFFFF> <0041>');
+
+/// Like [_buildPdfWithHugeBfrange] but the `bfrange` is reversed
+/// (`<0012> <0010> ...`, i.e. last < first) (#1390): a malformed range that
+/// must be skipped and logged, never expanded (its negative span used to
+/// grow the expansion budget).
+Uint8List _buildPdfWithReversedBfrange() =>
+    _buildPdfWithBfrange('<0012> <0010> <0041>');
+
+/// Captures [debugPrint] output for the current test and restores the
+/// original printer when the test ends.
+List<String> _captureDebugPrint() {
+  final logs = <String>[];
+  final original = debugPrint;
+  debugPrint = (String? message, {int? wrapWidth}) {
+    if (message != null) logs.add(message);
+  };
+  addTearDown(() => debugPrint = original);
+  return logs;
+}
+
+Uint8List _buildPdfWithBfrange(String rangeLine) {
   const content = 'BT /F1 24 Tf [<00010002000300040005>] TJ ET';
   final cmap = <String>[
     '/CIDInit /ProcSet findresource begin',
@@ -917,7 +1051,7 @@ Uint8List _buildPdfWithHugeBfrange() {
     '<0005> <006F>',
     'endbfchar',
     '1 beginbfrange',
-    '<00000000> <FFFFFFFF> <0041>',
+    rangeLine,
     'endbfrange',
     'endcmap',
     'end',

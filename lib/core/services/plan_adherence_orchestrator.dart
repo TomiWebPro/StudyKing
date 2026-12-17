@@ -1,5 +1,6 @@
 import '../errors/result.dart';
 import '../utils/logger.dart';
+import '../utils/study_utils.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import '../utils/time_utils.dart';
@@ -292,7 +293,7 @@ class PlanAdherenceOrchestrator {
       }
 
       final avgAdherence = metrics.fold<double>(0.0, (s, m) => s + m.adherenceScore) / metrics.length;
-      final lowDays = metrics.where((m) => m.adherenceScore < 0.5).length;
+      final lowDays = metrics.where((m) => m.adherenceScore < lowAdherenceThreshold).length;
       final weeklyResult = await _adherenceRepository.getWeekly(studentId);
       final weekly = weeklyResult.data ?? [];
       final weeklyTrend = weekly.map((m) => m.adherenceScore).toList();
@@ -356,15 +357,25 @@ class PlanAdherenceOrchestrator {
 
       if (plannedMinutes == 0 && plannedQuestions == 0) return Result.success(null);
 
-      final minRatio = plannedMinutes > 0
-          ? actualMinutes / plannedMinutes
-          : 1.0;
-      final qRatio = plannedQuestions > 0
-          ? actualQuestions / plannedQuestions
-          : 1.0;
-      final overallRatio = (minRatio * 0.6 + qRatio * 0.4).clamp(0.0, 1.5);
+      // Only dimensions with a positive target carry weight: an unplanned
+      // dimension must not contribute a full 1.0 and mask low adherence
+      // (#1599). With a single target the remaining dimension owns the whole
+      // ratio; with both, keep the 60/40 minutes/questions split.
+      final double overallRatio;
+      if (plannedMinutes > 0 && plannedQuestions > 0) {
+        overallRatio = (actualMinutes / plannedMinutes * 0.6 +
+                actualQuestions / plannedQuestions * 0.4)
+            .clamp(0.0, 1.5)
+            .toDouble();
+      } else if (plannedMinutes > 0) {
+        overallRatio =
+            (actualMinutes / plannedMinutes).clamp(0.0, 1.5).toDouble();
+      } else {
+        overallRatio =
+            (actualQuestions / plannedQuestions).clamp(0.0, 1.5).toDouble();
+      }
 
-      if (overallRatio < 0.3) {
+      if (overallRatio < criticalAdherenceThreshold) {
         return Result.success(_l10n?.adherenceLowToday(actualMinutes, plannedMinutes)
             ?? 'You studied $actualMinutes min today vs $plannedMinutes min planned. '
                'Consider redistributing the remaining workload.');

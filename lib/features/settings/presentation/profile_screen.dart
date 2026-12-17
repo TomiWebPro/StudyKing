@@ -25,6 +25,21 @@ extension _AppLocaleLabel on AppLocale {
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
 
+  /// Human-readable name for a stored avatar icon key, e.g.
+  /// `Icons.local_hospital` becomes `Local hospital`. Used for semantics
+  /// labels so screen readers never announce developer tokens like
+  /// `Icons.school` (#1501).
+  @visibleForTesting
+  static String avatarNameForKey(String iconKey) {
+    const iconPrefix = 'Icons.';
+    final rawName = iconKey.startsWith(iconPrefix)
+        ? iconKey.substring(iconPrefix.length)
+        : iconKey;
+    final words = rawName.replaceAll('_', ' ').trim();
+    if (words.isEmpty) return 'Avatar';
+    return words[0].toUpperCase() + words.substring(1);
+  }
+
   @override
   ConsumerState<ProfileScreen> createState() => _ProfileScreenState();
 }
@@ -310,12 +325,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Widget _buildAvatarChoice(String iconKey) {
     final l10n = AppLocalizations.of(context);
     final IconData icon = _iconForKey(iconKey);
+    final String avatarName = ProfileScreen.avatarNameForKey(iconKey);
     final bool isSelected = _avatarIconKey == iconKey;
     final colorScheme = Theme.of(context).colorScheme;
     final primary = colorScheme.primary;
 
     return Semantics(
-      label: l10n?.selectAvatar(iconKey) ?? 'Select avatar $iconKey',
+      label: l10n?.selectAvatar(avatarName) ?? 'Select avatar $avatarName',
       selected: isSelected,
       button: true,
       child: InkWell(
