@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
@@ -69,8 +70,27 @@ class LlmUsageRecord {
   );
 }
 
-class LlmUsageMeter {
+/// Mutable LLM usage history.
+///
+/// Extends [ChangeNotifier] so reactive consumers (the Settings token
+/// summary, see `llmUsageRevisionProvider` in `llm_providers.dart`) rebuild
+/// when usage is recorded or cleared instead of showing stale totals until
+/// an unrelated interaction happens to rebuild them (#992).
+class LlmUsageMeter extends ChangeNotifier {
   static final Logger _logger = const Logger('LlmUsageMeter');
+
+  bool _isDisposed = false;
+
+  void _notifyListeners() {
+    if (_isDisposed) return;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _isDisposed = true;
+    super.dispose();
+  }
 
   final List<LlmUsageRecord> _records = [];
   Box? _box;
@@ -89,9 +109,18 @@ class LlmUsageMeter {
     _records.clear();
     for (final entry in box.values) {
       if (entry is Map) {
-        _records.add(LlmUsageRecord.fromJson(Map<String, dynamic>.from(entry)));
+        // One malformed persisted record must never abort the whole restore:
+        // init() is fire-and-forget, and the next save rewrites the box from
+        // the (then partial) list, permanently deleting the remaining
+        // history (#2145).
+        try {
+          _records.add(LlmUsageRecord.fromJson(Map<String, dynamic>.from(entry)));
+        } catch (e) {
+          _logger.w('Skipping corrupt usage record', e);
+        }
       }
     }
+    _notifyListeners();
   }
 
   Future<void> _saveToBox() async {
@@ -131,6 +160,7 @@ class LlmUsageMeter {
     bool success = true,
     String? taskType,
     String? sessionId,
+    DateTime? timestamp,
   }) {
     final pricing = UsageRecord.pricingConfig;
     final cost = pricing.calculateTotalCost(inputTokens, outputTokens, 0);
@@ -141,7 +171,7 @@ class LlmUsageMeter {
       inputTokens: inputTokens,
       outputTokens: outputTokens,
       cost: cost,
-      timestamp: DateTime.now(),
+      timestamp: timestamp ?? DateTime.now(),
       success: success,
       taskType: taskType,
       sessionId: sessionId,
@@ -151,6 +181,7 @@ class LlmUsageMeter {
       _records.removeAt(0);
     }
     _persist();
+    _notifyListeners();
     return record;
   }
 
@@ -199,25 +230,38 @@ class LlmUsageMeter {
     return _records.fold(0, (sum, r) => sum + r.totalTokens);
   }
 
-  /// Total estimated cost grouped by task type (see [LlmUsageRecord.taskType]).
-  Map<String, double> getTotalCostPerTaskType() {
+  /// Total estimated cost grouped by task type (see [LlmUsageRecord.taskType]),
+  /// counting only records timestamped at or after [since] (inclusive).
+  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) {
     final totals = <String, double>{};
     for (final record in _records) {
+      if (record.timestamp.isBefore(since)) continue;
       final key = record.taskType ?? 'unknown';
       totals[key] = (totals[key] ?? 0.0) + record.cost;
     }
     return totals;
   }
 
-  /// Total tokens grouped by task type.
-  Map<String, int> getTotalTokensPerTaskType() {
+  /// Total estimated cost grouped by task type (see [LlmUsageRecord.taskType]).
+  Map<String, double> getTotalCostPerTaskType() =>
+      getTotalCostPerTaskTypeSince(DateTime(1970));
+
+  /// Total tokens grouped by task type, counting only records timestamped at
+  /// or after [since] (inclusive). Used by the rolling preparation budget so
+  /// spend older than the budget window no longer counts against the caps.
+  Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) {
     final totals = <String, int>{};
     for (final record in _records) {
+      if (record.timestamp.isBefore(since)) continue;
       final key = record.taskType ?? 'unknown';
       totals[key] = (totals[key] ?? 0) + record.totalTokens;
     }
     return totals;
   }
+
+  /// Total tokens grouped by task type.
+  Map<String, int> getTotalTokensPerTaskType() =>
+      getTotalTokensPerTaskTypeSince(DateTime(1970));
 
   /// Clears all usage records from memory and persists the clear to
   /// the box via the same ordered save path as [recordUsage], so the
@@ -225,6 +269,7 @@ class LlmUsageMeter {
   void clear() {
     _records.clear();
     _persist();
+    _notifyListeners();
   }
 }
 

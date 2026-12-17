@@ -214,6 +214,9 @@ void main() {
 
       expect(result.data!.needsManualReview, isTrue);
       expect(result.data!.isCorrect, isFalse);
+      // No markscheme means guaranteed manual review: the paid ASR call must
+      // never run (#1946).
+      expect(transcription.callCount, 0);
     });
   });
 
@@ -293,7 +296,7 @@ void main() {
       expect(result.data!.confidence, closeTo(0.8, 0.0001));
     });
 
-    test('clamps out-of-range score and confidence to 0..1', () async {
+    test('rejects out-of-range score and confidence instead of clamping', () async {
       final client = _gradingClient(
         responseBody: _chatBody(jsonEncode({
           'isCorrect': true,
@@ -309,9 +312,7 @@ void main() {
         mediaType: 'image/png',
       );
 
-      expect(result.isSuccess, isTrue);
-      expect(result.data!.score, 1.0);
-      expect(result.data!.confidence, 0.0);
+      expect(result.isFailure, isTrue);
     });
 
     test('fails without a grade when the response is not grading JSON', () async {
@@ -429,6 +430,67 @@ void main() {
       expect(evaluation!.isCorrect, isTrue);
       expect(evaluation.score, closeTo(0.5, 0.0001));
       expect(evaluation.confidence, closeTo(0.75, 0.0001));
+    });
+
+    test('rejects out-of-range score 1.7 instead of clamping to 1.0', () {
+      expect(
+        parseGradingResponse(
+          '{"isCorrect": true, "score": 1.7, "feedback": "ok", "confidence": 0.9}',
+        ),
+        isNull,
+      );
+    });
+
+    test('rejects percentage-shaped score 85 instead of clamping to 1.0', () {
+      expect(
+        parseGradingResponse(
+          '{"isCorrect": true, "score": 85, "feedback": "ok", "confidence": 0.9}',
+        ),
+        isNull,
+      );
+    });
+
+    test('rejects negative score and out-of-range confidence', () {
+      expect(
+        parseGradingResponse(
+          '{"isCorrect": false, "score": -0.1, "feedback": "ok", "confidence": 0.9}',
+        ),
+        isNull,
+      );
+      expect(
+        parseGradingResponse(
+          '{"isCorrect": false, "score": 0.2, "feedback": "ok", "confidence": 1.7}',
+        ),
+        isNull,
+      );
+    });
+
+    test('rejects isCorrect=true with a failing score (contradiction)', () {
+      expect(
+        parseGradingResponse(
+          '{"isCorrect": true, "score": 0.2, "feedback": "ok", "confidence": 0.9}',
+        ),
+        isNull,
+      );
+    });
+
+    test('rejects isCorrect=false with a perfect score (contradiction)', () {
+      expect(
+        parseGradingResponse(
+          '{"isCorrect": false, "score": 1.0, "feedback": "ok", "confidence": 0.9}',
+        ),
+        isNull,
+      );
+    });
+
+    test('still accepts valid partial credit (isCorrect=false, score 0.25)', () {
+      final evaluation = parseGradingResponse(
+        '{"isCorrect": false, "score": 0.25, "feedback": "partial", "confidence": 0.8}',
+      );
+
+      expect(evaluation, isNotNull);
+      expect(evaluation!.isCorrect, isFalse);
+      expect(evaluation.score, closeTo(0.25, 0.0001));
     });
   });
 

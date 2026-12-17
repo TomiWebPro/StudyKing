@@ -27,7 +27,11 @@ bool _zoneObserves2026UsSpringForward() {
 class _FakePlannerService extends PlannerService {
   _FakePlannerService({PersonalLearningPlan? plan})
       : _plan = plan,
-        super(lessonAgentService: null, localeName: 'en');
+        super(
+          lessonAgentService: null,
+          localeName: 'en',
+          fixedStudentId: 'student-1',
+        );
 
   final PersonalLearningPlan? _plan;
   final List<double> adjustPaceTargets = [];
@@ -89,10 +93,38 @@ class _FakePlannerService extends PlannerService {
   }
 }
 
-PersonalLearningPlan _singleSubjectPlan() {
+/// Serves a different plan after `switchActivePlan`, mimicking the real
+/// notifier swapping `state.plan` in place while the card keeps its State.
+class _PlanSwitchingFakePlannerService extends _FakePlannerService {
+  _PlanSwitchingFakePlannerService({
+    required Map<String, PersonalLearningPlan> plans,
+    required String activePlanId,
+  })  : _plans = plans,
+        _activePlanId = activePlanId,
+        super(plan: plans[activePlanId]);
+
+  final Map<String, PersonalLearningPlan> _plans;
+  String _activePlanId;
+
+  @override
+  Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
+    return Result.success(_plans[_activePlanId]);
+  }
+
+  @override
+  Future<Result<void>> setActivePlanId(String planId) async {
+    _activePlanId = planId;
+    return Result.success(null);
+  }
+}
+
+PersonalLearningPlan _singleSubjectPlan({
+  String planId = 'plan-1',
+  double targetMinutesPerDay = 180.0,
+}) {
   return PersonalLearningPlan(
     studentId: 'student-1',
-    planId: 'plan-1',
+    planId: planId,
     generatedAt: DateTime(2026, 1, 1),
     dailyPlans: [
       DailyPlan(
@@ -114,7 +146,7 @@ PersonalLearningPlan _singleSubjectPlan() {
       focusAreas: [],
     ),
     recommendations: [],
-    targetMinutesPerDay: 180.0,
+    targetMinutesPerDay: targetMinutesPerDay,
     targetQuestionsPerDay: 15,
     metadata: {
       'syllabus_goals': [
@@ -129,7 +161,7 @@ PersonalLearningPlan _singleSubjectPlan() {
   );
 }
 
-PersonalLearningPlan _twoSubjectPlan() {
+PersonalLearningPlan _twoSubjectPlan({int mathHours = 2, int physicsHours = 1}) {
   return PersonalLearningPlan(
     studentId: 'student-1',
     planId: 'plan-1',
@@ -162,13 +194,13 @@ PersonalLearningPlan _twoSubjectPlan() {
           'subjectId': 'math',
           'subjectTitle': 'Math',
           'targetDays': 30,
-          'targetHoursPerDay': 2,
+          'targetHoursPerDay': mathHours,
         },
         {
           'subjectId': 'physics',
           'subjectTitle': 'Physics',
           'targetDays': 30,
-          'targetHoursPerDay': 1,
+          'targetHoursPerDay': physicsHours,
         },
       ],
     },
@@ -412,6 +444,66 @@ void main() {
       expect(fake.updatedGoalSubjectIds, isEmpty);
     });
 
+    testWidgets('stored goals of 0h and 10h render clamped without '
+        'asserting, and Save persists only clamped hours', (tester) async {
+      final fake = _FakePlannerService(
+        plan: _twoSubjectPlan(mathHours: 10, physicsHours: 0),
+      );
+      await tester.pumpWidget(buildApp(const PaceAdjustmentCard(), fake));
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PaceAdjustmentCard)),
+        listen: false,
+      );
+      await container.read(plannerProvider.notifier).loadExistingPlan();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final sliders = find.byType(Slider);
+      expect(sliders, findsNWidgets(2));
+      final values = sliders
+          .evaluate()
+          .map((e) => (e.widget as Slider).value)
+          .toList();
+      expect(values, [8.0, 1.0]);
+      expect(find.text('8h/day'), findsOneWidget);
+      expect(find.text('1h/day'), findsOneWidget);
+
+      // Dragging stays inside the validated range.
+      await tester.drag(sliders.at(0), const Offset(150, 0));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      for (final hours in fake.updatedGoalHours) {
+        expect(hours, inInclusiveRange(1.0, 8.0));
+      }
+
+      // Save clamps each stored goal: (8 + 1) h = 540 min, never
+      // the (10 + 0) h = 600 min stored shape.
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(fake.adjustPaceTargets, [540.0]);
+    });
+
+    testWidgets('single-subject slider snaps an off-grid persisted pace '
+        'onto its divisions', (tester) async {
+      // 100 min/day = 1.667 h/day, off the 0.5 h division grid.
+      final fake = _FakePlannerService(
+        plan: _singleSubjectPlan(targetMinutesPerDay: 100.0),
+      );
+      await tester.pumpWidget(buildApp(const PaceAdjustmentCard(), fake));
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PaceAdjustmentCard)),
+        listen: false,
+      );
+      await container.read(plannerProvider.notifier).loadExistingPlan();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      expect(slider.value, 1.5);
+      expect(slider.value, greaterThanOrEqualTo(slider.min));
+      expect(slider.value, lessThanOrEqualTo(slider.max));
+    });
+
     testWidgets('single-subject slider keeps the dragged value after a '
         'rebuild (does not snap back to the persisted pace)',
         (tester) async {
@@ -449,6 +541,43 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(fake.adjustPaceTargets, [draggedValue * 60]);
+    });
+
+    testWidgets('switching the active plan reseeds the slider and Save '
+        'persists the new plan pace', (tester) async {
+      final fake = _PlanSwitchingFakePlannerService(
+        plans: {
+          'plan-a': _singleSubjectPlan(
+            planId: 'plan-a',
+            targetMinutesPerDay: 180.0,
+          ),
+          'plan-b': _singleSubjectPlan(
+            planId: 'plan-b',
+            targetMinutesPerDay: 60.0,
+          ),
+        },
+        activePlanId: 'plan-a',
+      );
+      await tester.pumpWidget(buildApp(const PaceAdjustmentCard(), fake));
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PaceAdjustmentCard)),
+        listen: false,
+      );
+      await container.read(plannerProvider.notifier).loadExistingPlan();
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<Slider>(find.byType(Slider)).value, 3.0);
+
+      await container.read(plannerProvider.notifier).switchActivePlan('plan-b');
+      await tester.pumpAndSettle();
+
+      // The slider shows the new plan's pace, not the previous plan's.
+      expect(tester.widget<Slider>(find.byType(Slider)).value, 1.0);
+
+      // Saving right after the switch persists the new plan's values.
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(fake.adjustPaceTargets, [60.0]);
     });
   });
 }

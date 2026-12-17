@@ -165,9 +165,20 @@ LlmEvaluation? parseGradingResponse(String content) {
     final map = jsonDecode(content.substring(start, end + 1))
         as Map<String, dynamic>;
     final isCorrect = _parseBoolField(map['isCorrect']);
-    final score = _parseClampedField(map['score']);
-    final confidence = _parseClampedField(map['confidence']);
+    final score = _parseRangeField(map['score']);
+    final confidence = _parseRangeField(map['confidence']);
     if (isCorrect == null || score == null || confidence == null) {
+      return null;
+    }
+    // Cross-check the verdict against the score: a `true` verdict with a
+    // failing score, or a `false` verdict with a perfect score, is
+    // contradictory model output. Reject it so the caller flags the answer
+    // for manual review instead of auto-grading it. Partial credit below
+    // the pass mark (`false` with 0 < score < 1) stays valid.
+    if ((isCorrect && score < 0.5) || (!isCorrect && score >= 1.0)) {
+      _gradingParserLogger.w(
+        'Rejecting contradictory grading response: isCorrect=$isCorrect score=$score',
+      );
       return null;
     }
     final feedback = map['feedback'];
@@ -201,11 +212,15 @@ bool? _parseBoolField(dynamic value) {
   return null;
 }
 
-double? _parseClampedField(dynamic value) {
+/// Parses a 0.0–1.0 grading field, rejecting (not clamping) any value
+/// outside that range so malformed output such as `score: 1.7` or
+/// `score: 85` (a percentage) fails parsing instead of becoming 1.0.
+double? _parseRangeField(dynamic value) {
   final number =
       value is num ? value.toDouble() : (value is String ? double.tryParse(value) : null);
   if (number == null || number.isNaN || number.isInfinite) return null;
-  return number.clamp(0.0, 1.0);
+  if (number < 0.0 || number > 1.0) return null;
+  return number;
 }
 
 /// A [TranscriptionService] backed by the configured [AsrEngine]
@@ -335,6 +350,14 @@ class LlmAnswerEvaluator {
       ));
     }
 
+    // A missing markscheme guarantees manual review, so check it before the
+    // paid ASR call instead of transcribing audio whose transcript can never
+    // be used (#1946).
+    if (markscheme == null) {
+      _logger.w('Audio evaluation has no markscheme; flagging manual review');
+      return Result.success(_manualReview(_messages.markschemeUnavailable));
+    }
+
     final transcriptResult = await _transcriptionService.transcribe(audioData);
     if (transcriptResult.isFailure) {
       _logger.w('Audio transcription failed; flagging manual review', transcriptResult.error);
@@ -342,10 +365,6 @@ class LlmAnswerEvaluator {
     }
 
     final transcript = transcriptResult.data!;
-    if (markscheme == null) {
-      _logger.w('Audio evaluation has no markscheme; flagging manual review');
-      return Result.success(_manualReview(_messages.markschemeUnavailable));
-    }
 
     final isMatch = _isTypedMatch(transcript, markscheme);
     return Result.success(EvaluationResult(

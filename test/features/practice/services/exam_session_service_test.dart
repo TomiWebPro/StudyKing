@@ -849,6 +849,44 @@ void main() {
       await box.clear();
     });
 
+    test('saved exam results are readable after reopening the Hive box', () async {
+      // Earlier tests may have opened the box through HiveInitializer (with
+      // the app cipher); start from a clean plaintext box so the round-trip
+      // exercises exactly the restart deserialisation.
+      if (Hive.isBoxOpen('exam_results')) {
+        await Hive.box('exam_results').close();
+      }
+      await Hive.deleteBoxFromDisk('exam_results');
+      var box = await Hive.openBox('exam_results');
+      await box.put('exam_old', {
+        'id': 'exam_old',
+        'result': {'startTime': '2026-06-01T10:00:00.000', 'accuracy': 50.0},
+      });
+      await box.put('exam_new', {
+        'id': 'exam_new',
+        'result': {'startTime': '2026-07-01T10:00:00.000', 'accuracy': 80.0},
+      });
+      // Close and reopen so Hive deserialises the values from disk as
+      // Map<dynamic, dynamic> - the shape that used to throw on cast and
+      // made the history look empty after a restart.
+      await box.close();
+      box = await Hive.openBox('exam_results');
+
+      final result = await ExamSessionService.getSavedExamResults();
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, hasLength(2));
+      final saved = result.data!.first;
+      expect(saved['result'], isA<Map<String, dynamic>>());
+      expect(saved['result']['startTime'], '2026-07-01T10:00:00.000');
+      expect(
+        result.data!.map((e) => e['id']).toList(),
+        ['exam_new', 'exam_old'],
+        reason: 'newest exam first',
+      );
+      await box.clear();
+    });
+
     test('finishExam propagates the original session failure', () async {
       final failingRepo = _FailingSessionRepository();
       final service = ExamSessionService(

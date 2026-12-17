@@ -29,10 +29,13 @@ class NotificationService {
   }
 
   Future<Result<void>> init({Function(String?)? onNotificationTap}) async {
+    // Keep the latest handler: EngagementScheduler calls init() repeatedly and
+    // the callback registered with the plugin reads _onNotificationTap at
+    // response time, so a later handler must not be dropped by the early
+    // return. A null argument keeps the previously registered handler.
+    _onNotificationTap = onNotificationTap ?? _onNotificationTap;
     if (_initialized) return Result.success(null);
     return Result.capture(() async {
-      _onNotificationTap = onNotificationTap;
-
       const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
       const iosSettings = DarwinInitializationSettings(
         requestAlertPermission: true,
@@ -148,6 +151,12 @@ class NotificationService {
   void _onNotificationResponse(NotificationResponse response) {
     _onNotificationTap?.call(response.payload);
   }
+
+  /// Exposes the plugin response path so tests can verify which tap handler
+  /// is active without a live platform channel.
+  @visibleForTesting
+  void handleNotificationResponse(NotificationResponse response) =>
+      _onNotificationResponse(response);
 
   Future<Result<void>> showNotification({
     required int id,
@@ -282,6 +291,7 @@ class NotificationService {
           RepeatInterval.daily,
           details,
           androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          payload: payload,
         );
       }
       return Result.success(null);
@@ -483,7 +493,7 @@ class NotificationService {
   ///
   /// The derived ID (see [lessonNotificationId]) is returned so the caller
   /// can track or cancel it later with [cancelLessonReminder].
-  Future<Result<void>> scheduleLessonReminder({
+  Future<Result<int>> scheduleLessonReminder({
     required String sessionId,
     required String lessonTitle,
     required DateTime startTime,
@@ -536,7 +546,7 @@ class NotificationService {
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         payload: 'lesson_reminder_$sessionId',
       );
-      return Result.success(null);
+      return Result.success(id);
     } catch (e) {
       _logger.w('Failed to schedule lesson reminder $sessionId', e);
       return Result.failure(e.toString());

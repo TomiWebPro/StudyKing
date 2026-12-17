@@ -90,6 +90,48 @@ void main() {
       expect(topics[0]['subjectId'], equals('math'));
     });
 
+    test('normalizes padded/case-variant subjectId before filtering (#1047)',
+        () async {
+      final mathState = MasteryState.initial(
+        studentId: 'student-1',
+        topicId: 't1',
+        subjectId: 'math',
+      ).copyWith(accuracy: 0.4, reviewUrgency: 0.8, readinessScore: 0.3);
+      final chemState = MasteryState.initial(
+        studentId: 'student-1',
+        topicId: 't2',
+        subjectId: 'chem',
+      ).copyWith(accuracy: 0.2, reviewUrgency: 0.9, readinessScore: 0.1);
+      final mastery = FakeMasteryGraphService(
+        weakTopics: [mathState, chemState],
+      );
+      final tool = GetWeakTopicsTool(
+        masteryService: mastery,
+        studentIdService: studentIdService,
+      );
+
+      for (final value in [' math ', 'MATH', ' Math ']) {
+        final result = await tool.execute({'subjectId': value});
+        expect(result['weakTopicCount'], equals(1),
+            reason: 'subjectId="$value" must scope like "math"');
+        expect(
+            ((result['weakTopics'] as List).first
+                as Map<String, dynamic>)['topicId'],
+            equals('t1'),
+            reason: 'subjectId="$value"');
+      }
+
+      // Empty/omitted still means all subjects.
+      for (final args in <Map<String, dynamic>>[
+        {},
+        {'subjectId': ''},
+        {'subjectId': '   '},
+      ]) {
+        final result = await tool.execute(args);
+        expect(result['weakTopicCount'], equals(2), reason: 'args=$args');
+      }
+    });
+
     test('declares subjectId in parameter schema', () {
       final mastery = FakeMasteryGraphService();
       final tool = GetWeakTopicsTool(
@@ -99,6 +141,90 @@ void main() {
       final params = tool.parameters;
       expect(params['properties'], contains('subjectId'));
       expect(params['required'], isNot(contains('subjectId')));
+    });
+
+    test('returns a tool error when the student id read fails (#2295)',
+        () async {
+      final mastery = FakeMasteryGraphService();
+      final tool = GetWeakTopicsTool(
+        masteryService: mastery,
+        studentIdService: FakeStudentIdService('student-1', 'id read failed'),
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('student id'));
+      expect(result['error'], contains('id read failed'));
+      expect(result.containsKey('weakTopicCount'), isFalse);
+      expect(mastery.weakTopicsCallCount, equals(0));
+    });
+
+    test('never queries mastery with an empty student id (#2295)', () async {
+      final mastery = FakeMasteryGraphService();
+      final tool = GetWeakTopicsTool(
+        masteryService: mastery,
+        studentIdService: FakeStudentIdService('   '),
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('empty'));
+      expect(mastery.weakTopicsCallCount, equals(0));
+      expect(mastery.atRiskCallCount, equals(0));
+    });
+
+    test('returns a tool error when the weak-topics read fails (#2295)',
+        () async {
+      final mastery = FakeMasteryGraphService(
+        weakTopicsFailure: 'mastery box corrupt',
+      );
+      final tool = GetWeakTopicsTool(
+        masteryService: mastery,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('weak topics'));
+      expect(result['error'], contains('mastery box corrupt'));
+      expect(result.containsKey('weakTopicCount'), isFalse);
+      // The at-risk read is not attempted after an earlier failure.
+      expect(mastery.atRiskCallCount, equals(0));
+    });
+
+    test('returns a tool error when the at-risk read fails (#2295)',
+        () async {
+      final mastery = FakeMasteryGraphService(
+        atRiskFailure: 'at-risk box corrupt',
+      );
+      final tool = GetWeakTopicsTool(
+        masteryService: mastery,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('at-risk'));
+      expect(result['error'], contains('at-risk box corrupt'));
+      expect(result.containsKey('atRiskQuestionCount'), isFalse);
+    });
+
+    test('healthy reads still report success with real counts', () async {
+      final mastery = FakeMasteryGraphService();
+      final tool = GetWeakTopicsTool(
+        masteryService: mastery,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isTrue);
+      expect(result['weakTopicCount'], equals(0));
+      expect(result['atRiskQuestionCount'], equals(0));
     });
   });
 }

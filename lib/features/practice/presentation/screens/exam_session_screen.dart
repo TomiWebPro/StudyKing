@@ -3,6 +3,7 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/answer_validation_service.dart';
@@ -17,6 +18,7 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -55,6 +57,16 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   String? _currentAnswer;
   bool _isSubmitted = false;
   bool _isSubmitting = false;
+  // The in-flight _submitAnswer() future, if any. Exit/auto-submit paths
+  // await this instead of calling _submitAnswer() again (which would bail
+  // out on the _isSubmitting guard and mis-record the question as skipped).
+  Future<void>? _pendingSubmit;
+  // True while a finish/auto-submit is persisting results. finishExam
+  // cancels the exam timer, which zeroes timeRemainingNotifier and
+  // synchronously fires _onTimeChanged; without this guard that re-enters
+  // _autoSubmitExam and appends the remaining questions as skipped a
+  // second time.
+  bool _isFinishingExam = false;
   bool _isFeedbackVisible = false;
   bool _isCorrect = false;
   bool _examFinished = false;
@@ -106,19 +118,34 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
 
   void _onTimeChanged() {
     if (!mounted) return;
-    if (_examService.isTimeUp() && _isExamActive) {
+    if (_examService.isTimeUp() && _isExamActive && !_isFinishingExam) {
       _autoSubmitExam();
     }
     setState(() {});
   }
 
   int _totalAvailableQuestions = 0;
+  /// A failed question read is tracked separately from an empty bank so the
+  /// config screen can offer an error + retry instead of the upload hint
+  /// (#1951).
+  bool _questionsLoadFailed = false;
 
   Future<void> _loadQuestions() async {
     try {
       final result = await _questionRepo.getBySubject(widget.subjectId);
       if (!mounted) return;
-      if (result.isSuccess && result.data != null && result.data!.isNotEmpty) {
+      if (result.isFailure) {
+        _logger.w('Failed to load exam questions', result.error);
+        // Leave the pool untouched (#1951): a failed refresh must not
+        // discard the questions a previous read already produced.
+        setState(() {
+          _questionsLoadFailed = true;
+          _isLoadingConfig = false;
+          _isReloadingQuestions = false;
+        });
+        _showErrorDialog();
+      } else if (result.isSuccess && result.data != null && result.data!.isNotEmpty) {
+        _questionsLoadFailed = false;
         _totalAvailableQuestions = result.data!.length;
         _pool = result.data!;
         _config = _buildConfig();
@@ -132,6 +159,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
           _isReloadingQuestions = false;
         });
       } else {
+        _questionsLoadFailed = false;
         _totalAvailableQuestions = 0;
         _pool = [];
         setState(() {
@@ -143,9 +171,8 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     } catch (e) {
       _logger.w('Failed to load exam questions', e);
       if (!mounted) return;
-      _totalAvailableQuestions = 0;
-      _pool = [];
       setState(() {
+        _questionsLoadFailed = true;
         _isLoadingConfig = false;
         _isReloadingQuestions = false;
       });
@@ -153,16 +180,34 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     }
   }
 
+  /// Re-runs the question read from the error state (#1951).
+  void _retryLoadQuestions() {
+    if (!mounted || _isReloadingQuestions) return;
+    setState(() {
+      _isLoadingConfig = true;
+      _isReloadingQuestions = true;
+      _questionsLoadFailed = false;
+    });
+    _loadQuestions();
+  }
+
   void _showErrorDialog() {
     final l10n = AppLocalizations.of(context)!;
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: Text(l10n.unknownError),
         content: Text(l10n.errorOccurred),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              _retryLoadQuestions();
+            },
+            child: Text(l10n.retry),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
             child: Text(l10n.ok),
           ),
         ],
@@ -224,6 +269,8 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       _currentAnswer = null;
       _isSubmitted = false;
       _isSubmitting = false;
+      _pendingSubmit = null;
+      _isFinishingExam = false;
       _isFeedbackVisible = false;
       _questionStartTime = DateTime.now();
     });
@@ -234,7 +281,8 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   bool _validateAnswer(Question question, String answer) {
-    if (question.markscheme == null || question.markscheme!.correctAnswer.isEmpty) {
+    if (question.markscheme == null ||
+        question.markscheme!.correctAnswer.normalized.isEmpty) {
       setState(() => _isCorrect = false);
       return false;
     }
@@ -250,26 +298,86 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   Future<void> _submitAnswer() async {
-    if (_currentAnswer == null || _questions.isEmpty || _isSubmitting) return;
+    // A submit is already in flight (e.g. the student pressed Submit and
+    // then tried to exit): await that same future instead of starting a
+    // second attempt or returning immediately. Returning here was what
+    // let the exit path record an answered question as skipped.
+    final inFlight = _pendingSubmit;
+    if (inFlight != null) {
+      await inFlight;
+      return;
+    }
+    if (_currentAnswer == null ||
+        _questions.isEmpty ||
+        _isSubmitting ||
+        _isSubmitted) {
+      return;
+    }
     // The submit button stays disabled until the awaited mastery write
     // completes, so guard the async window: a fast second tap must not
     // append the result and record the attempt a second time.
+    final future = _submitAnswerInternal();
+    _pendingSubmit = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_pendingSubmit, future)) _pendingSubmit = null;
+    }
+  }
+
+  Future<void> _submitAnswerInternal() async {
     _isSubmitting = true;
     final question = _questions[_currentIndex];
     final isCorrect = _validateAnswer(question, _currentAnswer!);
     final timeSpentMs = _computeTimeSpent();
     final userAnswer = _currentAnswer!;
 
-    final recordResult = await _masteryRecorder.recordAttempt(
-      studentId: _studentIdService.getStudentId().data ?? '',
-      questionId: question.id,
-      subjectId: question.subjectId,
-      topicId: question.topicId,
-      isCorrect: isCorrect,
-      timeSpentMs: timeSpentMs,
-      confidence: _currentConfidence,
-      userAnswer: userAnswer,
-    );
+    // A question without an answer key can never be graded; mirror the
+    // practice screen and refuse to record it as a wrong mastery/SM-2
+    // attempt. Feedback still shows and the student can move on, and the
+    // exam result keeps exactly one entry for this question.
+    if (question.markscheme == null ||
+        question.markscheme!.correctAnswer.normalized.isEmpty) {
+      _logger.w(
+        'Refusing to record attempt for question without answer key: ${question.id}',
+      );
+      if (!mounted) return;
+      _results.add(ExamQuestionResult(
+        question: question,
+        userAnswer: userAnswer,
+        isCorrect: false,
+        timeSpentMs: timeSpentMs,
+        wasSkipped: false,
+      ));
+      setState(() {
+        _isSubmitted = true;
+        _isFeedbackVisible = true;
+        _isSubmitting = false;
+      });
+      return;
+    }
+
+    Result<void> recordResult;
+    try {
+      recordResult = await _masteryRecorder.recordAttempt(
+        studentId: _studentIdService.getStudentId().data ?? '',
+        questionId: question.id,
+        subjectId: question.subjectId,
+        topicId: question.topicId,
+        isCorrect: isCorrect,
+        timeSpentMs: timeSpentMs,
+        confidence: _currentConfidence,
+        userAnswer: userAnswer,
+      );
+    } catch (e) {
+      _logger.w('Failed to record mastery attempt', e);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+      );
+      setState(() => _isSubmitting = false);
+      return;
+    }
 
     // The mastery write performs several sequential repository
     // writes, so the screen may be disposed (parent pop, routed
@@ -278,8 +386,10 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     if (!mounted) return;
 
     if (recordResult.isFailure) {
-      // The attempt was never persisted: do not record the result, do
-      // not show feedback, and re-enable Submit so the student can retry.
+      // MasteryRecorder only reports failure when nothing was persisted
+      // (a later sub-write failure is compensated by deleting the
+      // attempt and restoring the question), so re-enabling Submit for
+      // a retry cannot store a second attempt or advance SM-2 twice.
       _logger.w('Failed to record mastery attempt', recordResult.error);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
@@ -299,6 +409,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     setState(() {
       _isSubmitted = true;
       _isFeedbackVisible = true;
+      _isSubmitting = false;
     });
   }
 
@@ -319,14 +430,18 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   Future<void> _finishExam() async {
-    if (_config == null) return;
+    if (_config == null || _isFinishingExam) return;
+    _isFinishingExam = true;
+    // Snapshot: a late submit completion must never mutate the list the
+    // persisted [ExamResult] was built from.
     final finishResult = await _examService.finishExam(
       config: _config!,
-      questionResults: _results,
+      questionResults: List<ExamQuestionResult>.unmodifiable(_results),
       autoSubmitted: false,
     );
     if (!mounted) return;
     if (finishResult.isFailure) {
+      _isFinishingExam = false;
       _logger.w('Failed to finish exam', finishResult.error);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -343,7 +458,27 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   Future<void> _autoSubmitExam() async {
-    if (_config == null || !_isExamActive) return;
+    if (_config == null || !_isExamActive || _isFinishingExam) return;
+    _isFinishingExam = true;
+
+    // Timer expiry during an in-flight submit: await that mastery write
+    // before snapshotting skipped entries. Without this, _isSubmitted is
+    // still false, the current question is recorded as skipped, and the
+    // late submit appends its real result after finishExam has already
+    // persisted an unmodifiable copy — duplicating/misrecording it.
+    // Awaiting the pending future (not starting a new submit) mirrors
+    // _onWillPop for the in-flight case only. If the awaited submit
+    // failed, _isSubmitted stays false and the loop below records the
+    // current question as skipped exactly once.
+    final pendingSubmit = _pendingSubmit;
+    if (pendingSubmit != null) {
+      try {
+        await pendingSubmit;
+      } catch (e) {
+        _logger.w('In-flight submit failed before auto-submit', e);
+      }
+      if (!mounted) return;
+    }
 
     // Mirror _onWillPop's guard: when the timer expires while the
     // feedback of the just-submitted question is still showing
@@ -362,11 +497,12 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
 
     final finishResult = await _examService.finishExam(
       config: _config!,
-      questionResults: _results,
+      questionResults: List<ExamQuestionResult>.unmodifiable(_results),
       autoSubmitted: true,
     );
     if (!mounted) return;
     if (finishResult.isFailure) {
+      _isFinishingExam = false;
       _logger.w('Failed to auto-submit exam', finishResult.error);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -487,6 +623,11 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                 padding: ResponsiveUtils.screenPadding(context),
                 children: [
                   PracticeSessionQuestionCard(
+                    // Per-question key (as on the practice screen): without
+                    // it Flutter reuses the card/canvas element and State
+                    // for the next question, bleeding strokes and vision
+                    // preview/failure state across questions.
+                    key: ValueKey('question_${question.id}_$_currentIndex'),
                     question: question,
                     currentAnswer: _currentAnswer,
                     isSubmitted: _isSubmitted,
@@ -550,7 +691,21 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     );
     if (result == true) {
       if (_currentAnswer != null && !_isSubmitted) {
+        // Await the in-flight submit (or start one now) before deciding
+        // the current question's outcome. Previously this returned
+        // immediately while a submit was pending, or after a failed
+        // mastery write, and the loop below then recorded the answered
+        // question as skipped.
         await _submitAnswer();
+        if (!mounted) return false;
+        if (!_isSubmitted) {
+          // The submit failed (or never recorded): keep the exam open so
+          // the student can retry Submit instead of persisting the
+          // answered question as skipped.
+          _logger.w(
+              'Keeping exam open on exit: current answer was not submitted');
+          return false;
+        }
       }
       for (final q in _questions.skip(_currentIndex + (_isSubmitted ? 1 : 0))) {
         _results.add(ExamQuestionResult(
@@ -568,6 +723,19 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   Widget _buildConfigScreen(AppLocalizations l10n) {
+    if (_questionsLoadFailed) {
+      // The read failed, the bank is not empty (#1951): retry the read
+      // instead of offering Upload as if there were no questions.
+      return Scaffold(
+        appBar: AppBar(title: Text(l10n.practiceModeWithSubject(l10n.practiceMode, widget.subjectName))),
+        body: ErrorRetryWidget(
+          title: l10n.somethingWentWrong,
+          retryLabel: l10n.retry,
+          retrying: _isReloadingQuestions,
+          onRetry: _retryLoadQuestions,
+        ),
+      );
+    }
     if (_totalAvailableQuestions == 0) {
       return Scaffold(
         appBar: AppBar(title: Text(l10n.practiceModeWithSubject(l10n.practiceMode, widget.subjectName))),

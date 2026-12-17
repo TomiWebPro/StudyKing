@@ -90,6 +90,47 @@ void main() {
       expect(restored.masteryLevel, MasteryLevel.novice);
     });
 
+    group('fromJson masteryLevel hardening', () {
+      Map<String, dynamic> baseJson() => MasteryState.initial(
+        studentId: 'stu1',
+        topicId: 'topic1',
+      ).toJson();
+
+      test('out-of-range masteryLevel restores as novice', () {
+        for (final raw in [7, 999, -1]) {
+          final json = baseJson()..['masteryLevel'] = raw;
+          expect(
+            MasteryState.fromJson(json).masteryLevel,
+            MasteryLevel.novice,
+            reason: 'raw=$raw',
+          );
+        }
+      });
+
+      test('non-int masteryLevel restores as novice', () {
+        for (final raw in <Object?>['expert', 2.5, true, null]) {
+          final json = baseJson()..['masteryLevel'] = raw;
+          expect(
+            MasteryState.fromJson(json).masteryLevel,
+            MasteryLevel.novice,
+            reason: 'raw=$raw',
+          );
+        }
+        final missing = baseJson()..remove('masteryLevel');
+        expect(
+          MasteryState.fromJson(missing).masteryLevel,
+          MasteryLevel.novice,
+        );
+      });
+
+      test('valid masteryLevel index restores exact level', () {
+        for (final level in MasteryLevel.values) {
+          final json = baseJson()..['masteryLevel'] = level.index;
+          expect(MasteryState.fromJson(json).masteryLevel, level);
+        }
+      });
+    });
+
     test('copyWith updates specified fields', () {
       final state = MasteryState.initial(
         studentId: 'stu1',

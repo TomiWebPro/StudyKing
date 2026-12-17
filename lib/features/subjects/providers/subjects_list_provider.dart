@@ -19,11 +19,23 @@ final subjectListProvider = FutureProvider<List<Subject>>((ref) async {
 
 final subjectSessionCountsProvider = FutureProvider<Map<String, int>>((ref) async {
   final subjects = await ref.watch(subjectListProvider.future);
+  // Single shared instance from the provider — never constructed per card.
   final sessionRepo = ref.watch(sessionRepositoryProvider);
   final counts = <String, int>{};
   for (final subject in subjects) {
     final sessionResult = await sessionRepo.getBySubject(subject.id);
-    counts[subject.id] = (sessionResult.data ?? []).length;
+    if (sessionResult.isFailure || sessionResult.data == null) {
+      // A read failure is distinct from "zero sessions": log it and
+      // surface it as a provider error instead of coercing to 0.
+      _subjectListLogger.w(
+        'Failed to load session count for subject ${subject.id}',
+        sessionResult.error,
+      );
+      throw StateError(
+        sessionResult.error ?? 'Failed to load session counts',
+      );
+    }
+    counts[subject.id] = sessionResult.data!.length;
   }
   return counts;
 });

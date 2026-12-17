@@ -297,5 +297,26 @@ void main() {
         'https://localhost:8080/v1/audio/transcriptions',
       );
     });
+
+    test('accepts a self-hosted plain-HTTP localhost base URL', () async {
+      final url = await captureRequestUrl('http://localhost:8080/v1');
+      expect(
+        url.toString(),
+        'http://localhost:8080/v1/audio/transcriptions',
+      );
+    });
+
+    test('accepts a self-hosted plain-HTTP LAN base URL', () async {
+      final url = await captureRequestUrl('http://192.168.1.20:8080/v1');
+      expect(
+        url.toString(),
+        'http://192.168.1.20:8080/v1/audio/transcriptions',
+      );
+    });
+
+    test('rejects a public plain-HTTP base URL', () async {
+      final url = await captureRequestUrl('http://api.example.com/v1');
+      expect(url, isNull);
+    });
   });
 }
