@@ -2120,6 +2120,50 @@ void main() {
     });
 
     test(
+        'a failed box open clears the cached init so a later init retries '
+        '(#2400)', () async {
+      // Deterministically force the open to fail (independent of whether
+      // secure storage happens to be available in this environment):
+      // replace Hive's home directory with a regular file so Hive cannot
+      // create the box file.
+      await Hive.box(HiveBoxNames.idleTasks).close();
+      final home = Directory(hivePath);
+      await home.delete(recursive: true);
+      await File(hivePath).writeAsString('blocked');
+
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      await executor.init();
+      expect(Hive.isBoxOpen(HiveBoxNames.idleTasks), isFalse,
+          reason: 'the open really failed, so the retry path is under test');
+
+      // Unblock Hive and retry: a cached failed future would make this a
+      // no-op and keep persistence off for the executor's lifetime.
+      await File(hivePath).delete();
+      await home.create(recursive: true);
+      await executor.init();
+      expect(Hive.isBoxOpen(HiveBoxNames.idleTasks), isTrue,
+          reason: 'the second init must retry the open, not no-op');
+
+      await executor.enqueuePrepTool(
+        'persisted after retry',
+        () async => {'success': true},
+        requiresHeavy: false,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+      );
+      await executor.persistenceComplete;
+      expect(
+          Hive.box(HiveBoxNames.idleTasks)
+              .values
+              .map((v) => (v as Map)['description']),
+          contains('persisted after retry'),
+          reason: 'the retried init must persist, not stay memory-only');
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
+
+    test(
         'a null-taskType restored task is charged to the background category '
         '(#2213)', () async {
       // Legacy payloads (and enqueue()) persisted tasks without a taskType.
@@ -2764,6 +2808,22 @@ void main() {
       // Idempotent: a second call must not remove the other registration.
       disposeFirst();
       expect(executor.taskReconstructorCount, equals(1));
+
+      executor.dispose();
+    });
+
+    test('legacy setTaskReconstructor replaces all registrations', () {
+      final executor = IdleExecutor();
+      executor.addTaskReconstructor((_) => null);
+      executor.addTaskReconstructor((_) => null);
+      expect(executor.taskReconstructorCount, equals(2));
+
+      executor.setTaskReconstructor((_) => null);
+      expect(executor.taskReconstructorCount, equals(1),
+          reason: 'the legacy alias keeps a single slot');
+
+      executor.setTaskReconstructor(null);
+      expect(executor.taskReconstructorCount, isZero);
 
       executor.dispose();
     });
