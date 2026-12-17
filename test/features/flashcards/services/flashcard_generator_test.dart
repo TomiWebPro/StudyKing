@@ -8,6 +8,7 @@ import 'package:studyking/features/flashcards/services/flashcard_generator.dart'
 
 class _FakeLlmService extends LlmService {
   final String responseJson;
+  final List<String> messages = [];
 
   _FakeLlmService({required this.responseJson})
       : super(config: LlmConfiguration(provider: LlmProvider.openRouter, apiKey: 'test'));
@@ -24,6 +25,7 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
   }) async {
+    messages.add(message);
     return Result.success(responseJson);
   }
 }
@@ -397,6 +399,39 @@ void main() {
         expect(card.topicId, 'topic_test');
         expect(card.subjectId, 'sub_test');
       }
+    });
+
+    test('long content is fully covered and duplicate cards are de-duplicated',
+        () async {
+      final longContent = '${'A' * 9000}\nTAIL_MARKER';
+      final flashcardsJson = '''[
+        {"front": "Q1", "back": "A1", "tags": []},
+        {"front": "Q2", "back": "A2", "tags": []}
+      ]''';
+
+      final llm = _FakeLlmService(responseJson: flashcardsJson);
+      final generator = FlashcardGenerator(
+        llmService: llm,
+        flashcardRepository: repo,
+      );
+
+      final result = await generator.generateFlashcards(
+        content: longContent,
+        sourceId: 'src_1',
+        topicId: 'topic_1',
+        subjectId: 'sub_1',
+        modelId: 'test-model',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(llm.messages.length, greaterThan(1),
+          reason: 'content longer than the cap must be split into windows');
+      expect(llm.messages.join('\n'), contains('TAIL_MARKER'),
+          reason: 'the end of the document must reach the model');
+      expect(result.data!.length, 2,
+          reason: 'cards repeated across windows are de-duplicated');
+      final persisted = await repo.getAll();
+      expect(persisted.data?.length, 2);
     });
 
     test('returns failure when every card save fails (no unsaved cards reported)',

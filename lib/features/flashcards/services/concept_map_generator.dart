@@ -3,6 +3,8 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/text_chunker.dart';
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/concept_map_repository.dart';
 
@@ -25,56 +27,119 @@ class ConceptMapGenerator {
     required String topicTitle,
     required String modelId,
     String localeName = 'en',
+    int maxContentChars = 8000,
   }) async {
     try {
-      final prompt = _buildPrompt(content, topicTitle);
+      final chunks = chunkText(content, maxChars: maxContentChars);
+      final windows = chunks.isEmpty ? const [''] : chunks;
       final systemPrompt = _buildSystemPrompt(localeName);
 
-      final result = await _llmService.chat(
-        message: prompt,
-        modelId: modelId,
-        systemPrompt: systemPrompt,
-        feature: 'concept_map_generation',
-      );
+      // One LLM call per window so a long source is fully covered instead of
+      // being truncated at its first [maxContentChars] characters. Nodes are
+      // merged by label and edges are remapped onto the merged node ids.
+      final mergedNodes = <ConceptNode>[];
+      final mergedEdges = <ConceptEdge>[];
+      final idByLabel = <String, String>{};
+      final edgeKeys = <String>{};
 
-      if (result.isFailure) {
-        _logger.w('Concept map generation failed: ${result.error}');
-        return Result.failure(result.error!);
+      for (var i = 0; i < windows.length; i++) {
+        final prompt = _buildPrompt(
+          windows[i],
+          topicTitle,
+          part: windows.length > 1 ? i + 1 : null,
+          totalParts: windows.length,
+        );
+
+        final result = await _llmService.chat(
+          message: prompt,
+          modelId: modelId,
+          systemPrompt: systemPrompt,
+          feature: 'concept_map_generation',
+        );
+
+        if (result.isFailure) {
+          _logger.w(
+            'Concept map generation failed '
+            '(part ${i + 1}/${windows.length}): ${result.error}',
+          );
+          return Result.failure(result.error!);
+        }
+
+        final parsed = _parseConcepts(result.data!);
+        if (parsed == null) {
+          return Result.failure('Failed to parse concept map response');
+        }
+
+        // Chunk-local ids ("n1", ...) repeat across calls, so every chunk id
+        // is mapped onto one merged id per distinct label.
+        final chunkIdMap = <String, String>{};
+        for (final node in parsed.nodes) {
+          final label = node.label.normalized;
+          if (label.isEmpty) continue;
+          var mergedId = idByLabel[label];
+          if (mergedId == null) {
+            mergedId = IdGenerator.generate('cn');
+            idByLabel[label] = mergedId;
+            mergedNodes.add(ConceptNode(
+              id: mergedId,
+              label: node.label,
+              description: node.description,
+            ));
+          }
+          chunkIdMap[node.id] = mergedId;
+        }
+
+        for (final edge in parsed.edges) {
+          final fromId = chunkIdMap[edge.fromId];
+          final toId = chunkIdMap[edge.toId];
+          if (fromId == null || toId == null) continue;
+          final key = '$fromId|$toId|${edge.relationship.normalized}';
+          if (!edgeKeys.add(key)) continue;
+          mergedEdges.add(ConceptEdge(
+            fromId: fromId,
+            toId: toId,
+            relationship: edge.relationship,
+          ));
+        }
       }
 
-      final parsed = _parseConceptMap(
-        result.data!,
-        sourceId: sourceId,
-        topicId: topicId,
-        subjectId: subjectId,
-        title: topicTitle,
-      );
-
-      if (parsed == null) {
+      if (mergedNodes.isEmpty) {
         return Result.failure('Failed to parse concept map response');
       }
 
-      final saveResult = await _repository.create(parsed);
+      final map = ConceptMap(
+        id: IdGenerator.generate('cm'),
+        sourceId: sourceId,
+        topicId: topicId,
+        subjectId: subjectId,
+        title: 'Concept Map: $topicTitle',
+        nodes: mergedNodes,
+        edges: mergedEdges,
+        createdAt: DateTime.now(),
+      );
+
+      final saveResult = await _repository.create(map);
       if (saveResult.isFailure) {
         _logger.w('Failed to save concept map: ${saveResult.error}');
         return Result.failure(saveResult.error!);
       }
 
-      _logger.d('Generated concept map with ${parsed.nodes.length} nodes and ${parsed.edges.length} edges');
-      return Result.success(parsed);
+      _logger.d('Generated concept map with ${map.nodes.length} nodes and ${map.edges.length} edges');
+      return Result.success(map);
     } catch (e) {
       _logger.w('Concept map generation failed', e);
       return Result.failure(e.toString());
     }
   }
 
-  ConceptMap? _parseConceptMap(
-    String response, {
-    required String sourceId,
-    required String topicId,
-    required String subjectId,
-    required String title,
-  }) {
+  /// Parses one LLM response into raw nodes and edges.
+  ///
+  /// Returns null only when the response is malformed; an empty concept list
+  /// is a valid parse result that the caller merges (and fails on if nothing
+  /// was found across all windows).
+  ({List<ConceptNode> nodes, List<ConceptEdge> edges})? _parseConcepts(
+    String response,
+  ) {
     try {
       final cleaned = response
           .replaceAll(RegExp(r'^```(?:json)?\s*', multiLine: true), '')
@@ -105,30 +170,26 @@ class ConceptMapGenerator {
         );
       }).toList();
 
-      if (nodes.isEmpty) return null;
-
-      return ConceptMap(
-        id: IdGenerator.generate('cm'),
-        sourceId: sourceId,
-        topicId: topicId,
-        subjectId: subjectId,
-        title: 'Concept Map: $title',
-        nodes: nodes,
-        edges: edges,
-        createdAt: DateTime.now(),
-      );
+      return (nodes: nodes, edges: edges);
     } catch (e) {
       _logger.w('Failed to parse concept map response', e);
       return null;
     }
   }
 
-  String _buildPrompt(String content, String topicTitle) {
-    final truncated =
-        content.length > 8000 ? '${content.substring(0, 8000)}\n...[truncated]' : content;
+  String _buildPrompt(
+    String content,
+    String topicTitle, {
+    int? part,
+    int totalParts = 1,
+  }) {
+    final partLabel = part == null
+        ? ''
+        : '\nThis is part $part of $totalParts of a longer document; cover only this part.\n';
 
-    return 'Extract a concept map from the following educational content on "$topicTitle".\n\n'
-        'Content:\n$truncated\n\n'
+    return 'Extract a concept map from the following educational content on "$topicTitle".\n'
+        '$partLabel\n'
+        'Content:\n$content\n\n'
         'Return a JSON object with:\n'
         '- "nodes": array of concepts, each with "id" (string), "label" (short name), '
         'and optional "description" (1-sentence explanation)\n'

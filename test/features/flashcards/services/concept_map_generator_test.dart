@@ -19,6 +19,8 @@ class _FakeLlmService extends LlmService {
   String? lastMessage;
   String? lastFeature;
   String? lastSystemPrompt;
+  final List<String> messages = [];
+  String Function(String message)? responder;
 
   @override
   Future<Result<String>> chat({
@@ -35,7 +37,9 @@ class _FakeLlmService extends LlmService {
     lastMessage = message;
     lastFeature = feature;
     lastSystemPrompt = systemPrompt;
+    messages.add(message);
     if (forcedResult != null) return forcedResult!;
+    if (responder != null) return Result.success(responder!(message));
     return Result.success(response ?? '');
   }
 }
@@ -133,6 +137,72 @@ void main() {
       );
       expect(result.isFailure, isTrue);
       expect(result.error, contains('Failed to parse'));
+    });
+
+    test('long content is fully covered and merged without duplicates',
+        () async {
+      llm.response = '''
+      {
+        "nodes": [
+          {"id": "n1", "label": "Cell"},
+          {"id": "n2", "label": "Nucleus"}
+        ],
+        "edges": [
+          {"fromId": "n2", "toId": "n1", "relationship": "is part of"}
+        ]
+      }
+      ''';
+
+      final result = await generator.generateConceptMap(
+        content: '${'A' * 9000}\nTAIL_MARKER',
+        sourceId: 's1',
+        topicId: 't1',
+        subjectId: 'sub1',
+        topicTitle: 'Biology',
+        modelId: 'model-x',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(llm.messages.length, greaterThan(1),
+          reason: 'content longer than the cap must be split into windows');
+      expect(llm.messages.join('\n'), contains('TAIL_MARKER'),
+          reason: 'the end of the document must reach the model');
+      expect(result.data!.nodes.length, 2,
+          reason: 'the same label in two windows is one merged node');
+      expect(result.data!.edges.length, 1,
+          reason: 'the same relationship in two windows is one merged edge');
+    });
+
+    test('chunk-local node ids are remapped so edges point at merged nodes',
+        () async {
+      // Both windows reuse the id "n1" for a different concept.
+      llm.responder = (message) => message.contains('TAIL_MARKER')
+          ? '{"nodes": [{"id": "n1", "label": "DNA"}, {"id": "n2", "label": "Membrane"}], '
+              '"edges": [{"fromId": "n1", "toId": "n2", "relationship": "encloses"}]}'
+          : '{"nodes": [{"id": "n1", "label": "Cell"}, {"id": "n2", "label": "Nucleus"}], '
+              '"edges": [{"fromId": "n2", "toId": "n1", "relationship": "is part of"}]}';
+
+      final result = await generator.generateConceptMap(
+        content: '${'A' * 9000}\nTAIL_MARKER',
+        sourceId: 's1',
+        topicId: 't1',
+        subjectId: 'sub1',
+        topicTitle: 'Biology',
+        modelId: 'model-x',
+      );
+
+      expect(result.isSuccess, isTrue);
+      final map = result.data!;
+      expect(map.nodes.map((n) => n.label).toSet(),
+          {'Cell', 'Nucleus', 'DNA', 'Membrane'});
+      expect(map.nodes.map((n) => n.id).toSet().length, 4,
+          reason: 'a reused chunk-local id must not collapse distinct concepts');
+      final nodeIds = map.nodes.map((n) => n.id).toSet();
+      expect(map.edges.length, 2);
+      for (final edge in map.edges) {
+        expect(nodeIds, contains(edge.fromId));
+        expect(nodeIds, contains(edge.toId));
+      }
     });
 
     test('strips markdown code fences before parsing', () async {
