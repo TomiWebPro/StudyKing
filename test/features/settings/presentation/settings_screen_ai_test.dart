@@ -315,6 +315,37 @@ void main() {
 
       expect(find.text('Retry'), findsOneWidget);
     });
+
+    testWidgets('retry after a failed load renders the model list, not the error',
+        (tester) async {
+      useHttpOverrides(SequencedSettingsHttpOverride([
+        (statusCode: 500, body: '', throwsError: true),
+        (
+          statusCode: 200,
+          body: '{"data": [{"id": "anthropic/claude-3", "name": "Claude 3", "providers": {"openrouter": {"id": "openrouter"}}}]}',
+          throwsError: false,
+        ),
+      ]));
+
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Retry'), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Claude 3'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+    });
   });
 
   group('SettingsScreen - Model Search Filtering', () {

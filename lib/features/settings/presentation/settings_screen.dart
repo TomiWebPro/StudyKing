@@ -2185,6 +2185,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         // One shared account-scoped invalidation list: the same providers are
         // dropped on sign-out and delete-account (see llm_config_reset.dart).
         invalidateAccountScopedProviders(ref, currentStudentId);
+        // The prep budget lives in the settings box, so the restored keys
+        // leave the cached controller stale: without this the next toggle
+        // would persist the pre-import state over the restored values (#2078).
+        ref.invalidate(prepBudgetSettingsProvider);
+        ref.invalidate(prepBudgetLoadErrorProvider);
         if (restored.allSkipped) {
           // Nothing was written (an all-skipped merge): reporting the
           // backup counts as a success would hide the dropped records.
@@ -2634,7 +2639,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
 
   Future<void> _loadModels() async {
     // A retry must clear the previous error first, otherwise a successful
-    // reload would still render the stale error view.
+    // reload would still render the stale error view (#2079; master version).
     if (_error != null) {
       setState(() {
         _error = null;
@@ -2683,6 +2688,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
           .toList();
       setState(() {
         _models = items;
+        _error = null;
         _isLoading = false;
       });
     } on TimeoutException {
