@@ -230,7 +230,9 @@ class DataBackupService {
             }
             return Result.failure('Missing backup key in ${entry.key}');
           }
-          if ((key is String && key.length > 255) ||
+          // Hive stores a String key's length as one byte of its UTF-8
+          // byte length, so a 100-unit multi-byte key can still overflow it.
+          if ((key is String && utf8.encode(key).length > 255) ||
               (key is int && (key < 0 || key > 0xffffffff))) {
             return Result.failure('Invalid backup key in ${entry.key}');
           }
