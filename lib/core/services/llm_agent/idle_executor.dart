@@ -267,6 +267,16 @@ class IdleTask {
 
 class IdleExecutor with InitGate {
   static final Logger _logger = const Logger('IdleExecutor');
+
+  /// Maximum execution attempts for one idle task before it is given up as
+  /// poisoned (issue #1685).
+  ///
+  /// [IdleTask.attempts] is persisted and incremented on every start, but a
+  /// task that crashes the process is restored with `isRunning` reset and
+  /// would be retried forever otherwise. Once a task reaches this cap it is
+  /// marked terminal with an explanatory error instead of being re-run.
+  static const int maxAttempts = 3;
+
   final LlmTaskManager? _llmTaskManager;
   final SystemMonitorService? _systemMonitor;
 
@@ -354,6 +364,9 @@ class IdleExecutor with InitGate {
   bool _disposed = false;
 
   // --- Hive persistence (Vision Next-Term §4.2: queue survives termination) ---
+  /// Backing Hive box. Injectable for tests via [attachBox]/[boxForTesting]
+  /// (hand-written fake boxes); production callers leave it null and [init]
+  /// opens the real box.
   Box? _box;
   // True once the in-flight init has finished (successfully or not).
   // enqueue/execution only await the init future while it is still pending
@@ -456,7 +469,7 @@ class IdleExecutor with InitGate {
     // file must not raise the raw throw itself (architecture #208).
     var restoredCount = 0;
     try {
-      _box = await HiveInitializer.box<dynamic>(HiveBoxNames.idleTasks);
+      _box ??= await HiveInitializer.box<dynamic>(HiveBoxNames.idleTasks);
       restoredCount = _loadFromBox();
     } finally {
       _initDone = true;
@@ -1148,6 +1161,22 @@ class IdleExecutor with InitGate {
       // A listener may have cancelled this task while an earlier deferral
       // was notified; never act on entries no longer in the queue.
       if (!_queue.contains(candidate)) continue;
+      // Retry cap (issue #1685): [IdleTask.attempts] is persisted, so a task
+      // that crashes the process on every run comes back after each restart
+      // with isRunning reset and would be re-run forever. Once its attempt
+      // budget is spent, mark it terminal (failed) instead of selecting it
+      // again, and keep scanning so it cannot starve later tasks.
+      if (candidate.attempts >= maxAttempts) {
+        candidate.error = 'Gave up after ${candidate.attempts} attempts';
+        candidate.isCompleted = true;
+        _logger.w(
+          'Idle task "${candidate.description}" exceeded the retry cap '
+          '(${candidate.attempts}/$maxAttempts attempts); marking it failed',
+        );
+        unawaited(_persist());
+        _notify();
+        continue;
+      }
       try {
         final reason = _deferralReasonFor(candidate);
         if (reason != null) {

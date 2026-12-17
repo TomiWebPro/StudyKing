@@ -5279,6 +5279,81 @@ void main() {
       executor.dispose();
     });
   });
+  group('IdleExecutor retry cap (issue #1685)', () {
+    test('a restored task at the retry cap is marked failed instead of re-run',
+        () async {
+      final box = _GatedFakeBox();
+      final poisoned = IdleTask(
+        id: 'idle_5_1000',
+        description: 'poisoned prep task',
+        createdAt: DateTime(2024, 1, 1),
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        attempts: IdleExecutor.maxAttempts,
+      );
+      box.storage[poisoned.id] = poisoned.toPersistJson();
+
+      final executor = IdleExecutor();
+      executor.boxForTesting = box;
+      var ran = false;
+      executor.addTaskReconstructor((_) => () async {
+            ran = true;
+            return Result.success(null);
+          });
+
+      await executor.init();
+      await executor.processNext();
+
+      expect(ran, isFalse,
+          reason: 'a task past the retry cap must not run again');
+      final task = executor.queue.first;
+      expect(task.isCompleted, isTrue);
+      expect(task.error, contains('attempts'));
+      expect(executor.hasPendingTasks, isFalse);
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
+
+    test('a live task below the cap runs and counts its attempt', () async {
+      final executor = IdleExecutor();
+      var runs = 0;
+      await executor.enqueue('retryable task', () async {
+        runs++;
+      });
+
+      expect(runs, 1);
+      expect(executor.queue.first.attempts, 1);
+      expect(executor.queue.first.isCompleted, isTrue);
+
+      executor.dispose();
+    });
+
+    test('a deferrable outcome does not burn the retry budget', () async {
+      final executor = IdleExecutor();
+      await executor.enqueuePrepTool(
+        'gated prep job',
+        () async => {'success': false, 'deferrable': true, 'error': 'budget low'},
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      // Consecutive deferrals would hit maxAttempts and kill the task if they
+      // counted as failed attempts.
+      for (var i = 0; i < IdleExecutor.maxAttempts + 2; i++) {
+        await executor.processNext();
+      }
+
+      final task = executor.queue.first;
+      expect(task.isCompleted, isFalse,
+          reason: 'deferrals are gates, not failed attempts');
+      expect(task.attempts, 0);
+
+      executor.dispose();
+    });
+  });
+
 }
 
 /// Hand-written [LlmTaskManager] fake that cancels every task it creates,
