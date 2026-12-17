@@ -176,10 +176,13 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
 
   static const int _defaultDurationMinutes = Timeouts.defaultLessonDurationMinutes;
 
-  void _openTutorMode() {
+  Future<void> _openTutorMode() async {
     if (!mounted) return;
     final argsSubjectId = widget.args.subjectId ?? '';
-    Navigator.pushNamed(
+    // #1853: carry the opened lesson id into the tutor so it reuses this
+    // lesson (its recap is stored under this id), then reload on return so
+    // the recap card appears without re-entering the screen.
+    await Navigator.pushNamed(
       context,
       AppRoutes.tutor,
       arguments: TutorArgs(
@@ -189,8 +192,10 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
             ? argsSubjectId
             : _lesson?.subjectId ?? '',
         durationMinutes: _defaultDurationMinutes,
+        lessonId: _lesson?.id ?? widget.args.lessonId,
       ),
     );
+    if (mounted) await _loadLesson();
   }
 
   /// Turns the recap's assigned homework into an actionable next step: start

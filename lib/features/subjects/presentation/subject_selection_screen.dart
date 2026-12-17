@@ -14,6 +14,7 @@ import 'package:studyking/features/subjects/data/curriculum_seed_data.dart';
 import 'package:studyking/features/subjects/data/seed_topic_creator.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 import 'package:studyking/features/subjects/presentation/subject_form_widgets.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -113,6 +114,15 @@ class _SubjectSelectionScreenState
       if (createResult.isFailure) {
         _showSaveError('Failed to save subject', createResult.error);
         return;
+      }
+
+      // #2352: drop the cached subject list and its session counts. The
+      // list screen re-reads Hive itself, but the counts map would keep
+      // the pre-create entries and render the new subject card as an
+      // error ("Something went wrong") instead of its real count.
+      if (mounted) {
+        ref.invalidate(subjectListProvider);
+        ref.invalidate(subjectSessionCountsProvider);
       }
 
       final seedEntry = !widget.isEditing

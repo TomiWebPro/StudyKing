@@ -355,6 +355,15 @@
       }
     }
   },
+  "quickPracticeUpToQuestions": "{count, plural, =1{Hasta 1 pregunta, priorizada para usted} other{Hasta {count} preguntas, priorizadas para usted}}",
+  "@quickPracticeUpToQuestions": {
+    "description": "Quick practice subtitle when the session is capped and readiness-ordered",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "comingSoon": "Próximamente",
   "@comingSoon": {
     "description": "Label for unavailable features"
@@ -957,6 +966,10 @@
   "searchModels": "Buscar modelos",
   "@searchModels": {
     "description": "Hint text for model search field"
+  },
+  "noModelsMatch": "Ningún modelo coincide con tu búsqueda",
+  "@noModelsMatch": {
+    "description": "Empty state shown when the model search filters out every model"
   },
   "modelRequestTimedOut": "La solicitud del modelo superó el tiempo de espera. Intente de nuevo.",
   "@modelRequestTimedOut": {
@@ -2716,6 +2729,10 @@
   "noSourcesAvailable": "No hay fuentes disponibles",
   "@noSourcesAvailable": {
     "description": "Message when no sources are available"
+  },
+  "noSourcesMatchFilters": "Ninguna fuente coincide con los filtros actuales",
+  "@noSourcesMatchFilters": {
+    "description": "Message when sources exist but none match the active filters"
   },
   "howConfident": "¿Qué tan seguro está?",
   "@howConfident": {
@@ -5509,6 +5526,22 @@
   "@dismissAllMissed": {
     "description": "Botón para descartar todas las lecciones perdidas"
   },
+  "dismissSession": "Descartar sesión",
+  "@dismissSession": {
+    "description": "Acción de fila para descartar una sesión obsoleta"
+  },
+  "dismissStaleSessionConfirmation": "¿Está seguro de que desea descartar esta sesión? Se marcará como completada con el tiempo que ha estudiado hasta ahora.",
+  "@dismissStaleSessionConfirmation": {
+    "description": "Cuerpo de confirmación al descartar una sesión obsoleta"
+  },
+  "dismiss": "Descartar",
+  "@dismiss": {
+    "description": "Botón afirmativo que descarta la sesión obsoleta"
+  },
+  "keepSession": "Conservar sesión",
+  "@keepSession": {
+    "description": "Botón negativo que conserva la sesión obsoleta"
+  },
   "missedLessonsCount": "Lecciones Perdidas ({count})",
   "@missedLessonsCount": {
     "description": "Section header for missed lessons with count",
@@ -5573,6 +5606,10 @@
   "toolScheduleLessonInvalidTime": "scheduledTime no válido. Proporciona una fecha y hora en formato ISO 8601 (p. ej. 2025-01-31T14:00:00Z).",
   "@toolScheduleLessonInvalidTime": {
     "description": "Error message when schedule_lesson receives an unparseable scheduledTime"
+  },
+  "toolScheduleLessonPastTime": "scheduledTime debe estar en el futuro e incluir la hora. Proporciona una fecha y hora futuras en formato ISO 8601 (p. ej. 2025-01-31T14:00:00Z).",
+  "@toolScheduleLessonPastTime": {
+    "description": "Error message when schedule_lesson receives a past or date-only scheduledTime"
   },
   "toolScheduleRestDayResult": "Día de descanso programado para {date}",
   "@toolScheduleRestDayResult": {
@@ -6108,6 +6145,15 @@
     "description": "Error message when backup export fails with details",
     "placeholders": {
       "error": {
+        "type": "String"
+      }
+    }
+  },
+  "backupPartialWarning": "No se pudieron abrir estas secciones de datos y faltarán en esta copia: {boxes}. ¿Exportar de todos modos?",
+  "@backupPartialWarning": {
+    "description": "Warning shown before exporting a backup that skipped unopened data boxes",
+    "placeholders": {
+      "boxes": {
         "type": "String"
       }
     }
@@ -6902,6 +6948,15 @@
   "noChunksAvailable": "No hay contenido estructurado disponible para esta fuente",
   "@noChunksAvailable": {
     "description": "Placeholder when source has no structured chunks"
+  },
+  "unreadableChunks": "{count, plural, =1{No se pudo leer 1 fragmento guardado} other{No se pudieron leer {count} fragmentos guardados}}",
+  "@unreadableChunks": {
+    "description": "Advertencia cuando parte del índice de fragmentos guardados de una fuente está dañado",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   },
   "chunkLabel": "Fragmento {number}",
   "@chunkLabel": {
@@ -8956,6 +9011,19 @@
         "type": "int"
       }
     }
+  },
+  "prepRemainingTokens": "{tokens} restantes",
+  "@prepRemainingTokens": {
+    "description": "Tokens remaining in a preparation budget category",
+    "placeholders": {
+      "tokens": {
+        "type": "String"
+      }
+    }
+  },
+  "prepCategoryCost": "Costo de la categoría",
+  "@prepCategoryCost": {
+    "description": "Label for the estimated cost of one preparation budget category"
   },
   "prepBudgetDisabled": "El presupuesto de preparación está desactivado; las tareas de preparación están pausadas",
   "@prepBudgetDisabled": {

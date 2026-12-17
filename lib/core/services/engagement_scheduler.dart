@@ -594,6 +594,14 @@ class EngagementScheduler {
       // Disposed while the read was in flight: drop the result instead of
       // notifying from a scheduler whose owner has torn it down.
       if (_disposed) return;
+      // A failed read is not "no lessons": continuing with an empty list
+      // would silently skip every reminder with nothing in the logs (#2068).
+      if (lessonsResult.isFailure) {
+        _logger.w(
+          'Failed to load scheduled lessons for reminders: ${lessonsResult.error}',
+        );
+        return;
+      }
       final lessons = lessonsResult.data ?? [];
       final now = DateTime.now();
       for (final lesson in lessons) {
@@ -617,8 +625,11 @@ class EngagementScheduler {
           continue;
         }
         final diff = lesson.startTime.difference(now);
-        if (diff.inMinutes <= 0) {
-          // The reminder window has passed; drop the key so the
+        // Compare the Duration itself, not diff.inMinutes: inMinutes
+        // truncates toward zero, so a lesson 30-59 s away would read as
+        // 0 and be dropped as if its window had already passed (#1721).
+        if (diff <= Duration.zero) {
+          // The lesson has already started; drop the key so the
           // tracked set does not grow without bound.
           _forgetNotifiedLesson(lesson.id);
           continue;
@@ -1054,7 +1065,14 @@ class EngagementScheduler {
     }
     try {
       final now = _clock.now();
-      final lastSent = await _readWeeklyDigestLastSent();
+      final lastSentResult = await _readWeeklyDigestLastSent();
+      if (lastSentResult.isFailure) {
+        // A failed read is not "no baseline yet": writing now would postpone
+        // the digest a week. Leave the stored baseline untouched and retry
+        // on the next check, like the digest's other failure paths (#1720).
+        return;
+      }
+      final lastSent = lastSentResult.data;
       if (lastSent == null) {
         await _persistWeeklyDigestLastSent(now);
         return;
@@ -1085,19 +1103,38 @@ class EngagementScheduler {
     }
   }
 
-  Future<DateTime?> _readWeeklyDigestLastSent() async {
-    if (_lastWeeklyDigestSentAt != null) return _lastWeeklyDigestSentAt;
+  /// Reads the persisted weekly digest baseline.
+  ///
+  /// Returns `Result.success(null)` only when the key is genuinely absent (a
+  /// first launch); a read error or a corrupt stored value is a failure so
+  /// the caller does not mistake it for "no baseline yet" and overwrite it.
+  Future<Result<DateTime?>> _readWeeklyDigestLastSent() async {
+    if (_lastWeeklyDigestSentAt != null) {
+      return Result.success(_lastWeeklyDigestSentAt);
+    }
     try {
       final box = Hive.isBoxOpen(HiveBoxNames.settings)
           ? Hive.box(HiveBoxNames.settings)
           : await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
-      final raw = box.get(_weeklyDigestLastSentKey) as String?;
-      final parsed = raw != null ? DateTime.tryParse(raw) : null;
+      final raw = box.get(_weeklyDigestLastSentKey);
+      if (raw == null) return Result.success(null);
+      if (raw is! String) {
+        _logger.w(
+          'Corrupt weekly digest baseline: expected an ISO string, got '
+          '${raw.runtimeType}',
+        );
+        return Result.failure('Corrupt weekly digest baseline value');
+      }
+      final parsed = DateTime.tryParse(raw);
+      if (parsed == null) {
+        _logger.w('Corrupt weekly digest baseline: unparsable timestamp "$raw"');
+        return Result.failure('Corrupt weekly digest baseline timestamp');
+      }
       _lastWeeklyDigestSentAt = parsed;
-      return parsed;
+      return Result.success(parsed);
     } catch (e) {
       _logger.w('Failed to read weekly digest baseline: $e');
-      return null;
+      return Result.failure(e.toString());
     }
   }
 

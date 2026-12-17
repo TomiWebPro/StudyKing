@@ -333,6 +333,17 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String quickPracticeUpToQuestions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Hasta $count preguntas, priorizadas para usted',
+      one: 'Hasta 1 pregunta, priorizada para usted',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get comingSoon => 'Próximamente';
 
   @override
@@ -820,6 +831,9 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get searchModels => 'Buscar modelos';
+
+  @override
+  String get noModelsMatch => 'Ningún modelo coincide con tu búsqueda';
 
   @override
   String get modelRequestTimedOut =>
@@ -2143,6 +2157,10 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get noSourcesAvailable => 'No hay fuentes disponibles';
+
+  @override
+  String get noSourcesMatchFilters =>
+      'Ninguna fuente coincide con los filtros actuales';
 
   @override
   String get howConfident => '¿Qué tan seguro está?';
@@ -4261,6 +4279,16 @@ class AppLocalizationsEs extends AppLocalizations {
   String get dismissAllMissed => 'Descartar todas las perdidas';
 
   @override
+  String get dismissSession => 'Descartar sesión';
+
+  @override
+  String get dismissStaleSessionConfirmation =>
+      '¿Está seguro de que desea descartar esta sesión? Se marcará como completada con el tiempo que ha estudiado hasta ahora.';
+
+  @override
+  String get keepSession => 'Conservar sesión';
+
+  @override
   String missedLessonsCount(int count) {
     return 'Lecciones Perdidas ($count)';
   }
@@ -4308,6 +4336,10 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get toolScheduleLessonInvalidTime =>
       'scheduledTime no válido. Proporciona una fecha y hora en formato ISO 8601 (p. ej. 2025-01-31T14:00:00Z).';
+
+  @override
+  String get toolScheduleLessonPastTime =>
+      'scheduledTime debe estar en el futuro e incluir la hora. Proporciona una fecha y hora futuras en formato ISO 8601 (p. ej. 2025-01-31T14:00:00Z).';
 
   @override
   String toolScheduleRestDayResult(String date) {
@@ -4713,6 +4745,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String backupExportFailedWithError(String error) {
     return 'Error al exportar la copia de seguridad: $error';
+  }
+
+  @override
+  String backupPartialWarning(String boxes) {
+    return 'No se pudieron abrir estas secciones de datos y faltarán en esta copia: $boxes. ¿Exportar de todos modos?';
   }
 
   @override
@@ -5382,6 +5419,17 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get noChunksAvailable =>
       'No hay contenido estructurado disponible para esta fuente';
+
+  @override
+  String unreadableChunks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'No se pudieron leer $count fragmentos guardados',
+      one: 'No se pudo leer 1 fragmento guardado',
+    );
+    return '$_temp0';
+  }
 
   @override
   String chunkLabel(int number) {
@@ -6996,6 +7044,14 @@ class AppLocalizationsEs extends AppLocalizations {
   String prepCapPercent(int percent) {
     return '$percent%';
   }
+
+  @override
+  String prepRemainingTokens(String tokens) {
+    return '$tokens restantes';
+  }
+
+  @override
+  String get prepCategoryCost => 'Costo de la categoría';
 
   @override
   String get prepBudgetDisabled =>

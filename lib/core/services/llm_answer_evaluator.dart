@@ -350,6 +350,14 @@ class LlmAnswerEvaluator {
       ));
     }
 
+    // A missing markscheme guarantees manual review, so check it before the
+    // paid ASR call instead of transcribing audio whose transcript can never
+    // be used (#1946).
+    if (markscheme == null) {
+      _logger.w('Audio evaluation has no markscheme; flagging manual review');
+      return Result.success(_manualReview(_messages.markschemeUnavailable));
+    }
+
     final transcriptResult = await _transcriptionService.transcribe(audioData);
     if (transcriptResult.isFailure) {
       _logger.w('Audio transcription failed; flagging manual review', transcriptResult.error);
@@ -357,10 +365,6 @@ class LlmAnswerEvaluator {
     }
 
     final transcript = transcriptResult.data!;
-    if (markscheme == null) {
-      _logger.w('Audio evaluation has no markscheme; flagging manual review');
-      return Result.success(_manualReview(_messages.markschemeUnavailable));
-    }
 
     final isMatch = _isTypedMatch(transcript, markscheme);
     return Result.success(EvaluationResult(

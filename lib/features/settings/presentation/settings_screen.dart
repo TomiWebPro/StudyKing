@@ -48,6 +48,7 @@ import 'package:studyking/features/questions/data/models/question_evaluation_mod
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
+import 'package:studyking/features/settings/presentation/token_usage_feature_label.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
@@ -72,6 +73,8 @@ import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/features/settings/services/auto_backup_settings.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
 import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
@@ -92,27 +95,45 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticKeepAliveClientMixin {
   static final Logger _logger = const Logger('SettingsScreen');
-  final TextEditingController _modelSearchController = TextEditingController();
 
   @override
   bool get wantKeepAlive => true;
 
-  @override
-  void dispose() {
-    _modelSearchController.dispose();
-    super.dispose();
-  }
-
   Future<bool> _performAutoBackup() async {
     final l10n = AppLocalizations.of(context)!;
     try {
-      var boxData = _collectAllBoxData();
+      final snapshot = _collectAllBoxData();
+      if (snapshot.isFailure) {
+        _logger.w('Auto-backup failed to read boxes', snapshot.error);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(l10n.backupExportFailedWithError(snapshot.error!)),
+          ));
+        }
+        return false;
+      }
+      if (!snapshot.data!.isComplete) {
+        // Never replace the last good backup with a partial one.
+        _logger.w(
+          'Auto-backup aborted: unavailable boxes '
+          '${snapshot.data!.skippedBoxes.join(', ')}',
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(l10n.backupPartialWarning(
+              snapshot.data!.skippedBoxes.join(', '),
+            )),
+          ));
+        }
+        return false;
+      }
+      final boxData = snapshot.data!.boxData;
       // Exclude sensitive data from auto-backup
       boxData.remove(HiveBoxNames.settings);
       final backupService = ref.read(dataBackupServiceProvider);
       final result = await backupService.exportAllData(
         boxData: boxData,
-        outputDir: 'persistent',
+        outputDir: BackupDirectory.persistent,
       );
       if (result.isSuccess) {
         if (!mounted) return true;
@@ -727,7 +748,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       builder: (_) => _AiModelLoadingSheet(
         apiKey: apiKey,
         currentModel: currentModel,
-        searchController: _modelSearchController,
         llmProvider: llmProvider,
         apiBaseUrl: apiBaseUrl,
         onModelSelected: (modelId) async {
@@ -843,9 +863,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
     try {
       final box = Hive.box(HiveBoxNames.settings);
-      final current = box.get('autoBackupIntervalDays', defaultValue: 0) as int;
-      final lastBackupStr = box.get('lastAutoBackupDate', defaultValue: '') as String;
-      final lastBackupPath = box.get('lastAutoBackupPath', defaultValue: '') as String;
+      // Malformed persisted values (a double interval, a non-ISO date, a
+      // path from another device) must neither crash this dialog nor
+      // silently disable auto-backup (#1488).
+      final current = AutoBackupSettings.intervalDays(box);
+      final lastBackupDate = AutoBackupSettings.lastBackupDate(box);
+      final lastBackupPath = AutoBackupSettings.lastBackupPath(box);
 
       showModalBottomSheet(
         context: context,
@@ -863,28 +886,44 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               ),
             ),
             const Divider(),
-            if (lastBackupStr.isNotEmpty)
+            if (lastBackupDate != null)
               Padding(
                 padding: const EdgeInsetsDirectional.only(start: 16, top: 8, end: 16, bottom: 8),
                 child: Text(
-                  '${l10n.lastBackup}: ${DateFormat.yMd(l10n.localeName).format(DateTime.parse(lastBackupStr))}',
+                  '${l10n.lastBackup}: ${DateFormat.yMd(l10n.localeName).format(lastBackupDate)}',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
               ),
-            if (lastBackupPath.isNotEmpty)
+            if (lastBackupPath != null)
               Padding(
                 padding: const EdgeInsetsDirectional.only(start: 16, top: 0, end: 16, bottom: 8),
                 child: TextButton.icon(
                   onPressed: () async {
+                    final messenger = ScaffoldMessenger.of(ctx);
+                    final failureText = l10n.somethingWentWrong;
+                    final lastBackupFile = XFile(lastBackupPath);
+                    final dateLabel = lastBackupDate != null
+                        ? DateFormat.yMd(l10n.localeName).format(lastBackupDate)
+                        : lastBackupFile.name;
                     Navigator.pop(ctx);
-                    await SharePlus.instance.share(
-                      ShareParams(
-                        files: [XFile(lastBackupPath)],
-                        text: l10n.backupShareText(lastBackupStr.substring(0, 10)),
-                      ),
-                    );
+                    try {
+                      // XFile has no exists(); length() throws when the
+                      // file is missing so the share is not attempted.
+                      await lastBackupFile.length();
+                      await SharePlus.instance.share(
+                        ShareParams(
+                          files: [lastBackupFile],
+                          text: l10n.backupShareText(dateLabel),
+                        ),
+                      );
+                    } catch (e) {
+                      _logger.w('Failed to share last backup', e);
+                      messenger.showSnackBar(
+                        SnackBar(content: Text(failureText)),
+                      );
+                    }
                   },
                   icon: const Icon(Icons.share, size: 16),
                   label: Text(l10n.shareLastBackup, style: Theme.of(context).textTheme.bodySmall),
@@ -1191,7 +1230,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     if (includeSensitive == null || !mounted) return;
 
     try {
-      var boxData = _collectAllBoxData();
+      var snapshot = _collectAllBoxData();
+      if (snapshot.isFailure) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                l10n.backupExportFailedWithError(snapshot.error!),
+              ),
+            ),
+          );
+        }
+        return;
+      }
+      var boxData = snapshot.data!.boxData;
 
       // If user chose to exclude sensitive data
       if (includeSensitive == true) {
@@ -1215,7 +1267,44 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           ),
         );
         if (proceed != true || !mounted) return;
-        boxData = _collectAllBoxData();
+        snapshot = _collectAllBoxData();
+        if (snapshot.isFailure) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  l10n.backupExportFailedWithError(snapshot.error!),
+                ),
+              ),
+            );
+          }
+          return;
+        }
+        boxData = snapshot.data!.boxData;
+      }
+
+      // Warn before exporting a snapshot with unopened boxes instead of
+      // silently sharing a partial backup (#2210).
+      final skippedBoxes = snapshot.data!.skippedBoxes;
+      if (skippedBoxes.isNotEmpty) {
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(l10n.exportBackup),
+            content: Text(l10n.backupPartialWarning(skippedBoxes.join(', '))),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.exportBackup),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true || !mounted) return;
       }
 
       final backupService = ref.read(dataBackupServiceProvider);
@@ -1746,7 +1835,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
-  Map<String, List<Map<String, dynamic>>> _collectAllBoxData() {
+  Result<BackupSnapshot> _collectAllBoxData() {
     final service = ref.read(dataBackupServiceProvider);
     return service.collectAllBoxData();
   }
@@ -1874,7 +1963,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(_featureLabel(e.key)),
+                      Text(tokenUsageFeatureLabel(e.key, l10n)),
                       Text(
                         l10n.tokensLabel(
                           formatDecimal(e.value.toDouble(), l10n.localeName, minFractionDigits: 0),
@@ -1895,22 +1984,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         ],
       ),
     );
-  }
-
-  String _featureLabel(String feature) {
-    final l10n = AppLocalizations.of(context)!;
-    switch (feature) {
-      case 'ocr_extraction':
-      case 'transcription':
-      case 'content_classification':
-      case 'content_summarization':
-      case 'question_generation':
-        return l10n.featureLabelIngestion;
-      case 'general':
-        return l10n.featureLabelGeneral;
-      default:
-        return l10n.unknown;
-    }
   }
 
   Future<void> _showSignOutDialog() async {
@@ -2100,7 +2173,6 @@ Future<PackageInfo> getPackageInfo() => PackageInfo.fromPlatform();
 class _AiModelLoadingSheet extends StatefulWidget {
   final String apiKey;
   final String currentModel;
-  final TextEditingController searchController;
   final LlmProvider llmProvider;
   final String apiBaseUrl;
   final Future<bool> Function(String modelId) onModelSelected;
@@ -2108,7 +2180,6 @@ class _AiModelLoadingSheet extends StatefulWidget {
   const _AiModelLoadingSheet({
     required this.apiKey,
     required this.currentModel,
-    required this.searchController,
     required this.llmProvider,
     this.apiBaseUrl = '',
     required this.onModelSelected,
@@ -2120,6 +2191,9 @@ class _AiModelLoadingSheet extends StatefulWidget {
 
 class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
   static final Logger _logger = const Logger('AiModelLoadingSheet');
+  // Owned by the sheet state so every opening starts with an empty filter
+  // instead of reusing the previous search (#2388).
+  final TextEditingController _searchController = TextEditingController();
   List<_ModelItem>? _models;
   String? _error;
   bool _isLoading = true;
@@ -2128,6 +2202,12 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
   void initState() {
     super.initState();
     _loadModels();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadModels() async {
@@ -2198,7 +2278,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
     }
 
     final filtered = _models!
-        .where((m) => m.name.normalized.contains(widget.searchController.text.normalized))
+        .where((m) => m.name.normalized.contains(_searchController.text.normalized))
         .take(100)
         .toList();
 
@@ -2208,7 +2288,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
         Padding(
           padding: const EdgeInsets.all(12),
           child: TextField(
-            controller: widget.searchController,
+            controller: _searchController,
             decoration: InputDecoration(
               hintText: l10n.searchModels,
               prefixIcon: const Icon(Icons.search),
@@ -2217,21 +2297,32 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
           ),
         ),
         Expanded(
-          child: ListView(
-            children: filtered
-                .map((m) => ListTile(
-                  title: Text(m.name),
-                  subtitle: Text(m.provider),
-                  trailing: m.id == widget.currentModel
-                      ? Icon(Icons.check_circle, color: Theme.of(context).colorScheme.primary)
-                      : null,
-                  onTap: () async {
-                    final saved = await widget.onModelSelected(m.id);
-                    if (saved && context.mounted) Navigator.pop(context);
-                  },
-                ))
-                .toList(),
-          ),
+          child: filtered.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      l10n.noModelsMatch,
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                )
+              : ListView(
+                  children: filtered
+                      .map((m) => ListTile(
+                            title: Text(m.name),
+                            subtitle: Text(m.provider),
+                            trailing: m.id == widget.currentModel
+                                ? Icon(Icons.check_circle,
+                                    color: Theme.of(context).colorScheme.primary)
+                                : null,
+                            onTap: () async {
+                              final saved = await widget.onModelSelected(m.id);
+                              if (saved && context.mounted) Navigator.pop(context);
+                            },
+                          ))
+                      .toList(),
+                ),
         ),
       ],
     );
@@ -2361,6 +2452,13 @@ class _PrepBudgetSection extends ConsumerWidget {
     // budget above stays in its fail-closed/last-known state (issue #1068).
     final loadError = ref.watch(prepBudgetLoadErrorProvider) ??
         controller.loadError;
+    // A failed save reverts the edited value in the controller; show it too so
+    // the student is not left wondering why the toggle jumped back (#1557).
+    final saveError = ref.watch(prepBudgetSaveErrorProvider) ??
+        controller.saveError;
+    // Edits are refused while the load is in flight (a late load would revert
+    // them), so the controls are disabled until it finishes (#1557).
+    final isLoading = controller.isLoading;
 
     final loadErrorBanner = loadError == null
         ? const SizedBox.shrink()
@@ -2382,17 +2480,41 @@ class _PrepBudgetSection extends ConsumerWidget {
             ),
           );
 
+    final saveErrorBanner = saveError == null
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.error_outline,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    l10n.somethingWentWrong,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+
     if (!budget.enabled) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           loadErrorBanner,
+          saveErrorBanner,
           SwitchListTile(
             secondary: const Icon(Icons.account_tree),
             title: Text(l10n.prepareWhileAway),
             subtitle: Text(l10n.prepareWhileAwayDesc),
             value: budget.enabled,
-            onChanged: (v) => controller.setEnabled(v),
+            onChanged: isLoading ? null : (v) => controller.setEnabled(v),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -2414,12 +2536,13 @@ class _PrepBudgetSection extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         loadErrorBanner,
+        saveErrorBanner,
         SwitchListTile(
           secondary: const Icon(Icons.account_tree),
           title: Text(l10n.prepareWhileAway),
           subtitle: Text(l10n.prepareWhileAwayDesc),
           value: budget.enabled,
-          onChanged: (v) => controller.setEnabled(v),
+          onChanged: isLoading ? null : (v) => controller.setEnabled(v),
         ),
         const SizedBox(height: 8),
         ...PrepCategory.values.map((category) => _PrepCategoryRow(
@@ -2429,12 +2552,15 @@ class _PrepBudgetSection extends ConsumerWidget {
               spent: spending[category] ?? 0,
               remaining: service.remainingFor(category),
               cost: costs[category] ?? 0.0,
-              onPercentChanged: (value) =>
-                  controller.setCategoryPercent(category, value),
+              onPercentChanged: isLoading
+                  ? null
+                  : (value) =>
+                      controller.setCategoryPercent(category, value),
             )),
         const SizedBox(height: 8),
         _QuietHoursSection(
           budget: budget,
+          enabled: !isLoading,
           onQuietHoursChanged: (start, end) => controller.setQuietHours(
             startHour: start,
             endHour: end,
@@ -2443,8 +2569,10 @@ class _PrepBudgetSection extends ConsumerWidget {
         const SizedBox(height: 8),
         _PerSubjectPrepSection(
           budget: budget,
-          onSubjectToggled: (subjectId, enabled) =>
-              controller.setSubjectPrepEnabled(subjectId, enabled),
+          onSubjectToggled: isLoading
+              ? null
+              : (subjectId, enabled) =>
+                  controller.setSubjectPrepEnabled(subjectId, enabled),
         ),
       ],
     );
@@ -2458,10 +2586,14 @@ class _QuietHoursSection extends ConsumerWidget {
   const _QuietHoursSection({
     required this.budget,
     required this.onQuietHoursChanged,
+    this.enabled = true,
   });
 
   final PrepBudget budget;
   final void Function(int? start, int? end) onQuietHoursChanged;
+
+  /// When false every control is disabled (e.g. while the budget is loading).
+  final bool enabled;
 
   static final _hours = List.generate(24, (i) => i);
 
@@ -2500,8 +2632,9 @@ class _QuietHoursSection extends ConsumerWidget {
                       child: DropdownButton<int>(
                         value: budget.quietHoursStart,
                         items: _hourItems,
-                        onChanged: (v) =>
-                            onQuietHoursChanged(v, budget.quietHoursEnd),
+                        onChanged: enabled
+                            ? (v) => onQuietHoursChanged(v, budget.quietHoursEnd)
+                            : null,
                         isExpanded: true,
                         underline: const SizedBox.shrink(),
                       ),
@@ -2517,8 +2650,10 @@ class _QuietHoursSection extends ConsumerWidget {
                       child: DropdownButton<int>(
                         value: budget.quietHoursEnd,
                         items: _hourItems,
-                        onChanged: (v) =>
-                            onQuietHoursChanged(budget.quietHoursStart, v),
+                        onChanged: enabled
+                            ? (v) =>
+                                onQuietHoursChanged(budget.quietHoursStart, v)
+                            : null,
                         isExpanded: true,
                         underline: const SizedBox.shrink(),
                       ),
@@ -2530,7 +2665,9 @@ class _QuietHoursSection extends ConsumerWidget {
               TextButton.icon(
                 icon: const Icon(Icons.clear),
                 label: Text(l10n.clearQuietHours),
-                onPressed: () => onQuietHoursChanged(null, null),
+                onPressed: enabled
+                    ? () => onQuietHoursChanged(null, null)
+                    : null,
               ),
             ],
             if (!hasQuietHours)
@@ -2539,7 +2676,9 @@ class _QuietHoursSection extends ConsumerWidget {
                 child: TextButton.icon(
                   icon: const Icon(Icons.schedule),
                   label: Text(l10n.setQuietHours),
-                  onPressed: () => _showStartHourPicker(context),
+                  onPressed: enabled
+                      ? () => _showStartHourPicker(context)
+                      : null,
                 ),
               ),
           ],
@@ -2601,7 +2740,9 @@ class _PerSubjectPrepSection extends ConsumerWidget {
   });
 
   final PrepBudget budget;
-  final void Function(String subjectId, bool enabled) onSubjectToggled;
+
+  /// Null disables every subject toggle (e.g. while the budget is loading).
+  final void Function(String subjectId, bool enabled)? onSubjectToggled;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -2644,7 +2785,9 @@ class _PerSubjectPrepSection extends ConsumerWidget {
                     return SwitchListTile(
                       title: Text(subject.name),
                       value: isEnabled,
-                      onChanged: (v) => onSubjectToggled(subject.id, v),
+                      onChanged: onSubjectToggled == null
+                          ? null
+                          : (v) => onSubjectToggled!(subject.id, v),
                     );
                   }).toList(),
                 );
@@ -2679,7 +2822,9 @@ class _PrepCategoryRow extends StatelessWidget {
   final int spent;
   final int remaining;
   final double cost;
-  final void Function(int) onPercentChanged;
+
+  /// Null disables the slider (e.g. while the budget is loading).
+  final void Function(int)? onPercentChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -2707,7 +2852,7 @@ class _PrepCategoryRow extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            '${l10n.tokensLabel(formatCompactNumber(spent, l10n.localeName))} / ${l10n.tokensLabel(formatCompactNumber(cap, l10n.localeName))}',
+            '${l10n.tokensLabel(formatCompactNumber(spent, l10n.localeName))} / ${l10n.tokensLabel(formatCompactNumber(cap, l10n.localeName))} · ${l10n.prepRemainingTokens(formatCompactNumber(remaining, l10n.localeName))}',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
@@ -2715,7 +2860,7 @@ class _PrepCategoryRow extends StatelessWidget {
           if (cost > 0) ...[
             const SizedBox(height: 2),
             Text(
-              l10n.totalCost,
+              l10n.prepCategoryCost,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
@@ -2736,7 +2881,9 @@ class _PrepCategoryRow extends StatelessWidget {
             label: l10n.prepCapPercent(percent),
             activeColor: Theme.of(context).colorScheme.primary,
             inactiveColor: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
-            onChanged: (value) => onPercentChanged(value.round()),
+            onChanged: onPercentChanged == null
+                ? null
+                : (value) => onPercentChanged!(value.round()),
           ),
         ],
       ),

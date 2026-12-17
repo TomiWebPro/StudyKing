@@ -330,6 +330,17 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String quickPracticeUpToQuestions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Up to $count questions, prioritised for you',
+      one: 'Up to 1 question, prioritised for you',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get comingSoon => 'Coming soon';
 
   @override
@@ -813,6 +824,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get searchModels => 'Search models';
+
+  @override
+  String get noModelsMatch => 'No models match your search';
 
   @override
   String get modelRequestTimedOut =>
@@ -2122,6 +2136,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noSourcesAvailable => 'No sources available';
+
+  @override
+  String get noSourcesMatchFilters => 'No sources match the current filters';
 
   @override
   String get howConfident => 'How confident are you?';
@@ -4216,6 +4233,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get dismissAllMissed => 'Dismiss All Missed';
 
   @override
+  String get dismissSession => 'Dismiss session';
+
+  @override
+  String get dismissStaleSessionConfirmation =>
+      'Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.';
+
+  @override
+  String get keepSession => 'Keep session';
+
+  @override
   String missedLessonsCount(int count) {
     return 'Missed Lessons ($count)';
   }
@@ -4263,6 +4290,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get toolScheduleLessonInvalidTime =>
       'Invalid scheduledTime. Provide an ISO 8601 datetime string (e.g. 2025-01-31T14:00:00Z).';
+
+  @override
+  String get toolScheduleLessonPastTime =>
+      'scheduledTime must be in the future and include a time of day. Provide a future ISO 8601 datetime (e.g. 2025-01-31T14:00:00Z).';
 
   @override
   String toolScheduleRestDayResult(String date) {
@@ -4666,6 +4697,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String backupExportFailedWithError(String error) {
     return 'Failed to export backup: $error';
+  }
+
+  @override
+  String backupPartialWarning(String boxes) {
+    return 'These data sections could not be opened and will be missing from this backup: $boxes. Export anyway?';
   }
 
   @override
@@ -5327,6 +5363,17 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get noChunksAvailable =>
       'No structured content available for this source';
+
+  @override
+  String unreadableChunks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count stored chunks could not be read',
+      one: '1 stored chunk could not be read',
+    );
+    return '$_temp0';
+  }
 
   @override
   String chunkLabel(int number) {
@@ -6923,6 +6970,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String prepCapPercent(int percent) {
     return '$percent%';
   }
+
+  @override
+  String prepRemainingTokens(String tokens) {
+    return '$tokens remaining';
+  }
+
+  @override
+  String get prepCategoryCost => 'Category cost';
 
   @override
   String get prepBudgetDisabled =>

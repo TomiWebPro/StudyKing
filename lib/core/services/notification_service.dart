@@ -291,6 +291,7 @@ class NotificationService {
           RepeatInterval.daily,
           details,
           androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          payload: payload,
         );
       }
       return Result.success(null);
@@ -492,7 +493,7 @@ class NotificationService {
   ///
   /// The derived ID (see [lessonNotificationId]) is returned so the caller
   /// can track or cancel it later with [cancelLessonReminder].
-  Future<Result<void>> scheduleLessonReminder({
+  Future<Result<int>> scheduleLessonReminder({
     required String sessionId,
     required String lessonTitle,
     required DateTime startTime,
@@ -545,7 +546,7 @@ class NotificationService {
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         payload: 'lesson_reminder_$sessionId',
       );
-      return Result.success(null);
+      return Result.success(id);
     } catch (e) {
       _logger.w('Failed to schedule lesson reminder $sessionId', e);
       return Result.failure(e.toString());

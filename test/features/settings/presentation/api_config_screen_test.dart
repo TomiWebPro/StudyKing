@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
@@ -22,6 +23,9 @@ import '../../../helpers/navigator_observer_helper.dart';
 class FakeSettingsRepository implements SettingsRepository {
   SettingsBox _settings = SettingsBox();
   bool _shouldThrowOnSave = false;
+
+  @override
+  void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
 
   void setThrowOnSave(bool shouldThrow) {
     _shouldThrowOnSave = shouldThrow;

@@ -518,6 +518,12 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{1 random question} other{{count} random questions}}'**
   String randomQuestions(int count);
 
+  /// Quick practice subtitle when the session is capped and readiness-ordered
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Up to 1 question, prioritised for you} other{Up to {count} questions, prioritised for you}}'**
+  String quickPracticeUpToQuestions(int count);
+
   /// Label for unavailable features
   ///
   /// In en, this message translates to:
@@ -1387,6 +1393,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Search models'**
   String get searchModels;
+
+  /// Empty state shown when the model search filters out every model
+  ///
+  /// In en, this message translates to:
+  /// **'No models match your search'**
+  String get noModelsMatch;
 
   /// Error message when model request times out
   ///
@@ -3326,7 +3338,7 @@ abstract class AppLocalizations {
   /// **'Adjust Plan'**
   String get adjustPlan;
 
-  /// Button to dismiss a nudge
+  /// Affirmative button that dismisses the stale session
   ///
   /// In en, this message translates to:
   /// **'Dismiss'**
@@ -3625,6 +3637,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No sources available'**
   String get noSourcesAvailable;
+
+  /// Message when sources exist but none match the active filters
+  ///
+  /// In en, this message translates to:
+  /// **'No sources match the current filters'**
+  String get noSourcesMatchFilters;
 
   /// Label for confidence selector
   ///
@@ -7004,6 +7022,24 @@ abstract class AppLocalizations {
   /// **'Dismiss All Missed'**
   String get dismissAllMissed;
 
+  /// Row action to dismiss a single stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss session'**
+  String get dismissSession;
+
+  /// Confirmation body when dismissing a stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.'**
+  String get dismissStaleSessionConfirmation;
+
+  /// Negative button that keeps the stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Keep session'**
+  String get keepSession;
+
   /// Section header for missed lessons with count
   ///
   /// In en, this message translates to:
@@ -7069,6 +7105,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Invalid scheduledTime. Provide an ISO 8601 datetime string (e.g. 2025-01-31T14:00:00Z).'**
   String get toolScheduleLessonInvalidTime;
+
+  /// Error message when schedule_lesson receives a past or date-only scheduledTime
+  ///
+  /// In en, this message translates to:
+  /// **'scheduledTime must be in the future and include a time of day. Provide a future ISO 8601 datetime (e.g. 2025-01-31T14:00:00Z).'**
+  String get toolScheduleLessonPastTime;
 
   /// Result message when a rest day is scheduled via tool
   ///
@@ -7685,6 +7727,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to export backup: {error}'**
   String backupExportFailedWithError(String error);
+
+  /// Warning shown before exporting a backup that skipped unopened data boxes
+  ///
+  /// In en, this message translates to:
+  /// **'These data sections could not be opened and will be missing from this backup: {boxes}. Export anyway?'**
+  String backupPartialWarning(String boxes);
 
   /// Error message when backup file format is invalid with details
   ///
@@ -8776,6 +8824,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No structured content available for this source'**
   String get noChunksAvailable;
+
+  /// Warning when part of a source's stored chunk index is corrupt
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 stored chunk could not be read} other{{count} stored chunks could not be read}}'**
+  String unreadableChunks(int count);
 
   /// Label for a chunk without a heading, showing its 1-based number
   ///
@@ -11264,6 +11318,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{percent}%'**
   String prepCapPercent(int percent);
+
+  /// Tokens remaining in a preparation budget category
+  ///
+  /// In en, this message translates to:
+  /// **'{tokens} remaining'**
+  String prepRemainingTokens(String tokens);
+
+  /// Label for the estimated cost of one preparation budget category
+  ///
+  /// In en, this message translates to:
+  /// **'Category cost'**
+  String get prepCategoryCost;
 
   /// Caption shown when the preparation budget master switch is off
   ///
