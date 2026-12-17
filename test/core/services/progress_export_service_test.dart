@@ -609,6 +609,15 @@ void main() {
       });
 
       test('shareComprehensiveJSON stays BOM-free', () async {
+        mockAttemptRepo.attempts = [
+          StudentAttempt(
+            id: 'a1',
+            studentId: 'student1',
+            questionId: 'q1',
+            subjectId: 's1',
+            timestamp: DateTime(2026, 1, 15, 10, 30),
+          ),
+        ];
         final result =
             await service.shareComprehensiveJSON('student1', 'progress', l10n);
 
@@ -617,6 +626,11 @@ void main() {
             await sharePlatform.calls.single.files!.single.readAsBytes();
         expect(bytes.take(3).toList(), isNot(equals([0xEF, 0xBB, 0xBF])));
         expect(bytes.first, '{'.codeUnitAt(0));
+        // Attempt timestamps cross the share boundary as UTC ISO-8601.
+        final decoded = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+        final attemptTs =
+            ((decoded['attempts'] as List).single as Map)['timestamp'] as String;
+        expect(attemptTs.endsWith('Z'), isTrue);
       });
     });
 
@@ -872,6 +886,24 @@ void main() {
         expect(fallback.single.first, 't1');
       });
 
+      test('masteryTableRows renders a distinct localized label for '
+          'every mastery level', () {
+        final states = MasteryLevel.values
+            .map((level) => MasteryState(
+                  studentId: 'student1',
+                  topicId: 't-${level.name}',
+                  lastAttempt: DateTime(2026, 1, 10),
+                  lastUpdated: DateTime(2026, 1, 10),
+                  masteryLevel: level,
+                ))
+            .toList();
+        final rows =
+            ProgressExportService.masteryTableRows(states, {}, l10n);
+        expect(rows, hasLength(MasteryLevel.values.length));
+        expect(rows.map((row) => row[4]).toSet(),
+            hasLength(MasteryLevel.values.length));
+      });
+
       test('badgeDateCell formats ISO strings and passes through '
           'unparseable values', () {
         final iso = '2026-01-15T10:30:00.000Z';
@@ -972,6 +1004,19 @@ void main() {
         expect(csv.data, contains(utc));
         // Badge Date Unlocked is normalized to UTC as well.
         expect(csv.data, contains('"$utc"'));
+      });
+
+      test('CSV badge dates fall back to the raw value when unparseable '
+          'or null', () async {
+        seedStats();
+        mockTracker.badges = [
+          {'name': 'Raw', 'description': 'd1', 'unlockedAt': 'not-a-date'},
+          {'name': 'Missing', 'description': 'd2', 'unlockedAt': null},
+        ];
+        final csv = await service.exportComprehensiveCSV('student1');
+        expect(csv.isSuccess, isTrue);
+        expect(csv.data, contains('"Raw","d1","not-a-date"'));
+        expect(csv.data, contains('"Missing","d2",""'));
       });
 
       test('weekly trend row for the week starting 2025-12-29 reads '
