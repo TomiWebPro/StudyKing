@@ -1,5 +1,6 @@
 import '../errors/result.dart';
 import '../utils/logger.dart';
+import '../utils/serialized_write_queue.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import '../utils/time_utils.dart';
@@ -47,6 +48,14 @@ class AbsenceDeviation extends AdherenceDeviation {
 
 class PlanAdherenceOrchestrator {
   static final Logger _logger = const Logger('PlanAdherenceOrchestrator');
+
+  /// Serializes regenerations (#2305): [suggestRegeneration] temporarily
+  /// writes a per-run config onto the shared [PersonalLearningPlanService],
+  /// and generation reads it after many awaits. Two overlapping runs would
+  /// read each other's config and one could persist a plan with the other
+  /// run's duration/targets; one key for every run because the config is
+  /// shared across students and orchestrator instances.
+  static final SerializedWriteQueue _regenerations = SerializedWriteQueue();
   final PlanAdherenceRepository _adherenceRepository;
 
   PlanAdherenceRepository get adherenceRepository => _adherenceRepository;
@@ -265,12 +274,14 @@ class PlanAdherenceOrchestrator {
       );
 
       final previousConfig = _planService.config;
-      _planService.config = adjustedConfig;
-      try {
-        return await _planService.generatePlan(studentId);
-      } finally {
-        _planService.config = previousConfig;
-      }
+      return await _regenerations.run('plan-regeneration', () async {
+        _planService.config = adjustedConfig;
+        try {
+          return await _planService.generatePlan(studentId);
+        } finally {
+          _planService.config = previousConfig;
+        }
+      });
     } catch (e) {
       _logger.w('suggestRegeneration failed', e);
       return Result.failure(e.toString());

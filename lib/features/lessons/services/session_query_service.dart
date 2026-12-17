@@ -11,7 +11,17 @@ class SessionQueryService {
   }) : _database = database;
 
   Future<Result<List<Session>>> getLessonsForStudent(String studentId) async {
-    return _database.sessionRepository.getByStudent(studentId);
+    final result = await _database.sessionRepository.getByStudent(studentId);
+    if (result.isFailure) return Result.failure(result.error);
+    // Only tutoring sessions are lessons (#1518): practice/focus/manual
+    // sessions have no lesson content and would otherwise dominate every
+    // lesson statistic (counts, completion rate, remaining lessons...).
+    // Cancelled lessons are not lessons the student has or will have.
+    return Result.success(result.data!
+        .where((s) =>
+            s.type == SessionType.tutoring &&
+            s.status != SessionStatus.cancelled)
+        .toList());
   }
 
   Future<Result<List<Session>>> getLessonsByTopic(
@@ -82,7 +92,7 @@ class SessionQueryService {
 
   Future<Result<int>> getRemainingLessonCount(
       String studentId, String subjectId) async {
-    final result = await _database.sessionRepository.getByStudent(studentId);
+    final result = await getLessonsForStudent(studentId);
     if (result.isFailure) return Result.failure(result.error);
     final lessons = result.data!;
     final subjectLessons = lessons.where((s) => s.subjectId == subjectId);
