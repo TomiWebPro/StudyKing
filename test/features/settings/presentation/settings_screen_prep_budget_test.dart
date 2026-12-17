@@ -212,6 +212,39 @@ void main() {
       expect(find.textContaining('50K'), findsWidgets);
     });
 
+    // Issue #1068: a failing repository must surface the error with a retry
+    // and must not present the permissive defaults (switch on).
+    testWidgets(
+        'failed budget load shows error and retry, switch stays off, '
+        'retry recovers', (tester) async {
+      final fakePrepRepo = FakePrepBudgetRepository()..shouldFail = true;
+      await pumpWithSettings(
+        tester,
+        prepBudgetRepository: fakePrepRepo,
+      );
+
+      await scrollToWidget(tester, find.text("Prepare while I'm away"));
+      expect(find.text('Something went wrong'), findsWidgets);
+      expect(find.text('Retry'), findsWidgets);
+      final tile = find.ancestor(
+        of: find.text("Prepare while I'm away"),
+        matching: find.byType(SwitchListTile),
+      );
+      expect(tester.widget<SwitchListTile>(tile).value, isFalse,
+          reason: 'failed load must not re-enable preparation');
+
+      // Storage recovers; tapping Retry loads the persisted budget
+      // (defaults: switch on) and clears the error.
+      fakePrepRepo.shouldFail = false;
+      fakePrepRepo.current = PrepBudget.defaults;
+      await tester.ensureVisible(find.text('Retry').first);
+      await tester.tap(find.text('Retry').first);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(tile).value, isTrue);
+      expect(find.text('Something went wrong'), findsNothing);
+    });
+
     testWidgets('hides disabled caption when budget is enabled', (tester) async {
       await pumpWithSettings(tester);
 

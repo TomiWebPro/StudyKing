@@ -109,6 +109,11 @@ class SessionSummaryCard extends StatelessWidget {
               ...recentSessions.take(3).map((s) {
                 final durStr = formatDurationFromContext(context, Duration(milliseconds: s.actualDurationMs));
                 final plannedStr = formatDurationFromContext(context, Duration(minutes: s.plannedDurationMinutes ?? 0));
+                // getRecentSessions returns every status, so the completed
+                // boolean alone would render running and upcoming sessions as
+                // cancelled rows. `completed` still wins for legacy rows whose
+                // status was never persisted.
+                final status = s.completed ? SessionStatus.completed : s.status;
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 6),
                   child: MergeSemantics(
@@ -116,9 +121,9 @@ class SessionSummaryCard extends StatelessWidget {
                       children: [
                         ExcludeSemantics(
                           child: Icon(
-                            s.completed ? Icons.check_circle : Icons.cancel,
+                            _statusIcon(status),
                             size: 16,
-                            color: s.completed ? cs.primary : cs.error,
+                            color: _statusColor(status, cs),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -149,4 +154,18 @@ class SessionSummaryCard extends StatelessWidget {
   Widget _buildPracticePerformance(BuildContext context, ThemeData theme, ColorScheme cs, AppLocalizations l10n) {
     return PracticePerformanceCard(session: lastPracticeSession!);
   }
+
+  static IconData _statusIcon(SessionStatus status) => switch (status) {
+        SessionStatus.completed => Icons.check_circle,
+        SessionStatus.cancelled => Icons.cancel,
+        SessionStatus.inProgress => Icons.timelapse,
+        SessionStatus.planned => Icons.schedule,
+      };
+
+  static Color _statusColor(SessionStatus status, ColorScheme cs) => switch (status) {
+        SessionStatus.completed => cs.primary,
+        SessionStatus.cancelled => cs.error,
+        SessionStatus.inProgress => cs.primary,
+        SessionStatus.planned => cs.onSurfaceVariant,
+      };
 }

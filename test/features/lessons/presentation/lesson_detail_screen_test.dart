@@ -951,6 +951,68 @@ void main() {
     });
   });
 
+  // #950: opening a slide from lesson detail must reach the multi-slide
+  // viewer (page indicators + next/prev) with the tapped slide first.
+  group('slide viewer from lesson detail (#950)', () {
+    LessonBlock slide(String id, String content, int order) => LessonBlock(
+          id: id,
+          subjectId: 's1',
+          lessonId: 'l1',
+          type: LessonBlockType.slide,
+          content: content,
+          order: order,
+        );
+
+    testWidgets('tapping second slide opens viewer at 2 / 3 and next '
+        'swipes to third', (tester) async {
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        lessons: [
+          _createLesson(blocks: [
+            LessonBlock(id: 'b0', subjectId: 's1', lessonId: 'l1',
+                type: LessonBlockType.text, content: 'Intro text', order: 0),
+            slide('b1', 'Slide one', 1),
+            slide('b2', 'Slide two', 2),
+            slide('b3', 'Slide three', 3),
+            LessonBlock(id: 'b4', subjectId: 's1', lessonId: 'l1',
+                type: LessonBlockType.summary, content: 'Wrap up', order: 4),
+          ]),
+        ],
+        navigatorObserver: observer,
+      ));
+      await tester.pumpAndSettle();
+
+      final secondSlide = find.text('Slide two');
+      await tester.ensureVisible(secondSlide);
+      await tester.pumpAndSettle();
+      final pushedBefore = observer.pushedRoutes.length;
+      await tester.tap(secondSlide);
+      await tester.pumpAndSettle();
+
+      expect(observer.pushedRoutes.length, greaterThan(pushedBefore));
+      expect(find.byType(PageView), findsOneWidget);
+      expect(find.text('2 / 3'), findsWidgets);
+      expect(find.byIcon(Icons.chevron_left), findsOneWidget);
+      expect(find.byIcon(Icons.chevron_right), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byIcon(Icons.chevron_right));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.text('Slide three'), findsAtLeastNWidgets(1));
+      expect(find.text('3 / 3'), findsWidgets);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+  });
+
   group('Keyboard accessibility', () {
     testWidgets('renders FocusTraversalGroup in body and bottom bar', (tester) async {
       await tester.pumpWidget(_buildTestApp(

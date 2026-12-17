@@ -107,6 +107,52 @@ void main() {
     });
   });
 
+  group('Result.when', () {
+    test('runs the success branch with the data', () {
+      final result = Result<int>.success(42);
+
+      final value = result.when(
+        success: (data) => 'ok:$data',
+        failure: (error) => 'err:$error',
+      );
+
+      expect(value, 'ok:42');
+    });
+
+    test('runs the failure branch with the error', () {
+      final result = Result<int>.failure('boom');
+
+      final value = result.when(
+        success: (data) => 'ok:$data',
+        failure: (error) => 'err:$error',
+      );
+
+      expect(value, 'err:boom');
+    });
+
+    test('failure branch gets a fallback for a null error', () {
+      final result = Result<int>.failure(null);
+
+      final value = result.when<int>(
+        success: (data) => data,
+        failure: (error) => -1,
+      );
+
+      expect(value, -1);
+    });
+
+    test('a failure can never reach the success branch', () {
+      final result = Result<List<int>>.failure('read failed');
+
+      final value = result.when(
+        success: (data) => data.length,
+        failure: (error) => -1,
+      );
+
+      expect(value, -1);
+    });
+  });
+
   group('Result.capture', () {
     test('returns success when async block succeeds', () async {
       final result = await Result.capture(() async => 42);

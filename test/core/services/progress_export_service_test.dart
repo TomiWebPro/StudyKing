@@ -52,11 +52,11 @@ class _FakeMasteryGraphService implements MasteryGraphService {
       Result.success(null);
 
   @override
-  Future<Result<void>> recordQuestionAttempt({required String studentId, required String questionId, required bool isCorrect, required int confidence, required int timeSpentMs}) async =>
+  Future<Result<void>> recordQuestionAttempt({required String studentId, required String questionId, required bool isCorrect, required int confidence, required int timeSpentMs, DateTime? sm2NextReview, DateTime? now}) async =>
       Result.success(null);
 
   @override
-  Future<Result<void>> recordAttempt({required String studentId, required String topicId, required String questionId, required bool isCorrect, required int confidence, required int timeSpentMs, String? subtopicId, String? subjectId}) async =>
+  Future<Result<void>> recordAttempt({required String studentId, required String topicId, required String questionId, required bool isCorrect, required int confidence, required int timeSpentMs, String? subtopicId, String? subjectId, DateTime? sm2NextReview, DateTime? now}) async =>
       Result.success(null);
 
   @override
@@ -254,10 +254,10 @@ class _FailingMasteryGraphService implements MasteryGraphService {
   Future<Result<void>> recordTopicAttempt({required String studentId, required String topicId, required bool isCorrect, required int confidence, required int timeSpentMs, String? subtopicId, String? subjectId}) async => Result.success(null);
 
   @override
-  Future<Result<void>> recordQuestionAttempt({required String studentId, required String questionId, required bool isCorrect, required int confidence, required int timeSpentMs}) async => Result.success(null);
+  Future<Result<void>> recordQuestionAttempt({required String studentId, required String questionId, required bool isCorrect, required int confidence, required int timeSpentMs, DateTime? sm2NextReview, DateTime? now}) async => Result.success(null);
 
   @override
-  Future<Result<void>> recordAttempt({required String studentId, required String topicId, required String questionId, required bool isCorrect, required int confidence, required int timeSpentMs, String? subtopicId, String? subjectId}) async => Result.success(null);
+  Future<Result<void>> recordAttempt({required String studentId, required String topicId, required String questionId, required bool isCorrect, required int confidence, required int timeSpentMs, String? subtopicId, String? subjectId, DateTime? sm2NextReview, DateTime? now}) async => Result.success(null);
 
   @override
   Future<Result<List<QuestionMasteryState>>> getQuestionsDueForReview(String studentId, {DateTime? asOf}) async => Result.success([]);
@@ -436,6 +436,23 @@ void main() {
         expect(csv.isSuccess, isTrue);
         expect(csv.data, contains('Overall Statistics'));
         expect(csv.data, contains('10'));
+      });
+
+      test('partial overall stats map still produces a CSV with zeros',
+          () async {
+        // Regression (#2491): an unguarded `as num` cast on
+        // totalStudyTimeHours aborted the whole CSV export when the
+        // overall-stats map was missing keys.
+        mockTracker.overallStats = {};
+        final csv = await service.exportComprehensiveCSV('student1');
+        expect(csv.isSuccess, isTrue);
+        final lines = csv.data!.split('\n');
+        final headerIndex =
+            lines.indexWhere((line) => line.startsWith('Total Attempts,'));
+        expect(headerIndex, isNot(-1));
+        final statsRow = lines[headerIndex + 1].split(',');
+        expect(statsRow[3], '0.0'); // Avg Time (s)
+        expect(statsRow[4], '0.0'); // Total Hours
       });
 
       test('weekly trend section labels rows with the ISO week number, not the month', () async {

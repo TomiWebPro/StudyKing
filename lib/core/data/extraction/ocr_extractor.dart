@@ -8,6 +8,7 @@ import 'package:studyking/core/data/extraction/ml_kit_ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/ssrf_guard.dart';
 
 class OcrExtractionResult {
   final String text;
@@ -24,6 +25,10 @@ class OcrExtractionResult {
 
   bool get isError => errorMessage != null;
 }
+
+/// Resolves a hostname to its IP addresses for SSRF validation of OCR image
+/// URLs. Injectable so tests can stub DNS without network access.
+typedef OcrHostResolver = Future<List<InternetAddress>> Function(String host);
 
 /// Orchestrates OCR extraction across one or more [OcrEngine] backends.
 ///
@@ -44,6 +49,7 @@ class OcrExtractor {
   final OcrEngine _llmEngine;
   final double _lowConfidenceThreshold;
   final http.Client _httpClient;
+  final OcrHostResolver _hostResolver;
 
   /// Whether [_httpClient] was created internally (and must be closed by
   /// [dispose]) rather than injected by the caller.
@@ -58,19 +64,24 @@ class OcrExtractor {
     OcrEngine? llmEngine,
     double lowConfidenceThreshold = 0.6,
     http.Client? httpClient,
-  })  : _mlKitEngine = mlKitEngine ?? MlKitOcrEngine(),
-        _llmEngine = llmEngine ??
-            LlmOcrEngine(
-              llmService: llmService,
-              modelId: modelId,
-              localeName: localeName,
-            ),
-        _lowConfidenceThreshold = lowConfidenceThreshold,
-        _httpClient = httpClient ?? http.Client(),
-        _ownsClient = httpClient == null {
+    OcrHostResolver? hostResolver,
+  }) : _hostResolver = hostResolver ?? ((host) => InternetAddress.lookup(host)),
+       _mlKitEngine = mlKitEngine ?? MlKitOcrEngine(),
+       _llmEngine =
+           llmEngine ??
+           LlmOcrEngine(
+             llmService: llmService,
+             modelId: modelId,
+             localeName: localeName,
+           ),
+       _lowConfidenceThreshold = lowConfidenceThreshold,
+       _httpClient = httpClient ?? http.Client(),
+       _ownsClient = httpClient == null {
     if (modelId.isEmpty && mode != OcrMode.fast) {
-      _logger.w('OcrExtractor created with empty modelId - '
-          'LLM OCR fallback will fail');
+      _logger.w(
+        'OcrExtractor created with empty modelId - '
+        'LLM OCR fallback will fail',
+      );
     }
   }
 
@@ -95,27 +106,34 @@ class OcrExtractor {
     required String rawContent,
     required String? sourceUrl,
   }) async {
-    final input = await _resolveInput(rawContent, sourceUrl);
+    final resolution = await _resolveInput(rawContent, sourceUrl);
+    final input = resolution.input;
     if (input == null) {
       // Treat unreadable input as "no text" so callers can fall back to
       // embedding the raw reference (e.g. the file path) instead of failing.
-      return const OcrExtractionResult(
+      // Distinct base64 errors carry their own message/method instead.
+      return OcrExtractionResult(
         text: '',
-        extractionMethod: 'ocr_input_unreadable',
+        extractionMethod: resolution.extractionMethod ?? 'ocr_input_unreadable',
+        errorMessage: resolution.errorMessage,
       );
     }
 
     final engines = _orderedEngines;
     OcrExtractionResult? lowConfidenceBest;
+    String? lastEngineError;
+    var anyEngineSucceeded = false;
 
     for (var i = 0; i < engines.length; i++) {
       final engine = engines[i];
       final result = await engine.recognize(input);
 
       if (result.isFailure) {
+        lastEngineError = '${engine.name}: ${result.error ?? 'unknown error'}';
         _logger.w('OCR engine ${engine.name} failed: ${result.error}');
         continue;
       }
+      anyEngineSucceeded = true;
 
       final data = result.data!;
       if (!data.hasText) continue;
@@ -149,80 +167,155 @@ class OcrExtractor {
 
     if (lowConfidenceBest != null) return lowConfidenceBest;
 
-    return const OcrExtractionResult(
-      text: '',
-      extractionMethod: 'ocr_no_text',
-    );
+    // Every engine failed: surface the last underlying error instead of
+    // masquerading a configuration/network failure as "no text". A
+    // genuinely blank image (at least one engine succeeded with no text)
+    // still falls through to the non-error empty result below.
+    if (!anyEngineSucceeded && lastEngineError != null) {
+      return OcrExtractionResult(
+        text: '',
+        extractionMethod: 'ocr_error',
+        errorMessage: lastEngineError,
+      );
+    }
+
+    return const OcrExtractionResult(text: '', extractionMethod: 'ocr_no_text');
   }
 
-  Future<OcrImageInput?> _resolveInput(String rawContent, String? sourceUrl) async {
+  Future<_InputResolution> _resolveInput(
+    String rawContent,
+    String? sourceUrl,
+  ) async {
     try {
       if (rawContent.startsWith('file://')) {
         final filePath = rawContent.substring(7);
         final file = File(filePath);
         if (!file.existsSync()) {
-          return null;
+          return const _InputResolution.unreadable();
         }
         // Bound local files before buffering: a mounted/giant image must not
         // be read fully into memory (or base64-inflated for the LLM).
         if (await file.length() > maxImageBytes) {
-          _logger.w('OCR image file exceeds the '
-              '${maxImageBytes ~/ (1024 * 1024)}MB download ceiling: $filePath');
-          return null;
+          _logger.w(
+            'OCR image file exceeds the '
+            '${maxImageBytes ~/ (1024 * 1024)}MB download ceiling: $filePath',
+          );
+          return const _InputResolution.unreadable();
         }
         final bytes = await file.readAsBytes();
-        return OcrImageInput(
-          rawContent: rawContent,
-          bytes: bytes,
-          filePath: filePath,
-          sourceUrl: sourceUrl,
+        return _InputResolution.input(
+          OcrImageInput(
+            rawContent: rawContent,
+            bytes: bytes,
+            filePath: filePath,
+            sourceUrl: sourceUrl,
+          ),
         );
       }
 
-      if (rawContent.startsWith('http://') ||
-          rawContent.startsWith('https://')) {
+      final lowerPrefix = rawContent.length >= 8
+          ? rawContent.substring(0, 8).toLowerCase()
+          : '';
+      if (lowerPrefix.startsWith('http://') ||
+          lowerPrefix.startsWith('https://')) {
+        final uri = Uri.tryParse(rawContent);
+        if (uri == null) {
+          _logger.w('Failed to parse OCR image URL: $rawContent');
+          return const _InputResolution.unreadable();
+        }
         try {
-          final bytes = await _downloadBounded(rawContent);
+          final bytes = await _downloadBounded(uri);
           if (bytes != null) {
-            return OcrImageInput(
-              rawContent: rawContent,
-              bytes: bytes,
-              sourceUrl: sourceUrl,
+            return _InputResolution.input(
+              OcrImageInput(
+                rawContent: rawContent,
+                bytes: bytes,
+                sourceUrl: sourceUrl,
+              ),
             );
           }
         } on _OversizeDownload {
-          _logger.w('OCR image URL exceeds the '
-              '${maxImageBytes ~/ (1024 * 1024)}MB download ceiling: $rawContent');
+          _logger.w(
+            'OCR image URL exceeds the '
+            '${maxImageBytes ~/ (1024 * 1024)}MB download ceiling: $rawContent',
+          );
           // Reject outright: falling back to URL passthrough would hand the
           // same oversized payload to the LLM (plus ~33% base64 inflation).
-          return null;
+          return const _InputResolution.unreadable();
+        } on _BlockedDownload {
+          _logger.w('Blocked OCR image URL by host guard: $rawContent');
+          // Reject outright: falling back to URL passthrough would hand the
+          // same internal URL to the LLM engine.
+          return const _InputResolution.unreadable();
         } catch (e) {
           _logger.w('Failed to download image for OCR: $e');
         }
-        // Fall back to letting the LLM resolve the URL directly.
-        return OcrImageInput(
-          rawContent: rawContent,
-          sourceUrl: sourceUrl,
+        // Fall back to letting the LLM resolve the URL directly. Blocked
+        // and oversized URLs never reach this passthrough (handled above).
+        return _InputResolution.input(
+          OcrImageInput(rawContent: rawContent, sourceUrl: sourceUrl),
         );
       }
 
-      final isBase64 = rawContent.length > 100 &&
-          RegExp(r'^[A-Za-z0-9+/=]+$').hasMatch(rawContent.substring(0, 100));
-      if (isBase64) {
-        return OcrImageInput(
-          rawContent: rawContent,
-          bytes: base64Decode(rawContent),
-          sourceUrl: sourceUrl,
-        );
+      // Base64 detection: the first 100 chars look like base64, so this
+      // string is an attempted base64 payload (not plain passthrough text).
+      final looksLikeBase64 =
+          rawContent.length > 100 &&
+          RegExp(r'^[A-Za-z0-9+/=]{100}').hasMatch(rawContent);
+      if (looksLikeBase64) {
+        // Enforce the same byte ceiling as file/URL inputs BEFORE decoding:
+        // for an n-byte image the base64 form is ~4n/3 chars, so anything
+        // longer than that cannot decode to within the ceiling.
+        final maxBase64Length = maxImageBytes * 4 ~/ 3;
+        if (rawContent.length > maxBase64Length) {
+          _logger.w(
+            'OCR base64 image exceeds the '
+            '${maxImageBytes ~/ (1024 * 1024)}MB size ceiling '
+            '(${rawContent.length} chars)',
+          );
+          return _InputResolution.error(
+            'OCR image exceeds the '
+                '${maxImageBytes ~/ (1024 * 1024)}MB size ceiling',
+            'ocr_input_too_large',
+          );
+        }
+        // Validate the WHOLE string, not just the first 100 chars, so a
+        // malformed tail is a distinct error rather than a decode throw.
+        if (rawContent.length % 4 != 0 ||
+            !RegExp(r'^[A-Za-z0-9+/]*={0,2}$').hasMatch(rawContent)) {
+          _logger.w(
+            'Malformed base64 OCR image input '
+            '(length ${rawContent.length})',
+          );
+          return const _InputResolution.error(
+            'Invalid base64 image data',
+            'ocr_input_invalid_base64',
+          );
+        }
+        try {
+          final bytes = base64Decode(rawContent);
+          return _InputResolution.input(
+            OcrImageInput(
+              rawContent: rawContent,
+              bytes: bytes,
+              sourceUrl: sourceUrl,
+            ),
+          );
+        } on FormatException catch (e) {
+          _logger.w('Malformed base64 OCR image input: $e');
+          return _InputResolution.error(
+            'Invalid base64 image data: $e',
+            'ocr_input_invalid_base64',
+          );
+        }
       }
 
-      return OcrImageInput(
-        rawContent: rawContent,
-        sourceUrl: sourceUrl,
+      return _InputResolution.input(
+        OcrImageInput(rawContent: rawContent, sourceUrl: sourceUrl),
       );
     } catch (e) {
       _logger.w('Failed to resolve OCR input: $e');
-      return null;
+      return const _InputResolution.unreadable();
     }
   }
 
@@ -230,27 +323,66 @@ class OcrExtractor {
   /// exceed [maxImageBytes]. Returns `null` when the download fails so the
   /// caller can fall back to URL passthrough; throws [_OversizeDownload]
   /// when the ceiling is breached so the caller can reject the input instead
-  /// of handing the same oversized payload to the LLM. Mirrors the bounded
-  /// pattern in `WebScraper.fetchPageContent`.
-  Future<Uint8List?> _downloadBounded(String url) async {
-    final request = http.Request('GET', Uri.parse(url));
-    final response = await _httpClient.send(request);
-    if (response.statusCode != 200) {
-      await response.stream.listen(null).cancel();
-      return null;
-    }
-    if ((response.contentLength ?? 0) > maxImageBytes) {
-      await response.stream.listen(null).cancel();
-      throw _OversizeDownload();
-    }
-    final bytes = BytesBuilder(copy: false);
-    await for (final chunk in response.stream) {
-      if (bytes.length + chunk.length > maxImageBytes) {
+  /// of handing the same oversized payload to the LLM, and throws
+  /// [_BlockedDownload] when the URL (or any redirect hop) fails the SSRF
+  /// host guard. Redirects are followed manually (`followRedirects = false`)
+  /// so every hop is re-validated before a request is sent to it. Mirrors
+  /// the bounded pattern in `WebScraper.fetchPageContent`.
+  Future<Uint8List?> _downloadBounded(Uri uri) async {
+    var current = uri;
+    for (var hop = 0; hop <= 5; hop++) {
+      if (!await _isAllowedPublicHttpsUrl(current)) {
+        throw _BlockedDownload();
+      }
+      final request = http.Request('GET', current);
+      request.followRedirects = false;
+      final response = await _httpClient.send(request);
+      // Note: `response.isRedirect` reports whether the client already
+      // followed redirects, which is false here because followRedirects is
+      // disabled — detect the redirect from the status code instead.
+      final isRedirectStatus =
+          response.statusCode == 301 ||
+          response.statusCode == 302 ||
+          response.statusCode == 303 ||
+          response.statusCode == 307 ||
+          response.statusCode == 308;
+      if (isRedirectStatus) {
+        final location = response.headers['location'];
+        await response.stream.listen(null).cancel();
+        if (location == null || location.isEmpty || hop == 5) {
+          return null;
+        }
+        current = current.resolve(location);
+        continue;
+      }
+      if (response.statusCode != 200) {
+        await response.stream.listen(null).cancel();
+        return null;
+      }
+      if ((response.contentLength ?? 0) > maxImageBytes) {
+        await response.stream.listen(null).cancel();
         throw _OversizeDownload();
       }
-      bytes.add(chunk);
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in response.stream) {
+        if (bytes.length + chunk.length > maxImageBytes) {
+          throw _OversizeDownload();
+        }
+        bytes.add(chunk);
+      }
+      return bytes.takeBytes();
     }
-    return bytes.takeBytes();
+    return null;
+  }
+
+  /// SSRF guard for OCR image URLs: only public HTTPS URLs without userinfo
+  /// are fetched, via the shared [SsrfGuard] (see ssrf_guard.dart).
+  Future<bool> _isAllowedPublicHttpsUrl(Uri uri) {
+    return SsrfGuard.isAllowedPublicUrl(
+      uri,
+      allowedSchemes: const {'https'},
+      hostResolver: _hostResolver,
+    );
   }
 }
 
@@ -260,4 +392,30 @@ class OcrExtractor {
 class _OversizeDownload implements Exception {
   @override
   String toString() => 'download exceeds size ceiling';
+}
+
+/// Sentinel thrown when an image URL fails the SSRF host guard, so the
+/// caller can reject the input without any URL-passthrough fallback.
+class _BlockedDownload implements Exception {
+  @override
+  String toString() => 'download blocked by host guard';
+}
+
+/// Outcome of resolving raw input into an [OcrImageInput]: either an input,
+/// a plain unreadable input, or a distinct error (oversized/malformed
+/// base64) that must not be reported as generic unreadable input.
+class _InputResolution {
+  final OcrImageInput? input;
+  final String? errorMessage;
+  final String? extractionMethod;
+
+  const _InputResolution.input(this.input)
+    : errorMessage = null,
+      extractionMethod = null;
+  const _InputResolution.unreadable()
+    : input = null,
+      errorMessage = null,
+      extractionMethod = 'ocr_input_unreadable';
+  const _InputResolution.error(this.errorMessage, this.extractionMethod)
+    : input = null;
 }

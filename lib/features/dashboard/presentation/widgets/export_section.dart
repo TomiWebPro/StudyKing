@@ -402,13 +402,30 @@ class ExportSection extends ConsumerWidget {
                 ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
                 : '$fileSize B';
         final shareText = l10n.exportBackup;
-        await SharePlus.instance.share(
-          ShareParams(
-            files: [XFile(filePath)],
-            text: '$shareText — ${DateTime.now().toIso8601String().substring(0, 10)} — $sizeStr',
+        // The export lives in the temp directory; delete it once the
+        // share completes so the full backup does not linger there. A
+        // failed share keeps the file so the user can retry (#921).
+        final shareResult = await backupService.shareBackupFileAndCleanup(
+          filePath: filePath,
+          share: () => SharePlus.instance.share(
+            ShareParams(
+              files: [XFile(filePath)],
+              text: '$shareText — ${DateTime.now().toIso8601String().substring(0, 10)} — $sizeStr',
+            ),
           ),
         );
-        if (context.mounted) {
+        if (shareResult.isFailure) {
+          _logger.w('Dashboard backup share failed', shareResult.error);
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  l10n.backupExportFailedWithError(l10n.somethingWentWrong),
+                ),
+              ),
+            );
+          }
+        } else if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(l10n.backupExported)),
           );

@@ -613,6 +613,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     VoidCallback? onToggleVisibility,
   }) {
     final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final hintStyle = theme.textTheme.bodyLarge?.copyWith(
+      color: theme.inputDecorationTheme.hintStyle?.color ??
+          theme.colorScheme.onSurfaceVariant,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -626,23 +631,30 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           ),
         ),
         const SizedBox(height: 8),
-        TextField(
-          controller: controller,
-          obscureText: obscureText,
-          decoration: InputDecoration(
-            hintText: hint,
-            border: const OutlineInputBorder(),
-            suffixIcon: onToggleVisibility == null
-                ? null
-                : IconButton(
-                    icon: Icon(
-                      obscureText ? Icons.visibility : Icons.visibility_off,
+        // The heading above is a separate node, so the field itself carries
+        // the accessible name; the example hint stays visual only (#2710).
+        Semantics(
+          label: title,
+          child: TextField(
+            controller: controller,
+            obscureText: obscureText,
+            decoration: InputDecoration(
+              hint: ExcludeSemantics(
+                child: Text(hint, style: hintStyle),
+              ),
+              border: const OutlineInputBorder(),
+              suffixIcon: onToggleVisibility == null
+                  ? null
+                  : IconButton(
+                      icon: Icon(
+                        obscureText ? Icons.visibility : Icons.visibility_off,
+                      ),
+                      tooltip: l10n.toggleVisibility,
+                      onPressed: onToggleVisibility,
                     ),
-                    tooltip: l10n.toggleVisibility,
-                    onPressed: onToggleVisibility,
-                  ),
+            ),
+            textInputAction: TextInputAction.next,
           ),
-          textInputAction: TextInputAction.next,
         ),
         const SizedBox(height: 4),
         Text(

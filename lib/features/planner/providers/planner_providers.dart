@@ -519,6 +519,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       if (success) {
         await loadScheduledLessons();
         state = state.copyWith(successMessage: l10n.lessonScheduled);
+      } else if (successResult.isFailure) {
+        // e.g. blocked by the daily study cap (#814): surface the failure
+        // instead of silently reporting nothing happened.
+        _logger.w('Failed to schedule lesson', successResult.error);
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
       }
       return success;
     } catch (e) {
@@ -561,6 +566,16 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         startTime: scheduledTime,
         durationMinutes: durationMinutes,
       );
+      if (hasConflictResult.isFailure) {
+        // Fail closed (#2033/#2048): an unreadable schedule is not a free
+        // slot — refuse to book and surface an error.
+        _logger.w(
+          'Failed to check scheduling conflict before booking',
+          hasConflictResult.error,
+        );
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
+        return false;
+      }
       if (hasConflictResult.data ?? false) {
         state = state.copyWith(error: l10n.timeConflict);
         return false;
@@ -612,6 +627,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       if (success) {
         await loadScheduledLessons();
         state = state.copyWith(successMessage: l10n.lessonScheduled);
+      } else if (successResult.isFailure) {
+        _logger.w('Failed to reschedule lesson', successResult.error);
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
       }
       return success;
     } catch (e) {
@@ -623,7 +641,12 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 
   Future<void> redistributeWorkload(int missedMinutes, AppLocalizations l10n, {String strategy = 'days:3'}) async {
     try {
-      await _service.planService.redistributeMissedWorkloadForStudent(_service.studentId, missedMinutes, strategy: strategy);
+      final result = await _service.planService.redistributeMissedWorkloadForStudent(_service.studentId, missedMinutes, strategy: strategy);
+      if (result.isFailure) {
+        _logger.w('Failed to redistribute workload', result.error);
+        state = state.copyWith(error: l10n.failedToRedistributeWorkload);
+        return;
+      }
       await loadExistingPlan();
       state = state.copyWith(
         successMessage: l10n.missedWorkloadRedistributed,
@@ -676,7 +699,14 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 
   Future<void> adjustPace(double newTargetMinutesPerDay, AppLocalizations l10n) async {
     try {
-      await _service.adjustPace(newTargetMinutesPerDay);
+      final result = await _service.adjustPace(newTargetMinutesPerDay);
+      if (result.isFailure) {
+        // e.g. blocked by the daily study cap (#814) or a failed save
+        // (#810): never claim the pace was adjusted.
+        _logger.w('Failed to adjust plan pace', result.error);
+        state = state.copyWith(error: l10n.failedToAdjustPlan);
+        return;
+      }
       await loadExistingPlan();
       state = state.copyWith(successMessage: l10n.planAdjusted);
     } catch (e) {
@@ -691,7 +721,13 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     AppLocalizations l10n,
   ) async {
     try {
-      await _service.updateSyllabusGoalHours(subjectId, targetHoursPerDay);
+      final result =
+          await _service.updateSyllabusGoalHours(subjectId, targetHoursPerDay);
+      if (result.isFailure) {
+        _logger.w('Failed to update syllabus goal hours', result.error);
+        state = state.copyWith(error: l10n.failedToAdjustPlan);
+        return;
+      }
       await loadExistingPlan();
       state = state.copyWith(successMessage: l10n.planAdjusted);
     } catch (e) {
