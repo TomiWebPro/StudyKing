@@ -105,12 +105,6 @@ class _GatedSpacedRepetitionService extends _FakeSpacedRepetitionService {
   _GatedSpacedRepetitionService(this.gate, this._questions) : super(_questions);
 
   @override
-  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
-      List<String> subjectIds) async {
-    throw Exception('SR unavailable');
-  }
-
-  @override
   Future<Result<List<Question>>> getPracticeQuestions(String subjectId) async {
     practiceCallCount++;
     await gate.future;
