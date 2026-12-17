@@ -810,7 +810,13 @@ void main() {
             '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
             '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
                 '/Resources << /XObject << /img_1 6 0 R >> >> >>',
-            _streamBody('', 'BT /F1 12 Tf (HelloImageText) Tj ET'.codeUnits),
+            // The image must be painted: this branch only emits invoked
+            // XObjects (#1297). Painting keeps this test focused on the
+            // ICCBased component count (#1977).
+            _streamBody(
+              '',
+              'BT /F1 12 Tf (HelloImageText) Tj ET /img_1 Do'.codeUnits,
+            ),
             '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
             _streamBody(
               '/Type /XObject /Subtype /Image /Width 2 /Height 2 '
