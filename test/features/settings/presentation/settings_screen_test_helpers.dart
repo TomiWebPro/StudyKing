@@ -18,6 +18,7 @@ import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
+import 'package:studyking/core/services/engagement_scheduler.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -342,6 +343,7 @@ Widget buildSettingsScreen({
   PrepBudget? initialPrepBudget,
   FakePrepBudgetRepository? prepBudgetRepository,
   List<Subject>? subjects,
+  EngagementScheduler? engagementScheduler,
 }) {
   if (initialSettings != null) {
     fakeRepo.settings = initialSettings;
@@ -377,6 +379,8 @@ Widget buildSettingsScreen({
         secureApiKeyServiceProvider.overrideWith((ref) => secureApiKeyService),
       if (backupService != null)
         dataBackupServiceProvider.overrideWith((ref) => backupService),
+      if (engagementScheduler != null)
+        engagementSchedulerProvider.overrideWith((ref) => engagementScheduler),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -406,6 +410,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   PrepBudget? initialPrepBudget,
   FakePrepBudgetRepository? prepBudgetRepository,
   List<Subject>? subjects,
+  EngagementScheduler? engagementScheduler,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3500);
@@ -423,6 +428,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     initialPrepBudget: initialPrepBudget,
     prepBudgetRepository: prepBudgetRepository,
     subjects: subjects,
+    engagementScheduler: engagementScheduler,
   ));
   await tester.pumpAndSettle();
 }

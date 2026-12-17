@@ -121,11 +121,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final lastFocusSession = lastFocusSessionAsync.valueOrNull;
     final learningInsightsData = learningInsightsAsync.valueOrNull;
 
+    // #1255: the providers resolve to non-null for a brand-new student
+    // (MasterySnapshot/OverallStats zero objects, and getDailyTrend fills
+    // every day), so checking presence alone made isFirstRun unreachable.
+    // Require actual content/activity instead.
     final hasAnyData =
         allMasteryData.isNotEmpty ||
-        snapshotData != null ||
-        overallStatsData != null ||
-        dailyTrendData.isNotEmpty ||
+        (snapshotData != null && !snapshotData.isEmpty) ||
+        (overallStatsData != null && !overallStatsData.isEmpty) ||
+        dailyTrendData.any(
+          (d) => d.attempts > 0 || d.sessions > 0 || d.focusSeconds > 0,
+        ) ||
         focusStatsData != null ||
         !adherenceData.isEmpty ||
         topicNamesData.isNotEmpty ||

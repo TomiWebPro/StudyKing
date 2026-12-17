@@ -541,8 +541,16 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                       Semantics(
                         label: l10n.viewAll,
                         child: TextButton(
-                          onPressed: () {
-                            Navigator.pushNamed(context, AppRoutes.sessionHistory);
+                          onPressed: () async {
+                            // Sessions can be deleted, undone or dismissed in
+                            // history, so reload on return: the tracker only
+                            // read them in initState before (#1205).
+                            await Navigator.pushNamed(
+                              context,
+                              AppRoutes.sessionHistory,
+                            );
+                            if (!mounted) return;
+                            await _loadSessions();
                           },
                           child: Text(l10n.viewAll),
                         ),

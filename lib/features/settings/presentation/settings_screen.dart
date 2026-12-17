@@ -23,7 +23,6 @@ import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/providers/service_providers.dart';
-import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
@@ -60,7 +59,7 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/core/providers/app_providers.dart'
-    show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, engagementSchedulerProvider;
+    show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, engagementSchedulerProvider, notificationServiceProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
@@ -435,8 +434,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 onTap: () async {
                   final scheduler = ref.read(engagementSchedulerProvider);
                   try {
-                    await scheduler.runDailyChecksNow();
-                    if (context.mounted) {
+                    final result = await scheduler.runDailyChecksNow();
+                    if (!context.mounted) return;
+                    if (result.isFailure) {
+                      // runDailyChecksNow reports failures as Result, not by
+                      // throwing: without this branch a failed check would
+                      // still show the success snackbar (#1222).
+                      _logger.w('Nudge check run failed', result.error);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(l10n.nudgeCheckFailed)),
+                      );
+                    } else {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(content: Text(l10n.nudgeCheckComplete)),
                       );
@@ -994,7 +1002,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       // are enabled, but re-check the persisted setting so an alarm can
       // never be registered while the feature is switched off.
       if (!ref.read(settingsProvider).dailyReminderEnabled) return;
-      final notifService = NotificationService();
+      final notifService = ref.read(notificationServiceProvider);
       notifService.setAppLocalizations(l10n);
       await notifService.init();
       final reminderResult = await notifService.showDailyReminder(
