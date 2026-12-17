@@ -546,11 +546,35 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
               color: Theme.of(context).colorScheme.errorContainer,
               borderRadius: BorderRadius.circular(AppRadius.sm),
             ),
-            child: Text(switch (state.error) {
-              'failedToLoadPlan' ||
-              'failedToLoadRoadmaps' => l10n.plannerLoadFailed,
-              _ => state.error!,
-            }, style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer)),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(switch (state.error) {
+                    'failedToLoadPlan' ||
+                    'failedToLoadRoadmaps' => l10n.plannerLoadFailed,
+                    _ => state.error!,
+                  },
+                      style: TextStyle(
+                          color: Theme.of(context).colorScheme.onErrorContainer)),
+                ),
+                if (state.error == 'failedToLoadPlan' ||
+                    state.error == 'failedToLoadRoadmaps')
+                  TextButton(
+                    onPressed: () {
+                      final notifier = ref.read(plannerProvider.notifier);
+                      if (state.error == 'failedToLoadRoadmaps') {
+                        notifier.loadRoadmaps();
+                      } else {
+                        notifier.loadExistingPlan();
+                      }
+                    },
+                    style: TextButton.styleFrom(
+                      foregroundColor: Theme.of(context).colorScheme.onErrorContainer,
+                    ),
+                    child: Text(l10n.retry),
+                  ),
+              ],
+            ),
           ),
         SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
         if (state.plan != null) ...[

@@ -55,10 +55,26 @@ class _FakePlannerService extends PlannerService {
   }
 }
 
-Widget buildApp(Widget widget, {SubjectRepository? subjects}) {
+class _RecoveringPlannerService extends _FakePlannerService {
+  bool failLoadPlan = true;
+  int loadCalls = 0;
+
+  @override
+  Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
+    loadCalls++;
+    if (failLoadPlan) return Result.failure('plan read failed');
+    return Result.success(null);
+  }
+}
+
+Widget buildApp(
+  Widget widget, {
+  SubjectRepository? subjects,
+  PlannerService? service,
+}) {
   return ProviderScope(
     overrides: [
-      plannerServiceProvider.overrideWithValue(_FakePlannerService()),
+      plannerServiceProvider.overrideWithValue(service ?? _FakePlannerService()),
       if (subjects != null)
         subjectRepositoryProvider.overrideWithValue(subjects),
     ],
@@ -175,6 +191,28 @@ void main() {
       await tester.pumpWidget(buildApp(const StudyPlanTab()));
 
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a failed plan load shows a retryable error', (tester) async {
+      final service = _RecoveringPlannerService();
+      await tester.pumpWidget(
+        buildApp(const StudyPlanTab(), subjects: _SubjectList(), service: service),
+      );
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(StudyPlanTab)),
+      );
+
+      await container.read(plannerProvider.notifier).loadExistingPlan();
+      await tester.pumpAndSettle();
+      expect(find.text('Could not load the planner.'), findsOneWidget);
+
+      service.failLoadPlan = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Could not load the planner.'), findsNothing);
+      expect(service.loadCalls, 2);
     });
   });
 

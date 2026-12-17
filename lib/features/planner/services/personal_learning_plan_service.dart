@@ -317,19 +317,23 @@ class PersonalLearningPlanService {
       }
     }
 
-    final baseMetadata = syllabusGoals != null
-        ? <String, dynamic>{
-            'syllabus_goals': syllabusGoals.map((g) => g.toJson()).toList(),
-            if (subjectPlansMap.isNotEmpty)
-              'subject_plans': subjectPlansMap.map(
-                (k, v) => MapEntry(k, v.map((e) => e.toJson()).toList()),
-              ),
-          }
-        : <String, dynamic>{};
+    final baseMetadata = <String, dynamic>{
+      // Persist the rest-day configuration so a later regeneration can reuse
+      // the student's actual settings instead of forcing weekly rest days
+      // (#2548).
+      'include_rest_days': config.includeRestDays,
+      'rest_day_frequency': config.restDayFrequency,
+      if (syllabusGoals != null)
+        'syllabus_goals': syllabusGoals.map((g) => g.toJson()).toList(),
+      if (syllabusGoals != null && subjectPlansMap.isNotEmpty)
+        'subject_plans': subjectPlansMap.map(
+          (k, v) => MapEntry(k, v.map((e) => e.toJson()).toList()),
+        ),
+    };
     if (advisorMetadata.isNotEmpty) {
       baseMetadata['advisor_analysis'] = advisorMetadata;
     }
-    final metadata = baseMetadata.isNotEmpty ? baseMetadata : null;
+    final metadata = baseMetadata;
 
     final plan = PersonalLearningPlan(
       studentId: studentId,

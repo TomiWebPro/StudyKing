@@ -255,20 +255,41 @@ class PlanAdherenceOrchestrator {
         adjustedFactor = factorResult.data ?? 1.0;
       }
 
+      // Regeneration must update the plan the student already has, not
+      // restart a generic one: keep its remaining duration (anchored on the
+      // original end date) and its rest-day configuration (#2548).
+      final restDaySettings = _restDaySettingsFor(existingPlan);
       final adjustedConfig = PlanGenerationConfig(
-        planDurationDays: existingPlan?.planDurationDays ?? 7,
+        planDurationDays: _remainingPlanDays(existingPlan),
         targetMinutesPerDay: (existingPlan?.targetMinutesPerDay ?? 30.0) * adjustedFactor,
         targetQuestionsPerDay: ((existingPlan?.targetQuestionsPerDay ?? 15) * adjustedFactor).round().clamp(5, 50),
         masteryThreshold: 0.8,
         maxQuestionsPerTopic: 10,
-        includeRestDays: true,
-        restDayFrequency: 7,
+        includeRestDays: restDaySettings.includeRestDays,
+        restDayFrequency: restDaySettings.restDayFrequency,
       );
 
       final previousConfig = _planService.config;
       _planService.config = adjustedConfig;
       try {
-        return await _planService.generatePlan(studentId);
+        final syllabusGoals =
+            existingPlan?.syllabusGoals ?? const <SyllabusGoal>[];
+        final generated = syllabusGoals.isNotEmpty
+            ? await _planService.generatePlanFromSyllabus(
+                studentId: studentId,
+                syllabusGoals: syllabusGoals,
+              )
+            : await _planService.generatePlan(studentId);
+        if (generated.isFailure ||
+            generated.data == null ||
+            existingPlan == null) {
+          return generated;
+        }
+        return await _preservePlanIdentity(
+          regenerated: generated.data!,
+          existing: existingPlan,
+          restDaySettings: restDaySettings,
+        );
       } finally {
         _planService.config = previousConfig;
       }
@@ -276,6 +297,115 @@ class PlanAdherenceOrchestrator {
       _logger.w('suggestRegeneration failed', e);
       return Result.failure(e.toString());
     }
+  }
+
+  /// Saves [regenerated] under [existing]'s identity (plan id, name and
+  /// merged metadata) so an adherence-driven regeneration updates the plan
+  /// in place instead of leaving an anonymous generic plan and losing the
+  /// active plan's metadata (#2548).
+  Future<Result<PersonalLearningPlan>> _preservePlanIdentity({
+    required PersonalLearningPlan regenerated,
+    required PersonalLearningPlan existing,
+    required ({bool includeRestDays, int restDayFrequency}) restDaySettings,
+  }) async {
+    final metadata = <String, dynamic>{
+      ...?existing.metadata,
+      ...?regenerated.metadata,
+      'include_rest_days': restDaySettings.includeRestDays,
+      'rest_day_frequency': restDaySettings.restDayFrequency,
+    };
+    final preserved = regenerated.copyWith(
+      planId: existing.planId,
+      name: existing.name,
+      metadata: metadata,
+    );
+    final saveResult = await _planRepository.savePlan(preserved);
+    if (saveResult.isFailure) {
+      _logger.w('suggestRegeneration failed to save regenerated plan',
+          saveResult.error);
+      return Result.failure(
+          saveResult.error ?? 'Failed to save regenerated plan');
+    }
+    return Result.success(preserved);
+  }
+
+  /// Days left in [plan]'s schedule, anchored on its original end date so a
+  /// regeneration on day 100 of a 180-day plan does not silently move the
+  /// end 100 days out. Falls back to the configured duration when the plan
+  /// has no daily plans or has already ended.
+  int _remainingPlanDays(PersonalLearningPlan? plan) {
+    if (plan == null) return 7;
+    if (plan.dailyPlans.isEmpty) return plan.planDurationDays;
+    var endDate = plan.dailyPlans.first.date.dateOnly;
+    for (final day in plan.dailyPlans) {
+      final date = day.date.dateOnly;
+      if (date.isAfter(endDate)) endDate = date;
+    }
+    final today = DateTime.now().dateOnly;
+    final remaining = _calendarDaysBetween(today, endDate) + 1;
+    if (remaining < 1) return plan.planDurationDays;
+    return remaining;
+  }
+
+  int _calendarDaysBetween(DateTime from, DateTime to) {
+    final a = DateTime.utc(from.year, from.month, from.day);
+    final b = DateTime.utc(to.year, to.month, to.day);
+    return b.difference(a).inDays;
+  }
+
+  /// Rest-day configuration of [plan]: the values a previous regeneration
+  /// persisted in metadata when available, otherwise inferred from the
+  /// plan's own rest days. A plan with no rest days stays rest-free instead
+  /// of being forced back to weekly rest days (#2548).
+  ({bool includeRestDays, int restDayFrequency}) _restDaySettingsFor(
+      PersonalLearningPlan? plan) {
+    if (plan == null) {
+      return (includeRestDays: true, restDayFrequency: 7);
+    }
+    final storedInclude = plan.metadata?['include_rest_days'];
+    final storedFrequency = plan.metadata?['rest_day_frequency'];
+    if (storedInclude is bool && storedFrequency is int && storedFrequency > 0) {
+      return (
+        includeRestDays: storedInclude,
+        restDayFrequency: storedFrequency,
+      );
+    }
+    final restDayNumbers = plan.dailyPlans
+        .where((d) => d.isRestDay)
+        .map((d) => d.dayNumber)
+        .toList()
+      ..sort();
+    if (restDayNumbers.isEmpty) {
+      return (
+        includeRestDays: false,
+        restDayFrequency: plan.planDurationDays,
+      );
+    }
+    final gaps = <int>[
+      for (var i = 1; i < restDayNumbers.length; i++)
+        if (restDayNumbers[i] - restDayNumbers[i - 1] > 0)
+          restDayNumbers[i] - restDayNumbers[i - 1],
+    ];
+    var frequency = restDayNumbers.first;
+    if (gaps.isNotEmpty) {
+      // Generated plans rest every `frequency` days, so the most common gap
+      // between rest days is the configured frequency; ties prefer the
+      // larger gap (a stray manual rest day shortens one gap only).
+      final counts = <int, int>{};
+      for (final gap in gaps) {
+        counts[gap] = (counts[gap] ?? 0) + 1;
+      }
+      final sortedGaps = counts.keys.toList()..sort();
+      var best = sortedGaps.first;
+      for (final gap in sortedGaps) {
+        if (counts[gap]! >= counts[best]!) best = gap;
+      }
+      frequency = best;
+    }
+    return (
+      includeRestDays: true,
+      restDayFrequency: frequency.clamp(1, 365),
+    );
   }
 
   Future<Result<Map<String, dynamic>>> getAdherenceReport(String studentId) async {

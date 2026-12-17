@@ -704,6 +704,143 @@ void main() {
         expect(recordingService.minutesAtGenerate, 30.0);
         expect(identical(recordingService.config, previousConfig), isTrue);
       });
+
+      test('regeneration preserves syllabus goals, name, end date and rest '
+          'days (#2548)', () async {
+        final today = DateTime.now().dateOnly;
+        final start = DateTime(today.year, today.month, today.day - 9);
+        final end = DateTime(today.year, today.month, today.day + 20);
+        const goal = SyllabusGoal(
+          subjectId: 'subject-1',
+          subjectTitle: 'Algebra',
+          targetDays: 30,
+          targetHoursPerDay: 1,
+        );
+        planRepo.storedPlan = PersonalLearningPlan(
+          studentId: 'student-1',
+          name: 'Algebra mastery',
+          generatedAt: start,
+          dailyPlans: [
+            for (var i = 0; i < 30; i++)
+              _planDay(
+                addCalendarDays(start, i),
+                i + 1,
+                isRestDay: (i + 1) % 7 == 0,
+              ),
+          ],
+          summary: _summary(),
+          recommendations: const [],
+          planDurationDays: 30,
+          targetMinutesPerDay: 60.0,
+          targetQuestionsPerDay: 15,
+          metadata: {
+            'syllabus_goals': [goal.toJson()],
+            'lastRedistributionDate': '2026-12-01T00:00:00.000',
+          },
+        );
+        final service = _RegenerationPlanService();
+        final regenerationAdapter = PlanAdherenceOrchestrator(
+          adherenceRepository: adherenceRepo,
+          planRepository: planRepo,
+          planService: service,
+        );
+
+        final result = await regenerationAdapter.suggestRegeneration(
+          studentId: 'student-1',
+          adjustmentFactor: 1.0,
+        );
+
+        expect(result.isSuccess, true);
+        expect(service.syllabusGenerateCallCount, 1);
+        expect(service.generateCallCount, 0);
+        expect(service.goalsAtGenerate!.single.subjectId, 'subject-1');
+        // 21 days remain: today through the original end date.
+        expect(service.configAtGenerate!.planDurationDays, 21);
+        expect(result.data!.planId, 'student-1');
+        expect(result.data!.name, 'Algebra mastery');
+        expect(result.data!.syllabusGoals, hasLength(1));
+        expect(result.data!.dailyPlans.last.date.dateOnly, end,
+            reason: 'regeneration must not move the plan end date');
+        expect(
+          result.data!.dailyPlans
+              .where((d) => d.isRestDay)
+              .map((d) => d.dayNumber),
+          [7, 14, 21],
+        );
+        expect(
+          result.data!.metadata!['lastRedistributionDate'],
+          '2026-12-01T00:00:00.000',
+        );
+      });
+
+      test('regeneration keeps a plan without rest days rest-free (#2548)',
+          () async {
+        planRepo.storedPlan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: DateTime.now(),
+          dailyPlans: [
+            for (var i = 0; i < 7; i++)
+              _planDay(addCalendarDays(DateTime.now(), i), i + 1),
+          ],
+          summary: _summary(),
+          recommendations: const [],
+          planDurationDays: 7,
+          targetMinutesPerDay: 30.0,
+          targetQuestionsPerDay: 5,
+        );
+        final service = _RegenerationPlanService();
+        final regenerationAdapter = PlanAdherenceOrchestrator(
+          adherenceRepository: adherenceRepo,
+          planRepository: planRepo,
+          planService: service,
+        );
+
+        final result = await regenerationAdapter.suggestRegeneration(
+          studentId: 'student-1',
+          adjustmentFactor: 1.0,
+        );
+
+        expect(result.isSuccess, true);
+        expect(service.generateCallCount, 1);
+        expect(service.configAtGenerate!.includeRestDays, isFalse);
+        expect(result.data!.dailyPlans.where((d) => d.isRestDay), isEmpty);
+        expect(result.data!.planId, 'student-1');
+      });
+
+      test('regeneration reuses rest-day settings stored in metadata (#2548)',
+          () async {
+        planRepo.storedPlan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: DateTime.now(),
+          dailyPlans: [
+            for (var i = 0; i < 7; i++)
+              _planDay(addCalendarDays(DateTime.now(), i), i + 1),
+          ],
+          summary: _summary(),
+          recommendations: const [],
+          planDurationDays: 7,
+          targetMinutesPerDay: 30.0,
+          targetQuestionsPerDay: 5,
+          metadata: {
+            'include_rest_days': true,
+            'rest_day_frequency': 3,
+          },
+        );
+        final service = _RegenerationPlanService();
+        final regenerationAdapter = PlanAdherenceOrchestrator(
+          adherenceRepository: adherenceRepo,
+          planRepository: planRepo,
+          planService: service,
+        );
+
+        await regenerationAdapter.suggestRegeneration(
+          studentId: 'student-1',
+          adjustmentFactor: 1.0,
+        );
+
+        expect(service.configAtGenerate!.includeRestDays, isTrue);
+        expect(service.configAtGenerate!.restDayFrequency, 3);
+      });
     });
 
     group('getAdherenceReport', () {
@@ -1211,5 +1348,98 @@ class _FailingPlanService extends PersonalLearningPlanService {
     String? planId,
   }) async {
     return Result.failure('adherence write failed');
+  }
+}
+
+PlanSummary _summary() => PlanSummary(
+      totalQuestions: 0,
+      totalMinutes: 0,
+      newTopics: 0,
+      reviewTopics: 0,
+      estimatedCoverage: 0.0,
+      focusAreas: const [],
+    );
+
+DailyPlan _planDay(DateTime date, int number, {bool isRestDay = false}) =>
+    DailyPlan(
+      date: date,
+      dayNumber: number,
+      priorityTopics: const [],
+      reviewQuestionIds: const [],
+      stretchGoalQuestionIds: const [],
+      targetQuestions: isRestDay ? 0 : 5,
+      targetMinutes: isRestDay ? 0 : 30,
+      isRestDay: isRestDay,
+    );
+
+/// Mirrors the real generator's shape without Hive-backed repositories: a
+/// plan anchored today, honoring the config's duration and rest days, and
+/// carrying the syllabus goals when generated from a syllabus.
+class _RegenerationPlanService extends PersonalLearningPlanService {
+  _RegenerationPlanService()
+      : super(adherenceRepository: _FakePlanAdherenceRepository());
+
+  int generateCallCount = 0;
+  int syllabusGenerateCallCount = 0;
+  List<SyllabusGoal>? goalsAtGenerate;
+  PlanGenerationConfig? configAtGenerate;
+
+  @override
+  Future<Result<PersonalLearningPlan>> generatePlan(
+    String studentId, {
+    String courseName = '',
+  }) async {
+    generateCallCount++;
+    configAtGenerate = config;
+    return Result.success(_generatedPlan(studentId));
+  }
+
+  @override
+  Future<Result<PersonalLearningPlan>> generatePlanFromSyllabus({
+    required String studentId,
+    required List<SyllabusGoal> syllabusGoals,
+  }) async {
+    syllabusGenerateCallCount++;
+    goalsAtGenerate = List.of(syllabusGoals);
+    configAtGenerate = config;
+    return Result.success(
+      _generatedPlan(studentId, syllabusGoals: syllabusGoals),
+    );
+  }
+
+  PersonalLearningPlan _generatedPlan(
+    String studentId, {
+    List<SyllabusGoal>? syllabusGoals,
+  }) {
+    final now = DateTime.now();
+    return PersonalLearningPlan(
+      studentId: studentId,
+      generatedAt: now,
+      dailyPlans: [
+        for (var day = 1; day <= config.planDurationDays; day++)
+          DailyPlan(
+            date: addCalendarDays(now, day - 1),
+            dayNumber: day,
+            priorityTopics: const [],
+            reviewQuestionIds: const [],
+            stretchGoalQuestionIds: const [],
+            targetQuestions: 0,
+            targetMinutes: 0,
+            isRestDay: config.includeRestDays &&
+                day % config.restDayFrequency == 0,
+          ),
+      ],
+      summary: _summary(),
+      recommendations: const [],
+      planDurationDays: config.planDurationDays,
+      targetMinutesPerDay: config.targetMinutesPerDay,
+      targetQuestionsPerDay: config.targetQuestionsPerDay,
+      metadata: syllabusGoals == null
+          ? null
+          : {
+              'syllabus_goals':
+                  syllabusGoals.map((g) => g.toJson()).toList(),
+            },
+    );
   }
 }

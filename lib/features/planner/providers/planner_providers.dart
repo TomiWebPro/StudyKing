@@ -192,17 +192,52 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
   Future<void> loadExistingPlan() async {
     try {
       final planResult = await _service.loadExistingPlan();
-      final plan = planResult.data;
-      if (plan != null) {
-        final recordsResult = await _service.getAdherenceRecords();
-        final records = recordsResult.data ?? [];
-        final annotatedPlans = plan.dailyPlans.map((day) {
-          final record = records.where((r) => r.date.dateOnly == day.date.dateOnly).firstOrNull;
-          final isCompleted = record != null && record.adherenceScore >= 0.5;
-          return day.copyWith(isCompleted: isCompleted);
-        }).toList();
-        state = state.copyWith(plan: plan.copyWith(dailyPlans: annotatedPlans));
+      if (planResult.isFailure) {
+        // A failed plan read must not leave stale plan state behind with no
+        // error: surface it through the same error state as an adherence
+        // read failure so the student can retry (#2551).
+        _logger.w('Failed to load existing plan', planResult.error);
+        state = state.copyWith(error: 'failedToLoadPlan');
+        return;
       }
+      final plan = planResult.data;
+      if (plan == null) {
+        // The read succeeded; a previous load error is stale, so clear it.
+        if (state.error != null) state = state.copyWith(error: null);
+        return;
+      }
+
+      final recordsResult = await _service.getAdherenceRecords();
+      if (recordsResult.isFailure) {
+        // A failed adherence read is not "no records": annotating from an
+        // empty list would silently wipe every completion checkmark. Keep
+        // the annotations already shown for matching calendar days, show
+        // the plan, and surface the error instead of lying (#2551).
+        _logger.w('Failed to load adherence records', recordsResult.error);
+        final knownCompletion = <DateTime, bool>{
+          for (final day in state.plan?.dailyPlans ?? const <DailyPlan>[])
+            day.date.dateOnly: day.isCompleted,
+        };
+        final keptPlans = plan.dailyPlans
+            .map((day) => day.copyWith(
+                  isCompleted:
+                      knownCompletion[day.date.dateOnly] ?? day.isCompleted,
+                ))
+            .toList();
+        state = state.copyWith(
+          plan: plan.copyWith(dailyPlans: keptPlans),
+          error: 'failedToLoadPlan',
+        );
+        return;
+      }
+
+      final records = recordsResult.data ?? [];
+      final annotatedPlans = plan.dailyPlans.map((day) {
+        final record = records.where((r) => r.date.dateOnly == day.date.dateOnly).firstOrNull;
+        final isCompleted = record != null && record.adherenceScore >= 0.5;
+        return day.copyWith(isCompleted: isCompleted);
+      }).toList();
+      state = state.copyWith(plan: plan.copyWith(dailyPlans: annotatedPlans));
     } catch (e) {
       _logger.w('Failed to load existing plan', e);
       state = state.copyWith(error: 'failedToLoadPlan');

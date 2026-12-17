@@ -16,6 +16,7 @@ import 'package:studyking/features/planner/data/repositories/pending_action_repo
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
@@ -32,9 +33,11 @@ import 'package:studyking/l10n/generated/app_localizations_es.dart';
 class _FakePlanRepository extends PlanRepository {
   PersonalLearningPlan? _plan;
   bool _throwOnLoadPlan = false;
+  bool _returnFailureOnLoadPlan = false;
   final bool _throwOnSavePlan = false;
 
   void setThrowOnLoadPlan() => _throwOnLoadPlan = true;
+  void setReturnFailureOnLoadPlan() => _returnFailureOnLoadPlan = true;
   void setPlan(PersonalLearningPlan p) => _plan = p;
 
   @override
@@ -45,6 +48,7 @@ class _FakePlanRepository extends PlanRepository {
   @override
   Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async {
     if (_throwOnLoadPlan) throw Exception('load plan error');
+    if (_returnFailureOnLoadPlan) return Result.failure('plan read failed');
     return Result.success(_plan);
   }
 
@@ -345,9 +349,12 @@ class _FakePendingActionRepo extends PendingActionRepository {
 class _FakeAdherenceRepo extends PlanAdherenceRepository {
   final List<PlanAdherenceModel> _records = [];
   bool _throwOnInit = false;
+  bool _returnFailureOnGetByStudent = false;
 
   void addRecord(PlanAdherenceModel record) => _records.add(record);
   void setThrowOnInit() => _throwOnInit = true;
+  void setReturnFailureOnGetByStudent() =>
+      _returnFailureOnGetByStudent = true;
 
   @override
   Future<Result<void>> init() async {
@@ -357,6 +364,9 @@ class _FakeAdherenceRepo extends PlanAdherenceRepository {
 
   @override
   Future<Result<List<PlanAdherenceModel>>> getByStudent(String studentId) async {
+    if (_returnFailureOnGetByStudent) {
+      return Result.failure('adherence read failed');
+    }
     return Result.success(_records.where((r) => r.studentId == studentId).toList());
   }
 }
@@ -664,6 +674,32 @@ ProviderContainer _createContainer({
   addTearDown(container.dispose);
   return container;
 }
+
+DailyPlan _day(DateTime date, int number) => DailyPlan(
+      date: date,
+      dayNumber: number,
+      priorityTopics: const [],
+      reviewQuestionIds: const [],
+      stretchGoalQuestionIds: const [],
+      targetQuestions: 5,
+      targetMinutes: 30,
+    );
+
+PersonalLearningPlan _planWithDays(List<DailyPlan> days) =>
+    PersonalLearningPlan(
+      studentId: 'test-student',
+      generatedAt: DateTime.now(),
+      dailyPlans: days,
+      summary: PlanSummary(
+        totalQuestions: 0,
+        totalMinutes: 0,
+        newTopics: 0,
+        reviewTopics: 0,
+        estimatedCoverage: 0.0,
+        focusAreas: const [],
+      ),
+      recommendations: const [],
+    );
 
 void main() {
   group('PlannerState', () {
@@ -1425,6 +1461,86 @@ void main() {
         await notifier.loadExistingPlan();
 
         expect(notifier.currentState.plan, isNull);
+      });
+
+      test('keeps day completion when the adherence read fails (#2551)',
+          () async {
+        final adherenceRepo = _FakeAdherenceRepo();
+        final localNotifier = PlannerNotifier(
+          _createService(planRepo: planRepo, adherenceRepo: adherenceRepo),
+        );
+        final today = DateTime.now();
+        planRepo.setPlan(_planWithDays([_day(today, 1)]));
+        adherenceRepo.addRecord(PlanAdherenceModel(
+          id: 'r1',
+          studentId: 'test-student',
+          date: today,
+          adherenceScore: 0.9,
+        ));
+
+        await localNotifier.loadExistingPlan();
+        expect(localNotifier.currentState.error, isNull);
+        expect(
+          localNotifier.currentState.plan!.dailyPlans.single.isCompleted,
+          isTrue,
+        );
+
+        adherenceRepo.setReturnFailureOnGetByStudent();
+        await localNotifier.loadExistingPlan();
+
+        expect(
+          localNotifier.currentState.plan!.dailyPlans.single.isCompleted,
+          isTrue,
+          reason: 'a failed adherence read must not wipe completion marks',
+        );
+        expect(localNotifier.currentState.error, 'failedToLoadPlan');
+      });
+
+      test('surfaces a failed plan read instead of silently keeping stale '
+          'state (#2551)', () async {
+        final adherenceRepo = _FakeAdherenceRepo();
+        final localNotifier = PlannerNotifier(
+          _createService(planRepo: planRepo, adherenceRepo: adherenceRepo),
+        );
+        planRepo.setPlan(_planWithDays([_day(DateTime.now(), 1)]));
+
+        await localNotifier.loadExistingPlan();
+        expect(localNotifier.currentState.plan, isNotNull);
+        expect(localNotifier.currentState.error, isNull);
+
+        planRepo.setReturnFailureOnLoadPlan();
+        await localNotifier.loadExistingPlan();
+
+        expect(localNotifier.currentState.error, 'failedToLoadPlan');
+        expect(localNotifier.currentState.plan, isNotNull,
+            reason: 'the previously loaded plan must stay visible');
+      });
+
+      test('a successful adherence read still annotates days normally '
+          '(#2551)', () async {
+        final adherenceRepo = _FakeAdherenceRepo();
+        final localNotifier = PlannerNotifier(
+          _createService(planRepo: planRepo, adherenceRepo: adherenceRepo),
+        );
+        final today = DateTime.now().dateOnly;
+        final tomorrow = DateTime(today.year, today.month, today.day + 1);
+        planRepo.setPlan(
+          _planWithDays([_day(today, 1), _day(tomorrow, 2)]),
+        );
+        adherenceRepo.addRecord(PlanAdherenceModel(
+          id: 'r1',
+          studentId: 'test-student',
+          date: today,
+          adherenceScore: 0.9,
+        ));
+
+        await localNotifier.loadExistingPlan();
+
+        expect(localNotifier.currentState.error, isNull);
+        final days = localNotifier.currentState.plan!.dailyPlans;
+        expect(days[0].isCompleted, isTrue);
+        expect(days[1].isCompleted, isFalse,
+            reason: 'a successful empty read for a day is not an error');
       });
     });
 

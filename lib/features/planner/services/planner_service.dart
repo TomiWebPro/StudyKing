@@ -240,6 +240,11 @@ class PlannerService {
         }
       }
       final result = await planRepo.loadPlan(studentId);
+      if (result.isFailure) {
+        _logger.w('loadExistingPlanFor($studentId) failed to read plan',
+            result.error);
+        return Result.failure(result.error);
+      }
       return Result.success(result.data);
     } catch (e) {
       _logger.w('loadExistingPlanFor($studentId) failed', e);
