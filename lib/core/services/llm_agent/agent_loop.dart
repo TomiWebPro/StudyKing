@@ -180,6 +180,7 @@ class AgentLoop {
           'tool_call_id': toolCallId,
           'arguments': recordArguments,
         })});
+        _appendUnconsumedRemainder(messages, response, parsed);
         messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
 
         toolCalls.last.result = resultStr;
@@ -278,6 +279,7 @@ class AgentLoop {
         // ---- Stream one LLM turn, yielding text progressively ----
         final buffer = StringBuffer();
         var yieldedCount = 0; // chars of [buffer] already emitted to caller
+        var toolCallDetected = false;
 
         await for (final chunk in _llmService.chatStream(
           message: messages.last['content']!,
@@ -312,15 +314,14 @@ class AgentLoop {
               yield remaining;
               finalContent += remaining;
             }
-            if (strict.parsed != null) {
-              // Complete tool call — break to execute the tool.
-              yieldedCount = current.length;
-              break;
-            }
-            // Partial/invalid tool call (marker seen but ARGUMENTS not yet
-            // a decodable object). Hold text from the marker onward.
+            // Hold back everything from the marker onward. Once the call is
+            // complete the rest of this turn is still consumed (never
+            // yielded) so the unconsumed remainder can be fed back to the
+            // model as an assistant turn instead of being silently dropped
+            // (#2432 interim, architect redirect text-scraped-tool-call).
             yieldedCount = markerStart;
-          } else {
+            if (strict.parsed != null) toolCallDetected = true;
+          } else if (!toolCallDetected) {
             // No tool call marker — yield the new text, holding back any
             // trailing slice that could be a split `TOOL_CALL:` prefix so a
             // partial marker never leaks to the UI (and the next chunk can
@@ -428,6 +429,7 @@ class AgentLoop {
           'tool_call_id': toolCallId,
           'arguments': recordArguments,
         })});
+        _appendUnconsumedRemainder(messages, response, parsed);
         messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
       }
 
@@ -473,6 +475,27 @@ class AgentLoop {
   /// [IdleExecutor] for off-period execution (Vision Next-Term §4.1–§4.2).
   static const String _prepDeferredMessage =
       "I'll prepare this while you're away and have it ready before your next lesson.";
+
+  /// Appends the part of [response] the strict matcher did not consume (e.g.
+  /// a second `TOOL_CALL:` block) as an assistant turn, so the model sees what
+  /// was skipped instead of it being silently dropped (issue #2432).
+  ///
+  /// Interim stopgap sanctioned by the architect redirect
+  /// (`architect-marker: text-scraped-tool-call`): only the first tool call of
+  /// a response is executed by the text protocol. This does not add parser
+  /// surface and must be deleted once native provider function-calling
+  /// replaces the protocol (#2434 epic).
+  void _appendUnconsumedRemainder(
+    List<Map<String, String>> messages,
+    String response,
+    _ParsedResponse parsed,
+  ) {
+    final consumedEnd = parsed.consumedEnd;
+    if (consumedEnd == null || consumedEnd >= response.length) return;
+    final remainder = response.substring(consumedEnd).trim();
+    if (remainder.isEmpty) return;
+    messages.add({'role': 'assistant', 'content': remainder});
+  }
 
   /// Encodes a tool result for the model observation.
   ///
@@ -624,6 +647,7 @@ class AgentLoop {
       _ParsedResponse(
         toolName: toolMatch.group(1)!,
         toolArguments: payload,
+        consumedEnd: payloadEnd,
       ),
       markerStart,
     );
@@ -732,7 +756,18 @@ class AgentLoop {
 class _ParsedResponse {
   final String toolName;
   final String toolArguments;
-  _ParsedResponse({required this.toolName, required this.toolArguments});
+
+  /// Offset in the raw response just past the parsed tool-call text (end of
+  /// the ARGUMENTS payload), or null when the call did not come from the
+  /// strict line-anchored matcher. Lets the loop account for any unconsumed
+  /// remainder instead of dropping it (issue #2432).
+  final int? consumedEnd;
+
+  _ParsedResponse({
+    required this.toolName,
+    required this.toolArguments,
+    this.consumedEnd,
+  });
 }
 
 /// Outcome of the strict tool-call scan in [AgentLoop._strictToolCallMatch].

@@ -216,6 +216,16 @@ class IdleTask {
 
 class IdleExecutor {
   static final Logger _logger = const Logger('IdleExecutor');
+
+  /// Maximum execution attempts for one idle task before it is given up as
+  /// poisoned (issue #1685).
+  ///
+  /// [IdleTask.attempts] is persisted and incremented on every start, but a
+  /// task that crashes the process is restored with `isRunning` reset and
+  /// would be retried forever otherwise. Once a task reaches this cap it is
+  /// marked terminal with an explanatory error instead of being re-run.
+  static const int maxAttempts = 3;
+
   final LlmTaskManager? _llmTaskManager;
   final SystemMonitorService? _systemMonitor;
 
@@ -291,6 +301,9 @@ class IdleExecutor {
   bool _disposed = false;
 
   // --- Hive persistence (Vision Next-Term §4.2: queue survives termination) ---
+  /// Backing Hive box. Injectable via the constructor for tests (hand-written
+  /// fake boxes); production callers leave it null and [init] opens the real
+  /// box.
   Box? _box;
   // In-flight init future: lets tests await the fire-and-forget init() that
   // owning providers/factories invoke. Null until the first init() call.
@@ -334,13 +347,15 @@ class IdleExecutor {
     LlmUsageMeter? usageMeter,
     PrepBudgetService? prepBudgetService,
     TaskReconstructor? taskReconstructor,
+    @visibleForTesting Box<dynamic>? box,
   })  : _llmTaskManager = llmTaskManager,
         _systemMonitor = systemMonitor,
         _shouldDeferForQuietHours = shouldDeferForQuietHours,
         _isPrepEnabledForSubject = isPrepEnabledForSubject,
         _preparationGate = preparationGate,
         _usageMeter = usageMeter,
-        _prepBudgetService = prepBudgetService {
+        _prepBudgetService = prepBudgetService,
+        _box = box {
     if (taskReconstructor != null) {
       _taskReconstructors.add(taskReconstructor);
     }
@@ -364,7 +379,7 @@ class IdleExecutor {
 
   Future<void> _doInit() async {
     try {
-      _box = await HiveInitializer.box<dynamic>(HiveBoxNames.idleTasks);
+      _box ??= await HiveInitializer.box<dynamic>(HiveBoxNames.idleTasks);
       _loadFromBox();
     } catch (e) {
       _logger.w(
@@ -462,13 +477,20 @@ class IdleExecutor {
   Future<void> _saveToBox() async {
     final box = _box;
     if (box == null || !box.isOpen) return;
+    // Snapshot the live queue BEFORE the first await (issue #2399): a
+    // concurrent enqueue/cancelQueuedTask/removeTasksWhere mutating _queue
+    // between the puts would make the for-in iterator throw
+    // ConcurrentModificationError right after box.clear(), aborting the save
+    // with only part of the queue rewritten. Later mutations schedule their
+    // own save, so writing this snapshot never loses state permanently.
+    final snapshot = List<IdleTask>.of(_queue);
     try {
       // The clear must fully complete before the puts start. Firing both
       // unawaited lets Hive's async keystore updates interleave, which
       // nondeterministically drops just-written tasks or leaves stale ones
       // behind for the next init() (mirrors LlmTaskManager._saveToBox).
       await box.clear();
-      for (final task in _queue) {
+      for (final task in snapshot) {
         await box.put(task.id, task.toPersistJson());
       }
     } catch (e) {
@@ -662,6 +684,22 @@ class IdleExecutor {
     final next = _queue.where((t) => !t.isCompleted && !t.isRunning).firstOrNull;
     if (next == null) return;
 
+    // Retry cap (issue #1685): [IdleTask.attempts] is persisted, so a task that
+    // crashes the process on every run comes back after each restart with
+    // isRunning reset and would be re-run forever. Once its attempt budget is
+    // spent, mark it terminal (failed) instead of selecting it again.
+    if (next.attempts >= maxAttempts) {
+      next.error = 'Gave up after ${next.attempts} attempts';
+      next.isCompleted = true;
+      _logger.w(
+        'Idle task "${next.description}" exceeded the retry cap '
+        '(${next.attempts}/$maxAttempts attempts); marking it failed',
+      );
+      _persist();
+      _notify();
+      return;
+    }
+
     // Vision Next-Term §4.2 quiet-hours: defer ALL off-period prep tasks when
     // the student has configured a quiet-hours window and the current time is
     // within it. This prevents notifications, network traffic, and CPU use
@@ -849,6 +887,10 @@ class IdleExecutor {
             'Deferring idle task "${next.description}" (deferrable result)',
           );
           next.error = null;
+          // A deferral is a gate, not a failed attempt: hand the attempt back
+          // so a legitimately deferred task is never killed by the retry cap
+          // (issue #1685).
+          next.attempts = 0;
           if (taskId.isNotEmpty) {
             manager?.completeTask(taskId, tokensUsed: 0, estimatedCost: 0.0);
           }

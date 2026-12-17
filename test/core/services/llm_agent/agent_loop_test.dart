@@ -1122,6 +1122,73 @@ void main() {
     });
   });
 
+  // #2432 (architect redirect `text-scraped-tool-call`, interim acceptance):
+  // the text protocol executes one tool call per response. The rest of the
+  // response must not be silently dropped - it is fed back as an assistant
+  // turn so the model sees what was skipped and can re-issue it. Native
+  // provider function-calling replaces both parsers in the #2434 epic.
+  group('multi tool call remainder (#2432)', () {
+    const twoCalls = 'TOOL_CALL: searchQuestions\n'
+        'ARGUMENTS: {"topic": "physics"}\n'
+        'TOOL_CALL: searchQuestions\n'
+        'ARGUMENTS: {"topic": "math"}';
+
+    test('run: unconsumed second call is fed back, never returned as content',
+        () async {
+      final fakeLlm = _FakeLlmService([twoCalls, 'Done.']);
+      final registry = ToolRegistry()..register(_SearchTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Find questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.content, 'Done.');
+      expect(response.content, isNot(contains('TOOL_CALL')));
+      expect(response.toolCalls, hasLength(1),
+          reason: 'the text protocol executes one call per turn');
+
+      // The follow-up turn must SEE the skipped call in its history.
+      final historyText =
+          fakeLlm.historyCalls[1].map((m) => m['content']).join('\n');
+      expect(historyText, contains('TOOL_CALL: searchQuestions'));
+      expect(historyText, contains('"topic": "math"'));
+    });
+
+    test('runStream: unconsumed second call never leaks and is fed back',
+        () async {
+      final fakeLlm = _StreamingFakeLlmService([twoCalls, 'Done.']);
+      final registry = ToolRegistry()..register(_SearchTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final chunks = await loop.runStream(
+        userMessage: 'Find questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      ).toList();
+
+      final output = chunks.join();
+      expect(output, isNot(contains('TOOL_CALL')));
+      expect(output, isNot(contains('ARGUMENTS')));
+      expect(output, contains('Done.'));
+
+      final historyText =
+          fakeLlm.historyCalls[1].map((m) => m['content']).join('\n');
+      expect(historyText, contains('"topic": "math"'),
+          reason: 'the skipped call must reach the model, not be discarded');
+    });
+  });
+
   group('AgentLoop prep-tool deferral', () {
     test('runStream defers PrepTool to IdleExecutor instead of executing synchronously', () async {
       final prepTool = _FakePrepTool();
