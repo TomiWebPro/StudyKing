@@ -114,7 +114,7 @@ void main() {
         expect(tone, isNot(colors.error));
         expect(AppTheme.masteryColor(score, context), tone);
         expect(AppTheme.urgencyColor(1 - score, context), tone);
-        expect(AppTheme.priorityColor(1 + 2 * (1 - score), context), tone);
+        expect(AppTheme.priorityColor(10 * (1 - score), context), tone);
         for (final surface in [colors.surface, colors.surfaceContainerHighest]) {
           final levels = [tone.computeLuminance(), surface.computeLuminance()]..sort();
           expect((levels.last + .05) / (levels.first + .05), greaterThanOrEqualTo(3));
@@ -340,79 +340,75 @@ void main() {
   });
 
   group('AppTheme.priorityColor', () {
-    testWidgets('returns warning for priority > 2.0', (tester) async {
-      late Color result;
+    testWidgets('maps the 0–10 priority domain onto the urgency ramp', (tester) async {
+      late BuildContext context;
       await tester.pumpWidget(
         MaterialApp(
           home: Builder(
-            builder: (context) {
-              result = AppTheme.priorityColor(3.0, context);
+            builder: (ctx) {
+              context = ctx;
               return const SizedBox.shrink();
             },
           ),
         ),
       );
-      expect(result, const Color(0xFF834600));
+      final colors = Theme.of(context).colorScheme;
+
+      // 0–2 is the calm end (>= 80% remaining), 3–4 developing, 5–10 urgent.
+      expect(AppTheme.priorityColor(0, context), colors.primary);
+      expect(AppTheme.priorityColor(1, context), colors.primary);
+      expect(AppTheme.priorityColor(2, context), colors.primary);
+      expect(AppTheme.priorityColor(3, context), colors.tertiary);
+      expect(AppTheme.priorityColor(4, context), colors.tertiary);
+      expect(AppTheme.priorityColor(5, context), AppTheme.progressColor(0.5, context));
+      expect(AppTheme.priorityColor(10, context), AppTheme.progressColor(0.0, context));
     });
 
-    testWidgets('returns tertiary for priority 1.5', (tester) async {
-      late Color result;
+    testWidgets('urgency is monotonic across the documented domain', (tester) async {
+      late BuildContext context;
       await tester.pumpWidget(
         MaterialApp(
           home: Builder(
-            builder: (context) {
-              result = AppTheme.priorityColor(1.5, context);
+            builder: (ctx) {
+              context = ctx;
               return const SizedBox.shrink();
             },
           ),
         ),
       );
-      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.tertiary);
+      final colors = Theme.of(context).colorScheme;
+      int rank(Color color) {
+        if (color == colors.primary) return 0;
+        if (color == colors.tertiary) return 1;
+        return 2; // warning tone
+      }
+
+      var previousRank = -1;
+      for (var priority = 0.0; priority <= 10.0; priority += 0.5) {
+        final currentRank = rank(AppTheme.priorityColor(priority, context));
+        expect(
+          currentRank,
+          greaterThanOrEqualTo(previousRank),
+          reason: 'urgency must not decrease as priority rises (priority $priority)',
+        );
+        previousRank = currentRank;
+      }
     });
 
-    testWidgets('returns primary for priority 1.0 (not > 1.0)', (tester) async {
-      late Color result;
+    testWidgets('clamps priorities outside the 0–10 domain', (tester) async {
+      late BuildContext context;
       await tester.pumpWidget(
         MaterialApp(
           home: Builder(
-            builder: (context) {
-              result = AppTheme.priorityColor(1.0, context);
+            builder: (ctx) {
+              context = ctx;
               return const SizedBox.shrink();
             },
           ),
         ),
       );
-      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.primary);
-    });
-
-    testWidgets('returns primary for priority 0.9', (tester) async {
-      late Color result;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (context) {
-              result = AppTheme.priorityColor(0.9, context);
-              return const SizedBox.shrink();
-            },
-          ),
-        ),
-      );
-      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.primary);
-    });
-
-    testWidgets('returns primary for priority 0', (tester) async {
-      late Color result;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (context) {
-              result = AppTheme.priorityColor(0, context);
-              return const SizedBox.shrink();
-            },
-          ),
-        ),
-      );
-      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.primary);
+      expect(AppTheme.priorityColor(-5, context), AppTheme.priorityColor(0, context));
+      expect(AppTheme.priorityColor(15, context), AppTheme.priorityColor(10, context));
     });
   });
 

@@ -800,6 +800,12 @@ abstract class AppLocalizations {
   /// **'Accuracy'**
   String get accuracy;
 
+  /// Screen-reader label for a topic's accuracy progress bar
+  ///
+  /// In en, this message translates to:
+  /// **'{percent} accuracy'**
+  String topicAccuracySemantics(String percent);
+
   /// Heading for exam configuration screen
   ///
   /// In en, this message translates to:

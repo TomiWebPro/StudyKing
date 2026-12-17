@@ -480,6 +480,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get accuracy => 'Accuracy';
 
   @override
+  String topicAccuracySemantics(String percent) {
+    return '$percent accuracy';
+  }
+
+  @override
   String get examConfiguration => 'Exam Configuration';
 
   @override
