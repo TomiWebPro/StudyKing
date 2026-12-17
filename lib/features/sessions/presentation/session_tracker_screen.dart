@@ -10,9 +10,10 @@ import 'package:studyking/core/providers/app_providers.dart' show settingsProvid
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/instrumentation_service.dart';
-import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart'
+    show masteryGraphServiceProvider;
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -319,11 +320,14 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       _logger.w('Failed to track plan adherence after session', e);
     }
 
-    // Track mastery improvement for topics practiced
+    // Track mastery improvement for topics practiced. The tracker comes
+    // from a long-lived provider: a fresh tracker per session would forget
+    // the previous mastery state and never persist an improvement metric
+    // (#2448).
     try {
-      final instrumentation = InstrumentationService();
+      final instrumentation = ref.read(instrumentationServiceProvider);
       await instrumentation.init();
-      final masteryService = MasteryGraphService();
+      final masteryService = ref.read(masteryGraphServiceProvider);
       await masteryService.init();
       final weakResult = await masteryService.getWeakTopics(studentId);
       if (weakResult.isSuccess) {
@@ -499,6 +503,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
               SessionAnalyticsWidget(
                 sessions: _allSessions,
                 currentStreak: _currentStreak,
+                subjectNames: {for (final s in _subjects) s.id: s.name},
                 reduceMotion: ref.watch(settingsProvider).reduceMotion,
               ),
               const SizedBox(height: 24),
