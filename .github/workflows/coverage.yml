@@ -27,6 +27,9 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Check test conventions
+        run: bash scripts/check_test_conventions.sh
+
       - name: Install JUnit report converter
         run: dart pub global activate junitreport
 
