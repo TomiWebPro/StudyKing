@@ -13,17 +13,22 @@ import 'package:studyking/l10n/generated/app_localizations_en.dart';
 /// Captures the [ShareParams] the export service hands to share_plus.
 class _CapturingSharePlatform extends SharePlatform {
   final calls = <ShareParams>[];
+
+  /// Bytes of every shared file, read while the file still exists: the
+  /// export service deletes its temp files as soon as sharing finishes
+  /// (#2186), so tests cannot read them afterwards.
   final sharedFileBytes = <List<int>>[];
+
   bool fail = false;
 
   @override
   Future<ShareResult> share(ShareParams params) async {
     calls.add(params);
-    // Snapshot file bytes at share time: the export service deletes its
-    // temporary files before the share call returns (#2186), so tests that
-    // assert on shared file content must not re-read them afterwards.
-    for (final file in params.files ?? const <XFile>[]) {
-      sharedFileBytes.add(await file.readAsBytes());
+    final files = params.files;
+    if (files != null) {
+      for (final file in files) {
+        sharedFileBytes.add(await file.readAsBytes());
+      }
     }
     if (fail) throw Exception('share unavailable');
     return const ShareResult('shared', ShareResultStatus.success);
@@ -121,6 +126,7 @@ void main() {
 
   setUp(() {
     sharePlatform.calls.clear();
+    sharePlatform.sharedFileBytes.clear();
     sharePlatform.fail = false;
   });
 
@@ -811,9 +817,9 @@ void main() {
         expect(origin, isNotNull);
         expect(origin!.width, greaterThan(0));
         expect(origin.height, greaterThan(0));
-        // #2406: the shared CSV file carries the UTF-8 BOM. The file itself
-        // is deleted by the time shareCSV returns (#2186), so assert on the
-        // bytes captured at share time.
+        // #2406: the shared CSV file carries the UTF-8 BOM. The bytes were
+        // captured at share time because the service deletes the temp file
+        // once sharing finishes (#2186).
         final sharedBytes = sharePlatform.sharedFileBytes.single;
         expect(sharedBytes.take(3).toList(), [0xEF, 0xBB, 0xBF]);
         final view = PlatformDispatcher.instance.implicitView!;
