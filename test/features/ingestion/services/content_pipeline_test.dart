@@ -1,6 +1,6 @@
 import 'dart:async' show Completer, TimeoutException;
 import 'dart:convert' show utf8, jsonDecode, jsonEncode;
-import 'dart:io' show Directory;
+import 'dart:io' show Directory, File;
 import 'dart:typed_data' show Uint8List;
 import 'package:crypto/crypto.dart' show sha256;
 
@@ -414,6 +414,14 @@ class FailingSaveSourceRepository extends FakeSourceRepository {
       Result.failure('simulated save failure');
 }
 
+/// Source repository whose read fails, to verify the duplicate check surfaces
+/// the failure instead of treating it as "no duplicate" (#1313).
+class FailingGetAllSourceRepository extends FakeSourceRepository {
+  @override
+  Future<Result<List<Source>>> getAll() async =>
+      Result.failure('simulated read failure');
+}
+
 /// Fails only the final "completed"-status save so the completion gate can be
 /// exercised in isolation; every intermediate stage save still succeeds.
 class FailCompletedSaveSourceRepository extends FakeSourceRepository {
@@ -815,6 +823,26 @@ ContentPipeline buildPipeline({
 }
 
 void main() {
+  /// Pipeline for the duplicate-detection tests: no extraction is involved
+  /// in `processUpload`, so the collaborators are inert fakes.
+  ContentPipeline uploadPipeline(FakeSourceRepository sourceRepo) =>
+      buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
   group('ContentPipeline.processUpload', () {
     test('persists the source and returns success', () async {
       final sourceRepo = FakeSourceRepository();
@@ -909,6 +937,111 @@ void main() {
       );
       expect(second.isFailure, isTrue);
       expect(second.error, contains('DUPLICATE'));
+    });
+
+    test('dedupes identical file bytes under a different path (#1313)',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('cp_dedupe');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final first = File('${dir.path}/first.pdf')..writeAsBytesSync([1, 2, 3]);
+      final second = File('${dir.path}/second.pdf')..writeAsBytesSync([1, 2, 3]);
+      final pipeline = uploadPipeline(FakeSourceRepository());
+
+      final firstResult = await pipeline.processUpload(
+        title: 'First',
+        content: 'file://${first.path}',
+        type: SourceType.pdf,
+        studentId: 's1',
+      );
+      expect(firstResult.isSuccess, isTrue);
+
+      final secondResult = await pipeline.processUpload(
+        title: 'Second',
+        content: 'file://${second.path}',
+        type: SourceType.pdf,
+        studentId: 's1',
+      );
+      expect(secondResult.isFailure, isTrue);
+      expect(secondResult.error, contains('DUPLICATE'));
+    });
+
+    test('changed file bytes at the same path are not a duplicate (#1313)',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('cp_dedupe');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/note.txt')
+        ..writeAsStringSync('first version');
+      final pipeline = uploadPipeline(FakeSourceRepository());
+
+      final firstResult = await pipeline.processUpload(
+        title: 'First',
+        content: 'file://${file.path}',
+        type: SourceType.document,
+        studentId: 's1',
+      );
+      expect(firstResult.isSuccess, isTrue);
+
+      file.writeAsStringSync('second version');
+      final secondResult = await pipeline.processUpload(
+        title: 'Second',
+        content: 'file://${file.path}',
+        type: SourceType.document,
+        studentId: 's1',
+      );
+      expect(
+        secondResult.isSuccess,
+        isTrue,
+        reason: 'the file changed, so it is not a duplicate of the old source',
+      );
+    });
+
+    test('duplicate detection is scoped to the student (#1313)', () async {
+      final pipeline = uploadPipeline(FakeSourceRepository());
+
+      final studentA = await pipeline.processUpload(
+        title: 'A source',
+        content: 'shared content',
+        type: SourceType.pdf,
+        studentId: 'student-a',
+      );
+      expect(studentA.isSuccess, isTrue);
+
+      final studentB = await pipeline.processUpload(
+        title: 'B source',
+        content: 'shared content',
+        type: SourceType.pdf,
+        studentId: 'student-b',
+      );
+      expect(
+        studentB.isSuccess,
+        isTrue,
+        reason: "another student's source must not block this upload",
+      );
+
+      final studentAAgain = await pipeline.processUpload(
+        title: 'A again',
+        content: 'shared content',
+        type: SourceType.pdf,
+        studentId: 'student-a',
+      );
+      expect(studentAAgain.isFailure, isTrue);
+      expect(studentAAgain.error, contains('DUPLICATE:${studentA.data!.id}:'));
+      expect(studentAAgain.error, isNot(contains(studentB.data!.id)));
+    });
+
+    test('a source read failure is surfaced, not treated as no duplicate '
+        '(#1313)', () async {
+      final pipeline = uploadPipeline(FailingGetAllSourceRepository());
+
+      final result = await pipeline.processUpload(
+        title: 'T',
+        content: 'content',
+        type: SourceType.pdf,
+        studentId: 's1',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated read failure'));
     });
   });
 
@@ -3721,13 +3854,109 @@ void main() {
       final firstResult = await first;
       final secondResult = await second;
 
+      final cancelledMessage =
+          lookupAppLocalizations(const Locale('en')).pipelineErrorCancelled;
       expect(firstResult.isFailure, isTrue);
-      expect(firstResult.error, 'Pipeline cancelled');
+      expect(firstResult.error, cancelledMessage);
       expect(
         secondResult.error,
-        isNot('Pipeline cancelled'),
+        isNot(cancelledMessage),
         reason: 'the next run starts with a fresh, un-cancelled state',
       );
+    });
+
+    test('cancelling a run persists a terminal failed status with a cancel '
+        'message (#380, #1312)', () async {
+      final gate = Completer<void>();
+      final extractor = BlockingDocumentExtractor(gate);
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: extractor,
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final run = pipeline.processFullPipeline(
+        title: 'Cancelled',
+        content: 'content',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+      expect(extractor.calls, 1);
+
+      pipeline.cancel();
+      gate.complete();
+      final result = await run;
+
+      final cancelledMessage =
+          lookupAppLocalizations(const Locale('en')).pipelineErrorCancelled;
+      expect(result.isFailure, isTrue);
+      expect(result.error, cancelledMessage);
+      // The source must not stay stuck at `extracting` with no message.
+      final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!)!;
+      expect(stored.processingStatus, ProcessingStatus.failed.name);
+      expect(stored.errorMessage, contains(cancelledMessage));
+    });
+
+    test('a cancelled queued run is not revived when it starts (#484)',
+        () async {
+      final gate = Completer<void>();
+      final extractor = BlockingDocumentExtractor(gate);
+      final pipeline = pipelineWithBlockingExtractor(extractor);
+
+      final first = pipeline.processFullPipeline(
+        title: 'First',
+        content: 'content one',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+      expect(extractor.calls, 1);
+
+      // The second run is queued behind the first and cancelled while it
+      // waits: starting it later must not clear that cancellation.
+      final queuedToken = PipelineCancelToken();
+      final second = pipeline.processFullPipeline(
+        title: 'Second',
+        content: 'content two',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        cancelToken: queuedToken,
+      );
+      pipeline.cancelRun(queuedToken);
+      await pumpEventQueue();
+
+      gate.complete();
+      final firstResult = await first;
+      final secondResult = await second;
+
+      final cancelledMessage =
+          lookupAppLocalizations(const Locale('en')).pipelineErrorCancelled;
+      expect(firstResult.isSuccess, isTrue,
+          reason: 'the in-flight run was not the cancelled one');
+      expect(secondResult.isFailure, isTrue);
+      expect(secondResult.error, cancelledMessage);
+      expect(extractor.calls, 1,
+          reason: 'the cancelled queued run never reached extraction');
     });
   });
 }

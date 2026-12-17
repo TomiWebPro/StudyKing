@@ -11265,6 +11265,18 @@ abstract class AppLocalizations {
   /// **'This content was already uploaded as \"{title}\". It was not uploaded again.'**
   String pipelineErrorDuplicateTitle(String title);
 
+  /// Content pipeline error: the student cancelled the run
+  ///
+  /// In en, this message translates to:
+  /// **'Processing was cancelled.'**
+  String get pipelineErrorCancelled;
+
+  /// Button label while a cancelled upload waits for its run to end
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelling...'**
+  String get cancelling;
+
   /// Content pipeline progress stage: extracting text
   ///
   /// In en, this message translates to:

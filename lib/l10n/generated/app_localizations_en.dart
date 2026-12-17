@@ -6944,6 +6944,12 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get pipelineErrorCancelled => 'Processing was cancelled.';
+
+  @override
+  String get cancelling => 'Cancelling...';
+
+  @override
   String get pipelineStageExtracting => 'Extracting text from content...';
 
   @override
