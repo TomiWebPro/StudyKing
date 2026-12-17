@@ -114,43 +114,53 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         boxData: boxData,
         outputDir: 'persistent',
       );
-      if (result.isSuccess) {
-        if (!mounted) return true;
+      if (result.isFailure) {
+        _logger.w('Auto-backup failed', result.error);
+        _showAutoBackupFailure(l10n, result.error ?? l10n.somethingWentWrong);
+        return false;
+      }
+      final filePath = result.data!;
+      // The backup file is already written: a failure to record its
+      // metadata must not report the backup as failed nor abort sign-out.
+      try {
         final box = Hive.box(HiveBoxNames.settings);
-        final filePath = result.data!;
         await box.putAll({
           'lastAutoBackupDate': DateTime.now().toIso8601String(),
           'lastAutoBackupPath': filePath,
         });
-        if (!mounted) return true;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(l10n.backupCompleted),
-            action: SnackBarAction(
-              label: l10n.share,
-              onPressed: () async {
-                await SharePlus.instance.share(
-                  ShareParams(
-                    files: [XFile(filePath)],
-                    text: l10n.backupShareText(DateTime.now().toIso8601String().substring(0, 10)),
-                  ),
-                );
-              },
-            ),
-          ),
-        );
-        return true;
+      } catch (e) {
+        _logger.w('Failed to record auto-backup metadata', e);
       }
-      _logger.w('Auto-backup failed', result.error);
+      if (!mounted) return true;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.backupCompleted),
+          action: SnackBarAction(
+            label: l10n.share,
+            onPressed: () async {
+              await SharePlus.instance.share(
+                ShareParams(
+                  files: [XFile(filePath)],
+                  text: l10n.backupShareText(DateTime.now().toIso8601String().substring(0, 10)),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      return true;
     } catch (e) {
       _logger.w('Auto-backup failed', e);
+      _showAutoBackupFailure(l10n, l10n.somethingWentWrong);
+      return false;
     }
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(l10n.backupExportFailedWithError(l10n.somethingWentWrong)),
-      ));
-    }
-    return false;
+  }
+
+  void _showAutoBackupFailure(AppLocalizations l10n, String error) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(l10n.backupExportFailedWithError(error)),
+    ));
   }
 
   /// Persists [update] and surfaces a failure instead of letting the
@@ -1190,6 +1200,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     // null = cancelled, false = full export, true = exclude sensitive
     if (includeSensitive == null || !mounted) return;
 
+    // Set once the backup file exists, so a later share/size error is never
+    // reported as an export failure (#2199).
+    String? exportedPath;
     try {
       var boxData = _collectAllBoxData();
 
@@ -1332,12 +1345,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         boxData: boxData,
         encryptionPassword: effectivePassword,
       );
-      if (result.isSuccess) {
-        final filePath = result.data!;
-        late String sizeStr;
-        if (kIsWeb) {
-          sizeStr = '0 B';
-        } else {
+      if (result.isFailure) {
+        _logger.w('Backup export failed', result.error);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+                content: Text(l10n.backupExportFailedWithError(
+                    result.error ?? l10n.somethingWentWrong))),
+          );
+        }
+        return;
+      }
+      final filePath = result.data!;
+      exportedPath = filePath;
+      String sizeStr = '';
+      if (kIsWeb) {
+        sizeStr = '0 B';
+      } else {
+        try {
           final fileSize = await XFile(filePath).length();
           final localeName = l10n.localeName;
           sizeStr = fileSize > 1048576
@@ -1345,50 +1370,52 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               : fileSize > 1024
                   ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
                   : '$fileSize B';
+        } catch (e) {
+          // The backup file was written; an unreadable size must neither
+          // turn the export into a failure nor block sharing (#2199).
+          _logger.w('Could not read backup file size', e);
         }
-        final shareText = l10n.exportBackup;
-        // The export lives in the temp directory; delete it once the
-        // share completes so the full backup does not linger there. A
-        // failed share keeps the file so the user can retry (#921).
-        final shareResult = await backupService.shareBackupFileAndCleanup(
-          filePath: filePath,
-          share: () => SharePlus.instance.share(
-            ShareParams(
-              files: [XFile(filePath)],
-              text: '$shareText — ${DateTime.now().toIso8601String().substring(0, 10)}'
-                  ' — ${l10n.recordCount(totalRecords)}, $sizeStr',
-            ),
+      }
+      final shareText = l10n.exportBackup;
+      // The export lives in the temp directory; delete it once the
+      // share completes so the full backup does not linger there. A
+      // failed share keeps the file so the user can retry (#921).
+      final shareResult = await backupService.shareBackupFileAndCleanup(
+        filePath: filePath,
+        share: () => SharePlus.instance.share(
+          ShareParams(
+            files: [XFile(filePath)],
+            text: '$shareText — ${DateTime.now().toIso8601String().substring(0, 10)}'
+                ' — ${l10n.recordCount(totalRecords)}${sizeStr.isEmpty ? '' : ', $sizeStr'}',
           ),
-        );
-        if (shareResult.isFailure) {
-          _logger.w('Backup share failed', shareResult.error);
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  l10n.backupExportFailedWithError(l10n.somethingWentWrong),
-                ),
-              ),
-            );
-          }
-        } else if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.backupExported)),
-          );
-        }
-      } else {
+        ),
+      );
+      if (shareResult.isFailure) {
+        _logger.w('Backup share failed', shareResult.error);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-                content: Text(l10n.backupExportFailedWithError(result.error!))),
+              content: Text(l10n.backupCreatedShareFailed(filePath)),
+            ),
           );
         }
+      } else if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.backupExported)),
+        );
       }
     } catch (e) {
+      _logger.w('Backup export failed', e);
       if (mounted) {
-        _logger.w('Backup export failed', e);
+        final path = exportedPath;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.backupExportFailedWithError(l10n.somethingWentWrong))),
+          SnackBar(
+            content: Text(
+              path == null
+                  ? l10n.backupExportFailedWithError(l10n.somethingWentWrong)
+                  : l10n.backupCreatedShareFailed(path),
+            ),
+          ),
         );
       }
     }

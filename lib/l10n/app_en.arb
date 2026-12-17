@@ -6127,6 +6127,15 @@
       }
     }
   },
+  "backupCreatedShareFailed": "Backup saved, but it could not be shared. File: {path}",
+  "@backupCreatedShareFailed": {
+    "description": "Snackbar shown when the backup file was created successfully but sharing it failed",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
   "invalidBackupFileWithError": "Invalid backup file: {error}",
   "@invalidBackupFileWithError": {
     "description": "Error message when backup file format is invalid with details",
