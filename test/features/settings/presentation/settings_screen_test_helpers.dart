@@ -355,6 +355,15 @@ class FakeSecureApiKeyService extends SecureApiKeyService {
 class FakeDataBackupService extends DataBackupService {
   bool exportAllDataCalled = false;
   List<String> skippedBoxes = const [];
+  bool clearStudyDataCalled = false;
+  bool failClearStudyData = false;
+
+  @override
+  Future<Result<void>> clearStudyData() async {
+    clearStudyDataCalled = true;
+    if (failClearStudyData) return Result.failure('Simulated clear study data error');
+    return Result.success(null);
+  }
 
   /// Local generations returned by [listLocalBackupGenerations].
   List<LocalBackupFile> localBackups = const [];

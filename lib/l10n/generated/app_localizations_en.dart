@@ -1,5 +1,6 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -792,6 +793,40 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get deleteAccountConfirmation =>
       'Are you sure you want to delete your account? This action cannot be undone and will permanently delete all your study data.';
+
+  @override
+  String deleteAccountPurgeIncomplete(String deleted, String remaining) {
+    return 'Partially deleted. Already deleted: $deleted. Still present: $remaining. Retry to delete the rest.';
+  }
+
+  @override
+  String deleteAccountPurgeFailed(String remaining) {
+    return 'Nothing was deleted. Still present: $remaining.';
+  }
+
+  @override
+  String get purgeStepNotifications => 'notifications';
+
+  @override
+  String get purgeStepStudyData => 'study data';
+
+  @override
+  String get purgeStepApiKeys => 'API keys';
+
+  @override
+  String get purgeStepSettings => 'settings';
+
+  @override
+  String get purgeStepProfile => 'profile';
+
+  @override
+  String get purgeStepBackupFiles => 'backup files';
+
+  @override
+  String get purgeStepStudentIdentity => 'student identity';
+
+  @override
+  String get purgeStepStorageKey => 'storage key';
 
   @override
   String get save => 'Save';
@@ -3909,8 +3944,7 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other:
           'You have $count topics that need improvement. Focus on strengthening these areas.',
-      one:
-          'You have 1 topic that needs improvement. Focus on strengthening this area.',
+      one: 'You have 1 topic that needs improvement. Focus on strengthening this area.',
     );
     return '$_temp0';
   }
@@ -4598,8 +4632,7 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other:
           'I noticed you had $count late-night study sessions. Remember that rest is important for effective learning!',
-      one:
-          'I noticed you had 1 late-night study session. Remember that rest is important for effective learning!',
+      one: 'I noticed you had 1 late-night study session. Remember that rest is important for effective learning!',
     );
     return '$_temp0';
   }
@@ -4611,8 +4644,7 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other:
           'You have $count questions approaching their review date. Time for a revision session!',
-      one:
-          'You have 1 question approaching its review date. Time for a revision session!',
+      one: 'You have 1 question approaching its review date. Time for a revision session!',
     );
     return '$_temp0';
   }

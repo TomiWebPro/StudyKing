@@ -4,23 +4,40 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/providers/app_providers.dart' show localeProvider, settingsRepositoryProvider, settingsProvider, apiKeyProvider, selectedModelProvider;
+import 'package:studyking/core/providers/app_providers.dart'
+    show
+        localeProvider,
+        settingsRepositoryProvider,
+        settingsProvider,
+        apiKeyProvider,
+        selectedModelProvider,
+        notificationServiceProvider;
 import 'package:studyking/core/utils/serialized_write_queue.dart';
-import 'package:studyking/core/providers/llm_providers.dart' show backupApiKeyProvider, backupModelProvider, llmServiceProvider;
-import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
-import 'package:studyking/core/services/secure_api_key_service.dart' show ApiCredential, SecureApiKeyService;
-import 'package:studyking/core/services/student_id_service.dart' show StudentIdService;
-import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider;
+import 'package:studyking/core/providers/llm_providers.dart'
+    show backupApiKeyProvider, backupModelProvider, llmServiceProvider;
+import 'package:studyking/core/providers/secure_api_key_provider.dart'
+    show secureApiKeyServiceProvider;
+import 'package:studyking/core/services/secure_api_key_service.dart'
+    show ApiCredential, SecureApiKeyService;
+import 'package:studyking/core/services/student_id_service.dart'
+    show StudentIdService;
+import 'package:studyking/core/services/notification_service.dart'
+    show NotificationService;
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdServiceProvider;
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
-import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
-import 'package:studyking/features/settings/services/data_backup_service.dart' show DataBackupService;
+import 'package:studyking/features/settings/providers/settings_providers.dart'
+    show dataBackupServiceProvider;
+import 'package:studyking/features/settings/services/data_backup_service.dart'
+    show DataBackupService;
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/settings/presentation/profile_screen.dart';
 import 'package:studyking/core/widgets/restart_required_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
 import '../../../helpers/navigator_observer_helper.dart';
 
 class _FakeSettingsRepository extends SettingsRepository {
@@ -35,21 +52,25 @@ class _FakeSettingsRepository extends SettingsRepository {
     _currentSettings = _currentSettings.copyWith(studyRemindersEnabled: val);
   }
 
-  void setUpdateSettingsReturnsFailure(bool val) => _updateSettingsReturnsFailure = val;
+  void setUpdateSettingsReturnsFailure(bool val) =>
+      _updateSettingsReturnsFailure = val;
 
   @override
-  Future<Result<SettingsBox>> getSettings() async => Result.success(_currentSettings.copyWith());
+  Future<Result<SettingsBox>> getSettings() async =>
+      Result.success(_currentSettings.copyWith());
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
-    if (_updateSettingsReturnsFailure) return Result.failure('Simulated update settings failure');
+    if (_updateSettingsReturnsFailure)
+      return Result.failure('Simulated update settings failure');
     _currentSettings = _currentSettings.copyWith(
       studyRemindersEnabled: update.studyRemindersEnabled,
       dailyReminderEnabled: update.dailyReminderEnabled,
       revisionRemindersEnabled: update.revisionRemindersEnabled,
       lessonNotificationsEnabled: update.lessonNotificationsEnabled,
       overworkAlertsEnabled: update.overworkAlertsEnabled,
-      planAdjustmentNotificationsEnabled: update.planAdjustmentNotificationsEnabled,
+      planAdjustmentNotificationsEnabled:
+          update.planAdjustmentNotificationsEnabled,
       weeklyDigestEnabled: update.weeklyDigestEnabled,
     );
     return Result.success(null);
@@ -96,7 +117,8 @@ class _FakeSettingsRepository extends SettingsRepository {
   @override
   Future<Result<void>> saveProfileData(UserProfile profile) {
     if (_shouldThrowOnSave) throw Exception('Simulated save error');
-    if (_saveReturnsFailure) return Future.value(Result.failure('Simulated save failure'));
+    if (_saveReturnsFailure)
+      return Future.value(Result.failure('Simulated save failure'));
     return _profileQueue.run('profile', () async {
       final legacyGate = saveGate;
       if (legacyGate != null) await legacyGate.future;
@@ -130,7 +152,8 @@ class _FakeSettingsRepository extends SettingsRepository {
   }
 
   /// Holds the next language update until [completeHeldLanguageUpdate].
-  void holdNextLanguageUpdate() => _nextLanguageGate = Completer<Result<UserProfile>>();
+  void holdNextLanguageUpdate() =>
+      _nextLanguageGate = Completer<Result<UserProfile>>();
 
   void completeHeldLanguageUpdate(Result<UserProfile> result) {
     (_heldLanguageGate ?? _nextLanguageGate)?.complete(result);
@@ -139,7 +162,10 @@ class _FakeSettingsRepository extends SettingsRepository {
   }
 
   @override
-  Future<Result<UserProfile>> updateProfileLanguage(String language, {UserProfile? fallback}) {
+  Future<Result<UserProfile>> updateProfileLanguage(
+    String language, {
+    UserProfile? fallback,
+  }) {
     if (_shouldThrowOnSave) throw Exception('Simulated save error');
     return _profileQueue.run('profile', () async {
       final gate = _nextLanguageGate;
@@ -149,7 +175,10 @@ class _FakeSettingsRepository extends SettingsRepository {
         return gate.future;
       }
       if (_saveReturnsFailure) return Result.failure('Simulated save failure');
-      final base = _currentProfile ?? fallback ?? UserProfile(id: 'default_profile', name: '');
+      final base =
+          _currentProfile ??
+          fallback ??
+          UserProfile(id: 'default_profile', name: '');
       final updated = base.copyWith(language: language);
       _currentProfile = updated;
       return Result.success(updated);
@@ -250,9 +279,25 @@ class _FakeStudentIdService extends StudentIdService {
   }
 }
 
+/// Hand-written fake for the OS-notification purge step of delete-account
+/// (#1837): cancelAll lives in the OS, not in Hive, so clearing the boxes
+/// alone would leave reminders armed.
+class _FakeNotificationService extends NotificationService {
+  bool cancelAllCalled = false;
+  bool shouldFail = false;
+
+  @override
+  Future<Result<void>> cancelAll() async {
+    cancelAllCalled = true;
+    if (shouldFail) return Result.failure('Simulated cancel all error');
+    return Result.success(null);
+  }
+}
+
 late _FakeDataBackupService _fakeBackupService;
 late _FakeSecureApiKeyService _fakeSecureApiKeyService;
 late _FakeStudentIdService _fakeStudentIdService;
+late _FakeNotificationService _fakeNotificationService;
 
 Widget buildProfileScreen({
   ThemeData? theme,
@@ -267,6 +312,7 @@ Widget buildProfileScreen({
       dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
       secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
       studentIdServiceProvider.overrideWithValue(_fakeStudentIdService),
+      notificationServiceProvider.overrideWithValue(_fakeNotificationService),
     ],
     child: MaterialApp(
       theme: theme,
@@ -274,13 +320,16 @@ Widget buildProfileScreen({
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
-      onGenerateRoute: (settings) => MaterialPageRoute(builder: (_) => const Scaffold(body: Text('dashboard'))),
+      onGenerateRoute: (settings) => MaterialPageRoute(
+        builder: (_) => const Scaffold(body: Text('dashboard')),
+      ),
       home: home,
     ),
   );
 }
 
-Future<void> pumpProfileScreen(WidgetTester tester, {
+Future<void> pumpProfileScreen(
+  WidgetTester tester, {
   ThemeData? theme,
   TestNavigatorObserver? navigatorObserver,
   SettingsRepository? repo,
@@ -289,12 +338,14 @@ Future<void> pumpProfileScreen(WidgetTester tester, {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 2000);
   addTearDown(tester.view.reset);
-  await tester.pumpWidget(buildProfileScreen(
-    theme: theme,
-    navigatorObserver: navigatorObserver,
-    repo: repo,
-    home: home,
-  ));
+  await tester.pumpWidget(
+    buildProfileScreen(
+      theme: theme,
+      navigatorObserver: navigatorObserver,
+      repo: repo,
+      home: home,
+    ),
+  );
   await tester.pumpAndSettle();
 }
 
@@ -309,6 +360,7 @@ Widget buildLocaleAwareProfileScreen({SettingsRepository? repo}) {
       dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
       secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
       studentIdServiceProvider.overrideWithValue(_fakeStudentIdService),
+      notificationServiceProvider.overrideWithValue(_fakeNotificationService),
     ],
     child: Consumer(
       builder: (context, ref, _) {
@@ -323,8 +375,10 @@ Widget buildLocaleAwareProfileScreen({SettingsRepository? repo}) {
   );
 }
 
-Future<void> pumpLocaleAwareProfileScreen(WidgetTester tester,
-    {SettingsRepository? repo}) async {
+Future<void> pumpLocaleAwareProfileScreen(
+  WidgetTester tester, {
+  SettingsRepository? repo,
+}) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 2000);
   addTearDown(tester.view.reset);
@@ -347,9 +401,7 @@ class _ProfileHostScreen extends StatelessWidget {
             const Text('HOST SCREEN'),
             ElevatedButton(
               onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const ProfileScreen(),
-                ),
+                MaterialPageRoute<void>(builder: (_) => const ProfileScreen()),
               ),
               child: const Text('open profile'),
             ),
@@ -368,6 +420,7 @@ void main() {
     _fakeBackupService = _FakeDataBackupService();
     _fakeSecureApiKeyService = _FakeSecureApiKeyService();
     _fakeStudentIdService = _FakeStudentIdService();
+    _fakeNotificationService = _FakeNotificationService();
   });
 
   group('ProfileScreen', () {
@@ -390,11 +443,13 @@ void main() {
       await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
       await tester.pumpAndSettle();
 
-      final avatarContainer = find.byWidgetPredicate((w) =>
-          w is Container &&
-          w.decoration != null &&
-          w.decoration is BoxDecoration &&
-          (w.decoration as BoxDecoration).shape == BoxShape.circle);
+      final avatarContainer = find.byWidgetPredicate(
+        (w) =>
+            w is Container &&
+            w.decoration != null &&
+            w.decoration is BoxDecoration &&
+            (w.decoration as BoxDecoration).shape == BoxShape.circle,
+      );
       expect(avatarContainer, findsWidgets);
     });
 
@@ -407,7 +462,9 @@ void main() {
       expect(find.text('Enter your name'), findsOneWidget);
     });
 
-    testWidgets('text fields expose their labels as accessible names', (tester) async {
+    testWidgets('text fields expose their labels as accessible names', (
+      tester,
+    ) async {
       final handle = tester.ensureSemantics();
       await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
       await tester.pumpAndSettle();
@@ -456,7 +513,9 @@ void main() {
       expect(find.text('Notifications'), findsOneWidget);
     });
 
-    testWidgets('shows language dropdown with English and Spanish', (tester) async {
+    testWidgets('shows language dropdown with English and Spanish', (
+      tester,
+    ) async {
       await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
       await tester.pumpAndSettle();
 
@@ -469,7 +528,11 @@ void main() {
       expect(find.text('English'), findsWidgets);
       final spanishFinder = find.text('Spanish');
       final espanolFinder = find.text('Español');
-      expect(spanishFinder.evaluate().isNotEmpty || espanolFinder.evaluate().isNotEmpty, isTrue);
+      expect(
+        spanishFinder.evaluate().isNotEmpty ||
+            espanolFinder.evaluate().isNotEmpty,
+        isTrue,
+      );
     });
 
     testWidgets('shows notifications switch', (tester) async {
@@ -488,7 +551,9 @@ void main() {
       expect(find.textContaining('will permanently remove'), findsOneWidget);
     });
 
-    testWidgets('tapping avatar opens avatar picker bottom sheet', (tester) async {
+    testWidgets('tapping avatar opens avatar picker bottom sheet', (
+      tester,
+    ) async {
       await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
       await tester.pumpAndSettle();
 
@@ -517,20 +582,29 @@ void main() {
         'Star',
         'Work',
       ]) {
-        expect(find.bySemanticsLabel('Select avatar $avatarName'), findsOneWidget);
+        expect(
+          find.bySemanticsLabel('Select avatar $avatarName'),
+          findsOneWidget,
+        );
       }
     });
 
-    testWidgets('avatar picker shows all options as tappable circular buttons', (tester) async {
-      await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
-      await tester.pumpAndSettle();
+    testWidgets(
+      'avatar picker shows all options as tappable circular buttons',
+      (tester) async {
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
 
-      await tester.tap(find.byIcon(Icons.person).first);
-      await tester.pumpAndSettle();
+        await tester.tap(find.byIcon(Icons.person).first);
+        await tester.pumpAndSettle();
 
-      // 16 avatar options, each centered and tappable.
-      expect(find.bySemanticsLabel(RegExp('Select avatar')), findsNWidgets(16));
-    });
+        // 16 avatar options, each centered and tappable.
+        expect(
+          find.bySemanticsLabel(RegExp('Select avatar')),
+          findsNWidgets(16),
+        );
+      },
+    );
 
     testWidgets('tapping cancel on avatar picker closes sheet', (tester) async {
       await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
@@ -571,7 +645,9 @@ void main() {
       expect(find.text('Choose Avatar'), findsNothing);
     });
 
-    testWidgets('shows error snackbar when name is empty on save', (tester) async {
+    testWidgets('shows error snackbar when name is empty on save', (
+      tester,
+    ) async {
       await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
       await tester.pumpAndSettle();
 
@@ -581,7 +657,9 @@ void main() {
       expect(find.text('Name is required'), findsOneWidget);
     });
 
-    testWidgets('shows error snackbar when student ID is non-numeric', (tester) async {
+    testWidgets('shows error snackbar when student ID is non-numeric', (
+      tester,
+    ) async {
       await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
       await tester.pumpAndSettle();
 
@@ -605,8 +683,14 @@ void main() {
       await tester.pump();
 
       // Either loading indicator or immediate success is acceptable
-      final hasProgress = find.byType(CircularProgressIndicator).evaluate().isNotEmpty;
-      final hasSuccess = find.text('Profile saved successfully').evaluate().isNotEmpty;
+      final hasProgress = find
+          .byType(CircularProgressIndicator)
+          .evaluate()
+          .isNotEmpty;
+      final hasSuccess = find
+          .text('Profile saved successfully')
+          .evaluate()
+          .isNotEmpty;
       expect(hasProgress || hasSuccess, isTrue);
     });
 
@@ -617,7 +701,11 @@ void main() {
       await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
       await tester.pumpAndSettle();
 
-      await tester.dragUntilVisible(find.byType(DropdownButton<String>), find.byType(Scrollable).first, const Offset(0, -300));
+      await tester.dragUntilVisible(
+        find.byType(DropdownButton<String>),
+        find.byType(Scrollable).first,
+        const Offset(0, -300),
+      );
       await tester.tap(find.byType(DropdownButton<String>));
       await tester.pumpAndSettle();
 
@@ -634,7 +722,11 @@ void main() {
         }
       }
 
-      expect(find.text('Español').evaluate().isNotEmpty || find.text('Spanish').evaluate().isNotEmpty, isTrue);
+      expect(
+        find.text('Español').evaluate().isNotEmpty ||
+            find.text('Spanish').evaluate().isNotEmpty,
+        isTrue,
+      );
     });
 
     testWidgets('can toggle notifications switch', (tester) async {
@@ -660,7 +752,11 @@ void main() {
       await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
       await tester.pumpAndSettle();
 
-      await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+      await tester.dragUntilVisible(
+        find.text('Delete').first,
+        find.byType(Scrollable).first,
+        const Offset(0, -300),
+      );
       await tester.tap(find.text('Delete').first);
       await tester.pumpAndSettle();
 
@@ -676,7 +772,11 @@ void main() {
       await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
       await tester.pumpAndSettle();
 
-      await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+      await tester.dragUntilVisible(
+        find.text('Delete').first,
+        find.byType(Scrollable).first,
+        const Offset(0, -300),
+      );
       await tester.tap(find.text('Delete').first);
       await tester.pumpAndSettle();
 
@@ -687,14 +787,16 @@ void main() {
     });
 
     testWidgets('loads existing profile data into fields', (tester) async {
-      await fakeRepo.saveProfileData(UserProfile(
-        id: 'test-id',
-        name: 'Jane Doe',
-        avatarIcon: 'Icons.school',
-        learningGoal: 'Learn Flutter',
-        notificationsEnabled: false,
-        language: 'es',
-      ));
+      await fakeRepo.saveProfileData(
+        UserProfile(
+          id: 'test-id',
+          name: 'Jane Doe',
+          avatarIcon: 'Icons.school',
+          learningGoal: 'Learn Flutter',
+          notificationsEnabled: false,
+          language: 'es',
+        ),
+      );
 
       await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
       await tester.pumpAndSettle();
@@ -746,14 +848,19 @@ void main() {
       await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
       await tester.pumpAndSettle();
 
-      await tester.enterText(find.byType(TextField).at(1), 'Master programming');
+      await tester.enterText(
+        find.byType(TextField).at(1),
+        'Master programming',
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('Master programming'), findsOneWidget);
     });
 
     group('Save Verification', () {
-      testWidgets('save triggers repository call with correct data', (tester) async {
+      testWidgets('save triggers repository call with correct data', (
+        tester,
+      ) async {
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
@@ -795,8 +902,14 @@ void main() {
         await tester.tap(find.byIcon(Icons.save));
         await tester.pump();
 
-        final hasProgress = find.byType(CircularProgressIndicator).evaluate().isNotEmpty;
-        final hasSuccess = find.text('Profile saved successfully').evaluate().isNotEmpty;
+        final hasProgress = find
+            .byType(CircularProgressIndicator)
+            .evaluate()
+            .isNotEmpty;
+        final hasSuccess = find
+            .text('Profile saved successfully')
+            .evaluate()
+            .isNotEmpty;
         expect(hasProgress || hasSuccess, isTrue);
       });
     });
@@ -829,7 +942,10 @@ void main() {
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
-        await tester.enterText(find.byType(TextField).first, '  Trimmed User  ');
+        await tester.enterText(
+          find.byType(TextField).first,
+          '  Trimmed User  ',
+        );
         await tester.pumpAndSettle();
 
         await tester.tap(find.byIcon(Icons.save));
@@ -883,16 +999,22 @@ void main() {
         final formatters = textField.inputFormatters ?? [];
         // Check that a LengthLimiting formatter exists (60 chars) – be lenient on string representation
         expect(formatters.isNotEmpty, isTrue);
-        expect(formatters.any((f) => f.toString().contains('LengthLimiting') || f.toString().contains('60')), isTrue);
+        expect(
+          formatters.any(
+            (f) =>
+                f.toString().contains('LengthLimiting') ||
+                f.toString().contains('60'),
+          ),
+          isTrue,
+        );
       });
     });
 
     group('Delete Account Flow', () {
       testWidgets('delete confirmation calls clearProfile', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'delete-test',
-          name: 'Delete Test',
-        ));
+        await fakeRepo.saveProfileData(
+          UserProfile(id: 'delete-test', name: 'Delete Test'),
+        );
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
@@ -900,7 +1022,11 @@ void main() {
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
-        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.dragUntilVisible(
+          find.text('Delete').first,
+          find.byType(Scrollable).first,
+          const Offset(0, -300),
+        );
         await tester.tap(find.text('Delete').first);
         await tester.pumpAndSettle();
 
@@ -918,7 +1044,9 @@ void main() {
       });
 
       for (final brightness in Brightness.values) {
-        testWidgets('delete uses destructive colors in $brightness', (tester) async {
+        testWidgets('delete uses destructive colors in $brightness', (
+          tester,
+        ) async {
           final theme = ThemeData(brightness: brightness);
           await pumpProfileScreen(tester, repo: fakeRepo, theme: theme);
           await tester.tap(find.text('Delete'));
@@ -927,8 +1055,14 @@ void main() {
           final button = tester.widget<FilledButton>(
             find.widgetWithText(FilledButton, 'Delete'),
           );
-          expect(button.style!.backgroundColor!.resolve({}), theme.colorScheme.error);
-          expect(button.style!.foregroundColor!.resolve({}), theme.colorScheme.onError);
+          expect(
+            button.style!.backgroundColor!.resolve({}),
+            theme.colorScheme.error,
+          );
+          expect(
+            button.style!.foregroundColor!.resolve({}),
+            theme.colorScheme.onError,
+          );
         });
       }
 
@@ -939,7 +1073,11 @@ void main() {
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
-        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.dragUntilVisible(
+          find.text('Delete').first,
+          find.byType(Scrollable).first,
+          const Offset(0, -300),
+        );
         await tester.tap(find.text('Delete').first);
         await tester.pumpAndSettle();
 
@@ -951,10 +1089,9 @@ void main() {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
         addTearDown(tester.view.reset);
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'cancel-delete-test',
-          name: 'Cancel Delete Test',
-        ));
+        await fakeRepo.saveProfileData(
+          UserProfile(id: 'cancel-delete-test', name: 'Cancel Delete Test'),
+        );
 
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
@@ -971,19 +1108,231 @@ void main() {
         expect(profileResult.data!.name, equals('Cancel Delete Test'));
       });
 
-      testWidgets('confirming delete purges study data, API keys, settings and profile (#763)', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'purge-test',
-          name: 'Purge Test',
-        ));
+      testWidgets(
+        'confirming delete purges notifications, study data, backup files, API keys, settings and profile (#763, #1837)',
+        (tester) async {
+          await fakeRepo.saveProfileData(
+            UserProfile(id: 'purge-test', name: 'Purge Test'),
+          );
+
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = const Size(800, 2000);
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+          await tester.pumpAndSettle();
+
+          await tester.dragUntilVisible(
+            find.text('Delete').first,
+            find.byType(Scrollable).first,
+            const Offset(0, -300),
+          );
+          await tester.tap(find.text('Delete').first);
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+
+          // Every promised purge step ran, not just the profile clear.
+          expect(_fakeBackupService.clearStudyDataCalled, isTrue);
+          expect(
+            _fakeNotificationService.cancelAllCalled,
+            isTrue,
+            reason: 'OS-scheduled reminders must be cancelled too (#1837)',
+          );
+          expect(
+            _fakeBackupService.purgeBackupFilesCalled,
+            isTrue,
+            reason: 'the unencrypted auto-backup generations are deleted too (#3715)',
+          );
+          expect(
+            _fakeBackupService.purgeOrder,
+            equals(['backup files', 'storage key']),
+            reason: 'backups must be purged before the storage key makes them unreadable',
+          );
+          expect(
+            _fakeBackupService.clearStorageKeyCalled,
+            isTrue,
+            reason: 'the Hive data key is deleted with the account (#1184)',
+          );
+          expect(_fakeSecureApiKeyService.clearAllCalled, isTrue);
+          expect(fakeRepo.clearSettingsCalled, isTrue);
+          final profileResult = await fakeRepo.getProfileData();
+          expect(
+            profileResult.data!.id,
+            equals('default_profile'),
+            reason:
+                'profile was cleared (fake falls back to the default profile)',
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.byType(RestartRequiredScreen),
+            findsOneWidget,
+            reason:
+                'the shell is replaced once the storage key is gone (#3340)',
+          );
+        },
+      );
+
+      testWidgets(
+        'delete-account never returns to the shell on closed storage (#3340)',
+        (tester) async {
+          await fakeRepo.saveProfileData(
+            UserProfile(id: 'restart-test', name: 'Restart Test'),
+          );
+
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = const Size(800, 2000);
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+          await tester.pumpAndSettle();
+
+          await tester.dragUntilVisible(
+            find.text('Delete').first,
+            find.byType(Scrollable).first,
+            const Offset(0, -300),
+          );
+          await tester.tap(find.text('Delete').first);
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+          await tester.pumpAndSettle();
+
+          expect(
+            _fakeBackupService.boxesClosed,
+            isTrue,
+            reason: 'the fake closes storage exactly like HiveInitializer.clearStorageKey',
+          );
+          expect(find.byType(RestartRequiredScreen), findsOneWidget);
+          expect(
+            find.byType(ProfileScreen),
+            findsNothing,
+            reason: 'the shell must not keep running on closed Hive boxes',
+          );
+          expect(
+            find.text('dashboard'),
+            findsNothing,
+            reason: 'no box-backed screen is pushed after the purge',
+          );
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'no unhandled HiveError surfaces to the user',
+          );
+        },
+      );
+
+      testWidgets(
+        'successful delete resets in-memory credential and settings providers (#2639)',
+        (tester) async {
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = const Size(800, 2000);
+          await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+          await tester.pumpAndSettle();
+
+          final container = ProviderScope.containerOf(
+            tester.element(find.byType(ProfileScreen)),
+          );
+          // Seed the live state a signed-in account would have in memory.
+          container.read(apiKeyProvider.notifier).state = const ApiCredential(
+            'live-key',
+          );
+          container.read(selectedModelProvider.notifier).state = 'live-model';
+          container.read(backupApiKeyProvider.notifier).state =
+              const ApiCredential('backup-key');
+          container.read(backupModelProvider.notifier).state = 'backup-model';
+          final settingsNotifierBefore = container.read(
+            settingsProvider.notifier,
+          );
+
+          await tester.dragUntilVisible(
+            find.text('Delete').first,
+            find.byType(Scrollable).first,
+            const Offset(0, -300),
+          );
+          await tester.tap(find.text('Delete').first);
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+          await tester.pumpAndSettle();
+
+          expect(
+            container.read(apiKeyProvider).isEmpty,
+            isTrue,
+            reason: 'the deleted account key must not stay usable in memory',
+          );
+          expect(container.read(selectedModelProvider), isEmpty);
+          expect(container.read(backupApiKeyProvider).isEmpty, isTrue);
+          expect(container.read(backupModelProvider), isEmpty);
+          expect(
+            container.read(settingsProvider.notifier),
+            isNot(same(settingsNotifierBefore)),
+            reason: 'settingsProvider is invalidated so it rebuilds from cleared storage',
+          );
+        },
+      );
+
+      testWidgets(
+        'delete-account purge resets the live LLM configuration (#1375)',
+        (tester) async {
+          await fakeRepo.saveProfileData(
+            UserProfile(id: 'purge-cred-test', name: 'Purge Cred Test'),
+          );
+
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = const Size(800, 2000);
+          await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+          await tester.pumpAndSettle();
+
+          final container = ProviderScope.containerOf(
+            tester.element(find.byType(ProfileScreen)),
+          );
+          container.read(apiKeyProvider.notifier).state = const ApiCredential(
+            'sk-to-delete',
+          );
+          container.read(selectedModelProvider.notifier).state =
+              'model-to-delete';
+          expect(
+            container.read(llmServiceProvider).config.apiKey,
+            'sk-to-delete',
+          );
+
+          await tester.dragUntilVisible(
+            find.text('Delete').first,
+            find.byType(Scrollable).first,
+            const Offset(0, -300),
+          );
+          await tester.tap(find.text('Delete').first);
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+          await tester.pumpAndSettle();
+
+          expect(container.read(apiKeyProvider).isEmpty, isTrue);
+          expect(container.read(selectedModelProvider), isEmpty);
+          // Behavioural assertion: the service was rebuilt without the key, so
+          // it cannot keep using the deleted credential until restart.
+          expect(container.read(llmServiceProvider).config.apiKey, isEmpty);
+        },
+      );
+
+      testWidgets('confirming delete resets the student identity (#1481)', (
+        tester,
+      ) async {
+        await fakeRepo.saveProfileData(
+          UserProfile(id: 'identity-purge-test', name: 'Identity Purge Test'),
+        );
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
-        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
-        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.dragUntilVisible(
+          find.text('Delete').first,
+          find.byType(Scrollable).first,
+          const Offset(0, -300),
+        );
         await tester.tap(find.text('Delete').first);
         await tester.pumpAndSettle();
 
@@ -991,206 +1340,177 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
 
-        // Every promised purge step ran, not just the profile clear.
-        expect(_fakeBackupService.clearStudyDataCalled, isTrue);
         expect(
-          _fakeBackupService.purgeBackupFilesCalled,
+          _fakeStudentIdService.resetCalled,
           isTrue,
-          reason:
-              'the unencrypted auto-backup generations are deleted too (#3715)',
+          reason: 'a pre-deletion backup must not match the next account',
         );
-        expect(
-          _fakeBackupService.purgeOrder,
-          equals(['backup files', 'storage key']),
-          reason:
-              'backups must be purged before the storage key makes them unreadable',
-        );
-        expect(_fakeBackupService.clearStorageKeyCalled, isTrue,
-            reason: 'the Hive data key is deleted with the account (#1184)');
-        expect(_fakeSecureApiKeyService.clearAllCalled, isTrue);
-        expect(fakeRepo.clearSettingsCalled, isTrue);
-        final profileResult = await fakeRepo.getProfileData();
-        expect(profileResult.data!.id, equals('default_profile'),
-            reason: 'profile was cleared (fake falls back to the default profile)');
-        await tester.pumpAndSettle();
-        expect(find.byType(RestartRequiredScreen), findsOneWidget,
-            reason: 'the shell is replaced once the storage key is gone (#3340)');
-      });
-
-      testWidgets('delete-account never returns to the shell on closed storage (#3340)', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'restart-test',
-          name: 'Restart Test',
-        ));
-
-        tester.view.devicePixelRatio = 1.0;
-        tester.view.physicalSize = const Size(800, 2000);
-        addTearDown(tester.view.reset);
-        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
-        await tester.pumpAndSettle();
-
-        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
-        await tester.tap(find.text('Delete').first);
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
-        await tester.pumpAndSettle();
-
-        expect(_fakeBackupService.boxesClosed, isTrue,
-            reason: 'the fake closes storage exactly like HiveInitializer.clearStorageKey');
-        expect(find.byType(RestartRequiredScreen), findsOneWidget);
-        expect(find.byType(ProfileScreen), findsNothing,
-            reason: 'the shell must not keep running on closed Hive boxes');
-        expect(find.text('dashboard'), findsNothing,
-            reason: 'no box-backed screen is pushed after the purge');
-        expect(tester.takeException(), isNull,
-            reason: 'no unhandled HiveError surfaces to the user');
-      });
-
-      testWidgets('successful delete resets in-memory credential and settings providers (#2639)', (tester) async {
-        tester.view.devicePixelRatio = 1.0;
-        tester.view.physicalSize = const Size(800, 2000);
-        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
-        await tester.pumpAndSettle();
-
-        final container = ProviderScope.containerOf(
-          tester.element(find.byType(ProfileScreen)),
-        );
-        // Seed the live state a signed-in account would have in memory.
-        container.read(apiKeyProvider.notifier).state = const ApiCredential('live-key');
-        container.read(selectedModelProvider.notifier).state = 'live-model';
-        container.read(backupApiKeyProvider.notifier).state = const ApiCredential('backup-key');
-        container.read(backupModelProvider.notifier).state = 'backup-model';
-        final settingsNotifierBefore = container.read(settingsProvider.notifier);
-
-        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
-        await tester.tap(find.text('Delete').first);
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
-        await tester.pumpAndSettle();
-
-        expect(container.read(apiKeyProvider).isEmpty, isTrue,
-            reason: 'the deleted account key must not stay usable in memory');
-        expect(container.read(selectedModelProvider), isEmpty);
-        expect(container.read(backupApiKeyProvider).isEmpty, isTrue);
-        expect(container.read(backupModelProvider), isEmpty);
-        expect(container.read(settingsProvider.notifier), isNot(same(settingsNotifierBefore)),
-            reason: 'settingsProvider is invalidated so it rebuilds from cleared storage');
-      });
-
-      testWidgets('delete-account purge resets the live LLM configuration (#1375)', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'purge-cred-test',
-          name: 'Purge Cred Test',
-        ));
-
-        tester.view.devicePixelRatio = 1.0;
-        tester.view.physicalSize = const Size(800, 2000);
-        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
-        await tester.pumpAndSettle();
-
-        final container = ProviderScope.containerOf(
-          tester.element(find.byType(ProfileScreen)),
-        );
-        container.read(apiKeyProvider.notifier).state =
-            const ApiCredential('sk-to-delete');
-        container.read(selectedModelProvider.notifier).state = 'model-to-delete';
-        expect(container.read(llmServiceProvider).config.apiKey, 'sk-to-delete');
-
-        await tester.dragUntilVisible(find.text('Delete').first,
-            find.byType(Scrollable).first, const Offset(0, -300));
-        await tester.tap(find.text('Delete').first);
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
-        await tester.pumpAndSettle();
-
-        expect(container.read(apiKeyProvider).isEmpty, isTrue);
-        expect(container.read(selectedModelProvider), isEmpty);
-        // Behavioural assertion: the service was rebuilt without the key, so
-        // it cannot keep using the deleted credential until restart.
-        expect(container.read(llmServiceProvider).config.apiKey, isEmpty);
-      });
-
-      testWidgets('confirming delete resets the student identity (#1481)', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'identity-purge-test',
-          name: 'Identity Purge Test',
-        ));
-
-        tester.view.devicePixelRatio = 1.0;
-        tester.view.physicalSize = const Size(800, 2000);
-        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
-        await tester.pumpAndSettle();
-
-        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
-        await tester.tap(find.text('Delete').first);
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
-
-        expect(_fakeStudentIdService.resetCalled, isTrue,
-            reason: 'a pre-deletion backup must not match the next account');
         await tester.pumpAndSettle();
       });
 
-      testWidgets('failed student-identity reset keeps the dialog open (#1481)', (tester) async {
-        _fakeStudentIdService.shouldFail = true;
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'identity-fail-test',
-          name: 'Identity Fail Test',
-        ));
+      testWidgets(
+        'failed student-identity reset keeps the dialog open (#1481)',
+        (tester) async {
+          _fakeStudentIdService.shouldFail = true;
+          await fakeRepo.saveProfileData(
+            UserProfile(id: 'identity-fail-test', name: 'Identity Fail Test'),
+          );
 
-        tester.view.devicePixelRatio = 1.0;
-        tester.view.physicalSize = const Size(800, 2000);
-        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
-        await tester.pumpAndSettle();
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = const Size(800, 2000);
+          await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+          await tester.pumpAndSettle();
 
-        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
-        await tester.tap(find.text('Delete').first);
-        await tester.pumpAndSettle();
+          await tester.dragUntilVisible(
+            find.text('Delete').first,
+            find.byType(Scrollable).first,
+            const Offset(0, -300),
+          );
+          await tester.tap(find.text('Delete').first);
+          await tester.pumpAndSettle();
 
-        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
-        await tester.pumpAndSettle();
+          await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+          await tester.pumpAndSettle();
 
-        expect(find.textContaining('Are you sure'), findsOneWidget,
-            reason: 'dialog stays open when the identity reset fails');
-        expect(find.text('Something went wrong'), findsOneWidget);
-        expect(find.text('Profile deleted successfully'), findsNothing);
-      });
+          expect(
+            find.textContaining('Are you sure'),
+            findsOneWidget,
+            reason: 'dialog stays open when the identity reset fails',
+          );
+          expect(
+            find.text(
+              'Partially deleted. Already deleted: notifications, study data, backup files, API keys, settings, profile. '
+              'Still present: student identity, storage key. Retry to delete the rest.',
+            ),
+            findsOneWidget,
+          );
+          expect(find.text('Profile deleted successfully'), findsNothing);
+        },
+      );
 
-      testWidgets('failed purge keeps the dialog open and shows an error (#763)', (tester) async {
-        _fakeBackupService.shouldFail = true;
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'purge-fail-test',
-          name: 'Purge Fail Test',
-        ));
+      testWidgets(
+        'mid-sequence purge failure reports what was deleted and what remains (#763, #1816)',
+        (tester) async {
+          _fakeBackupService.shouldFail = true;
+          await fakeRepo.saveProfileData(
+            UserProfile(id: 'purge-fail-test', name: 'Purge Fail Test'),
+          );
 
-        tester.view.devicePixelRatio = 1.0;
-        tester.view.physicalSize = const Size(800, 2000);
-        addTearDown(tester.view.reset);
-        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
-        await tester.pumpAndSettle();
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = const Size(800, 2000);
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+          await tester.pumpAndSettle();
 
-        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
-        await tester.tap(find.text('Delete').first);
-        await tester.pumpAndSettle();
+          await tester.dragUntilVisible(
+            find.text('Delete').first,
+            find.byType(Scrollable).first,
+            const Offset(0, -300),
+          );
+          await tester.tap(find.text('Delete').first);
+          await tester.pumpAndSettle();
 
-        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
-        await tester.pumpAndSettle();
+          await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+          await tester.pumpAndSettle();
 
-        expect(find.textContaining('Are you sure'), findsOneWidget,
-            reason: 'dialog stays open on purge failure');
-        expect(find.text('Something went wrong'), findsOneWidget);
-        expect(_fakeSecureApiKeyService.clearAllCalled, isFalse,
-            reason: 'purge stops at the first failing step');
-        final profileResult = await fakeRepo.getProfileData();
-        expect(profileResult.data!.name, equals('Purge Fail Test'),
-            reason: 'profile is untouched when an earlier purge step fails');
-      });
+          expect(
+            find.textContaining('Are you sure'),
+            findsOneWidget,
+            reason: 'dialog stays open on purge failure',
+          );
+          expect(
+            find.text(
+              'Partially deleted. Already deleted: notifications, backup files, API keys, settings. '
+              'Still present: study data, profile, student identity, storage key. Retry to delete the rest.',
+            ),
+            findsOneWidget,
+          );
+          expect(
+            _fakeSecureApiKeyService.clearAllCalled,
+            isTrue,
+            reason: 'later steps are still attempted (#1816)',
+          );
+          final profileResult = await fakeRepo.getProfileData();
+          expect(
+            profileResult.data!.name,
+            equals('Purge Fail Test'),
+            reason: 'profile is kept until every data step succeeds',
+          );
+        },
+      );
+
+      testWidgets(
+        'failure at the settings step reports deleted data and remaining steps (#1816)',
+        (tester) async {
+          fakeRepo.setFailOnClearSettings(true);
+          await fakeRepo.saveProfileData(
+            UserProfile(id: 'settings-fail-test', name: 'Settings Fail Test'),
+          );
+
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = const Size(800, 2000);
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+          await tester.pumpAndSettle();
+
+          await tester.dragUntilVisible(
+            find.text('Delete').first,
+            find.byType(Scrollable).first,
+            const Offset(0, -300),
+          );
+          await tester.tap(find.text('Delete').first);
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+          await tester.pumpAndSettle();
+
+          expect(
+            find.text(
+              'Partially deleted. Already deleted: notifications, study data, backup files, API keys. '
+              'Still present: settings, profile, student identity, storage key. Retry to delete the rest.',
+            ),
+            findsOneWidget,
+          );
+          final profileResult = await fakeRepo.getProfileData();
+          expect(profileResult.data!.name, equals('Settings Fail Test'));
+        },
+      );
+
+      testWidgets(
+        'cancelAll failure is reported instead of a successful delete (#1837)',
+        (tester) async {
+          _fakeNotificationService.shouldFail = true;
+          await fakeRepo.saveProfileData(
+            UserProfile(id: 'notif-fail-test', name: 'Notification Fail Test'),
+          );
+
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = const Size(800, 2000);
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+          await tester.pumpAndSettle();
+
+          await tester.dragUntilVisible(
+            find.text('Delete').first,
+            find.byType(Scrollable).first,
+            const Offset(0, -300),
+          );
+          await tester.tap(find.text('Delete').first);
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+          await tester.pumpAndSettle();
+
+          expect(find.text('Profile deleted successfully'), findsNothing);
+          expect(
+            find.text(
+              'Partially deleted. Already deleted: study data, backup files, API keys, settings. '
+              'Still present: notifications, profile, student identity, storage key. Retry to delete the rest.',
+            ),
+            findsOneWidget,
+          );
+        },
+      );
 
       testWidgets(
         'failed backup purge keeps the dialog open and skips the storage key (#3715)',
@@ -1225,7 +1545,13 @@ void main() {
             findsOneWidget,
             reason: 'dialog stays open on purge failure',
           );
-          expect(find.text('Something went wrong'), findsOneWidget);
+          expect(
+            find.text(
+              'Partially deleted. Already deleted: notifications, study data, API keys, settings. '
+              'Still present: backup files, profile, student identity, storage key. Retry to delete the rest.',
+            ),
+            findsOneWidget,
+          );
           expect(
             _fakeBackupService.clearStorageKeyCalled,
             isFalse,
@@ -1241,33 +1567,48 @@ void main() {
         },
       );
 
-      testWidgets('failing clearProfile shows localized error and keeps dialog open (#858)', (tester) async {
-        fakeRepo.setThrowOnClear(true);
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'clear-fail-test',
-          name: 'Clear Fail Test',
-        ));
+      testWidgets(
+        'failing clearProfile reports the remaining profile and keeps dialog open (#858)',
+        (tester) async {
+          fakeRepo.setThrowOnClear(true);
+          await fakeRepo.saveProfileData(
+            UserProfile(id: 'clear-fail-test', name: 'Clear Fail Test'),
+          );
 
-        tester.view.devicePixelRatio = 1.0;
-        tester.view.physicalSize = const Size(800, 2000);
-        addTearDown(tester.view.reset);
-        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
-        await tester.pumpAndSettle();
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = const Size(800, 2000);
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+          await tester.pumpAndSettle();
 
-        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
-        await tester.tap(find.text('Delete').first);
-        await tester.pumpAndSettle();
+          await tester.dragUntilVisible(
+            find.text('Delete').first,
+            find.byType(Scrollable).first,
+            const Offset(0, -300),
+          );
+          await tester.tap(find.text('Delete').first);
+          await tester.pumpAndSettle();
 
-        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
-        await tester.pumpAndSettle();
+          await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+          await tester.pumpAndSettle();
 
-        // Localized error feedback (not silent), dialog stays open so the
-        // tap does not look like a successful delete.
-        expect(find.text('Something went wrong'), findsOneWidget);
-        expect(find.text('Profile deleted successfully'), findsNothing);
-        expect(find.textContaining('Are you sure'), findsOneWidget,
-            reason: 'dialog stays open on clearProfile failure');
-      });
+          // Localized error feedback (not silent), dialog stays open so the
+          // tap does not look like a successful delete.
+          expect(
+            find.text(
+              'Partially deleted. Already deleted: notifications, study data, backup files, API keys, settings. '
+              'Still present: profile, student identity, storage key. Retry to delete the rest.',
+            ),
+            findsOneWidget,
+          );
+          expect(find.text('Profile deleted successfully'), findsNothing);
+          expect(
+            find.textContaining('Are you sure'),
+            findsOneWidget,
+            reason: 'dialog stays open on clearProfile failure',
+          );
+        },
+      );
 
       testWidgets('delete button has danger styling', (tester) async {
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
@@ -1283,11 +1624,9 @@ void main() {
 
     group('Language Switch Side Effects', () {
       testWidgets('language dropdown shows current language', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'lang-test',
-          name: 'Lang User',
-          language: 'es',
-        ));
+        await fakeRepo.saveProfileData(
+          UserProfile(id: 'lang-test', name: 'Lang User', language: 'es'),
+        );
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
@@ -1299,11 +1638,13 @@ void main() {
       });
 
       testWidgets('can switch from Spanish to English', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'lang-switch-test',
-          name: 'Switch User',
-          language: 'es',
-        ));
+        await fakeRepo.saveProfileData(
+          UserProfile(
+            id: 'lang-switch-test',
+            name: 'Switch User',
+            language: 'es',
+          ),
+        );
 
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
@@ -1317,232 +1658,284 @@ void main() {
         expect(find.text('English'), findsWidgets);
       });
 
-      testWidgets('backing out after changing language keeps the persisted locale (#2076/#418)',
-          (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'lang-back-test',
-          name: 'Back User',
-          language: 'es',
-        ));
+      testWidgets(
+        'backing out after changing language keeps the persisted locale (#2076/#418)',
+        (tester) async {
+          await fakeRepo.saveProfileData(
+            UserProfile(
+              id: 'lang-back-test',
+              name: 'Back User',
+              language: 'es',
+            ),
+          );
 
-        tester.view.devicePixelRatio = 1.0;
-        tester.view.physicalSize = const Size(800, 2000);
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = const Size(800, 2000);
 
-        final container = ProviderContainer(overrides: [
-          localeProvider.overrideWith((ref) => const Locale('en')),
-          settingsRepositoryProvider.overrideWithValue(fakeRepo),
-          dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
-          secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
-        ]);
-        addTearDown(container.dispose);
+          final container = ProviderContainer(
+            overrides: [
+              localeProvider.overrideWith((ref) => const Locale('en')),
+              settingsRepositoryProvider.overrideWithValue(fakeRepo),
+              dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
+              secureApiKeyServiceProvider.overrideWithValue(
+                _fakeSecureApiKeyService,
+              ),
+            ],
+          );
+          addTearDown(container.dispose);
 
-        await tester.pumpWidget(UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp(
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            locale: const Locale('en'),
-            home: Builder(
-              builder: (context) => Scaffold(
-                body: Center(
-                  child: ElevatedButton(
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const ProfileScreen()),
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                localizationsDelegates: AppLocalizations.localizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                locale: const Locale('en'),
+                home: Builder(
+                  builder: (context) => Scaffold(
+                    body: Center(
+                      child: ElevatedButton(
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const ProfileScreen(),
+                          ),
+                        ),
+                        child: const Text('open profile'),
+                      ),
                     ),
-                    child: const Text('open profile'),
                   ),
                 ),
               ),
             ),
-          ),
-        ));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('open profile'));
-        await tester.pumpAndSettle();
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('open profile'));
+          await tester.pumpAndSettle();
 
-        // Loading the screen applies the persisted profile language.
-        expect(container.read(localeProvider).languageCode, 'es');
+          // Loading the screen applies the persisted profile language.
+          expect(container.read(localeProvider).languageCode, 'es');
 
-        await tester.dragUntilVisible(find.byType(DropdownButton<String>), find.byType(Scrollable).first, const Offset(0, -300));
-        await tester.tap(find.byType(DropdownButton<String>));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('English').last);
-        await tester.pumpAndSettle();
-        expect(container.read(localeProvider).languageCode, 'en');
-        // The choice is persisted immediately, without pressing Save.
-        expect((await fakeRepo.getProfileData()).data!.language, 'en');
+          await tester.dragUntilVisible(
+            find.byType(DropdownButton<String>),
+            find.byType(Scrollable).first,
+            const Offset(0, -300),
+          );
+          await tester.tap(find.byType(DropdownButton<String>));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('English').last);
+          await tester.pumpAndSettle();
+          expect(container.read(localeProvider).languageCode, 'en');
+          // The choice is persisted immediately, without pressing Save.
+          expect((await fakeRepo.getProfileData()).data!.language, 'en');
 
-        // Leaving the screen keeps the language: there is no preview left
-        // to revert because the write already happened.
-        await tester.pageBack();
-        await tester.pumpAndSettle();
+          // Leaving the screen keeps the language: there is no preview left
+          // to revert because the write already happened.
+          await tester.pageBack();
+          await tester.pumpAndSettle();
 
-        expect(container.read(localeProvider).languageCode, 'en');
-        expect((await fakeRepo.getProfileData()).data!.language, 'en');
-      });
+          expect(container.read(localeProvider).languageCode, 'en');
+          expect((await fakeRepo.getProfileData()).data!.language, 'en');
+        },
+      );
 
-      testWidgets('failed language persist reverts the preview and reports it (#418)',
-          (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'lang-fail-test',
-          name: 'Fail User',
-          language: 'es',
-        ));
-        fakeRepo.setSaveReturnsFailure(true);
-        addTearDown(() => fakeRepo.setSaveReturnsFailure(false));
+      testWidgets(
+        'failed language persist reverts the preview and reports it (#418)',
+        (tester) async {
+          await fakeRepo.saveProfileData(
+            UserProfile(
+              id: 'lang-fail-test',
+              name: 'Fail User',
+              language: 'es',
+            ),
+          );
+          fakeRepo.setSaveReturnsFailure(true);
+          addTearDown(() => fakeRepo.setSaveReturnsFailure(false));
 
-        tester.view.devicePixelRatio = 1.0;
-        tester.view.physicalSize = const Size(800, 2000);
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = const Size(800, 2000);
 
-        final container = ProviderContainer(overrides: [
-          localeProvider.overrideWith((ref) => const Locale('en')),
-          settingsRepositoryProvider.overrideWithValue(fakeRepo),
-          dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
-          secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
-        ]);
-        addTearDown(container.dispose);
+          final container = ProviderContainer(
+            overrides: [
+              localeProvider.overrideWith((ref) => const Locale('en')),
+              settingsRepositoryProvider.overrideWithValue(fakeRepo),
+              dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
+              secureApiKeyServiceProvider.overrideWithValue(
+                _fakeSecureApiKeyService,
+              ),
+            ],
+          );
+          addTearDown(container.dispose);
 
-        await tester.pumpWidget(UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp(
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            locale: const Locale('en'),
-            home: const ProfileScreen(),
-          ),
-        ));
-        await tester.pumpAndSettle();
-        expect(container.read(localeProvider).languageCode, 'es');
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                localizationsDelegates: AppLocalizations.localizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                locale: const Locale('en'),
+                home: const ProfileScreen(),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(container.read(localeProvider).languageCode, 'es');
 
-        await tester.dragUntilVisible(find.byType(DropdownButton<String>), find.byType(Scrollable).first, const Offset(0, -300));
-        await tester.tap(find.byType(DropdownButton<String>));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('English').last);
-        await tester.pumpAndSettle();
+          await tester.dragUntilVisible(
+            find.byType(DropdownButton<String>),
+            find.byType(Scrollable).first,
+            const Offset(0, -300),
+          );
+          await tester.tap(find.byType(DropdownButton<String>));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('English').last);
+          await tester.pumpAndSettle();
 
-        // The failed write reverts both the preview and the dropdown value.
-        expect(container.read(localeProvider).languageCode, 'es');
-        expect((await fakeRepo.getProfileData()).data!.language, 'es');
-        expect(find.text('Something went wrong'), findsOneWidget);
-      });
+          // The failed write reverts both the preview and the dropdown value.
+          expect(container.read(localeProvider).languageCode, 'es');
+          expect((await fakeRepo.getProfileData()).data!.language, 'es');
+          expect(find.text('Something went wrong'), findsOneWidget);
+        },
+      );
 
-      testWidgets('language change during a pending save keeps both edits (#418)',
-          (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'lang-race-test',
-          name: 'Alice',
-          language: 'en',
-        ));
+      testWidgets(
+        'language change during a pending save keeps both edits (#418)',
+        (tester) async {
+          await fakeRepo.saveProfileData(
+            UserProfile(id: 'lang-race-test', name: 'Alice', language: 'en'),
+          );
 
-        tester.view.devicePixelRatio = 1.0;
-        tester.view.physicalSize = const Size(800, 2000);
-        addTearDown(tester.view.reset);
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = const Size(800, 2000);
+          addTearDown(tester.view.reset);
 
-        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
-        await tester.pumpAndSettle();
+          await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+          await tester.pumpAndSettle();
 
-        await tester.enterText(find.byType(TextField).first, 'Bob');
-        await tester.pumpAndSettle();
+          await tester.enterText(find.byType(TextField).first, 'Bob');
+          await tester.pumpAndSettle();
 
-        // Save is in flight when the language is changed: the language write
-        // is queued behind it and must merge onto the saved record.
-        fakeRepo.holdNextSave();
-        await tester.tap(find.byIcon(Icons.save));
-        await tester.pump();
+          // Save is in flight when the language is changed: the language write
+          // is queued behind it and must merge onto the saved record.
+          fakeRepo.holdNextSave();
+          await tester.tap(find.byIcon(Icons.save));
+          await tester.pump();
 
-        await tester.dragUntilVisible(find.byType(DropdownButton<String>), find.byType(Scrollable).first, const Offset(0, -300));
-        await tester.tap(find.byType(DropdownButton<String>));
-        // The save spinner is still animating, so settle is impossible here;
-        // a bounded pump is enough for the menu to open.
-        await tester.pump(const Duration(milliseconds: 400));
-        await tester.tap(find.text('Español').last);
-        await tester.pump();
+          await tester.dragUntilVisible(
+            find.byType(DropdownButton<String>),
+            find.byType(Scrollable).first,
+            const Offset(0, -300),
+          );
+          await tester.tap(find.byType(DropdownButton<String>));
+          // The save spinner is still animating, so settle is impossible here;
+          // a bounded pump is enough for the menu to open.
+          await tester.pump(const Duration(milliseconds: 400));
+          await tester.tap(find.text('Español').last);
+          await tester.pump();
 
-        fakeRepo.releaseHeldSave();
-        await tester.pumpAndSettle();
+          fakeRepo.releaseHeldSave();
+          await tester.pumpAndSettle();
 
-        // Neither write may clobber the other: a snapshot-based language
-        // update would restore the pre-save name 'Alice'.
-        expect(fakeRepo.currentProfile!.name, equals('Bob'));
-        expect(fakeRepo.currentProfile!.language, equals('es'));
-      });
+          // Neither write may clobber the other: a snapshot-based language
+          // update would restore the pre-save name 'Alice'.
+          expect(fakeRepo.currentProfile!.name, equals('Bob'));
+          expect(fakeRepo.currentProfile!.language, equals('es'));
+        },
+      );
 
-      testWidgets('failed language persist after leaving the screen still reverts the locale (#418)',
-          (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'lang-pop-test',
-          name: 'Pop User',
-          language: 'es',
-        ));
+      testWidgets(
+        'failed language persist after leaving the screen still reverts the locale (#418)',
+        (tester) async {
+          await fakeRepo.saveProfileData(
+            UserProfile(id: 'lang-pop-test', name: 'Pop User', language: 'es'),
+          );
 
-        tester.view.devicePixelRatio = 1.0;
-        tester.view.physicalSize = const Size(800, 2000);
-        addTearDown(tester.view.reset);
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = const Size(800, 2000);
+          addTearDown(tester.view.reset);
 
-        final container = ProviderContainer(overrides: [
-          localeProvider.overrideWith((ref) => const Locale('en')),
-          settingsRepositoryProvider.overrideWithValue(fakeRepo),
-          dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
-          secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
-        ]);
-        addTearDown(container.dispose);
+          final container = ProviderContainer(
+            overrides: [
+              localeProvider.overrideWith((ref) => const Locale('en')),
+              settingsRepositoryProvider.overrideWithValue(fakeRepo),
+              dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
+              secureApiKeyServiceProvider.overrideWithValue(
+                _fakeSecureApiKeyService,
+              ),
+            ],
+          );
+          addTearDown(container.dispose);
 
-        await tester.pumpWidget(UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp(
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            locale: const Locale('en'),
-            home: Builder(
-              builder: (context) => Scaffold(
-                body: Center(
-                  child: ElevatedButton(
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const ProfileScreen()),
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                localizationsDelegates: AppLocalizations.localizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                locale: const Locale('en'),
+                home: Builder(
+                  builder: (context) => Scaffold(
+                    body: Center(
+                      child: ElevatedButton(
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const ProfileScreen(),
+                          ),
+                        ),
+                        child: const Text('open profile'),
+                      ),
                     ),
-                    child: const Text('open profile'),
                   ),
                 ),
               ),
             ),
-          ),
-        ));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('open profile'));
-        await tester.pumpAndSettle();
-        expect(container.read(localeProvider).languageCode, 'es');
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('open profile'));
+          await tester.pumpAndSettle();
+          expect(container.read(localeProvider).languageCode, 'es');
 
-        fakeRepo.holdNextLanguageUpdate();
-        await tester.dragUntilVisible(find.byType(DropdownButton<String>), find.byType(Scrollable).first, const Offset(0, -300));
-        await tester.tap(find.byType(DropdownButton<String>));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('English').last);
-        await tester.pump();
-        expect(container.read(localeProvider).languageCode, 'en');
+          fakeRepo.holdNextLanguageUpdate();
+          await tester.dragUntilVisible(
+            find.byType(DropdownButton<String>),
+            find.byType(Scrollable).first,
+            const Offset(0, -300),
+          );
+          await tester.tap(find.byType(DropdownButton<String>));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('English').last);
+          await tester.pump();
+          expect(container.read(localeProvider).languageCode, 'en');
 
-        await tester.pageBack();
-        await tester.pumpAndSettle();
+          await tester.pageBack();
+          await tester.pumpAndSettle();
 
-        fakeRepo.completeHeldLanguageUpdate(Result.failure('Simulated language failure'));
-        await tester.pumpAndSettle();
+          fakeRepo.completeHeldLanguageUpdate(
+            Result.failure('Simulated language failure'),
+          );
+          await tester.pumpAndSettle();
 
-        // The screen is gone, but the app-wide locale must not keep the
-        // unpersisted preview: it reverts even when the widget is unmounted.
-        expect(container.read(localeProvider).languageCode, 'es');
-        expect((await fakeRepo.getProfileData()).data!.language, equals('es'));
-      });
-
+          // The screen is gone, but the app-wide locale must not keep the
+          // unpersisted preview: it reverts even when the widget is unmounted.
+          expect(container.read(localeProvider).languageCode, 'es');
+          expect(
+            (await fakeRepo.getProfileData()).data!.language,
+            equals('es'),
+          );
+        },
+      );
     });
 
     group('Notifications Toggle', () {
       testWidgets('notifications can be enabled', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'notif-test',
-          name: 'Notif User',
-          notificationsEnabled: false,
-        ));
+        await fakeRepo.saveProfileData(
+          UserProfile(
+            id: 'notif-test',
+            name: 'Notif User',
+            notificationsEnabled: false,
+          ),
+        );
         // The switch reflects the effective SettingsBox gate (#2644).
         fakeRepo.seedStudyRemindersEnabled(false);
 
@@ -1618,7 +2011,9 @@ void main() {
         }
       });
 
-      testWidgets('selected avatar is reflected in picker selection state', (tester) async {
+      testWidgets('selected avatar is reflected in picker selection state', (
+        tester,
+      ) async {
         await pumpProfileScreen(tester, repo: fakeRepo);
 
         await tester.tap(find.byKey(const Key('avatarPickerTrigger')));
@@ -1681,8 +2076,12 @@ void main() {
       testWidgets('save triggers back navigation via pop', (tester) async {
         final navigatorObserver = TestNavigatorObserver();
         final repo = _FakeSettingsRepository();
-        await repo.saveProfileData(UserProfile(id: 'nav-test', name: 'Nav User'));
-        await tester.pumpWidget(buildProfileScreen(navigatorObserver: navigatorObserver, repo: repo));
+        await repo.saveProfileData(
+          UserProfile(id: 'nav-test', name: 'Nav User'),
+        );
+        await tester.pumpWidget(
+          buildProfileScreen(navigatorObserver: navigatorObserver, repo: repo),
+        );
         await tester.pumpAndSettle();
 
         await tester.enterText(find.byType(TextField).first, 'Test User');
@@ -1694,59 +2093,64 @@ void main() {
         expect(navigatorObserver.poppedRoutes, isNotEmpty);
       });
 
-      testWidgets('save completing after leaving does not pop the screen below (#1880)', (tester) async {
-        tester.view.devicePixelRatio = 1.0;
-        tester.view.physicalSize = const Size(800, 2000);
-        addTearDown(tester.view.resetPhysicalSize);
+      testWidgets(
+        'save completing after leaving does not pop the screen below (#1880)',
+        (tester) async {
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = const Size(800, 2000);
+          addTearDown(tester.view.resetPhysicalSize);
 
-        final gate = Completer<void>();
-        fakeRepo.saveGate = gate;
-        addTearDown(() {
-          fakeRepo.saveGate = null;
-          if (!gate.isCompleted) gate.complete();
-        });
+          final gate = Completer<void>();
+          fakeRepo.saveGate = gate;
+          addTearDown(() {
+            fakeRepo.saveGate = null;
+            if (!gate.isCompleted) gate.complete();
+          });
 
-        await tester.pumpWidget(buildProfileScreen(
-          repo: fakeRepo,
-          home: const _ProfileHostScreen(),
-        ));
-        await tester.pumpAndSettle();
+          await tester.pumpWidget(
+            buildProfileScreen(
+              repo: fakeRepo,
+              home: const _ProfileHostScreen(),
+            ),
+          );
+          await tester.pumpAndSettle();
 
-        await tester.tap(find.text('open profile'));
-        await tester.pumpAndSettle();
-        expect(find.byType(ProfileScreen), findsOneWidget);
+          await tester.tap(find.text('open profile'));
+          await tester.pumpAndSettle();
+          expect(find.byType(ProfileScreen), findsOneWidget);
 
-        await tester.enterText(find.byType(TextField).first, 'Mid Save User');
-        await tester.pump();
+          await tester.enterText(find.byType(TextField).first, 'Mid Save User');
+          await tester.pump();
 
-        await tester.tap(find.byIcon(Icons.save));
-        await tester.pump();
-        expect(fakeRepo.saveGate, isNotNull);
+          await tester.tap(find.byIcon(Icons.save));
+          await tester.pump();
+          expect(fakeRepo.saveGate, isNotNull);
 
-        // Leave while the save is in flight: the route animates out but
-        // the widget stays mounted during the animation.
-        await tester.tap(find.byType(BackButton));
-        await tester.pump();
-        expect(find.byType(ProfileScreen), findsOneWidget);
+          // Leave while the save is in flight: the route animates out but
+          // the widget stays mounted during the animation.
+          await tester.tap(find.byType(BackButton));
+          await tester.pump();
+          expect(find.byType(ProfileScreen), findsOneWidget);
 
-        gate.complete();
-        await tester.pumpAndSettle();
+          gate.complete();
+          await tester.pumpAndSettle();
 
-        // The completed save must not pop the host route underneath.
-        expect(find.text('HOST SCREEN'), findsOneWidget);
-        expect(tester.takeException(), isNull);
-      });
+          // The completed save must not pop the host route underneath.
+          expect(find.text('HOST SCREEN'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
     });
   });
 
   group('behavioral coverage', () {
     group('ProfileScreen - Avatar Icon Mapping', () {
-      testWidgets('shows person icon when no avatar is selected', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'no-avatar',
-          name: 'No Avatar',
-          avatarIcon: null,
-        ));
+      testWidgets('shows person icon when no avatar is selected', (
+        tester,
+      ) async {
+        await fakeRepo.saveProfileData(
+          UserProfile(id: 'no-avatar', name: 'No Avatar', avatarIcon: null),
+        );
 
         await pumpProfileScreen(tester, repo: fakeRepo);
 
@@ -1754,11 +2158,13 @@ void main() {
       });
 
       testWidgets('shows school icon for school avatar', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'school-avatar',
-          name: 'School User',
-          avatarIcon: 'Icons.school',
-        ));
+        await fakeRepo.saveProfileData(
+          UserProfile(
+            id: 'school-avatar',
+            name: 'School User',
+            avatarIcon: 'Icons.school',
+          ),
+        );
 
         await pumpProfileScreen(tester, repo: fakeRepo);
 
@@ -1772,23 +2178,29 @@ void main() {
       });
 
       testWidgets('shows face icon for face avatar', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'face-avatar',
-          name: 'Face User',
-          avatarIcon: 'Icons.face',
-        ));
+        await fakeRepo.saveProfileData(
+          UserProfile(
+            id: 'face-avatar',
+            name: 'Face User',
+            avatarIcon: 'Icons.face',
+          ),
+        );
 
         await pumpProfileScreen(tester, repo: fakeRepo);
 
         expect(find.byIcon(Icons.face), findsOneWidget);
       });
 
-      testWidgets('shows leaderboard icon for leaderboard avatar', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'leaderboard-avatar',
-          name: 'Leaderboard User',
-          avatarIcon: 'Icons.leaderboard',
-        ));
+      testWidgets('shows leaderboard icon for leaderboard avatar', (
+        tester,
+      ) async {
+        await fakeRepo.saveProfileData(
+          UserProfile(
+            id: 'leaderboard-avatar',
+            name: 'Leaderboard User',
+            avatarIcon: 'Icons.leaderboard',
+          ),
+        );
 
         await pumpProfileScreen(tester, repo: fakeRepo);
 
@@ -1796,11 +2208,13 @@ void main() {
       });
 
       testWidgets('shows emoji events icon for trophy avatar', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'trophy-avatar',
-          name: 'Trophy User',
-          avatarIcon: 'Icons.emoji_events',
-        ));
+        await fakeRepo.saveProfileData(
+          UserProfile(
+            id: 'trophy-avatar',
+            name: 'Trophy User',
+            avatarIcon: 'Icons.emoji_events',
+          ),
+        );
 
         await pumpProfileScreen(tester, repo: fakeRepo);
 
@@ -1808,11 +2222,13 @@ void main() {
       });
 
       testWidgets('shows sports tennis icon for tennis avatar', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'tennis-avatar',
-          name: 'Tennis User',
-          avatarIcon: 'Icons.sports_tennis',
-        ));
+        await fakeRepo.saveProfileData(
+          UserProfile(
+            id: 'tennis-avatar',
+            name: 'Tennis User',
+            avatarIcon: 'Icons.sports_tennis',
+          ),
+        );
 
         await pumpProfileScreen(tester, repo: fakeRepo);
 
@@ -1820,23 +2236,29 @@ void main() {
       });
 
       testWidgets('shows coffee icon for coffee avatar', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'coffee-avatar',
-          name: 'Coffee User',
-          avatarIcon: 'Icons.coffee',
-        ));
+        await fakeRepo.saveProfileData(
+          UserProfile(
+            id: 'coffee-avatar',
+            name: 'Coffee User',
+            avatarIcon: 'Icons.coffee',
+          ),
+        );
 
         await pumpProfileScreen(tester, repo: fakeRepo);
 
         expect(find.byIcon(Icons.coffee), findsOneWidget);
       });
 
-      testWidgets('shows local hospital icon for medical avatar', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'medical-avatar',
-          name: 'Medical User',
-          avatarIcon: 'Icons.local_hospital',
-        ));
+      testWidgets('shows local hospital icon for medical avatar', (
+        tester,
+      ) async {
+        await fakeRepo.saveProfileData(
+          UserProfile(
+            id: 'medical-avatar',
+            name: 'Medical User',
+            avatarIcon: 'Icons.local_hospital',
+          ),
+        );
 
         await pumpProfileScreen(tester, repo: fakeRepo);
 
@@ -1845,7 +2267,9 @@ void main() {
     });
 
     group('ProfileScreen - Save Error States', () {
-      testWidgets('shows error snackbar when save returns failure', (tester) async {
+      testWidgets('shows error snackbar when save returns failure', (
+        tester,
+      ) async {
         fakeRepo.setSaveReturnsFailure(true);
 
         await pumpProfileScreen(tester, repo: fakeRepo);
@@ -1860,7 +2284,9 @@ void main() {
         expect(find.textContaining('Error saving profile'), findsOneWidget);
       });
 
-      testWidgets('save error does not leave stale loading state', (tester) async {
+      testWidgets('save error does not leave stale loading state', (
+        tester,
+      ) async {
         fakeRepo.setSaveReturnsFailure(true);
 
         await pumpProfileScreen(tester, repo: fakeRepo);
@@ -1877,7 +2303,9 @@ void main() {
     });
 
     group('ProfileScreen - Load Error States', () {
-      testWidgets('shows error screen on load failure with retry button', (tester) async {
+      testWidgets('shows error screen on load failure with retry button', (
+        tester,
+      ) async {
         fakeRepo.setThrowOnGet(true);
 
         await pumpProfileScreen(tester, repo: fakeRepo);
@@ -1886,7 +2314,9 @@ void main() {
         expect(find.text('Retry'), findsOneWidget);
       });
 
-      testWidgets('retry after error reloads data successfully', (tester) async {
+      testWidgets('retry after error reloads data successfully', (
+        tester,
+      ) async {
         fakeRepo.setThrowOnGet(true);
 
         await pumpProfileScreen(tester, repo: fakeRepo);
@@ -1894,10 +2324,9 @@ void main() {
         expect(find.text('Retry'), findsOneWidget);
 
         fakeRepo.setThrowOnGet(false);
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'retry-success',
-          name: 'Retry Success',
-        ));
+        await fakeRepo.saveProfileData(
+          UserProfile(id: 'retry-success', name: 'Retry Success'),
+        );
 
         await tester.tap(find.text('Retry'));
         await tester.pumpAndSettle();
@@ -1910,10 +2339,9 @@ void main() {
       testWidgets('delete failure does not navigate back', (tester) async {
         fakeRepo.setThrowOnClear(true);
 
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'delete-fail',
-          name: 'Delete Fail',
-        ));
+        await fakeRepo.saveProfileData(
+          UserProfile(id: 'delete-fail', name: 'Delete Fail'),
+        );
 
         await pumpProfileScreen(tester, repo: fakeRepo);
 
@@ -1927,13 +2355,14 @@ void main() {
         expect(find.byType(ProfileScreen), findsOneWidget);
       });
 
-      testWidgets('delete failure surfaces an error snackbar', (tester) async {
+      testWidgets('delete failure keeps the dialog open with a purge report', (
+        tester,
+      ) async {
         fakeRepo.setThrowOnClear(true);
 
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'delete-fail-snackbar',
-          name: 'Delete Fail Snackbar',
-        ));
+        await fakeRepo.saveProfileData(
+          UserProfile(id: 'delete-fail-snackbar', name: 'Delete Fail Snackbar'),
+        );
 
         await pumpProfileScreen(tester, repo: fakeRepo);
 
@@ -1944,7 +2373,11 @@ void main() {
         await tester.tap(confirmDelete);
         await tester.pumpAndSettle();
 
-        expect(find.text('Something went wrong'), findsOneWidget);
+        expect(
+          find.textContaining('Partially deleted. Already deleted:'),
+          findsOneWidget,
+        );
+        expect(find.text('Profile deleted successfully'), findsNothing);
         expect(find.byType(ProfileScreen), findsOneWidget);
       });
 
@@ -1959,21 +2392,26 @@ void main() {
     });
 
     group('ProfileScreen - Profile Data Loading', () {
-      testWidgets('loads profile with studentId and learning goal into fields', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'full-profile',
-          name: 'Full Profile',
-          studentId: '99999',
-          learningGoal: 'Learn everything',
-        ));
+      testWidgets(
+        'loads profile with studentId and learning goal into fields',
+        (tester) async {
+          await fakeRepo.saveProfileData(
+            UserProfile(
+              id: 'full-profile',
+              name: 'Full Profile',
+              studentId: '99999',
+              learningGoal: 'Learn everything',
+            ),
+          );
 
-        await pumpProfileScreen(tester, repo: fakeRepo);
+          await pumpProfileScreen(tester, repo: fakeRepo);
 
-        expect(find.text('Full Profile'), findsOneWidget);
-        expect(find.text('Learn everything'), findsOneWidget);
-        // Student ID field removed, so 99999 not displayed
-        expect(find.text('99999'), findsNothing);
-      });
+          expect(find.text('Full Profile'), findsOneWidget);
+          expect(find.text('Learn everything'), findsOneWidget);
+          // Student ID field removed, so 99999 not displayed
+          expect(find.text('99999'), findsNothing);
+        },
+      );
     });
   });
 
@@ -1990,16 +2428,20 @@ void main() {
         await tester.pump();
 
         // Initially shows loading, then transitions to error after async load
-        final hasProgress = find.byType(CircularProgressIndicator).evaluate().isNotEmpty;
+        final hasProgress = find
+            .byType(CircularProgressIndicator)
+            .evaluate()
+            .isNotEmpty;
         final hasError = find.byIcon(Icons.error_outline).evaluate().isNotEmpty;
         expect(hasProgress || hasError, isTrue);
       });
 
-      testWidgets('transitions from loading to content after load completes', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'test-loading',
-          name: 'Loaded User',
-        ));
+      testWidgets('transitions from loading to content after load completes', (
+        tester,
+      ) async {
+        await fakeRepo.saveProfileData(
+          UserProfile(id: 'test-loading', name: 'Loaded User'),
+        );
 
         await pumpProfileScreen(tester, repo: fakeRepo);
 
@@ -2009,7 +2451,9 @@ void main() {
     });
 
     group('ProfileScreen - Error State', () {
-      testWidgets('shows error screen when exception occurs during load', (tester) async {
+      testWidgets('shows error screen when exception occurs during load', (
+        tester,
+      ) async {
         fakeRepo.setThrowOnGet(true);
 
         await pumpProfileScreen(tester, repo: fakeRepo);
@@ -2027,10 +2471,9 @@ void main() {
         expect(find.text('Retry'), findsOneWidget);
 
         fakeRepo.setThrowOnGet(false);
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'retry-test',
-          name: 'Retry User',
-        ));
+        await fakeRepo.saveProfileData(
+          UserProfile(id: 'retry-test', name: 'Retry User'),
+        );
 
         await tester.tap(find.text('Retry'));
         await tester.pumpAndSettle();
@@ -2040,7 +2483,9 @@ void main() {
     });
 
     group('ProfileScreen - Save Exception', () {
-      testWidgets('shows error snackbar when save throws exception', (tester) async {
+      testWidgets('shows error snackbar when save throws exception', (
+        tester,
+      ) async {
         await pumpProfileScreen(tester, repo: fakeRepo);
 
         await tester.enterText(find.byType(TextField).first, 'Error User');
@@ -2055,7 +2500,9 @@ void main() {
         expect(find.text('Something went wrong'), findsOneWidget);
       });
 
-      testWidgets('save error does not prevent subsequent saves', (tester) async {
+      testWidgets('save error does not prevent subsequent saves', (
+        tester,
+      ) async {
         fakeRepo.setThrowOnSave(true);
 
         await pumpProfileScreen(tester, repo: fakeRepo);
@@ -2068,21 +2515,34 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
 
         // First save shows error, second should succeed – check via repo state if snackbar not found
-        final hasError = find.text('Something went wrong').evaluate().isNotEmpty;
+        final hasError = find
+            .text('Something went wrong')
+            .evaluate()
+            .isNotEmpty;
         expect(hasError, isTrue);
 
         fakeRepo.setThrowOnSave(false);
 
-        await tester.enterText(find.byType(TextField).first, 'Retry Save Updated');
+        await tester.enterText(
+          find.byType(TextField).first,
+          'Retry Save Updated',
+        );
         await tester.pumpAndSettle();
 
         await tester.tap(find.byIcon(Icons.save));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
 
-        final hasSuccess = find.text('Profile saved successfully').evaluate().isNotEmpty;
+        final hasSuccess = find
+            .text('Profile saved successfully')
+            .evaluate()
+            .isNotEmpty;
         final profile = await fakeRepo.getProfileData();
-        expect(hasSuccess || (profile.isSuccess && profile.data?.name == 'Retry Save Updated'), isTrue);
+        expect(
+          hasSuccess ||
+              (profile.isSuccess && profile.data?.name == 'Retry Save Updated'),
+          isTrue,
+        );
       });
     });
 
@@ -2097,10 +2557,9 @@ void main() {
       });
 
       testWidgets('cancel delete does not clear profile', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'cancel-delete-test',
-          name: 'Cancel Delete Test',
-        ));
+        await fakeRepo.saveProfileData(
+          UserProfile(id: 'cancel-delete-test', name: 'Cancel Delete Test'),
+        );
 
         await pumpProfileScreen(tester, repo: fakeRepo);
 
@@ -2132,82 +2591,94 @@ void main() {
         expect(find.byType(ProfileScreen), findsOneWidget);
       });
 
-      testWidgets('successful delete replaces the stack with the restart-required screen (#3340)', (tester) async {
+      testWidgets(
+        'successful delete replaces the stack with the restart-required screen (#3340)',
+        (tester) async {
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = const Size(800, 2000);
+          addTearDown(tester.view.reset);
+          final navigatorObserver = TestNavigatorObserver();
+          await fakeRepo.saveProfileData(
+            UserProfile(id: 'delete-test-success', name: 'Delete Me'),
+          );
 
-        tester.view.devicePixelRatio = 1.0;
-        tester.view.physicalSize = const Size(800, 2000);
-        addTearDown(tester.view.reset);
-        final navigatorObserver = TestNavigatorObserver();
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'delete-test-success',
-          name: 'Delete Me',
-        ));
-
-        tester.view.devicePixelRatio = 1.0;
-        tester.view.physicalSize = const Size(800, 2000);
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              localeProvider.overrideWith((ref) => const Locale('en')),
-              settingsRepositoryProvider.overrideWithValue(fakeRepo),
-              dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
-              secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
-              studentIdServiceProvider.overrideWithValue(_fakeStudentIdService),
-            ],
-            child: MaterialApp(
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
-              locale: const Locale('en'),
-              navigatorObservers: [navigatorObserver],
-              home: const Scaffold(body: Text('home')),
-              routes: {
-                '/profile': (context) => const ProfileScreen(),
-                '/dashboard': (context) =>
-                    const Scaffold(body: Text('dashboard')),
-              },
+          tester.view.devicePixelRatio = 1.0;
+          tester.view.physicalSize = const Size(800, 2000);
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                localeProvider.overrideWith((ref) => const Locale('en')),
+                settingsRepositoryProvider.overrideWithValue(fakeRepo),
+                dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
+                secureApiKeyServiceProvider.overrideWithValue(
+                  _fakeSecureApiKeyService,
+                ),
+                studentIdServiceProvider.overrideWithValue(
+                  _fakeStudentIdService,
+                ),
+                notificationServiceProvider.overrideWithValue(
+                  _fakeNotificationService,
+                ),
+              ],
+              child: MaterialApp(
+                localizationsDelegates: AppLocalizations.localizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                locale: const Locale('en'),
+                navigatorObservers: [navigatorObserver],
+                home: const Scaffold(body: Text('home')),
+                routes: {
+                  '/profile': (context) => const ProfileScreen(),
+                  '/dashboard': (context) =>
+                      const Scaffold(body: Text('dashboard')),
+                },
+              ),
             ),
-          ),
-        );
-        // Push profile route
-        final context = tester.element(find.text('home'));
-        Navigator.of(context).pushNamed('/profile');
-        await tester.pumpAndSettle();
+          );
+          // Push profile route
+          final context = tester.element(find.text('home'));
+          Navigator.of(context).pushNamed('/profile');
+          await tester.pumpAndSettle();
 
-        final openDeleteButton = find.widgetWithText(TextButton, 'Delete');
-        await tester.tap(openDeleteButton);
-        await tester.pumpAndSettle();
+          final openDeleteButton = find.widgetWithText(TextButton, 'Delete');
+          await tester.tap(openDeleteButton);
+          await tester.pumpAndSettle();
 
-        final confirmDelete = find.widgetWithText(FilledButton, 'Delete');
-        await tester.tap(confirmDelete);
-        await tester.pumpAndSettle();
+          final confirmDelete = find.widgetWithText(FilledButton, 'Delete');
+          await tester.tap(confirmDelete);
+          await tester.pumpAndSettle();
 
-        // After delete the storage key is gone: the shell must be replaced by
-        // the restart-required surface instead of popping back to home (#3340).
-        expect(find.byType(RestartRequiredScreen), findsOneWidget);
+          // After delete the storage key is gone: the shell must be replaced by
+          // the restart-required surface instead of popping back to home (#3340).
+          expect(find.byType(RestartRequiredScreen), findsOneWidget);
 
-        expect(find.text('home'), findsNothing);
-      });
+          expect(find.text('home'), findsNothing);
+        },
+      );
     });
 
     group('ProfileScreen - Language Label', () {
-      testWidgets('shows language display name for English locale', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'lang-display',
-          name: 'Language Test',
-          language: 'en',
-        ));
+      testWidgets('shows language display name for English locale', (
+        tester,
+      ) async {
+        await fakeRepo.saveProfileData(
+          UserProfile(
+            id: 'lang-display',
+            name: 'Language Test',
+            language: 'en',
+          ),
+        );
 
         await pumpProfileScreen(tester, repo: fakeRepo);
 
         expect(find.text('English'), findsWidgets);
       });
 
-      testWidgets('shows language display name for Spanish locale', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'lang-es',
-          name: 'Spanish User',
-          language: 'es',
-        ));
+      testWidgets('shows language display name for Spanish locale', (
+        tester,
+      ) async {
+        await fakeRepo.saveProfileData(
+          UserProfile(id: 'lang-es', name: 'Spanish User', language: 'es'),
+        );
 
         await pumpProfileScreen(tester, repo: fakeRepo);
 
@@ -2243,11 +2714,13 @@ void main() {
 
     group('ProfileScreen - Notifications Toggle', () {
       testWidgets('notifications can be toggled off', (tester) async {
-        await fakeRepo.saveProfileData(UserProfile(
-          id: 'notif-test',
-          name: 'Notif User',
-          notificationsEnabled: true,
-        ));
+        await fakeRepo.saveProfileData(
+          UserProfile(
+            id: 'notif-test',
+            name: 'Notif User',
+            notificationsEnabled: true,
+          ),
+        );
 
         await pumpProfileScreen(tester, repo: fakeRepo);
 
@@ -2266,26 +2739,32 @@ void main() {
 
   group('gaps coverage', () {
     group('ProfileScreen - Failure on getProfileData', () {
-      testWidgets('shows error state with failure message when repo returns failure', (tester) async {
-        fakeRepo.setReturnFailure(true);
+      testWidgets(
+        'shows error state with failure message when repo returns failure',
+        (tester) async {
+          fakeRepo.setReturnFailure(true);
 
-        await pumpProfileScreen(tester, repo: fakeRepo);
+          await pumpProfileScreen(tester, repo: fakeRepo);
 
-        expect(find.byIcon(Icons.error_outline), findsOneWidget);
-        expect(find.text('Retry'), findsOneWidget);
-      });
+          expect(find.byIcon(Icons.error_outline), findsOneWidget);
+          expect(find.text('Retry'), findsOneWidget);
+        },
+      );
     });
 
     group('ProfileScreen - null profile data', () {
-      testWidgets('shows empty form with default person avatar when profile is null', (tester) async {
-        fakeRepo.setReturnNull(true);
+      testWidgets(
+        'shows empty form with default person avatar when profile is null',
+        (tester) async {
+          fakeRepo.setReturnNull(true);
 
-        await pumpProfileScreen(tester, repo: fakeRepo);
+          await pumpProfileScreen(tester, repo: fakeRepo);
 
-        expect(find.byType(TextField), findsWidgets);
-        expect(find.byIcon(Icons.person), findsWidgets);
-        expect(find.text('Full Name'), findsOneWidget);
-      });
+          expect(find.byType(TextField), findsWidgets);
+          expect(find.byIcon(Icons.person), findsWidgets);
+          expect(find.text('Full Name'), findsOneWidget);
+        },
+      );
 
       testWidgets('null profile shows empty text fields', (tester) async {
         fakeRepo.setReturnNull(true);
@@ -2300,7 +2779,9 @@ void main() {
     });
 
     group('ProfileScreen - Exception during save', () {
-      testWidgets('shows error snackbar when save throws exception', (tester) async {
+      testWidgets('shows error snackbar when save throws exception', (
+        tester,
+      ) async {
         await pumpProfileScreen(tester, repo: fakeRepo);
 
         await tester.enterText(find.byType(TextField).first, 'Save Error User');
@@ -2333,8 +2814,9 @@ void main() {
   });
 
   group('ProfileScreen - Locale-Aware Error Text', () {
-    testWidgets('localized load error re-resolves after a locale switch',
-        (tester) async {
+    testWidgets('localized load error re-resolves after a locale switch', (
+      tester,
+    ) async {
       fakeRepo.setThrowOnGet(true);
 
       await pumpLocaleAwareProfileScreen(tester, repo: fakeRepo);
@@ -2382,156 +2864,188 @@ void main() {
     });
   });
 
-  group('profile-save-drops-fields (#2260) and notifications wiring (#2644)', () {
-    testWidgets('saving preserves studentId, preferredStudyTime and accessibilityPrefs while applying edits', (tester) async {
-      await fakeRepo.saveProfileData(UserProfile(
-        id: 'full-profile',
-        name: 'Old Name',
-        studentId: 'stu-42',
-        avatarIcon: 'Icons.person',
-        learningGoal: 'Old goal',
-        preferredStudyTime: '08:00',
-        notificationsEnabled: true,
-        language: 'en',
-        accessibilityPrefs: AccessibilityPreferences(
-          boldText: true,
-          highContrast: true,
-          reduceMotion: false,
-          largeTouchTargets: true,
-        ),
-      ));
-      fakeRepo.seedStudyRemindersEnabled(true);
+  group(
+    'profile-save-drops-fields (#2260) and notifications wiring (#2644)',
+    () {
+      testWidgets(
+        'saving preserves studentId, preferredStudyTime and accessibilityPrefs while applying edits',
+        (tester) async {
+          await fakeRepo.saveProfileData(
+            UserProfile(
+              id: 'full-profile',
+              name: 'Old Name',
+              studentId: 'stu-42',
+              avatarIcon: 'Icons.person',
+              learningGoal: 'Old goal',
+              preferredStudyTime: '08:00',
+              notificationsEnabled: true,
+              language: 'en',
+              accessibilityPrefs: AccessibilityPreferences(
+                boldText: true,
+                highContrast: true,
+                reduceMotion: false,
+                largeTouchTargets: true,
+              ),
+            ),
+          );
+          fakeRepo.seedStudyRemindersEnabled(true);
 
-      await pumpProfileScreen(tester, repo: fakeRepo);
+          await pumpProfileScreen(tester, repo: fakeRepo);
 
-      await tester.enterText(find.byType(TextField).first, 'New Name');
-      await tester.enterText(find.byType(TextField).at(1), 'New goal');
-      await tester.pumpAndSettle();
+          await tester.enterText(find.byType(TextField).first, 'New Name');
+          await tester.enterText(find.byType(TextField).at(1), 'New goal');
+          await tester.pumpAndSettle();
 
-      await tester.tap(find.byIcon(Icons.save));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
+          await tester.tap(find.byIcon(Icons.save));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 200));
 
-      final saved = fakeRepo.currentProfile;
-      expect(saved, isNotNull);
-      expect(saved!.id, 'full-profile');
-      expect(saved.name, 'New Name');
-      expect(saved.learningGoal, 'New goal');
-      // Unedited fields must round-trip, not be dropped (#2260).
-      expect(saved.studentId, 'stu-42');
-      expect(saved.preferredStudyTime, '08:00');
-      expect(saved.accessibilityPrefs, isNotNull);
-      expect(saved.accessibilityPrefs!.boldText, isTrue);
-      expect(saved.accessibilityPrefs!.highContrast, isTrue);
-      expect(saved.accessibilityPrefs!.reduceMotion, isFalse);
-      expect(saved.accessibilityPrefs!.largeTouchTargets, isTrue);
-    });
+          final saved = fakeRepo.currentProfile;
+          expect(saved, isNotNull);
+          expect(saved!.id, 'full-profile');
+          expect(saved.name, 'New Name');
+          expect(saved.learningGoal, 'New goal');
+          // Unedited fields must round-trip, not be dropped (#2260).
+          expect(saved.studentId, 'stu-42');
+          expect(saved.preferredStudyTime, '08:00');
+          expect(saved.accessibilityPrefs, isNotNull);
+          expect(saved.accessibilityPrefs!.boldText, isTrue);
+          expect(saved.accessibilityPrefs!.highContrast, isTrue);
+          expect(saved.accessibilityPrefs!.reduceMotion, isFalse);
+          expect(saved.accessibilityPrefs!.largeTouchTargets, isTrue);
+        },
+      );
 
-    testWidgets('clearing the learning goal saves null and still preserves unedited fields', (tester) async {
-      await fakeRepo.saveProfileData(UserProfile(
-        id: 'goal-profile',
-        name: 'Goal User',
-        studentId: 'stu-7',
-        learningGoal: 'Old goal',
-        preferredStudyTime: '21:30',
-        language: 'en',
-      ));
+      testWidgets(
+        'clearing the learning goal saves null and still preserves unedited fields',
+        (tester) async {
+          await fakeRepo.saveProfileData(
+            UserProfile(
+              id: 'goal-profile',
+              name: 'Goal User',
+              studentId: 'stu-7',
+              learningGoal: 'Old goal',
+              preferredStudyTime: '21:30',
+              language: 'en',
+            ),
+          );
 
-      await pumpProfileScreen(tester, repo: fakeRepo);
+          await pumpProfileScreen(tester, repo: fakeRepo);
 
-      await tester.enterText(find.byType(TextField).at(1), '');
-      await tester.pumpAndSettle();
+          await tester.enterText(find.byType(TextField).at(1), '');
+          await tester.pumpAndSettle();
 
-      await tester.tap(find.byIcon(Icons.save));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
+          await tester.tap(find.byIcon(Icons.save));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 200));
 
-      final saved = fakeRepo.currentProfile;
-      expect(saved, isNotNull);
-      expect(saved!.learningGoal, isNull);
-      expect(saved.studentId, 'stu-7');
-      expect(saved.preferredStudyTime, '21:30');
-    });
+          final saved = fakeRepo.currentProfile;
+          expect(saved, isNotNull);
+          expect(saved!.learningGoal, isNull);
+          expect(saved.studentId, 'stu-7');
+          expect(saved.preferredStudyTime, '21:30');
+        },
+      );
 
-    testWidgets('toggling Notifications off flips the effective studyRemindersEnabled setting', (tester) async {
-      await fakeRepo.saveProfileData(UserProfile(
-        id: 'notif-wiring',
-        name: 'Notif Wiring',
-        notificationsEnabled: true,
-        language: 'en',
-      ));
-      fakeRepo.seedStudyRemindersEnabled(true);
+      testWidgets(
+        'toggling Notifications off flips the effective studyRemindersEnabled setting',
+        (tester) async {
+          await fakeRepo.saveProfileData(
+            UserProfile(
+              id: 'notif-wiring',
+              name: 'Notif Wiring',
+              notificationsEnabled: true,
+              language: 'en',
+            ),
+          );
+          fakeRepo.seedStudyRemindersEnabled(true);
 
-      await pumpProfileScreen(tester, repo: fakeRepo);
+          await pumpProfileScreen(tester, repo: fakeRepo);
 
-      final switchTile = find.widgetWithText(SwitchListTile, 'Notifications');
-      expect(tester.widget<SwitchListTile>(switchTile).value, isTrue);
-      expect(fakeRepo.currentSettings.studyRemindersEnabled, isTrue);
+          final switchTile = find.widgetWithText(
+            SwitchListTile,
+            'Notifications',
+          );
+          expect(tester.widget<SwitchListTile>(switchTile).value, isTrue);
+          expect(fakeRepo.currentSettings.studyRemindersEnabled, isTrue);
 
-      await tester.tap(switchTile);
-      await tester.pumpAndSettle();
+          await tester.tap(switchTile);
+          await tester.pumpAndSettle();
 
-      // The effective gate EngagementScheduler reads must flip (#2644).
-      expect(tester.widget<SwitchListTile>(switchTile).value, isFalse);
-      expect(fakeRepo.currentSettings.studyRemindersEnabled, isFalse);
+          // The effective gate EngagementScheduler reads must flip (#2644).
+          expect(tester.widget<SwitchListTile>(switchTile).value, isFalse);
+          expect(fakeRepo.currentSettings.studyRemindersEnabled, isFalse);
 
-      await tester.tap(switchTile);
-      await tester.pumpAndSettle();
+          await tester.tap(switchTile);
+          await tester.pumpAndSettle();
 
-      expect(tester.widget<SwitchListTile>(switchTile).value, isTrue);
-      expect(fakeRepo.currentSettings.studyRemindersEnabled, isTrue);
-    });
+          expect(tester.widget<SwitchListTile>(switchTile).value, isTrue);
+          expect(fakeRepo.currentSettings.studyRemindersEnabled, isTrue);
+        },
+      );
 
-    testWidgets('toggle then save keeps the effective setting off and syncs the profile field', (tester) async {
-      await fakeRepo.saveProfileData(UserProfile(
-        id: 'notif-save',
-        name: 'Notif Save',
-        notificationsEnabled: true,
-        language: 'en',
-      ));
-      fakeRepo.seedStudyRemindersEnabled(true);
+      testWidgets(
+        'toggle then save keeps the effective setting off and syncs the profile field',
+        (tester) async {
+          await fakeRepo.saveProfileData(
+            UserProfile(
+              id: 'notif-save',
+              name: 'Notif Save',
+              notificationsEnabled: true,
+              language: 'en',
+            ),
+          );
+          fakeRepo.seedStudyRemindersEnabled(true);
 
-      await pumpProfileScreen(tester, repo: fakeRepo);
+          await pumpProfileScreen(tester, repo: fakeRepo);
 
-      await tester.tap(find.widgetWithText(SwitchListTile, 'Notifications'));
-      await tester.pumpAndSettle();
-      expect(fakeRepo.currentSettings.studyRemindersEnabled, isFalse);
+          await tester.tap(
+            find.widgetWithText(SwitchListTile, 'Notifications'),
+          );
+          await tester.pumpAndSettle();
+          expect(fakeRepo.currentSettings.studyRemindersEnabled, isFalse);
 
-      await tester.enterText(find.byType(TextField).first, 'Sync User');
-      await tester.pumpAndSettle();
+          await tester.enterText(find.byType(TextField).first, 'Sync User');
+          await tester.pumpAndSettle();
 
-      await tester.tap(find.byIcon(Icons.save));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
+          await tester.tap(find.byIcon(Icons.save));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 200));
 
-      expect(fakeRepo.currentSettings.studyRemindersEnabled, isFalse);
-      expect(fakeRepo.currentProfile!.name, 'Sync User');
-      expect(fakeRepo.currentProfile!.notificationsEnabled, isFalse);
-    });
+          expect(fakeRepo.currentSettings.studyRemindersEnabled, isFalse);
+          expect(fakeRepo.currentProfile!.name, 'Sync User');
+          expect(fakeRepo.currentProfile!.notificationsEnabled, isFalse);
+        },
+      );
 
-    testWidgets('failed notifications update reverts the switch', (tester) async {
-      await fakeRepo.saveProfileData(UserProfile(
-        id: 'notif-fail',
-        name: 'Notif Fail',
-        notificationsEnabled: true,
-        language: 'en',
-      ));
-      fakeRepo.seedStudyRemindersEnabled(true);
-      fakeRepo.setUpdateSettingsReturnsFailure(true);
+      testWidgets('failed notifications update reverts the switch', (
+        tester,
+      ) async {
+        await fakeRepo.saveProfileData(
+          UserProfile(
+            id: 'notif-fail',
+            name: 'Notif Fail',
+            notificationsEnabled: true,
+            language: 'en',
+          ),
+        );
+        fakeRepo.seedStudyRemindersEnabled(true);
+        fakeRepo.setUpdateSettingsReturnsFailure(true);
 
-      await pumpProfileScreen(tester, repo: fakeRepo);
+        await pumpProfileScreen(tester, repo: fakeRepo);
 
-      final switchTile = find.widgetWithText(SwitchListTile, 'Notifications');
-      await tester.tap(switchTile);
-      await tester.pumpAndSettle();
+        final switchTile = find.widgetWithText(SwitchListTile, 'Notifications');
+        await tester.tap(switchTile);
+        await tester.pumpAndSettle();
 
-      expect(tester.widget<SwitchListTile>(switchTile).value, isTrue);
-      expect(fakeRepo.currentSettings.studyRemindersEnabled, isTrue);
-      expect(find.text('Something went wrong'), findsOneWidget);
+        expect(tester.widget<SwitchListTile>(switchTile).value, isTrue);
+        expect(fakeRepo.currentSettings.studyRemindersEnabled, isTrue);
+        expect(find.text('Something went wrong'), findsOneWidget);
 
-      // Let the snackbar timer expire so no timer is left pending.
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpAndSettle();
-    });
-  });
+        // Let the snackbar timer expire so no timer is left pending.
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+      });
+    },
+  );
 }

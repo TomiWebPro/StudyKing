@@ -1,5 +1,6 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -765,6 +766,40 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get deleteAccountConfirmation => '确定要删除账户吗？此操作无法撤销，你的所有学习数据都会被永久删除。';
+
+  @override
+  String deleteAccountPurgeIncomplete(String deleted, String remaining) {
+    return 'Partially deleted. Already deleted: $deleted. Still present: $remaining. Retry to delete the rest.';
+  }
+
+  @override
+  String deleteAccountPurgeFailed(String remaining) {
+    return 'Nothing was deleted. Still present: $remaining.';
+  }
+
+  @override
+  String get purgeStepNotifications => 'notifications';
+
+  @override
+  String get purgeStepStudyData => 'study data';
+
+  @override
+  String get purgeStepApiKeys => 'API keys';
+
+  @override
+  String get purgeStepSettings => 'settings';
+
+  @override
+  String get purgeStepProfile => 'profile';
+
+  @override
+  String get purgeStepBackupFiles => 'backup files';
+
+  @override
+  String get purgeStepStudentIdentity => 'student identity';
+
+  @override
+  String get purgeStepStorageKey => 'storage key';
 
   @override
   String get save => '保存';

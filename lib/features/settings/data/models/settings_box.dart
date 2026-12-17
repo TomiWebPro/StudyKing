@@ -3,9 +3,11 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/theme/app_ui_style.dart';
+
 import '../../../../core/constants/app_api_config.dart';
 import '../../../../core/constants/app_runtime_config.dart';
 import '../../../../core/constants/spaced_repetition_config.dart';
+import '../../../../core/utils/logger.dart';
 
 part 'settings_box.g.dart';
 
@@ -29,11 +31,14 @@ class SettingsJsonField {
 
 @HiveType(typeId: 4)
 class SettingsBox {
+  static final Logger _logger = const Logger('SettingsBox');
+
   static const double defaultFontSize = 16.0;
   static const int defaultRequestTimeoutSeconds = 120;
   static const int defaultSessionDurationMinutes = 30;
   static const int defaultBreakDurationSeconds = 300;
   static const int defaultDailyReminderHour = 9;
+  static const int defaultDailyReminderMinute = 0;
   static const String defaultOcrMode = 'hybrid';
   static const String defaultUiStyle = 'standard';
 
@@ -190,7 +195,7 @@ class SettingsBox {
     this.planAdjustmentNotificationsEnabled = true,
     this.breakDurationSeconds = defaultBreakDurationSeconds,
     this.dailyReminderHour = defaultDailyReminderHour,
-    this.dailyReminderMinute = 0,
+    this.dailyReminderMinute = defaultDailyReminderMinute,
     this.firstFocusVisit = true,
     this.dailyReminderEnabled = false,
     this.llmProviderName = 'openRouter',
@@ -378,8 +383,9 @@ class SettingsBox {
       apiBaseUrl: json['apiBaseUrl'] is String
           ? json['apiBaseUrl'] as String
           : ApiConfig.openRouterBaseUrlString,
-      selectedModel:
-          json['selectedModel'] is String ? json['selectedModel'] as String : '',
+      selectedModel: json['selectedModel'] is String
+          ? json['selectedModel'] as String
+          : '',
       themeMode: (json['themeMode'] as num?)?.toInt() ?? 0,
       fontSize: ((json['fontSize'] as num?)?.toDouble() ?? defaultFontSize)
           .clamp(UiConfig.minFontSize, UiConfig.maxFontSize)
@@ -391,9 +397,11 @@ class SettingsBox {
           ? json['studyRemindersEnabled'] as bool
           : true,
       requestTimeoutSeconds:
-          (json['requestTimeoutSeconds'] as num?)?.toInt() ?? defaultRequestTimeoutSeconds,
+          (json['requestTimeoutSeconds'] as num?)?.toInt() ??
+          defaultRequestTimeoutSeconds,
       sessionDurationMinutes:
-          (json['sessionDurationMinutes'] as num?)?.toInt() ?? defaultSessionDurationMinutes,
+          (json['sessionDurationMinutes'] as num?)?.toInt() ??
+          defaultSessionDurationMinutes,
       highContrastEnabled: json['highContrastEnabled'] is bool
           ? json['highContrastEnabled'] as bool
           : false,
@@ -403,9 +411,7 @@ class SettingsBox {
       reduceMotion: json['reduceMotion'] is bool
           ? json['reduceMotion'] as bool
           : false,
-      boldText: json['boldText'] is bool
-          ? json['boldText'] as bool
-          : false,
+      boldText: json['boldText'] is bool ? json['boldText'] as bool : false,
       revisionRemindersEnabled: json['revisionRemindersEnabled'] is bool
           ? json['revisionRemindersEnabled'] as bool
           : true,
@@ -417,11 +423,17 @@ class SettingsBox {
           : true,
       planAdjustmentNotificationsEnabled:
           json['planAdjustmentNotificationsEnabled'] is bool
-              ? json['planAdjustmentNotificationsEnabled'] as bool
-              : true,
-      breakDurationSeconds: (json['breakDurationSeconds'] as num?)?.toInt() ?? defaultBreakDurationSeconds,
-      dailyReminderHour: (json['dailyReminderHour'] as num?)?.toInt() ?? defaultDailyReminderHour,
-      dailyReminderMinute: (json['dailyReminderMinute'] as num?)?.toInt() ?? 0,
+          ? json['planAdjustmentNotificationsEnabled'] as bool
+          : true,
+      breakDurationSeconds:
+          (json['breakDurationSeconds'] as num?)?.toInt() ??
+          defaultBreakDurationSeconds,
+      dailyReminderHour: _sanitizedReminderHour(
+        (json['dailyReminderHour'] as num?)?.toInt(),
+      ),
+      dailyReminderMinute: _sanitizedReminderMinute(
+        (json['dailyReminderMinute'] as num?)?.toInt(),
+      ),
       firstFocusVisit: json['firstFocusVisit'] is bool
           ? json['firstFocusVisit'] as bool
           : true,
@@ -431,7 +443,8 @@ class SettingsBox {
       llmProviderName: json['llmProviderName'] is String
           ? json['llmProviderName'] as String
           : 'openRouter',
-      lastConnectionTestMs: (json['lastConnectionTestMs'] as num?)?.toInt() ?? 0,
+      lastConnectionTestMs:
+          (json['lastConnectionTestMs'] as num?)?.toInt() ?? 0,
       lastLlmError: json['lastLlmError'] is String
           ? json['lastLlmError'] as String
           : '',
@@ -457,11 +470,14 @@ class SettingsBox {
           ? json['experimentalModeEnabled'] as bool
           : false,
       uiStyle: AppUiStyle.fromStorage(json['uiStyle']).storageKey,
-      srMinIntervalDays: (json['srMinIntervalDays'] as num?)?.toInt() ??
+      srMinIntervalDays:
+          (json['srMinIntervalDays'] as num?)?.toInt() ??
           SrConfig.defaultMinIntervalDays,
-      srMaxIntervalDays: (json['srMaxIntervalDays'] as num?)?.toInt() ??
+      srMaxIntervalDays:
+          (json['srMaxIntervalDays'] as num?)?.toInt() ??
           SrConfig.defaultMaxIntervalDays,
-      srDailyReviewLimit: (json['srDailyReviewLimit'] as num?)?.toInt() ??
+      srDailyReviewLimit:
+          (json['srDailyReviewLimit'] as num?)?.toInt() ??
           SrConfig.defaultDailyReviewLimit,
       dailyCapMinutes: (json['dailyCapMinutes'] as num?)?.toInt() ?? 0,
       autoBackupIntervalDays:
@@ -490,7 +506,9 @@ class SettingsBox {
       if (value is T) {
         assign(value);
       } else {
-        problems.add('$name (HiveField $id): expected $T, got ${value.runtimeType}');
+        problems.add(
+          '$name (HiveField $id): expected $T, got ${value.runtimeType}',
+        );
       }
     }
 
@@ -502,44 +520,137 @@ class SettingsBox {
     take<int>(5, 'totalSessionCount', (v) => decoded.totalSessionCount = v);
     take<int>(6, 'totalStudyTimeMs', (v) => decoded.totalStudyTimeMs = v);
     take<int>(7, 'totalQuestions', (v) => decoded.totalQuestions = v);
-    take<bool>(8, 'studyRemindersEnabled', (v) => decoded.studyRemindersEnabled = v);
-    take<int>(9, 'requestTimeoutSeconds', (v) => decoded.requestTimeoutSeconds = v);
-    take<int>(10, 'sessionDurationMinutes', (v) => decoded.sessionDurationMinutes = v);
-    take<bool>(11, 'highContrastEnabled', (v) => decoded.highContrastEnabled = v);
+    take<bool>(
+      8,
+      'studyRemindersEnabled',
+      (v) => decoded.studyRemindersEnabled = v,
+    );
+    take<int>(
+      9,
+      'requestTimeoutSeconds',
+      (v) => decoded.requestTimeoutSeconds = v,
+    );
+    take<int>(
+      10,
+      'sessionDurationMinutes',
+      (v) => decoded.sessionDurationMinutes = v,
+    );
+    take<bool>(
+      11,
+      'highContrastEnabled',
+      (v) => decoded.highContrastEnabled = v,
+    );
     take<bool>(12, 'largeTouchTargets', (v) => decoded.largeTouchTargets = v);
     take<bool>(13, 'reduceMotion', (v) => decoded.reduceMotion = v);
-    take<bool>(14, 'revisionRemindersEnabled', (v) => decoded.revisionRemindersEnabled = v);
-    take<bool>(15, 'lessonNotificationsEnabled', (v) => decoded.lessonNotificationsEnabled = v);
-    take<bool>(16, 'overworkAlertsEnabled', (v) => decoded.overworkAlertsEnabled = v);
-    take<bool>(17, 'planAdjustmentNotificationsEnabled', (v) => decoded.planAdjustmentNotificationsEnabled = v);
-    take<int>(18, 'breakDurationSeconds', (v) => decoded.breakDurationSeconds = v);
+    take<bool>(
+      14,
+      'revisionRemindersEnabled',
+      (v) => decoded.revisionRemindersEnabled = v,
+    );
+    take<bool>(
+      15,
+      'lessonNotificationsEnabled',
+      (v) => decoded.lessonNotificationsEnabled = v,
+    );
+    take<bool>(
+      16,
+      'overworkAlertsEnabled',
+      (v) => decoded.overworkAlertsEnabled = v,
+    );
+    take<bool>(
+      17,
+      'planAdjustmentNotificationsEnabled',
+      (v) => decoded.planAdjustmentNotificationsEnabled = v,
+    );
+    take<int>(
+      18,
+      'breakDurationSeconds',
+      (v) => decoded.breakDurationSeconds = v,
+    );
     take<int>(19, 'dailyReminderHour', (v) => decoded.dailyReminderHour = v);
-    take<int>(20, 'dailyReminderMinute', (v) => decoded.dailyReminderMinute = v);
+    take<int>(
+      20,
+      'dailyReminderMinute',
+      (v) => decoded.dailyReminderMinute = v,
+    );
     take<bool>(21, 'firstFocusVisit', (v) => decoded.firstFocusVisit = v);
-    take<bool>(22, 'dailyReminderEnabled', (v) => decoded.dailyReminderEnabled = v);
+    take<bool>(
+      22,
+      'dailyReminderEnabled',
+      (v) => decoded.dailyReminderEnabled = v,
+    );
     take<String>(23, 'llmProviderName', (v) => decoded.llmProviderName = v);
-    take<int>(24, 'lastConnectionTestMs', (v) => decoded.lastConnectionTestMs = v);
+    take<int>(
+      24,
+      'lastConnectionTestMs',
+      (v) => decoded.lastConnectionTestMs = v,
+    );
     take<String>(25, 'lastLlmError', (v) => decoded.lastLlmError = v);
     take<bool>(26, 'boldText', (v) => decoded.boldText = v);
-    take<String>(27, 'backupLlmProviderName', (v) => decoded.backupLlmProviderName = v);
+    take<String>(
+      27,
+      'backupLlmProviderName',
+      (v) => decoded.backupLlmProviderName = v,
+    );
     take<String>(28, 'backupApiKey', (v) => decoded.backupApiKey = v);
     take<String>(29, 'backupBaseUrl', (v) => decoded.backupBaseUrl = v);
     take<String>(30, 'backupModel', (v) => decoded.backupModel = v);
-    take<bool>(31, 'weeklyDigestEnabled', (v) => decoded.weeklyDigestEnabled = v);
+    take<bool>(
+      31,
+      'weeklyDigestEnabled',
+      (v) => decoded.weeklyDigestEnabled = v,
+    );
     take<String>(32, 'ocrMode', (v) => decoded.ocrMode = v);
     take<bool>(33, 'weakTopicsEnabled', (v) => decoded.weakTopicsEnabled = v);
-    take<bool>(34, 'experimentalModeEnabled', (v) => decoded.experimentalModeEnabled = v);
+    take<bool>(
+      34,
+      'experimentalModeEnabled',
+      (v) => decoded.experimentalModeEnabled = v,
+    );
     take<String>(35, 'uiStyle', (v) => decoded.uiStyle = v);
     take<int>(36, 'srMinIntervalDays', (v) => decoded.srMinIntervalDays = v);
     take<int>(37, 'srMaxIntervalDays', (v) => decoded.srMaxIntervalDays = v);
     take<int>(38, 'srDailyReviewLimit', (v) => decoded.srDailyReviewLimit = v);
     take<int>(39, 'dailyCapMinutes', (v) => decoded.dailyCapMinutes = v);
-    take<int>(40, 'autoBackupIntervalDays', (v) => decoded.autoBackupIntervalDays = v);
+    take<int>(
+      40,
+      'autoBackupIntervalDays',
+      (v) => decoded.autoBackupIntervalDays = v,
+    );
 
     if (problems.isNotEmpty) {
-      return Result.failure('SettingsBox.fromLegacyFields: ${problems.join('; ')}');
+      return Result.failure(
+        'SettingsBox.fromLegacyFields: ${problems.join('; ')}',
+      );
     }
     return Result.success(decoded);
+  }
+
+  /// Accepts only a real clock hour; a restored/edited value outside 0-23
+  /// would crash the time picker (debug) or silently normalize to a
+  /// different time (release), so it falls back to the default with a
+  /// warning instead (#2364).
+  static int _sanitizedReminderHour(int? hour) {
+    if (hour == null) return defaultDailyReminderHour;
+    if (hour < 0 || hour > 23) {
+      _logger.w(
+        'Invalid daily reminder hour $hour; falling back to $defaultDailyReminderHour',
+      );
+      return defaultDailyReminderHour;
+    }
+    return hour;
+  }
+
+  /// Minute counterpart of [_sanitizedReminderHour] (#2364).
+  static int _sanitizedReminderMinute(int? minute) {
+    if (minute == null) return defaultDailyReminderMinute;
+    if (minute < 0 || minute > 59) {
+      _logger.w(
+        'Invalid daily reminder minute $minute; falling back to $defaultDailyReminderMinute',
+      );
+      return defaultDailyReminderMinute;
+    }
+    return minute;
   }
 
   SettingsBox copyWith({
@@ -594,17 +705,25 @@ class SettingsBox {
       totalSessionCount: totalSessionCount ?? this.totalSessionCount,
       totalStudyTimeMs: totalStudyTimeMs ?? this.totalStudyTimeMs,
       totalQuestions: totalQuestions ?? this.totalQuestions,
-      studyRemindersEnabled: studyRemindersEnabled ?? this.studyRemindersEnabled,
-      requestTimeoutSeconds: requestTimeoutSeconds ?? this.requestTimeoutSeconds,
-      sessionDurationMinutes: sessionDurationMinutes ?? this.sessionDurationMinutes,
+      studyRemindersEnabled:
+          studyRemindersEnabled ?? this.studyRemindersEnabled,
+      requestTimeoutSeconds:
+          requestTimeoutSeconds ?? this.requestTimeoutSeconds,
+      sessionDurationMinutes:
+          sessionDurationMinutes ?? this.sessionDurationMinutes,
       highContrastEnabled: highContrastEnabled ?? this.highContrastEnabled,
       largeTouchTargets: largeTouchTargets ?? this.largeTouchTargets,
       reduceMotion: reduceMotion ?? this.reduceMotion,
       boldText: boldText ?? this.boldText,
-      revisionRemindersEnabled: revisionRemindersEnabled ?? this.revisionRemindersEnabled,
-      lessonNotificationsEnabled: lessonNotificationsEnabled ?? this.lessonNotificationsEnabled,
-      overworkAlertsEnabled: overworkAlertsEnabled ?? this.overworkAlertsEnabled,
-      planAdjustmentNotificationsEnabled: planAdjustmentNotificationsEnabled ?? this.planAdjustmentNotificationsEnabled,
+      revisionRemindersEnabled:
+          revisionRemindersEnabled ?? this.revisionRemindersEnabled,
+      lessonNotificationsEnabled:
+          lessonNotificationsEnabled ?? this.lessonNotificationsEnabled,
+      overworkAlertsEnabled:
+          overworkAlertsEnabled ?? this.overworkAlertsEnabled,
+      planAdjustmentNotificationsEnabled:
+          planAdjustmentNotificationsEnabled ??
+          this.planAdjustmentNotificationsEnabled,
       breakDurationSeconds: breakDurationSeconds ?? this.breakDurationSeconds,
       dailyReminderHour: dailyReminderHour ?? this.dailyReminderHour,
       dailyReminderMinute: dailyReminderMinute ?? this.dailyReminderMinute,
@@ -613,7 +732,8 @@ class SettingsBox {
       llmProviderName: llmProviderName ?? this.llmProviderName,
       lastConnectionTestMs: lastConnectionTestMs ?? this.lastConnectionTestMs,
       lastLlmError: lastLlmError ?? this.lastLlmError,
-      backupLlmProviderName: backupLlmProviderName ?? this.backupLlmProviderName,
+      backupLlmProviderName:
+          backupLlmProviderName ?? this.backupLlmProviderName,
       backupApiKey: backupApiKey ?? this.backupApiKey,
       backupBaseUrl: backupBaseUrl ?? this.backupBaseUrl,
       backupModel: backupModel ?? this.backupModel,
@@ -637,4 +757,3 @@ class SettingsBox {
     return 'SettingsBox(apiKey: (hidden), themeMode: $themeModeEnum, fontSize: ${fontSize.round()}px, highContrast: $highContrastEnabled)';
   }
 }
-
