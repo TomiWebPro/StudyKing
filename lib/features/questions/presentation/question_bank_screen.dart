@@ -67,6 +67,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
   final Set<String> _selectedIds = {};
   bool _selectionMode = false;
 
+  /// Question ids with an in-flight variant generation. A second run for the
+  /// same question would split the variant family and double the LLM cost
+  /// (#1359), so re-entry is blocked while the id is present.
+  final Set<String> _variantGenerationInFlight = {};
+
   final _scrollController = ScrollController();
 
   @override
@@ -267,7 +272,19 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     if (confirmed != true || !mounted) return;
 
     final result = await _questionRepo.delete(question.id);
-    if (result.isSuccess && mounted) {
+    if (result.isFailure) {
+      _logger.w('Failed to delete question ${question.id}', result.error);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.somethingWentWrong),
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+        );
+      }
+      return;
+    }
+    if (mounted) {
       setState(() {
         _allQuestions.removeWhere((q) => q.id == question.id);
       });
@@ -326,29 +343,39 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
   }
 
   Future<void> _generateVariants(Question question) async {
+    if (_variantGenerationInFlight.contains(question.id)) return;
     final l10n = AppLocalizations.of(context)!;
     if (!mounted) return;
 
+    setState(() => _variantGenerationInFlight.add(question.id));
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(l10n.generateVariants)),
     );
 
-    final service = ref.read(questionVariantServiceProvider);
-    final result = await service.generateVariants(question, count: 3);
+    try {
+      final service = ref.read(questionVariantServiceProvider);
+      final result = await service.generateVariants(question, count: 3);
 
-    if (!mounted) return;
-    if (result.isSuccess) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.variantsGenerated(result.data!.length))),
-      );
-      await _load();
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(result.error ?? l10n.generateVariants),
-          backgroundColor: Theme.of(context).colorScheme.error,
-        ),
-      );
+      if (!mounted) return;
+      if (result.isSuccess) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.variantsGenerated(result.data!.length))),
+        );
+        await _load();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(result.error ?? l10n.generateVariants),
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _variantGenerationInFlight.remove(question.id));
+      } else {
+        _variantGenerationInFlight.remove(question.id);
+      }
     }
   }
 
@@ -1810,6 +1837,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                                   PopupMenuItem(value: 'edit', child: Text(l10n.edit)),
                                                   PopupMenuItem(
                                                     value: 'variants',
+                                                    enabled: !_variantGenerationInFlight.contains(q.id),
                                                     child: Text(l10n.generateVariants),
                                                   ),
                                                   if (q.validationStatus == ValidationStatus.pending ||
