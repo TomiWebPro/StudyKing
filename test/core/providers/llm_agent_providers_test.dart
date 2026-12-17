@@ -22,6 +22,7 @@ import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/features/mentor/services/tools/add_subject_to_plan_tool.dart';
+import 'package:studyking/features/mentor/services/tools/get_daily_plan_tool.dart';
 import 'package:studyking/features/mentor/services/tools/switch_provider_tool.dart';
 import 'package:studyking/features/questions/services/question_variant_service.dart';
 import 'package:studyking/features/mentor/services/tools/get_syllabus_structure_tool.dart';
@@ -319,6 +320,25 @@ void main() {
           .single;
       expect(addTool, isA<AddSubjectToPlanTool>());
       expect(addTool.parameters['required'], contains('subjectId'));
+    });
+
+    test('registers get_daily_plan tool wired to the planner', () {
+      final container = _createContainer();
+      addTearDown(() => container.dispose());
+
+      final tools = container.read(llmAgentToolsProvider);
+      final names = tools.map((t) => t.name).toSet();
+      expect(names, contains('get_daily_plan'));
+
+      // #1480: the read-only counterpart to modify_plan must be reachable by
+      // the mentor agent.
+      final planTool = tools
+          .where((t) => t.name == 'get_daily_plan')
+          .cast<AgentTool>()
+          .single;
+      expect(planTool, isA<GetDailyPlanTool>());
+      final props = planTool.parameters['properties'] as Map;
+      expect(props.containsKey('days'), isTrue);
     });
 
     test('registers get_syllabus_structure tool with required dependencies', () {

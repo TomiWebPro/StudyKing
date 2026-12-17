@@ -542,6 +542,39 @@ class _FakeThrowingInitLTM extends LongTermMemory {
   }
 }
 
+/// Records the session ids and conversation snapshots the mentor asks it to
+/// summarize, so tests can prove one rolling memory session is reused
+/// instead of minting a session per message (#1476).
+class _RecordingLtm extends LongTermMemory {
+  final List<String> sessionIds = [];
+  final List<List<Map<String, String>>> conversations = [];
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<String> buildMemoryContext(String studentId) async => '';
+
+  @override
+  Future<String> generateAndStoreSummary({
+    required LlmService llmService,
+    required String modelId,
+    required String studentId,
+    required String sessionId,
+    required List<Map<String, String>> conversationMessages,
+    String? topicTitle,
+    int exerciseCount = 0,
+    int correctCount = 0,
+    double confidenceRating = 0.0,
+  }) async {
+    sessionIds.add(sessionId);
+    conversations.add(
+      conversationMessages.map(Map<String, String>.from).toList(),
+    );
+    return 'recorded summary';
+  }
+}
+
 /// Hand-written fake [LlmAgent] that yields a scripted list of chunks via
 /// [chatStream], bypassing the real [AgentLoop] and [LlmService]. Used to
 /// test the MentorService agent-streaming path without any network or Hive I/O.
@@ -2376,6 +2409,41 @@ void main() {
         expect(chunks, isNotEmpty);
         // LTM context is included but does not break chat
         expect(llm.capturedMessage, isNotNull);
+      });
+    });
+
+    group('chat - long-term memory summaries (#1476)', () {
+      test('reuses one rolling memory session across a multi-turn conversation',
+          () async {
+        final ltm = _RecordingLtm();
+        final service = createMentorService(longTermMemory: ltm);
+
+        await service.chat('first message').toList();
+        await service.chat('second message').toList();
+
+        expect(ltm.sessionIds, isNotEmpty,
+            reason: 'the first reply must still be summarized');
+        expect(ltm.sessionIds.toSet(), {'mentor_test-student'},
+            reason: 'every summary must overwrite the same memory session');
+      });
+
+      test('summarizes every fifth turn after the first, not every message',
+          () async {
+        final ltm = _RecordingLtm();
+        final service = createMentorService(longTermMemory: ltm);
+
+        for (var i = 0; i < 6; i++) {
+          await service.chat('message $i').toList();
+        }
+
+        expect(ltm.sessionIds.length, 2,
+            reason: 'summaries run on turn 1 and turn 6, not on all six turns');
+        expect(ltm.sessionIds.toSet().length, 1);
+        expect(
+          ltm.conversations.last.any((m) => m['content'] == 'message 5'),
+          isTrue,
+          reason: 'the latest summary must reflect the latest conversation',
+        );
       });
     });
   });
