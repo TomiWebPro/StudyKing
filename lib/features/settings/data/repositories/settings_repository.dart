@@ -22,6 +22,10 @@ class SettingsRepository {
   static const String _currentProfileKey = 'current_profile';
   static const String _settingsKey = 'settings';
 
+  static bool _isSecretKey(dynamic key) =>
+      key is String &&
+      (key == 'apiKey' || key == 'backupApiKey' || key.startsWith('apiKey_'));
+
   Result<Box<dynamic>> _requireSettingsBox() {
     final box = _settingsBox;
     if (box == null || !box.isOpen) {
@@ -42,7 +46,15 @@ class SettingsRepository {
     try {
       _settingsBox = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
       _profileBox = await HiveInitializer.box<dynamic>(HiveBoxNames.profile);
-      return await _migrateCredentials(_settingsBox!);
+      final migrated = await _migrateCredentials(_settingsBox!);
+      if (migrated.isFailure) {
+        _logger.w(
+          'Credential migration failed at startup: ${migrated.error}. '
+          'Legacy secrets stay in the settings box and are retried on the '
+          'next settings write.',
+        );
+      }
+      return migrated;
     } catch (e) {
       _logger.w('Failed to initialize settings repository', e);
       return Result.failure('Failed to initialize settings repository: $e');
@@ -52,9 +64,8 @@ class SettingsRepository {
   Future<Result<void>> _migrateCredentials(Box<dynamic> box) async {
     final stored=box.get(_settingsKey);
     final map=stored is Map ? Map<String,dynamic>.from(stored) : <String,dynamic>{};
-    bool secret(dynamic key)=>key is String && (key=='apiKey'||key=='backupApiKey'||key.startsWith('apiKey_'));
-    final names=box.keys.where(secret).toList();
-    if(names.isEmpty && !map.keys.any(secret) && stored is! SettingsBox) return Result.success(null);
+    final names=box.keys.where(_isSecretKey).toList();
+    if(names.isEmpty && !map.keys.any(_isSecretKey) && stored is! SettingsBox) return Result.success(null);
     final values={for(final key in names)key:box.get(key),...map,
       if(stored is SettingsBox)...{'apiKey':stored.apiKey,'backupApiKey':stored.backupApiKey}};
     String read(String name) => values[name] is String && (values[name] as String).isNotEmpty
@@ -63,10 +74,48 @@ class SettingsRepository {
       services:{for(final name in values.keys.whereType<String>()) if(name.startsWith('apiKey_')) name.substring(7):read(name)});
     if(result.isFailure) return result;
     if(stored is SettingsBox) await box.put(_settingsKey,stored.toJson());
-    if(map.keys.any(secret)) await box.put(_settingsKey,map..removeWhere((k,v)=>secret(k)));
+    if(map.keys.any(_isSecretKey)) await box.put(_settingsKey,map..removeWhere((k,v)=>_isSecretKey(k)));
     await box.deleteAll(names);
     await box.compact();
     return Result.success(null);
+  }
+
+  /// Persists [settings] by merging it over the stored record instead of
+  /// replacing it. Raw entries the [SettingsBox] model does not own (legacy
+  /// `apiKey`/`apiKey_*` left behind by a failed secure-storage migration,
+  /// `prepBudgetCaps`, ...) must survive an unrelated settings write (#1839).
+  Future<void> _writeSettings(Box<dynamic> box, SettingsBox settings) async {
+    final stored = box.get(_settingsKey);
+    final merged = <String, dynamic>{
+      if (stored is Map) ...Map<String, dynamic>.from(stored),
+      if (stored is SettingsBox) ...{
+        ...stored.toJson(),
+        if (stored.apiKey.isNotEmpty) 'apiKey': stored.apiKey,
+        if (stored.backupApiKey.isNotEmpty) 'backupApiKey': stored.backupApiKey,
+      },
+      ...settings.toJson(),
+    };
+    await box.put(_settingsKey, merged);
+  }
+
+  /// Retries a credential migration that failed earlier (e.g. a locked
+  /// Keystore) before a settings write. The failure is logged, not fatal:
+  /// the write that follows merges instead of replacing, so the un-migrated
+  /// secret is never destroyed by a retry that cannot complete (#1839).
+  Future<void> _retryCredentialMigration(Box<dynamic> box) async {
+    final stored = box.get(_settingsKey);
+    final pending = box.keys.any(_isSecretKey) ||
+        (stored is Map && stored.keys.any(_isSecretKey)) ||
+        (stored is SettingsBox &&
+            (stored.apiKey.isNotEmpty || stored.backupApiKey.isNotEmpty));
+    if (!pending) return;
+    final retried = await _migrateCredentials(box);
+    if (retried.isFailure) {
+      _logger.w(
+        'Credential migration still failing; keeping legacy secret entries '
+        'in the settings box: ${retried.error}',
+      );
+    }
   }
 
   Future<Result<void>> saveApiKey({required String service,required String key}) async {
@@ -198,7 +247,7 @@ class SettingsRepository {
         dailyReminderEnabled: box.get('dailyReminderEnabled', defaultValue: false),
         ocrMode: OcrMode.fromString(box.get('ocrMode', defaultValue: SettingsBox.defaultOcrMode)?.toString()).name,
       );
-      await box.put(_settingsKey, legacy.toJson());
+      await _writeSettings(box, legacy);
       return Result.success(legacy);
     } catch (e) {
       _logger.w('Failed to get settings', e);
@@ -213,6 +262,8 @@ class SettingsRepository {
     try {
       final currentResult = await getSettings();
       if (currentResult.isFailure) return Result.failure(currentResult.error);
+
+      await _retryCredentialMigration(box);
 
       if(update.apiKey!=null){
         final saved=await _keys.saveApiKey(update.apiKey!);
@@ -253,7 +304,7 @@ class SettingsRepository {
         ocrMode: update.ocrMode,
       );
 
-      await box.put(_settingsKey, updated.toJson());
+      await _writeSettings(box, updated);
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to update settings', e);
@@ -273,12 +324,14 @@ class SettingsRepository {
       final currentResult = await getSettings();
       if (currentResult.isFailure) return Result.failure(currentResult.error);
 
+      await _retryCredentialMigration(box);
+
       final updated = currentResult.data!.copyWith(
         totalSessionCount: sessionCount,
         totalStudyTimeMs: studyTimeMs,
         totalQuestions: questions,
       );
-      await box.put(_settingsKey, updated.toJson());
+      await _writeSettings(box, updated);
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to update stats', e);
