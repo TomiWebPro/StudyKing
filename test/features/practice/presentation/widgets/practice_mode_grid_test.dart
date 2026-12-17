@@ -335,7 +335,7 @@ void main() {
       expect(find.text('Questions: 5'), findsOneWidget);
     });
 
-    testWidgets('shows random questions subtitle when totalQuestionCount >= 10', (tester) async {
+    testWidgets('shows up-to-cap subtitle when totalQuestionCount >= 10', (tester) async {
       await tester.pumpWidget(_buildTestApp(
         PracticeModeGrid(
           isLoadingDueCounts: false,
@@ -351,7 +351,28 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('10 random questions'), findsOneWidget);
+      expect(find.text('Up to 15 questions, prioritised for you'), findsOneWidget);
+      expect(find.text('10 random questions'), findsNothing);
+    });
+
+    testWidgets('caps the subtitle at the session question cap for large banks', (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        PracticeModeGrid(
+          isLoadingDueCounts: false,
+          dueCounts: {},
+          hasSubjects: true,
+          totalQuestionCount: 100,
+          onQuickPractice: () {},
+          onSpacedRepetition: () {},
+          onTopicFocus: () {},
+          onWeakAreas: () {},
+          onMyQuestions: () {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Up to 20 questions, prioritised for you'), findsOneWidget);
+      expect(find.text('10 random questions'), findsNothing);
     });
 
     testWidgets('shows disabled dialog for quick practice when no questions', (tester) async {

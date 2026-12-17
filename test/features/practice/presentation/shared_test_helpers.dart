@@ -37,6 +37,7 @@ import 'package:studyking/core/errors/result.dart' show Result;
 import 'package:studyking/features/settings/data/models/settings_box.dart' show SettingsBox;
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart' show SettingsRepository;
+import 'package:studyking/core/utils/clock.dart';
 
 class FakeQuestionRepository extends QuestionRepository {
   final Result<List<Question>> result;
@@ -286,6 +287,7 @@ Widget sessionApp({
   MistakeReviewService? mistakeReviewService,
   VoiceService? voiceService,
   PlanAdherenceOrchestrator? planOrchestrator,
+  Clock? clock,
 }) {
   return ProviderScope(
     overrides: [
@@ -306,6 +308,7 @@ Widget sessionApp({
         planOrchestratorProvider.overrideWithValue(planOrchestrator),
       attemptRepositoryProvider.overrideWithValue(FakeAttemptRepository()),
       sessionRepositoryProvider.overrideWithValue(sessionRepo ?? FakeSessionRepository()),
+      if (clock != null) practiceClockProvider.overrideWithValue(clock),
       if (srService != null)
         spacedRepetitionServiceProvider.overrideWithValue(srService)
       else

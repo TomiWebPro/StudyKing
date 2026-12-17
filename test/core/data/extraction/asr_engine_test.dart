@@ -63,6 +63,9 @@ void main() {
       final result = await engine.transcribeFile(filePath: '/test/file.mp3');
       expect(result.text, '');
       expect(result.extractionMethod, 'whisper_no_api_key');
+      // A missing key is a failure, not a clean empty transcript (#1397).
+      expect(result.errorMessage, isNotNull);
+      expect(result.isError, isTrue);
     });
 
     test('returns whisper_file_not_found for non-existent file', () async {
@@ -70,6 +73,9 @@ void main() {
       final result = await engine.transcribeFile(filePath: '/nonexistent/file.mp3');
       expect(result.text, '');
       expect(result.extractionMethod, 'whisper_file_not_found');
+      // A missing input file is a failure, not a clean empty transcript (#1397).
+      expect(result.errorMessage, isNotNull);
+      expect(result.isError, isTrue);
     });
 
     test('parses verbose JSON response correctly', () async {
@@ -296,6 +302,27 @@ void main() {
         url.toString(),
         'https://localhost:8080/v1/audio/transcriptions',
       );
+    });
+
+    test('accepts a self-hosted plain-HTTP localhost base URL', () async {
+      final url = await captureRequestUrl('http://localhost:8080/v1');
+      expect(
+        url.toString(),
+        'http://localhost:8080/v1/audio/transcriptions',
+      );
+    });
+
+    test('accepts a self-hosted plain-HTTP LAN base URL', () async {
+      final url = await captureRequestUrl('http://192.168.1.20:8080/v1');
+      expect(
+        url.toString(),
+        'http://192.168.1.20:8080/v1/audio/transcriptions',
+      );
+    });
+
+    test('rejects a public plain-HTTP base URL', () async {
+      final url = await captureRequestUrl('http://api.example.com/v1');
+      expect(url, isNull);
     });
   });
 }

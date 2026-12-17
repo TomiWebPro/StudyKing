@@ -10,9 +10,10 @@ import 'package:studyking/core/providers/app_providers.dart' show settingsProvid
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/instrumentation_service.dart';
-import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart'
+    show masteryGraphServiceProvider;
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -67,6 +68,14 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     try {
       final repo = ref.read(subjectRepositoryProvider);
       final result = await repo.getAll();
+      if (result.isFailure) {
+        // getAll() reports box errors as Result.failure (it does not
+        // throw), so without this check a failed read would silently
+        // hide the subject picker (#1664).
+        _logger.w('Failed to load subjects in session tracker', result.error);
+        _showSubjectsLoadError();
+        return;
+      }
       if (mounted) {
         setState(() {
           _subjects = result.data ?? [];
@@ -77,18 +86,21 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       }
     } catch (e) {
       _logger.w('Failed to load subjects in session tracker', e);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(AppLocalizations.of(context)!.failedToLoadSubjects),
-            action: SnackBarAction(
-              label: AppLocalizations.of(context)!.retry,
-              onPressed: _loadSubjects,
-            ),
-          ),
-        );
-      }
+      _showSubjectsLoadError();
     }
+  }
+
+  void _showSubjectsLoadError() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(AppLocalizations.of(context)!.failedToLoadSubjects),
+        action: SnackBarAction(
+          label: AppLocalizations.of(context)!.retry,
+          onPressed: _loadSubjects,
+        ),
+      ),
+    );
   }
 
   @override
@@ -319,11 +331,14 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       _logger.w('Failed to track plan adherence after session', e);
     }
 
-    // Track mastery improvement for topics practiced
+    // Track mastery improvement for topics practiced. The tracker comes
+    // from a long-lived provider: a fresh tracker per session would forget
+    // the previous mastery state and never persist an improvement metric
+    // (#2448).
     try {
-      final instrumentation = InstrumentationService();
+      final instrumentation = ref.read(instrumentationServiceProvider);
       await instrumentation.init();
-      final masteryService = MasteryGraphService();
+      final masteryService = ref.read(masteryGraphServiceProvider);
       await masteryService.init();
       final weakResult = await masteryService.getWeakTopics(studentId);
       if (weakResult.isSuccess) {
@@ -499,6 +514,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
               SessionAnalyticsWidget(
                 sessions: _allSessions,
                 currentStreak: _currentStreak,
+                subjectNames: {for (final s in _subjects) s.id: s.name},
                 reduceMotion: ref.watch(settingsProvider).reduceMotion,
               ),
               const SizedBox(height: 24),

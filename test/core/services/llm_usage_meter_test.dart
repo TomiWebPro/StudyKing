@@ -457,6 +457,25 @@ void main() {
       expect(meter.getTotalTokens(), equals(225));
     });
 
+    test('recordUsage and clear notify listeners (#992)', () {
+      var notifications = 0;
+      void listener() => notifications++;
+      meter.addListener(listener);
+      addTearDown(() => meter.removeListener(listener));
+
+      meter.recordUsage(id: 'r1', feature: 'chat', modelId: 'gpt-4', inputTokens: 100, outputTokens: 50);
+      expect(notifications, 1);
+      expect(meter.getTotalTokens(), 150);
+
+      meter.recordUsage(id: 'r2', feature: 'chat', modelId: 'gpt-4', inputTokens: 10, outputTokens: 5);
+      expect(notifications, 2);
+      expect(meter.getTotalTokens(), 165);
+
+      meter.clear();
+      expect(notifications, 3);
+      expect(meter.getTotalTokens(), 0);
+    });
+
     test('clear removes all records', () {
       meter.recordUsage(id: 'r1', feature: 'chat', modelId: 'gpt-4', inputTokens: 10, outputTokens: 5);
       meter.clear();
@@ -481,6 +500,39 @@ void main() {
       expect(reloaded.getRecords(), isEmpty);
       expect(reloaded.getTotalTokens(), equals(0));
       expect(reloaded.getTotalCost(), equals(0.0));
+    });
+
+    test('skips a corrupt persisted entry and keeps the good records (#2145)',
+        () async {
+      final box = Hive.box(HiveBoxNames.llmUsageRecords);
+      final good = LlmUsageRecord(
+        id: 'good-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 100,
+        outputTokens: 50,
+        cost: 0.001,
+        timestamp: DateTime(2026, 1, 1),
+      );
+      await box.put(good.id, good.toJson());
+      // Malformed record: inputTokens is not a num, so fromJson throws.
+      await box.put('corrupt', {
+        'id': 'corrupt',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'inputTokens': 'not-a-number',
+        'outputTokens': 0,
+        'cost': 0.0,
+        'timestamp': '2026-01-01T00:00:00.000',
+      });
+      // Non-map garbage entry.
+      await box.put('garbage', 'not a record');
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+
+      expect(reloaded.getRecords().map((r) => r.id), ['good-1']);
+      expect(reloaded.getTotalTokens(), equals(150));
     });
 
     test('getTotalCostPerFeature returns empty map when no records', () {

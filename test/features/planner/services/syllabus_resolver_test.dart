@@ -392,6 +392,38 @@ void main() {
         expect(workload, 0);
       });
 
+      test('empty syllabus is an explicit not-applicable result, never '
+          'maximum feasibility or NaN', () {
+        // Nothing to do: the ratio is undefined, not 3.0 from x/0.
+        expect(
+          resolver.estimateWorkload(
+            totalTopics: 0,
+            targetDays: 10,
+            hoursPerDay: 2,
+          ),
+          isNull,
+        );
+        // 0/0 must not leak NaN through the clamp.
+        expect(
+          resolver.estimateWorkload(
+            totalTopics: 0,
+            targetDays: 0,
+            hoursPerDay: 0,
+          ),
+          isNull,
+        );
+      });
+
+      test('returns 0 when no time is available for a non-empty syllabus',
+          () {
+        final workload = resolver.estimateWorkload(
+          totalTopics: 3,
+          targetDays: 1,
+          hoursPerDay: 0,
+        );
+        expect(workload, 0.0);
+      });
+
       test('returns 3.0 when workload is very light', () {
         final workload = resolver.estimateWorkload(
           totalTopics: 1,
@@ -454,7 +486,7 @@ void main() {
         // Per hard topic: 60 min * 2.0 (weight) * 1.5 (20 questions)
         // = 180 min -> 1800 needed -> 1200/1800.
         expect(hard, closeTo(available / 1800, 1e-9));
-        expect(hard, lessThan(easy));
+        expect(hard, lessThan(easy!));
       });
 
       test('high mastery lowers the estimated minutes per topic', () {
@@ -488,7 +520,7 @@ void main() {
         // Mastery factor 0.25 -> 11.25 min needed -> 120/11.25 > 3,
         // clamped to the maximum.
         expect(mastered, 3.0);
-        expect(mastered, greaterThan(fresh));
+        expect(mastered, greaterThan(fresh!));
       });
 
       test('deeper prerequisite chains increase the estimate', () {
@@ -527,7 +559,7 @@ void main() {
         );
         // No depth: 3 * 45 = 135 -> 360/135.
         expect(flat, closeTo(360 / 135, 1e-9));
-        expect(chainRatio, lessThan(flat));
+        expect(chainRatio, lessThan(flat!));
       });
 
       test('question counts raise the estimate, capped at the ceiling',
@@ -620,7 +652,7 @@ void main() {
           topics: List.generate(4, (i) => _weightedNode(id: 't$i')),
         );
         // 4 plain nodes average to the same 45 min/topic.
-        expect(weighted, closeTo(flat, 1e-9));
+        expect(weighted, closeTo(flat!, 1e-9));
       });
     });
 
@@ -789,9 +821,9 @@ void main() {
         expect(levels, hasLength(1));
       });
 
-      test('estimateWorkload returns max with zero topics', () {
+      test('estimateWorkload is not applicable with zero topics', () {
         final workload = resolver.estimateWorkload(totalTopics: 0, targetDays: 10, hoursPerDay: 2);
-        expect(workload, equals(3.0));
+        expect(workload, isNull);
       });
 
       test('resolveSyllabus handles empty topic list from repo', () async {

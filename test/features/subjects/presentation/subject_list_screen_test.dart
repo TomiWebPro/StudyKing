@@ -10,6 +10,9 @@ import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/subject_list_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/features/sessions/providers/session_providers.dart';
 import '../../../helpers/navigator_observer_helper.dart';
 
 class _FakeSubjectBox {
@@ -22,10 +25,14 @@ class _FakeSubjectBox {
 
 class _FakeSubjectRepository extends SubjectRepository {
   final _FakeSubjectBox _box;
+  int getAllCalls = 0;
   _FakeSubjectRepository(this._box);
 
   @override
-  Future<Result<List<Subject>>> getAll() async => Result.success(_box.values.toList());
+  Future<Result<List<Subject>>> getAll() async {
+    getAllCalls++;
+    return Result.success(_box.values.toList());
+  }
 
   @override
   Future<Result<Subject?>> get(String id) async => Result.success(_box.get(id));
@@ -34,6 +41,30 @@ class _FakeSubjectRepository extends SubjectRepository {
   Future<Result<void>> create(Subject subject) async {
     await _box.put(subject.id, subject);
     return Result.success(null);
+  }
+}
+
+class _FakeSessionRepository extends SessionRepository {
+  final Map<String, int> countsBySubject;
+  final bool failOnRead;
+  int getBySubjectCalls = 0;
+
+  _FakeSessionRepository({this.countsBySubject = const {}, this.failOnRead = false});
+
+  @override
+  Future<Result<List<Session>>> getBySubject(String subjectId) async {
+    getBySubjectCalls++;
+    if (failOnRead) return Result.failure('box read failed');
+    final count = countsBySubject[subjectId] ?? 0;
+    return Result.success([
+      for (var i = 0; i < count; i++)
+        Session(
+          id: 'sess-$subjectId-$i',
+          studentId: 'student-1',
+          subjectId: subjectId,
+          startTime: DateTime(2026, 5, 18),
+        ),
+    ]);
   }
 }
 
@@ -79,13 +110,26 @@ Route<dynamic>? _testRoute(RouteSettings settings) {
       settings: settings,
     );
   }
+  if (settings.name == AppRoutes.topicList) {
+    return MaterialPageRoute(
+      builder: (_) => const Scaffold(body: Text('Topic List Mock')),
+      settings: settings,
+    );
+  }
   return null;
 }
 
-Widget _buildTestApp(SubjectRepository repo, {TestNavigatorObserver? navigatorObserver}) {
+Widget _buildTestApp(
+  SubjectRepository repo, {
+  TestNavigatorObserver? navigatorObserver,
+  SessionRepository? sessionRepo,
+}) {
   return ProviderScope(
     overrides: [
       subjectsRepositoryProvider.overrideWith(() => _TestNotifier(repo)),
+      sessionRepositoryProvider.overrideWithValue(
+        sessionRepo ?? _FakeSessionRepository(),
+      ),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -138,6 +182,45 @@ void main() {
       expect(find.text('Physics'), findsOneWidget);
       expect(find.text('MATH101'), findsOneWidget);
       expect(find.text('PHY101'), findsOneWidget);
+    });
+
+    testWidgets('a rebuild does not re-read the subjects box (#2250)',
+        (tester) async {
+      final box = _FakeSubjectBox();
+      box.addSubject(_subject(id: '1', name: 'Mathematics'));
+      final repo = _FakeSubjectRepository(box);
+      late StateSetter rebuildHost;
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          subjectsRepositoryProvider.overrideWith(() => _TestNotifier(repo)),
+          sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          onGenerateRoute: _testRoute,
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              rebuildHost = setState;
+              // Non-const on purpose: an identical const widget would let
+              // Flutter skip the child rebuild entirely.
+              // ignore: prefer_const_constructors
+              return SubjectListScreen();
+            },
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final callsAfterFirstBuild = repo.getAllCalls;
+      expect(callsAfterFirstBuild, greaterThan(0));
+
+      rebuildHost(() {});
+      await tester.pumpAndSettle();
+
+      expect(repo.getAllCalls, callsAfterFirstBuild);
+      expect(find.text('Mathematics'), findsOneWidget);
     });
 
     testWidgets('displays subject cards with icons', (tester) async {
@@ -267,6 +350,39 @@ void main() {
       expect(find.text('Practice sessions'), findsOneWidget);
     });
 
+    testWidgets('shows shared session count per subject card (#953)', (tester) async {
+      final box = _FakeSubjectBox();
+      box.addSubject(_subject(id: '1', name: 'Mathematics'));
+      box.addSubject(_subject(id: '2', name: 'Physics'));
+      final repo = _FakeSubjectRepository(box);
+      final sessionRepo = _FakeSessionRepository(
+        countsBySubject: const {'1': 2, '2': 1},
+      );
+
+      await tester.pumpWidget(_buildTestApp(repo, sessionRepo: sessionRepo));
+      await tester.pumpAndSettle();
+
+      expect(find.text('2 sessions'), findsOneWidget);
+      expect(find.text('1 session'), findsOneWidget);
+      // The single overridden (shared) instance serves every card.
+      expect(sessionRepo.getBySubjectCalls, 2);
+    });
+
+    testWidgets('session read failure shows error not zero sessions (#953)', (tester) async {
+      final box = _FakeSubjectBox();
+      box.addSubject(_subject(id: '1', name: 'Biology'));
+      final repo = _FakeSubjectRepository(box);
+      final sessionRepo = _FakeSessionRepository(failOnRead: true);
+
+      await tester.pumpWidget(_buildTestApp(repo, sessionRepo: sessionRepo));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Biology'), findsOneWidget);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Practice sessions'), findsNothing);
+      expect(find.text('0 sessions'), findsNothing);
+    });
+
     testWidgets('displays subject code on card when provided', (tester) async {
       final box = _FakeSubjectBox();
       box.addSubject(_subject(id: '1', name: 'Math', code: 'MATH101'));
@@ -348,6 +464,27 @@ void main() {
         observer.pushedRoutes.any((r) => r.settings.name == AppRoutes.subjectSelection),
         isTrue,
       );
+    });
+
+    testWidgets('topics icon in app bar navigates to topic list (#1796)',
+        (tester) async {
+      final observer = TestNavigatorObserver();
+      final box = _FakeSubjectBox();
+      final repo = _FakeSubjectRepository(box);
+
+      await tester.pumpWidget(_buildTestApp(repo, navigatorObserver: observer));
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.topic), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.topic));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Topic List Mock'), findsOneWidget);
+      expect(
+        observer.pushedRoutes.any((r) => r.settings.name == AppRoutes.topicList),
+        isTrue,
+      );
+      expect(AppRoutes.topicList, '/topic-list');
     });
 
     testWidgets('navigator pops subject selection on system back', (tester) async {
