@@ -408,8 +408,10 @@ void main() {
       addTearDown(container.dispose);
 
       final repo = await container.read(subjectsRepositoryProvider.future);
-      await repo.addTopicToSubject('nonexistent', 'topic-1');
-      // Should not throw
+      final result = await repo.addTopicToSubject('nonexistent', 'topic-1');
+      expect(result.isSuccess, isTrue);
+      final fetched = await repo.get('nonexistent');
+      expect(fetched.data, isNull);
     });
 
     test('removeTopicFromSubject removes topic id from subject', () async {
@@ -430,8 +432,10 @@ void main() {
       addTearDown(container.dispose);
 
       final repo = await container.read(subjectsRepositoryProvider.future);
-      await repo.removeTopicFromSubject('nonexistent', 't1');
-      // Should not throw
+      final result = await repo.removeTopicFromSubject('nonexistent', 't1');
+      expect(result.isSuccess, isTrue);
+      final fetched = await repo.get('nonexistent');
+      expect(fetched.data, isNull);
     });
 
     test('build() is called again after invalidate', () async {
