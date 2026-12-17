@@ -90,6 +90,12 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   late final ScrollController _scrollController;
   late final FocusNode _inputFocusNode;
   ConversationManager? _manager;
+
+  /// Lesson id captured before [TutorService.endLesson] runs: the service
+  /// clears its active lesson in the end-of-lesson reset, but the summary
+  /// dialog's feedback widget still needs to link its row to the lesson
+  /// (#2446).
+  String? _endedLessonId;
   bool _isInitialized = false;
   bool _showSlides = false;
   bool _isSending = false;
@@ -730,6 +736,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   Future<Result<void>> _endLessonInternal() async {
     if (_manager == null) return Result.success(null);
     _cancelClosingGraceTimer();
+    // Capture the lesson id before ending: endLesson resets the service's
+    // active lesson, and the summary dialog's feedback must still be linked
+    // to the lesson that just ended (#2446).
+    _endedLessonId = _tutorService.currentLessonId;
     // TutorService.endLesson already generates and stores the session
     // summary and lesson recap; generating another summary here would be a
     // duplicate LLM call whose text no caller displays. Its Result is
@@ -850,6 +860,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
               LessonFeedbackWidget(
                 studentId: manager.studentId,
                 targetType: 'lesson',
+                lessonId: _endedLessonId,
               ),
             ],
           ),

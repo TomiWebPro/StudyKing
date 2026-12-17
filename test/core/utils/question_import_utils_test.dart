@@ -1,8 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/models/markscheme_model.dart';
+import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/utils/question_import_utils.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
@@ -29,18 +32,27 @@ void main() {
       expect(questions.length, 1);
       expect(questions[0].text, 'What is 2+2?');
       expect(questions[0].markscheme?.correctAnswer, '4');
-      expect(questions[0].type, QuestionType.singleChoice);
+      // No options segment exists in the text format, so the choice token is
+      // converted to typedAnswer instead of an unanswerable empty choice
+      // question (#2453).
+      expect(questions[0].type, QuestionType.typedAnswer);
       expect(questions[0].subjectId, 'subj_math');
       expect(questions[0].topicId, 'topic_arithmetic');
     });
 
-    test('imports structured text with multiChoice type shorthand', () async {
-      final text = 'Pick all that apply || A, B || mc || subj_test || topic_test';
-      final result = await QuestionImportUtils.importFromText(text);
-      expect(result.isSuccess, true);
-      final questions = result.data!;
-      expect(questions.length, 1);
-      expect(questions[0].type, QuestionType.multiChoice);
+    test('choice type tokens without options import as typedAnswer (#2453)',
+        () async {
+      // A choice question with zero options can never be answered, so both
+      // choice tokens must fall back to typedAnswer keeping the answer key.
+      for (final token in ['singleChoice', 'multiChoice', 'sc', 'mc']) {
+        final text = 'Pick all that apply || A, B || $token || subj_test || topic_test';
+        final result = await QuestionImportUtils.importFromText(text);
+        expect(result.isSuccess, true, reason: token);
+        final questions = result.data!;
+        expect(questions.length, 1, reason: token);
+        expect(questions[0].type, QuestionType.typedAnswer, reason: token);
+        expect(questions[0].markscheme?.correctAnswer, 'A, B', reason: token);
+      }
     });
 
     test('imports structured text with typedAnswer type shorthand', () async {
@@ -82,7 +94,7 @@ void main() {
       final questions = result.data!;
       expect(questions.length, 3);
       expect(questions[0].type, QuestionType.typedAnswer);
-      expect(questions[1].type, QuestionType.singleChoice);
+      expect(questions[1].type, QuestionType.typedAnswer);
       expect(questions[1].markscheme?.correctAnswer, '4');
       expect(questions[2].type, QuestionType.typedAnswer);
     });
@@ -220,6 +232,66 @@ void main() {
       expect(q.tags, ['tag1', 'tag2']);
       expect(q.allowedAnswerTypes, 'text,voice');
       expect(q.difficultyText, 'hard');
+    });
+
+    test(
+        'round-trips an exported question preserving id, markscheme, '
+        'nextReview and validationStatus (#2396)', () async {
+      final nextReview = DateTime(2026, 7, 1);
+      final original = Question(
+        id: 'q_roundtrip',
+        text: 'Round trip me',
+        type: QuestionType.typedAnswer,
+        difficulty: 2,
+        subjectId: 'subj_1',
+        topicId: 'topic_1',
+        options: const ['A', 'B'],
+        markscheme: Markscheme(correctAnswer: 'A', acceptableAnswers: ['B']),
+        nextReview: nextReview,
+        validationStatus: ValidationStatus.approved,
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 2),
+      );
+
+      // Same payload shape as QuestionExportUtils.exportAsJson.
+      final json = jsonEncode([original.toJson()]);
+      final result = await QuestionImportUtils.importFromJsonString(json);
+
+      expect(result.isSuccess, true);
+      final restored = result.data!.single;
+      expect(restored.id, original.id);
+      expect(restored.text, original.text);
+      expect(restored.markscheme?.correctAnswer, 'A');
+      expect(restored.markscheme?.acceptableAnswers, ['B']);
+      expect(restored.nextReview, nextReview);
+      expect(restored.validationStatus, ValidationStatus.approved);
+    });
+
+    test('honours the overwrite conflict strategy', () async {
+      final json = '''
+      [
+        {"id": "q1", "text": "Updated first", "type": 0, "difficulty": 1, "subjectId": "", "topicId": "", "options": [], "createdAt": "2026-01-01T00:00:00.000", "updatedAt": "2026-01-01T00:00:00.000"},
+        {"id": "q2", "text": "Second", "type": 0, "difficulty": 1, "subjectId": "", "topicId": "", "options": [], "createdAt": "2026-01-01T00:00:00.000", "updatedAt": "2026-01-01T00:00:00.000"}
+      ]
+      ''';
+      final result = await QuestionImportUtils.importFromJsonString(
+        json,
+        existingIds: {'q1'},
+        strategy: ConflictStrategy.overwrite,
+      );
+      expect(result.isSuccess, true);
+      expect(result.data!.map((q) => q.id), ['q1', 'q2']);
+      expect(result.data!.first.text, 'Updated first');
+    });
+
+    test('accepts a single question object as a backup payload', () async {
+      final json = '{"id": "q_single", "text": "Solo", "type": 0, '
+          '"difficulty": 1, "subjectId": "", "topicId": "", "options": [], '
+          '"createdAt": "2026-01-01T00:00:00.000", '
+          '"updatedAt": "2026-01-01T00:00:00.000"}';
+      final result = await QuestionImportUtils.importFromJsonString(json);
+      expect(result.isSuccess, true);
+      expect(result.data!.single.id, 'q_single');
     });
   });
 

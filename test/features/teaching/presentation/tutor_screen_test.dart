@@ -14,6 +14,9 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
+import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';
+import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
+import 'package:studyking/features/teaching/providers/lesson_feedback_providers.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
@@ -297,6 +300,42 @@ class _FakeStudentIdService extends StudentIdService {
   Result<String> getStudentId() => Result.success('test-student-id');
 }
 
+/// Records submitted feedback in memory and answers [getByLesson] from it,
+/// so a test can prove the summary dialog links feedback to the ended lesson.
+class _RecordingLessonFeedbackRepo extends LessonFeedbackRepository {
+  final List<LessonFeedbackModel> stored = [];
+
+  @override
+  Future<Result<String>> submitFeedback({
+    required String studentId,
+    required String targetType,
+    String? lessonId,
+    String? messageId,
+    String sentiment = 'none',
+    int starRating = 0,
+    String? comment,
+    bool reportedIncorrect = false,
+  }) async {
+    final model = LessonFeedbackModel(
+      id: 'fb-${stored.length}',
+      studentId: studentId,
+      targetType: targetType,
+      lessonId: lessonId,
+      messageId: messageId,
+      sentiment: sentiment,
+      starRating: starRating,
+      comment: comment,
+      reportedIncorrect: reportedIncorrect,
+    );
+    stored.add(model);
+    return Result.success(model.id);
+  }
+
+  @override
+  Future<Result<List<LessonFeedbackModel>>> getByLesson(String lessonId) async =>
+      Result.success(stored.where((f) => f.lessonId == lessonId).toList());
+}
+
 class _FakeVoiceService extends VoiceService {
   @override
   bool get isAvailable => true;
@@ -322,6 +361,10 @@ class _FakeTutorService extends TutorService {
   int cancelCalls = 0;
   int endLessonCalls = 0;
 
+  /// Active lesson id exposed through [currentLessonId]; cleared by
+  /// [endLesson] like the real service's end-of-lesson reset (#2446).
+  String? activeLessonId;
+
   /// Number of initial `endLesson` calls that return a failure (#1008).
   final int endLessonFailures;
 
@@ -344,6 +387,9 @@ class _FakeTutorService extends TutorService {
 
   @override
   List<LessonBlock>? get currentLessonBlocks => lessonBlocks;
+
+  @override
+  String? get currentLessonId => activeLessonId;
 
   @override
   Future<Result<ConversationManager>> startLesson({
@@ -385,6 +431,7 @@ class _FakeTutorService extends TutorService {
     if (endLessonCalls <= endLessonFailures) {
       return Result.failure('Simulated persistence failure');
     }
+    activeLessonId = null;
     return Result.success(null);
   }
 }
@@ -580,6 +627,7 @@ Widget _wrapApp(
   TestNavigatorObserver? navigatorObserver,
   Locale? locale,
   double textScale = 1,
+  LessonFeedbackRepository? feedbackRepo,
 }) {
   return ProviderScope(
     overrides: [
@@ -588,6 +636,8 @@ Widget _wrapApp(
       settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
       voiceServiceProvider.overrideWithValue(_FakeVoiceService()),
       llmAgentProvider.overrideWith((ref, studentId) => null),
+      if (feedbackRepo != null)
+        lessonFeedbackRepositoryProvider.overrideWithValue(feedbackRepo),
     ],
     child: MaterialApp(
       locale: locale,
@@ -990,6 +1040,54 @@ void main() {
 
       expect(find.byType(AlertDialog), findsOneWidget);
       expect(find.text('Lesson Complete'), findsOneWidget);
+    });
+
+    testWidgets('lesson summary feedback stores the ended lesson id (#2446)',
+        (tester) async {
+      final feedbackRepo = _RecordingLessonFeedbackRepo();
+      final tutorService = _FakeTutorService()
+        ..activeLessonId = 'lesson-42';
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          tutorService: tutorService,
+        ),
+        feedbackRepo: feedbackRepo,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(find.widgetWithText(FilledButton, 'End Lesson'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      expect(find.text('Lesson Complete'), findsOneWidget);
+      // The ended lesson's id was captured before endLesson cleared it.
+      expect(tutorService.activeLessonId, isNull);
+
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      final submit = find.text(l10n.feedbackSubmit);
+      await tester.ensureVisible(submit);
+      await tester.pumpAndSettle();
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+
+      expect(feedbackRepo.stored, hasLength(1));
+      expect(feedbackRepo.stored.single.lessonId, 'lesson-42');
+      final rows = await feedbackRepo.getByLesson('lesson-42');
+      expect(rows.data, hasLength(1));
     });
 
     testWidgets('end lesson does not generate a discarded summary', (tester) async {
