@@ -2418,6 +2418,46 @@ void main() {
         await builder.buildContextPrompt();
         expect(builder.currentSyllabusContext, contains('Math'));
       });
+
+      // #2506: a stale/legacy focus id must never be replaced by goals.first.
+      test('unmatched focus shows ambiguity path, never the first goal',
+          () async {
+        final focusService = SyllabusFocusService()
+          ..setFocus('gone-subject');
+        final planner = _FakePlannerService();
+        planner.setPlan(planWithGoals());
+        final builder = _createBuilder(
+          plannerService: planner,
+          focusService: focusService,
+        );
+
+        await builder.buildContextPrompt();
+
+        expect(builder.currentSyllabusContext, contains('Syllabus goals'));
+        expect(builder.currentSyllabusContext, isNot(contains('Active syllabus')));
+      });
+
+      // #2506: an upcoming lesson that matches no goal is not evidence for
+      // the first goal.
+      test('upcoming lesson matching no goal is not guessed as first goal',
+          () async {
+        final planner = _FakePlannerService();
+        planner.setPlan(planWithGoals());
+        planner.setScheduledLessons([
+          Session(
+            id: 's-1',
+            studentId: 'test-student',
+            subjectId: 'ghost-subject',
+            startTime: DateTime.now().add(const Duration(days: 1)),
+          ),
+        ]);
+        final builder = _createBuilder(plannerService: planner);
+
+        await builder.buildContextPrompt();
+
+        expect(builder.currentSyllabusContext, contains('Syllabus goals'));
+        expect(builder.currentSyllabusContext, isNot(contains('Active syllabus')));
+      });
     });
 
     group('recent mistakes', () {

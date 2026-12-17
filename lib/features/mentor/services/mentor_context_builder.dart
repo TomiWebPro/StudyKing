@@ -659,19 +659,55 @@ class MentorContextBuilder {
     return Result.success(planResult.data?.syllabusGoals ?? const <SyllabusGoal>[]);
   }
 
+  /// First goal whose subjectId is [subjectId], or null when none matches.
+  static SyllabusGoal? _goalForSubject(
+    List<SyllabusGoal> goals,
+    String? subjectId,
+  ) {
+    if (subjectId == null) return null;
+    for (final goal in goals) {
+      if (goal.subjectId == subjectId) return goal;
+    }
+    return null;
+  }
+
+  /// First goal whose subjectId is in [subjectIds], or null when none
+  /// matches.
+  static SyllabusGoal? _goalForSubjects(
+    List<SyllabusGoal> goals,
+    Set<String> subjectIds,
+  ) {
+    for (final goal in goals) {
+      if (subjectIds.contains(goal.subjectId)) return goal;
+    }
+    return null;
+  }
+
+  /// The ambiguity/no-focus path: list every syllabus goal so the LLM can
+  /// ask the student which one they mean. Never names one goal as active.
+  void _setAmbiguousSyllabusContext(
+    List<SyllabusGoal> goals,
+    AppLocalizations l10n,
+  ) {
+    final titles = goals.map((g) => g.subjectTitle).join(', ');
+    _currentSyllabusContext = '${l10n.mentorContextSyllabusGoals}: $titles';
+  }
+
   /// Builds [_currentSyllabusContext] — a structured line that identifies the
   /// syllabus the student is most likely discussing, enabling syllabus-scoped
   /// agent tool calls (Vision §3.1 tool/context audit).
   ///
   /// Resolution order:
-  /// 0. If the [SwitchSyllabusFocusTool] has set an explicit focus, that
-  ///    goal takes priority over implicit resolution.
+  /// 0. If the [SwitchSyllabusFocusTool] has set an explicit focus and it
+  ///    matches a syllabus goal, that goal takes priority over implicit
+  ///    resolution. An unmatched (stale/legacy) focus is never replaced by an
+  ///    arbitrary goal (#2506): the ambiguity notice is shown instead.
   /// 1. If upcoming scheduled lessons map to a syllabus goal, that goal is the
   ///    active syllabus.
   /// 2. If there is exactly one syllabus goal, it is the active syllabus.
-  /// 3. If multiple syllabi are active with no upcoming lesson to pin one,
-  ///    surface an ambiguity notice so the LLM can ask the student to
-  ///    disambiguate.
+  /// 3. If multiple syllabi are active with no upcoming lesson to pin one
+  ///    (or the lessons match no goal), surface an ambiguity notice so the
+  ///    LLM can ask the student to disambiguate.
   void buildSyllabusContext(
     List<SyllabusGoal> goals,
     List<Session> upcomingLessons,
@@ -686,12 +722,20 @@ class MentorContextBuilder {
     // switch_syllabus_focus tool over implicit (upcoming-lesson) resolution.
     if (_focusService?.hasFocus == true) {
       final focusSubjectId = _focusService!.subjectId;
-      final focusedGoal = goals.firstWhere(
-        (g) => g.subjectId == focusSubjectId,
-        orElse: () => goals.first,
+      final focusedGoal = _goalForSubject(goals, focusSubjectId);
+      if (focusedGoal != null) {
+        _currentSyllabusContext =
+            '${l10n.mentorContextActiveSyllabus}: ${focusedGoal.subjectTitle}';
+        return;
+      }
+      // #2506: the focus points at a subject that no longer exists. Guessing
+      // `goals.first` would silently present an arbitrary syllabus as the
+      // student's focus, so show all goals and let the student disambiguate.
+      _logger.w(
+        'Explicit syllabus focus "$focusSubjectId" matches no SyllabusGoal; '
+        'showing all goals instead of guessing one',
       );
-      _currentSyllabusContext =
-          '${l10n.mentorContextActiveSyllabus}: ${focusedGoal.subjectTitle}';
+      _setAmbiguousSyllabusContext(goals, l10n);
       return;
     }
 
@@ -702,10 +746,9 @@ class MentorContextBuilder {
 
     SyllabusGoal? activeGoal;
     if (upcomingSubjectIds.isNotEmpty) {
-      activeGoal = goals.firstWhere(
-        (g) => upcomingSubjectIds.contains(g.subjectId),
-        orElse: () => goals.first,
-      );
+      // #2506: no `orElse: () => goals.first` here either. An upcoming lesson
+      // whose subject matches no goal is not evidence for the first goal.
+      activeGoal = _goalForSubjects(goals, upcomingSubjectIds);
     } else if (goals.length == 1) {
       activeGoal = goals.first;
     }
@@ -715,9 +758,7 @@ class MentorContextBuilder {
           '${l10n.mentorContextActiveSyllabus}: ${activeGoal.subjectTitle}';
     } else {
       // Multiple syllabi active, no upcoming lesson to pin a current one.
-      final titles = goals.map((g) => g.subjectTitle).join(', ');
-      _currentSyllabusContext =
-          '${l10n.mentorContextSyllabusGoals}: $titles';
+      _setAmbiguousSyllabusContext(goals, l10n);
     }
   }
 
