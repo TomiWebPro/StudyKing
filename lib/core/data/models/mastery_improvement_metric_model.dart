@@ -1,4 +1,5 @@
 import 'mastery_state_model.dart';
+import '../../utils/enum_decode_utils.dart';
 
 class MasteryImprovementMetric {
   final DateTime date;
@@ -52,11 +53,12 @@ class MasteryImprovementMetric {
     double asDouble(Object? value) => value is num ? value.toDouble() : 0.0;
 
     MasteryLevel asLevel(Object? value) {
-      final index = value is num ? value.toInt() : 0;
-      return MasteryLevel.values[index.clamp(
-        0,
-        MasteryLevel.values.length - 1,
-      )];
+      return EnumDecodeUtils.enumAt(
+        MasteryLevel.values,
+        value,
+        fallback: MasteryLevel.novice,
+        context: 'MasteryImprovementMetric.fromJson.level',
+      );
     }
 
     String asString(Object? value) => value is String ? value : '';

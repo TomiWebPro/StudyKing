@@ -1,5 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/utils/time_utils.dart' show calendarDaysBetween;
+import '../../utils/enum_decode_utils.dart';
 
 enum MasteryLevel {
   novice,
@@ -145,12 +146,12 @@ class MasteryState extends HiveObject {
   };
 
   factory MasteryState.fromJson(Map<String, dynamic> json) {
-    final rawLevel = json['masteryLevel'];
-    final masteryLevel = rawLevel is int &&
-            rawLevel >= 0 &&
-            rawLevel < MasteryLevel.values.length
-        ? MasteryLevel.values[rawLevel]
-        : MasteryLevel.novice;
+    final masteryLevel = EnumDecodeUtils.enumAt(
+      MasteryLevel.values,
+      json['masteryLevel'],
+      fallback: MasteryLevel.novice,
+      context: 'MasteryState.fromJson.masteryLevel',
+    );
     return MasteryState(
       studentId: json['studentId'],
       topicId: json['topicId'],

@@ -699,12 +699,14 @@ void main() {
         expect(() => LessonBlock.fromJson(json), throwsA(isA<TypeError>()));
       });
 
-      test('fromJson throws when type index is out of range', () {
+      test('fromJson falls back when type and slideType indices are out of range', () {
         final json = {
           'id': 'b1', 'subjectId': 's1', 'lessonId': 'l1',
-          'type': 999, 'content': 'C',
+          'type': 999, 'content': 'C', 'slideType': -1,
         };
-        expect(() => LessonBlock.fromJson(json), throwsA(isA<RangeError>()));
+        final block = LessonBlock.fromJson(json);
+        expect(block.type, LessonBlockType.text);
+        expect(block.slideType, isNull);
       });
     });
 

@@ -1,5 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/utils/enum_decode_utils.dart';
 import 'lesson_block_model.dart';
 
 @HiveType(typeId: 7)
@@ -75,7 +76,13 @@ class Lesson extends HiveObject {
     topicId: json['topicId'],
     blocks: (json['blocks'] as List? ?? []).map((b) => LessonBlock.fromJson(b)).toList(),
     difficulty: json['difficulty'] ?? 1,
-    generatedBy: GeneratedBy.values[json['generatedBy'] ?? 0],
+    generatedBy: EnumDecodeUtils.enumAt(
+      GeneratedBy.values,
+      json['generatedBy'],
+      // Preserves the historical `?? 0` default for missing data.
+      fallback: GeneratedBy.ai,
+      context: 'Lesson.fromJson.generatedBy',
+    ),
     createdAt: DateTime.parse(json['createdAt']),
     markscheme: json['markscheme'],
     sessionId: json['sessionId'],
@@ -83,10 +90,12 @@ class Lesson extends HiveObject {
   );
 
   static ValidationStatus _parseValidationStatus(dynamic raw) {
-    if (raw is int && raw >= 0 && raw < ValidationStatus.values.length) {
-      return ValidationStatus.values[raw];
-    }
-    return ValidationStatus.pending;
+    return EnumDecodeUtils.enumAt(
+      ValidationStatus.values,
+      raw,
+      fallback: ValidationStatus.pending,
+      context: 'Lesson.fromJson.validationStatus',
+    );
   }
 
   Lesson copyWith({
