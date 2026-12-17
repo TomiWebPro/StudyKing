@@ -1271,6 +1271,10 @@ class ConversationManager {
       status: SessionStatus.completed,
       startTime: sessionStartTime,
       endTime: _clock.now(),
+      // endLesson/cancelActiveSession save this over the start record, so it
+      // must keep the requested class length instead of the 45-min model
+      // default (#1202).
+      plannedDurationMinutes: plannedDurationMinutes,
       questionsAsked: exerciseCount,
       questionsCorrect: correctCount,
       confidenceRating: (confidenceRating * 5).round(),

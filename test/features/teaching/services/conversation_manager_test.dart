@@ -1070,6 +1070,24 @@ void main() {
         expect(session.tutorNotes, contains('Adaptive pace'));
       });
 
+      test('session keeps the requested planned duration (#1202)', () async {
+        for (final minutes in [30, 90]) {
+          final timed = ConversationManager(
+            llmService: llmService,
+            modelId: 'test-model',
+            sessionId: 'test-session-$minutes',
+            studentId: 'student-123',
+            topicTitle: 'Algebra Basics',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            exerciseEvaluator: exerciseEvaluator,
+            localeName: 'en',
+            plannedDurationMinutes: minutes,
+          );
+          expect(timed.toSession().plannedDurationMinutes, equals(minutes));
+        }
+      });
+
       test('session uses clock for endTime', () async {
         await manager.initialize();
 
