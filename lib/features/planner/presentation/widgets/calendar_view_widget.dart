@@ -33,7 +33,8 @@ class CalendarViewWidget extends StatefulWidget {
   State<CalendarViewWidget> createState() => _CalendarViewWidgetState();
 }
 
-class _CalendarViewWidgetState extends State<CalendarViewWidget> {
+class _CalendarViewWidgetState extends State<CalendarViewWidget>
+    with AutomaticKeepAliveClientMixin {
   late DateTime _currentMonth;
 
   @override
@@ -43,8 +44,14 @@ class _CalendarViewWidgetState extends State<CalendarViewWidget> {
     _currentMonth = DateTime(now.year, now.month);
   }
 
+  /// `_currentMonth` is seeded once in initState; without keep-alive the
+  /// offscreen TabBarView page is disposed and the browsed month resets.
+  @override
+  bool get wantKeepAlive => true;
+
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
 
