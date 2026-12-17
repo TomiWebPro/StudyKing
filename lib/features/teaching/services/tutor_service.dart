@@ -1195,7 +1195,14 @@ class TutorService {
     try {
       // TutorService never initialized LongTermMemory (only MentorService did),
       // so lesson summaries were silently discarded. init() is idempotent.
-      await ltm.init();
+      final initResult = await ltm.init();
+      if (initResult.isFailure) {
+        _logger.w(
+          'Long-term memory init failed; skipping session summary',
+          initResult.error,
+        );
+        return;
+      }
       final messages = ConversationMemory.fromConversationMessages(
         manager.messages,
       );
