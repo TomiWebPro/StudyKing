@@ -706,11 +706,11 @@
   "@cancel": {
     "description": "Cancel button label"
   },
-  "selectAvatar": "Seleccionar avatar {iconKey}",
+  "selectAvatar": "Seleccionar avatar {avatarName}",
   "@selectAvatar": {
     "description": "Semantic label for avatar selection",
     "placeholders": {
-      "iconKey": {
+      "avatarName": {
         "type": "String"
       }
     }
@@ -8436,6 +8436,35 @@
     "backupEncryptionPasswordHint": "Dejar vacío sin cifrado",
     "@backupEncryptionPasswordHint": {
       "description": "Hint text for encryption password field"
+    },
+    "backupPasswordConfirm": "Confirmar contraseña",
+    "@backupPasswordConfirm": {
+      "description": "Label for the backup password confirmation field"
+    },
+    "backupPasswordMismatch": "Las contraseñas no coinciden",
+    "@backupPasswordMismatch": {
+      "description": "Inline error when the backup password and its confirmation differ"
+    },
+    "backupPasswordTooShort": "Usa al menos {minLength} caracteres",
+    "@backupPasswordTooShort": {
+      "description": "Inline error when the backup encryption password is too short",
+      "placeholders": {
+        "minLength": {
+          "type": "int"
+        }
+      }
+    },
+    "showPassword": "Mostrar contraseña",
+    "@showPassword": {
+      "description": "Tooltip for the button that reveals a password field"
+    },
+    "hidePassword": "Ocultar contraseña",
+    "@hidePassword": {
+      "description": "Tooltip for the button that hides a password field"
+    },
+    "backupUnavailableOnWeb": "La copia de seguridad y la restauración no están disponibles en la versión web. Usa la app móvil o de escritorio.",
+    "@backupUnavailableOnWeb": {
+      "description": "Explains why backup actions are disabled on web"
     },
     "practiceTheseTopics": "Practicar estos temas",
     "@practiceTheseTopics": {

@@ -1,24 +1,21 @@
-import 'package:flutter/foundation.dart';
 import 'app_build_config.dart';
 import 'package:studyking/core/errors/exceptions.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
+/// Build-time security configuration.
+///
+/// StudyKing deliberately has **no in-app lock screen, PIN or biometric
+/// gate**. Earlier versions exposed `requireAuthentication`/`sessionTimeout`
+/// flags that claimed such a control, but nothing in the app enforced them
+/// (#1504), so they were removed. Access control is delegated to the device
+/// lock, and data at rest is protected by the Hive encryption key kept in
+/// secure storage (see `docs/storage.md`).
 class SecurityConfig {
   const SecurityConfig._();
 
-  static const Duration sessionTimeout = Duration(minutes: 30);
   static final RegExp _placeholderTokenPattern = RegExp(
     r'(default|changeme|change me|sample|example|placeholder|dummy|test)',
   );
-
-  static bool requireAuthentication(AppEnvironment environment) {
-    const nonProdOverride = bool.fromEnvironment(
-      'ALLOW_UNAUTHENTICATED_MODE',
-      defaultValue: false,
-    );
-    if (environment == AppEnvironment.production) return true;
-    return !nonProdOverride;
-  }
 
   static String encryptionKeyOrThrow() {
     final key = const String.fromEnvironment('STUDYKING_ENCRYPTION_KEY');
@@ -55,14 +52,11 @@ class SecurityConfig {
     return lower.replaceAll(RegExp(r'[^a-z0-9]+'), '');
   }
 
+  /// Validates build-time configuration during startup.
+  ///
+  /// There is no authentication guard to enforce: the app intentionally has
+  /// no in-app lock (see the class documentation).
   static void enforceStartupGuards() {
     BuildConfig.validateOrThrow();
-    final env = BuildConfig.environment;
-    if (env == AppEnvironment.production || kReleaseMode) {
-      // Hive provisions a random installation key through secure storage.
-      if (!requireAuthentication(env)) {
-        throw AppException(message: 'Authentication must be enabled in production.', type: ExceptionType.validation);
-      }
-    }
   }
 }

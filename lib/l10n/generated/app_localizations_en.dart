@@ -613,8 +613,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get cancel => 'Cancel';
 
   @override
-  String selectAvatar(String iconKey) {
-    return 'Select avatar $iconKey';
+  String selectAvatar(String avatarName) {
+    return 'Select avatar $avatarName';
   }
 
   @override
@@ -6494,6 +6494,27 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get backupEncryptionPasswordHint => 'Leave empty for no encryption';
+
+  @override
+  String get backupPasswordConfirm => 'Confirm password';
+
+  @override
+  String get backupPasswordMismatch => 'Passwords do not match';
+
+  @override
+  String backupPasswordTooShort(int minLength) {
+    return 'Use at least $minLength characters';
+  }
+
+  @override
+  String get showPassword => 'Show password';
+
+  @override
+  String get hidePassword => 'Hide password';
+
+  @override
+  String get backupUnavailableOnWeb =>
+      'Backup and restore are not available in the web app. Use the mobile or desktop app.';
 
   @override
   String get practiceTheseTopics => 'Practice These Topics';
