@@ -4784,6 +4784,24 @@ abstract class AppLocalizations {
   /// **'Notification Preferences'**
   String get notificationPreferences;
 
+  /// Shown in settings when the platform has no notification implementation (Windows, web)
+  ///
+  /// In en, this message translates to:
+  /// **'System notifications are not supported on this platform.'**
+  String get notifPlatformUnsupported;
+
+  /// Shown in settings when notifications can be displayed but not scheduled by the OS (Linux)
+  ///
+  /// In en, this message translates to:
+  /// **'System reminders can\'t be scheduled on this platform; reminders only fire while the app is open.'**
+  String get notifPlatformLimited;
+
+  /// Shown in settings when the user denied the Android notification permission
+  ///
+  /// In en, this message translates to:
+  /// **'Notification permission is denied. Allow it in your device settings to receive reminders.'**
+  String get notifPermissionDenied;
+
   /// Daily reminder toggle
   ///
   /// In en, this message translates to:

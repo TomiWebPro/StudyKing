@@ -59,7 +59,7 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/core/providers/app_providers.dart'
-    show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, engagementSchedulerProvider;
+    show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, engagementSchedulerProvider, notificationServiceProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
@@ -214,6 +214,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   Widget _buildSettingsBody(BuildContext context, AppLocalizations l10n, SettingsBox settings, String apiKey, LlmProvider llmProvider, String apiBaseUrl) {
+    // Platform capability and the Android 13+ permission state decide
+    // whether the reminder switches can be shown as armed
+    // (#312, #313, #478).
+    final notificationService = ref.watch(notificationServiceProvider);
+    final notificationSupport = notificationService.platformSupport;
+    final notificationsPermission =
+        notificationService.notificationsPermissionGranted;
+    final notificationsAvailable =
+        notificationSupport != NotificationPlatformSupport.unsupported &&
+            notificationsPermission != false;
     return Scaffold(
       appBar: ScreenAppBar(
         toolbarHeight: ScreenAppBar.heightFor(context),
@@ -340,16 +350,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               ),
             ]),
             _section(l10n.notificationPreferences, [
+              // Honest capability state: the toggles below must never show a
+              // reminder as armed when the platform cannot deliver it
+              // (#312, #313, #478).
+              if (notificationSupport ==
+                  NotificationPlatformSupport.unsupported)
+                ListTile(
+                  leading: const Icon(Icons.notifications_off),
+                  title: Text(l10n.notifPlatformUnsupported),
+                )
+              else if (notificationSupport ==
+                  NotificationPlatformSupport.inAppOnly)
+                ListTile(
+                  leading: const Icon(Icons.info_outline),
+                  title: Text(l10n.notifPlatformLimited),
+                ),
+              if (notificationsPermission == false)
+                ListTile(
+                  leading: const Icon(Icons.notifications_paused),
+                  title: Text(l10n.notifPermissionDenied),
+                ),
               SwitchListTile(
                 secondary: const Icon(Icons.notifications_active),
                 title: Text(l10n.enableNotifications),
                 subtitle: Text(l10n.enableNotificationAlerts),
-                value: settings.studyRemindersEnabled,
-                onChanged: (value) async {
-                  await _persistSettings(SettingsUpdate(studyRemindersEnabled: value), l10n);
-                },
+                value: settings.studyRemindersEnabled && notificationsAvailable,
+                onChanged: notificationsAvailable
+                    ? (value) async {
+                        await _persistSettings(SettingsUpdate(studyRemindersEnabled: value), l10n);
+                      }
+                    : null,
               ),
-              if (settings.studyRemindersEnabled) ...[
+              if (settings.studyRemindersEnabled && notificationsAvailable) ...[
                 SwitchListTile(
                   secondary: const Icon(Icons.alarm),
                   title: Text(l10n.dailyReminders),
@@ -959,7 +991,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       // are enabled, but re-check the persisted setting so an alarm can
       // never be registered while the feature is switched off.
       if (!ref.read(settingsProvider).dailyReminderEnabled) return;
-      final notifService = NotificationService();
+      final notifService = ref.read(notificationServiceProvider);
       notifService.setAppLocalizations(l10n);
       await notifService.init();
       final reminderResult = await notifService.showDailyReminder(
