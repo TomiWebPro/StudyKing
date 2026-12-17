@@ -3,7 +3,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:http/http.dart' as http;
+import 'package:studyking/core/data/extraction/ml_kit_ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -142,7 +144,7 @@ void main() {
       engineName: 'llm',
     );
 
-    test('fast mode uses only the on-device engine', () async {
+    test('fast mode uses the on-device result when it succeeds', () async {
       final extractor = runWith(
         mode: OcrMode.fast,
         mlKitResult: Result.success(highConf),
@@ -155,6 +157,81 @@ void main() {
       expect(result.confidence, 0.95);
       expect(result.extractionMethod, 'ml_kit');
       expect(llm.calls, isEmpty);
+    });
+
+    test(
+      'fast mode falls back to the LLM when on-device is unavailable (#1515)',
+      () async {
+        final extractor = runWith(
+          mode: OcrMode.fast,
+          mlKitResult: Result.failure('ml_kit_unavailable'),
+          llmResult: Result.success(llmResult),
+        );
+        final result = await extractor.extractText(
+          rawContent: base64Image('scan'),
+          sourceUrl: null,
+        );
+        expect(result.text, 'ai text');
+        expect(result.extractionMethod, 'llm_fallback');
+        expect(mlKit.calls, isNotEmpty);
+        expect(llm.calls, isNotEmpty);
+      },
+    );
+
+    test('fast mode does not escalate on low confidence (#1515)', () async {
+      final extractor = runWith(
+        mode: OcrMode.fast,
+        mlKitResult: Result.success(lowConf),
+        llmResult: Result.success(llmResult),
+      );
+      final result = await extractor.extractText(
+        rawContent: base64Image('scan'),
+        sourceUrl: null,
+      );
+      // Fast mode stays cheap: a successful on-device read is final even
+      // when its confidence is low - only hybrid re-runs the LLM.
+      expect(result.text, 'fuzzy text');
+      expect(result.extractionMethod, 'ml_kit');
+      expect(llm.calls, isEmpty);
+    });
+
+    test(
+      'fast mode does not escalate when on-device succeeds with no text (#1515)',
+      () async {
+        final blank = OcrEngineResult(
+          text: '',
+          confidence: null,
+          segments: const [],
+          engineName: 'ml_kit',
+        );
+        final extractor = runWith(
+          mode: OcrMode.fast,
+          mlKitResult: Result.success(blank),
+          llmResult: Result.success(llmResult),
+        );
+        final result = await extractor.extractText(
+          rawContent: base64Image('blank scan'),
+          sourceUrl: null,
+        );
+        expect(result.text, isEmpty);
+        expect(result.extractionMethod, 'ocr_no_text');
+        expect(llm.calls, isEmpty);
+      },
+    );
+
+    test('fast mode reports an error when both engines fail (#1515)', () async {
+      final extractor = runWith(
+        mode: OcrMode.fast,
+        mlKitResult: Result.failure('ml_kit_unavailable'),
+        llmResult: Result.failure('no_llm_missing_key'),
+      );
+      final result = await extractor.extractText(
+        rawContent: base64Image('scan'),
+        sourceUrl: null,
+      );
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'ocr_error');
+      expect(result.errorMessage, contains('no_llm_missing_key'));
     });
 
     test('accurate mode uses only the LLM engine', () async {
@@ -723,6 +800,93 @@ void main() {
       extractor.dispose();
     });
   });
+
+  // -------------------------------------------------------------------------
+  // Locale -> on-device engine wiring (#1516)
+  // -------------------------------------------------------------------------
+
+  group('OcrExtractor locale wiring', () {
+    test('default on-device engine resolves its script from the locale', () {
+      const cases = {
+        'en': TextRecognitionScript.latin,
+        'en_US': TextRecognitionScript.latin,
+        'zh': TextRecognitionScript.chinese,
+        'zh_CN': TextRecognitionScript.chinese,
+        'ja': TextRecognitionScript.japanese,
+        'ko': TextRecognitionScript.korean,
+        'hi': TextRecognitionScript.devanagiri,
+        'xx': TextRecognitionScript.latin,
+      };
+      cases.forEach((locale, expected) {
+        final extractor = OcrExtractor(
+          mode: OcrMode.fast,
+          modelId: 'm',
+          localeName: locale,
+          llmEngine: FakeOcrEngine('llm'),
+        );
+        expect(
+          (extractor.mlKitEngine as MlKitOcrEngine).script,
+          expected,
+          reason: 'locale $locale must select $expected',
+        );
+        extractor.dispose();
+      });
+    });
+
+    test('an injected on-device engine keeps its own script', () {
+      final injected = MlKitOcrEngine(
+        script: TextRecognitionScript.korean,
+      );
+      final extractor = OcrExtractor(
+        mode: OcrMode.fast,
+        modelId: 'm',
+        localeName: 'zh',
+        mlKitEngine: injected,
+        llmEngine: FakeOcrEngine('llm'),
+      );
+      expect(extractor.mlKitEngine, same(injected));
+      expect(
+        (extractor.mlKitEngine as MlKitOcrEngine).script,
+        TextRecognitionScript.korean,
+      );
+      extractor.dispose();
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // HTTP client ownership (#1603)
+  // -------------------------------------------------------------------------
+
+  group('OcrExtractor http client ownership', () {
+    OcrExtractor runWithClient({
+      http.Client? httpClient,
+      http.Client Function()? httpClientFactory,
+    }) {
+      return OcrExtractor(
+        mode: OcrMode.fast,
+        mlKitEngine: FakeOcrEngine('ml_kit'),
+        llmEngine: FakeOcrEngine('llm'),
+        modelId: 'm',
+        localeName: 'en',
+        httpClient: httpClient,
+        httpClientFactory: httpClientFactory,
+      );
+    }
+
+    test('dispose closes a client created through the factory', () {
+      final client = _TrackingHttpClient();
+      final extractor = runWithClient(httpClientFactory: () => client);
+      extractor.dispose();
+      expect(client.closed, isTrue);
+    });
+
+    test('dispose leaves an injected client open (caller owns it)', () {
+      final client = _TrackingHttpClient();
+      final extractor = runWithClient(httpClient: client);
+      extractor.dispose();
+      expect(client.closed, isFalse);
+    });
+  });
 }
 
 /// Stub DNS resolver returning a public address so URL tests stay hermetic
@@ -784,5 +948,21 @@ class _CappedFakeHttpClient extends http.BaseClient {
       contentLength: scripted?.contentLength ?? contentLength,
       headers: scripted?.headers ?? const {},
     );
+  }
+}
+
+/// Hand-written fake [http.BaseClient] that records whether it was closed, so
+/// ownership tests can prove who disposes the OCR HTTP client.
+class _TrackingHttpClient extends http.BaseClient {
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
+      http.StreamedResponse(Stream<List<int>>.empty(), 200);
+
+  @override
+  void close() {
+    closed = true;
+    super.close();
   }
 }
