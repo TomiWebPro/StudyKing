@@ -137,7 +137,13 @@ class ExportSection extends ConsumerWidget {
     );
   }
 
-  Future<bool> _showExportConfirmation(BuildContext context, String title, String description, String details) async {
+  Future<bool> _showExportConfirmation(
+    BuildContext context,
+    String title,
+    String description,
+    String details,
+    String confirmLabel,
+  ) async {
     final l10n = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -172,7 +178,7 @@ class ExportSection extends ConsumerWidget {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(l10n.exportBackup),
+            child: Text(confirmLabel),
           ),
         ],
       ),
@@ -185,8 +191,9 @@ class ExportSection extends ConsumerWidget {
     final confirmed = await _showExportConfirmation(
       context,
       l10n.exportCsv,
-      l10n.comprehensiveReportExported,
+      l10n.exportCsvPrompt,
       l10n.exportCsvDetail,
+      l10n.exportAction,
     );
     if (!confirmed || !context.mounted) return;
     try {
@@ -222,8 +229,9 @@ class ExportSection extends ConsumerWidget {
     final confirmed = await _showExportConfirmation(
       context,
       l10n.exportPdf,
-      l10n.comprehensiveReportExported,
+      l10n.exportPdfPrompt,
       l10n.exportPdfDetail,
+      l10n.exportAction,
     );
     if (!confirmed || !context.mounted) return;
     try {
@@ -259,8 +267,9 @@ class ExportSection extends ConsumerWidget {
     final confirmed = await _showExportConfirmation(
       context,
       l10n.labelJson,
-      l10n.comprehensiveReportExported,
+      l10n.exportJsonPrompt,
       l10n.exportJsonDetail,
+      l10n.exportAction,
     );
     if (!confirmed || !context.mounted) return;
     try {
@@ -297,8 +306,9 @@ class ExportSection extends ConsumerWidget {
     final confirmed = await _showExportConfirmation(
       context,
       l10n.exportProgressCsv,
-      l10n.shareProgressReport,
+      l10n.exportProgressCsvPrompt,
       l10n.exportProgressCsvDetail,
+      l10n.exportAction,
     );
     if (!confirmed || !context.mounted) return;
     try {
@@ -513,8 +523,9 @@ class ExportSection extends ConsumerWidget {
     final confirmed = await _showExportConfirmation(
       context,
       l10n.instrumentation,
-      l10n.shareInstrumentationData,
+      l10n.exportInstrumentationPrompt,
       l10n.exportInstrumentationDetail,
+      l10n.exportAction,
     );
     if (!confirmed || !context.mounted) return;
     try {
