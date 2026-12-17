@@ -298,7 +298,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               _tile(l10n.requestTimeout, l10n.secondsValue(settings.requestTimeoutSeconds),
                   Icons.bolt, () => _showTimeoutDialog(settings.requestTimeoutSeconds)),
               _buildHealthTile(l10n, settings),
-              _AiTaskMonitorTile(),
+              _AiTaskMonitorTile(key: ObjectKey(ref.watch(llmTaskManagerProvider))),
             ]),
             _section(l10n.ocrEngineMode, [
               ListTile(
@@ -2192,7 +2192,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
     if (result == _SignOutResult.signOutAndClear ||
         result == _SignOutResult.signOutBackupAndClear) {
-      final cleared = await ref.read(dataBackupServiceProvider).clearStudyData();
+      // Both histories rewrite their whole box. Drain queued writes before
+      // taking the clear snapshot and retire the old instances only on success (#607).
+      final meter = ref.read(llmUsageMeterProvider);
+      final manager = ref.read(llmTaskManagerProvider);
+      final backup = ref.read(dataBackupServiceProvider);
+      await Future.wait([meter.ready, manager.ready]);
+      await Future.wait([meter.persistenceComplete, manager.persistenceComplete]);
+      final cleared = await backup.clearStudyData();
+      if (cleared.isSuccess) {
+        meter.detachAfterClear();
+        manager.detachAfterClear();
+      }
       if (!mounted) return;
       if (cleared.isFailure) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -2200,6 +2211,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         );
         return;
       }
+      ref.invalidate(llmUsageMeterProvider);
+      ref.invalidate(llmTaskManagerProvider);
+      ref.invalidate(subjectListProvider);
+      ref.invalidate(masteryGraphServiceProvider);
+      ref.invalidate(studyProgressTrackerProvider);
+      ref.invalidate(mentorServiceProvider);
     }
 
     final keysCleared = await ref.read(secureApiKeyServiceProvider).clearAll();
@@ -2491,6 +2508,8 @@ class _FailedUploadsTileState extends ConsumerState<_FailedUploadsTile> {
 }
 
 class _AiTaskMonitorTile extends ConsumerStatefulWidget {
+  const _AiTaskMonitorTile({super.key});
+
   @override
   ConsumerState<_AiTaskMonitorTile> createState() => _AiTaskMonitorTileState();
 }

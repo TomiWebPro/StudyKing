@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:meta/meta.dart' show visibleForTesting;
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/init_gate.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -217,8 +217,16 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
   }
 
   /// Completes once every save scheduled so far has finished.
-  @visibleForTesting
   Future<void> get persistenceComplete => _saveChain;
+
+  /// Retire this instance after a successful study-data wipe (#607).
+  /// Late callbacks on old services must not rewrite the cleared box.
+  Result<void> detachAfterClear() {
+    _box = null;
+    _records.clear();
+    _notifyListeners();
+    return Result.success(null);
+  }
 
   LlmUsageRecord recordUsage({
     required String id,

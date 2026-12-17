@@ -678,6 +678,28 @@ void main() {
       expect(find.text('Back up before signing out'), findsOneWidget);
     });
 
+    testWidgets('clear on sign-out retires usage and task histories (#607)', (tester) async {
+      final meter = LlmUsageMeter();
+      final manager = LlmTaskManager();
+      final backup = _FailingSignOutBackup();
+      meter.recordUsage(id: 'old', feature: 'lesson', modelId: 'm',
+          inputTokens: 10, outputTokens: 5);
+      manager.createTask(feature: 'lesson', modelId: 'm');
+      await pumpWithSettings(tester, usageMeter: meter, taskManager: manager,
+          backupService: backup, secureApiKeyService: FakeSecureApiKeyService());
+      expect(meter.getTotalTokens(), 15);
+      await scrollToWidget(tester, find.text('Sign Out'));
+      await tester.tap(find.text('Sign Out').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Clear all study data'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign Out'));
+      await tester.pumpAndSettle();
+      expect(backup.clearCalled, isTrue);
+      expect(meter.getTotalTokens(), 0);
+      expect(manager.tasks, isEmpty);
+    });
+
     testWidgets('a failed backup preserves study data and credentials', (tester) async {
       final backup = _FailingSignOutBackup();
       final secureStorage = FakeSecureApiKeyService();
