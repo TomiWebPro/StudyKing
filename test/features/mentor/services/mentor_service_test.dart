@@ -874,12 +874,14 @@ void main() {
         await service.chat('new question').toList();
 
         expect(agent.capturedHistories, hasLength(1));
+        // The current turn is persisted once and sent as the message; the
+        // history must not carry a second copy of it (#2252).
+        expect(agent.capturedMessages.single, 'new question');
         expect(agent.capturedHistories.single, [
           {'role': 'system', 'content': '[schedule_lesson] executed'},
           {'role': 'assistant', 'content': 'tutor reply'},
           {'role': 'assistant', 'content': 'mentor reply'},
           {'role': 'user', 'content': 'earlier question'},
-          {'role': 'user', 'content': 'new question'},
         ]);
       });
     });

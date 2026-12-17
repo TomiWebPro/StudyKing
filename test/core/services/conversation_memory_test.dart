@@ -104,6 +104,53 @@ void main() {
       expect(memory.messages.first.role, equals(MessageRole.student));
     });
 
+    group('turn assembly (#2252)', () {
+      test('persistTurnAndBuildHistory persists once and excludes the turn',
+          () async {
+        final memory = ConversationMemory();
+        await memory.addAssistantMessage('earlier reply');
+
+        final result = await ConversationMemory.persistTurnAndBuildHistory(
+          memory,
+          'current question',
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(
+          memory.messages.where((m) => m.content == 'current question'),
+          hasLength(1),
+        );
+        final history = result.data!;
+        expect(history.where((m) => m['role'] == 'user'), isEmpty);
+        expect(history.last['role'], equals('assistant'));
+      });
+
+      test(
+          'historyForRequest excludes by identity, not content, and keeps '
+          'later system messages', () async {
+        final memory = ConversationMemory();
+        await memory.addUserMessage('same text');
+        final turn = (await memory.addUserTurn('same text')).data!;
+        await memory.addSystemMessage('evaluation result');
+
+        final history = ConversationMemory.historyForRequest(
+          memory,
+          currentTurn: turn,
+        );
+
+        // The repeated text from the earlier turn stays; only the current
+        // turn is removed.
+        expect(
+          history.where((m) => m['content'] == 'same text'),
+          hasLength(1),
+        );
+        expect(
+          history.where((m) => m['role'] == 'system'),
+          hasLength(1),
+        );
+      });
+    });
+
     test('getHistory returns a copy of messages', () async {
       final memory = ConversationMemory();
       await memory.addUserMessage('test');

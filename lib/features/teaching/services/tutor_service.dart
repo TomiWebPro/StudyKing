@@ -21,7 +21,6 @@ import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/teaching/data/models/lesson_plan_model.dart';
-import 'package:studyking/features/teaching/data/repositories/lesson_recap_repository.dart';
 import 'package:studyking/features/teaching/services/lesson_recap_service.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/llm_agent.dart';
@@ -65,7 +64,12 @@ class TutorService {
   final ConversationRepository _conversationRepository;
   final LessonRepository _lessonRepository;
   final TopicRepository _topicRepository;
-  final LessonRecapService _lessonRecapService;
+  /// Wired from `lessonRecapServiceProvider` in production, so generation and
+  /// reads share the summarization model, the student's locale and the
+  /// injected clock. Null means no recap service was configured: recap
+  /// generation is skipped rather than silently defaulting to the tutor model,
+  /// a hard-coded `en` locale and the system clock (#2255).
+  final LessonRecapService? _lessonRecapService;
   final VoiceService? _voiceService;
   /// Optional OCR/vision service forwarded to the [ConversationManager] so
   /// image answers to exercises can be read and graded (#2099).
@@ -140,13 +144,7 @@ class TutorService {
         _exerciseEvaluator = exerciseEvaluator,
         _conversationRepository = conversationRepository,
         _lessonRepository = lessonRepository ?? LessonRepository(),
-        _lessonRecapService = lessonRecapService ??
-            LessonRecapService(
-              llmService: llmService,
-              modelId: modelId,
-              repository: LessonRecapRepository(),
-              localeName: 'en',
-            ),
+        _lessonRecapService = lessonRecapService,
         _planOrchestrator = planOrchestrator ?? PlanAdherenceOrchestrator(),
         _voiceService = voiceService,
         _visionInterpretationService = visionInterpretationService,
@@ -163,6 +161,10 @@ class TutorService {
   }
 
   ConversationManager? get currentManager => _currentManager;
+
+  /// The recap service used at lesson end (see [_lessonRecapService]); exposed
+  /// so provider tests can assert `lessonRecapServiceProvider` is wired in.
+  LessonRecapService? get lessonRecapService => _lessonRecapService;
 
   List<LessonBlock>? get currentLessonBlocks => _currentLessonBlocks;
 
@@ -638,9 +640,18 @@ class TutorService {
 
   Future<void> _generateAndStoreLessonRecap(TutorSession session) async {
     final manager = _currentManager;
-    if (manager == null) return;
+    final recapService = _lessonRecapService;
+    if (manager == null || recapService == null) {
+      if (recapService == null) {
+        _logger.w(
+          'No lesson recap service configured; skipping recap for session '
+          '${session.id}',
+        );
+      }
+      return;
+    }
     try {
-      final recapResult = await _lessonRecapService.generateAndStoreRecap(
+      final recapResult = await recapService.generateAndStoreRecap(
         session: session,
         messages: manager.messages,
         localeName: _effectiveLocaleName,

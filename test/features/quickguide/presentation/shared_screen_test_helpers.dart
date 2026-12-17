@@ -20,6 +20,7 @@ class FakeLlmService extends LlmService {
   String? capturedModelId;
   String? capturedFeature;
   ConversationMemory? capturedMemory;
+  List<Map<String, String>>? capturedHistory;
 
   FakeLlmService({String apiKey = 'fake-key-for-testing'})
       : super(
@@ -46,6 +47,8 @@ class FakeLlmService extends LlmService {
     capturedModelId = modelId;
     capturedFeature = feature;
     capturedMemory = memory;
+    capturedHistory =
+        history?.map((m) => Map<String, String>.from(m)).toList();
     for (final chunk in chunks) {
       await Future<void>.delayed(chunkDelay);
       yield chunk;

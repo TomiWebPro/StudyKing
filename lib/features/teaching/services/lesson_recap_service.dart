@@ -38,8 +38,8 @@ class LessonRecapService {
 
   String get providerName => _llmService.config.provider.name;
 
-  ConversationPromptSet _promptSetFor(String localeName) {
-    if (localeName == _prompts.localeName) return _prompts;
+  ConversationPromptSet _promptSetFor(String? localeName) {
+    if (localeName == null || localeName == _prompts.localeName) return _prompts;
     return ConversationPromptSet(localeName: localeName);
   }
 
@@ -153,10 +153,13 @@ class LessonRecapService {
   ///
   /// Falls back to a locally derived recap when the LLM call fails or returns
   /// no usable JSON, so a recap is always produced and stored.
+  /// [localeName] overrides the locale this service was configured with;
+  /// when omitted the configured locale (from `localeProvider` in production)
+  /// is the single source of truth (#2255).
   Future<Result<LessonRecapModel>> generateAndStoreRecap({
     required TutorSession session,
     required List<ConversationMessage> messages,
-    String localeName = 'en',
+    String? localeName,
   }) async {
     final id = const Uuid().v4();
     try {

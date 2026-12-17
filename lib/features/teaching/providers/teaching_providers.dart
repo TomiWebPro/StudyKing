@@ -83,6 +83,10 @@ final tutorServiceProvider = Provider<TutorService>((ref) {
     learningAnalytics: ref.watch(learningMethodAnalyticsServiceProvider),
     topicRepository: ref.watch(topicRepositoryProvider),
     localeName: ref.watch(localeProvider).languageCode,
+    // Generation and reads share one recap service: the summarization model,
+    // the student's locale and the injected clock instead of the tutor model,
+    // a hard-coded 'en' and SystemClock (#2255).
+    lessonRecapService: ref.watch(lessonRecapServiceProvider),
     // Read at use time so restored prep tasks (which run without a live
     // lesson) follow the current locale instead of a stale startLesson value
     // (#2098).
@@ -104,5 +108,8 @@ final lessonRecapServiceProvider = Provider<LessonRecapService>((ref) {
     modelId: ref.watch(summarizationModelIdProvider),
     repository: repo,
     localeName: ref.watch(localeProvider).languageCode,
+    // Same clock as the rest of the teaching stack, so a clockProvider
+    // override reaches recap timestamps too (#2255).
+    clock: ref.watch(clockProvider),
   );
 });

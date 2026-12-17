@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show settingsProvider;
@@ -24,7 +25,7 @@ import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/core/services/prerequisite_check_service.dart';
 import 'package:studyking/features/teaching/providers/teaching_providers.dart'
-    show tutorServiceProvider;
+    show clockProvider, tutorServiceProvider;
 import '../../../l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import '../services/conversation_manager.dart';
@@ -86,7 +87,7 @@ class TutorScreen extends ConsumerStatefulWidget {
 }
 
 class _TutorScreenState extends ConsumerState<TutorScreen>
-    with AutomaticKeepAliveClientMixin {
+    with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
   static final Logger _logger = const Logger('TutorScreen');
   // Not `final`: the Retry button re-runs `_initializeTutor()` after a
   // failed init, so the field must be re-assignable (re-read from the
@@ -111,6 +112,20 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   Timer? _timer;
   Timer? _closingTimer;
   int _elapsedMinutes = 0;
+
+  /// Clock driving the lesson-minute counter. Injected via `clockProvider` so
+  /// tests can move time deterministically (#2464).
+  Clock _clock = SystemClock();
+
+  /// Active time already accumulated across suspended segments, plus the
+  /// wall-clock start of the segment currently running. Suspended time is
+  /// excluded: [didChangeAppLifecycleState] folds the running segment into
+  /// [_activeElapsed] on pause and starts a new one on resume, so the lesson
+  /// hour counts engaged time only (#2464, canonical active-elapsed
+  /// semantics shared with #2451). [_activeSegmentStart] is null while the
+  /// app is not in the foreground.
+  Duration _activeElapsed = Duration.zero;
+  DateTime? _activeSegmentStart;
   LessonPlan? _lessonPlan;
   bool _voiceOutputEnabled = false;
   bool _throttleWasActive = false;
@@ -121,6 +136,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _textController = TextEditingController();
     _scrollController = ScrollController();
     _inputFocusNode = FocusNode();
@@ -129,12 +145,30 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     });
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    if (!_isInitialized) return;
+    switch (state) {
+      case AppLifecycleState.resumed:
+        _resumeLessonClock();
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        _pauseLessonClock();
+      case AppLifecycleState.inactive:
+        // Still visible (transient focus loss): keep counting.
+        break;
+    }
+  }
+
   Future<void> _initializeTutor() async {
     if (widget.tutorService != null) {
       _tutorService = widget.tutorService!;
     } else {
       _tutorService = ref.read(tutorServiceProvider);
     }
+    _clock = ref.read(clockProvider);
 
     final studentId =
         ref.read(studentIdServiceProvider).getStudentId().data ?? '';
@@ -184,6 +218,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           _isInitialized = false;
           _displayMessages = [];
           _elapsedMinutes = 0;
+          _resetLessonClock();
           _lessonPlan = null;
         });
       }
@@ -217,10 +252,17 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       final manager = startResult.data!;
       _lessonPlan = manager.lessonPlan;
       _timer?.cancel();
+      _resetLessonClock();
 
       _timer = Timer.periodic(const Duration(minutes: 1), (_) {
         if (!mounted) return;
-        setState(() => _elapsedMinutes++);
+        // Compute from the active segment instead of incrementing per tick:
+        // periodic timers do not replay ticks missed while the isolate was
+        // suspended, and suspended time must not consume the class hour
+        // (#2464).
+        final minutes = _currentActiveElapsed().inMinutes;
+        if (minutes == _elapsedMinutes) return;
+        setState(() => _elapsedMinutes = minutes);
         if (_elapsedMinutes >= widget.durationMinutes && _manager != null) {
           _manager!.transitionToClosing();
           _startClosingGraceTimer();
@@ -751,6 +793,32 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     return result;
   }
 
+  /// Starts a fresh active segment for a new lesson and clears the counter.
+  void _resetLessonClock() {
+    _activeElapsed = Duration.zero;
+    _activeSegmentStart = _clock.now();
+  }
+
+  /// Active lesson time right now: folded segments plus the running one.
+  Duration _currentActiveElapsed() {
+    final start = _activeSegmentStart;
+    if (start == null) return _activeElapsed;
+    return _activeElapsed + _clock.now().difference(start);
+  }
+
+  /// Stops counting while the app is suspended or backgrounded.
+  void _pauseLessonClock() {
+    final start = _activeSegmentStart;
+    if (start == null) return;
+    _activeElapsed += _clock.now().difference(start);
+    _activeSegmentStart = null;
+  }
+
+  /// Resumes counting when the app returns to the foreground.
+  void _resumeLessonClock() {
+    _activeSegmentStart ??= _clock.now();
+  }
+
   void _startClosingGraceTimer() {
     // Idempotent: the periodic timer calls this every minute once the
     // duration has elapsed, so re-arming here would cancel the pending
@@ -948,6 +1016,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _textController.dispose();
     _scrollController.dispose();
     _inputFocusNode.dispose();

@@ -51,7 +51,7 @@ class ConversationMemory {
     }
   }
 
-  Future<Result<void>> addMessage(String role, String content) async {
+  Future<Result<ConversationMessage>> addMessage(String role, String content) async {
     return Result.capture(() async {
       final messageRole = switch (role) {
         'assistant' => MessageRole.tutor,
@@ -81,6 +81,7 @@ class ConversationMemory {
 
       await _persistMessage(msg);
       unawaited(_trimRepository());
+      return msg;
     }, context: 'addMessage');
   }
 
@@ -178,9 +179,62 @@ class ConversationMemory {
     }
   }
 
-  Future<Result<void>> addUserMessage(String content) => addMessage('user', content);
-  Future<Result<void>> addAssistantMessage(String content) => addMessage('assistant', content);
-  Future<Result<void>> addSystemMessage(String content) => addMessage('system', content);
+  Future<Result<void>> addUserMessage(String content) async {
+    final result = await addMessage('user', content);
+    return result.isFailure
+        ? Result.failure(result.error)
+        : Result.success(null);
+  }
+
+  Future<Result<void>> addAssistantMessage(String content) async {
+    final result = await addMessage('assistant', content);
+    return result.isFailure
+        ? Result.failure(result.error)
+        : Result.success(null);
+  }
+
+  Future<Result<void>> addSystemMessage(String content) async {
+    final result = await addMessage('system', content);
+    return result.isFailure
+        ? Result.failure(result.error)
+        : Result.success(null);
+  }
+
+  /// Persists a user turn and returns the stored message, so a live request
+  /// can exclude exactly that turn from its history by identity (#2252).
+  Future<Result<ConversationMessage>> addUserTurn(String content) =>
+      addMessage('user', content);
+
+  /// The single turn-assembly rule for live chat requests (#2252).
+  ///
+  /// [currentTurn] is the message already persisted for this request. The
+  /// returned history excludes it by message id - never by content equality,
+  /// which silently fails whenever the outbound text differs from what was
+  /// persisted (image prompts) or repeats an earlier message. System messages
+  /// appended after the turn (exercise evaluations, tool results) stay in the
+  /// history because exclusion is by identity, not position.
+  static List<Map<String, String>> historyForRequest(
+    ConversationMemory memory, {
+    required ConversationMessage currentTurn,
+  }) {
+    return fromConversationMessages(
+      memory.getHistory().where((m) => m.id != currentTurn.id).toList(),
+    );
+  }
+
+  /// Convenience for callers with no messages added between persisting the
+  /// turn and building the request: persists [userMessage] once and returns
+  /// the history for the request via [historyForRequest].
+  static Future<Result<List<Map<String, String>>>> persistTurnAndBuildHistory(
+    ConversationMemory memory,
+    String userMessage,
+  ) async {
+    final turn = await memory.addUserTurn(userMessage);
+    if (turn.isFailure) return Result.failure(turn.error);
+    return Result.success(
+      historyForRequest(memory, currentTurn: turn.data!),
+    );
+  }
 
   List<ConversationMessage> getHistory() => List.from(messages);
 

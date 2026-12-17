@@ -130,7 +130,15 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       _isStreaming = true;
     });
 
-    { final memResult = await _getMemory().addUserMessage(text); if (memResult.isFailure) _logger.w('Failed to persist quick guide message: ${memResult.error}'); }
+    // One turn-assembly rule (#2252): persist the outbound turn once, then
+    // send the history without it so the request carries exactly one copy.
+    final historyResult =
+        await ConversationMemory.persistTurnAndBuildHistory(_getMemory(), text);
+    if (historyResult.isFailure) {
+      _logger.w('Failed to persist quick guide message: ${historyResult.error}');
+    }
+    final requestHistory = historyResult.data ??
+        ConversationMemory.fromConversationMessages(_getMemory().getHistory());
     if (!mounted) return;
     _scrollToBottom();
 
@@ -177,7 +185,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       await for (final chunk in llm.chatStream(
         message: text,
         modelId: effectiveModelId,
-        memory: _getMemory(),
+        history: requestHistory,
         systemPrompt: effectiveSystem,
         feature: 'tutor_quick_guide',
       )) {
