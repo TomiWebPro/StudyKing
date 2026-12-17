@@ -192,6 +192,284 @@ class _ParsedPdf {
   );
 }
 
+/// Token kinds of the PDF object grammar produced by [_PdfLexer].
+enum _PdfTokenType {
+  number,
+  name,
+  literalString,
+  hexString,
+  keyword,
+  dictStart,
+  dictEnd,
+  arrayStart,
+  arrayEnd,
+  eof,
+}
+
+/// One lexical token of a PDF object, with its raw source span.
+class _PdfToken {
+  final _PdfTokenType type;
+
+  /// Raw source slice: names keep their leading `/`, strings keep their
+  /// delimiters (and escapes), keywords keep their exact spelling.
+  final String text;
+
+  /// Offset of the token's first character in the lexer source.
+  final int start;
+
+  /// Offset just past the token's last character.
+  final int end;
+
+  const _PdfToken(this.type, this.text, this.start, this.end);
+
+  /// True for literal `(...)` and hex `<...>` strings.
+  bool get isString =>
+      type == _PdfTokenType.literalString || type == _PdfTokenType.hexString;
+}
+
+/// A single, lenient PDF lexer (#1857).
+///
+/// This is the one place in the extractor that walks PDF syntax: names,
+/// literal strings (balanced parentheses and escapes), hex strings,
+/// numbers, dictionary/array delimiters and keywords are recognised as
+/// tokens here instead of by per-use regexes or `indexOf` scans. It never
+/// throws on malformed input - unterminated strings and stray delimiters
+/// simply run to the end of the source - so callers decide how to recover.
+class _PdfLexer {
+  final String src;
+  int _pos;
+  final List<_PdfToken> _lookahead = [];
+
+  _PdfLexer(this.src, {int start = 0}) : _pos = start;
+
+  /// Returns the token [ahead] positions after the next one without
+  /// consuming it.
+  _PdfToken peek([int ahead = 0]) {
+    while (_lookahead.length <= ahead) {
+      _lookahead.add(_scan());
+    }
+    return _lookahead[ahead];
+  }
+
+  /// Consumes and returns the next token.
+  _PdfToken next() {
+    if (_lookahead.isNotEmpty) return _lookahead.removeAt(0);
+    return _scan();
+  }
+
+  /// Skips an inline image (`BI ... ID <binary data> EI`) after a `BI`
+  /// keyword. The binary data after `ID` is not PDF syntax, so it is
+  /// scanned for a whitespace-delimited `EI` keyword instead of lexed.
+  void skipInlineImage() {
+    _lookahead.clear();
+    while (true) {
+      final token = next();
+      if (token.type == _PdfTokenType.eof) return;
+      if (token.type == _PdfTokenType.keyword && token.text == 'ID') break;
+    }
+    var i = _pos;
+    if (i < src.length && _isWhitespace(src[i])) i++;
+    while (i + 1 < src.length) {
+      if (src[i] == 'E' &&
+          src[i + 1] == 'I' &&
+          (i == 0 || _isWhitespace(src[i - 1])) &&
+          (i + 2 >= src.length || _isWhitespace(src[i + 2]))) {
+        _pos = i + 2;
+        return;
+      }
+      i++;
+    }
+    _pos = src.length;
+  }
+
+  static bool _isWhitespace(String c) {
+    final u = c.codeUnitAt(0);
+    return u == 0x20 ||
+        u == 0x0A ||
+        u == 0x0D ||
+        u == 0x09 ||
+        u == 0x0C ||
+        u == 0;
+  }
+
+  static bool _isDelimiter(String c) =>
+      c == '(' ||
+      c == ')' ||
+      c == '<' ||
+      c == '>' ||
+      c == '[' ||
+      c == ']' ||
+      c == '{' ||
+      c == '}' ||
+      c == '/' ||
+      c == '%';
+
+  static bool _isRegular(String c) => !_isWhitespace(c) && !_isDelimiter(c);
+
+  static bool _isDigit(String c) {
+    final u = c.codeUnitAt(0);
+    return u >= 0x30 && u <= 0x39;
+  }
+
+  void _skipWhitespaceAndComments() {
+    while (_pos < src.length) {
+      final c = src[_pos];
+      if (_isWhitespace(c)) {
+        _pos++;
+        continue;
+      }
+      if (c == '%') {
+        while (_pos < src.length && src[_pos] != '\n' && src[_pos] != '\r') {
+          _pos++;
+        }
+        continue;
+      }
+      break;
+    }
+  }
+
+  _PdfToken _scan() {
+    _skipWhitespaceAndComments();
+    final start = _pos;
+    if (_pos >= src.length) {
+      return _PdfToken(_PdfTokenType.eof, '', start, start);
+    }
+    final c = src[_pos];
+    if (c == '<') {
+      if (_pos + 1 < src.length && src[_pos + 1] == '<') {
+        _pos += 2;
+        return _PdfToken(_PdfTokenType.dictStart, '<<', start, _pos);
+      }
+      _pos++;
+      while (_pos < src.length && src[_pos] != '>') {
+        _pos++;
+      }
+      if (_pos < src.length) _pos++;
+      return _PdfToken(
+        _PdfTokenType.hexString,
+        src.substring(start, _pos),
+        start,
+        _pos,
+      );
+    }
+    if (c == '>') {
+      if (_pos + 1 < src.length && src[_pos + 1] == '>') {
+        _pos += 2;
+        return _PdfToken(_PdfTokenType.dictEnd, '>>', start, _pos);
+      }
+      _pos++;
+      return _PdfToken(_PdfTokenType.keyword, '>', start, _pos);
+    }
+    if (c == '[') {
+      _pos++;
+      return _PdfToken(_PdfTokenType.arrayStart, '[', start, _pos);
+    }
+    if (c == ']') {
+      _pos++;
+      return _PdfToken(_PdfTokenType.arrayEnd, ']', start, _pos);
+    }
+    if (c == '(') {
+      _pos++;
+      var depth = 1;
+      while (_pos < src.length) {
+        final ch = src[_pos];
+        if (ch == '\\') {
+          _pos += 2;
+          continue;
+        }
+        if (ch == '(') depth++;
+        if (ch == ')') {
+          depth--;
+          _pos++;
+          if (depth == 0) break;
+          continue;
+        }
+        _pos++;
+      }
+      if (_pos > src.length) _pos = src.length;
+      return _PdfToken(
+        _PdfTokenType.literalString,
+        src.substring(start, _pos),
+        start,
+        _pos,
+      );
+    }
+    if (c == '/') {
+      _pos++;
+      while (_pos < src.length && _isRegular(src[_pos])) {
+        _pos++;
+      }
+      return _PdfToken(
+        _PdfTokenType.name,
+        src.substring(start, _pos),
+        start,
+        _pos,
+      );
+    }
+    if (_isDigit(c) || c == '-' || c == '+' || c == '.') {
+      _pos++;
+      while (_pos < src.length && (_isDigit(src[_pos]) || src[_pos] == '.')) {
+        _pos++;
+      }
+      return _PdfToken(
+        _PdfTokenType.number,
+        src.substring(start, _pos),
+        start,
+        _pos,
+      );
+    }
+    if (_isRegular(c)) {
+      _pos++;
+      while (_pos < src.length && _isRegular(src[_pos])) {
+        _pos++;
+      }
+      return _PdfToken(
+        _PdfTokenType.keyword,
+        src.substring(start, _pos),
+        start,
+        _pos,
+      );
+    }
+    // A lone structural delimiter (`)`, `{`, `}`, ...): one-char keyword.
+    _pos++;
+    return _PdfToken(_PdfTokenType.keyword, c, start, _pos);
+  }
+}
+
+/// Line-aware text sink for content-stream text extraction (#1854).
+///
+/// PDF generators split one visual line across many `Tj`/`TJ` fragments,
+/// so fragments are concatenated as they are drawn; a line break is only
+/// emitted when the content stream actually moves the text position to a
+/// new line (`Td`/`TD`/`T*`/`Tm`/`'`/`"` or a new text object).
+class _TextAccumulator {
+  final StringBuffer _buffer;
+  bool _atLineStart = true;
+  String _lastChar = '';
+
+  _TextAccumulator(this._buffer);
+
+  void write(String text) {
+    if (text.isEmpty) return;
+    _buffer.write(text);
+    _atLineStart = false;
+    _lastChar = text[text.length - 1];
+  }
+
+  void lineBreak() {
+    if (_atLineStart) return;
+    _buffer.writeln();
+    _atLineStart = true;
+    _lastChar = '\n';
+  }
+
+  void space() {
+    if (_atLineStart || _lastChar == ' ' || _lastChar == '\n') return;
+    _buffer.write(' ');
+    _lastChar = ' ';
+  }
+}
+
 /// Minimal but correct PDF object parser tailored to text extraction.
 class _PdfParser {
   final Uint8List bytes;
@@ -712,6 +990,7 @@ class _PdfParser {
     final contentRefs = _resolveContentRefs(pageDict['/Contents']);
 
     final buffer = StringBuffer();
+    final out = _TextAccumulator(buffer);
     for (final ref in contentRefs) {
       final contentObj = _objects[ref];
       if (contentObj == null) {
@@ -741,7 +1020,7 @@ class _PdfParser {
         resources,
         <int>{},
         0,
-        buffer,
+        out,
       );
     }
     // NULs are never legitimate extracted text; unmapped CID bytes would
@@ -835,16 +1114,23 @@ class _PdfParser {
     return result;
   }
 
-  /// Scans decoded content in operator order, following `/Name Do` into
-  /// Form XObjects so text painted only inside a form is extracted.
-  /// Tracks the active font (`Tf`) so strings can be decoded through the
-  /// font's `/ToUnicode` CMap / `/Encoding` instead of byte-by-byte (#817).
+  /// Gap (in thousandths of a text-space unit, the unit of `TJ` numbers)
+  /// that two fragments must jump before a space is inferred between them
+  /// (#1854). Small kerning adjustments stay inside the word.
+  static const num _tjWordGap = 100;
+
+  /// Streams decoded content through the PDF lexer in operator order,
+  /// following `/Name Do` into Form XObjects so text painted only inside a
+  /// form is extracted. Tracks the active font (`Tf`) so strings can be
+  /// decoded through the font's `/ToUnicode` CMap / `/Encoding` instead of
+  /// byte-by-byte (#817), and only breaks lines on real text-position moves
+  /// instead of after every show operator (#1854).
   void _appendTextFromContent(
     String content,
     dynamic resources,
     Set<int> visitedForms,
     int depth,
-    StringBuffer buffer,
+    _TextAccumulator out,
   ) {
     if (depth > 20) {
       PdfExtractor._logger.w(
@@ -853,55 +1139,122 @@ class _PdfParser {
       return;
     }
     _FontInfo? activeFont;
-    final tokenRe = RegExp(
-      r'\((?:[^()\\]|\\.)*\)\s*Tj'
-      r'|<[0-9A-Fa-f\s]*>\s*Tj'
-      r'|\[[\s\S]*?\]\s*TJ'
-      r'|/([^\s\(\)\<\>\[\]\{\}/%]+)\s+[+-]?[\d.]+\s+Tf(?![A-Za-z])'
-      r'|/([^\s\(\)\<\>\[\]\{\}/%]+)\s+Do(?![A-Za-z])',
-    );
+    final operands = <Object>[];
+    final lexer = _PdfLexer(content);
 
-    for (final m in tokenRe.allMatches(content)) {
-      final tfName = m.group(1);
-      if (tfName != null) {
-        activeFont = _fontForName(_decodePdfName(tfName), resources);
-        continue;
-      }
-      final doName = m.group(2);
-      if (doName != null) {
-        _appendFormText(
-          _decodePdfName(doName),
-          resources,
-          visitedForms,
-          depth,
-          buffer,
-        );
-        continue;
-      }
-      final token = m.group(0)!;
-      if (token.trim().endsWith('TJ')) {
-        final inner = token.substring(
-          token.indexOf('[') + 1,
-          token.lastIndexOf(']'),
-        );
-        final innerStrings = _allStringTokens(inner);
-        final decoded = innerStrings
-            .map((t) => _decodeStringToken(t, activeFont))
-            .join();
-        if (decoded.trim().isNotEmpty) {
-          buffer.writeln(decoded);
-        }
-      } else {
-        final tjIdx = token.lastIndexOf(RegExp(r'\s*Tj'));
-        final decoded = _decodeStringToken(
-          token.substring(0, tjIdx),
-          activeFont,
-        );
-        if (decoded.trim().isNotEmpty) {
-          buffer.writeln(decoded);
-        }
-      }
+    _PdfToken? lastOperand() {
+      if (operands.isEmpty) return null;
+      final last = operands.last;
+      return last is _PdfToken ? last : null;
     }
+
+    void show(_PdfToken? token) {
+      if (token == null || !token.isString) return;
+      final decoded = _decodeStringToken(token.text, activeFont);
+      if (decoded.isEmpty) return;
+      out.write(decoded);
+    }
+
+    while (true) {
+      final token = lexer.next();
+      if (token.type == _PdfTokenType.eof) break;
+      if (token.type == _PdfTokenType.arrayStart) {
+        operands.add(_readArrayOperand(lexer));
+        continue;
+      }
+      if (token.type != _PdfTokenType.keyword) {
+        operands.add(token);
+        continue;
+      }
+      switch (token.text) {
+        case 'Tj':
+          show(lastOperand());
+        case 'TJ':
+          final last = operands.isEmpty ? null : operands.last;
+          if (last is List<_PdfToken>) {
+            for (final element in last) {
+              if (element.isString) {
+                show(element);
+              } else if (element.type == _PdfTokenType.number) {
+                final adjustment = num.tryParse(element.text);
+                if (adjustment != null && adjustment <= -_tjWordGap) {
+                  out.space();
+                }
+              }
+            }
+          }
+        case "'":
+          out.lineBreak();
+          show(lastOperand());
+        case '"':
+          out.lineBreak();
+          show(lastOperand());
+        case 'Tf':
+          if (operands.length >= 2) {
+            final name = operands[operands.length - 2];
+            if (name is _PdfToken && name.type == _PdfTokenType.name) {
+              activeFont = _fontForName(
+                _decodePdfName(name.text.substring(1)),
+                resources,
+              );
+            }
+          }
+        case 'Do':
+          final name = lastOperand();
+          if (name != null && name.type == _PdfTokenType.name) {
+            _appendFormText(
+              _decodePdfName(name.text.substring(1)),
+              resources,
+              visitedForms,
+              depth,
+              out,
+            );
+          }
+        case 'Td':
+        case 'TD':
+          final ty = _operandNumber(operands, 1);
+          final tx = _operandNumber(operands, 2);
+          if (ty != null && ty != 0) {
+            out.lineBreak();
+          } else if (tx != null && tx > 0) {
+            out.space();
+          }
+        case 'T*':
+        case 'Tm':
+        case 'BT':
+          out.lineBreak();
+        case 'BI':
+          lexer.skipInlineImage();
+      }
+      operands.clear();
+    }
+  }
+
+  /// Collects the tokens of one `[ ... ]` array operand.
+  List<_PdfToken> _readArrayOperand(_PdfLexer lexer) {
+    final tokens = <_PdfToken>[];
+    var depth = 1;
+    while (true) {
+      final token = lexer.next();
+      if (token.type == _PdfTokenType.eof) break;
+      if (token.type == _PdfTokenType.arrayStart) depth++;
+      if (token.type == _PdfTokenType.arrayEnd) {
+        depth--;
+        if (depth == 0) break;
+      }
+      tokens.add(token);
+    }
+    return tokens;
+  }
+
+  /// The numeric operand [fromEnd] positions from the end of [operands],
+  /// or `null` when it is missing or not a number.
+  static num? _operandNumber(List<Object> operands, int fromEnd) {
+    if (operands.length < fromEnd) return null;
+    final value = operands[operands.length - fromEnd];
+    return value is _PdfToken && value.type == _PdfTokenType.number
+        ? num.tryParse(value.text)
+        : null;
   }
 
   void _appendFormText(
@@ -909,7 +1262,7 @@ class _PdfParser {
     dynamic resources,
     Set<int> visitedForms,
     int depth,
-    StringBuffer buffer,
+    _TextAccumulator out,
   ) {
     if (depth >= 20) {
       PdfExtractor._logger.w(
@@ -941,20 +1294,11 @@ class _PdfParser {
         formResources,
         visitedForms,
         depth + 1,
-        buffer,
+        out,
       );
     } finally {
       visitedForms.remove(ref);
     }
-  }
-
-  List<String> _allStringTokens(String inner) {
-    final tokens = <String>[];
-    final re = RegExp(r'\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f\s]*>');
-    for (final m in re.allMatches(inner)) {
-      tokens.add(m.group(0)!);
-    }
-    return tokens;
   }
 
   String _decodeStringToken(String token, _FontInfo? font) {
@@ -1455,22 +1799,19 @@ class _PdfParser {
 
   // --- Dictionary / reference helpers ---
 
-  // Scanner state for the recursive-descent dictionary parser below.
-  // _parseDict is never re-entered while a scan is in progress (nested
-  // dictionaries are consumed by _parsePdfDictValue on the same scan).
-  String _scanSrc = '';
-  int _scanPos = 0;
+  /// Maximum nesting depth the recursive-descent value parser follows
+  /// (#1517). Deeper input fails as a parse error instead of overflowing
+  /// the stack.
+  static const int _maxValueDepth = 256;
 
-  /// Parses a PDF dictionary body into its top level entries. Values may
-  /// be indirect references (returned as the object number), nested
-  /// dictionaries, arrays, names (`/Foo`), numbers, strings, booleans or
-  /// `null`. Arrays of only references/numbers stay `List<int>` for the
-  /// page-tree callers that rely on that shape.
+  /// Parses a PDF value (dictionary, array, number, name, string, boolean
+  /// or `null`) from [body], collapsing `n g R` indirect references to the
+  /// referenced object number. Values may be nested dictionaries, arrays,
+  /// names (`/Foo`), numbers, strings, booleans or `null`. Arrays of only
+  /// references/numbers stay `List<int>` for the page-tree callers that
+  /// rely on that shape.
   dynamic _parseTopLevelValue(String body) {
-    _scanSrc = body;
-    _scanPos = 0;
-    _skipScanWhitespace();
-    return _parsePdfValue();
+    return _parsePdfValue(_PdfLexer(body), 0);
   }
 
   Map<String, dynamic> _parseDict(String body) {
@@ -1480,128 +1821,94 @@ class _PdfParser {
     return <String, dynamic>{};
   }
 
-  Map<String, dynamic> _parsePdfDictValue() {
-    // Consume '<<'.
-    _scanPos += 2;
+  Map<String, dynamic> _parsePdfDictValue(_PdfLexer lexer, int depth) {
+    // The opening '<<' has already been consumed.
     final result = <String, dynamic>{};
     while (true) {
-      _skipScanWhitespace();
-      if (_scanPos >= _scanSrc.length) break;
-      if (_scanSrc.startsWith('>>', _scanPos)) {
-        _scanPos += 2;
+      final token = lexer.next();
+      if (token.type == _PdfTokenType.eof ||
+          token.type == _PdfTokenType.dictEnd) {
         break;
       }
-      if (_scanSrc[_scanPos] == '/') {
-        final key = _parsePdfValue() as String;
-        result[key] = _parsePdfValue();
-      } else {
-        // Malformed entry: advance one char to guarantee progress.
-        _scanPos++;
+      if (token.type != _PdfTokenType.name) {
+        // Malformed entry: skipping the token guarantees progress.
+        continue;
       }
+      result['/${_decodePdfName(token.text.substring(1))}'] = _parsePdfValue(
+        lexer,
+        depth + 1,
+      );
     }
     return result;
   }
 
-  dynamic _parsePdfValue() {
-    _skipScanWhitespace();
-    if (_scanPos >= _scanSrc.length) return null;
-    final c = _scanSrc[_scanPos];
-
-    if (c == '<' &&
-        _scanPos + 1 < _scanSrc.length &&
-        _scanSrc[_scanPos + 1] == '<') {
-      return _parsePdfDictValue();
+  dynamic _parsePdfValue(_PdfLexer lexer, int depth) {
+    if (depth > _maxValueDepth) {
+      throw PdfParseException(
+        'PDF value nesting exceeds $_maxValueDepth levels',
+      );
     }
-    if (c == '[') {
-      _scanPos++;
+    final token = lexer.peek();
+    if (token.type == _PdfTokenType.eof ||
+        token.type == _PdfTokenType.dictEnd ||
+        token.type == _PdfTokenType.arrayEnd) {
+      return null;
+    }
+    lexer.next();
+
+    if (token.type == _PdfTokenType.dictStart) {
+      return _parsePdfDictValue(lexer, depth);
+    }
+    if (token.type == _PdfTokenType.arrayStart) {
       final elements = <dynamic>[];
       while (true) {
-        _skipScanWhitespace();
-        if (_scanPos >= _scanSrc.length) break;
-        if (_scanSrc[_scanPos] == ']') {
-          _scanPos++;
+        final next = lexer.peek();
+        if (next.type == _PdfTokenType.eof) break;
+        if (next.type == _PdfTokenType.arrayEnd) {
+          lexer.next();
           break;
         }
-        elements.add(_parsePdfValue());
+        if (next.type == _PdfTokenType.dictEnd) {
+          lexer.next(); // Stray '>>': skip it to guarantee progress.
+          continue;
+        }
+        elements.add(_parsePdfValue(lexer, depth + 1));
       }
       return _normalizeList(elements);
     }
-    if (c == '/') {
-      _scanPos++;
-      final start = _scanPos;
-      while (_scanPos < _scanSrc.length &&
-          !_isNameDelimiter(_scanSrc[_scanPos])) {
-        _scanPos++;
-      }
-      return '/${_decodePdfName(_scanSrc.substring(start, _scanPos))}';
+    if (token.type == _PdfTokenType.name) {
+      return '/${_decodePdfName(token.text.substring(1))}';
     }
-    if (c == '(') {
-      final start = _scanPos;
-      var depth = 0;
-      while (_scanPos < _scanSrc.length) {
-        final ch = _scanSrc[_scanPos];
-        if (ch == '\\') {
-          _scanPos += 2;
-          continue;
-        }
-        if (ch == '(') depth++;
-        if (ch == ')') {
-          depth--;
-          _scanPos++;
-          if (depth == 0) break;
-          continue;
-        }
-        _scanPos++;
-      }
-      return _scanSrc.substring(start, _scanPos.clamp(start, _scanSrc.length));
-    }
-    if (c == '<') {
-      final start = _scanPos;
-      final end = _scanSrc.indexOf('>', _scanPos);
-      _scanPos = end == -1 ? _scanSrc.length : end + 1;
-      return _scanSrc.substring(start, _scanPos);
-    }
-    if (_isDigit(c) || c == '-' || c == '+') {
-      final start = _scanPos;
-      while (_scanPos < _scanSrc.length &&
-          (_isDigit(_scanSrc[_scanPos]) || _scanSrc[_scanPos] == '.')) {
-        _scanPos++;
-      }
-      final token = _scanSrc.substring(start, _scanPos);
-      final value = int.tryParse(token) ?? double.tryParse(token);
+    if (token.isString) return token.text;
+    if (token.type == _PdfTokenType.number) {
+      final value = int.tryParse(token.text) ?? double.tryParse(token.text);
       // Indirect reference look-ahead: `<int> <int> R`.
       if (value is int) {
-        final afterFirst = _scanPos;
-        _skipScanWhitespace();
-        final secondStart = _scanPos;
-        while (_scanPos < _scanSrc.length && _isDigit(_scanSrc[_scanPos])) {
-          _scanPos++;
-        }
-        if (_scanPos > secondStart) {
-          _skipScanWhitespace();
-          if (_scanPos < _scanSrc.length && _scanSrc[_scanPos] == 'R') {
-            _scanPos++;
-            return value;
+        final second = lexer.peek();
+        if (second.type == _PdfTokenType.number &&
+            _isUnsignedInteger(second.text)) {
+          final third = lexer.peek(1);
+          if (third.type == _PdfTokenType.keyword && third.text == 'R') {
+            lexer.next();
+            lexer.next();
           }
         }
-        _scanPos = afterFirst;
       }
       return value;
     }
-    if (_isLetter(c)) {
-      final start = _scanPos;
-      while (_scanPos < _scanSrc.length && _isLetter(_scanSrc[_scanPos])) {
-        _scanPos++;
-      }
-      final word = _scanSrc.substring(start, _scanPos);
-      if (word == 'true') return true;
-      if (word == 'false') return false;
-      if (word == 'null') return null;
-      return word;
+    // Keyword: booleans and null carry values, everything else is a word.
+    if (token.text == 'true') return true;
+    if (token.text == 'false') return false;
+    if (token.text == 'null') return null;
+    return token.text;
+  }
+
+  static bool _isUnsignedInteger(String text) {
+    if (text.isEmpty) return false;
+    for (final unit in text.codeUnits) {
+      if (unit < 0x30 || unit > 0x39) return false;
     }
-    // Unknown character (e.g. stray '>>' handled by caller): advance.
-    _scanPos++;
-    return null;
+    return true;
   }
 
   dynamic _normalizeList(List<dynamic> elements) {
@@ -1609,58 +1916,6 @@ class _PdfParser {
       return elements.whereType<int>().toList();
     }
     return elements;
-  }
-
-  void _skipScanWhitespace() {
-    while (_scanPos < _scanSrc.length) {
-      final c = _scanSrc[_scanPos];
-      if (c == '%') {
-        while (_scanPos < _scanSrc.length &&
-            _scanSrc[_scanPos] != '\n' &&
-            _scanSrc[_scanPos] != '\r') {
-          _scanPos++;
-        }
-        continue;
-      }
-      if (c == ' ' ||
-          c == '\t' ||
-          c == '\n' ||
-          c == '\r' ||
-          c == '\f' ||
-          c.codeUnitAt(0) == 0) {
-        _scanPos++;
-        continue;
-      }
-      break;
-    }
-  }
-
-  static bool _isNameDelimiter(String c) =>
-      c == ' ' ||
-      c == '\t' ||
-      c == '\n' ||
-      c == '\r' ||
-      c == '\f' ||
-      c.codeUnitAt(0) == 0 ||
-      c == '(' ||
-      c == ')' ||
-      c == '<' ||
-      c == '>' ||
-      c == '[' ||
-      c == ']' ||
-      c == '{' ||
-      c == '}' ||
-      c == '/' ||
-      c == '%';
-
-  static bool _isDigit(String c) {
-    final u = c.codeUnitAt(0);
-    return u >= 0x30 && u <= 0x39;
-  }
-
-  static bool _isLetter(String c) {
-    final u = c.codeUnitAt(0);
-    return (u >= 0x41 && u <= 0x5A) || (u >= 0x61 && u <= 0x7A);
   }
 
   /// Resolves a parsed value that may itself be a dictionary or an
@@ -2202,21 +2457,72 @@ class _PdfObject {
   final String dict;
   final Uint8List? streamBytes;
 
-  _PdfObject(this.num, String body)
-    : dict = _extractDict(body),
-      streamBytes = _extractStream(body);
+  _PdfObject._(this.num, this.dict, this.streamBytes);
 
-  static String _extractDict(String body) {
-    final idx = body.indexOf('stream');
-    if (idx == -1) return body;
-    return body.substring(0, idx);
+  /// Splits an indexed object body into its dictionary/value part and,
+  /// when the body really is a stream object, its payload (#1857).
+  ///
+  /// The body is lexed: the dictionary is the balanced `<< ... >>` value,
+  /// so a `stream` substring inside a string or name cannot truncate it,
+  /// and a payload is only read when the `stream` keyword follows that
+  /// closing `>>`. The payload length comes from a direct `/Length` entry;
+  /// otherwise the `endstream` token delimits it.
+  factory _PdfObject(int num, String body) {
+    final lexer = _PdfLexer(body);
+    final first = lexer.peek();
+    if (first.type != _PdfTokenType.dictStart) {
+      // Non-dictionary object (array, number, name, ...): the whole body
+      // is the value and there cannot be a stream.
+      return _PdfObject._(num, body, null);
+    }
+    lexer.next();
+    var depth = 1;
+    _PdfToken? close;
+    _PdfToken? streamKeyword;
+    while (true) {
+      final token = lexer.next();
+      if (token.type == _PdfTokenType.eof) break;
+      if (token.type == _PdfTokenType.dictStart) depth++;
+      if (token.type == _PdfTokenType.dictEnd) {
+        depth--;
+        if (depth == 0) {
+          close = token;
+          break;
+        }
+      }
+      // Tolerate a dictionary missing its closing '>>': the stream
+      // keyword itself then terminates the dictionary part.
+      if (depth == 1 &&
+          token.type == _PdfTokenType.keyword &&
+          token.text == 'stream') {
+        streamKeyword = token;
+        break;
+      }
+    }
+    final dictEnd = close?.end ?? streamKeyword?.start ?? body.length;
+    final dict = body.substring(first.start, dictEnd);
+    if (close != null) {
+      final after = lexer.peek();
+      if (after.type == _PdfTokenType.keyword && after.text == 'stream') {
+        lexer.next();
+        streamKeyword = after;
+      }
+    }
+    final streamBytes = streamKeyword == null
+        ? null
+        : _readStreamPayload(body, streamKeyword.end, dict);
+    return _PdfObject._(num, dict, streamBytes);
   }
 
-  static Uint8List? _extractStream(String body) {
-    final idx = body.indexOf('stream');
-    if (idx == -1) return null;
-    var dataStart = idx + 'stream'.length;
-    // Skip the single EOL required after the `stream` keyword.
+  /// Reads the stream payload starting at [keywordEnd] (just past the
+  /// `stream` keyword) for an object whose dictionary is [dict].
+  static Uint8List? _readStreamPayload(
+    String body,
+    int keywordEnd,
+    String dict,
+  ) {
+    var dataStart = keywordEnd;
+    // Skip the EOL that follows the `stream` keyword.
     if (dataStart < body.length &&
         (body[dataStart] == '\r' || body[dataStart] == '\n')) {
       dataStart++;
@@ -2226,29 +2532,63 @@ class _PdfObject {
         dataStart++;
       }
     }
-    // A direct /Length is authoritative: it keeps trailing EOLs and
-    // any 'endstream'-like bytes inside binary streams out of the data.
-    // The (?!\d) guard is load-bearing (#930): without it the look-ahead
-    // (?!\s+\d+\s+R) backtracks \d+ into a prefix of an indirect length
-    // (`/Length 10 0 R` -> `1`), truncating the stream to a few bytes.
-    // With it, indirect lengths simply do not match here and the
-    // endstream search below is used instead.
-    final lengthMatch = RegExp(
-      r'/Length\s+(\d+)(?!\d)(?!\s+\d+\s+R)',
-    ).firstMatch(body.substring(0, idx));
-    final declaredLength = lengthMatch == null
-        ? null
-        : int.tryParse(lengthMatch.group(1)!);
+    // A direct /Length is authoritative: it keeps trailing EOLs and any
+    // 'endstream'-like bytes inside binary payloads out of the data.
+    final declaredLength = _directLength(dict);
     if (declaredLength != null &&
         declaredLength >= 0 &&
         dataStart + declaredLength <= body.length) {
-      final streamStr = body.substring(dataStart, dataStart + declaredLength);
-      return Uint8List.fromList(streamStr.codeUnits);
+      return Uint8List.fromList(
+        body.substring(dataStart, dataStart + declaredLength).codeUnits,
+      );
     }
-    final end = body.indexOf('endstream', dataStart);
-    if (end == -1) return null;
-    final streamStr = body.substring(dataStart, end);
-    return Uint8List.fromList(streamStr.codeUnits);
+    // Token-scan fallback: the payload ends at the `endstream` keyword.
+    final lexer = _PdfLexer(body, start: dataStart);
+    while (true) {
+      final token = lexer.next();
+      if (token.type == _PdfTokenType.eof) return null;
+      if (token.type == _PdfTokenType.keyword && token.text == 'endstream') {
+        return Uint8List.fromList(
+          body.substring(dataStart, token.start).codeUnits,
+        );
+      }
+    }
+  }
+
+  /// The value of a direct `/Length` entry in [dict], or `null` when it is
+  /// missing, not an integer, or an indirect reference.
+  static int? _directLength(String dict) {
+    final lexer = _PdfLexer(dict);
+    var depth = 0;
+    while (true) {
+      final token = lexer.next();
+      if (token.type == _PdfTokenType.eof) return null;
+      if (token.type == _PdfTokenType.dictStart) {
+        depth++;
+        continue;
+      }
+      if (token.type == _PdfTokenType.dictEnd) {
+        depth--;
+        continue;
+      }
+      if (depth != 1 ||
+          token.type != _PdfTokenType.name ||
+          token.text != '/Length') {
+        continue;
+      }
+      final value = lexer.peek();
+      if (value.type != _PdfTokenType.number) return null;
+      final length = int.tryParse(value.text);
+      if (length == null) return null;
+      // `/Length 10 0 R` is an indirect reference: fall back to the
+      // `endstream` token scan.
+      if (lexer.peek(1).type == _PdfTokenType.number &&
+          lexer.peek(2).type == _PdfTokenType.keyword &&
+          lexer.peek(2).text == 'R') {
+        return null;
+      }
+      return length;
+    }
   }
 }
 

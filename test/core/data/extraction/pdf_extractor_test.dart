@@ -616,6 +616,187 @@ void main() {
       });
     });
 
+    group('lexer-based object parsing (#1857)', () {
+      test('catalog string containing stream does not truncate it', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent(
+            'BT /F1 12 Tf (CatalogTitleText) Tj ET',
+            catalogPrefix: '/Title (live stream)',
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('CatalogTitleText'));
+      });
+
+      test('catalog name containing stream does not truncate it', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent(
+            'BT /F1 12 Tf (CatalogNameText) Tj ET',
+            catalogPrefix: '/Subject /stream-of-consciousness',
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('CatalogNameText'));
+      });
+
+      test('nested dictionary with stream strings still parses', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent(
+            'BT /F1 12 Tf (NestedStreamText) Tj ET',
+            catalogPrefix:
+                '/Meta << /Note (stream) /List [(a stream b) /stream] >>',
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('NestedStreamText'));
+      });
+
+      test('page keys after a stream-containing string survive', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent(
+            'BT /F1 12 Tf (PageTitleText) Tj ET',
+            pagePrefix: '/Title (live stream page)',
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('PageTitleText'));
+      });
+
+      test('a string containing >> stays inside the dictionary', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent(
+            'BT /F1 12 Tf (AngleText) Tj ET',
+            catalogPrefix: '/Title (ends >> here)',
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('AngleText'));
+      });
+
+      test('stream payload keeps endstream-like words intact', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent(
+            'BT /F1 12 Tf (stream and endstream inside text) Tj ET',
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('stream and endstream inside text'));
+      });
+
+      test(
+        'stream dictionary with a stream-containing title still decodes',
+        () async {
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithTitledStream(
+              'BT /F1 12 Tf (TitledStreamText) Tj ET',
+              flate: true,
+            ),
+          );
+          expect(result.isSuccess, isTrue);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.text, contains('TitledStreamText'));
+        },
+      );
+    });
+
+    group('text fragment assembly (#1854)', () {
+      test('joins consecutive Tj fragments on the same line', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent('BT /F1 12 Tf 72 720 Td (Hel) Tj (lo) Tj ET'),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Hello'));
+        expect(data.text, isNot(contains('Hel\nlo')));
+      });
+
+      test('small TJ adjustments stay inside the word', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent(
+            'BT /F1 12 Tf 72 720 Td [(exam) -20 (ple)] TJ ET',
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('example'));
+      });
+
+      test('large TJ adjustments become a space', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent(
+            'BT /F1 12 Tf 72 720 Td [(Hello) -300 (World)] TJ ET',
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Hello World'));
+      });
+
+      test('Td-moved lines keep a newline between them', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent(
+            'BT /F1 12 Tf 72 720 Td (Line1) Tj 0 -14 Td (Line2) Tj ET',
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Line1\nLine2'));
+      });
+
+      test('Tm-moved lines keep a newline between them', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent(
+            'BT /F1 12 Tf (First) Tj 1 0 0 1 72 700 Tm (Second) Tj ET',
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('First\nSecond'));
+      });
+    });
+
+    group('value parser depth limit (#1517)', () {
+      test('moderately nested values still parse', () async {
+        final deep = '${'[' * 100}${']' * 100}';
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent(
+            'BT /F1 12 Tf (NestedValueText) Tj ET',
+            catalogPrefix: '/Deep $deep',
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('NestedValueText'));
+      });
+
+      test('a 100k-deep nested array fails with extraction_failed', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithDeepContents(100000),
+        );
+        expect(result.isFailure, isTrue);
+        final error = result.fold((_) => '', (e) => e);
+        expect(error, contains('extraction_failed'));
+        // The depth limit must report a parse error, not leak a stack
+        // overflow from the recursive-descent parser.
+        expect(error, isNot(contains('Stack Overflow')));
+        expect(error, contains('nesting exceeds'));
+      }, timeout: const Timeout(Duration(minutes: 2)));
+
+      test('a 1000-deep nested array is rejected by the depth limit', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithDeepContents(1000),
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.fold((_) => '', (e) => e), contains('extraction_failed'));
+      }, timeout: const Timeout(Duration(minutes: 2)));
+    });
+
     group('extractFromFile', () {
       test('returns file_not_found for missing file', () async {
         final result = await extractor.extractFromFile('/nonexistent/file.pdf');
@@ -956,5 +1137,58 @@ Uint8List _buildPdfWithMixedSimpleAndUnmappedCidText() {
     '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FakeCID '
         '/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) '
         '/Supplement 0 >> /CIDToGIDMap /Identity >>',
+  ]);
+}
+
+/// One-page PDF with [content] as its content stream. [catalogPrefix] and
+/// [pagePrefix] are inserted into the catalog / page dictionaries after the
+/// type entry, so a lexer that truncates on a substring inside them drops
+/// the keys that follow (`/Pages`, `/Parent`, `/Contents`, ...).
+Uint8List _buildPdfWithContent(
+  String content, {
+  String catalogPrefix = '',
+  String pagePrefix = '',
+}) {
+  return _wrapPdf([
+    '<< /Type /Catalog $catalogPrefix /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page $pagePrefix /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
+}
+
+/// One-page PDF whose content stream object carries a `/Title` literal
+/// string containing `stream` before its real `/Length` (and `/Filter`
+/// when [flate] is set). A dictionary split on the first `stream` substring
+/// loses those entries and cannot decode the payload.
+Uint8List _buildPdfWithTitledStream(String content, {bool flate = false}) {
+  final payload = flate
+      ? const ZLibEncoder().encode(content.codeUnits)
+      : content.codeUnits;
+  final filter = flate ? '/Filter /FlateDecode ' : '';
+  final streamText = String.fromCharCodes(payload);
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    '<< /Title (live stream) $filter/Length ${payload.length} >>\n'
+        'stream\n$streamText\nendstream',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
+}
+
+/// One-page PDF whose `/Contents` points at an object holding a
+/// [depth]-deep nested array (`[[[...]]]`), used to prove the value parser
+/// reports a parse failure instead of overflowing the stack (#1517).
+Uint8List _buildPdfWithDeepContents(int depth) {
+  final deep = '${'[' * depth}${']' * depth}';
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    deep,
   ]);
 }
