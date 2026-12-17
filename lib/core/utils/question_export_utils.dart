@@ -40,6 +40,41 @@ class QuestionExportUtils {
   static const csvMimeType = 'text/csv';
   static const jsonMimeType = 'application/json';
 
+  /// Per-process sequence so two exports started in the same millisecond
+  /// still get distinct file names.
+  static int _exportSequence = 0;
+
+  /// A collision-free on-disk name for an export (#2206).
+  ///
+  /// Exports are written to shared temporary storage and a share sheet may
+  /// still be reading the previous file when the next export starts, so a
+  /// fixed name silently overwrites data that is still in use. The UTC
+  /// timestamp plus [_exportSequence] makes every export its own file.
+  static String _uniqueFileName(String baseName) {
+    final dot = baseName.lastIndexOf('.');
+    final stem = dot <= 0 ? baseName : baseName.substring(0, dot);
+    final extension = dot <= 0 ? '' : baseName.substring(dot);
+    final stamp = DateTime.now()
+        .toUtc()
+        .toIso8601String()
+        .replaceAll(RegExp(r'[^0-9]'), '');
+    return '${stem}_${stamp}_${_exportSequence++}$extension';
+  }
+
+  /// Removes a temporary export once its share sheet is done with it.
+  ///
+  /// Best effort: a failed delete is logged, never thrown, because the
+  /// share itself has already completed.
+  static Future<void> _deleteTempFile(File file) async {
+    try {
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (e) {
+      _logger.w('Failed to delete temporary export file', e);
+    }
+  }
+
   static String _csvHeader() {
     return 'id,text,type,difficulty,subjectId,topicId,variantIds,sourceIds,options,allowedAnswerTypes,correctAnswer,explanation,tags,model,difficultyText,nextReview,createdAt,updatedAt';
   }
@@ -143,13 +178,14 @@ class QuestionExportUtils {
     }
     try {
       final dir = directory ?? await getTemporaryDirectory();
-      final file = File('${dir.path}/$fileName');
+      final uniqueName = _uniqueFileName(fileName);
+      final file = File('${dir.path}/$uniqueName');
       await file.writeAsBytes(bytes);
       _logger.i(
-        'Exported $questionCount questions to $fileName: ${file.path}',
+        'Exported $questionCount questions to $uniqueName: ${file.path}',
       );
       return Result.success(QuestionExportFile(
-        fileName: fileName,
+        fileName: uniqueName,
         mimeType: mimeType,
         bytes: bytes,
         path: file.path,
@@ -171,7 +207,8 @@ class QuestionExportUtils {
   }) async {
     try {
       final origin = sharePositionOrigin ?? defaultSharePositionOrigin();
-      final file = export.path != null && !kIsWeb
+      final sharesWrittenFile = export.path != null && !kIsWeb;
+      final file = sharesWrittenFile
           ? XFile(export.path!)
           : XFile.fromData(
               export.bytes,
@@ -185,6 +222,12 @@ class QuestionExportUtils {
     } catch (e) {
       _logger.w('Failed to share ${export.fileName}', e);
       return Result.failure(e.toString());
+    } finally {
+      // The export carries student data and lives in shared temp storage,
+      // so remove it as soon as the share sheet is done with it (#2206).
+      if (export.path != null && !kIsWeb) {
+        await _deleteTempFile(File(export.path!));
+      }
     }
   }
 }
