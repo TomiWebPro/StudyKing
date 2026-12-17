@@ -107,7 +107,10 @@ class _GatedSpacedRepetitionService extends _FakeSpacedRepetitionService {
   @override
   Future<Result<Map<String, int>>> getPracticeCountsBySubject(
       List<String> subjectIds) async {
-    throw Exception('SR unavailable');
+    // The SR button must render enabled for the double-tap guard to be
+    // exercised; the #2708 error path is covered by
+    // `_ThrowingSpacedRepetitionService` instead.
+    return Result.success({for (final id in subjectIds) id: 1});
   }
 
   @override
