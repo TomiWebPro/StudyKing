@@ -1159,6 +1159,47 @@ void main() {
         expect(find.text(_l10n.incorrectFeedback), findsNothing);
         expect(find.text(_l10n.correctFeedback), findsNothing);
       });
+
+      testWidgets('keyless question advances to the next question instead of trapping', (tester) async {
+        final now = DateTime.now();
+        final keyless = Question(
+          id: 'q-null',
+          text: 'No markscheme',
+          type: QuestionType.typedAnswer,
+          subjectId: 'subject-a',
+          topicId: 'topic-a',
+          markscheme: null,
+          options: [],
+          createdAt: now,
+          updatedAt: now,
+        );
+        final graded = question(
+          id: 'q2',
+          text: 'Second question',
+          type: QuestionType.typedAnswer,
+          markschemeText: 'b',
+        );
+
+        // orderedQuestionIds preserves the [keyless, graded] order (the
+        // default readiness scorer reverses it).
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([keyless, graded]),
+          orderedQuestionIds: ['q-null', 'q2'],
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextField).first, 'any answer');
+        await tester.pump();
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+
+        // Fail open: the ungradable question must not block the session.
+        expect(find.text('Second question'), findsOneWidget);
+        expect(find.text('No markscheme'), findsNothing);
+      });
     });
 
     group('submit answer edge cases', () {

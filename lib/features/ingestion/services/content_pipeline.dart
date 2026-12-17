@@ -211,6 +211,11 @@ class ContentPipeline {
     return null;
   }
 
+  /// Classifies a raw failure before localization (#1099). The returned
+  /// kind is stamped on the [Result] so retry logic downstream keys on the
+  /// structured kind, never on the localized display string.
+  ResultErrorKind errorKindFor(dynamic error) => classifyResultError(error);
+
   String userFriendlyError(dynamic error) {
     final l10n = _l10n;
     final msg = error.toString();
@@ -226,25 +231,23 @@ class ContentPipeline {
           ? l10n.pipelineErrorDuplicate
           : l10n.pipelineErrorDuplicateTitle(duplicateTitle);
     }
-    if (msg.contains('TimeoutException') || msg.contains('timed out')) {
-      return l10n.pipelineErrorTimeout;
+    switch (errorKindFor(error)) {
+      case ResultErrorKind.timeout:
+        return l10n.pipelineErrorTimeout;
+      case ResultErrorKind.rateLimited:
+        return l10n.pipelineErrorRateLimited;
+      case ResultErrorKind.auth:
+        return l10n.pipelineErrorInvalidApiKey;
+      case ResultErrorKind.modelNotFound:
+        return l10n.pipelineErrorModelNotFound;
+      case ResultErrorKind.malformedResponse:
+        return l10n.pipelineErrorMalformedResponse;
+      case ResultErrorKind.unreadableFile:
+        return l10n.pipelineErrorUnreadableFile;
+      case ResultErrorKind.network:
+      case ResultErrorKind.unknown:
+        return msg;
     }
-    if (msg.contains('429') || msg.contains('rate limit') || msg.contains('Too many requests')) {
-      return l10n.pipelineErrorRateLimited;
-    }
-    if (msg.contains('401') || msg.contains('API key') || msg.contains('auth')) {
-      return l10n.pipelineErrorInvalidApiKey;
-    }
-    if (msg.contains('404') || msg.contains('not found') || msg.contains('Model not found')) {
-      return l10n.pipelineErrorModelNotFound;
-    }
-    if (msg.contains('FormatException') || msg.contains('JSON') || msg.contains('parse')) {
-      return l10n.pipelineErrorMalformedResponse;
-    }
-    if (msg.contains('pdf') || msg.contains('Could not read')) {
-      return l10n.pipelineErrorUnreadableFile;
-    }
-    return msg;
   }
 
   /// Processes [content] through the full ingestion pipeline.
@@ -455,8 +458,11 @@ class ContentPipeline {
           'Extraction failed for source ${source.id}: '
           '${extractionResult.errorMessage}',
         );
+        final rawExtractionError =
+            extractionResult.errorMessage ?? 'Extraction failed';
         return Result.failure(
-          userFriendlyError(extractionResult.errorMessage ?? 'Extraction failed'),
+          userFriendlyError(rawExtractionError),
+          errorKind: errorKindFor(rawExtractionError),
         );
       }
 
@@ -1044,10 +1050,10 @@ class ContentPipeline {
             failedSave.error,
           );
         }
-        return Result.failure(userMsg);
+        return Result.failure(userMsg, errorKind: errorKindFor(e));
       } catch (e2) {
         _logger.w('Failed to save failed source', e2);
-        return Result.failure(userMsg);
+        return Result.failure(userMsg, errorKind: errorKindFor(e));
       }
     }
   }

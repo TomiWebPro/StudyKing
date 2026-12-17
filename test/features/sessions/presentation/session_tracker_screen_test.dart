@@ -106,7 +106,6 @@ class _FakeSubjectRepository extends SubjectRepository {
 
   @override
   Future<Result<List<Subject>>> getAll() async => Result.success(List<Subject>.from(_subjects));
-
   @override
   Future<Result<void>> save(String key, Subject subject) async {
     _subjects.add(subject);
@@ -130,6 +129,26 @@ class _FakeSubjectRepository extends SubjectRepository {
 
   @override
   Future<Result<void>> init() async => Result.success(null);
+}
+
+/// Reports the first [failures] reads as Result.failure (box error), then
+/// succeeds with [subjectsAfterRetry] - the real repository never throws for
+/// box errors, it returns a failed Result (#1664).
+class _FailingSubjectRepository extends SubjectRepository {
+  int failures = 1;
+  static final List<Subject> subjectsAfterRetry = [Subject(id: 's1', name: 'Math')];
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Subject>>> getAll() async {
+    if (failures > 0) {
+      failures--;
+      return Result.failure('subjects box unavailable');
+    }
+    return Result.success(List<Subject>.from(subjectsAfterRetry));
+  }
 }
 
 class _FakeStudentIdService extends StudentIdService {
@@ -208,11 +227,15 @@ class _FakeSettingsRepository extends SettingsRepository {
       Result.success(null);
 }
 
-Widget _buildTestApp(_FakeSessionRepository repository, {TestNavigatorObserver? navigatorObserver}) {
+Widget _buildTestApp(
+  _FakeSessionRepository repository, {
+  TestNavigatorObserver? navigatorObserver,
+  SubjectRepository? subjectRepository,
+}) {
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
-      subjectRepositoryProvider.overrideWithValue(_FakeSubjectRepository()),
+      subjectRepositoryProvider.overrideWithValue(subjectRepository ?? _FakeSubjectRepository()),
       studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
     ],
     child: MaterialApp(
@@ -287,6 +310,25 @@ void main() {
 
       expect(find.text('An error occurred. Please try again.'), findsNothing);
       expect(find.text('No sessions yet'), findsOneWidget);
+    });
+
+    testWidgets('failed subject read shows retry message instead of hiding the picker (#1664)', (tester) async {
+      final repo = _FakeSessionRepository();
+      final subjectRepo = _FailingSubjectRepository();
+      await tester.pumpWidget(_buildTestApp(repo, subjectRepository: subjectRepo));
+      await tester.pumpAndSettle();
+
+      // SubjectRepository.getAll reports box errors as Result.failure,
+      // not a throw: the retry snackbar must appear for that path too.
+      expect(find.text('Failed to load subjects'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+
+      // Retrying after the transient failure brings the picker back.
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Failed to load subjects'), findsNothing);
+      expect(find.text('Math'), findsOneWidget);
     });
 
     testWidgets('loads sessions and shows recent entries', (tester) async {

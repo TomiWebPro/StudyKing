@@ -72,6 +72,7 @@ import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
 import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
@@ -106,13 +107,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   Future<bool> _performAutoBackup() async {
     final l10n = AppLocalizations.of(context)!;
     try {
-      var boxData = _collectAllBoxData();
+      final snapshot = _collectAllBoxData();
+      if (snapshot.isFailure) {
+        _logger.w('Auto-backup failed to read boxes', snapshot.error);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(l10n.backupExportFailedWithError(snapshot.error!)),
+          ));
+        }
+        return false;
+      }
+      if (!snapshot.data!.isComplete) {
+        // Never replace the last good backup with a partial one.
+        _logger.w(
+          'Auto-backup aborted: unavailable boxes '
+          '${snapshot.data!.skippedBoxes.join(', ')}',
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(l10n.backupPartialWarning(
+              snapshot.data!.skippedBoxes.join(', '),
+            )),
+          ));
+        }
+        return false;
+      }
+      final boxData = snapshot.data!.boxData;
       // Exclude sensitive data from auto-backup
       boxData.remove(HiveBoxNames.settings);
       final backupService = ref.read(dataBackupServiceProvider);
       final result = await backupService.exportAllData(
         boxData: boxData,
-        outputDir: 'persistent',
+        outputDir: BackupDirectory.persistent,
       );
       if (result.isSuccess) {
         if (!mounted) return true;
@@ -1191,7 +1217,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     if (includeSensitive == null || !mounted) return;
 
     try {
-      var boxData = _collectAllBoxData();
+      var snapshot = _collectAllBoxData();
+      if (snapshot.isFailure) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                l10n.backupExportFailedWithError(snapshot.error!),
+              ),
+            ),
+          );
+        }
+        return;
+      }
+      var boxData = snapshot.data!.boxData;
 
       // If user chose to exclude sensitive data
       if (includeSensitive == true) {
@@ -1215,7 +1254,44 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           ),
         );
         if (proceed != true || !mounted) return;
-        boxData = _collectAllBoxData();
+        snapshot = _collectAllBoxData();
+        if (snapshot.isFailure) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  l10n.backupExportFailedWithError(snapshot.error!),
+                ),
+              ),
+            );
+          }
+          return;
+        }
+        boxData = snapshot.data!.boxData;
+      }
+
+      // Warn before exporting a snapshot with unopened boxes instead of
+      // silently sharing a partial backup (#2210).
+      final skippedBoxes = snapshot.data!.skippedBoxes;
+      if (skippedBoxes.isNotEmpty) {
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(l10n.exportBackup),
+            content: Text(l10n.backupPartialWarning(skippedBoxes.join(', '))),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.exportBackup),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true || !mounted) return;
       }
 
       final backupService = ref.read(dataBackupServiceProvider);
@@ -1746,7 +1822,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     );
   }
 
-  Map<String, List<Map<String, dynamic>>> _collectAllBoxData() {
+  Result<BackupSnapshot> _collectAllBoxData() {
     final service = ref.read(dataBackupServiceProvider);
     return service.collectAllBoxData();
   }

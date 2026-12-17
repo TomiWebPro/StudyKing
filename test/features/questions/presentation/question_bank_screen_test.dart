@@ -2137,6 +2137,52 @@ void main() {
       expect(find.text('Create Question'), findsNothing);
       expect(stored, hasLength(1));
     });
+
+    testWidgets(
+        'save-and-add-another checked keeps the draft when the save fails (#1960)',
+        (tester) async {
+      final stored = <Question>[];
+      final repo = _FakeQuestionRepo(stored)..createShouldFail = true;
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: repo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+
+      final checkboxLabel = find.text('Save and add another');
+      await tester.ensureVisible(checkboxLabel);
+      await tester.pumpAndSettle();
+      await tester.tap(checkboxLabel);
+      await tester.pumpAndSettle();
+
+      await fillCreateDialog(tester, 'Draft question that must survive');
+      await tapSave(tester);
+
+      // The failed save must not wipe the draft: the dialog reopens with
+      // the typed text and options still in place so the student can retry.
+      expect(find.text('Create Question'), findsOneWidget);
+      expect(stored, isEmpty);
+      final questionField =
+          tester.widget<TextField>(_dialogField('Question text'));
+      expect(questionField.controller!.text, 'Draft question that must survive');
+      final option1Field = tester.widget<TextField>(find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == 'Add Option 1',
+      ));
+      expect(option1Field.controller!.text, 'Option 1 text');
+      final option2Field = tester.widget<TextField>(find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == 'Add Option 2',
+      ));
+      expect(option2Field.controller!.text, 'Option 2 text');
+
+      await tester.tap(find.text('Cancel').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Create Question'), findsNothing);
+    });
   });
 
   group('QuestionBankScreen - edit preserves markscheme detail (#2178)', () {

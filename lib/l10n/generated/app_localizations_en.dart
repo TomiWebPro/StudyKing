@@ -4669,6 +4669,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String backupPartialWarning(String boxes) {
+    return 'These data sections could not be opened and will be missing from this backup: $boxes. Export anyway?';
+  }
+
+  @override
   String invalidBackupFileWithError(String error) {
     return 'Invalid backup file: $error';
   }

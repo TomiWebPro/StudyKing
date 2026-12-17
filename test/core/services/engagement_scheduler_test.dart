@@ -335,9 +335,11 @@ class _FailingWeeklyDigestNotificationService extends NotificationService {
 /// any repository/Hive dependency.
 class _FakePlannerService extends PlannerService {
   final List<Session> lessons = [];
+  bool failLessons = false;
 
   @override
   Future<Result<List<Session>>> getScheduledLessons() async {
+    if (failLessons) return Result.failure('simulated lessons read failure');
     return Result.success(lessons);
   }
 }
@@ -1864,6 +1866,57 @@ void main() {
         expect(notif.weeklyDigests, hasLength(1));
         expect(notif.weeklyDigests.single.body, contains('questions answered'));
       });
+
+      test('a failed baseline read leaves the cadence untouched and retries (#1720)',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 6, 1, 9));
+        final weeklyScheduler = buildWeeklyScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        // A non-String stored value makes the `as String?` read throw: a read
+        // failure, not "no baseline yet".
+        await box.put('weekly_digest_last_sent', 42);
+
+        await weeklyScheduler.runDailyChecksNow();
+
+        expect(notif.weeklyDigests, isEmpty);
+        expect(box.get('weekly_digest_last_sent'), 42,
+            reason: 'a failed read must not overwrite the stored baseline');
+
+        // With a readable baseline the digest is retried at the next check
+        // instead of being postponed a week.
+        await box.put(
+          'weekly_digest_last_sent',
+          clock.now().subtract(const Duration(days: 7)).toIso8601String(),
+        );
+        await weeklyScheduler.runDailyChecksNow();
+        expect(notif.weeklyDigests, hasLength(1));
+      });
+
+      test('a corrupt stored baseline does not silently reset the cadence (#1720)',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 6, 1, 9));
+        final weeklyScheduler = buildWeeklyScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        await box.put('weekly_digest_last_sent', 'not-a-timestamp');
+
+        await weeklyScheduler.runDailyChecksNow();
+
+        expect(notif.weeklyDigests, isEmpty);
+        expect(box.get('weekly_digest_last_sent'), 'not-a-timestamp',
+            reason: 'an unparsable baseline is corrupt, not "no baseline"');
+      });
     });
 
     group('auto-regeneration via PlanAdherenceOrchestrator', () {
@@ -2557,6 +2610,39 @@ void main() {
         );
 
         // First tick: reminderScheduled is false → foreground fires.
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+      });
+
+      test('a failed scheduled-lesson read is logged, never treated as "no lessons" (#2068)',
+          () async {
+        final planner = _FakePlannerService()
+          ..failLessons = true
+          ..lessons.add(upcomingLesson('lesson-hidden-by-failure'));
+        final notif = _LessonReminderRecordingNotificationService();
+        final scheduler = lessonScheduler(
+          plannerService: planner,
+          notificationService: notif,
+        );
+
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+
+        await scheduler.runDailyChecksNow();
+
+        expect(notif.lessonReminders, isEmpty);
+        expect(
+          _capturedLogs.where(
+            (l) => l.contains('Failed to load scheduled lessons for reminders'),
+          ),
+          isNotEmpty,
+          reason: 'a failed read must be logged instead of silently '
+              'masquerading as an empty lesson list',
+        );
+
+        // The failure does not poison later ticks: once the read recovers, a
+        // lesson inside the reminder window is still notified.
+        planner.failLessons = false;
         await scheduler.runDailyChecksNow();
         expect(notif.lessonReminders, hasLength(1));
       });

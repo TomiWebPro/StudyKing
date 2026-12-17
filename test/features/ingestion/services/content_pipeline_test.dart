@@ -2869,10 +2869,52 @@ void main() {
       final l10n = lookupAppLocalizations(const Locale('es'));
       expect(result.isFailure, isTrue);
       expect(result.error, l10n.pipelineErrorTimeout);
+      // #1099: the kind is classified from the raw TimeoutException before
+      // localization, so retry logic never matches the es display string.
+      expect(result.errorKind, ResultErrorKind.timeout);
+      expect(result.errorKind!.isTransient, isTrue);
       final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!);
       expect(stored, isNotNull);
       expect(stored!.processingStatus, ProcessingStatus.failed.name);
       expect(stored.errorMessage, l10n.pipelineErrorTimeout);
+    });
+
+    test('extraction failure stamps rateLimited kind before localization (#1099)',
+        () async {
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: '',
+          extractionMethod: 'asr_failed',
+          errorMessage: 'Whisper API error: 429 Too many requests',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.video,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      expect(result.isFailure, isTrue);
+      expect(result.error, l10n.pipelineErrorRateLimited);
+      expect(result.errorKind, ResultErrorKind.rateLimited);
     });
   });
 

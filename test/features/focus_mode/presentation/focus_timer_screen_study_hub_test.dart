@@ -105,6 +105,15 @@ class _GatedSpacedRepetitionService extends _FakeSpacedRepetitionService {
   _GatedSpacedRepetitionService(this.gate, this._questions) : super(_questions);
 
   @override
+  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
+      List<String> subjectIds) async {
+    // The SR button must render enabled for the double-tap guard to be
+    // exercised; the #2708 error path is covered by
+    // `_ThrowingSpacedRepetitionService` instead.
+    return Result.success({for (final id in subjectIds) id: 1});
+  }
+
+  @override
   Future<Result<List<Question>>> getPracticeQuestions(String subjectId) async {
     practiceCallCount++;
     await gate.future;

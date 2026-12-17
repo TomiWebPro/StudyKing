@@ -9,6 +9,7 @@ import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'settings_screen_test_helpers.dart';
 
 class _FailingSignOutBackup extends FakeDataBackupService {
@@ -18,7 +19,7 @@ class _FailingSignOutBackup extends FakeDataBackupService {
   Future<Result<String>> exportAllData({
     required Map<String, List<Map<String, dynamic>>> boxData,
     String? filename,
-    String? outputDir,
+    BackupDirectory outputDir = BackupDirectory.temporary,
     bool compress = true,
     String? encryptionPassword,
   }) async {

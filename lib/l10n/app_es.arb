@@ -6112,6 +6112,15 @@
       }
     }
   },
+  "backupPartialWarning": "No se pudieron abrir estas secciones de datos y faltarán en esta copia: {boxes}. ¿Exportar de todos modos?",
+  "@backupPartialWarning": {
+    "description": "Warning shown before exporting a backup that skipped unopened data boxes",
+    "placeholders": {
+      "boxes": {
+        "type": "String"
+      }
+    }
+  },
   "invalidBackupFileWithError": "Archivo de copia no válido: {error}",
   "@invalidBackupFileWithError": {
     "description": "Error message when backup file format is invalid with details",

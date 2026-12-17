@@ -633,6 +633,35 @@ void main() {
         expect(find.text('Algebra'), findsWidgets);
         expect(find.text('Geometry'), findsWidgets);
       });
+
+      testWidgets('lists ingested topics that only carry a topic id', (tester) async {
+        final box = _FakeSubjectBox();
+        box.addSubject(_subject(id: '1', name: 'Math'));
+        final repo = _FakeSubjectRepository(box);
+        final now = DateTime.now();
+        final qRepo = _FakeQuestionRepository([
+          Question(
+            id: 'q1', text: 'Q1', type: QuestionType.typedAnswer,
+            subjectId: '1', topicId: 'topic-1', topic: null,
+            markscheme: null,
+            createdAt: now, updatedAt: now,
+          ),
+        ]);
+
+        await tester.pumpWidget(_buildTestApp(subjectRepo: repo, questionRepo: qRepo));
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(find.textContaining('Topic Focus'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining('Topic Focus'));
+        await tester.pumpAndSettle();
+
+        // Ingestion only sets topicId; the selector must still list it
+        // instead of claiming there are no topics (#2444).
+        expect(find.text('Select Topic'), findsOneWidget);
+        expect(find.text('topic-1'), findsWidgets);
+        expect(find.text('No topics available'), findsNothing);
+      });
     });
 
     group('weak areas', () {

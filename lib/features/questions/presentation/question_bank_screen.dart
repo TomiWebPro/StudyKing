@@ -1130,7 +1130,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       return _allSources.where((s) => s.subjectId == selectedSubjectId).toList();
     }
 
-    Future<void> continueCreate() async {
+    // Returns whether the question was actually persisted. Callers must not
+    // clear the dialog fields when this is false (#1960): the draft would be
+    // lost even though the save failed.
+    Future<bool> continueCreate() async {
       int difficultyValue;
       switch (selectedDifficulty) {
         case 'easy':
@@ -1185,7 +1188,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
               SnackBar(content: Text(l10n.correctAnswerRequired)),
             );
           }
-          return;
+          return false;
         }
         markscheme = Markscheme(
           questionId: questionId,
@@ -1219,23 +1222,27 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       );
 
       final saveResult = await _questionRepo.create(question);
-      if (saveResult.isSuccess && mounted) {
-        // Defer setState to next frame to avoid building dirty widget
-        // while dialog route is still deactivating (focus scope error).
-        await Future<void>.delayed(Duration.zero);
-        if (!mounted) return;
-        setState(() => _allQuestions.add(question));
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.questionCreated)),
-        );
-      } else if (saveResult.isFailure) {
-        _logger.w('Failed to create question ${question.id}', saveResult.error);
+      if (saveResult.isSuccess) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.somethingWentWrong)),
-          );
+          // Defer setState to next frame to avoid building dirty widget
+          // while dialog route is still deactivating (focus scope error).
+          await Future<void>.delayed(Duration.zero);
+          if (mounted) {
+            setState(() => _allQuestions.add(question));
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(l10n.questionCreated)),
+            );
+          }
         }
+        return true;
       }
+      _logger.w('Failed to create question ${question.id}', saveResult.error);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
+      }
+      return false;
     }
 
     try {
@@ -1550,9 +1557,15 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         if (result == null || !mounted) return;
         saveAndAddAnother = result['saveAndAddAnother'] as bool? ?? false;
 
-        await continueCreate();
+        final saved = await continueCreate();
 
         if (!saveAndAddAnother || !mounted) break;
+        if (!saved) {
+          // The save failed: keep the draft and reopen the dialog with it
+          // so the student can retry instead of losing the typed question,
+          // options and answer key (#1960).
+          continue;
+        }
 
         textController.clear();
         explanationController.clear();

@@ -9,24 +9,30 @@ import 'package:studyking/main.dart' show runAutoBackupCheck;
 class _FakeBackupService extends DataBackupService {
   int exportCalls = 0;
   bool shouldFail = false;
-  String? lastOutputDir;
+  BackupDirectory? lastOutputDir;
   Map<String, List<Map<String, dynamic>>>? lastBoxData;
+  List<String> skippedBoxes = const [];
 
   @override
-  Map<String, List<Map<String, dynamic>>> collectAllBoxData() => {
-        HiveBoxNames.subjects: [
-          {'id': 'subject-1'},
-        ],
-        HiveBoxNames.settings: [
-          {'id': 'settings-record'},
-        ],
-      };
+  Result<BackupSnapshot> collectAllBoxData() => Result.success(
+        BackupSnapshot(
+          boxData: {
+            HiveBoxNames.subjects: [
+              {'id': 'subject-1'},
+            ],
+            HiveBoxNames.settings: [
+              {'id': 'settings-record'},
+            ],
+          },
+          skippedBoxes: skippedBoxes,
+        ),
+      );
 
   @override
   Future<Result<String>> exportAllData({
     required Map<String, List<Map<String, dynamic>>> boxData,
     String? filename,
-    String? outputDir,
+    BackupDirectory outputDir = BackupDirectory.temporary,
     bool compress = true,
     String? encryptionPassword,
   }) async {
@@ -64,7 +70,7 @@ void main() {
       );
 
       expect(backupService.exportCalls, 1);
-      expect(backupService.lastOutputDir, 'persistent');
+      expect(backupService.lastOutputDir, BackupDirectory.persistent);
       // The settings box itself is never exported.
       expect(
         backupService.lastBoxData!.containsKey(HiveBoxNames.settings),
@@ -120,6 +126,20 @@ void main() {
 
     test('does nothing while auto backup is disabled', () async {
       await settingsBox.put('autoBackupIntervalDays', 0);
+
+      await runAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: backupService,
+      );
+
+      expect(backupService.exportCalls, 0);
+      expect(settingsBox.get('lastAutoBackupDate'), isNull);
+    });
+
+    test('aborts when boxes are unavailable instead of writing a partial backup',
+        () async {
+      await settingsBox.put('autoBackupIntervalDays', 1);
+      backupService.skippedBoxes = [HiveBoxNames.sessions];
 
       await runAutoBackupCheck(
         settingsBox: settingsBox,
