@@ -1,13 +1,21 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/shared_providers.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
+import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
+
+final _logger = Logger('SharedProvidersTest');
 
 class _FakeSettingsRepository extends SettingsRepository {
   final SettingsBox _settings = SettingsBox();
@@ -46,6 +54,38 @@ class _ControlledSettingsRepository extends SettingsRepository {
 void main() {
   group('shared_providers', () {
     group('localeProvider', () {
+      late String hivePath;
+
+      setUpAll(() {
+        try {
+          Hive.registerAdapter(UserProfileAdapter());
+        } catch (e, st) {
+          _logger.w('UserProfileAdapter already registered: $e', e, st);
+        }
+      });
+
+      setUp(() async {
+        setInitialLanguageCode('');
+        hivePath =
+            (await Directory.systemTemp.createTemp('shared_providers_')).path;
+        Hive.init(hivePath);
+      });
+
+      tearDown(() async {
+        await Hive.close();
+        if (hivePath.isNotEmpty) {
+          await Directory(hivePath).delete(recursive: true);
+        }
+      });
+
+      Future<void> seedProfile(String language) async {
+        final box = await Hive.openBox(HiveBoxNames.profile);
+        final profile =
+            UserProfile(id: 'profile_1', name: 'Student', language: language);
+        await box.put(profile.id, profile);
+        await box.put(SettingsRepository.currentProfileKey, profile.id);
+      }
+
       test('falls back to en locale when no language code is set', () {
         final container = ProviderContainer();
         addTearDown(() => container.dispose());
@@ -54,12 +94,69 @@ void main() {
       });
 
       test('respects initial language code when set', () {
+        setInitialLanguageCode('es');
+        addTearDown(() => setInitialLanguageCode(''));
+        final container = ProviderContainer();
+        addTearDown(() => container.dispose());
+        final locale = container.read(localeProvider);
+        expect(locale, const Locale('es'));
+      });
+
+      test('ignores an unsupported initial language code', () {
         setInitialLanguageCode('fr');
         addTearDown(() => setInitialLanguageCode(''));
         final container = ProviderContainer();
         addTearDown(() => container.dispose());
         final locale = container.read(localeProvider);
-        expect(locale, const Locale('fr'));
+        expect(locale, isNot(const Locale('fr')));
+        expect(
+          AppLocalizations.supportedLocales.map((l) => l.languageCode),
+          contains(locale.languageCode),
+        );
+      });
+
+      test('reads the persisted profile language when no initial code was set',
+          () async {
+        await seedProfile('es');
+        final container = ProviderContainer();
+        addTearDown(() => container.dispose());
+
+        expect(container.read(localeProvider), const Locale('es'));
+      });
+
+      test('reads the current profile record, not a top-level language key',
+          () async {
+        await seedProfile('en');
+        final box = Hive.box(HiveBoxNames.profile);
+        await box.put('language', 'es');
+        final container = ProviderContainer();
+        addTearDown(() => container.dispose());
+
+        expect(container.read(localeProvider), const Locale('en'));
+      });
+
+      test('ignores an unsupported persisted profile language', () async {
+        await seedProfile('fr');
+        final container = ProviderContainer();
+        addTearDown(() => container.dispose());
+
+        final locale = container.read(localeProvider);
+        expect(locale, isNot(const Locale('fr')));
+        expect(
+          AppLocalizations.supportedLocales.map((l) => l.languageCode),
+          contains(locale.languageCode),
+        );
+      });
+
+      test('initial language code wins over the persisted profile language',
+          () async {
+        await seedProfile('es');
+        setInitialLanguageCode('en');
+        addTearDown(() => setInitialLanguageCode(''));
+        final container = ProviderContainer();
+        addTearDown(() => container.dispose());
+
+        expect(container.read(localeProvider), const Locale('en'));
       });
     });
 
