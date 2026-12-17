@@ -14,6 +14,7 @@ import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/features/practice/presentation/screens/exam_session_screen.dart';
+import 'package:studyking/features/practice/presentation/widgets/confidence_selector.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/practice/services/exam_session_service.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
@@ -244,6 +245,34 @@ class _PendingMasteryRecorder extends MasteryRecorder {
   }) async {
     attempts++;
     return completer.future;
+  }
+}
+
+/// Records the confidence that reaches the mastery write.
+class _CapturingMasteryRecorder extends MasteryRecorder {
+  _CapturingMasteryRecorder() : super(
+    attemptRepo: AttemptRepository(),
+    masteryGraphService: MasteryGraphService(),
+    srEngine: SpacedRepetitionEngine(),
+    questionRepo: QuestionRepository(),
+  );
+
+  final List<int> confidences = [];
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    confidences.add(confidence);
+    return Result.success(null);
   }
 }
 
@@ -669,6 +698,41 @@ void main() {
       await _answerQuestion(tester, 'Answer q1');
 
       expect(find.textContaining('Correct'), findsWidgets);
+    });
+
+    testWidgets(
+        'confidence picked before submit reaches the recorded attempt (#635)',
+        (tester) async {
+      final recorder = _CapturingMasteryRecorder();
+      await tester.pumpWidget(_buildTestApp(
+        questions: [_typedQuestion(id: 'q1')],
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await tester.pumpAndSettle();
+
+      // The rating is asked before submitting, not after the attempt was
+      // already recorded with the default 3.
+      await tester.ensureVisible(find.byType(ConfidenceSelector));
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(
+        of: find.byType(ConfidenceSelector),
+        matching: find.text('5'),
+      ));
+      await tester.pump();
+
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Answer q1');
+      await tester.pump();
+      await tester.ensureVisible(find.text('Submit Answer'));
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+
+      expect(recorder.confidences, [5]);
     });
 
     testWidgets('navigates to next question after submission', (tester) async {
@@ -1237,12 +1301,14 @@ void main() {
       });
 
       group('confidence selector', () {
-        testWidgets('appears after submission', (tester) async {
+        testWidgets('appears before submission', (tester) async {
           await tester.pumpWidget(_buildTestApp(questions: [_typedQuestion()]));
           await tester.pumpAndSettle();
           await _startExam(tester);
-          await _answerQuestion(tester, 'Answer q1');
+          await tester.pumpAndSettle();
 
+          // Asked before the attempt is recorded so the rating can feed
+          // the mastery grade (#635).
           expect(find.text('How confident are you?'), findsOneWidget);
         });
       });

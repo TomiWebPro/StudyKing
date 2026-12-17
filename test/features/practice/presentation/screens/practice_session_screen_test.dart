@@ -21,6 +21,8 @@ import 'package:studyking/features/subjects/providers/topic_repository_provider.
 
 import 'package:studyking/features/practice/presentation/screens/practice_session_screen.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_results_screen.dart';
+import 'package:studyking/features/practice/presentation/widgets/confidence_selector.dart';
+import 'package:studyking/features/practice/presentation/widgets/practice_session_question_card.dart';
 import 'package:studyking/features/practice/services/mistake_review_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -387,7 +389,12 @@ void main() {
         await tester.tap(find.text('Open Session'));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.text('4'));
+        // Scope to the question card: the confidence selector also
+        // renders a "4" before submission.
+        await tester.tap(find.descendant(
+          of: find.byType(PracticeSessionQuestionCard),
+          matching: find.text('4'),
+        ));
         await tester.pump();
 
         await tester.ensureVisible(find.text(_l10n.submitAnswer));
@@ -413,7 +420,10 @@ void main() {
         await tester.tap(find.text('Open Session'));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.text('3'));
+        await tester.tap(find.descendant(
+          of: find.byType(PracticeSessionQuestionCard),
+          matching: find.text('3'),
+        ));
         await tester.pump();
 
         await tester.ensureVisible(find.text(_l10n.submitAnswer));
@@ -1727,13 +1737,15 @@ void main() {
 
           await tester.enterText(find.byType(TextField).first, 'a');
           await tester.pump();
-          await tester.ensureVisible(find.text(_l10n.submitAnswer));
-          await tester.pumpAndSettle();
-          await tester.tap(find.text(_l10n.submitAnswer));
-          await tester.pumpAndSettle();
 
-          // Change confidence to 5
-          await tester.tap(find.text('5'));
+          // Pick confidence 5 before submitting: the rating feeds the
+          // recorded attempt (#635).
+          await tester.ensureVisible(find.byType(ConfidenceSelector));
+          await tester.pumpAndSettle();
+          await tester.tap(find.descendant(
+            of: find.byType(ConfidenceSelector),
+            matching: find.text('5'),
+          ));
           await tester.pump();
 
           expect(find.textContaining('Very'), findsOneWidget);
@@ -2030,7 +2042,7 @@ void main() {
 
 
   group('confidence selector', () {
-    testWidgets('shows confidence selector after submission', (tester) async {
+    testWidgets('shows confidence selector before submission', (tester) async {
       final questions = [
         question(id: 'q1', text: 'What is 2+2?', type: QuestionType.typedAnswer, markschemeText: '4'),
       ];
@@ -2042,9 +2054,7 @@ void main() {
       await tester.enterText(find.byType(TextField).first, '4');
       await tester.pump();
 
-      await tester.ensureVisible(find.text(_l10n.submitAnswer));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(_l10n.submitAnswer));
+      await tester.ensureVisible(find.byType(ConfidenceSelector));
       await tester.pumpAndSettle();
 
       expect(find.text('How confident are you?'), findsOneWidget);
@@ -2061,14 +2071,12 @@ void main() {
       await tester.tap(find.text('Open Session'));
       await tester.pumpAndSettle();
 
-      await tester.enterText(find.byType(TextField).first, '4');
-      await tester.pump();
-      await tester.ensureVisible(find.text(_l10n.submitAnswer));
+      await tester.ensureVisible(find.byType(ConfidenceSelector));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(_l10n.submitAnswer));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('5'));
+      await tester.tap(find.descendant(
+        of: find.byType(ConfidenceSelector),
+        matching: find.text('5'),
+      ));
       await tester.pump();
 
       expect(find.text('Very confident'), findsOneWidget);
@@ -2083,11 +2091,7 @@ void main() {
       await tester.tap(find.text('Open Session'));
       await tester.pumpAndSettle();
 
-      await tester.enterText(find.byType(TextField).first, '4');
-      await tester.pump();
-      await tester.ensureVisible(find.text(_l10n.submitAnswer));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(_l10n.submitAnswer));
+      await tester.ensureVisible(find.byType(ConfidenceSelector));
       await tester.pumpAndSettle();
 
       expect(find.text('Moderately confident'), findsOneWidget);
