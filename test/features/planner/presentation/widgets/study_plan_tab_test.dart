@@ -178,6 +178,59 @@ void main() {
     });
   });
 
+  group('StudyPlanTab - multi syllabus validation', () {
+    testWidgets('one invalid row blocks generation and marks that row',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 2400);
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        buildApp(const StudyPlanTab(), subjects: _SubjectList()),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to the multi-subject form and add two rows.
+      await tester.tap(find.text('Several subjects'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add Course/Subject'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add Course/Subject'));
+      await tester.pumpAndSettle();
+
+      final numberFields = find.byWidgetPredicate(
+        (w) => w is TextField && w.keyboardType == TextInputType.number,
+      );
+      expect(numberFields, findsNWidgets(4));
+
+      // Row 1 is fully valid.
+      await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Algebra').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(numberFields.at(0), '30');
+      await tester.enterText(numberFields.at(1), '2');
+
+      // Row 2 has a subject and days but an invalid hours value.
+      await tester.tap(find.byType(DropdownButtonFormField<String>).at(1));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Algebra').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(numberFields.at(2), '15');
+      await tester.enterText(numberFields.at(3), '0');
+      await tester.pump();
+
+      await tester.tap(find.text('Generate Plan'));
+      await tester.pump();
+
+      // Generation is blocked instead of silently dropping the bad row...
+      expect(find.text('Please fill in all fields correctly'), findsOneWidget);
+      // ...and the offending row is marked while the valid row is not.
+      expect(find.text('Enter 1 to 24 hours'), findsOneWidget);
+      expect(find.text('Enter at least one day'), findsNothing);
+    });
+  });
+
   group('StudyPlanTab - locale switch', () {
     testWidgets('a failed subject lookup can be retried', (tester) async {
       final subjects = _RecoveringSubjectRepository();

@@ -164,19 +164,18 @@ class LlmPlannerAdvisorStrategy implements PlannerAdvisorStrategy {
       );
 
       if (result.isFailure) {
-        return Result.failure(result.error!);
+        return Result.failure(result.error ?? 'LLM advisor call failed');
       }
 
       final response = result.data!;
-      final parsed = _parseResponse(response);
-      return Result.success(parsed);
+      return _parseResponse(response);
     } catch (e) {
       _logger.w('LLM planner advisor call failed', e);
       return Result.failure('LlmPlannerAdvisorStrategy: $e');
     }
   }
 
-  AdvisorAnalysis _parseResponse(String response) {
+  Result<AdvisorAnalysis> _parseResponse(String response) {
     try {
       Map<String, dynamic> json;
       final jsonMatch = RegExp(r'\{[^{}]*\}', dotAll: true).firstMatch(response);
@@ -186,7 +185,7 @@ class LlmPlannerAdvisorStrategy implements PlannerAdvisorStrategy {
         json = jsonDecode(response.trim()) as Map<String, dynamic>;
       }
 
-      return AdvisorAnalysis(
+      return Result.success(AdvisorAnalysis(
         workloadEstimate: json['workloadEstimate'] as String?,
         pathwaySuggestion: json['pathwaySuggestion'] as String?,
         motivationalReasoning: json['motivationalReasoning'] as String?,
@@ -195,19 +194,12 @@ class LlmPlannerAdvisorStrategy implements PlannerAdvisorStrategy {
           'raw_response': response,
           'parse_method': jsonMatch != null ? 'regex_extract' : 'full_parse',
         },
-      );
+      ));
     } catch (e) {
       _logger.w('Failed to parse advisor response', e);
-      return AdvisorAnalysis(
-        workloadEstimate: null,
-        pathwaySuggestion: null,
-        motivationalReasoning: null,
-        adaptationReasoning: null,
-        metadata: {
-          'raw_response': response,
-          'parse_error': e.toString(),
-        },
-      );
+      // A malformed LLM response is a failure, not an empty analysis:
+      // callers must be able to distinguish "no advice" from "garbage".
+      return Result.failure('LlmPlannerAdvisorStrategy: parse error: $e');
     }
   }
 }
