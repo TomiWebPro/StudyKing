@@ -63,6 +63,11 @@ class TutorScreen extends ConsumerStatefulWidget {
   /// session can be correlated with that question (#2073).
   final String? contextQuestionId;
 
+  /// Optional id of an already-opened lesson the session should reuse, so
+  /// the tutor does not create a duplicate lesson and the recap lands under
+  /// the id the lesson detail screen reads (#1853).
+  final String? lessonId;
+
   const TutorScreen({
     super.key,
     required this.topicId,
@@ -73,6 +78,7 @@ class TutorScreen extends ConsumerStatefulWidget {
     this.scheduledSessionId,
     this.initialPrompt,
     this.contextQuestionId,
+    this.lessonId,
   });
 
   @override
@@ -196,6 +202,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         topicTitle: widget.topicTitle,
         durationMinutes: widget.durationMinutes,
         scheduledSessionId: widget.scheduledSessionId,
+        openedLessonId: widget.lessonId,
         localeName: l10n.localeName,
       );
 

@@ -238,6 +238,7 @@ class TutorService {
     required String topicTitle,
     int durationMinutes = 0,
     String? scheduledSessionId,
+    String? openedLessonId,
     required String localeName,
   }) async {
     // A previous lesson may still be active when startLesson is called
@@ -355,6 +356,28 @@ class TutorService {
       // so the context is set before the lesson is handed off to the tutor UI.
       await _injectMasteryContext(manager, studentId, subjectId);
 
+      // #1853: when the student opened an existing lesson (lesson detail
+      // screen) and started the tutor from it, reuse that lesson instead of
+      // creating a duplicate. endLesson keys the recap to _currentLessonId,
+      // so the detail screen can read the recap back under the id it knows.
+      Lesson? openedLesson;
+      if (openedLessonId != null) {
+        try {
+          await _lessonRepository.init();
+          final openedResult = await _lessonRepository.get(openedLessonId);
+          if (openedResult.isSuccess && openedResult.data != null) {
+            openedLesson = openedResult.data;
+          } else {
+            _logger.w(
+              'Opened lesson $openedLessonId not found; falling back to plan generation',
+              openedResult.error,
+            );
+          }
+        } catch (e) {
+          _logger.w('Failed to load opened lesson $openedLessonId', e);
+        }
+      }
+
       // Vision Next-Term §4.3: live lessons consume pre-built plans, blocks,
       // and knowledge — not raw reasoning from scratch. When the scheduled
       // session already carries a pre-generated lesson (lessonReady +
@@ -363,11 +386,17 @@ class TutorService {
       // the live plan-generation LLM call. When no pre-generated lesson is
       // available (lessonReady false, no ids, or lesson missing), fall back
       // to live generation below.
-      final preGenerated = scheduledSession != null
+      final preGenerated = openedLesson == null && scheduledSession != null
           ? await _loadPreGeneratedLesson(scheduledSession)
           : null;
 
-      if (preGenerated != null) {
+      if (openedLesson != null) {
+        // Reuse the lesson the student opened: no fresh LLM call and no
+        // duplicate Lesson row. Its blocks feed the tutor prompt context.
+        _currentLessonId = openedLesson.id;
+        _currentLessonBlocks = openedLesson.blocks;
+        _currentManager = manager;
+      } else if (preGenerated != null) {
         // Reuse the pre-built lesson's blocks directly — no fresh LLM call.
         _currentLessonId = preGenerated.id;
         _currentLessonBlocks = preGenerated.blocks;

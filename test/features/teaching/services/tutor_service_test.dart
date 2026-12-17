@@ -534,6 +534,18 @@ class FailingLessonRecapRepository extends LessonRecapRepository {
   }
 }
 
+/// Hand-written fake [LessonRecapRepository] that captures saved recaps so
+/// tests can assert which lesson id a recap was stored under (#1853).
+class CapturingLessonRecapRepository extends LessonRecapRepository {
+  final List<LessonRecapModel> saved = [];
+
+  @override
+  Future<Result<void>> saveRecap(LessonRecapModel recap) async {
+    saved.add(recap);
+    return Result.success(null);
+  }
+}
+
 class FakeSessionRepository extends SessionRepository {
   final List<Session> _savedSessions = [];
 
@@ -1682,6 +1694,138 @@ void main() {
         expect(manager.lessonPlan, isNotNull);
         expect(service.currentLessonBlocks, isNotNull);
         expect(service.currentLessonBlocks, isNotEmpty);
+      });
+    });
+
+    // #1853: starting the tutor from a lesson detail screen must reuse the
+    // opened lesson (never create a duplicate), so the recap endLesson stores
+    // is keyed to the id the detail screen reads back.
+    group('startLesson with opened lesson (#1853)', () {
+      Lesson buildOpenedLesson({String id = 'opened-lesson-1'}) {
+        return Lesson(
+          id: id,
+          subjectId: 'math',
+          title: 'Algebra',
+          topicId: 'topic-1',
+          blocks: [
+            LessonBlock(
+              id: 'ob1',
+              subjectId: 'math',
+              lessonId: id,
+              type: LessonBlockType.text,
+              content: 'Opened lesson content',
+              order: 0,
+            ),
+            LessonBlock(
+              id: 'ob2',
+              subjectId: 'math',
+              lessonId: id,
+              type: LessonBlockType.exercise,
+              content: 'Opened lesson exercise',
+              answerKey: 'x = 2',
+              order: 1,
+            ),
+          ],
+          difficulty: 3,
+          generatedBy: GeneratedBy.manual,
+          createdAt: DateTime.now(),
+        );
+      }
+
+      TutorService serviceWithFakeRepo(
+        FakeLessonRepository fakeLessonRepo, {
+        LessonRecapService? recapService,
+      }) {
+        return TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          lessonRepository: fakeLessonRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          lessonRecapService: recapService,
+        );
+      }
+
+      test('reuses the opened lesson and creates no duplicate', () async {
+        final fakeLessonRepo = FakeLessonRepository();
+        final opened = buildOpenedLesson();
+        await fakeLessonRepo.create(opened);
+        final service = serviceWithFakeRepo(fakeLessonRepo);
+
+        final callsBefore = llmService.chatCalls;
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          openedLessonId: opened.id,
+          localeName: 'en',
+        )).data!;
+
+        expect(service.currentLessonBlocks, isNotNull);
+        expect(
+          service.currentLessonBlocks!.map((b) => b.id),
+          orderedEquals(['ob1', 'ob2']),
+        );
+        expect(manager.lessonPlan, isNull);
+        expect(llmService.chatCalls - callsBefore, equals(0));
+        // Only the lesson that already existed: no duplicate row created.
+        expect(fakeLessonRepo.createdLessons, hasLength(1));
+      });
+
+      test('falls back to live generation when the opened lesson is missing',
+          () async {
+        final fakeLessonRepo = FakeLessonRepository();
+        final service = serviceWithFakeRepo(fakeLessonRepo);
+
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          openedLessonId: 'does-not-exist',
+          localeName: 'en',
+        )).data!;
+
+        expect(manager.lessonPlan, isNotNull);
+        expect(service.currentLessonBlocks, isNotNull);
+        expect(service.currentLessonBlocks, isNotEmpty);
+      });
+
+      test('endLesson stores the recap under the opened lesson id', () async {
+        final fakeLessonRepo = FakeLessonRepository();
+        final opened = buildOpenedLesson();
+        await fakeLessonRepo.create(opened);
+        final recapRepo = CapturingLessonRecapRepository();
+        final service = serviceWithFakeRepo(
+          fakeLessonRepo,
+          recapService: LessonRecapService(
+            llmService: llmService,
+            modelId: 'test-model',
+            repository: recapRepo,
+            localeName: 'en',
+          ),
+        );
+
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          openedLessonId: opened.id,
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+
+        final result = await service.endLesson();
+
+        expect(result.isSuccess, isTrue);
+        expect(recapRepo.saved, hasLength(1));
+        expect(recapRepo.saved.single.lessonId, opened.id);
       });
     });
 
