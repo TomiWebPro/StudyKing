@@ -445,6 +445,7 @@ class FakePlannerService extends PlannerService {
 
 class FakeSpacedRepetitionService extends SpacedRepetitionService {
   List<Question> dueQuestions;
+  int getPracticeQuestionsCallCount = 0;
   FakeSpacedRepetitionService(this.dueQuestions)
       : super(
           questionRepo: FakeQuestionRepository(),
@@ -454,8 +455,10 @@ class FakeSpacedRepetitionService extends SpacedRepetitionService {
   @override
   Future<Result<List<Question>>> getPracticeQuestions(
     String subjectId,
-  ) async =>
-      Result.success(dueQuestions);
+  ) async {
+    getPracticeQuestionsCallCount++;
+    return Result.success(dueQuestions);
+  }
 }
 
 class FakeReadinessScorer extends ReadinessScorer {
@@ -484,6 +487,10 @@ class FakeSessionRepository extends SessionRepository {
 
 class FakeExamSessionService extends ExamSessionService {
   List<Question> selected;
+
+  /// Every config passed to [selectQuestions], so tests can assert that
+  /// invalid arguments never reach question selection.
+  final List<ExamConfig> receivedConfigs = [];
   FakeExamSessionService([this.selected = const []])
       : super(
           sessionRepo: FakeSessionRepository(),
@@ -494,8 +501,10 @@ class FakeExamSessionService extends ExamSessionService {
   List<Question> selectQuestions({
     required List<Question> pool,
     required ExamConfig config,
-  }) =>
-      selected.isNotEmpty ? selected : pool;
+  }) {
+    receivedConfigs.add(config);
+    return selected.isNotEmpty ? selected : pool;
+  }
 }
 
 PersonalLearningPlan sampleLearningPlan({String studentId = 'student-1'}) {

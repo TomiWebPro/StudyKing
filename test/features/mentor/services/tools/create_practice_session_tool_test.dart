@@ -408,4 +408,272 @@ void main() {
       expect(result['error'], contains('required'));
     });
   });
+
+  // #2058 / #2063: no mode may return a sessionId for a session that was
+  // never created or persisted, and the description must not promise one.
+  group('payload contract (#2058, #2063)', () {
+    late FakeStudentIdService studentIdService;
+    late FakeQuestionRepository questionRepo;
+    late FakeMasteryGraphService mastery;
+    late FakeReadinessScorer scorer;
+    late FakeExamSessionService examSession;
+
+    setUp(() {
+      studentIdService = FakeStudentIdService('student-1');
+      questionRepo = FakeQuestionRepository([
+        _q('q1', 's1', 't1', 1),
+        _q('q2', 's1', 't1', 2),
+        _q('q3', 's1', 't1', 3),
+      ]);
+      mastery = FakeMasteryGraphService(
+        weakTopics: [
+          MasteryState.initial(
+            studentId: 'student-1',
+            topicId: 't1',
+            subjectId: 's1',
+          ).copyWith(accuracy: 0.3, readinessScore: 0.2),
+        ],
+        atRisk: [
+          QuestionMasteryState.initial(
+            studentId: 'student-1',
+            questionId: 'q1',
+            now: DateTime.now(),
+          ),
+        ],
+      );
+      scorer = FakeReadinessScorer();
+      examSession = FakeExamSessionService();
+    });
+
+    CreatePracticeSessionTool buildTool() => CreatePracticeSessionTool(
+          questionRepo: questionRepo,
+          srService: FakeSpacedRepetitionService([
+            _q('q1', 's1', 't1', 1),
+            _q('q2', 's1', 't1', 2),
+          ]),
+          masteryService: mastery,
+          scorer: scorer,
+          examSessionService: examSession,
+          studentIdService: studentIdService,
+        );
+
+    test('every mode returns real question ids and no fabricated sessionId',
+        () async {
+      final tool = buildTool();
+
+      final payloads = <String, Map<String, dynamic>>{
+        'spaced_repetition': await tool.execute(
+            {'mode': 'spaced_repetition', 'subjectId': 's1'}),
+        'weak_areas':
+            await tool.execute({'mode': 'weak_areas', 'subjectId': 's1'}),
+        'topic_focus': await tool.execute(
+            {'mode': 'topic_focus', 'subjectId': 's1', 'topicId': 't1'}),
+        'at_risk': await tool.execute({'mode': 'at_risk'}),
+        'exam': await tool.execute({'mode': 'exam', 'subjectId': 's1'}),
+      };
+
+      final expectedKeys = <String, Set<String>>{
+        'spaced_repetition': {
+          'mode',
+          'questionCount',
+          'topicsCovered',
+          'isSpacedRepetition',
+          'questionIds',
+        },
+        'weak_areas': {'mode', 'questionCount', 'topicsCovered', 'questionIds'},
+        'topic_focus': {'mode', 'questionCount', 'topicsCovered', 'questionIds'},
+        'at_risk': {'mode', 'questionCount', 'topicsCovered', 'questionIds'},
+        'exam': {
+          'mode',
+          'questionCount',
+          'durationMinutes',
+          'topicsCovered',
+          'difficultyBreakdown',
+          'questionIds',
+        },
+      };
+
+      for (final entry in payloads.entries) {
+        final mode = entry.key;
+        final payload = entry.value;
+        expect(payload['success'], isTrue, reason: mode);
+        expect(payload['mode'], equals(mode), reason: mode);
+        expect(payload.containsKey('sessionId'), isFalse,
+            reason: '$mode must not return a sessionId for a session that '
+                'is never created or persisted');
+        expect(payload['questionIds'], isA<List<String>>(), reason: mode);
+        expect(payload['questionIds'], isNotEmpty, reason: mode);
+        expect(payload['questionCount'], isA<int>(), reason: mode);
+        expect(payload.keys.toSet(), containsAll(expectedKeys[mode]!),
+            reason: mode);
+      }
+    });
+
+    test('empty spaced_repetition result carries no sessionId', () async {
+      final tool = CreatePracticeSessionTool(
+        questionRepo: questionRepo,
+        srService: FakeSpacedRepetitionService(const []),
+        masteryService: mastery,
+        scorer: scorer,
+        examSessionService: examSession,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute(
+          {'mode': 'spaced_repetition', 'subjectId': 's1'});
+
+      expect(result['success'], isTrue);
+      expect(result['questionCount'], equals(0));
+      expect(result['questionIds'], equals(<String>[]));
+      expect(result['isSpacedRepetition'], isTrue);
+      expect(result.containsKey('sessionId'), isFalse);
+    });
+
+    test('description promises question selection, not a created session',
+        () {
+      final tool = buildTool();
+
+      expect(tool.description, contains('question IDs'));
+      expect(tool.description, isNot(contains('launch the session')));
+      expect(tool.description, isNot(contains('session details')));
+    });
+  });
+
+  // #2064: LLM-supplied integers are untrusted; out-of-range values must be
+  // rejected with a structured error instead of reaching the services
+  // (negative counts throw RangeError in `take`, negative durations were
+  // echoed back as valid).
+  group('argument bounds (#2064)', () {
+    late FakeStudentIdService studentIdService;
+    late FakeQuestionRepository questionRepo;
+    late FakeMasteryGraphService mastery;
+    late FakeReadinessScorer scorer;
+    late FakeExamSessionService examSession;
+    late FakeSpacedRepetitionService sr;
+
+    setUp(() {
+      studentIdService = FakeStudentIdService('student-1');
+      questionRepo = FakeQuestionRepository([
+        _q('q1', 's1', 't1', 1),
+        _q('q2', 's1', 't1', 2),
+        _q('q3', 's1', 't1', 3),
+      ]);
+      mastery = FakeMasteryGraphService();
+      scorer = FakeReadinessScorer();
+      examSession = FakeExamSessionService();
+      sr = FakeSpacedRepetitionService([_q('q1', 's1', 't1', 1)]);
+    });
+
+    CreatePracticeSessionTool buildTool() => CreatePracticeSessionTool(
+          questionRepo: questionRepo,
+          srService: sr,
+          masteryService: mastery,
+          scorer: scorer,
+          examSessionService: examSession,
+          studentIdService: studentIdService,
+        );
+
+    test('negative questionCount returns a structured error before services',
+        () async {
+      final result = await buildTool().execute({
+        'mode': 'spaced_repetition',
+        'subjectId': 's1',
+        'questionCount': -1,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('questionCount'));
+      expect(result['error'], contains('between 1 and 50'));
+      expect(sr.getPracticeQuestionsCallCount, equals(0));
+    });
+
+    test('oversized questionCount returns a structured error', () async {
+      final result = await buildTool().execute({
+        'mode': 'spaced_repetition',
+        'subjectId': 's1',
+        'questionCount': 51,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('questionCount'));
+      expect(sr.getPracticeQuestionsCallCount, equals(0));
+    });
+
+    test('negative durationMinutes never reaches selectQuestions', () async {
+      final result = await buildTool().execute({
+        'mode': 'exam',
+        'subjectId': 's1',
+        'durationMinutes': -30,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('durationMinutes'));
+      expect(result['error'], contains('between 1 and 240'));
+      expect(examSession.receivedConfigs, isEmpty);
+    });
+
+    test('oversized durationMinutes returns a structured error', () async {
+      final result = await buildTool().execute({
+        'mode': 'exam',
+        'subjectId': 's1',
+        'durationMinutes': 241,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('durationMinutes'));
+      expect(examSession.receivedConfigs, isEmpty);
+    });
+
+    test('negative difficulty counts return a structured error', () async {
+      for (final key in ['easyCount', 'mediumCount', 'hardCount']) {
+        final result = await buildTool().execute({
+          'mode': 'exam',
+          'subjectId': 's1',
+          key: -1,
+        });
+
+        expect(result['success'], isFalse, reason: key);
+        expect(result['error'], contains(key), reason: key);
+        expect(examSession.receivedConfigs, isEmpty, reason: key);
+      }
+    });
+
+    test('oversized difficulty counts return a structured error', () async {
+      final result = await buildTool().execute({
+        'mode': 'exam',
+        'subjectId': 's1',
+        'easyCount': 51,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('easyCount'));
+      expect(examSession.receivedConfigs, isEmpty);
+    });
+
+    test('boundary values are accepted', () async {
+      final minResult = await buildTool().execute({
+        'mode': 'exam',
+        'subjectId': 's1',
+        'questionCount': 1,
+        'durationMinutes': 1,
+        'easyCount': 0,
+        'mediumCount': 0,
+        'hardCount': 0,
+      });
+      expect(minResult['success'], isTrue);
+      expect(minResult['durationMinutes'], equals(1));
+
+      final maxResult = await buildTool().execute({
+        'mode': 'exam',
+        'subjectId': 's1',
+        'questionCount': 50,
+        'durationMinutes': 240,
+        'easyCount': 50,
+        'mediumCount': 50,
+        'hardCount': 50,
+      });
+      expect(maxResult['success'], isTrue);
+      expect(maxResult['durationMinutes'], equals(240));
+    });
+  });
 }
