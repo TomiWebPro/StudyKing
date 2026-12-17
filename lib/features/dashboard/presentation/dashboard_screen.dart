@@ -365,6 +365,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                               .where((b) => b.subjectId == selectedSyllabus)
                               .firstOrNull
                               ?.subjectTitle,
+                    syllabusTopicCount: selectedSyllabus == null
+                        ? null
+                        : syllabusBreakdown
+                              .where((b) => b.subjectId == selectedSyllabus)
+                              .firstOrNull
+                              ?.totalTopics,
                   ),
                 ),
                 SizedBox(height: vs),
@@ -663,6 +669,33 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     AsyncValue<int> sourceCountAsync,
   ) {
     final l10n = AppLocalizations.of(context)!;
+    if (sourceCountAsync.hasError) {
+      // Distinguish a failed read from an empty library: keep the navigation
+      // entry but show the failure and offer a retry.
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          DashboardNavCard(
+            icon: Icons.source,
+            iconColor: Theme.of(context).colorScheme.onSurfaceVariant,
+            title: l10n.contentLibrary,
+            subtitle: l10n.sourcesLoadFailed,
+            onTap: () => Navigator.pushNamed(context, AppRoutes.contentLibrary),
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              key: const ValueKey('dashboard-sources-retry'),
+              onPressed: () => ref.invalidate(
+                dashboardSourceCountProvider(widget.studentId),
+              ),
+              icon: const Icon(Icons.refresh, size: AppIconSize.small),
+              label: Text(l10n.retry),
+            ),
+          ),
+        ],
+      );
+    }
     final count = sourceCountAsync.valueOrNull ?? 0;
     final isZero = count == 0 && !sourceCountAsync.isLoading;
     return DashboardNavCard(

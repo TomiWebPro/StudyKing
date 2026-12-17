@@ -91,6 +91,7 @@ class PlannerState {
     List<Session>? scheduledLessons,
     List<Session>? missedLessons,
     AdherenceDeviation? adherenceDeviation,
+    bool clearAdherenceDeviation = false,
     int? activeTab,
   }) {
     return PlannerState(
@@ -103,7 +104,11 @@ class PlannerState {
       pendingActions: pendingActions ?? this.pendingActions,
       scheduledLessons: scheduledLessons ?? this.scheduledLessons,
       missedLessons: missedLessons ?? this.missedLessons,
-      adherenceDeviation: adherenceDeviation ?? this.adherenceDeviation,
+      // `adherenceDeviation ?? this.adherenceDeviation` alone can never clear
+      // a stale prompt; the explicit flag makes a clear expressible.
+      adherenceDeviation: clearAdherenceDeviation
+          ? null
+          : (adherenceDeviation ?? this.adherenceDeviation),
       activeTab: activeTab ?? this.activeTab,
     );
   }
@@ -268,9 +273,22 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
   Future<void> checkAdherence() async {
     try {
       final deviationResult = await _service.planOrchestrator.checkAdherence(_service.studentId);
+      if (deviationResult.isFailure) {
+        _logger.w('Failed to check adherence: ${deviationResult.error}');
+        // A failed check must not leave an old prompt looking current.
+        state = state.copyWith(
+          clearAdherenceDeviation: true,
+          error: 'failedToCheckAdherence',
+        );
+        return;
+      }
       state = state.copyWith(adherenceDeviation: deviationResult.data);
     } catch (e) {
       _logger.w('Failed to check adherence', e);
+      state = state.copyWith(
+        clearAdherenceDeviation: true,
+        error: 'failedToCheckAdherence',
+      );
     }
   }
 
@@ -554,6 +572,8 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
           plan: plan,
           isGenerating: false,
           successMessage: l10n.planRegeneratedFromAdherence,
+          // The deviation the user just acted on is no longer current.
+          clearAdherenceDeviation: true,
         );
       } else {
         state = state.copyWith(isGenerating: false, error: l10n.failedToRegeneratePlan);
@@ -661,6 +681,9 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       await loadExistingPlan();
       state = state.copyWith(
         successMessage: l10n.missedWorkloadRedistributed,
+        // Redistribution addresses the missed-workload deviation; the prompt
+        // offering it must not survive the action.
+        clearAdherenceDeviation: true,
       );
     } catch (e) {
       _logger.w('Failed to redistribute workload', e);

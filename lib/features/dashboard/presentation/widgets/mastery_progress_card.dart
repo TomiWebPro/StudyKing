@@ -34,12 +34,19 @@ class MasteryProgressCard extends StatelessWidget {
   final List<MasteryState>? syllabusMastery;
   final String? subjectTitle;
 
+  /// Total number of topics in the selected syllabus. Used as the mastery
+  /// denominator when [syllabusMastery] is provided, because the tracked
+  /// states only cover topics that already have a saved [MasteryState] -
+  /// dividing by them alone reports 100% for a mostly-unseen syllabus.
+  final int? syllabusTopicCount;
+
   const MasteryProgressCard({
     super.key,
     this.snapshot,
     this.asOf,
     this.syllabusMastery,
     this.subjectTitle,
+    this.syllabusTopicCount,
   });
 
   @override
@@ -49,7 +56,6 @@ class MasteryProgressCard extends StatelessWidget {
     final filtered = syllabusMastery != null;
     final masteryStates = syllabusMastery ?? const <MasteryState>[];
 
-    final totalTopics = filtered ? masteryStates.length : data.totalTopics;
     final masteredTopics = filtered
         ? masteryStates
               .where(
@@ -57,6 +63,14 @@ class MasteryProgressCard extends StatelessWidget {
               )
               .length
         : data.masteredTopics;
+    // The syllabus topic count is the true denominator; the tracked states
+    // only cover topics that already have a saved MasteryState. Never let the
+    // denominator fall below the mastered count (e.g. a deleted topic keeps
+    // its state) so the progress bar stays within 0..1.
+    final syllabusTopics = syllabusTopicCount ?? masteryStates.length;
+    final totalTopics = filtered
+        ? (syllabusTopics > masteredTopics ? syllabusTopics : masteredTopics)
+        : data.totalTopics;
     final weakTopics = filtered
         ? masteryStates.where((m) => m.accuracy < 0.6).length
         : data.weakTopics;

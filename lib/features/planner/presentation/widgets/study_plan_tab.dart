@@ -547,7 +547,8 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
             ),
             child: Text(switch (state.error) {
               'failedToLoadPlan' ||
-              'failedToLoadRoadmaps' => l10n.plannerLoadFailed,
+              'failedToLoadRoadmaps' ||
+              'failedToCheckAdherence' => l10n.plannerLoadFailed,
               _ => state.error!,
             }, style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer)),
           ),

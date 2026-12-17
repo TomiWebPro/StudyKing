@@ -2745,6 +2745,10 @@
   "@noSourcesAvailable": {
     "description": "Message when no sources are available"
   },
+  "sourcesLoadFailed": "Could not load sources",
+  "@sourcesLoadFailed": {
+    "description": "Subtitle shown when the source library count fails to load"
+  },
   "noSourcesMatchFilters": "No sources match the current filters",
   "@noSourcesMatchFilters": {
     "description": "Message when sources exist but none match the active filters"
