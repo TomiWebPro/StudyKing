@@ -3129,6 +3129,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get notificationPreferences => '通知偏好';
 
   @override
+  String get notifPlatformUnsupported =>
+      'System notifications are not supported on this platform.';
+
+  @override
+  String get notifPlatformLimited =>
+      'System reminders can\'t be scheduled on this platform; reminders only fire while the app is open.';
+
+  @override
+  String get notifPermissionDenied =>
+      'Notification permission is denied. Allow it in your device settings to receive reminders.';
+
+  @override
   String get dailyReminders => '每日提醒';
 
   @override

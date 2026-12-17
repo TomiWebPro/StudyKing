@@ -1,5 +1,6 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
@@ -13,11 +14,31 @@ import '../errors/result.dart';
 import '../utils/logger.dart';
 import '../utils/number_format_utils.dart';
 
+/// What OS-level notifications the current platform can actually deliver.
+enum NotificationPlatformSupport {
+  /// Display and OS-level scheduling are both available
+  /// (Android, iOS, macOS).
+  full,
+
+  /// Notifications can be displayed but cannot be scheduled with the OS,
+  /// so reminders only fire while the app process runs (Linux desktop).
+  inAppOnly,
+
+  /// The plugin has no implementation for this platform (Windows, web,
+  /// Fuchsia): nothing can be shown or scheduled.
+  unsupported,
+}
+
 class NotificationService {
   static final _logger = const Logger('NotificationService');
 
-  NotificationService({bool Function()? isDeliveryEnabled})
-      : _isDeliveryEnabled = isDeliveryEnabled;
+  NotificationService({
+    bool Function()? isDeliveryEnabled,
+    NotificationPlatformSupport? platformSupport,
+    DateTime Function()? now,
+  })  : _isDeliveryEnabled = isDeliveryEnabled,
+        _platformSupportOverride = platformSupport,
+        _now = now ?? DateTime.now;
 
   /// Master-switch gate (#1221): the "Enable Notifications" setting is
   /// injected here so every delivery path (immediate posts and OS-scheduled
@@ -26,6 +47,67 @@ class NotificationService {
   final bool Function()? _isDeliveryEnabled;
 
   bool get _deliveryEnabled => _isDeliveryEnabled?.call() ?? true;
+
+  final NotificationPlatformSupport? _platformSupportOverride;
+  final DateTime Function() _now;
+
+  /// In-app fallback timers (Linux), keyed by notification id. Static so
+  /// several service instances arming the same id share (and replace) one
+  /// timer instead of stacking duplicates.
+  static final Map<int, Timer> _inAppTimers = {};
+
+  /// Android 13+ POST_NOTIFICATIONS state observed by [init]: `null` =
+  /// unknown/not applicable, `false` = denied. Static because the OS
+  /// permission is process-wide and the service is created in several
+  /// places.
+  static bool? _notificationsPermissionGranted;
+
+  /// Whether the Android notification permission is known to be denied.
+  /// `null` when unknown or not applicable on this platform.
+  bool? get notificationsPermissionGranted =>
+      _notificationsPermissionGranted;
+
+  /// Resets the process-wide permission state between tests.
+  @visibleForTesting
+  static void resetPermissionState() => _notificationsPermissionGranted = null;
+
+  /// Cancels every pending in-app fallback timer between tests.
+  @visibleForTesting
+  static void resetInAppTimers() => _cancelAllInAppTimers();
+
+  static void _cancelAllInAppTimers() {
+    for (final timer in _inAppTimers.values) {
+      timer.cancel();
+    }
+    _inAppTimers.clear();
+  }
+
+  /// Resolves the platform capability for an explicitly-passed platform,
+  /// kept pure so every branch is testable (web is a compile-time constant
+  /// that cannot be overridden in tests).
+  @visibleForTesting
+  static NotificationPlatformSupport supportFor({
+    required bool isWeb,
+    required TargetPlatform platform,
+  }) {
+    if (isWeb) return NotificationPlatformSupport.unsupported;
+    switch (platform) {
+      case TargetPlatform.android:
+      case TargetPlatform.iOS:
+      case TargetPlatform.macOS:
+        return NotificationPlatformSupport.full;
+      case TargetPlatform.linux:
+        return NotificationPlatformSupport.inAppOnly;
+      case TargetPlatform.windows:
+      case TargetPlatform.fuchsia:
+        return NotificationPlatformSupport.unsupported;
+    }
+  }
+
+  /// OS notification capability of the current platform.
+  NotificationPlatformSupport get platformSupport =>
+      _platformSupportOverride ??
+      supportFor(isWeb: kIsWeb, platform: defaultTargetPlatform);
 
   @visibleForTesting
   FlutterLocalNotificationsPlugin plugin = FlutterLocalNotificationsPlugin();
@@ -104,9 +186,22 @@ class NotificationService {
     // return. A null argument keeps the previously registered handler.
     _onNotificationTap = onNotificationTap ?? _onNotificationTap;
     if (_initialized) return Result.success(null);
+    if (platformSupport == NotificationPlatformSupport.unsupported) {
+      final platform = kIsWeb ? 'web' : defaultTargetPlatform.name;
+      _logger.w('Notifications are not supported on $platform');
+      return Result.failure(
+          'Notifications are not supported on this platform');
+    }
     return Result.capture(() async {
       const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
       const iosSettings = DarwinInitializationSettings(
+        requestAlertPermission: true,
+        requestBadgePermission: true,
+        requestSoundPermission: true,
+      );
+      // macOS needs its own Darwin settings: a null InitializationSettings
+      // .macOS makes initialize throw ArgumentError on macOS (#312).
+      const macOSSettings = DarwinInitializationSettings(
         requestAlertPermission: true,
         requestBadgePermission: true,
         requestSoundPermission: true,
@@ -118,18 +213,62 @@ class NotificationService {
       final initSettings = InitializationSettings(
         android: androidSettings,
         iOS: iosSettings,
+        macOS: macOSSettings,
         linux: linuxSettings,
       );
 
-      await plugin.initialize(
+      final initialized = await plugin.initialize(
         initSettings,
         onDidReceiveNotificationResponse: _onNotificationResponse,
       );
+      if (initialized == false) {
+        _logger.w('Notification plugin initialization failed');
+        throw StateError('Notification plugin initialization failed');
+      }
 
       await _createNotificationChannels();
 
       _initialized = true;
+      await _requestAndroidNotificationsPermission();
+      await _dispatchLaunchPayload();
     }, context: 'NotificationService.init');
+  }
+
+  /// Requests the Android 13+ POST_NOTIFICATIONS runtime permission once the
+  /// plugin is initialized (#313). On older Android versions the plugin
+  /// returns null (nothing to request), which leaves the state unknown
+  /// rather than denied.
+  Future<void> _requestAndroidNotificationsPermission() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      final androidPlugin = plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      if (androidPlugin == null) return;
+      final granted = await androidPlugin.requestNotificationsPermission();
+      if (granted != null) {
+        _notificationsPermissionGranted = granted;
+      }
+      if (granted == false) {
+        _logger.w('Android notification permission was denied');
+      }
+    } catch (e) {
+      _logger.w('Failed to request Android notification permission', e);
+    }
+  }
+
+  /// Routes a payload that launched the app from a terminated state through
+  /// the same tap handler as a tap while running (#309). Failures here are
+  /// logged, never fatal: a missing payload must not break startup.
+  Future<void> _dispatchLaunchPayload() async {
+    try {
+      final launchDetails = await plugin.getNotificationAppLaunchDetails();
+      final payload = launchDetails?.notificationResponse?.payload;
+      if (launchDetails?.didNotificationLaunchApp == true && payload != null) {
+        _onNotificationTap?.call(payload);
+      }
+    } catch (e) {
+      _logger.w('Failed to read notification launch details', e);
+    }
   }
 
   Future<void> _createNotificationChannels() async {
@@ -272,6 +411,15 @@ class NotificationService {
       }
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
+      if (platformSupport == NotificationPlatformSupport.unsupported) {
+        return Result.failure(
+          'Notifications are not supported on this platform',
+        );
+      }
+      if (_notificationsPermissionGranted == false) {
+        _logger.w('Notification $id not shown: permission denied');
+        return Result.failure('Notification permission denied');
+      }
       final androidDetails = AndroidNotificationDetails(
         channelId ?? NotificationChannelIds.general,
         channelName ?? l10n.notifChannelGeneral,
@@ -435,6 +583,15 @@ class NotificationService {
       }
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
+      if (platformSupport == NotificationPlatformSupport.unsupported) {
+        return Result.failure(
+          'Notifications are not supported on this platform',
+        );
+      }
+      if (_notificationsPermissionGranted == false) {
+        _logger.w('Reminder $id not armed: permission denied');
+        return Result.failure('Notification permission denied');
+      }
       final details = buildDetails(l10n);
 
       final scheduleMode = await _androidScheduleMode();
@@ -457,8 +614,24 @@ class NotificationService {
           payload: payload,
         );
       } catch (e) {
-        // Platforms without zonedSchedule support (e.g. Linux/Windows) keep the
-        // previous 24-hour interval behavior instead of losing the reminder.
+        // zonedSchedule is unavailable on some platforms. Where
+        // periodicallyShow is implemented (e.g. Android) keep the daily
+        // interval; Linux implements neither, so fall back to an in-app
+        // timer that delivers the reminder while the app runs (#312, #478).
+        if (platformSupport == NotificationPlatformSupport.inAppOnly) {
+          _logger.w(
+            'zonedSchedule unavailable, arming in-app daily reminder',
+            e,
+          );
+          _armInAppDailyReminder(
+            id: id,
+            title: title,
+            body: body,
+            remindAt: remindAt,
+            payload: payload,
+          );
+          return Result.success(null);
+        }
         _logger.w(
           'zonedSchedule unavailable, falling back to daily interval',
           e,
@@ -480,6 +653,61 @@ class NotificationService {
     }
   }
 
+  /// Arms a Dart-side daily reminder for platforms whose OS cannot schedule
+  /// notifications (Linux). The timer fires [remindAt] wall-clock time while
+  /// the process runs and re-arms itself for the next day, so the reminder
+  /// is not silently lost (#312).
+  void _armInAppDailyReminder({
+    required int id,
+    required String title,
+    required String body,
+    required TimeOfDay remindAt,
+    String? payload,
+  }) {
+    final now = _now();
+    var next = DateTime(
+      now.year,
+      now.month,
+      now.day,
+      remindAt.hour,
+      remindAt.minute,
+    );
+    if (!next.isAfter(now)) next = next.add(const Duration(days: 1));
+    _inAppTimers[id]?.cancel();
+    _inAppTimers[id] = Timer(next.difference(now), () {
+      _inAppTimers.remove(id);
+      unawaited(
+        showNotification(id: id, title: title, body: body, payload: payload),
+      );
+      _armInAppDailyReminder(
+        id: id,
+        title: title,
+        body: body,
+        remindAt: remindAt,
+        payload: payload,
+      );
+    });
+  }
+
+  /// Arms a one-shot in-app lesson reminder for platforms without OS
+  /// scheduling (Linux). Fires once at [fireAt] while the app runs.
+  void _armInAppLessonReminder({
+    required int id,
+    required String title,
+    required String body,
+    required DateTime fireAt,
+    String? payload,
+  }) {
+    final delay = fireAt.difference(_now());
+    _inAppTimers[id]?.cancel();
+    _inAppTimers[id] = Timer(delay.isNegative ? Duration.zero : delay, () {
+      _inAppTimers.remove(id);
+      unawaited(
+        showNotification(id: id, title: title, body: body, payload: payload),
+      );
+    });
+  }
+
   Future<Result<void>> showRevisionNudge({
     required int id,
     required String topicName,
@@ -491,7 +719,7 @@ class NotificationService {
     try {
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
-      await showNotification(
+      return await showNotification(
         id: id,
         title: l10n.notifTitleTimeToReview,
         body: l10n.notificationTimeToReviewBody(daysSinceLastPractice, topicName),
@@ -502,7 +730,6 @@ class NotificationService {
         channelName: l10n.notifChannelRevision,
         channelDescription: l10n.notifChannelRevisionDesc,
       );
-      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to show revision nudge $id', e);
       return Result.failure(e.toString());
@@ -516,7 +743,7 @@ class NotificationService {
     try {
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
-      await showNotification(
+      return await showNotification(
         id: id,
         title: l10n.notifTitleTakeBreak,
         // Keep the fractional part (e.g. 4.5 h) and format it for the
@@ -535,7 +762,6 @@ class NotificationService {
         channelName: l10n.notifChannelWellbeing,
         channelDescription: l10n.notifChannelWellbeingDesc,
       );
-      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to show overwork warning $id', e);
       return Result.failure(e.toString());
@@ -549,7 +775,7 @@ class NotificationService {
     try {
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
-      await showNotification(
+      return await showNotification(
         id: id,
         title: l10n.notifTitlePlanAdjustment,
         body: l10n.notifBodyPlanAdjustment(consecutiveLowDays),
@@ -558,7 +784,6 @@ class NotificationService {
         channelName: l10n.notifChannelPlanning,
         channelDescription: l10n.notifChannelPlanningDesc,
       );
-      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to show plan adjustment suggestion $id', e);
       return Result.failure(e.toString());
@@ -575,7 +800,7 @@ class NotificationService {
       if (l10n == null) return Result.failure('l10n not initialized');
       final localeName = l10n.localeName;
       final timeStr = DateFormat.jm(localeName).format(startTime);
-      await showNotification(
+      return await showNotification(
         id: id,
         title: l10n.notifTitleUpcomingLesson,
         body: l10n.notificationUpcomingLessonBody(lessonTitle, timeStr),
@@ -584,7 +809,6 @@ class NotificationService {
         channelName: l10n.notifChannelLessons,
         channelDescription: l10n.notifChannelLessonsDesc,
       );
-      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to show lesson reminder $id', e);
       return Result.failure(e.toString());
@@ -603,7 +827,7 @@ class NotificationService {
       final suffix = weakTopics.length > 3
           ? l10n.andMoreCount(weakTopics.length - 3)
           : '';
-      await showNotification(
+      return await showNotification(
         id: id,
         title: l10n.notifTitleTopicsNeedAttention,
         body: l10n.notifBodyLowMastery('$topicList$suffix'),
@@ -612,7 +836,6 @@ class NotificationService {
         channelName: l10n.notifChannelMastery,
         channelDescription: l10n.notifChannelMasteryDesc,
       );
-      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to show low mastery warning $id', e);
       return Result.failure(e.toString());
@@ -627,7 +850,7 @@ class NotificationService {
     try {
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
-      await showNotification(
+      return await showNotification(
         id: id,
         title: l10n.notifTitleBadgeUnlocked,
         body: l10n.notificationBadgeUnlockedBody(badgeName, badgeDescription),
@@ -636,7 +859,6 @@ class NotificationService {
         channelName: l10n.notifChannelBadges,
         channelDescription: l10n.notifChannelBadgesDesc,
       );
-      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to show badge unlocked notification $id', e);
       return Result.failure(e.toString());
@@ -703,6 +925,17 @@ class NotificationService {
       }
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
+      if (platformSupport == NotificationPlatformSupport.unsupported) {
+        return Result.failure(
+          'Notifications are not supported on this platform',
+        );
+      }
+      if (_notificationsPermissionGranted == false) {
+        _logger.w(
+          'Lesson reminder $sessionId not armed: permission denied',
+        );
+        return Result.failure('Notification permission denied');
+      }
 
       final id = lessonNotificationId(sessionId);
       final lead = Timeouts.lessonReminderLeadMinutes;
@@ -737,17 +970,34 @@ class NotificationService {
         iOS: iosDetails,
       );
 
-      await plugin.zonedSchedule(
-        id,
-        l10n.notifTitleUpcomingLesson,
-        l10n.notificationUpcomingLessonBody(lessonTitle, timeStr),
-        fireDate,
-        details,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
-        androidScheduleMode: await _androidScheduleMode(),
-        payload: 'lesson_reminder_$sessionId',
-      );
+      try {
+        await plugin.zonedSchedule(
+          id,
+          l10n.notifTitleUpcomingLesson,
+          l10n.notificationUpcomingLessonBody(lessonTitle, timeStr),
+          fireDate,
+          details,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+          androidScheduleMode: await _androidScheduleMode(),
+          payload: 'lesson_reminder_$sessionId',
+        );
+      } catch (e) {
+        if (platformSupport != NotificationPlatformSupport.inAppOnly) rethrow;
+        // Linux cannot schedule with the OS; keep the reminder working
+        // through an in-app timer while the process runs (#312).
+        _logger.w(
+          'zonedSchedule unavailable, arming in-app lesson reminder',
+          e,
+        );
+        _armInAppLessonReminder(
+          id: id,
+          title: l10n.notifTitleUpcomingLesson,
+          body: l10n.notificationUpcomingLessonBody(lessonTitle, timeStr),
+          fireAt: fireDate.toLocal(),
+          payload: 'lesson_reminder_$sessionId',
+        );
+      }
       return Result.success(id);
     } catch (e) {
       _logger.w('Failed to schedule lesson reminder $sessionId', e);
@@ -769,7 +1019,7 @@ class NotificationService {
     try {
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
-      await showNotification(
+      return await showNotification(
         id: id,
         title: l10n.readyToContinueLearning,
         body: l10n.lessonReadyBody(topicTitle),
@@ -778,7 +1028,6 @@ class NotificationService {
         channelName: l10n.notifChannelLessons,
         channelDescription: l10n.notifChannelLessonsDesc,
       );
-      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to show lesson ready notification $id', e);
       return Result.failure(e.toString());
@@ -792,14 +1041,13 @@ class NotificationService {
     try {
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
-      await showNotification(
+      return await showNotification(
         id: id,
         title: l10n.sessionComplete,
         body: l10n.sessionCompleted(minutes),
         channelId: NotificationChannelIds.general,
         channelName: l10n.notifChannelGeneral,
       );
-      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to show session complete notification $id', e);
       return Result.failure(e.toString());
@@ -840,7 +1088,7 @@ class NotificationService {
     try {
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
-      await showNotification(
+      return await showNotification(
         id: id,
         title: title,
         body: body,
@@ -849,7 +1097,6 @@ class NotificationService {
         channelName: l10n.notifChannelMentor,
         channelDescription: l10n.notifChannelMentorDesc,
       );
-      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to show mentor message $id', e);
       return Result.failure(e.toString());
@@ -857,6 +1104,7 @@ class NotificationService {
   }
 
   Future<Result<void>> cancelNotification(int id) async {
+    _inAppTimers.remove(id)?.cancel();
     try {
       await plugin.cancel(id);
       return Result.success(null);
@@ -884,6 +1132,7 @@ class NotificationService {
   }
 
   Future<Result<void>> cancelAll() async {
+    _cancelAllInAppTimers();
     try {
       await plugin.cancelAll();
       return Result.success(null);
