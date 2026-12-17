@@ -657,6 +657,115 @@ void main() {
       );
     });
 
+    group('simple-font base encoding (#1972)', () {
+      test('MacRoman /Encoding decodes high bytes', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithSimpleFontEncoding(
+            encodingEntry: '/Encoding /MacRomanEncoding',
+            stringBytes: const [0x63, 0x61, 0x66, 0x8E],
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('café'));
+        // 0x8E is 'é' in MacRoman but 'Ž' under the default WinAnsi table.
+        expect(data.text, isNot(contains('Ž')));
+      });
+
+      test('/Differences overrides /BaseEncoding', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithSimpleFontEncoding(
+            encodingEntry:
+                '/Encoding << /BaseEncoding /MacRomanEncoding '
+                '/Differences [142 /A] >>',
+            stringBytes: const [0x8E],
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text.trim(), 'A');
+      });
+    });
+
+    group('simple-font /ToUnicode fallback (#1972)', () {
+      test('unmapped byte falls through to the default byte table', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithSimpleFontPartialToUnicode(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        // 0x41 is mapped by /ToUnicode to 'X'; 0x42 is not mapped there and
+        // must fall through to the base/default byte table ('B').
+        expect(data!.text, contains('XB'));
+      });
+    });
+
+    group('mixed codespace skip (#1973)', () {
+      test('keeps codes following an unmapped one', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithMixedCodespaceCidText(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        // <01FF02>: 01 -> A, FF unmapped, 02 -> B. Skipping the longest
+        // code length would swallow 02 and lose B.
+        expect(data!.text, contains('AB'));
+        expect(data.hasUnmappedCidText, isTrue);
+      });
+    });
+
+    group('LZW DecodeParms (#1974)', () {
+      test('LZW stream with a TIFF predictor is unfiltered', () async {
+        const content = 'BT /F1 12 Tf (HelloLzwPredictor) Tj ET';
+        final encoded = _lzwEncodeLiteral(
+          _tiffPredictEncode(content.codeUnits),
+        );
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFilteredContent(
+            filterDict:
+                '/Filter /LZWDecode /DecodeParms << /Predictor 2 '
+                '/Columns ${content.length} /Colors 1 /BitsPerComponent 8 >>',
+            streamBytes: encoded,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloLzwPredictor'));
+      });
+    });
+
+    group('indirect /Differences (#1975)', () {
+      test('applies an indirect /Differences array', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithIndirectDifferences(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text.trim(), 'B');
+      });
+
+      test('/Encoding as an indirect dictionary applies its /Differences',
+          () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithIndirectEncoding('<< /Differences [65 /B] >>'),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text.trim(), 'B');
+      });
+
+      test('missing /Differences object logs and keeps default decoding',
+          () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithIndirectEncoding('<< /Differences 99 0 R >>'),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        // No glyph names applied; 0x41 decodes through the default table.
+        expect(data!.text.trim(), 'A');
+      });
+    });
+
     group('indirect /Kids array (#2316)', () {
       test('extracts text when /Kids is an indirect array', () async {
         final result = await extractor.extractFromBytes(
@@ -1090,5 +1199,159 @@ Uint8List _buildPdfWithMixedSimpleAndUnmappedCidText() {
     '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FakeCID '
         '/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) '
         '/Supplement 0 >> /CIDToGIDMap /Identity >>',
+  ]);
+}
+
+/// One-page PDF with a simple font whose `/Encoding` entry is
+/// [encodingEntry] (e.g. `/Encoding /MacRomanEncoding`) and whose content
+/// shows [stringBytes] as a literal string (#1972).
+Uint8List _buildPdfWithSimpleFontEncoding({
+  required String encodingEntry,
+  required List<int> stringBytes,
+}) {
+  final content = 'BT /F1 12 Tf (${String.fromCharCodes(stringBytes)}) Tj ET';
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica $encodingEntry >>',
+  ]);
+}
+
+/// One-page PDF with a 1/2-byte codespace CMap whose content is
+/// `<01FF02>`: 0x01 and 0x02 map to A and B while 0xFF is unmapped. The
+/// skip after the unmapped code must not swallow the trailing 0x02 (#1973).
+Uint8List _buildPdfWithMixedCodespaceCidText() {
+  const content = 'BT /F1 24 Tf [<01FF02>] TJ ET';
+  final cmap = <String>[
+    '/CIDInit /ProcSet findresource begin',
+    '12 dict begin',
+    'begincmap',
+    '2 begincodespacerange',
+    '<00> <7F>',
+    '<8000> <FFFF>',
+    'endcodespacerange',
+    '2 beginbfchar',
+    '<01> <0041>',
+    '<02> <0042>',
+    'endbfchar',
+    'endcmap',
+    'end',
+    'end',
+  ].join('\n');
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', content.codeUnits),
+    '<< /Type /Font /Subtype /Type0 /BaseFont /FakeCID '
+        '/Encoding /Identity-H /DescendantFonts [6 0 R] /ToUnicode 7 0 R >>',
+    '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FakeCID '
+        '/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) '
+        '/Supplement 0 >> /CIDToGIDMap /Identity >>',
+    _streamBody('', cmap.codeUnits),
+  ]);
+}
+
+/// TIFF predictor 2 pre-encoding (horizontal differencing), the inverse of
+/// the decoder's in-place reconstruction (#1974).
+List<int> _tiffPredictEncode(List<int> bytes) {
+  final out = List<int>.from(bytes);
+  for (var i = out.length - 1; i >= 1; i--) {
+    out[i] = (out[i] - out[i - 1]) & 0xFF;
+  }
+  return out;
+}
+
+/// A valid, deliberately uncompressed LZW stream: every byte is emitted as
+/// its own 9-bit literal code preceded by a clear code, so the decoder's
+/// table never grows and the code width stays 9 bits (#1974).
+List<int> _lzwEncodeLiteral(List<int> bytes) {
+  final codes = <int>[];
+  for (final byte in bytes) {
+    codes
+      ..add(256) // clear
+      ..add(byte);
+  }
+  codes.add(257); // EOD
+  final out = <int>[];
+  var buffer = 0;
+  var bitCount = 0;
+  for (final code in codes) {
+    buffer = (buffer << 9) | code;
+    bitCount += 9;
+    while (bitCount >= 8) {
+      bitCount -= 8;
+      out.add((buffer >> bitCount) & 0xFF);
+    }
+    buffer &= (1 << bitCount) - 1;
+  }
+  if (bitCount > 0) out.add((buffer << (8 - bitCount)) & 0xFF);
+  return out;
+}
+
+/// One-page PDF whose simple font `/Encoding` is the indirect object 6
+/// with body [encodingObject] (e.g. `<< /Differences [65 /B] >>`), so the
+/// indirect-dictionary path and the missing-object warning are exercised
+/// (#1975).
+Uint8List _buildPdfWithIndirectEncoding(String encodingObject) {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', 'BT /F1 12 Tf (A) Tj ET'.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
+        '/Encoding 6 0 R >>',
+    encodingObject,
+  ]);
+}
+
+/// One-page PDF with a simple font whose `/ToUnicode` CMap maps only code
+/// 0x41 to `X`; the content `(AB)` therefore decodes `A` through the CMap
+/// and `B` through the base/default byte table (#1972).
+Uint8List _buildPdfWithSimpleFontPartialToUnicode() {
+  final cmap = <String>[
+    '/CIDInit /ProcSet findresource begin',
+    '12 dict begin',
+    'begincmap',
+    '1 begincodespacerange',
+    '<00> <FF>',
+    'endcodespacerange',
+    '1 beginbfchar',
+    '<41> <0058>',
+    'endbfchar',
+    'endcmap',
+    'end',
+    'end',
+  ].join('\n');
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', 'BT /F1 12 Tf (AB) Tj ET'.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
+        '/ToUnicode 6 0 R >>',
+    _streamBody('', cmap.codeUnits),
+  ]);
+}
+
+/// One-page PDF whose simple font has `/Encoding << /Differences 7 0 R >>`:
+/// object 7 is the array `[65 /B]`, mapping code 65 to glyph `B` (#1975).
+Uint8List _buildPdfWithIndirectDifferences() {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', 'BT /F1 12 Tf (A) Tj ET'.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
+        '/Encoding << /Differences 7 0 R >> >>',
+    '<< >>',
+    '[65 /B]',
   ]);
 }

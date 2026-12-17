@@ -1089,12 +1089,17 @@ class _PdfParser {
         }
         if (font.isComposite) {
           _hasUnmappedCidText = true;
-          final skip = lengths.isEmpty ? 2 : lengths.first;
+          // Skip the shortest declared code length (never the longest):
+          // in a mixed 1/2-byte codespace an unmapped code must not
+          // consume the bytes of the following valid shorter code (#1973).
+          final skip = lengths.isEmpty ? 1 : lengths.last;
           i += (i + skip <= bytes.length) ? skip : (bytes.length - i);
           continue;
         }
         final diff = font.differences[bytes[i]];
-        buf.write(diff ?? _decodeByteOrEmpty(bytes[i]));
+        buf.write(
+          diff ?? font.baseEncoding[bytes[i]] ?? _decodeByteOrEmpty(bytes[i]),
+        );
         i++;
       }
       return buf.toString();
@@ -1111,7 +1116,7 @@ class _PdfParser {
     final buf = StringBuffer();
     for (final byte in bytes) {
       final diff = font.differences[byte];
-      buf.write(diff ?? _decodeByteOrEmpty(byte));
+      buf.write(diff ?? font.baseEncoding[byte] ?? _decodeByteOrEmpty(byte));
     }
     return buf.toString();
   }
@@ -1207,6 +1212,7 @@ class _PdfParser {
       cmapByLength: cmap?.byLength ?? const <int, Map<int, String>>{},
       codeLengths: cmap?.lengths ?? const <int>{},
       differences: _encodingDifferences(dict['/Encoding']),
+      baseEncoding: _baseEncoding(dict['/Encoding']),
     );
   }
 
@@ -1243,11 +1249,44 @@ class _PdfParser {
     return _parseDifferences(dict['/Differences']);
   }
 
+  /// Base byte→Unicode table for a simple font's `/Encoding`: either a
+  /// direct name (`/MacRomanEncoding`) or a dictionary's `/BaseEncoding`
+  /// (#1972). `/Differences` is applied on top by the caller. An unknown or
+  /// absent base encoding returns an empty map; [_decodeByte] then supplies
+  /// the default WinAnsi-ish table (which approximates a font's built-in
+  /// encoding, since the embedded font program is not parsed here).
+  Map<int, String> _baseEncoding(dynamic encoding) {
+    Map<String, dynamic>? dict;
+    if (encoding is int) {
+      dict = _resolveDictValue(encoding);
+    } else if (encoding is Map) {
+      dict = Map<String, dynamic>.from(encoding);
+    }
+    final name =
+        _nameValue(encoding) ??
+        (dict == null ? null : _nameValue(dict['/BaseEncoding']));
+    if (name == 'MacRomanEncoding') return _macRomanEncoding;
+    return const <int, String>{};
+  }
+
   Map<int, String> _parseDifferences(dynamic value) {
     final result = <int, String>{};
-    if (value is! List) return result;
+    var resolved = value;
+    if (resolved is int) {
+      // /Differences may be an indirect reference to an array object.
+      final obj = _objects[resolved];
+      if (obj == null) {
+        PdfExtractor._logger.w(
+          'Missing /Differences array object $resolved; '
+          'no glyph-name mappings applied',
+        );
+        return result;
+      }
+      resolved = _parseTopLevelValue(obj.dict);
+    }
+    if (resolved is! List) return result;
     int? code;
-    for (final element in value) {
+    for (final element in resolved) {
       if (element is int) {
         code = element;
       } else if (element is num) {
@@ -1877,6 +1916,9 @@ class _PdfParser {
             final parms = _decodeParmsFor(parsed, i);
             final earlyChange = _intValue(parms['/EarlyChange']) ?? 1;
             current = _lzwDecode(current, earlyChange);
+            final predicted = _applyDecodeParms(current, parms, parsed);
+            if (predicted == null) return null;
+            current = predicted;
           case 'DCTDecode':
             if (!isImage) {
               PdfExtractor._logger.w(
@@ -1970,9 +2012,10 @@ class _PdfParser {
     }
   }
 
-  /// Applies a Flate `/DecodeParms` predictor (PNG row filters and the
-  /// TIFF horizontal differencing predictor), or returns the data
-  /// unchanged for Predictor 1. Unsupported predictors return `null`.
+  /// Applies a `/DecodeParms` predictor (PNG row filters and the TIFF
+  /// horizontal differencing predictor) after a Flate or LZW decode, or
+  /// returns the data unchanged for Predictor 1. Unsupported predictors
+  /// return `null`.
   Uint8List? _applyDecodeParms(
     Uint8List data,
     Map<String, dynamic> parms,
@@ -2257,19 +2300,22 @@ class _PdfParser {
 
 /// Decoding information resolved for one font: whether it is a composite
 /// (Type0/CID) font whose codes need a `/ToUnicode` CMap, the CMap itself
-/// keyed by code length in bytes, the CMap codespace lengths, and any
-/// simple-font `/Encoding /Differences` mapping (#817).
+/// keyed by code length in bytes, the CMap codespace lengths, the simple
+/// font's base `/Encoding` table and its `/Differences` overrides (#817,
+/// #1972).
 class _FontInfo {
   final bool isComposite;
   final Map<int, Map<int, String>> cmapByLength;
   final Set<int> codeLengths;
   final Map<int, String> differences;
+  final Map<int, String> baseEncoding;
 
   const _FontInfo({
     required this.isComposite,
     required this.cmapByLength,
     required this.codeLengths,
     required this.differences,
+    required this.baseEncoding,
   });
 }
 
@@ -2373,6 +2419,146 @@ String _decodeByte(int code) {
   };
   return winAnsi[code] ?? String.fromCharCode(code);
 }
+
+/// MacRomanEncoding glyphs for bytes 0x80-0xFF (PDF 32000-1 Annex D,
+/// `/MacRomanEncoding`). Bytes below 0x80 are ASCII and keep the default
+/// decoding. Used as the base table for a simple font that names
+/// `/MacRomanEncoding` (directly or via `/BaseEncoding`) before its
+/// `/Differences` are applied (#1972).
+const List<String> _macRomanHigh = [
+  'Ä',
+  'Å',
+  'Ç',
+  'É',
+  'Ñ',
+  'Ö',
+  'Ü',
+  'á',
+  'à',
+  'â',
+  'ä',
+  'ã',
+  'å',
+  'ç',
+  'é',
+  'è',
+  'ê',
+  'ë',
+  'í',
+  'ì',
+  'î',
+  'ï',
+  'ñ',
+  'ó',
+  'ò',
+  'ô',
+  'ö',
+  'õ',
+  'ú',
+  'ù',
+  'û',
+  'ü',
+  '†',
+  '°',
+  '¢',
+  '£',
+  '§',
+  '•',
+  '¶',
+  'ß',
+  '®',
+  '©',
+  '™',
+  '´',
+  '¨',
+  '≠',
+  'Æ',
+  'Ø',
+  '∞',
+  '±',
+  '≤',
+  '≥',
+  '¥',
+  'µ',
+  '∂',
+  '∑',
+  '∏',
+  'π',
+  '∫',
+  'ª',
+  'º',
+  'Ω',
+  'æ',
+  'ø',
+  '¿',
+  '¡',
+  '¬',
+  '√',
+  'ƒ',
+  '≈',
+  '∆',
+  '«',
+  '»',
+  '…',
+  '\u00A0',
+  'À',
+  'Ã',
+  'Õ',
+  'Œ',
+  'œ',
+  '–',
+  '—',
+  '“',
+  '”',
+  '‘',
+  '’',
+  '÷',
+  '◊',
+  'ÿ',
+  'Ÿ',
+  '⁄',
+  '€',
+  '‹',
+  '›',
+  'ﬁ',
+  'ﬂ',
+  '‡',
+  '·',
+  '‚',
+  '„',
+  '‰',
+  'Â',
+  'Ê',
+  'Á',
+  'Ë',
+  'È',
+  'Í',
+  'Î',
+  'Ï',
+  'Ì',
+  'Ó',
+  'Ô',
+  '\uF8FF',
+  'Ò',
+  'Ú',
+  'Û',
+  'Ù',
+  'ı',
+  'ˆ',
+  '˜',
+  '¯',
+  '˘',
+  '˙',
+  '˚',
+  '¸',
+  '˝',
+  '˛',
+  'ˇ',
+];
+
+final Map<int, String> _macRomanEncoding = {
+  for (var i = 0; i < _macRomanHigh.length; i++) 0x80 + i: _macRomanHigh[i],
+};
 
 class PdfParseException implements Exception {
   final String message;
