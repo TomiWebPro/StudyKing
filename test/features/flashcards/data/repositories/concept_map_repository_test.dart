@@ -86,6 +86,29 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(result.data!, isEmpty);
     });
+
+    test('deleteBySource removes only that source\'s maps', () async {
+      await repo.create(_map('cm1', 's1', 't1'));
+      await repo.create(_map('cm2', 's1', 't1'));
+      await repo.create(_map('cm3', 's2', 't1'));
+
+      final result = await repo.deleteBySource('s1');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 2);
+      expect((await repo.getAll()).data!.single.id, 'cm3');
+    });
+
+    test('deleteByTopic removes only that topic\'s maps', () async {
+      await repo.create(_map('cm1', 's1', 't1'));
+      await repo.create(_map('cm2', 's1', 't2'));
+
+      final result = await repo.deleteByTopic('t1');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 1);
+      expect((await repo.getAll()).data!.single.id, 'cm2');
+    });
   });
 
   group('init', () {

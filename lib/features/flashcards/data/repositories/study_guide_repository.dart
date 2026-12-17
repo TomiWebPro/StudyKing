@@ -36,4 +36,34 @@ class StudyGuideRepository extends Repository<StudyGuide> {
       context: 'getByTopic',
     );
   }
+
+  /// Deletes every study guide generated from [sourceId] and returns how many
+  /// were removed (#1201): generated guides must not outlive their source.
+  Future<Result<int>> deleteBySource(String sourceId) =>
+      _deleteWhere((g) => g.sourceId == sourceId, 'source $sourceId');
+
+  /// Deletes every study guide attached to [topicId] (#1201).
+  Future<Result<int>> deleteByTopic(String topicId) =>
+      _deleteWhere((g) => g.topicId == topicId, 'topic $topicId');
+
+  Future<Result<int>> _deleteWhere(
+    bool Function(StudyGuide) matches,
+    String label,
+  ) async {
+    try {
+      final box = this.box;
+      final keys = box.keys.where((key) {
+        final guide = box.get(key);
+        return guide != null && matches(guide);
+      }).toList();
+      for (final key in keys) {
+        await box.delete(key);
+      }
+      _logger.d('Deleted ${keys.length} study guides for $label');
+      return Result.success(keys.length);
+    } catch (e) {
+      _logger.w('Failed to delete study guides for $label', e);
+      return Result.failure(e.toString());
+    }
+  }
 }

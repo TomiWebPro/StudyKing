@@ -72,6 +72,29 @@ void main() {
       final result = await repo.getByTopic('t2');
       expect(result.data!.length, 1);
     });
+
+    test('deleteBySource removes only that source\'s guides', () async {
+      await repo.create(_guide('sg1', 's1', 't1'));
+      await repo.create(_guide('sg2', 's1', 't1'));
+      await repo.create(_guide('sg3', 's2', 't1'));
+
+      final result = await repo.deleteBySource('s1');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 2);
+      expect((await repo.getAll()).data!.single.id, 'sg3');
+    });
+
+    test('deleteByTopic removes only that topic\'s guides', () async {
+      await repo.create(_guide('sg1', 's1', 't1'));
+      await repo.create(_guide('sg2', 's1', 't2'));
+
+      final result = await repo.deleteByTopic('t2');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 1);
+      expect((await repo.getAll()).data!.single.id, 'sg1');
+    });
   });
 
   group('init', () {

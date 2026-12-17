@@ -30,6 +30,12 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/flashcards/services/flashcard_generator.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
+import 'package:studyking/features/flashcards/providers/flashcard_providers.dart'
+    show
+        conceptMapRepoProvider,
+        flashcardRepoProvider,
+        studyGuideRepoProvider;
+import 'package:studyking/features/ingestion/services/source_artifact_service.dart';
 
 export 'package:studyking/core/providers/llm_providers.dart' show whisperAsrEngineProvider;
 
@@ -224,4 +230,14 @@ final bulkIngestionServiceProvider =
   // instead; the upload screen shows a retryable warning on failure.
   service.init();
   return service;
+});
+
+/// Cascades source/topic deletes onto the flashcards, study guides and
+/// concept maps generated from them (#1201).
+final sourceArtifactServiceProvider = Provider<SourceArtifactService>((ref) {
+  return SourceArtifactService(
+    flashcardRepo: ref.watch(flashcardRepoProvider),
+    studyGuideRepo: ref.watch(studyGuideRepoProvider),
+    conceptMapRepo: ref.watch(conceptMapRepoProvider),
+  );
 });
