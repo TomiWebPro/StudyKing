@@ -8801,6 +8801,12 @@ abstract class AppLocalizations {
   /// **'No structured content available for this source'**
   String get noChunksAvailable;
 
+  /// Warning when part of a source's stored chunk index is corrupt
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 stored chunk could not be read} other{{count} stored chunks could not be read}}'**
+  String unreadableChunks(int count);
+
   /// Label for a chunk without a heading, showing its 1-based number
   ///
   /// In en, this message translates to:

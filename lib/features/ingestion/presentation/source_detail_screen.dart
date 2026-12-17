@@ -581,7 +581,8 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     final subjectName = _subject?.name ?? '';
     final status = source.statusEnum;
     final topic = _topics.where((t) => t.id == source.topicId).firstOrNull;
-    final chunks = SourceChunk.parse(source.chunks);
+    final parsedChunks = SourceChunk.parse(source.chunks);
+    final chunks = parsedChunks.chunks;
     final searchQuery = _searchController.text.normalized;
     final isSearching = searchQuery.isNotEmpty;
     final filteredChunks = isSearching
@@ -889,6 +890,54 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                 _buildFiguresSection(source, l10n),
 
                 const SizedBox(height: 16),
+                // #1964: a partially corrupt chunk index must not render as
+                // a shorter-but-successful source. Say how many stored
+                // entries are unreadable and offer to reprocess the source.
+                if (parsedChunks.hasCorruption)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.tertiaryContainer,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.warning_amber_outlined,
+                              color: theme.colorScheme.onTertiaryContainer,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                l10n.unreadableChunks(parsedChunks.corruptCount),
+                                style: TextStyle(
+                                  color: theme.colorScheme.onTertiaryContainer,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: TextButton.icon(
+                            style: TextButton.styleFrom(
+                              foregroundColor: theme.colorScheme.onTertiaryContainer,
+                            ),
+                            icon: const Icon(Icons.refresh, size: 18),
+                            label: Text(l10n.reprocess),
+                            onPressed: _isReprocessing ? null : _reprocess,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 _SectionHeader(title: l10n.sourceContentCount(filteredChunks.length)),
                 if (chunks.isEmpty)
                   Card(

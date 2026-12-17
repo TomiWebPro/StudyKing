@@ -531,7 +531,7 @@ void main() {
         expect(source.extractionMethod, 'agent_kb_parse');
         expect(source.extractedText, contains('Content of section 1'));
 
-        final chunks = SourceChunk.parse(source.chunks);
+        final chunks = SourceChunk.parse(source.chunks).chunks;
         expect(chunks, hasLength(2));
         expect(chunks.first.heading, 'Section 1');
         // `SourceRepository.searchChunks` matches chunk text by substring, so
