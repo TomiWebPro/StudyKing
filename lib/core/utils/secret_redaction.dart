@@ -31,3 +31,41 @@ void redactApiKeyInArgs(Map<String, dynamic> args) {
     args['apiKey'] = redactedApiKeyValue;
   }
 }
+
+final RegExp _doubleQuotedApiKeyPattern = RegExp(r'"apiKey"\s*:\s*"([^"]*)"');
+final RegExp _singleQuotedApiKeyPattern = RegExp(r"'apiKey'\s*:\s*'([^']*)'");
+
+/// Bare `sk-…` key shapes (OpenAI/OpenRouter/Anthropic style). Short
+/// placeholders such as `sk-xxxx` do not match.
+final RegExp _secretShapedKeyPattern = RegExp(
+  r'\bsk-[A-Za-z0-9][A-Za-z0-9_-]{7,}\b',
+);
+
+/// True when [input] carries key material that must never be persisted:
+/// an `apiKey` entry with a non-empty, non-redacted value, or a bare
+/// `sk-…`-shaped token. Presence flags such as `"apiKeySet":true` and the
+/// [redactedApiKeyValue] marker itself are not secret material.
+bool containsUnredactedSecretMaterial(String input) {
+  if (_secretShapedKeyPattern.hasMatch(input)) return true;
+  for (final pattern in [
+    _doubleQuotedApiKeyPattern,
+    _singleQuotedApiKeyPattern,
+  ]) {
+    for (final match in pattern.allMatches(input)) {
+      final value = match.group(1) ?? '';
+      if (value.isNotEmpty && value != redactedApiKeyValue) return true;
+    }
+  }
+  return false;
+}
+
+/// True when an LLM [response] may be written to the on-disk response
+/// cache. Agent tool-call turns are never cacheable: a `TOOL_CALL:` turn
+/// (e.g. `switch_provider`) can carry a raw API key in its arguments, and
+/// the agent loop only redacts recorded copies *after* the service has
+/// already cached the raw response. Responses containing unredacted secret
+/// material are likewise refused, even without a tool-call marker.
+bool isSafeToCacheLlmResponse(String response) {
+  if (response.contains('TOOL_CALL:')) return false;
+  return !containsUnredactedSecretMaterial(response);
+}

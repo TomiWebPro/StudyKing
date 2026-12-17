@@ -2163,6 +2163,142 @@ void main() {
         },
       );
 
+      test(
+        'does not cache a switch_provider tool-call response (chat) (#2749)',
+        () async {
+          const toolCallResponse = 'TOOL_CALL: switch_provider\n'
+              'ARGUMENTS: {"provider":"openAI","apiKey":"sk-live-secret-381"}';
+          final cache = LlmResponseCache();
+          await cache.init();
+          final client = _FakeHttpClient();
+          int callCount = 0;
+          client.handler = (_) async {
+            callCount++;
+            return http.Response(
+              jsonEncode({
+                'choices': [
+                  {
+                    'message': {'content': toolCallResponse},
+                  },
+                ],
+              }),
+              200,
+            );
+          };
+          final service = LlmService(
+            config: const LlmConfiguration(
+              provider: LlmProvider.openAI,
+              apiKey: 'key',
+            ),
+            httpClient: client,
+            cache: cache,
+          );
+          Future<String?> chat() async => (await service.chat(
+                message: 'switch-provider-2749-chat',
+                modelId: 'test-model',
+              ))
+                  .data;
+          // Still returned verbatim to the caller/agent loop...
+          expect(await chat(), toolCallResponse);
+          // ...but never replayed from cache: the repeat reaches the
+          // provider again instead of serving the persisted tool call.
+          expect(await chat(), toolCallResponse);
+          expect(callCount, 2);
+          final box =
+              await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+          final persisted = box.values
+              .map((entry) => entry['response'].toString())
+              .join('\n');
+          expect(persisted, isNot(contains('sk-live-secret-381')));
+          expect(persisted, isNot(contains('TOOL_CALL:')));
+        },
+      );
+
+      test(
+        'does not cache a switch_provider tool-call response (chatStream) '
+        '(#2749)',
+        () async {
+          const toolCallResponse = 'TOOL_CALL: switch_provider\n'
+              'ARGUMENTS: {"provider":"openAI","apiKey":"sk-live-secret-381"}';
+          final cache = LlmResponseCache();
+          await cache.init();
+          final client = _FakeHttpClient();
+          int callCount = 0;
+          client.handler = (_) async {
+            callCount++;
+            final sse =
+                'data: ${jsonEncode({
+                  'choices': [
+                    {
+                      'delta': {'content': toolCallResponse},
+                    },
+                  ],
+                })}\n'
+                'data: [DONE]\n';
+            return http.Response(sse, 200);
+          };
+          final service = LlmService(
+            config: const LlmConfiguration(
+              provider: LlmProvider.openAI,
+              apiKey: 'key',
+            ),
+            httpClient: client,
+            cache: cache,
+          );
+          Stream<String> chat() => service.chatStream(
+                message: 'switch-provider-2749-stream',
+                modelId: 'test-model',
+              );
+          expect(await chat().join(), toolCallResponse);
+          expect(await chat().join(), toolCallResponse);
+          expect(callCount, 2);
+          final box =
+              await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+          final persisted = box.values
+              .map((entry) => entry['response'].toString())
+              .join('\n');
+          expect(persisted, isNot(contains('sk-live-secret-381')));
+          expect(persisted, isNot(contains('TOOL_CALL:')));
+        },
+      );
+
+      test('still caches ordinary responses (chat) (#2749)', () async {
+        final cache = LlmResponseCache();
+        await cache.init();
+        final client = _FakeHttpClient();
+        int callCount = 0;
+        client.handler = (_) async {
+          callCount++;
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': 'Ordinary answer'},
+                },
+              ],
+            }),
+            200,
+          );
+        };
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openAI,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+          cache: cache,
+        );
+        Future<String?> chat() async => (await service.chat(
+              message: 'ordinary-2749-chat',
+              modelId: 'test-model',
+            ))
+                .data;
+        expect(await chat(), 'Ordinary answer');
+        expect(await chat(), 'Ordinary answer');
+        expect(callCount, 1,
+            reason: 'ordinary response must replay from cache');
+      });
+
       test('network failure closes each failed non-streaming task', () async {
         final taskManager = LlmTaskManager();
         final client = _FakeHttpClient();

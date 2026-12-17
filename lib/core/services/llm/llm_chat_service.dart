@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../errors/result.dart';
@@ -952,7 +953,15 @@ class LlmService {
     // primary model id. A fallback response is already cached by the
     // backup service under the backup model id; caching it here would
     // attribute the backup's answer to the primary model.
-    if (result.isSuccess && !usedBackup) {
+    // Never cache tool-call turns / secret-shaped responses (e.g. a
+    // switch_provider API key in TOOL_CALL arguments): the agent loop
+    // redacts recorded copies only after this point, so caching here would
+    // persist the raw key in the Hive response cache. LlmResponseCache.set
+    // refuses such values too; this guard keeps the skip explicit at the
+    // service layer per #2749.
+    if (result.isSuccess &&
+        !usedBackup &&
+        isSafeToCacheLlmResponse(result.data!)) {
       final ttl = _cache?.ttlForFeature(feature) ?? const Duration(minutes: 10);
       _cache?.set(
         modelId,
@@ -1074,14 +1083,21 @@ class LlmService {
       yield chunk;
     }
     if (fullContent.isNotEmpty && !usedBackup) {
-      final ttl = _cache?.ttlForFeature(feature) ?? const Duration(minutes: 10);
-      _cache?.set(
-        modelId,
-        effectiveSystemPrompt,
-        cacheMessage,
-        fullContent.toString(),
-        ttl: ttl,
-      );
+      final response = fullContent.toString();
+      // Same #2749 guard as chat(): skip caching tool-call turns and
+      // secret-shaped responses so a raw switch_provider key is never
+      // persisted verbatim (streaming accumulates the full raw response).
+      if (isSafeToCacheLlmResponse(response)) {
+        final ttl =
+            _cache?.ttlForFeature(feature) ?? const Duration(minutes: 10);
+        _cache?.set(
+          modelId,
+          effectiveSystemPrompt,
+          cacheMessage,
+          response,
+          ttl: ttl,
+        );
+      }
     }
   }
 
