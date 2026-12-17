@@ -4,6 +4,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/localization_helpers.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/serialized_write_queue.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
@@ -205,6 +206,22 @@ class PersonalLearningPlanService {
           allTopics[topic.id] = topic;
         }
       }
+      // A syllabus-scoped plan must only schedule topics of the selected
+      // syllabi. Mastery states carry no subject, so the selected subjects'
+      // topic ids are the filter: without it, mastery from an unselected
+      // subject leaks into the daily plans while the subject tabs and
+      // subject_plans metadata only expose the selected goals.
+      if (allTopics.isNotEmpty) {
+        final selectedTopicIds = allTopics.keys.toSet();
+        topicMastery = topicMastery
+            .where((s) => selectedTopicIds.contains(s.topicId))
+            .toList();
+        completedTopicIds = topicMastery
+            .where(
+                (s) => s.masteryLevel.index >= MasteryLevel.proficient.index)
+            .map((s) => s.topicId)
+            .toSet();
+      }
     }
 
     final recommendations = _buildRecommendations(
@@ -367,16 +384,17 @@ class PersonalLearningPlanService {
       _logger.w('Failed to resolve subject/topics for empty mastery plan', e);
     }
 
-    // When no real subject exists, try to find a seed curriculum that
-    // matches the course name (e.g. "Chemistry" → "IB Chemistry").
-    // This lets a student start from scratch with real topics instead
-    // of placeholder titles. Per vision_next_term.md §4.3, auto-created
-    // artefacts are marked with validation status until reviewed.
+    // When no real subject exists, resolve a seed curriculum only by an
+    // exact curriculum name (e.g. "IB Chemistry"). Free text is never
+    // keyword-guessed into a curriculum (#1694): on no match the plan
+    // keeps placeholder topics and the student can pick explicitly.
+    // Per vision_next_term.md §4.3, auto-created artefacts are marked
+    // with validation status until reviewed.
     final bool useRealTopics = resolvedSubjectId != null && realTopics.isNotEmpty;
 
     CurriculumSeedEntry? seedEntry;
     if (!useRealTopics) {
-      seedEntry = findSeedEntry(courseName) ?? findSeedEntryByKeyword(courseName);
+      seedEntry = findSeedEntry(courseName);
     }
     final useSeedTopics = seedEntry != null;
 
@@ -615,7 +633,31 @@ class PersonalLearningPlanService {
     }
   }
 
+  /// Serializes adherence read-modify-write per student: the focus timer,
+  /// tutor and practice screen all record sessions concurrently, and each
+  /// call merges today's rows before writing them back, so interleaved calls
+  /// would otherwise overwrite each other's actuals (lost update). Shared
+  /// across instances because the Hive box is global.
+  static final SerializedWriteQueue _adherenceWrites = SerializedWriteQueue();
+
   Future<Result<void>> recordDailyAdherence({
+    required String studentId,
+    required int actualQuestions,
+    required int actualMinutes,
+    String? planId,
+  }) {
+    return _adherenceWrites.run(
+      studentId,
+      () => _recordDailyAdherence(
+        studentId: studentId,
+        actualQuestions: actualQuestions,
+        actualMinutes: actualMinutes,
+        planId: planId,
+      ),
+    );
+  }
+
+  Future<Result<void>> _recordDailyAdherence({
     required String studentId,
     required int actualQuestions,
     required int actualMinutes,
@@ -769,19 +811,35 @@ class PersonalLearningPlanService {
           actualMinutes: dayActualMinutes,
         );
         final missed = dayPlannedMinutes - dayActualMinutes;
-        if (dayScore < 0.3 && missed > 0) {
+        if (dayScore < criticalAdherenceThreshold && missed > 0) {
           finalizedMissedMinutes += missed;
         }
       }
       if (finalizedMissedMinutes > 0) {
-        final result = await redistributeMissedWorkload(
-            studentId, finalizedMissedMinutes, plan);
-        if (result.isFailure) {
-          _logger.w('Failed to redistribute missed workload: ${result.error}');
+        // The plan snapshot read at entry may be stale by now: the adherence
+        // writes above yield, and markRestDay / adjustPace / acceptPendingAction
+        // can run in between. Redistribution saves the whole plan, so it must
+        // patch a fresh load or it would silently revert those mutations.
+        final freshPlanResult = await _planRepository.loadPlan(studentId);
+        if (freshPlanResult.isFailure) {
+          _logger.w(
+            'Failed to reload plan before redistribution for $studentId',
+            freshPlanResult.error,
+          );
+        } else if (freshPlanResult.data == null) {
+          _logger.w(
+            'Plan for $studentId disappeared before redistribution; skipping',
+          );
+        } else {
+          final result = await redistributeMissedWorkload(
+              studentId, finalizedMissedMinutes, freshPlanResult.data!);
+          if (result.isFailure) {
+            _logger.w('Failed to redistribute missed workload: ${result.error}');
+          }
         }
       }
 
-      if (adherenceScore >= 0.5 && todayPlan != null) {
+      if (adherenceScore >= lowAdherenceThreshold && todayPlan != null) {
         final completedTopicIds = todayPlan.priorityTopics
             .map((t) => t.topicId)
             .toList();
@@ -969,6 +1027,13 @@ class PersonalLearningPlanService {
   }
 
   Future<Result<void>> extendPlan(String studentId, int extraDays) async {
+    // Reject non-positive input before loading or saving (#1346): the loop
+    // adds no days for extraDays <= 0 while planDurationDays would still be
+    // adjusted, shrinking the duration below the real number of daily plans.
+    if (extraDays < 1) {
+      _logger.w('extendPlan rejected non-positive extraDays: $extraDays');
+      return Result.failure('extraDays must be at least 1');
+    }
     try {
       await _planRepository.init();
       final planResult = await _planRepository.loadPlan(studentId);
@@ -1140,11 +1205,22 @@ class PersonalLearningPlanService {
 
       var questionsToday = 0;
       var minutesToday = 0.0;
+      // Consecutive recommendations rejected since the last topic was
+      // scheduled. One full pass without scheduling means no topic can take
+      // more work today (all capped or not ready), so the loop must stop
+      // instead of cycling forever.
+      var rejected = 0;
+      final scheduledToday = <String>{};
 
-      while (recommendationIndex < sortedRecs.length &&
-             questionsToday < config.targetQuestionsPerDay &&
-             minutesToday < config.targetMinutesPerDay) {
-        final rec = sortedRecs[recommendationIndex];
+      while (questionsToday < config.targetQuestionsPerDay &&
+             minutesToday < config.targetMinutesPerDay &&
+             sortedRecs.isNotEmpty &&
+             rejected < sortedRecs.length) {
+        // Cycle the recommendation list so content spans the requested
+        // duration instead of front-loading it into the first days.
+        // questionsPerTopic never resets, so maxQuestionsPerTopic is what
+        // throttles repeats across the whole plan.
+        final rec = sortedRecs[recommendationIndex % sortedRecs.length];
         final dependency = dependencyMap[rec.topicId];
 
         final readinessScore = topicData[rec.topicId]?.readinessScore ?? 0.5;
@@ -1156,12 +1232,22 @@ class PersonalLearningPlanService {
 
         if (!isReady) {
           recommendationIndex++;
+          rejected++;
+          continue;
+        }
+
+        // At most one appearance per topic per day: a repeat within the
+        // same day adds no new subject to the day.
+        if (scheduledToday.contains(rec.topicId)) {
+          recommendationIndex++;
+          rejected++;
           continue;
         }
 
         final currentCount = questionsPerTopic[rec.topicId] ?? 0;
         if (currentCount >= config.maxQuestionsPerTopic) {
           recommendationIndex++;
+          rejected++;
           continue;
         }
 
@@ -1188,7 +1274,28 @@ class PersonalLearningPlanService {
         questionsPerTopic[rec.topicId] = currentCount + estimatedQuestions;
         questionsToday += estimatedQuestions;
         minutesToday += estimatedMinutes.toDouble();
+        scheduledToday.add(rec.topicId);
         recommendationIndex++;
+        rejected = 0;
+      }
+
+      if (priorityTopics.isEmpty) {
+        // Nothing left to study (content exhausted or nothing ready):
+        // emit a rest day instead of a zero-target study day, which
+        // `calculateAdherenceScore` would score as perfect adherence
+        // for doing nothing.
+        dailyPlans.add(DailyPlan(
+          date: addCalendarDays(now, day - 1),
+          dayNumber: day,
+          priorityTopics: [],
+          reviewQuestionIds: [],
+          stretchGoalQuestionIds: [],
+          targetQuestions: 0,
+          targetMinutes: 0,
+          focus: _l10n?.planRestAndReview ?? 'Rest and review',
+          isRestDay: true,
+        ));
+        continue;
       }
 
       dailyPlans.add(DailyPlan(

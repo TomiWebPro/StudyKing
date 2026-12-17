@@ -147,9 +147,18 @@ class SourceRepository extends Repository<Source> {
       // (#827) may carry an empty chunk index while their extractedText is
       // complete. `parseWithFallback` searches that text as a single chunk
       // so such sources stay findable instead of silently invisible (#2026).
-      final chunks =
+      // Corrupt entries are kept out of the search but never hidden: they
+      // are logged so a lost citation can be traced (#1964).
+      final parsed =
           SourceChunk.parseWithFallback(source.chunks, source.extractedText);
-      for (final chunk in chunks) {
+      if (parsed.hasCorruption) {
+        _logger.w(
+          'Source ${source.id}: ${parsed.corruptCount} unreadable chunk '
+          'entries; searching ${parsed.chunks.length} recovered chunks',
+          parsed.firstError,
+        );
+      }
+      for (final chunk in parsed.chunks) {
         final text = chunk.text;
         if (text.normalized.contains(normalizedQuery)) {
           matches.add(SourceChunkSearchMatch(

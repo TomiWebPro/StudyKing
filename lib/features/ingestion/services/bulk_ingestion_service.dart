@@ -279,11 +279,11 @@ class BulkIngestionService extends ChangeNotifier {
   /// callers omit it and get [HiveInitializer.box].
   final Future<Box<dynamic>> Function(String name) _boxOpener;
 
-  /// Ids of jobs whose [_processJob] run is currently in flight. Used to
-  /// scope the shared [ContentPipeline]'s cooperative cancel to the job
-  /// that owns the in-flight run (issue #1900): cancelling a pending job
-  /// must not abort another job's pipeline run.
-  final Set<String> _runningJobIds = {};
+  /// Cancellation token of each job whose [_processJob] run is currently in
+  /// flight, keyed by job id. Used to scope cancellation to the run that owns
+  /// the job (#484): cancelling one job never aborts another job's run or a
+  /// foreground upload sharing the same [ContentPipeline] singleton.
+  final Map<String, PipelineCancelToken> _runningRunTokens = {};
 
   /// Completes once every box save scheduled so far has finished.
   @visibleForTesting
@@ -475,7 +475,11 @@ class BulkIngestionService extends ChangeNotifier {
     if (job.isCancelled) {
       return {'success': false, 'error': 'Job cancelled'};
     }
-    _runningJobIds.add(job.id);
+    // Each execution gets its own token (#484): a cancel aimed at this run
+    // can never leak into a retry or into another job's run, and a run that
+    // was cancelled stays cancelled.
+    final runToken = PipelineCancelToken();
+    _runningRunTokens[job.id] = runToken;
     job.status = BulkJobStatus.running;
     job.startedAt = DateTime.now();
     job.error = '';
@@ -505,6 +509,7 @@ class BulkIngestionService extends ChangeNotifier {
             job.description = description;
             notifyListeners();
           },
+          cancelToken: runToken,
         );
       } else {
         result = await _pipeline.processUpload(
@@ -531,7 +536,7 @@ class BulkIngestionService extends ChangeNotifier {
         return {'success': true};
       } else {
         job.error = result.error ?? 'Processing failed';
-        _handleTransientFailure(job);
+        _handleTransientFailure(job, errorKind: result.errorKind);
         if (job.isFailed) {
           return {'success': false, 'error': job.error};
         }
@@ -545,26 +550,36 @@ class BulkIngestionService extends ChangeNotifier {
       }
       _logger.w('Job "${job.fileName}" failed: $e', e);
       job.error = e.toString();
-      _handleTransientFailure(job);
+      _handleTransientFailure(job, errorKind: classifyResultError(e));
       if (job.isFailed) {
         return {'success': false, 'error': job.error};
       }
       return {'success': true};
     } finally {
-      _runningJobIds.remove(job.id);
+      _runningRunTokens.remove(job.id);
       notifyListeners();
       _persistJobs();
     }
   }
 
-  /// Determines whether [error] is a transient error worth retrying, and if
+  /// Determines whether the failure is transient and worth retrying, and if
   /// so schedules a retry via the [IdleExecutor]. Otherwise marks the job
   /// as permanently failed.
-  void _handleTransientFailure(BulkIngestionJob job) {
+  ///
+  /// Classification keys on the structured [errorKind] stamped on the
+  /// pipeline's `Result` before localization (#1099) — never on the
+  /// localized display string in [BulkIngestionJob.error], whose wording
+  /// varies by locale and matches none of the raw markers (e.g. the en
+  /// rate-limited and es timeout messages). The raw-string fallback only
+  /// applies to legacy/unclassified raw internal errors, which are never
+  /// localized display text.
+  void _handleTransientFailure(BulkIngestionJob job,
+      {ResultErrorKind? errorKind}) {
     // Never overwrite `cancelled` with `pending` (retry) or `failed`
     // (issue #1900).
     if (job.isCancelled) return;
-    final isTransient = _isTransientError(job.error);
+    final isTransient =
+        errorKind?.isTransient ?? _isTransientError(job.error);
 
     if (isTransient && job.retryCount < maxRetries) {
       job.retryCount++;
@@ -629,16 +644,15 @@ class BulkIngestionService extends ChangeNotifier {
     _persistJobs();
   }
 
-  /// Cancel a job. If it is currently running, the underlying pipeline
-  /// is cancelled via its cooperative cancel flag.
+  /// Cancel a job. If it is currently running, the pipeline run that owns
+  /// it is cancelled via that run's [PipelineCancelToken].
   ///
-  /// Single-job cancel contract (issue #1900): [ContentPipeline] is a
-  /// shared singleton whose cooperative cancel flag aborts whichever run
-  /// is in flight, so it is only signalled when *this* job owns that
-  /// in-flight run (tracked in [_runningJobIds]). Cancelling a
-  /// pending/deferred job never touches the pipeline — the `_processJob`
-  /// entry guard ensures its queued idle task becomes a no-op — so an
-  /// unrelated job's run is never aborted by someone else's cancel.
+  /// Single-job cancel contract (issues #1900, #484): [ContentPipeline] is
+  /// shared by the bulk queue and foreground uploads, and every run has its
+  /// own token. Cancelling a pending/deferred job never touches the pipeline
+  /// (the `_processJob` entry guard makes its queued idle task a no-op), and
+  /// cancelling a running job cancels only *its* run - never another job's
+  /// run or a manual upload.
   Result<void> cancelJob(String jobId) {
     final job = _jobs.where((j) => j.id == jobId).firstOrNull;
     if (job == null) {
@@ -650,23 +664,26 @@ class BulkIngestionService extends ChangeNotifier {
     job.status = BulkJobStatus.cancelled;
     job.completedAt = DateTime.now();
     job.description = 'Cancelled';
-    // Only signal the shared pipeline when this job owns the in-flight
-    // run; its cooperative cancel flag will abort that run on its next
-    // cancellation checkpoint (issue #1900).
-    if (_runningJobIds.contains(job.id)) {
-      _pipeline.cancel();
+    // Only signal the run that owns this job; its token aborts exactly that
+    // run at its next cancellation checkpoint (#484).
+    final runToken = _runningRunTokens[job.id];
+    if (runToken != null) {
+      _pipeline.cancelRun(runToken);
     }
     notifyListeners();
     _persistJobs();
     return Result.success(null);
   }
 
-  /// Whether [error] represents a transient condition (rate limit, timeout,
-  /// network blip) that warrants a retry.
+  /// Legacy raw-string fallback for unclassified (never localized) errors:
+  /// whether [error] represents a transient condition (rate limit, timeout,
+  /// network blip) that warrants a retry. Localized pipeline failures carry
+  /// a [ResultErrorKind] and never reach this fallback.
   bool _isTransientError(String error) {
     final lower = error.normalized;
     return lower.contains('429') ||
         lower.contains('rate limit') ||
+        lower.contains('rate-limited') ||
         lower.contains('too many requests') ||
         lower.contains('timeout') ||
         lower.contains('timed out') ||
@@ -683,7 +700,6 @@ class BulkIngestionService extends ChangeNotifier {
     // when the service is torn down (Vision Next-Term §4.2). Best-effort:
     // no-op when no box is open (e.g. tests). The jobs themselves are NOT
     // cleared - they persist for the next init().
-    //
     // Schedule the final save on the ordered save chain *before* setting
     // `_disposed` (issue #1902): `_persistJobs()` is a no-op once disposed,
     // so calling it after the flag flip silently dropped the flush. The
@@ -691,7 +707,13 @@ class BulkIngestionService extends ChangeNotifier {
     // made just before dispose are captured.
     _saveChain = _saveChain.then((_) => _saveJobsToBox());
     _disposed = true;
-    _idleExecutor.dispose();
+    // NOTE (#840): `_idleExecutor` is the shared executor owned by
+    // `idleExecutorProvider`, which creates and disposes it. This service
+    // is rebuilt whenever the pipeline it watches is rebuilt (e.g. on a
+    // locale change), so disposing the executor here would stop idle
+    // monitoring and clear its listeners while the provider — and every
+    // other prep owner sharing the queue — stays alive. Only the owner
+    // disposes it.
     super.dispose();
   }
 }

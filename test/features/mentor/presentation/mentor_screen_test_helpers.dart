@@ -13,7 +13,8 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
-import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorEngagementNudgeRepoProvider, mentorSessionRepositoryProvider, mentorProgressTrackerProvider;
+import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorEngagementNudgeRepoProvider, mentorSessionRepositoryProvider, mentorProgressTrackerProvider, mentorServiceProvider;
+import 'package:studyking/features/mentor/services/mentor_service.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, plannerProvider, PlannerNotifier;
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
@@ -177,6 +178,10 @@ class FakeLlmService extends LlmService {
   final bool shouldThrow;
   final Duration? responseDelay;
 
+  /// Last `systemPrompt` received by [chatStream], so tests can assert which
+  /// locale/config the MentorScreen service was built with (#1469).
+  String? lastSystemPrompt;
+
   /// Structured response returned from [chat] — consumed by
   /// MentorPlanningIntentResolver as the LLM tool-call decision. Defaults to
   /// no-match so ordinary chat tests flow through untouched.
@@ -203,6 +208,7 @@ class FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
   }) async* {
+    lastSystemPrompt = systemPrompt;
     if (shouldThrow) throw Exception('Simulated LLM error');
     if (responseDelay != null) await Future.delayed(responseDelay!);
     yield reply;
@@ -417,6 +423,8 @@ Widget buildMentorTestApp({
   TestNavigatorObserver? navigatorObserver,
   VoiceService? voiceService,
   TopicRepository? topicRepository,
+  PlannerService? plannerService,
+  MentorService? mentorService,
 }) {
   return ProviderScope(
     overrides: [
@@ -429,7 +437,11 @@ Widget buildMentorTestApp({
       settingsProvider.overrideWith(
         (ref) => settingsController ?? SettingsController(FakeSettingsRepo()),
       ),
-      plannerServiceProvider.overrideWithValue(FakePlannerService()),
+      plannerServiceProvider.overrideWithValue(
+        plannerService ?? FakePlannerService(),
+      ),
+      if (mentorService != null)
+        mentorServiceProvider.overrideWith((ref, studentId) => mentorService),
       if (plannerNotifier != null)
         plannerProvider.overrideWith((ref) => plannerNotifier),
       mentorEngagementNudgeRepoProvider.overrideWithValue(
@@ -533,10 +545,14 @@ class FakePlannerNotifier extends PlannerNotifier {
   String? createdGoal;
   int? createdDays;
 
+  /// When set, [createRoadmap] returns this instead of a created roadmap
+  /// (e.g. `Result.failure(...)` to exercise the mentor screen's error path).
+  Result<RoadmapModel?>? roadmapResultOverride;
+
   FakePlannerNotifier() : super(FakePlannerService());
 
   @override
-  Future<void> createRoadmap({
+  Future<Result<RoadmapModel?>> createRoadmap({
     required String goal,
     required int days,
     required AppLocalizations l10n,
@@ -545,6 +561,14 @@ class FakePlannerNotifier extends PlannerNotifier {
     didCreateRoadmap = true;
     createdGoal = goal;
     createdDays = days;
+    final override = roadmapResultOverride;
+    if (override != null) return override;
+    return Result.success(RoadmapModel(
+      id: 'roadmap-test',
+      studentId: 'student-1',
+      goal: goal,
+      createdAt: DateTime.now(),
+    ));
   }
 }
 

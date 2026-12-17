@@ -11,9 +11,34 @@ import 'package:studyking/features/settings/data/repositories/settings_repositor
 
 class _FakeSettingsRepository extends SettingsRepository {
   final SettingsBox _settings = SettingsBox();
+  int getSettingsCallCount = 0;
 
   @override
   Future<Result<SettingsBox>> getSettings() async {
+    getSettingsCallCount++;
+    return Result.success(_settings);
+  }
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    return Result.success(null);
+  }
+}
+
+/// Repository whose first [getSettings] call fails and whose later calls
+/// succeed, so a memoized failure can be told apart from a retried load.
+class _FlakySettingsRepository extends SettingsRepository {
+  _FlakySettingsRepository(this._settings);
+
+  final SettingsBox _settings;
+  int getSettingsCallCount = 0;
+
+  @override
+  Future<Result<SettingsBox>> getSettings() async {
+    getSettingsCallCount++;
+    if (getSettingsCallCount == 1) {
+      return Result.failure('settings box not open');
+    }
     return Result.success(_settings);
   }
 
@@ -132,6 +157,48 @@ void main() {
         await Future<void>.delayed(Duration.zero);
 
         expect(controller.state.selectedModel, 'preloaded-model');
+      });
+    });
+
+    group('SettingsController load retry (#2017)', () {
+      test('a failed initial load is retried by the next loadSettings()',
+          () async {
+        final repo =
+            _FlakySettingsRepository(SettingsBox(selectedModel: 'recovered'));
+        final controller = SettingsController(repo);
+
+        // Joins the in-flight load started by the constructor; it fails.
+        await controller.loadSettings();
+        expect(repo.getSettingsCallCount, 1);
+        expect(controller.state.selectedModel, '');
+
+        // The failure must not be memoized: the next call retries.
+        await controller.loadSettings();
+        expect(repo.getSettingsCallCount, 2);
+        expect(controller.state.selectedModel, 'recovered');
+      });
+
+      test('concurrent callers still share a single in-flight load', () async {
+        final repo = _ControlledSettingsRepository();
+        final controller = SettingsController(repo);
+
+        final first = controller.loadSettings();
+        final second = controller.loadSettings();
+        expect(repo.getSettingsCallCount, 1);
+
+        repo.complete(SettingsBox(selectedModel: 'loaded'));
+        await Future.wait([first, second]);
+        expect(controller.state.selectedModel, 'loaded');
+        expect(repo.getSettingsCallCount, 1);
+      });
+
+      test('a successful load is not repeated', () async {
+        final repo = _FakeSettingsRepository();
+        final controller = SettingsController(repo);
+
+        await controller.loadSettings();
+        await controller.loadSettings();
+        expect(repo.getSettingsCallCount, 1);
       });
     });
   });

@@ -1,0 +1,114 @@
+import '../utils/logger.dart';
+
+/// Minimal writable box surface for [runAtomicBoxBatch].
+///
+/// Implemented by restore targets and, when a repository needs an all-or-
+/// nothing batch delete, by a thin adapter over its own `Box`.
+abstract interface class AtomicBoxTarget {
+  Map<dynamic, dynamic> readAll();
+  Future<void> writeAll(Map<dynamic, dynamic> records);
+  Future<void> deleteKeys(Iterable<dynamic> keys);
+}
+
+/// One step of an atomic multi-box batch.
+class AtomicBoxStep {
+  const AtomicBoxStep(this.boxName, this.target, this.run);
+
+  /// Box name used in failure messages.
+  final String boxName;
+  final AtomicBoxTarget target;
+  final Future<void> Function() run;
+}
+
+/// Structured failure of an atomic batch: the originating error, the box
+/// whose step failed, and the boxes whose snapshot could not be restored.
+class AtomicBoxBatchFailure {
+  const AtomicBoxBatchFailure({
+    required this.error,
+    required this.failedBox,
+    required this.unrecoveredBoxes,
+  });
+
+  final Object error;
+  final String? failedBox;
+  final List<String> unrecoveredBoxes;
+
+  /// Names the failing box and every box that could not be recovered so the
+  /// caller never reports a bare "something went wrong".
+  String get message {
+    final details = [
+      if (failedBox != null) 'failed at box $failedBox',
+      if (unrecoveredBoxes.isEmpty)
+        'all boxes rolled back'
+      else
+        'could not recover boxes: ${unrecoveredBoxes.join(', ')}',
+    ];
+    return '$error (${details.join('; ')})';
+  }
+}
+
+final Logger _logger = const Logger('AtomicBoxBatch');
+
+/// Runs [steps] as one atomic batch over the boxes they touch: every box is
+/// snapshotted before the first step and every touched box is restored from
+/// its snapshot when any step throws.
+///
+/// Shared by backup restore, the destructive clear, and any repository batch
+/// delete so a mid-way storage failure never leaves some boxes changed and
+/// others untouched silently.
+///
+/// Returns null on success, otherwise an [AtomicBoxBatchFailure] naming the
+/// box whose step failed and the boxes whose rollback itself failed.
+Future<AtomicBoxBatchFailure?> runAtomicBoxBatch(
+  List<AtomicBoxStep> steps,
+) async {
+  final snapshots = <AtomicBoxTarget, Map<dynamic, dynamic>>{};
+  final order = <({String boxName, AtomicBoxTarget target})>[];
+  for (final step in steps) {
+    if (snapshots.containsKey(step.target)) continue;
+    snapshots[step.target] = Map<dynamic, dynamic>.from(step.target.readAll());
+    order.add((boxName: step.boxName, target: step.target));
+  }
+  AtomicBoxStep? failing;
+  try {
+    for (final step in steps) {
+      failing = step;
+      await step.run();
+      failing = null;
+    }
+    return null;
+  } catch (e, stackTrace) {
+    final unrecovered = <String>[];
+    for (final entry in order) {
+      try {
+        await _rollback(entry.target, snapshots[entry.target]!);
+      } catch (rollbackError, rollbackStack) {
+        unrecovered.add(entry.boxName);
+        _logger.w(
+          'Could not roll back box ${entry.boxName} after failed batch',
+          rollbackError,
+          rollbackStack,
+        );
+      }
+    }
+    _logger.w('Atomic batch failed', e, stackTrace);
+    return AtomicBoxBatchFailure(
+      error: e,
+      failedBox: failing?.boxName,
+      unrecoveredBoxes: unrecovered,
+    );
+  }
+}
+
+/// Restores a single box to [before]: removes keys added by the failed
+/// operation, then writes back the original entries (including ones the
+/// failed operation deleted or overwrote).
+Future<void> _rollback(
+  AtomicBoxTarget target,
+  Map<dynamic, dynamic> before,
+) async {
+  final current = target.readAll();
+  final added = current.keys.where((key) => !before.containsKey(key)).toList();
+  if (added.isNotEmpty) await target.deleteKeys(added);
+  if (before.isNotEmpty) await target.writeAll(before);
+}

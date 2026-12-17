@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
@@ -438,6 +439,32 @@ void main() {
       expect(plannerNotifier.createdGoal, 'learning calculus');
       expect(plannerNotifier.createdDays, 30);
       expect(find.textContaining('Roadmap'), findsWidgets);
+    });
+
+    testWidgets('roadmap dialog failure shows an error, not "Roadmap created" (#2298)',
+        (tester) async {
+      final plannerNotifier = FakePlannerNotifier()
+        ..roadmapResultOverride = Result.failure('roadmap save failed');
+
+      await tester.pumpWidget(buildMentorTestApp(plannerNotifier: plannerNotifier, llmService: FakeLlmService(planningIntentResponse: planCalculus30IntentResponse)));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'plan for learning calculus in 30 days');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+
+      for (var i = 0; i < 80; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        if (find.text('Create Roadmap').evaluate().isNotEmpty) break;
+      }
+
+      expect(find.text('Create Roadmap'), findsWidgets);
+      await tester.tap(find.widgetWithText(FilledButton, 'Create Roadmap'));
+      await tester.pumpAndSettle();
+
+      expect(plannerNotifier.didCreateRoadmap, isTrue);
+      expect(find.text('Failed to create roadmap'), findsWidgets);
+      expect(find.textContaining('created!'), findsNothing);
     });
 
     testWidgets('plan without goal shows plan days message', (tester) async {

@@ -10,6 +10,7 @@ import 'package:studyking/features/teaching/data/repositories/conversation_repos
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
+import 'package:studyking/core/services/vision_interpretation_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/utils/clock.dart';
@@ -42,6 +43,11 @@ class ConversationManager {
   /// pace, tutor-posed exercise) through a structured LLM tool call. Never
   /// keyword matching over the text (AGENTS.md binding rule; #2792).
   final ConversationIntentResolver _intentResolver;
+
+  /// Optional OCR/vision service used to read the text out of an image answer
+  /// so a hand-drawn or photographed exercise response can be graded like a
+  /// typed one (#2099). Null disables image-answer grading.
+  final VisionInterpretationService? _visionInterpretationService;
 
   /// Optional AgentLoop that drives live tutoring turns through the
   /// think→act→observe tool-calling loop (Vision Next-Term §3.1). When present,
@@ -78,6 +84,28 @@ class ConversationManager {
   /// label as a continuity hint while the prompt's subject context drives the
   /// pivot.
   String get _effectiveTopicContext => topicTitle;
+
+  /// Subject id that mastery/attempt writes made after a mid-lesson syllabus
+  /// switch must be attributed to. Falls back to the lesson's original subject
+  /// when no switch happened. The persisted [TutorSession] keeps the original
+  /// lesson identity.
+  String get effectiveSubjectId => _switchedScopeId ?? subjectId;
+
+  /// Topic scope for mastery/attempt writes made after a switch. The switched
+  /// syllabus carries no topic selection, so the syllabus itself is the topic
+  /// scope: its mastery row stays separate from the topic the student left
+  /// instead of polluting it. Falls back to the lesson's original topic.
+  String get effectiveTopicId => _switchedScopeId ?? topicId;
+
+  /// Stable id of the switched syllabus focus, or null while the lesson still
+  /// runs on its original subject (or the switch cleared the focus).
+  String? get _switchedScopeId {
+    final id = _currentSyllabusId;
+    if (id != null && id.isNotEmpty) return id;
+    final title = _currentSyllabusTitle;
+    if (title != null && title.isNotEmpty) return title;
+    return null;
+  }
 
   /// The syllabus goals TutorService injected at lesson start (Vision Next-Term
   /// §3.1: the tutor must know which syllabi are available so the student can
@@ -221,6 +249,7 @@ class ConversationManager {
     Clock? clock,
     required this.localeName,
     VoiceService? voiceService,
+    VisionInterpretationService? visionInterpretationService,
     this.learningPreferences,
     AgentLoop? agentLoop,
     ConversationIntentResolver? intentResolver,
@@ -231,6 +260,7 @@ class ConversationManager {
         _prompts = prompts ?? ConversationPromptSet(localeName: localeName),
         _clock = clock ?? SystemClock(),
         _voiceService = voiceService,
+        _visionInterpretationService = visionInterpretationService,
         _agentLoop = agentLoop,
         _intentResolver = intentResolver ??
             LlmConversationIntentResolver(
@@ -662,7 +692,66 @@ class ConversationManager {
       );
       return;
     }
+
+    // An image submitted while an exercise is pending IS the student's
+    // answer: route it through the same evaluation/recording path as a text
+    // answer so it reaches mastery/SM-2 instead of only producing tutor
+    // feedback (#2099).
+    if (phase == ConversationPhase.exercise ||
+        _lastExerciseQuestion.isNotEmpty) {
+      await _evaluateImageAnswer(base64Image);
+    }
+
     _speakResponse(assistantContent);
+  }
+
+  /// Evaluates an image answer submitted for the pending exercise.
+  ///
+  /// Recognizes the answer text with the injected vision service, then reuses
+  /// the text-answer evaluation path. When no text can be recognized the
+  /// attempt is still recorded, but as unevaluable with the neutral
+  /// placeholder: a fabricated wrong grade would poison mastery.
+  Future<void> _evaluateImageAnswer(String base64Image) async {
+    final recognizedText = await _recognizeImageAnswerText(base64Image);
+    if (recognizedText == null) {
+      final l10n = lookupAppLocalizations(Locale(localeName));
+      final placeholder = EvaluationResult(
+        score: 0.5,
+        explanation: l10n.couldNotEvaluateAnswer,
+      );
+      lastEvaluationResult = placeholder;
+      _recordEvaluatedExercise(
+        '[Image answer submitted]',
+        placeholder,
+        evaluable: false,
+      );
+      await _persistEvaluationResult(placeholder);
+      phase = ConversationPhase.feedback;
+      return;
+    }
+    final result = await _evaluateExerciseResponse(recognizedText);
+    await _persistEvaluationResult(result);
+  }
+
+  /// Reads the text of a submitted image answer via the injected vision
+  /// service, or returns null when OCR is unavailable or finds nothing.
+  Future<String?> _recognizeImageAnswerText(String base64Image) async {
+    final vision = _visionInterpretationService;
+    if (vision == null) return null;
+    try {
+      final recognized = await vision.interpretImage(base64Decode(base64Image));
+      if (recognized.isSuccess) {
+        final text = recognized.data!.trim();
+        if (text.isNotEmpty) return text;
+        _logger.w('The image answer contained no recognizable text');
+        return null;
+      }
+      _logger.w('Could not read the image answer: ${recognized.error}');
+      return null;
+    } catch (e) {
+      _logger.w('Failed to interpret the image answer', e);
+      return null;
+    }
   }
 
   /// Wraps [source] so [requestStop] can end the turn immediately, even when

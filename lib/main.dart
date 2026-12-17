@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -25,6 +25,7 @@ import 'core/data/data.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/features/settings/services/auto_backup_settings.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -170,35 +171,63 @@ String resolveInitialLanguageCode(String? savedLanguage, Locale deviceLocale) {
   return AppLocale.fromLocale(deviceLocale).locale.languageCode;
 }
 
-Future<void> _runAutoBackupCheck() async {
+/// Runs one auto-backup check: when the configured interval has elapsed
+/// since the last recorded backup, exports all study data to the persistent
+/// directory and records the backup date/path.
+///
+/// A missing or unreadable `lastAutoBackupDate` counts as "never backed up",
+/// so it is due immediately. Previously an empty date returned early and
+/// auto-backup never ran for users who enabled the interval without first
+/// exporting manually (#2526). A failed export leaves the date untouched so
+/// the next check retries.
+///
+/// [settingsBox] and [backupService] are injectable for tests.
+@visibleForTesting
+Future<void> runAutoBackupCheck({
+  Box? settingsBox,
+  DataBackupService? backupService,
+}) async {
   try {
-    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return;
-    final box = Hive.box(HiveBoxNames.settings);
-    final intervalDays =
-        box.get('autoBackupIntervalDays', defaultValue: 0) as int;
+    var box = settingsBox;
+    if (box == null) {
+      if (!Hive.isBoxOpen(HiveBoxNames.settings)) return;
+      box = Hive.box(HiveBoxNames.settings);
+    }
+    final intervalDays = AutoBackupSettings.intervalDays(box);
     if (intervalDays <= 0) return;
-    final lastBackupStr =
-        box.get('lastAutoBackupDate', defaultValue: '') as String;
-    if (lastBackupStr.isEmpty) return;
-    final lastBackup = DateTime.tryParse(lastBackupStr);
-    if (lastBackup == null) return;
-    final nextBackup = lastBackup.add(Duration(days: intervalDays));
+    final lastBackup = AutoBackupSettings.lastBackupDate(box);
+    final nextBackup = (lastBackup ?? DateTime.fromMillisecondsSinceEpoch(0))
+        .add(Duration(days: intervalDays));
     if (DateTime.now().isAfter(nextBackup)) {
-      final backupService = DataBackupService();
-      final boxData = backupService.collectAllBoxData();
+      final service = backupService ?? DataBackupService();
+      final snapshot = service.collectAllBoxData();
+      if (snapshot.isFailure) {
+        _mainLogger.w('Auto-backup aborted: ${snapshot.error}');
+        return;
+      }
+      final boxData = snapshot.data!.boxData;
       boxData.remove(HiveBoxNames.settings);
       if (kIsWeb) {
         box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
         _mainLogger.i('Auto-backup skipped: not supported on web');
+      } else if (!snapshot.data!.isComplete) {
+        // A partial snapshot would overwrite the last good auto-backup with
+        // an incomplete one; keep the old file and retry on the next check.
+        _mainLogger.w(
+          'Auto-backup aborted: unavailable boxes '
+          '${snapshot.data!.skippedBoxes.join(', ')}',
+        );
       } else {
-        final result = await backupService.exportAllData(
+        final result = await service.exportAllData(
           boxData: boxData,
-          outputDir: 'persistent',
+          outputDir: BackupDirectory.persistent,
         );
         if (result.isSuccess) {
           box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
           box.put('lastAutoBackupPath', result.data);
           _mainLogger.i('Auto-backup completed: ${result.data}');
+        } else {
+          _mainLogger.w('Auto-backup export failed: ${result.error}');
         }
       }
     }
@@ -206,6 +235,8 @@ Future<void> _runAutoBackupCheck() async {
     _mainLogger.w('Auto-backup check failed', e);
   }
 }
+
+Future<void> _runAutoBackupCheck() => runAutoBackupCheck();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -393,7 +424,19 @@ Future<Result<void>> _runAppInitialization({
         plannerService: PlannerService(l10n: defaultL10n),
         config: EngagementSchedulerConfig(studentId: schedulerStudentId),
         l10n: defaultL10n,
+        // Hand the already-loaded settings over at construction time:
+        // init() immediately evaluates lesson reminders and the weekly
+        // digest, and without the box it treats every toggle as enabled
+        // (#1602).
+        settingsBox: settings,
       );
+      // Apply the persisted settings BEFORE init(): init() delivers the
+      // weekly digest and runs the first lesson check, and with no settings
+      // box every notification toggle reads as enabled, so a user who turned
+      // them off could still be notified at launch (#474).
+      if (settings != null) {
+        await schedulerRef.updateSettings(settings);
+      }
       final schedulerInitResult = await schedulerRef.init();
       if (schedulerInitResult.isFailure) {
         _mainLogger.w(
@@ -402,9 +445,6 @@ Future<Result<void>> _runAppInitialization({
         schedulerRef.dispose();
       } else {
         _engagementScheduler = schedulerRef;
-        if (settings != null) {
-          await schedulerRef.updateSettings(settings);
-        }
       }
     } catch (e, stackTrace) {
       _mainLogger.w('Failed to init EngagementScheduler', e, stackTrace);
@@ -416,8 +456,25 @@ Future<Result<void>> _runAppInitialization({
     return Result<void>.success(null);
   } catch (e, stackTrace) {
     _mainLogger.w('Error during initialization', e, stackTrace);
-    return Result<void>.failure(e.toString());
+    return startupFailureFor(e);
   }
+}
+
+/// Maps a startup [error] to the failure [Result] shown on the startup error
+/// screen.
+///
+/// Exceptions that already carry a user-facing message (a key-vault failure,
+/// or a database written by a newer app version) keep it verbatim; anything
+/// else falls back to its string form (#1698, #2417).
+@visibleForTesting
+Result<void> startupFailureFor(Object error) {
+  if (error is HiveKeyUnavailableException) {
+    return Result<void>.failure(error.message);
+  }
+  if (error is UnsupportedDatabaseVersionException) {
+    return Result<void>.failure(error.message);
+  }
+  return Result<void>.failure(error.toString());
 }
 
 class _CloseDialogIntent extends Intent {
@@ -515,7 +572,12 @@ List<DestinationData> _buildDestinations(AppLocalizations l10n) {
 class StartupErrorScreen extends StatelessWidget {
   final VoidCallback? onRetry;
 
-  const StartupErrorScreen({super.key, this.onRetry});
+  /// User-facing reason for the failure, when the startup code produced
+  /// one (e.g. an unreadable storage key, #1698). Kept short: the full
+  /// technical error stays in the logs.
+  final String? detail;
+
+  const StartupErrorScreen({super.key, this.onRetry, this.detail});
 
   @override
   Widget build(BuildContext context) {
@@ -547,6 +609,16 @@ class StartupErrorScreen extends StatelessWidget {
                 ),
                 textAlign: TextAlign.center,
               ),
+              if (detail != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  detail!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
               if (onRetry != null) ...[
                 const SizedBox(height: 24),
                 FilledButton.icon(
@@ -589,6 +661,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   bool _initialized = false;
   bool _startupLaunched = false;
   bool _startupFailed = _preRunAppFailed;
+  String? _startupErrorDetail;
   StartupRunHandle? _startupHandle;
   Timer? _autoBackupTimer;
 
@@ -638,7 +711,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
                 'Startup initialization failed: ${result.error}',
               );
               _startupStateNotifier.value = AppStartupState.failed;
-              setState(() => _startupFailed = true);
+              setState(() {
+                _startupFailed = true;
+                _startupErrorDetail = result.error;
+              });
               return;
             }
             _startupStateNotifier.value = AppStartupState.ready;
@@ -659,6 +735,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     setState(() {
       _startupFailed = false;
       _initialized = false;
+      _startupErrorDetail = null;
     });
     _launchStartup();
   }
@@ -686,6 +763,14 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _initialized) {
       _runAutoBackupCheck();
+      // Catch up the daily nudge batch when the app returns to the
+      // foreground after the check time on a day it has not run yet.
+      _engagementScheduler?.runDailyCheckCatchUpIfDue();
+      // Re-apply the settings so a timezone change while the app was
+      // running re-arms the daily reminder in the new zone (#1576). The
+      // applied-spec dedupe keeps this a no-op when nothing changed.
+      final settings = ref.read(settingsProvider);
+      unawaited(_engagementScheduler?.updateSettings(settings));
     }
   }
 
@@ -708,6 +793,18 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       ],
       supportedLocales: AppLocale.supportedLocales,
       localeResolutionCallback: AppLocale.resolveLocale,
+      // The documented 1.0-2.0 text-scale clamp (docs/core/theme.md) must
+      // hold on the startup path too: the splash/error screens render
+      // before the settings-backed [AppMediaQueryOverrides] exist (#2525).
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: MediaQuery.textScalerOf(context).clamp(
+            minScaleFactor: 1.0,
+            maxScaleFactor: 2.0,
+          ),
+        ),
+        child: child!,
+      ),
       home: home,
     );
   }
@@ -719,7 +816,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     if (_startupFailed) {
       return _buildStartupMaterialApp(
         locale: locale,
-        home: StartupErrorScreen(onRetry: _retryStartup),
+        home: StartupErrorScreen(
+          onRetry: _retryStartup,
+          detail: _startupErrorDetail,
+        ),
       );
     }
 

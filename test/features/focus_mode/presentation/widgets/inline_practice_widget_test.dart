@@ -627,5 +627,47 @@ void main() {
       await tester.pump();
       expect(completeCalls, 1);
     });
+
+    // #2013: a double tap on Next while the mastery write is in flight
+    // must record the attempt once and advance exactly one question.
+    testWidgets('double tap on Next records one attempt and advances one question', (tester) async {
+      final gate = Completer<void>();
+      final recorder = _FakeMasteryRecorder()..recordAttemptGate = gate;
+      final questions = [
+        typedQuestion(id: 'q1', text: 'First question'),
+        typedQuestion(id: 'q2', text: 'Second question'),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.quickPractice),
+        questionRepo: _FakeQuestionRepository(questions),
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+
+      final nextFinder = find.widgetWithText(FilledButton, 'Next');
+      expect(nextFinder, findsOneWidget);
+      await tester.tap(nextFinder);
+      await tester.pump();
+
+      // While the record write is pending the button is disabled, so a
+      // second tap cannot re-enter.
+      expect(tester.widget<FilledButton>(nextFinder).onPressed, isNull);
+      await tester.tap(nextFinder, warnIfMissed: false);
+      await tester.pump();
+
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(recorder.recordAttemptCallCount, 1);
+      expect(recorder.recordedQuestionIds, hasLength(1));
+      // Exactly one step: Q2 is shown ('2 / 2'), the completion card is not.
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(find.text('Close'), findsNothing);
+    });
   });
 }

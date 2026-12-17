@@ -163,6 +163,7 @@ class _FakeContentPipeline extends ContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     if (processUploadShouldThrow) {
       throw Exception('Network error');
@@ -236,6 +237,7 @@ class _FailingPipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     return Result.failure('Upload failed: server error');
   }
@@ -289,9 +291,66 @@ class _ErrorPipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     processUploadCalled = true;
     return Result.failure(errorToReturn);
+  }
+}
+
+/// Pipeline that reports progress and then blocks until its run is
+/// cancelled, returning the cancellation failure the real pipeline produces
+/// (#2538, #484).
+class _CancellablePipeline extends _FakeContentPipeline {
+  final Completer<void> cancelled = Completer<void>();
+  bool cancelCalled = false;
+
+  void _recordCancel() {
+    cancelCalled = true;
+    if (!cancelled.isCompleted) cancelled.complete();
+  }
+
+  @override
+  void cancel() {
+    _recordCancel();
+  }
+
+  @override
+  void cancelRun(PipelineCancelToken token) {
+    token.cancel();
+    _recordCancel();
+  }
+
+  @override
+  Future<Result<Source>> processFullPipeline({
+    required String title,
+    required String content,
+    required SourceType type,
+    required String studentId,
+    required String classificationModelId,
+    required String summarizationModelId,
+    required String generationModelId,
+    String subjectId = '',
+    String topicId = '',
+    String syllabusId = '',
+    String sourceUrl = '',
+    String language = '',
+    List<String> possibleTopics = const [],
+    bool generateQuestions = false,
+    bool generateLessons = false,
+    bool generateSlideDecks = false,
+    bool generateFlashcards = false,
+    QuestionDataValidator? validator,
+    List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
+    ProcessingProgressCallback? onProgress,
+    String? existingSourceId,
+    List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
+  }) async {
+    processFullPipelineCalled = true;
+    onProgress?.call(ProcessingStatus.summarizing, 'Summarizing');
+    await cancelled.future;
+    return Result.failure('Pipeline cancelled');
   }
 }
 
@@ -345,9 +404,66 @@ class _DelayedPipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     processUploadCalled = true;
     await completer.future;
+    return Result.success(Source(
+      id: existingSourceId ?? 'src_test',
+      title: title,
+      type: type,
+      content: content,
+      studentId: studentId,
+    ));
+  }
+}
+
+/// Pipeline fake that emits the post-validation status sequence the real
+/// pipeline produces (#938) — validating, then lesson/flashcard stages
+/// reusing earlier statuses, then completed — pausing on a [Completer] gate
+/// after each emission so tests can read the progress bar between stages.
+class _StagedProgressPipeline extends _FakeContentPipeline {
+  final List<Completer<void>> gates =
+      List.generate(4, (_) => Completer<void>());
+
+  static const _stages = <(ProcessingStatus, String)>[
+    (ProcessingStatus.validating, 'Validating questions'),
+    (ProcessingStatus.generatingQuestions, 'Generating lesson'),
+    (ProcessingStatus.generatingFlashcards, 'Generating flashcards'),
+    (ProcessingStatus.completed, 'Complete'),
+  ];
+
+  @override
+  Future<Result<Source>> processFullPipeline({
+    required String title,
+    required String content,
+    required SourceType type,
+    required String studentId,
+    required String classificationModelId,
+    required String summarizationModelId,
+    required String generationModelId,
+    String subjectId = '',
+    String topicId = '',
+    String syllabusId = '',
+    String sourceUrl = '',
+    String language = '',
+    List<String> possibleTopics = const [],
+    bool generateQuestions = false,
+    bool generateLessons = false,
+    bool generateSlideDecks = false,
+    bool generateFlashcards = false,
+    QuestionDataValidator? validator,
+    List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
+    ProcessingProgressCallback? onProgress,
+    String? existingSourceId,
+    List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
+  }) async {
+    processUploadCalled = true;
+    for (var i = 0; i < _stages.length; i++) {
+      onProgress?.call(_stages[i].$1, _stages[i].$2);
+      await gates[i].future;
+    }
     return Result.success(Source(
       id: existingSourceId ?? 'src_test',
       title: title,
@@ -362,6 +478,19 @@ class _ThrowingFetchPipeline extends _FakeContentPipeline {
   @override
   Future<Result<String>> fetchAndScrapeUrl(String url) async {
     throw Exception('Network error');
+  }
+}
+
+/// Pipeline fake whose URL fetch stays in flight until the test completes it,
+/// so a response can arrive after the student changed the input (#2235).
+class _PendingFetchPipeline extends _FakeContentPipeline {
+  final pending = Completer<Result<String>>();
+
+  @override
+  Future<Result<String>> fetchAndScrapeUrl(String url) {
+    fetchAndScrapeUrlCalled = true;
+    lastFetchUrl = url;
+    return pending.future;
   }
 }
 
@@ -834,6 +963,33 @@ void main() {
         expect(pipeline.lastTitle, 'Saved Notes');
       });
 
+      testWidgets('Save Only failure is surfaced, never a success state',
+          (tester) async {
+        // The plain processUpload branch (Save Only) has its own failure
+        // handler: it must show the friendly error and no success banner.
+        final pipeline = _ErrorPipeline('TimeoutException: request timed out');
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Saved Notes');
+        await tester.pump();
+        final contentFields = find.byType(TextField);
+        await tester.enterText(contentFields.last, 'Content to save only');
+        await tester.pump();
+
+        final saveOnlyButton =
+            find.widgetWithText(OutlinedButton, 'Save Only');
+        await tester.ensureVisible(saveOnlyButton);
+        await tester.pump();
+        await tester.tap(saveOnlyButton);
+        await tester.pumpAndSettle();
+
+        expect(pipeline.processUploadCalled, isTrue);
+        expect(find.textContaining('The AI service timed out'), findsOneWidget);
+        expect(find.text('Content uploaded successfully!'), findsNothing);
+      });
+
       testWidgets('shows success message after successful upload',
           (tester) async {
         final pipeline = _FakeContentPipeline();
@@ -975,6 +1131,97 @@ void main() {
 
         expect(find.text('Content uploaded successfully!'), findsOneWidget);
       });
+
+      testWidgets(
+          'cancelling an upload shows no upload-failed banner (#2538)',
+          (tester) async {
+        final pipeline = _CancellablePipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Test Title');
+        await tester.pump();
+        await tester.enterText(find.byType(TextField).last, 'Test Content');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+        await tester.pump();
+
+        // Progress was reported, so the card with Cancel is on screen.
+        expect(find.text('Cancel'), findsOneWidget);
+
+        await tester.ensureVisible(find.text('Cancel'));
+        await tester.pump();
+        await tester.tap(find.text('Cancel'));
+        await tester.pump();
+        await tester.pump();
+
+        expect(pipeline.cancelCalled, isTrue);
+        // The pipeline's cancellation failure must not render as an error.
+        expect(find.textContaining('Upload failed'), findsNothing);
+        expect(find.textContaining('Pipeline cancelled'), findsNothing);
+      });
+
+      testWidgets(
+          'progress never goes backwards after validation (#938)',
+          (tester) async {
+        final pipeline = _StagedProgressPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Test Title');
+        await tester.pump();
+        final contentFields = find.byType(TextField);
+        await tester.enterText(contentFields.last, 'Test Content');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+
+        double? progressBarValue() {
+          final bars = find.byType(LinearProgressIndicator);
+          if (bars.evaluate().isEmpty) return null;
+          return tester.widget<LinearProgressIndicator>(bars).value;
+        }
+
+        final observed = <double>[];
+        for (var i = 0; i < pipeline.gates.length; i++) {
+          await tester.pump();
+          final value = progressBarValue();
+          expect(value, isNotNull,
+              reason: 'progress bar must be visible at stage $i');
+          observed.add(value!);
+          if (i < pipeline.gates.length - 1) {
+            pipeline.gates[i].complete();
+          }
+        }
+
+        for (var i = 1; i < observed.length; i++) {
+          expect(observed[i], greaterThanOrEqualTo(observed[i - 1]),
+              reason: 'progress went backwards between stage ${i - 1} and '
+                  '$i: $observed (validating must not be followed by a '
+                  'drop when lesson/flashcard stages reuse earlier '
+                  'statuses)');
+        }
+        expect(observed.last, 1.0,
+            reason: 'completed stage must show full progress');
+
+        pipeline.gates.last.complete();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('Content uploaded successfully!'), findsOneWidget);
+      });
     });
 
     group('URL fetch', () {
@@ -1073,6 +1320,62 @@ void main() {
         } finally {
           debugPrint = original;
         }
+      });
+
+      testWidgets(
+          'ignores a late fetch response after switching mode and typing',
+          (tester) async {
+        final pipeline = _PendingFetchPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+        await enterTextInLastField(tester, 'https://example.com/notes');
+
+        await tester.tap(find.text('Fetch & Scrape'));
+        await tester.pump();
+
+        // While the fetch is in flight the student switches to paste mode
+        // and types their own text.
+        await tester.tap(find.text('Paste Text'));
+        await tester.pump();
+        await enterTextInLastField(tester, 'typed while fetching');
+
+        // The slow response now arrives: it must not clobber the typed text.
+        pipeline.pending.complete(Result.success('Fetched content'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(find.text('typed while fetching'), findsOneWidget);
+        expect(find.text('Fetched content'), findsNothing);
+        expect(find.text('URL content fetched successfully'), findsNothing);
+      });
+
+      testWidgets('disables Fetch & Scrape while a fetch is in flight',
+          (tester) async {
+        final pipeline = _PendingFetchPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+        await enterTextInLastField(tester, 'https://example.com/notes');
+
+        await tester.tap(find.text('Fetch & Scrape'));
+        await tester.pump();
+
+        TextButton fetchButton() => tester.widget<TextButton>(
+            find.widgetWithText(TextButton, 'Fetch & Scrape'));
+        expect(fetchButton().onPressed, isNull);
+
+        pipeline.pending.complete(Result.success('Fetched content'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(fetchButton().onPressed, isNotNull);
       });
     });
 

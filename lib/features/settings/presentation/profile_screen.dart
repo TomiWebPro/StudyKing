@@ -10,6 +10,7 @@ import 'package:studyking/core/errors/result.dart' show Result;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
 import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
 import '../data/models/user_profile_model.dart';
+import 'llm_config_reset.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../core/utils/logger.dart';
 import '../../../../core/utils/string_extensions.dart';
@@ -24,6 +25,21 @@ extension _AppLocaleLabel on AppLocale {
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
+
+  /// Human-readable name for a stored avatar icon key, e.g.
+  /// `Icons.local_hospital` becomes `Local hospital`. Used for semantics
+  /// labels so screen readers never announce developer tokens like
+  /// `Icons.school` (#1501).
+  @visibleForTesting
+  static String avatarNameForKey(String iconKey) {
+    const iconPrefix = 'Icons.';
+    final rawName = iconKey.startsWith(iconPrefix)
+        ? iconKey.substring(iconPrefix.length)
+        : iconKey;
+    final words = rawName.replaceAll('_', ' ').trim();
+    if (words.isEmpty) return 'Avatar';
+    return words[0].toUpperCase() + words.substring(1);
+  }
 
   @override
   ConsumerState<ProfileScreen> createState() => _ProfileScreenState();
@@ -310,12 +326,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Widget _buildAvatarChoice(String iconKey) {
     final l10n = AppLocalizations.of(context);
     final IconData icon = _iconForKey(iconKey);
+    final String avatarName = ProfileScreen.avatarNameForKey(iconKey);
     final bool isSelected = _avatarIconKey == iconKey;
     final colorScheme = Theme.of(context).colorScheme;
     final primary = colorScheme.primary;
 
     return Semantics(
-      label: l10n?.selectAvatar(iconKey) ?? 'Select avatar $iconKey',
+      label: l10n?.selectAvatar(avatarName) ?? 'Select avatar $avatarName',
       selected: isSelected,
       button: true,
       child: InkWell(
@@ -479,31 +496,25 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 children: [
                   FocusTraversalOrder(
                     order: const NumericFocusOrder(1),
-                    child: Semantics(
+                    child: _buildTextField(
+                      controller: _nameController,
                       label: l10n.fullName,
-                      child: _buildTextField(
-                        controller: _nameController,
-                        label: l10n.fullName,
-                        hintText: l10n.enterYourName,
-                        prefixIcon: Icons.person,
-                        required: true,
-                        inputFormatters: [LengthLimitingTextInputFormatter(60)],
-                      ),
+                      hintText: l10n.enterYourName,
+                      prefixIcon: Icons.person,
+                      required: true,
+                      inputFormatters: [LengthLimitingTextInputFormatter(60)],
                     ),
                   ),
                   const SizedBox(height: 16),
 
                   FocusTraversalOrder(
                     order: const NumericFocusOrder(2),
-                    child: Semantics(
+                    child: _buildTextField(
+                      controller: _learningGoalController,
                       label: l10n.learningGoal,
-                      child: _buildTextField(
-                        controller: _learningGoalController,
-                        label: l10n.learningGoal,
-                        hintText: l10n.learningGoalHint,
-                        prefixIcon: Icons.school,
-                        inputType: TextInputType.text,
-                      ),
+                      hintText: l10n.learningGoalHint,
+                      prefixIcon: Icons.school,
+                      inputType: TextInputType.text,
                     ),
                   ),
                 ],
@@ -637,6 +648,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 }
               }
               if (!context.mounted) return;
+              // Drop the in-memory LLM configuration too: the purge above
+              // deleted the keys from storage, and llmServiceProvider would
+              // otherwise keep serving them until restart (#1375).
+              resetLlmConfig(ref);
               Navigator.of(context).pop();
               if (!context.mounted) return;
               ScaffoldMessenger.of(context).showSnackBar(
@@ -669,6 +684,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     bool required = false,
     List<TextInputFormatter>? inputFormatters,
   }) {
+    final theme = Theme.of(context);
+    final hintStyle = theme.textTheme.bodyLarge?.copyWith(
+      color: theme.inputDecorationTheme.hintStyle?.color ??
+          theme.colorScheme.onSurfaceVariant,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -690,15 +710,23 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ],
         ),
         const SizedBox(height: 4),
-        TextField(
-          controller: controller,
-          keyboardType: inputType,
-          inputFormatters: inputFormatters,
-          textInputAction: TextInputAction.next,
-          decoration: InputDecoration(
-            hintText: hintText,
-            border: const OutlineInputBorder(),
-            prefixIcon: Icon(prefixIcon),
+        // The visible heading above is not associated with the field, so give
+        // the field itself an accessible name; the example stays visual only
+        // (#2710).
+        Semantics(
+          label: label,
+          child: TextField(
+            controller: controller,
+            keyboardType: inputType,
+            inputFormatters: inputFormatters,
+            textInputAction: TextInputAction.next,
+            decoration: InputDecoration(
+              hint: ExcludeSemantics(
+                child: Text(hintText, style: hintStyle),
+              ),
+              border: const OutlineInputBorder(),
+              prefixIcon: Icon(prefixIcon),
+            ),
           ),
         ),
       ],

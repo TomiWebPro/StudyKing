@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
@@ -220,7 +221,14 @@ class PlannerService {
     ));
   }
 
-  Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
+  Future<Result<PersonalLearningPlan?>> loadExistingPlan() =>
+      loadExistingPlanFor(studentId);
+
+  /// Student-scoped variant of [loadExistingPlan]: reads [studentId]'s
+  /// active/legacy plan instead of this service's own student, so a
+  /// provider family keyed by student returns that student's data (#2304).
+  Future<Result<PersonalLearningPlan?>> loadExistingPlanFor(
+      String studentId) async {
     try {
       await planRepo.init();
       await planContextRepo.init();
@@ -235,7 +243,7 @@ class PlannerService {
       final result = await planRepo.loadPlan(studentId);
       return Result.success(result.data);
     } catch (e) {
-      _logger.w('loadExistingPlan failed', e);
+      _logger.w('loadExistingPlanFor($studentId) failed', e);
       return Result.failure(e.toString());
     }
   }
@@ -479,9 +487,36 @@ class PlannerService {
       final combinedGoals = [...existingGoals, newGoal];
       final dims = PlannerService.computeSyllabusDimensions(combinedGoals);
 
+      // `adjustPace` rescales the daily targets without rewriting
+      // `syllabus_goals`, so the goals alone can be stale. Adding a subject
+      // must extend the plan's current pace by the new subject's hours
+      // instead of recomputing the target from the goals and silently
+      // discarding a pace change (#2546).
+      final double targetMinutesPerDay;
+      if (existingPlan.targetMinutesPerDay > 0) {
+        targetMinutesPerDay =
+            existingPlan.targetMinutesPerDay + newGoal.targetHoursPerDay * 60;
+      } else {
+        // Legacy plan without a pace target: fall back to the goals.
+        targetMinutesPerDay = (dims.hours * 60).toDouble();
+      }
+
+      final capMinutes = _resolveDailyCapMinutes();
+      if (capMinutes > 0 && targetMinutesPerDay > capMinutes) {
+        _logger.w(
+          'addSubjectToPlan blocked by daily cap: requested '
+          '${targetMinutesPerDay.round()}min/day exceeds cap ${capMinutes}min/day',
+        );
+        return Result.failure(
+          'Adding ${newGoal.subjectTitle} would raise the daily target to '
+          '${targetMinutesPerDay.round()} minutes, above the daily study cap '
+          'of $capMinutes minutes',
+        );
+      }
+
       planService.config = PlanGenerationConfig(
         planDurationDays: dims.days.clamp(1, 365),
-        targetMinutesPerDay: (dims.hours * 60).toDouble(),
+        targetMinutesPerDay: targetMinutesPerDay,
         targetQuestionsPerDay: defaultQuestionsPerDay,
       );
 
@@ -897,7 +932,13 @@ class PlannerService {
       // failure is secondary: the session is already persisted, so it must
       // not fail the booking (#1861).
       try {
-        await _armLessonReminder(finalSession);
+        final armResult = await _armLessonReminder(finalSession);
+        if (armResult.isFailure) {
+          _logger.w(
+            'Failed to arm lesson reminder for booked session ${session.id}',
+            armResult.error,
+          );
+        }
       } catch (e) {
         _logger.w(
           'Failed to arm lesson reminder for booked session ${session.id}',
@@ -1050,34 +1091,133 @@ class PlannerService {
   /// `EngagementScheduler` can skip the lesson and avoid double-firing.
   /// Past lessons are skipped — they are handled by the missed-lessons
   /// flow, not upcoming reminders.
-  Future<void> _armLessonReminder(Session session) async {
+  ///
+  /// Returns success(true) when the OS alarm was armed, success(false) when
+  /// it was skipped (no notification service, or the lesson already
+  /// started), and failure when the alarm could not be scheduled.
+  Future<Result<bool>> _armLessonReminder(Session session) async {
     final ns = _notificationService;
-    if (ns == null) return;
-    if (!session.startTime.isAfter(DateTime.now())) return;
+    if (ns == null) return Result.success(false);
+    if (!session.startTime.isAfter(DateTime.now())) return Result.success(false);
     final result = await ns.scheduleLessonReminder(
       sessionId: session.id,
       lessonTitle:
           session.tutorMetadata?.topicTitle ?? session.topicId ?? 'Lesson',
       startTime: session.startTime,
     );
-    if (result.isSuccess) {
-      // Re-read before writing so a concurrent prep task that linked a lesson
-      // (lessonReady/lessonIds) is not overwritten by this stale snapshot.
-      final currentResult = await sessionRepo.get(session.id);
-      final current = currentResult.data ?? session;
-      final updated = current.copyWith(reminderScheduled: true);
-      final saveResult = await sessionRepo.save(updated.id, updated);
-      if (saveResult.isFailure) {
-        _logger.w(
-          'Failed to persist reminderScheduled flag for session ${session.id}',
-          saveResult.error,
-        );
-      }
-    } else {
+    if (result.isFailure) {
       _logger.w(
         'Failed to arm OS lesson reminder for session ${session.id}',
         result.error,
       );
+      return Result.failure(result.error);
+    }
+    // Re-read before writing so a concurrent prep task that linked a lesson
+    // (lessonReady/lessonIds) is not overwritten by this stale snapshot.
+    final currentResult = await sessionRepo.get(session.id);
+    if (currentResult.isFailure) {
+      // Never persist the stale snapshot on a failed re-read: it would
+      // clobber a concurrent lessonReady/lessonIds write unobserved (#1578).
+      _logger.w(
+        'Failed to re-read session ${session.id} after arming its reminder; '
+        'leaving reminderScheduled unpersisted',
+        currentResult.error,
+      );
+      return Result.success(true);
+    }
+    final current = currentResult.data;
+    if (current == null) {
+      _logger.w(
+        'Session ${session.id} disappeared after arming its reminder; '
+        'leaving reminderScheduled unpersisted',
+      );
+      return Result.success(true);
+    }
+    final updated = current.copyWith(reminderScheduled: true);
+    final saveResult = await sessionRepo.save(updated.id, updated);
+    if (saveResult.isFailure) {
+      _logger.w(
+        'Failed to persist reminderScheduled flag for session ${session.id}',
+        saveResult.error,
+      );
+    }
+    return Result.success(true);
+  }
+
+  /// Cancels the OS-level lesson reminder armed for [sessionId] without
+  /// touching the session itself.
+  ///
+  /// Used when a booked lesson is completed: its reminder must not fire
+  /// afterwards, but the session row is still a completed lesson rather than
+  /// a cancelled one. Returns `true` when a reminder was cancelled, `false`
+  /// when no notification service is wired.
+  Future<Result<bool>> cancelLessonReminderFor(String sessionId) async {
+    final ns = _notificationService;
+    if (ns == null) return Result.success(false);
+    final result = await ns.cancelLessonReminder(sessionId);
+    if (result.isFailure) {
+      _logger.w(
+        'Failed to cancel OS lesson reminder for session $sessionId',
+        result.error,
+      );
+      return Result.failure(result.error);
+    }
+    return Result.success(true);
+  }
+
+  /// Reconciles persisted `reminderScheduled` flags with the alarms the OS
+  /// actually still holds (#476).
+  ///
+  /// The flag is written on a successful arm and otherwise only cleared by a
+  /// reschedule or a completed/cancelled lesson, so an OS-side loss
+  /// (force-stop, reboot, revoked permission, iOS's 64-pending cap) leaves it
+  /// true forever and the foreground engagement timer skips the lesson. Any
+  /// flag whose OS alarm is gone is cleared here so the foreground fallback
+  /// can remind again; a lesson that was re-armed keeps its flag.
+  ///
+  /// Returns the number of cleared flags.
+  Future<Result<int>> reconcileLessonReminders() async {
+    final ns = _notificationService;
+    if (ns == null) return Result.success(0);
+    try {
+      final pendingResult = await ns.pendingNotificationIds();
+      if (pendingResult.isFailure) {
+        _logger.w(
+          'Failed to read pending notifications for lesson reminder reconciliation',
+          pendingResult.error,
+        );
+        return Result.failure(pendingResult.error);
+      }
+      final pending = pendingResult.data!;
+      final lessonsResult = await getScheduledLessons();
+      if (lessonsResult.isFailure) {
+        _logger.w(
+          'Failed to load lessons for reminder reconciliation',
+          lessonsResult.error,
+        );
+        return Result.failure(lessonsResult.error);
+      }
+      var cleared = 0;
+      for (final lesson in lessonsResult.data ?? const <Session>[]) {
+        if (!lesson.reminderScheduled) continue;
+        if (pending.contains(NotificationService.lessonNotificationId(lesson.id))) {
+          continue;
+        }
+        final updated = lesson.copyWith(reminderScheduled: false);
+        final saveResult = await sessionRepo.save(updated.id, updated);
+        if (saveResult.isFailure) {
+          _logger.w(
+            'Failed to clear stale reminderScheduled for ${lesson.id}',
+            saveResult.error,
+          );
+          continue;
+        }
+        cleared++;
+      }
+      return Result.success(cleared);
+    } catch (e) {
+      _logger.w('Failed to reconcile lesson reminders', e);
+      return Result.failure(e.toString());
     }
   }
 
@@ -1092,6 +1232,9 @@ class PlannerService {
       final cancelled = result.data!.copyWith(
         completed: false,
         status: SessionStatus.cancelled,
+        // The lesson is over: never leave the OS-armed flag behind, or the
+        // engagement timer keeps treating its reminder as handled (#476).
+        reminderScheduled: false,
       );
       final ns = _notificationService;
       if (ns != null) {
@@ -1190,10 +1333,28 @@ class PlannerService {
       // Cancel the old OS alarm (same notification id since the
       // session id is unchanged) and re-arm for the new start time.
       final ns = _notificationService;
+      var cancelFailed = false;
       if (ns != null) {
-        await ns.cancelLessonReminder(rescheduled.id);
+        final cancelResult = await ns.cancelLessonReminder(rescheduled.id);
+        if (cancelResult.isFailure) {
+          cancelFailed = true;
+          _logger.w(
+            'Failed to cancel old OS lesson reminder for session '
+            '${rescheduled.id}',
+            cancelResult.error,
+          );
+        }
       }
-      await _armLessonReminder(rescheduled);
+      final armResult = await _armLessonReminder(rescheduled);
+      if (cancelFailed && armResult.data != true) {
+        // The old alarm is still armed and the re-arm did not replace it
+        // (same notification id), so it would fire at the old time. Report
+        // the inconsistent reminder state instead of hiding it (#1578).
+        return Result.failure(
+          'Old lesson reminder for $sessionId could not be cancelled and '
+          'the new one was not armed; the stale alarm may still fire',
+        );
+      }
       return Result.success(saveResult.isSuccess);
     } catch (e) {
       _logger.w('Failed to reschedule lesson', e);
@@ -1342,6 +1503,51 @@ class PlannerService {
         );
         return Result.failure(claimResult.error);
       }
+
+      // This method is the student's explicit UI confirmation event (the
+      // Planner's Pending Actions accept button), so this is where a
+      // create-plan proposal reconciles the plan it was bound to (#2781/#166):
+      // re-read the active plan and reject the action when it changed. Tool
+      // results never carry a consumable token, so nothing else can commit
+      // the proposal.
+      if (action.actionType == PendingActionType.createPlan.name) {
+        final l10n = lookupAppLocalizations(Locale(_localeName));
+        final expected =
+            action.payload['expectedActivePlanId']?.toString().trim() ?? '';
+        await planContextRepo.init();
+        final activeResult = await planContextRepo.getActivePlanId(studentId);
+        if (activeResult.isFailure) {
+          _logger.w(
+            'Failed to re-read the active plan for pending action $actionId',
+            activeResult.error,
+          );
+          // Nothing was created: allow a retry once the plan store is readable.
+          final revertResult = await pendingActionRepo.markPending(actionId);
+          if (revertResult.isFailure) {
+            _logger.w(
+              'Failed to revert pending action $actionId to pending after unreadable active plan',
+              revertResult.error,
+            );
+          }
+          return Result.failure(activeResult.error);
+        }
+        final current = activeResult.data?.trim() ?? '';
+        if (current != expected) {
+          _logger.w(
+            'Active plan changed since the proposal '
+            '("$expected" -> "$current"); rejecting pending action $actionId',
+          );
+          final rejectResult = await pendingActionRepo.markRejected(actionId);
+          if (rejectResult.isFailure) {
+            _logger.w(
+              'Failed to mark pending action $actionId rejected after plan change',
+              rejectResult.error,
+            );
+          }
+          return Result.failure(l10n.planChangedSinceProposal);
+        }
+      }
+
       final executedResult = await actionExecutor.execute(
           action.copyWith(status: 'executing'));
       if (executedResult.isFailure) {
@@ -1457,18 +1663,31 @@ class PlannerService {
     }
   }
 
-  Future<Result<List<PlanAdherenceModel>>> getAdherenceRecords() async {
+  Future<Result<List<PlanAdherenceModel>>> getAdherenceRecords() =>
+      getAdherenceRecordsFor(studentId);
+
+  /// Student-scoped variant of [getAdherenceRecords]: reads [studentId]'s
+  /// records instead of this service's own student, so a provider family
+  /// keyed by student returns that student's data (#2304).
+  Future<Result<List<PlanAdherenceModel>>> getAdherenceRecordsFor(
+      String studentId) async {
     try {
       await adherenceRepo.init();
       final result = await adherenceRepo.getByStudent(studentId);
       return result;
     } catch (e) {
-      _logger.w('getAdherenceRecords failed', e);
+      _logger.w('getAdherenceRecordsFor($studentId) failed', e);
       return Result.failure(e.toString());
     }
   }
 
-  Future<Result<Map<String, int>>> getAdherenceMetrics() async {
+  Future<Result<Map<String, int>>> getAdherenceMetrics() =>
+      getAdherenceMetricsFor(studentId);
+
+  /// Student-scoped variant of [getAdherenceMetrics]: aggregates
+  /// [studentId]'s records instead of this service's own student (#2304).
+  Future<Result<Map<String, int>>> getAdherenceMetricsFor(
+      String studentId) async {
     try {
       await adherenceRepo.init();
       final recordsResult = await adherenceRepo.getByStudent(studentId);

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/database_migration.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show localeProvider;
@@ -48,8 +49,28 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('throwing startup reaches the error state', (tester) async {
+    testWidgets('failure detail is shown on the error screen', (tester) async {
       await tester.pumpWidget(
+        _buildApp(
+          locale: const Locale('en'),
+          initializer: () async => Result<void>.failure(
+            'Your encrypted study data cannot be opened.',
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+      expect(
+        find.text('Your encrypted study data cannot be opened.'),
+        findsOneWidget,
+      );
+      expect(find.text('Retry'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('throwing startup reaches the error state', (tester) async {      await tester.pumpWidget(
         _buildApp(
           locale: const Locale('en'),
           initializer: () async => throw StateError('hive exploded'),
@@ -81,6 +102,31 @@ void main() {
 
       expect(find.byType(app.StartupErrorScreen), findsOneWidget);
       expect(find.byType(SplashScreen), findsNothing);
+      expect(app.startupState, app.AppStartupState.failed);
+      expect(app.startupState, isNot(app.AppStartupState.ready));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'a newer database version blocks startup with a downgrade screen',
+        (tester) async {
+      const downgrade = UnsupportedDatabaseVersionException(
+        storedVersion: 3,
+        supportedVersion: 2,
+      );
+      await tester.pumpWidget(
+        _buildApp(
+          locale: const Locale('en'),
+          initializer: () async => Result<void>.failure(downgrade.message),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+      expect(find.textContaining('Downgrading is not supported'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      // The normal app shell must not render over the uninitialized database.
       expect(app.startupState, app.AppStartupState.failed);
       expect(app.startupState, isNot(app.AppStartupState.ready));
       expect(tester.takeException(), isNull);

@@ -2,6 +2,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
@@ -11,6 +13,14 @@ import 'package:studyking/features/planner/services/syllabus_resolver.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'planner_service_test_helpers.dart';
+
+/// Notification service whose OS pending list cannot be read, used to
+/// verify reconciliation propagates (instead of masking) the failure.
+class _FailingPendingNotificationService extends NotificationService {
+  @override
+  Future<Result<Set<int>>> pendingNotificationIds() async =>
+      Result.failure('simulated pending read failure');
+}
 
 void main() {
   late String hivePath;
@@ -1225,9 +1235,83 @@ void main() {
       final sessionId = (await sessionRepo.getAll()).data!.single.id;
       await svc.cancelLesson(sessionId);
 
-      // The OS reminder was cancelled.
+      // The OS reminder was cancelled and the armed flag cleared so the
+      // engagement timer does not keep treating it as handled (#476).
       expect(notifService.cancelled, hasLength(1));
       expect(notifService.cancelled.single, sessionId);
+      final saved = (await sessionRepo.get(sessionId)).data!;
+      expect(saved.status, SessionStatus.cancelled);
+      expect(saved.reminderScheduled, isFalse);
+    });
+
+    test('reconciliation clears a reminderScheduled flag whose OS alarm is gone',
+        () async {
+      final futureTime = DateTime.now().add(const Duration(hours: 2));
+      await sessionRepo.save(
+        'lesson-lost',
+        Session(
+          id: 'lesson-lost',
+          studentId: 'test-student',
+          subjectId: 'sub_physics',
+          topicId: 'topic-1',
+          startTime: futureTime,
+          status: SessionStatus.planned,
+          reminderScheduled: true,
+        ),
+      );
+
+      final result = await svc.reconcileLessonReminders();
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 1);
+      final saved = (await sessionRepo.get('lesson-lost')).data!;
+      expect(saved.reminderScheduled, isFalse,
+          reason: 'the foreground timer must take over after an OS alarm loss');
+    });
+
+    test('reconciliation keeps the flag when the OS still holds the alarm',
+        () async {
+      final futureTime = DateTime.now().add(const Duration(hours: 2));
+      await sessionRepo.save(
+        'lesson-armed',
+        Session(
+          id: 'lesson-armed',
+          studentId: 'test-student',
+          subjectId: 'sub_physics',
+          topicId: 'topic-1',
+          startTime: futureTime,
+          status: SessionStatus.planned,
+          reminderScheduled: true,
+        ),
+      );
+      notifService.pendingIds.add(
+        NotificationService.lessonNotificationId('lesson-armed'),
+      );
+
+      final result = await svc.reconcileLessonReminders();
+
+      expect(result.data, 0);
+      final saved = (await sessionRepo.get('lesson-armed')).data!;
+      expect(saved.reminderScheduled, isTrue);
+    });
+
+    test('reconciliation reports failure when the OS pending list cannot be read',
+        () async {
+      final failing = _FailingPendingNotificationService();
+      final failingSvc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        notificationService: failing,
+      );
+
+      final result = await failingSvc.reconcileLessonReminders();
+
+      expect(result.isFailure, isTrue);
     });
 
     test('rescheduleLesson cancels the old alarm and arms a new one', () async {
@@ -1260,6 +1344,118 @@ void main() {
       final saved = (await sessionRepo.getAll()).data!.single;
       expect(saved.reminderScheduled, isTrue);
       expect(saved.startTime, newTime);
+    });
+
+    test('a failed re-read after arming does not persist reminderScheduled (#1578)', () async {
+      final futureTime = DateTime.now().add(const Duration(days: 1));
+
+      // The OS alarm arms, but the re-read of the freshly saved session
+      // fails: the stale in-memory snapshot must not be written back.
+      sessionRepo.returnFailureOnGet = true;
+      final result = await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: futureTime,
+        durationMinutes: 45,
+      );
+
+      expect(result.data, isTrue);
+      expect(notifService.scheduled, hasLength(1));
+      final saved = (await sessionRepo.getAll()).data!;
+      expect(saved.single.reminderScheduled, isFalse);
+    });
+
+    test('rescheduleLesson reports a stale alarm when the old cancel fails '
+        'and no new alarm is armed (#1578)', () async {
+      await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final sessionId = (await sessionRepo.getAll()).data!.single.id;
+      notifService.failCancels = true;
+      notifService.scheduled.clear();
+
+      // A past start time means _armLessonReminder skips scheduling, so a
+      // failed cancel leaves the old alarm armed: that must be reported.
+      final result = await svc.rescheduleLesson(
+        sessionId: sessionId,
+        newStartTime: DateTime.now().subtract(const Duration(hours: 1)),
+        durationMinutes: 45,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('stale alarm'));
+      expect(notifService.scheduled, isEmpty);
+    });
+
+    test('rescheduleLesson re-arms over a failed cancel for a future lesson (#1578)',
+        () async {
+      await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final sessionId = (await sessionRepo.getAll()).data!.single.id;
+      notifService.failCancels = true;
+      notifService.scheduled.clear();
+
+      // The re-arm reuses the session-derived notification id, replacing
+      // the old alarm, so the stale cancel does not leave a stale alarm.
+      final newTime = DateTime.now().add(const Duration(days: 5));
+      final result = await svc.rescheduleLesson(
+        sessionId: sessionId,
+        newStartTime: newTime,
+        durationMinutes: 45,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(notifService.scheduled, hasLength(1));
+      expect(notifService.scheduled.single.startTime, newTime);
+    });
+
+    test('cancelLessonReminderFor cancels the OS reminder without touching the session', () async {
+      final futureTime = DateTime.now().add(const Duration(days: 1));
+      await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: futureTime,
+      );
+
+      final sessionId = (await sessionRepo.getAll()).data!.single.id;
+      final before = (await sessionRepo.getAll()).data!.single;
+      notifService.cancelled.clear();
+
+      final result = await svc.cancelLessonReminderFor(sessionId);
+
+      expect(result.data, isTrue);
+      // The OS one-shot is cancelled...
+      expect(notifService.cancelled, [sessionId]);
+      // ...but the lesson itself is untouched: not cancelled, flag intact.
+      final saved = (await sessionRepo.getAll()).data!.single;
+      expect(saved.status, before.status);
+      expect(saved.reminderScheduled, isTrue);
+    });
+
+    test('cancelLessonReminderFor reports false without a notificationService', () async {
+      final svcNoNs = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: FakeSessionRepository(),
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+      );
+
+      final result = await svcNoNs.cancelLessonReminderFor('some-session');
+
+      expect(result.data, isFalse);
+      expect(result.isSuccess, isTrue);
     });
 
     test('scheduleLesson without notificationService does not arm reminders', () async {

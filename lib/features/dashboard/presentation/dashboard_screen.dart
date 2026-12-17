@@ -41,6 +41,7 @@ import 'package:studyking/features/flashcards/providers/flashcard_providers.dart
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/services/mastery_remaining_lessons_estimator.dart';
 import 'package:studyking/features/planner/presentation/widgets/syllabus_progress_card.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class DashboardScreen extends ConsumerStatefulWidget {
@@ -286,6 +287,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     }
                                   : null,
                               lastPracticeSession: lastFocusSession,
+                              topicTitles: ref
+                                      .watch(topicTitlesProvider)
+                                      .valueOrNull ??
+                                  const {},
                             ),
                           ),
                           DirectionalChevron(

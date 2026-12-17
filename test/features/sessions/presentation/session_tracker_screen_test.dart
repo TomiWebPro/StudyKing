@@ -7,12 +7,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/data/hive_initializer.dart';
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
+import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
-import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController;
-import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider;
+import 'package:studyking/core/providers/service_providers.dart'
+    show instrumentationServiceProvider, masteryImprovementTrackerProvider, studentIdServiceProvider;
+import 'package:studyking/core/services/instrumentation_service.dart';
+import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart'
+    show masteryGraphServiceProvider;
 import 'package:studyking/features/sessions/presentation/session_tracker_screen.dart';
 import 'package:studyking/features/sessions/presentation/widgets/session_analytics.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -95,7 +106,6 @@ class _FakeSubjectRepository extends SubjectRepository {
 
   @override
   Future<Result<List<Subject>>> getAll() async => Result.success(List<Subject>.from(_subjects));
-
   @override
   Future<Result<void>> save(String key, Subject subject) async {
     _subjects.add(subject);
@@ -121,12 +131,84 @@ class _FakeSubjectRepository extends SubjectRepository {
   Future<Result<void>> init() async => Result.success(null);
 }
 
+/// Reports the first [failures] reads as Result.failure (box error), then
+/// succeeds with [subjectsAfterRetry] - the real repository never throws for
+/// box errors, it returns a failed Result (#1664).
+class _FailingSubjectRepository extends SubjectRepository {
+  int failures = 1;
+  static final List<Subject> subjectsAfterRetry = [Subject(id: 's1', name: 'Math')];
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Subject>>> getAll() async {
+    if (failures > 0) {
+      failures--;
+      return Result.failure('subjects box unavailable');
+    }
+    return Result.success(List<Subject>.from(subjectsAfterRetry));
+  }
+}
+
 class _FakeStudentIdService extends StudentIdService {
   @override
   Result<String> getStudentId() => Result.success('test-student');
 
   @override
   Future<void> init() async {}
+}
+
+/// In-memory Hive box for the mastery-improvement tracker: records every
+/// persisted metric without needing Hive adapters or disk I/O.
+class _RecordingBox implements Box<dynamic> {
+  final List<dynamic> added = [];
+
+  @override
+  Iterable<dynamic> get values => added;
+
+  @override
+  Future<int> add(dynamic value) async {
+    added.add(value);
+    return added.length - 1;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Mastery repository whose accuracy changes between reads, simulating a
+/// student whose accuracy changed while practising between two sessions.
+class _ChangingAccuracyMasteryRepository extends MasteryGraphRepository {
+  int calls = 0;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<MasteryState>> getMasteryState(String studentId, String topicId,
+      {String? subjectId}) async {
+    calls++;
+    final accuracy = calls == 1 ? 0.5 : 0.8;
+    final state = MasteryState.initial(studentId: studentId, topicId: topicId)
+        .copyWith(accuracy: accuracy, readinessScore: accuracy);
+    return Result.success(state);
+  }
+}
+
+/// Mastery service exposing one weak topic, so the end-of-session path has
+/// something to instrument.
+class _FakeMasteryGraphService extends MasteryGraphService {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<MasteryState>>> getWeakTopics(String studentId,
+      {String? subjectId}) async {
+    return Result.success([
+      MasteryState.initial(studentId: studentId, topicId: 'topic1'),
+    ]);
+  }
 }
 
 class _FakeSettingsRepository extends SettingsRepository {
@@ -145,11 +227,15 @@ class _FakeSettingsRepository extends SettingsRepository {
       Result.success(null);
 }
 
-Widget _buildTestApp(_FakeSessionRepository repository, {TestNavigatorObserver? navigatorObserver}) {
+Widget _buildTestApp(
+  _FakeSessionRepository repository, {
+  TestNavigatorObserver? navigatorObserver,
+  SubjectRepository? subjectRepository,
+}) {
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
-      subjectRepositoryProvider.overrideWithValue(_FakeSubjectRepository()),
+      subjectRepositoryProvider.overrideWithValue(subjectRepository ?? _FakeSubjectRepository()),
       studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
     ],
     child: MaterialApp(
@@ -185,6 +271,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows loading indicator initially', (tester) async {
@@ -224,6 +311,25 @@ void main() {
 
       expect(find.text('An error occurred. Please try again.'), findsNothing);
       expect(find.text('No sessions yet'), findsOneWidget);
+    });
+
+    testWidgets('failed subject read shows retry message instead of hiding the picker (#1664)', (tester) async {
+      final repo = _FakeSessionRepository();
+      final subjectRepo = _FailingSubjectRepository();
+      await tester.pumpWidget(_buildTestApp(repo, subjectRepository: subjectRepo));
+      await tester.pumpAndSettle();
+
+      // SubjectRepository.getAll reports box errors as Result.failure,
+      // not a throw: the retry snackbar must appear for that path too.
+      expect(find.text('Failed to load subjects'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+
+      // Retrying after the transient failure brings the picker back.
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Failed to load subjects'), findsNothing);
+      expect(find.text('Math'), findsOneWidget);
     });
 
     testWidgets('loads sessions and shows recent entries', (tester) async {
@@ -461,6 +567,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('calculates streak for consecutive days', (tester) async {
@@ -626,6 +733,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('skip creates session with zero stats', (tester) async {
@@ -655,12 +763,143 @@ void main() {
     });
   });
 
+  group('SessionTrackerScreen - Shared instrumentation (#2448)', () {
+    setUp(() {
+      final binding = TestWidgetsFlutterBinding.ensureInitialized();
+      final view = binding.platformDispatcher.implicitView!;
+      view.physicalSize = const Size(1080, 2400);
+      view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
+    });
+
+    testWidgets(
+        'two ended sessions with changed accuracy persist one improvement metric',
+        (tester) async {
+      // Pre-open the plan box so the end-of-session plan-adherence block
+      // completes inside the fake-async test zone (a real box open would
+      // wait on platform storage forever). runAsync runs it in the real zone.
+      await tester.runAsync(() async {
+        HiveInitializer.registerAdapters();
+        await Hive.openBox<PersonalLearningPlan>(HiveBoxNames.learningPlans);
+      });
+
+      final repo = _FakeSessionRepository();
+      final recordingBox = _RecordingBox();
+      final tracker = MasteryImprovementTracker(box: recordingBox);
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
+          subjectRepositoryProvider.overrideWithValue(_FakeSubjectRepository()),
+          studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
+          masteryImprovementTrackerProvider.overrideWithValue(tracker),
+          masteryGraphServiceProvider.overrideWithValue(_FakeMasteryGraphService()),
+          instrumentationServiceProvider.overrideWith((ref) => InstrumentationService(
+                repository: _ChangingAccuracyMasteryRepository(),
+                improvementTracker: ref.watch(masteryImprovementTrackerProvider),
+              )),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: SessionTrackerScreen(
+            sessionRepository: repo,
+            fixedStudentId: 'test-student',
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      Future<void> endSession() async {
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Start'));
+        await tester.pump();
+        expect(find.widgetWithText(ElevatedButton, 'End'), findsOneWidget,
+            reason: 'session must be tracking before End is tapped');
+        await tester.tap(find.widgetWithText(ElevatedButton, 'End'));
+        await tester.pumpAndSettle();
+        expect(find.text('Session Complete'), findsOneWidget,
+            reason: 'End must open the session complete dialog');
+        await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+        await tester.pumpAndSettle();
+      }
+
+      await endSession();
+      expect(recordingBox.added, isEmpty,
+          reason: 'the first state is only remembered, not persisted');
+
+      await endSession();
+      expect(recordingBox.added, hasLength(1),
+          reason: 'the second session must compare against the shared tracker state');
+      expect(
+        (recordingBox.added.single as MasteryImprovementMetric).studentId,
+        'test-student',
+      );
+    });
+  });
+
+  group('SessionTrackerScreen - Analytics subject breakdown (#1890)', () {
+    setUp(() {
+      final binding = TestWidgetsFlutterBinding.ensureInitialized();
+      final view = binding.platformDispatcher.implicitView!;
+      view.physicalSize = const Size(1080, 2400);
+      view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
+    });
+
+    testWidgets('shows subject names for the per-subject study time',
+        (tester) async {
+      final now = DateTime.now();
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 'a',
+          studentId: 'test-student',
+          subjectId: 'math',
+          startTime: now,
+          actualDurationMs: 1200000,
+          completed: true,
+          status: SessionStatus.completed,
+        ),
+      ]);
+      final subjects = _FakeSubjectRepository(subjects: [
+        Subject(id: 'math', name: 'Mathematics'),
+      ]);
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
+          subjectRepositoryProvider.overrideWithValue(subjects),
+          studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: SessionTrackerScreen(
+            sessionRepository: repo,
+            fixedStudentId: 'test-student',
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Study Time by Subject'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(SessionAnalyticsWidget),
+          matching: find.text('Mathematics'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('20m 0s'), findsAtLeastNWidgets(1));
+    });
+  });
+
   group('SessionTrackerScreen - Timer display', () {
     setUp(() {
       final binding = TestWidgetsFlutterBinding.ensureInitialized();
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows current session after start', (tester) async {
@@ -682,6 +921,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('disposes without error', (tester) async {
@@ -716,6 +956,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('end session does not crash when plan/mastery services unavailable', (tester) async {
@@ -744,6 +985,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows validation error for non-numeric input', (tester) async {
@@ -845,6 +1087,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('double tap on End persists exactly one session', (tester) async {

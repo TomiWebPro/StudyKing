@@ -122,6 +122,8 @@ class FakeTopicRepository extends TopicRepository {
 
   void addTopic(Topic topic) => _topics[topic.id] = topic;
 
+  void removeTopic(String id) => _topics.remove(id);
+
   @override
   Future<Result<void>> init() async {
     return Result.success(null);
@@ -136,6 +138,23 @@ class FakeTopicRepository extends TopicRepository {
   @override
   Future<Result<List<Topic>>> getAll() async =>
       Result.success(_topics.values.toList());
+}
+
+/// A [FakeTopicRepository] pre-seeded with `topicId -> subjectId` entries, so
+/// tools that resolve LLM-supplied topic ids (e.g. ScheduleLessonTool) can be
+/// wired in integration tests without repeating [Topic] boilerplate.
+FakeTopicRepository seededTopicRepository(Map<String, String> topicToSubject) {
+  final repo = FakeTopicRepository();
+  topicToSubject.forEach((topicId, subjectId) {
+    repo.addTopic(Topic(
+      id: topicId,
+      subjectId: subjectId,
+      title: topicId,
+      description: '',
+      syllabusText: '',
+    ));
+  });
+  return repo;
 }
 
 class FakeRoadmapRepository extends RoadmapRepository {

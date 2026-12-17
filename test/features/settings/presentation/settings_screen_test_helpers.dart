@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
@@ -33,6 +34,9 @@ class FakeSettingsRepository implements SettingsRepository {
   SettingsBox settings = SettingsBox();
   bool _shouldThrow = false;
   bool failUpdateSettings = false;
+
+  @override
+  void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
 
   void setThrowOnGetSettings(bool shouldThrow) {
     _shouldThrow = shouldThrow;
@@ -107,6 +111,7 @@ final fakeRepo = FakeSettingsRepository();
 class FakeLlmTaskManager extends LlmTaskManager {
   final List<LlmTask> _overrideTasks;
   final List<LlmTask> _overrideActiveTasks;
+  final List<VoidCallback> _fakeListeners = [];
 
   FakeLlmTaskManager({List<LlmTask>? tasks, List<LlmTask>? activeTasks})
       : _overrideTasks = tasks ?? [],
@@ -120,6 +125,30 @@ class FakeLlmTaskManager extends LlmTaskManager {
 
   @override
   List<LlmTask> get activeTasks => _overrideActiveTasks;
+
+  @override
+  void addListener(VoidCallback listener) => _fakeListeners.add(listener);
+
+  @override
+  void removeListener(VoidCallback listener) => _fakeListeners.remove(listener);
+
+  /// Replaces the task lists and notifies listeners like a real lifecycle
+  /// change would, so widget tests can assert reactive UI updates (#1559).
+  void setTasks({List<LlmTask>? tasks, List<LlmTask>? activeTasks}) {
+    if (tasks != null) {
+      _overrideTasks
+        ..clear()
+        ..addAll(tasks);
+    }
+    if (activeTasks != null) {
+      _overrideActiveTasks
+        ..clear()
+        ..addAll(activeTasks);
+    }
+    for (final listener in List<VoidCallback>.of(_fakeListeners)) {
+      listener();
+    }
+  }
 }
 
 class FakeLlmUsageMeter extends LlmUsageMeter {
@@ -174,6 +203,9 @@ class FakeLlmUsageMeter extends LlmUsageMeter {
 
 class FakeSecureApiKeyService extends SecureApiKeyService {
   bool clearAllCalled = false;
+  String? savedApiKey;
+  String? savedBackupApiKey;
+  bool failSaves = false;
 
   FakeSecureApiKeyService() : super();
 
@@ -184,26 +216,39 @@ class FakeSecureApiKeyService extends SecureApiKeyService {
   }
 
   @override
-  Future<Result<void>> saveApiKey(String key) async => Result.success(null);
+  Future<Result<void>> saveApiKey(String key) async {
+    savedApiKey = key;
+    return failSaves
+        ? Result.failure('Simulated secure save failure')
+        : Result.success(null);
+  }
   @override
   Future<Result<String>> getApiKey() async => Result.success('');
   @override
-  Future<Result<void>> saveBackupApiKey(String key) async => Result.success(null);
+  Future<Result<void>> saveBackupApiKey(String key) async {
+    savedBackupApiKey = key;
+    return failSaves
+        ? Result.failure('Simulated secure backup save failure')
+        : Result.success(null);
+  }
   @override
   Future<Result<String>> getBackupApiKey() async => Result.success('');
 }
 
 class FakeDataBackupService extends DataBackupService {
   bool exportAllDataCalled = false;
+  List<String> skippedBoxes = const [];
 
   @override
-  Map<String, List<Map<String, dynamic>>> collectAllBoxData() => {};
+  Result<BackupSnapshot> collectAllBoxData() => Result.success(
+        BackupSnapshot(boxData: {}, skippedBoxes: skippedBoxes),
+      );
 
   @override
   Future<Result<String>> exportAllData({
     required Map<String, List<Map<String, dynamic>>> boxData,
     String? filename,
-    String? outputDir,
+    BackupDirectory outputDir = BackupDirectory.temporary,
     bool compress = true,
     String? encryptionPassword,
   }) async {
@@ -218,8 +263,14 @@ class FakePrepBudgetRepository implements PrepBudgetRepository {
   int saveCallCount = 0;
   PrepBudget? lastSaved;
 
+  /// When set, [init] waits on it so a test can hold the initial load in
+  /// flight and assert the UI disables its controls meanwhile.
+  Completer<void>? initGate;
+
   @override
   Future<Result<void>> init() async {
+    final gate = initGate;
+    if (gate != null) await gate.future;
     if (shouldFail) return Result.failure('Simulated init failure');
     return Result.success(null);
   }
@@ -676,4 +727,22 @@ class TimeoutSettingsHttpOverride extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) =>
       _FakeHttpClient(200, '', hang: true);
+}
+
+/// Serves [responses] in order, one per created [HttpClient], repeating the
+/// last response once exhausted. Useful for testing retry flows where the
+/// first request fails and the next one must succeed.
+class SequenceSettingsHttpOverride extends HttpOverrides {
+  SequenceSettingsHttpOverride(this.responses);
+
+  final List<MapEntry<int, String>> responses;
+  int _next = 0;
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    final index = _next < responses.length ? _next : responses.length - 1;
+    final response = responses[index];
+    _next++;
+    return _FakeHttpClient(response.key, response.value);
+  }
 }
