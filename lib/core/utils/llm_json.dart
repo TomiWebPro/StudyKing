@@ -136,6 +136,58 @@ class LlmJson {
     return Result.success(parsed);
   }
 
+  /// Reads [key] from an untrusted LLM JSON object as a String.
+  ///
+  /// Absent/null yields null. A value of the wrong type is logged, recorded
+  /// in [errors] (when given) and treated as absent, so a caller can reject
+  /// the item instead of crashing on a cast.
+  static String? stringField(
+    Map<String, dynamic> json,
+    String key, {
+    required String context,
+    List<String>? errors,
+  }) {
+    final value = json[key];
+    if (value == null || value is String) return value as String?;
+    final problem = 'field "$key" was ${value.runtimeType}, expected String';
+    _logger.w('$context: $problem');
+    errors?.add(problem);
+    return null;
+  }
+
+  /// Reads [key] from an untrusted LLM JSON object as a list of strings.
+  ///
+  /// Absent/null yields an empty list. A non-list value, or a list element
+  /// that is not a String, is logged and recorded in [errors] (when given);
+  /// the string elements are kept so the caller sees the whole problem list.
+  static List<String> stringListField(
+    Map<String, dynamic> json,
+    String key, {
+    required String context,
+    List<String>? errors,
+  }) {
+    final value = json[key];
+    if (value == null) return const [];
+    if (value is! List) {
+      final problem = 'field "$key" was ${value.runtimeType}, expected List';
+      _logger.w('$context: $problem');
+      errors?.add(problem);
+      return const [];
+    }
+    final strings = <String>[];
+    for (final element in value) {
+      if (element is String) {
+        strings.add(element);
+      } else {
+        final problem =
+            'field "$key" contained ${element.runtimeType}, expected String';
+        _logger.w('$context: $problem');
+        errors?.add(problem);
+      }
+    }
+    return strings;
+  }
+
   static Result<List<dynamic>> _itemsFromMap(
     Map<String, dynamic> value, {
     required String itemsKey,

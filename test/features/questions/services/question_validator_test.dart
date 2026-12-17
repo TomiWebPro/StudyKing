@@ -78,6 +78,66 @@ void main() {
         }, extraValidator: (_) => false);
         expect(reasons, contains('rejected by extra validator'));
       });
+
+      // #2156: mistyped LLM fields must be rejected by the rules, never
+      // thrown out of a cast (which used to discard the whole batch).
+      test('options delivered as a string are rejected, not thrown', () {
+        final reasons = validator.validateData({
+          'text': 'What is 2 + 2?',
+          'type': 'singleChoice',
+          'correctAnswer': '4',
+          'options': 'A,B',
+          'explanation': 'Because.',
+        });
+        expect(reasons, contains('fewer than 2 options'));
+      });
+
+      test('options containing non-strings are rejected, not thrown', () {
+        final reasons = validator.validateData({
+          'text': 'What is 2 + 2?',
+          'type': 'singleChoice',
+          'correctAnswer': '4',
+          'options': [1, 2],
+          'explanation': 'Because.',
+        });
+        expect(reasons, contains('fewer than 2 options'));
+      });
+
+      test('a numeric explanation is rejected, not thrown', () {
+        final reasons = validator.validateData({
+          'text': 'What is 2 + 2?',
+          'type': 'singleChoice',
+          'correctAnswer': '4',
+          'options': ['3', '4'],
+          'explanation': 42,
+        });
+        expect(reasons, contains('empty explanation'));
+      });
+
+      test('acceptable answers containing non-strings are rejected, not thrown',
+          () {
+        final reasons = validator.validateData({
+          'text': 'What is 2 + 2?',
+          'type': 'typedAnswer',
+          'correctAnswer': '',
+          'acceptableAnswers': ['ok', 42],
+          'explanation': 'Because.',
+        });
+        // A list element that is not a String is not a usable answer; the
+        // remaining strings are kept, so 'ok' still satisfies the key rule.
+        expect(reasons, isEmpty);
+      });
+
+      test('a numeric type falls back to the default type, not a throw', () {
+        final reasons = validator.validateData({
+          'text': 'What is 2 + 2?',
+          'type': 7,
+          'correctAnswer': '4',
+          'options': ['3', '4'],
+          'explanation': 'Because.',
+        });
+        expect(reasons, isEmpty);
+      });
     });
 
     group('validateQuestion (persisted-question rules)', () {

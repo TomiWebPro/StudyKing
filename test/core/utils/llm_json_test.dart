@@ -190,6 +190,86 @@ void main() {
     });
   });
 
+  group('LlmJson typed fields', () {
+    test('stringField returns a String and null for absent fields', () {
+      final errors = <String>[];
+      final json = <String, dynamic>{'text': 'What is 2 + 2?'};
+
+      expect(
+        LlmJson.stringField(json, 'text', context: 'test', errors: errors),
+        'What is 2 + 2?',
+      );
+      expect(
+        LlmJson.stringField(json, 'explanation', context: 'test', errors: errors),
+        isNull,
+      );
+      expect(errors, isEmpty);
+    });
+
+    test('stringField records a mistyped field instead of casting', () {
+      final errors = <String>[];
+
+      expect(
+        LlmJson.stringField(
+          <String, dynamic>{'explanation': 42},
+          'explanation',
+          context: 'test',
+          errors: errors,
+        ),
+        isNull,
+      );
+      expect(errors, hasLength(1));
+      expect(errors.single, contains('expected String'));
+    });
+
+    test('stringListField keeps strings and records non-string elements', () {
+      final errors = <String>[];
+
+      expect(
+        LlmJson.stringListField(
+          <String, dynamic>{'options': ['a', 2, 'b']},
+          'options',
+          context: 'test',
+          errors: errors,
+        ),
+        equals(['a', 'b']),
+      );
+      expect(errors, hasLength(1));
+      expect(errors.single, contains('expected String'));
+    });
+
+    test('stringListField records a non-list field and returns empty', () {
+      final errors = <String>[];
+
+      expect(
+        LlmJson.stringListField(
+          <String, dynamic>{'options': 'A,B'},
+          'options',
+          context: 'test',
+          errors: errors,
+        ),
+        isEmpty,
+      );
+      expect(errors, hasLength(1));
+      expect(errors.single, contains('expected List'));
+    });
+
+    test('stringListField treats an absent field as empty', () {
+      final errors = <String>[];
+
+      expect(
+        LlmJson.stringListField(
+          <String, dynamic>{},
+          'acceptableAnswers',
+          context: 'test',
+          errors: errors,
+        ),
+        isEmpty,
+      );
+      expect(errors, isEmpty);
+    });
+  });
+
   group('LlmJson.mapItems', () {
     test('keeps valid items and counts one bad item', () {
       final result = LlmJson.mapItems<int>(

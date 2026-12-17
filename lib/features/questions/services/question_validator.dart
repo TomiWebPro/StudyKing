@@ -51,10 +51,15 @@ class QuestionValidator {
   }) {
     final reasons = <String>[];
 
-    final text = qData['text'] as String? ?? '';
+    // LLM data is untrusted (#2156): every read is total (`is` + whereType)
+    // so a mistyped field is rejected by the rules below, never thrown out of
+    // a cast. [GeneratedQuestion.fromLlm] additionally logs each mistyped
+    // field before validating.
+    final text = qData['text'] is String ? qData['text'] as String : '';
     if (text.normalized.isEmpty) reasons.add('empty text');
 
-    final typeStr = qData['type'] as String? ?? 'singleChoice';
+    final typeStr =
+        qData['type'] is String ? qData['type'] as String : 'singleChoice';
     if (!allowedTypes.contains(typeStr)) {
       reasons.add('disallowed type: $typeStr');
     }
@@ -65,16 +70,19 @@ class QuestionValidator {
     } else {
       reasons.addAll(_answerKeyReasons(
         type: questionType,
-        correctAnswer: qData['correctAnswer'] as String? ?? '',
+        correctAnswer:
+            qData['correctAnswer'] is String ? qData['correctAnswer'] as String : '',
         acceptableAnswers: qData['acceptableAnswers'] is List
             ? (qData['acceptableAnswers'] as List).whereType<String>().toList()
             : const [],
-        options:
-            (qData['options'] as List<dynamic>?)?.cast<String>() ?? const [],
+        options: qData['options'] is List
+            ? (qData['options'] as List).whereType<String>().toList()
+            : const [],
       ));
     }
 
-    final explanation = qData['explanation'] as String? ?? '';
+    final explanation =
+        qData['explanation'] is String ? qData['explanation'] as String : '';
     if (explanation.normalized.isEmpty) reasons.add('empty explanation');
 
     if (extraValidator != null && !extraValidator(qData)) {
