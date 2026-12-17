@@ -471,9 +471,11 @@ class _FixedJobsBulkService extends BulkIngestionService {
   List<BulkIngestionJob> get jobs => List.unmodifiable(_fixedJobs);
 }
 
-/// A [FilePickerPlatform] fake that returns a configurable number of files.
+/// A [FilePickerPlatform] fake that returns a configurable number of files
+/// and records the extensions the screen offered to the picker.
 class _FakeMultiFilePicker extends FilePickerPlatform {
   final int fileCount;
+  List<String>? lastAllowedExtensions;
 
   _FakeMultiFilePicker(this.fileCount);
 
@@ -492,6 +494,7 @@ class _FakeMultiFilePicker extends FilePickerPlatform {
     bool readSequential = false,
     bool cancelUploadOnWindowBlur = true,
   }) async {
+    lastAllowedExtensions = allowedExtensions;
     return FilePickerResult(
       List.generate(fileCount, (i) => PlatformFile(
             path: '/test/file_$i.pdf',
@@ -1271,6 +1274,39 @@ void main() {
         await tester.pumpAndSettle(const Duration(seconds: 5));
 
         expect(find.text('Upload Content'), findsAtLeastNWidgets(1));
+      });
+    });
+
+    group('file picker extensions (#2157)', () {
+      testWidgets(
+          'picker offers every extractor-supported extension and the '
+          'document formats route to the document extractor', (tester) async {
+        final picker = _FakeMultiFilePicker(1);
+        final previous = FilePickerPlatform.instance;
+        FilePickerPlatform.instance = picker;
+        addTearDown(() => FilePickerPlatform.instance = previous);
+
+        await tester.pumpWidget(_buildWidget());
+        await tester.pump();
+        await tester.ensureVisible(find.text('File'));
+        await tester.pump();
+        await tester.tap(find.text('File'));
+        await tester.pumpAndSettle();
+
+        // The picker must offer exactly the extensions declared as supported
+        // (kept in sync with docs/features/ingestion.md and DocumentExtractor).
+        expect(picker.lastAllowedExtensions,
+            UploadScreen.supportedFileExtensions);
+        // Formats documented as extracted (xlsx, pptx) plus the other
+        // office formats with extractors (odt, rtf) are selectable and must
+        // reach the document extractor rather than the plain-text path.
+        for (final ext in ['xlsx', 'pptx', 'odt', 'rtf']) {
+          expect(picker.lastAllowedExtensions, contains(ext));
+          expect(
+            UploadScreen.inferSourceType('sample.$ext'),
+            SourceType.document,
+          );
+        }
       });
     });
 

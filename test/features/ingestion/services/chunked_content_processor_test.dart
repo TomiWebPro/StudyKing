@@ -186,8 +186,38 @@ void main() {
       expect(processor.failedChunkCount, 9);
     });
 
-    test('vote ties resolve deterministically by topic name (#2337)', () async {
+    test('keeps each chunk\'s own topic alongside the winning topic '
+        '(#2232)', () async {
       final processor = ChunkedContentProcessor(
+        llmService: _ContentBasedLlmService({
+          'first bio chunk': 'Biology',
+          'chem chunk': 'Chemistry',
+          'second bio chunk': 'Biology',
+        }),
+        localeName: 'en',
+        maxRetryAttempts: 0,
+        retryInitialDelay: Duration.zero,
+      );
+      final chunks = [
+        SourceChunk(chunkIndex: 0, text: 'first bio chunk'),
+        SourceChunk(chunkIndex: 1, text: 'chem chunk'),
+        SourceChunk(chunkIndex: 2, text: 'second bio chunk'),
+      ];
+
+      final result = await processor.classifyChunks(
+        chunks: chunks,
+        possibleTopics: ['Biology', 'Chemistry'],
+        modelId: 'm',
+        subjectId: '',
+      );
+
+      expect(result.topicId, 'Biology');
+      // Per-chunk answers survive instead of collapsing to the winner, so
+      // the pipeline can tag each question with its chunk's topic.
+      expect(result.chunkTopics, ['Biology', 'Chemistry', 'Biology']);
+    });
+
+    test('vote ties resolve deterministically by topic name (#2337)', () async {      final processor = ChunkedContentProcessor(
         llmService: _ContentBasedLlmService({
           'chem chunk': 'Chemistry',
           'bio chunk': 'Biology',
