@@ -562,8 +562,11 @@ class EngagementScheduler {
           continue;
         }
         final diff = lesson.startTime.difference(now);
-        if (diff.inMinutes <= 0) {
-          // The reminder window has passed; drop the key so the
+        // Compare the Duration itself, not diff.inMinutes: inMinutes
+        // truncates toward zero, so a lesson 30-59 s away would read as
+        // 0 and be dropped as if its window had already passed (#1721).
+        if (diff <= Duration.zero) {
+          // The lesson has already started; drop the key so the
           // tracked set does not grow without bound.
           _forgetNotifiedLesson(lesson.id);
           continue;
