@@ -399,6 +399,7 @@ MentorService createMentorService({
   EngagementNudgeRepository? nudgeRepo,
   SessionRepository? sessionRepository,
   SourceRepository? sourceRepository,
+  ConversationRepository? conversationRepo,
   LongTermMemory? longTermMemory,
   LlmAgent? agent,
   MentorPlanningIntentResolver? planningIntentResolver,
@@ -433,6 +434,7 @@ MentorService createMentorService({
     nudgeRepo: nudgeRepo ?? _FakeNudgeRepo(),
     sessionRepository: sessionRepository ?? _FakeSessionRepo(),
     sourceRepository: sourceRepository,
+    conversationRepo: conversationRepo,
     modelId: modelId,
     studentId: studentId,
     localeName: localeName,
@@ -441,6 +443,32 @@ MentorService createMentorService({
     agent: agent,
     planningIntentResolver: planningIntentResolver,
   );
+}
+
+/// In-memory conversation store with Hive `put` semantics, so a second
+/// [MentorService] built on it sees what the first one persisted.
+class _InMemoryConversationRepository extends ConversationRepository {
+  final Map<String, ConversationMessage> _store = {};
+
+  @override
+  Future<Result<void>> saveMessage(ConversationMessage message) async {
+    _store[message.id] = message;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<ConversationMessage>>> getSessionMessages(
+      String sessionId) async {
+    final stored = _store.values.where((m) => m.sessionId == sessionId).toList()
+      ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+    return Result.success(stored);
+  }
+
+  @override
+  Future<Result<void>> deleteMessage(String id) async {
+    _store.remove(id);
+    return Result.success(null);
+  }
 }
 
 class _FakeNudgeRepo extends EngagementNudgeRepository {
@@ -642,6 +670,24 @@ void main() {
       test('memory is a ConversationMemory', () {
         final service = createMentorService();
         expect(service.memory, isA<ConversationMemory>());
+      });
+
+      test('conversation history survives a service re-creation (#665)',
+          () async {
+        final repo = _InMemoryConversationRepository();
+        final first = createMentorService(conversationRepo: repo);
+        await first.initialize();
+        await first.memory.addUserMessage('Plan my week please');
+        await first.memory.addAssistantMessage('Here is a plan');
+
+        final second = createMentorService(conversationRepo: repo);
+        final init = await second.initialize();
+
+        expect(init.isSuccess, isTrue);
+        expect(
+          second.memory.messages.map((m) => m.content),
+          ['Plan my week please', 'Here is a plan'],
+        );
       });
     });
 
