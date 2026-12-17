@@ -2464,6 +2464,66 @@ void main() {
         expect(notif.lessonReminders, isEmpty);
       });
 
+      test('a lesson inside its final minute is reminded, exactly once', () async {
+        // Regression (#1721): diff.inMinutes truncates 30-59 s to 0, so an
+        // imminent lesson used to be dropped as if its window had passed.
+        final planner = _FakePlannerService()
+          ..lessons.add(Session(
+            id: 'lesson-imminent',
+            studentId: 'test-student',
+            topicId: 'lesson-imminent',
+            startTime: DateTime.now().add(const Duration(seconds: 30)),
+            status: SessionStatus.planned,
+          ));
+        final notif = _LessonReminderRecordingNotificationService();
+        final scheduler = lessonScheduler(
+          plannerService: planner,
+          notificationService: notif,
+        );
+
+        await scheduler.runDailyChecksNow();
+        await scheduler.runDailyChecksNow();
+
+        expect(notif.lessonReminders, hasLength(1));
+        expect(notif.lessonReminders.single.lessonTitle, 'lesson-imminent');
+      });
+
+      test('a started lesson is skipped and its dedupe key dropped', () async {
+        final startInWindow = DateTime.now().add(const Duration(minutes: 20));
+        final planner = _FakePlannerService()
+          ..lessons.add(Session(
+            id: 'lesson-started',
+            studentId: 'test-student',
+            topicId: 'lesson-started',
+            startTime: startInWindow,
+            status: SessionStatus.planned,
+          ));
+        final notif = _LessonReminderRecordingNotificationService();
+        final scheduler = lessonScheduler(
+          plannerService: planner,
+          notificationService: notif,
+        );
+
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+
+        // The lesson starts: a past start time must be skipped, and the
+        // dedupe key is dropped so the tracked set stays bounded.
+        planner.lessons[0] = planner.lessons.single.copyWith(
+          startTime: DateTime.now().subtract(const Duration(minutes: 1)),
+        );
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+
+        // Rescheduled back into the window at the original start: the
+        // dropped key means it can be reminded again.
+        planner.lessons[0] = planner.lessons.single.copyWith(
+          startTime: startInWindow,
+        );
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(2));
+      });
+
       test('a rescheduled lesson is reminded again when its new window '
           'arrives', () async {
         // Regression (#723): the dedupe key was the bare lesson id and

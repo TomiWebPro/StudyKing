@@ -287,6 +287,7 @@ void main() {
           title: 'T',
           body: 'B',
           remindAt: const TimeOfDay(hour: 9, minute: 30),
+          payload: 'daily_reminder',
         );
 
         expect(result.isSuccess, isTrue);
@@ -301,6 +302,13 @@ void main() {
         final periodicArgs =
             periodicCalls.single.arguments as Map<Object?, Object?>;
         expect(periodicArgs['repeatInterval'], RepeatInterval.daily.index);
+        // The fallback must preserve the caller payload (#1687): a
+        // reminder armed through it would otherwise carry no tap payload.
+        final zonedArgs = notificationCalls
+            .singleWhere((c) => c.method == 'zonedSchedule')
+            .arguments as Map<Object?, Object?>;
+        expect(periodicArgs['payload'], 'daily_reminder');
+        expect(periodicArgs['payload'], zonedArgs['payload']);
       });
     });
 
@@ -958,6 +966,33 @@ void main() {
           Duration(minutes: Timeouts.lessonReminderLeadMinutes),
         );
         expect(scheduled.isAfter(expectedPast), isTrue);
+      });
+
+      test('returns the armed id and cancelLessonReminder cancels exactly it',
+          () async {
+        final service = serviceWithLocalizations();
+        final lessonStart = DateTime.now().add(const Duration(hours: 2));
+
+        final result = await service.scheduleLessonReminder(
+          sessionId: 'test-session',
+          lessonTitle: 'Kinematics',
+          startTime: lessonStart,
+        );
+
+        expect(result.isSuccess, isTrue);
+        final armedId = result.data;
+        expect(
+          armedId,
+          NotificationService.lessonNotificationId('test-session'),
+        );
+
+        await service.cancelLessonReminder('test-session');
+
+        final cancelCalls =
+            notificationCalls.where((c) => c.method == 'cancel').toList();
+        expect(cancelCalls, hasLength(1));
+        final args = cancelCalls.single.arguments as Map<Object?, Object?>;
+        expect(args['id'], armedId);
       });
 
       test('returns failure when l10n is not set', () async {
