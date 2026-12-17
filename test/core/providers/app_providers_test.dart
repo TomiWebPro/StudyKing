@@ -308,14 +308,26 @@ void main() {
     group('updateStats', () {
       test('updates session count', () async {
         await controller.updateStats(sessionCount: 10);
+        expect(controller.currentState.totalSessionCount, equals(10));
+        expect(fakeRepo.currentSettings.totalSessionCount, equals(10));
       });
 
       test('updates study time', () async {
         await controller.updateStats(studyTimeMs: 3600000);
+        expect(controller.currentState.totalStudyTimeMs, equals(3600000));
+        expect(fakeRepo.currentSettings.totalStudyTimeMs, equals(3600000));
       });
 
       test('updates questions count', () async {
         await controller.updateStats(questions: 50);
+        expect(controller.currentState.totalQuestions, equals(50));
+        expect(fakeRepo.currentSettings.totalQuestions, equals(50));
+      });
+
+      test('does not change state when the repository fails', () async {
+        fakeRepo.shouldThrow = true;
+        await controller.updateStats(sessionCount: 10);
+        expect(controller.currentState.totalSessionCount, equals(0));
       });
     });
   });
@@ -398,6 +410,12 @@ class _FakeSettingsRepository implements SettingsRepository {
     int? questions,
   }) async {
     if (shouldThrow) return Result.failure('stats update error');
+    // Mirror the real repository: persist the stats into the settings box.
+    _settings = _settings.copyWith(
+      totalSessionCount: sessionCount,
+      totalStudyTimeMs: studyTimeMs,
+      totalQuestions: questions,
+    );
     return Result.success(null);
   }
 

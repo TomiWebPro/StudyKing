@@ -2048,10 +2048,37 @@ void main() {
     });
 
     group('settings-aware notification filtering', () {
-      test('updateSettings stores settings box reference', () {
-        final settings = SettingsBox(studyRemindersEnabled: false);
-        scheduler.updateSettings(settings);
-        // No assertion needed - verify no crash
+      test('updateSettings stores settings box reference', () async {
+        final notifications = _RecordingNotificationService();
+        final s = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notifications,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator:
+              _FakePlanAdherenceOrchestrator(adherenceRepo: _FakeAdherenceRepo()),
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        final result = await s.updateSettings(SettingsBox(
+          studyRemindersEnabled: true,
+          dailyReminderEnabled: true,
+          dailyReminderHour: 8,
+          dailyReminderMinute: 15,
+        ));
+
+        expect(result.isSuccess, isTrue);
+        // The stored box drives the OS reminder: armed at its persisted time.
+        expect(notifications.dailyReminders, hasLength(1));
+        expect(notifications.dailyReminders.single.hour, equals(8));
+        expect(notifications.dailyReminders.single.minute, equals(15));
       });
 
       test('master toggle suppresses overwork nudge when disabled', () async {

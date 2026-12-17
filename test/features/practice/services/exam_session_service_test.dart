@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -711,19 +712,34 @@ void main() {
     });
 
     test('dispose cancels timer and disposes notifiers', () {
-      final localService = ExamSessionService(
-        sessionRepo: sessionRepo,
-        studentIdService: FakeStudentIdService(),
-      );
-      final config = const ExamConfig(
-        durationMinutes: 30,
-        questionCount: 5,
-        subjectId: 'sub1',
-      );
-      localService.startExam(config);
+      fakeAsync((async) {
+        final localService = ExamSessionService(
+          sessionRepo: sessionRepo,
+          studentIdService: FakeStudentIdService(),
+        );
+        const config = ExamConfig(
+          durationMinutes: 30,
+          questionCount: 5,
+          subjectId: 'sub1',
+        );
+        localService.startExam(config);
+        async.flushMicrotasks();
 
-      localService.cancelExam();
-      localService.dispose();
+        localService.dispose();
+        // Elapsing past the timer period would throw if dispose left the
+        // periodic timer running against the disposed notifiers.
+        async.elapse(const Duration(seconds: 5));
+
+        // Disposed notifiers reject new listeners (ChangeNotifier contract).
+        expect(
+          () => localService.timeRemainingNotifier.addListener(() {}),
+          throwsFlutterError,
+        );
+        expect(
+          () => localService.examActiveNotifier.addListener(() {}),
+          throwsFlutterError,
+        );
+      });
     });
 
     test('ExamSessionService.dispose is safe to call once', () {

@@ -14,6 +14,8 @@ import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/subject_selection_screen.dart';
+import 'package:studyking/features/subjects/presentation/subject_form_widgets.dart';
+import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/routes/app_router.dart';
@@ -257,11 +259,23 @@ void main() {
       await tester.pumpWidget(_buildTestApp(repo));
       await tester.pumpAndSettle();
 
-      final inkwells = find.byType(InkWell);
-      if (inkwells.evaluate().length > 1) {
-        await tester.tap(inkwells.at(1));
-        await tester.pumpAndSettle();
-      }
+      SubjectColorSelector selector() => tester.widget<SubjectColorSelector>(
+            find.byType(SubjectColorSelector),
+          );
+
+      expect(selector().selectedColor, ColorUtils.defaultColorHex);
+
+      final colorChips = find.descendant(
+        of: find.byType(SubjectColorSelector),
+        matching: find.byType(InkWell),
+      );
+      expect(colorChips, findsAtLeastNWidgets(2));
+
+      await tester.tap(colorChips.at(1));
+      await tester.pumpAndSettle();
+
+      // The tapped chip's color became the form's selection.
+      expect(selector().selectedColor, ColorUtils.availableColors[1]);
     });
 
     testWidgets('shows error snackbar when save fails', (tester) async {

@@ -1857,6 +1857,8 @@ void main() {
         });
 
         test('skips already completed roadmaps', () async {
+          // The milestone is still open so, without the completed-status
+          // guard, linking the topic would complete it and save the roadmap.
           final roadmap = RoadmapModel(
             id: 'rm-completed',
             studentId: 'student1',
@@ -1868,15 +1870,24 @@ void main() {
                 title: 'Week 1',
                 deadline: DateTime.now(),
                 topicsCovered: ['topic-1'],
-                isCompleted: true,
+                isCompleted: false,
                 order: 1,
               ),
             ],
             status: 'completed',
           );
           await roadmapRepo.saveRoadmap(roadmap);
+          final savesBefore = roadmapRepo.saveCount;
 
-          await svc.linkDailyPlanToRoadmap('student1', ['topic-1']);
+          final result =
+              await svc.linkDailyPlanToRoadmap('student1', ['topic-1']);
+
+          expect(result.isSuccess, isTrue);
+          expect(
+            roadmapRepo.saveCount,
+            savesBefore,
+            reason: 'a completed roadmap must not be modified',
+          );
         });
       });
 

@@ -66,6 +66,13 @@ void main() {
     await tester.pumpWidget(_buildTestApp(
       PracticePerformanceCard(session: _createSession(topicBreakdown: topicBreakdown)),
     ));
+
+    // Each topic's legend label renders correct/total and accuracy.
+    expect(find.text('10/10 (100%)'), findsOneWidget);
+    expect(find.text('7/10 (70%)'), findsOneWidget);
+    // Mastery deltas render signed, one decimal.
+    expect(find.text('+5.0%'), findsOneWidget);
+    expect(find.text('-2.0%'), findsOneWidget);
   });
 
   testWidgets('compact mode hides mastery changes', (tester) async {
@@ -81,8 +88,17 @@ void main() {
       sessionType: FocusSessionType.spacedRepetition,
     );
 
+    // The full layout renders the mastery change...
+    await tester.pumpWidget(_buildTestApp(
+      PracticePerformanceCard(session: session),
+    ));
+    expect(find.textContaining('physics:'), findsOneWidget);
+
+    // ...compact mode hides it.
     await tester.pumpWidget(_buildTestApp(
       PracticePerformanceCard(session: session, compact: true),
     ));
+    expect(find.textContaining('physics:'), findsNothing);
+    expect(find.text('17/20'), findsOneWidget);
   });
 }

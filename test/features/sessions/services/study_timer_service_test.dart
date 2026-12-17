@@ -624,10 +624,33 @@ void main() {
       });
 
       test('removeOnTick unregisters callback', () {
-        final calls = <int>[];
-        void cb(int elapsed) => calls.add(elapsed);
-        service.addOnTick(cb);
-        service.removeOnTick(cb);
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        fakeAsync((async) {
+          final removedCalls = <int>[];
+          final keptCalls = <int>[];
+          void removed(int elapsed) => removedCalls.add(elapsed);
+          svc.addOnTick(removed);
+          svc.addOnTick(keptCalls.add);
+          svc.removeOnTick(removed);
+
+          svc.startSession(plannedDurationMinutes: 25);
+          async.flushMicrotasks();
+          clock.advance(const Duration(seconds: 2));
+          async.elapse(const Duration(seconds: 2));
+
+          expect(
+            keptCalls,
+            isNotEmpty,
+            reason: 'ticks must still reach registered callbacks',
+          );
+          expect(
+            removedCalls,
+            isEmpty,
+            reason: 'a removed callback must not fire on tick',
+          );
+          svc.dispose();
+        });
       });
 
       test('addOnTick and removeOnTick are idempotent', () {
