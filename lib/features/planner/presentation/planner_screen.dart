@@ -52,11 +52,14 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
       vsync: this,
       initialIndex: widget.initialTab,
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(plannerProvider.notifier).loadInitialData();
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(plannerProvider.notifier).loadAdditionalData();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      // Serialized on purpose: running both loads concurrently interleaved
+      // their state updates, so one load's error could be overwritten by the
+      // next load's assignment before it ever rendered (#2052).
+      final notifier = ref.read(plannerProvider.notifier);
+      await notifier.loadInitialData();
+      if (!mounted) return;
+      await notifier.loadAdditionalData();
     });
     _loadSubjects();
   }
