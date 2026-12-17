@@ -931,10 +931,8 @@ void main() {
 
         expect(executor.enqueuedPrepTools.length, 1);
         final captured = executor.enqueuedPrepTools.first;
-        expect(captured.estimatedInputTokens,
-            equals(BulkIngestionService.estimatedIngestionInputTokens));
-        expect(captured.estimatedOutputTokens,
-            equals(BulkIngestionService.estimatedIngestionOutputTokens));
+        expect(captured.estimatedInputTokens, greaterThan(0));
+        expect(captured.estimatedOutputTokens, greaterThan(0));
         expect(
           captured.estimatedInputTokens + captured.estimatedOutputTokens,
           greaterThan(0),
@@ -1019,10 +1017,8 @@ void main() {
         expect(retryCall.feature, PrepCategory.pdfIngestion.taskTypeKey);
         expect(retryCall.taskType, PrepCategory.pdfIngestion.taskTypeKey);
         expect(retryCall.subjectId, 'physics');
-        expect(retryCall.estimatedInputTokens,
-            equals(BulkIngestionService.estimatedIngestionInputTokens));
-        expect(retryCall.estimatedOutputTokens,
-            equals(BulkIngestionService.estimatedIngestionOutputTokens));
+        expect(retryCall.estimatedInputTokens, greaterThan(0));
+        expect(retryCall.estimatedOutputTokens, greaterThan(0));
       });
 
       test('manual retryJob uses prep-tool attribution', () async {

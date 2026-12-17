@@ -220,7 +220,8 @@ class AgentLoop {
       }
 
       if (iteration >= _maxIterations && finalContent.trim().isEmpty) {
-        finalContent = 'I completed the required actions. Is there anything else you need help with?';
+        finalContent =
+            'I completed the required actions. Is there anything else you need help with?';
       }
 
       // Aggregate tokens from LLM-service per-call tasks created during this
@@ -510,7 +511,8 @@ class AgentLoop {
       }
 
       if (iteration >= _maxIterations && finalContent.trim().isEmpty) {
-        finalContent = 'I completed the required actions. Is there anything else you need help with?';
+        finalContent =
+            'I completed the required actions. Is there anything else you need help with?';
         yield finalContent;
       }
 
@@ -766,6 +768,9 @@ class AgentLoop {
   ) async {
     assert(_idleExecutor != null, 'IdleExecutor must be wired to defer prep tools');
     final subjectId = args['subjectId'] as String?;
+    // Price the exact invocation being deferred through the tool's single
+    // estimator (shared TokenEstimator), never a default-count baseline.
+    final estimate = tool.estimateTokens(args);
     await _idleExecutor!.enqueuePrepTool(
       '$toolName (preparation)',
       () async {
@@ -778,8 +783,8 @@ class AgentLoop {
       feature: tool.prepCategory.taskTypeKey,
       taskType: tool.prepCategory.taskTypeKey,
       subjectId: subjectId,
-      estimatedInputTokens: tool.estimatedInputTokens,
-      estimatedOutputTokens: tool.estimatedOutputTokens,
+      estimatedInputTokens: estimate.input,
+      estimatedOutputTokens: estimate.output,
     );
     _logger.d('Deferred prep tool "$toolName" to IdleExecutor for off-period execution');
   }

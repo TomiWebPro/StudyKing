@@ -158,12 +158,16 @@ void main() {
         expect(params['required'], ['textContent']);
       });
 
-      test('estimated tokens are positive', () {
+      test('estimated tokens follow the document payload', () {
         final tool = IngestPdfToKbTool(llmService: fakeLlm, modelId: 'test');
-        expect(tool.estimatedInputTokens, greaterThan(0));
-        expect(tool.estimatedOutputTokens, greaterThan(0));
-        expect(tool.estimatedTotalTokens,
-            equals(tool.estimatedInputTokens + tool.estimatedOutputTokens));
+        final estimate = tool.estimateTokens({'textContent': 'a textbook page'});
+        expect(estimate.input, greaterThan(0));
+        expect(estimate.output, greaterThan(0));
+        expect(estimate.total, equals(estimate.input + estimate.output));
+        // The estimate describes the real payload: a longer document costs
+        // more than a short one (never a fixed per-feature constant).
+        final larger = tool.estimateTokens({'textContent': 'a textbook page' * 200});
+        expect(larger.total, greaterThan(estimate.total));
       });
 
       test('cpuClass is heavy', () {

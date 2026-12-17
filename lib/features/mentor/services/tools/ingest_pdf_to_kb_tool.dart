@@ -15,6 +15,7 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 
 /// Parse PDF / textbook / notes text into structured knowledge-base chunks
 /// so that later lessons, questions, and embeddings can draw on pre-parsed
@@ -99,10 +100,34 @@ class IngestPdfToKbTool extends PrepTool {
       };
 
   @override
-  int get estimatedInputTokens => 10000;
-
-  @override
-  int get estimatedOutputTokens => 2000;
+  TokenEstimate estimateTokens(
+    Map<String, dynamic> args, {
+    Map<String, dynamic> context = const {},
+  }) {
+    // The document text is part of the arguments, so the estimate describes
+    // the real payload at both call sites (scheduler stamp and in-execute
+    // reservation): the prompt carries the text, and the structured chunks
+    // the tool returns mirror it.
+    final textContent = args['textContent'] as String? ?? '';
+    return TokenEstimator.estimateCall(
+      input: {
+        'tool': name,
+        'description': description,
+        'schema': parameters,
+        'arguments': args,
+      },
+      output: {
+        'chunks': [
+          {
+            'content': textContent,
+            'title': args['title'],
+            'subjectId': args['subjectId'],
+            'topicId': args['topicId'],
+          },
+        ],
+      },
+    );
+  }
 
   @override
   PrepCpuClass get cpuClass => PrepCpuClass.heavy;
@@ -162,8 +187,9 @@ class IngestPdfToKbTool extends PrepTool {
     // Atomic check-and-reserve (issue #1933): the estimate is held while the
     // task runs so a concurrent prep task cannot pass the same cap check.
     final budget = _budgetService;
+    final estimate = estimateTokens(args);
     final budgetReservation =
-        budget?.tryReserve(prepCategory, estimatedTotalTokens);
+        budget?.tryReserve(prepCategory, estimate.total);
     if (budget != null && budgetReservation == null) {
       _logger.w(
         'PDF ingestion denied: prep budget exhausted for ${prepCategory.taskTypeKey}',
@@ -245,7 +271,7 @@ class IngestPdfToKbTool extends PrepTool {
       if (taskId.isNotEmpty) {
         _taskManager?.completeTask(
           taskId,
-          tokensUsed: estimatedInputTokens + estimatedOutputTokens,
+          tokensUsed: estimate.total,
         );
       }
 

@@ -11,6 +11,7 @@ import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/utils/secret_redaction.dart';
 
 import '../../../helpers/hive_init_helper.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 
 class _SearchTool extends AgentTool {
   @override
@@ -338,10 +339,11 @@ class _FakePrepTool extends PrepTool {
       };
 
   @override
-  int get estimatedInputTokens => 1000;
-
-  @override
-  int get estimatedOutputTokens => 500;
+  TokenEstimate estimateTokens(
+    Map<String, dynamic> args, {
+    Map<String, dynamic> context = const {},
+  }) =>
+      const TokenEstimate(input: 1000, output: 500);
 
   @override
   PrepCpuClass get cpuClass => PrepCpuClass.heavy;

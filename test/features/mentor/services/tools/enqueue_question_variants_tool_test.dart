@@ -143,10 +143,10 @@ void main() {
           variantService: fakeVariantService,
           questionRepo: _FakeQuestionRepoWithGet(),
         );
-        expect(tool.estimatedInputTokens, greaterThan(0));
-        expect(tool.estimatedOutputTokens, greaterThan(0));
-        expect(tool.estimatedTotalTokens,
-            equals(tool.estimatedInputTokens + tool.estimatedOutputTokens));
+        final estimate = tool.estimateTokens({'questionId': 'q1'});
+        expect(estimate.input, greaterThan(0));
+        expect(estimate.output, greaterThan(0));
+        expect(estimate.total, equals(estimate.input + estimate.output));
       });
 
       test('cpuClass is heavy and needsNetwork is true', () {
@@ -310,24 +310,20 @@ void main() {
           variantService: fakeVariantService,
           questionRepo: _FakeQuestionRepoWithGet(),
         );
-        final forOne =
-            EnqueueQuestionVariantsTool.estimatedTotalTokensForCount(1);
-        final forDefault =
-            EnqueueQuestionVariantsTool.estimatedTotalTokensForCount(
-                EnqueueQuestionVariantsTool.defaultVariantCount);
-        final forMax =
-            EnqueueQuestionVariantsTool.estimatedTotalTokensForCount(
-                EnqueueQuestionVariantsTool.maxVariantCount);
+        int totalFor(int count) =>
+            tool.estimateTokens({'questionId': 'q1', 'count': count}).total;
+
+        final forOne = totalFor(1);
+        final forDefault = totalFor(EnqueueQuestionVariantsTool.defaultVariantCount);
+        final forMax = totalFor(EnqueueQuestionVariantsTool.maxVariantCount);
 
         expect(forOne, lessThan(forDefault));
         expect(forDefault, lessThan(forMax));
         expect(
-          EnqueueQuestionVariantsTool.estimatedTotalTokensForCount(500),
+          totalFor(500),
           equals(forMax),
           reason: 'over-limit estimates must be charged at the clamped count',
         );
-        // The scheduler-facing baseline getters match the default count.
-        expect(tool.estimatedTotalTokens, equals(forDefault));
         // The tool schema advertises the same bound to the LLM.
         final countSchema =
             tool.parameters['properties']['count'] as Map<String, dynamic>;
@@ -395,17 +391,25 @@ void main() {
           return Result.success([_buildTestQuestion('v1')]);
         };
 
-        // Cap covers the default-count estimate (8 000) but not the
-        // max-count estimate (12 000): count=5 must be denied before any
-        // generation, while count=3 still proceeds.
+        // Cap covers the default-count estimate but not the max-count
+        // estimate: count=5 must be denied before any generation, while
+        // count=3 still proceeds.
+        final estimator = EnqueueQuestionVariantsTool(
+          variantService: fakeVariantService,
+          questionRepo: repo,
+        );
+        final maxEstimate = estimator.estimateTokens(
+          {
+            'questionId': 'q1',
+            'count': EnqueueQuestionVariantsTool.maxVariantCount,
+          },
+          context: {'source': question.toJson()},
+        );
         final meter = LlmUsageMeter();
         final budget = PrepBudgetService(
           meter: meter,
           budget: PrepBudget(enabled: true, caps: {
-            PrepCategory.questionVariants:
-                EnqueueQuestionVariantsTool.estimatedTotalTokensForCount(
-                        EnqueueQuestionVariantsTool.maxVariantCount) -
-                    1,
+            PrepCategory.questionVariants: maxEstimate.total - 1,
           }),
         );
         final tool = EnqueueQuestionVariantsTool(

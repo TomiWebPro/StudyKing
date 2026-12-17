@@ -14,6 +14,7 @@ import 'package:studyking/core/widgets/conversation_input.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/mode_navigation_widget.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/message_list_widget.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/suggested_prompts_widget.dart';
@@ -223,7 +224,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
           _messages[idx] = _messages[idx].copyWith(
             content: buffer.toString(),
             isStreaming: false,
-            tokenCount: buffer.length ~/ 4,
+            tokenCount: TokenEstimator.estimateText(buffer.toString()),
           );
           _isStreaming = false;
         });

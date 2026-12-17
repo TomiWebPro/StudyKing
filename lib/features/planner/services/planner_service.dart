@@ -19,6 +19,7 @@ import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/prep_budget.dart' show PrepCategory;
 import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/services/settings_service.dart';
 import '../../../core/services/student_id_service.dart';
@@ -1097,6 +1098,17 @@ class PlannerService {
     final topicTitle =
         session.tutorMetadata?.topicTitle ?? session.topicId ?? 'Lesson';
     try {
+      // Price the request through the shared estimator instead of a fixed
+      // per-feature constant; the tool re-prices the full payload when it
+      // executes and meters the real spend after the call.
+      final estimate = TokenEstimator.estimateCall(
+        input: {
+          'kind': 'lesson_prep',
+          'topicTitle': topicTitle,
+          'subjectId': session.subjectId,
+          'topicId': session.topicId,
+        },
+      );
       await executor.enqueuePrepTool(
         'Pre-generate lesson: $topicTitle',
         () => _generateAndLinkLesson(session, topicTitle),
@@ -1104,8 +1116,8 @@ class PlannerService {
         feature: PrepCategory.lessonPrep.taskTypeKey,
         taskType: PrepCategory.lessonPrep.taskTypeKey,
         subjectId: session.subjectId,
-        estimatedInputTokens: 8000,
-        estimatedOutputTokens: 3000,
+        estimatedInputTokens: estimate.input,
+        estimatedOutputTokens: estimate.output,
         jobId: session.id,
       );
     } catch (e) {

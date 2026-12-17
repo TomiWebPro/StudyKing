@@ -7,6 +7,7 @@ import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/services/question_variant_service.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 
 /// Generate concept-preserving, value-varying question variants as an
 /// off-period prep task (Vision Next-Term §4.1, §4.3).
@@ -24,33 +25,10 @@ class EnqueueQuestionVariantsTool extends PrepTool {
   /// so requests above this are clamped before any LLM call.
   static const int maxVariantCount = 5;
 
-  /// Fixed prompt overhead (source question, instructions) charged once per
-  /// call, plus a per-variant input/output estimate. At
-  /// [defaultVariantCount] this preserves the previous 5 000 input /
-  /// 3 000 output estimate.
-  static const int _baseInputTokens = 2000;
-  static const int _perVariantInputTokens = 1000;
-  static const int _perVariantOutputTokens = 1000;
-
   /// Clamps a requested variant [count] into the supported 1..[maxVariantCount]
   /// range.
   static int clampedVariantCount(int count) =>
       count.clamp(1, maxVariantCount);
-
-  /// Estimated input tokens for generating [count] variants (clamped).
-  static int estimatedInputTokensForCount(int count) =>
-      _baseInputTokens + _perVariantInputTokens * clampedVariantCount(count);
-
-  /// Estimated output tokens for generating [count] variants (clamped).
-  static int estimatedOutputTokensForCount(int count) =>
-      _perVariantOutputTokens * clampedVariantCount(count);
-
-  /// Estimated total tokens for generating [count] variants (clamped).
-  /// Scales with the effective count so the prep-budget gate and the
-  /// deferred-task accounting charge for the real spend, not a fixed fee.
-  static int estimatedTotalTokensForCount(int count) =>
-      estimatedInputTokensForCount(count) +
-      estimatedOutputTokensForCount(count);
 
   final QuestionVariantService _variantService;
   final QuestionRepository _questionRepo;
@@ -100,17 +78,36 @@ class EnqueueQuestionVariantsTool extends PrepTool {
         'required': ['questionId'],
       };
 
-  /// Baseline estimate for the default count, used by schedulers that
-  /// enqueue the tool without knowing the runtime `count`. [execute]
-  /// re-derives the charge from the effective count via
-  /// [estimatedTotalTokensForCount].
   @override
-  int get estimatedInputTokens =>
-      estimatedInputTokensForCount(defaultVariantCount);
-
-  @override
-  int get estimatedOutputTokens =>
-      estimatedOutputTokensForCount(defaultVariantCount);
+  TokenEstimate estimateTokens(
+    Map<String, dynamic> args, {
+    Map<String, dynamic> context = const {},
+  }) {
+    final count = clampedVariantCount(
+      AgentTool.intArg(args, 'count') ?? defaultVariantCount,
+    );
+    // At execution time the fetched source question is the best description
+    // of what the model must return (one variant per requested count); the
+    // enqueue-time call only has the arguments.
+    final source = context['source'];
+    // Price the effective invocation: an over-limit request is clamped, so
+    // it must not be charged (or discounted) by the raw requested number.
+    final effectiveArgs = {...args, 'count': count};
+    return TokenEstimator.estimateCall(
+      input: {
+        'tool': name,
+        'description': description,
+        'schema': parameters,
+        'arguments': effectiveArgs,
+        'instruction': 'Generate $count concept-preserving, value-varying '
+            'variants of the source question.',
+        if (source != null) 'source': source,
+      },
+      output: {
+        'variants': List<Object?>.filled(count, source ?? effectiveArgs),
+      },
+    );
+  }
 
   @override
   PrepCpuClass get cpuClass => PrepCpuClass.heavy;
@@ -139,15 +136,46 @@ class EnqueueQuestionVariantsTool extends PrepTool {
         '(max $maxVariantCount)',
       );
     }
-    final estimatedTokens = estimatedTotalTokensForCount(count);
+    // Fetch the source question before creating an LlmTask so the per-subject
+    // opt-in gate can be consulted before any task is registered. A subject
+    // the student has paused must never appear as a running/failed prep job in
+    // the task-manager portal (Vision §4.2). Mirrors the guard pattern in
+    // IngestPdfToKbTool and PreGenerateLessonTool. The question also lets the
+    // budget charge describe the real payload (count variants shaped like the
+    // source) instead of a fixed per-feature fee.
+    final fetchResult = await _questionRepo.get(questionId);
+    final question = fetchResult.data;
+
+    if (question == null) {
+      return {'success': false, 'error': 'Question not found: $questionId'};
+    }
+
+    // Vision §4.2: per-subject opt-in. The question carries its subjectId;
+    // if the student toggled that syllabus off, skip variant generation
+    // entirely — no LLM call, no token spend, no task created.
+    final budget = _budgetService;
+    if (budget != null &&
+        question.subjectId.isNotEmpty &&
+        !budget.isPrepEnabledForSubject(question.subjectId)) {
+      _logger.d(
+        'Question variant generation skipped: subject "${question.subjectId}" disabled by student',
+      );
+      return {
+        'success': false,
+        'error': 'Subject ${question.subjectId} prep disabled by student',
+        'deferrable': true,
+      };
+    }
+
+    final estimate = estimateTokens(
+      args,
+      context: {'source': question.toJson()},
+    );
 
     // Vision §4.2: respect the preparation budget before spending tokens.
     // Atomic check-and-reserve (issue #1933): the estimate is held while the
     // task runs so a concurrent prep task cannot pass the same cap check.
-    // Charged on the count-scaled estimate, not the fixed baseline.
-    final budget = _budgetService;
-    final budgetReservation =
-        budget?.tryReserve(prepCategory, estimatedTokens);
+    final budgetReservation = budget?.tryReserve(prepCategory, estimate.total);
     if (budget != null && budgetReservation == null) {
       _logger.w(
         'Question variant generation denied: prep budget exhausted for ${prepCategory.taskTypeKey}',
@@ -155,36 +183,6 @@ class EnqueueQuestionVariantsTool extends PrepTool {
       return {
         'success': false,
         'error': 'Preparation budget exhausted for question_variants',
-        'deferrable': true,
-      };
-    }
-
-    // Fetch the source question before creating an LlmTask so the per-subject
-    // opt-in gate can be consulted before any task is registered. A subject
-    // the student has paused must never appear as a running/failed prep job in
-    // the task-manager portal (Vision §4.2). Mirrors the guard pattern in
-    // IngestPdfToKbTool and PreGenerateLessonTool.
-    final fetchResult = await _questionRepo.get(questionId);
-    final question = fetchResult.data;
-
-    if (question == null) {
-      budgetReservation?.release();
-      return {'success': false, 'error': 'Question not found: $questionId'};
-    }
-
-    // Vision §4.2: per-subject opt-in. The question carries its subjectId;
-    // if the student toggled that syllabus off, skip variant generation
-    // entirely — no LLM call, no token spend, no task created.
-    if (budget != null &&
-        question.subjectId.isNotEmpty &&
-        !budget.isPrepEnabledForSubject(question.subjectId)) {
-      _logger.d(
-        'Question variant generation skipped: subject "${question.subjectId}" disabled by student',
-      );
-      budgetReservation?.release();
-      return {
-        'success': false,
-        'error': 'Subject ${question.subjectId} prep disabled by student',
         'deferrable': true,
       };
     }
@@ -203,7 +201,7 @@ class EnqueueQuestionVariantsTool extends PrepTool {
       if (taskId.isNotEmpty) {
         _taskManager?.completeTask(
           taskId,
-          tokensUsed: estimatedTokens,
+          tokensUsed: estimate.total,
         );
       }
 

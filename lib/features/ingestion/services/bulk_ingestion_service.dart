@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:hive_flutter/hive_flutter.dart';
@@ -12,6 +14,7 @@ import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 
 /// A file selected for bulk ingestion, carrying the metadata that
 /// [ContentPipeline.processFullPipeline] needs per source.
@@ -251,13 +254,23 @@ class BulkIngestionService extends ChangeNotifier {
   /// Base delay (seconds) for exponential backoff on retry.
   static const int retryBaseDelaySeconds = 1;
 
-  /// Pre-run token estimates stamped on every enqueued `pdf_ingestion`
-  /// idle task so the executor's prep-budget gate can check the category
-  /// cap before work starts (issue #884). Aligned with
-  /// `IngestPdfToKbTool`'s estimates (10k input / 2k output) for the same
-  /// pipeline work.
-  static const int estimatedIngestionInputTokens = 10000;
-  static const int estimatedIngestionOutputTokens = 2000;
+  /// Pre-run token estimate for one ingestion job, priced by the shared
+  /// [TokenEstimator] from the file itself (issue #884): the document text
+  /// the pipeline will send never exceeds the file's own size in bytes, and
+  /// the structured output mirrors it. A stat failure falls back to the file
+  /// name payload, never to a fixed per-feature constant.
+  static TokenEstimate estimateIngestionTokens(BulkIngestionJob job) {
+    var bytes = 0;
+    try {
+      bytes = File(job.filePath).lengthSync();
+    } catch (e) {
+      _logger.w('Failed to size ingestion file ${job.fileName} for estimate', e);
+    }
+    final payload = bytes > 0
+        ? {'file': job.fileName, 'bytes': bytes}
+        : {'file': job.fileName};
+    return TokenEstimator.estimateCall(input: payload);
+  }
 
   final List<BulkIngestionJob> _jobs = [];
 
@@ -451,8 +464,8 @@ class BulkIngestionService extends ChangeNotifier {
         feature: PrepCategory.pdfIngestion.taskTypeKey,
         taskType: PrepCategory.pdfIngestion.taskTypeKey,
         subjectId: job.subjectId.isNotEmpty ? job.subjectId : null,
-        estimatedInputTokens: estimatedIngestionInputTokens,
-        estimatedOutputTokens: estimatedIngestionOutputTokens,
+        estimatedInputTokens: estimateIngestionTokens(job).input,
+        estimatedOutputTokens: estimateIngestionTokens(job).output,
         jobId: job.id,
       );
     }
@@ -603,8 +616,8 @@ class BulkIngestionService extends ChangeNotifier {
             feature: PrepCategory.pdfIngestion.taskTypeKey,
             taskType: PrepCategory.pdfIngestion.taskTypeKey,
             subjectId: job.subjectId.isNotEmpty ? job.subjectId : null,
-            estimatedInputTokens: estimatedIngestionInputTokens,
-            estimatedOutputTokens: estimatedIngestionOutputTokens,
+            estimatedInputTokens: estimateIngestionTokens(job).input,
+            estimatedOutputTokens: estimateIngestionTokens(job).output,
             jobId: job.id,
           );
         },
@@ -637,8 +650,8 @@ class BulkIngestionService extends ChangeNotifier {
       feature: PrepCategory.pdfIngestion.taskTypeKey,
       taskType: PrepCategory.pdfIngestion.taskTypeKey,
       subjectId: job.subjectId.isNotEmpty ? job.subjectId : null,
-      estimatedInputTokens: estimatedIngestionInputTokens,
-      estimatedOutputTokens: estimatedIngestionOutputTokens,
+      estimatedInputTokens: estimateIngestionTokens(job).input,
+      estimatedOutputTokens: estimateIngestionTokens(job).output,
       jobId: job.id,
     );
     _persistJobs();
