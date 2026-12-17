@@ -174,7 +174,17 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         _logger.w('Failed to load persisted focus session', e);
       }
 
-      await ref.read(settingsProvider.notifier).loadSettings();
+      final settingsLoad =
+          await ref.read(settingsProvider.notifier).loadSettings();
+      if (settingsLoad.isFailure) {
+        // Keep the session usable with defaults, but never pretend the load
+        // succeeded: the shell banner exposes the error and a retry (#2646).
+        _logger.w(
+          'Continuing the focus session with default settings after a failed '
+          'settings load',
+          settingsLoad.error,
+        );
+      }
       final settings = ref.read(settingsProvider);
       _breakDuration = settings.breakDurationSeconds;
       if (widget.defaultDurationMinutes == null && settings.sessionDurationMinutes > 0) {

@@ -296,6 +296,12 @@ abstract class AppLocalizations {
   /// **'Settings'**
   String get settings;
 
+  /// Banner shown when persisted settings fail to load; the app keeps running on defaults and offers a retry (#2646)
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load your settings. Using defaults.'**
+  String get settingsLoadFailedUsingDefaults;
+
   /// Planner title for narrow screens with enlarged text
   ///
   /// In en, this message translates to:
