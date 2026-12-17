@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
+import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/features/llm_tasks/presentation/llm_task_manager_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -32,6 +34,34 @@ class _FakeMeter extends LlmUsageMeter {
   @override
   Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) =>
       {for (final k in _perTaskTypeTokens.keys) k: 0.0};
+}
+
+/// Hand-written fake of the persisted-budget store: can simulate a corrupt /
+/// unreadable budget (failed init+load) that later recovers for the retry
+/// path (#2402).
+class _FakePrepBudgetRepository extends PrepBudgetRepository {
+  PrepBudget current = PrepBudget.defaults;
+  bool shouldFail = false;
+  int initCallCount = 0;
+
+  @override
+  Future<Result<void>> init() async {
+    initCallCount++;
+    if (shouldFail) return Result.failure('Simulated init failure');
+    return Result.success(null);
+  }
+
+  @override
+  Result<PrepBudget> load() {
+    if (shouldFail) return Result.failure('Simulated load failure');
+    return Result.success(current);
+  }
+
+  @override
+  Future<Result<void>> save(PrepBudget budget) async {
+    current = budget;
+    return Result.success(null);
+  }
 }
 
 class _FakeTaskManager extends LlmTaskManager {
@@ -104,6 +134,7 @@ Widget _buildTestApp({
   required LlmTaskManager taskManager,
   required LlmUsageMeter usageMeter,
   PrepBudget? prepBudget,
+  PrepBudgetRepository? prepBudgetRepository,
 }) {
   return ProviderScope(
     overrides: [
@@ -115,6 +146,8 @@ Widget _buildTestApp({
           budget: prepBudget ?? PrepBudget.defaults,
         ),
       ),
+      if (prepBudgetRepository != null)
+        prepBudgetRepositoryProvider.overrideWith((ref) => prepBudgetRepository),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -244,6 +277,50 @@ void main() {
 
       expect(find.text('Preparation budget is off — prep tasks are paused'),
           findsNothing);
+    });
+
+    // #2402: a failed persisted-budget load keeps the fail-closed deny-all
+    // budget (enabled == false) and publishes the reason separately. The
+    // portal must show the error + retry, not the student-disabled message.
+    testWidgets('failed budget load shows error with retry instead of budget off',
+        (tester) async {
+      final manager = _FakeTaskManager();
+      manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      final meter = _FakeMeter({});
+      final repo = _FakePrepBudgetRepository()..shouldFail = true;
+
+      await tester.pumpWidget(_buildTestApp(
+        taskManager: manager,
+        usageMeter: meter,
+        // Same fail-closed budget the controller holds after a failed load.
+        prepBudget: PrepBudget.denyAll,
+        prepBudgetRepository: repo,
+      ));
+      await tester.pumpAndSettle();
+
+      // App bootstrap/settings instantiate the controller, whose failed load
+      // publishes prepBudgetLoadErrorProvider.
+      final container = ProviderScope.containerOf(
+          tester.element(find.byType(LlmTaskManagerScreen)));
+      container.read(prepBudgetSettingsProvider.notifier);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Preparation budget is off'), findsNothing);
+      expect(find.textContaining("Couldn't load your preparation budget"),
+          findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+
+      // Storage recovers: retry reloads the budget and clears the error.
+      repo.shouldFail = false;
+      repo.current = PrepBudget.defaults.copyWith(enabled: true);
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining("Couldn't load your preparation budget"),
+          findsNothing);
+      expect(container.read(prepBudgetLoadErrorProvider), isNull);
+      expect(container.read(prepBudgetSettingsProvider).enabled, isTrue);
+      expect(repo.initCallCount, greaterThan(1));
     });
 
     testWidgets('budget bars are above task list', (tester) async {

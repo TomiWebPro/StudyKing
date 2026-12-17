@@ -230,6 +230,49 @@ void main() {
       final updated = task.copyWith(status: LlmTaskStatus.done);
       expect(updated.sessionId, equals('sess_001'));
     });
+
+    // #2171: prep-run correlation ids are not teaching sessions.
+    test('toJson/fromJson round-trip preserves attributionId', () {
+      final original = LlmTask(
+        id: 'rt-attr',
+        feature: 'lesson_prep',
+        modelId: 'background',
+        startTime: DateTime(2026, 6, 1),
+        attributionId: 'task_17_1699999999999',
+      );
+      final restored = LlmTask.fromJson(original.toJson());
+      expect(restored.attributionId, equals('task_17_1699999999999'));
+      expect(restored.sessionId, isNull);
+      expect(restored.teachingSessionId, isNull);
+    });
+
+    test('fromJson migrates a legacy prep-attribution sessionId', () {
+      final legacy = LlmTask.fromJson(<String, dynamic>{
+        'id': 'child-1',
+        'feature': 'pdf_ingestion',
+        'modelId': 'background',
+        'status': 'done',
+        'startTime': DateTime(2026, 6, 1).toIso8601String(),
+        'sessionId': 'task_17_1699999999999',
+      });
+      expect(legacy.attributionId, equals('task_17_1699999999999'));
+      expect(legacy.sessionId, isNull);
+      expect(legacy.teachingSessionId, isNull);
+    });
+
+    test('fromJson keeps a real teaching sessionId', () {
+      final restored = LlmTask.fromJson(<String, dynamic>{
+        'id': 'tutor-task',
+        'feature': 'teaching',
+        'modelId': 'gpt-4',
+        'status': 'done',
+        'startTime': DateTime(2026, 6, 1).toIso8601String(),
+        'sessionId': 'tutor_1700000000000',
+      });
+      expect(restored.sessionId, equals('tutor_1700000000000'));
+      expect(restored.attributionId, isNull);
+      expect(restored.teachingSessionId, equals('tutor_1700000000000'));
+    });
   });
 
   group('LlmTaskManager', () {
@@ -625,6 +668,37 @@ void main() {
       final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
       final task = manager.tasks.firstWhere((t) => t.id == taskId);
       expect(task.sessionId, isNull);
+    });
+
+    // #2171: the ambient prep attribution is an internal aggregation key and
+    // must never be stored as the teaching session id.
+    test('createTask stamps prep attribution as attributionId, not sessionId',
+        () {
+      late String taskId;
+      runZoned(() {
+        taskId = manager.createTask(
+          feature: 'pdf_ingestion',
+          modelId: 'background',
+        );
+      }, zoneValues: {prepAttributionKey: 'task_17_1699999999999'});
+      final task = manager.tasks.firstWhere((t) => t.id == taskId);
+      expect(task.attributionId, equals('task_17_1699999999999'));
+      expect(task.sessionId, isNull);
+    });
+
+    test('createTask keeps an explicit teaching sessionId inside a prep zone',
+        () {
+      late String taskId;
+      runZoned(() {
+        taskId = manager.createTask(
+          feature: 'teaching',
+          modelId: 'gpt-4',
+          sessionId: 'tutor_1700000000000',
+        );
+      }, zoneValues: {prepAttributionKey: 'task_17_1699999999999'});
+      final task = manager.tasks.firstWhere((t) => t.id == taskId);
+      expect(task.sessionId, equals('tutor_1700000000000'));
+      expect(task.attributionId, isNull);
     });
 
     test('retryTask hands the original task (with sessionId) to the handler',

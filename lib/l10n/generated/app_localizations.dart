@@ -3248,6 +3248,12 @@ abstract class AppLocalizations {
   /// **'Started: {time}'**
   String startedLabel(String time);
 
+  /// Label showing when a queued task was created (it has not started yet)
+  ///
+  /// In en, this message translates to:
+  /// **'Queued at {time}'**
+  String queuedAtLabel(String time);
+
   /// Label showing end time
   ///
   /// In en, this message translates to:
@@ -11240,6 +11246,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Preparation budget is off — prep tasks are paused'**
   String get prepBudgetDisabled;
+
+  /// Error shown when the persisted preparation budget failed to load; preparation stays paused until retry succeeds
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load your preparation budget: {error}'**
+  String prepBudgetLoadError(String error);
 
   /// Section title listing off-period prep jobs that are waiting to run
   ///
