@@ -497,4 +497,79 @@ void main() {
       expect(result.estimatedDurationSeconds, greaterThan(0));
     });
   });
+
+  // #1911: the RIFF header's declared sizes are untrusted; a truncated or
+  // unfinalised WAV must never throw a RangeError out of chunk().
+  group('AudioChunker truncated WAV headers (#1911)', () {
+    test('truncated data chunk returns an error result instead of throwing',
+        () {
+      final full = _buildSyntheticWav(dataBytes: 88200 * 3);
+      // Keep the header, drop half of the declared audio data.
+      final truncated = full.sublist(0, full.length - 88200);
+
+      final result = AudioChunker(targetSeconds: 1).chunk(truncated);
+
+      expect(result.isSuccess, isFalse);
+      expect(result.chunks, isEmpty);
+      expect(result.errorMessage, isNotNull);
+      expect(result.errorMessage, contains('truncated'));
+    });
+
+    test('unfinalized 0xFFFFFFFF data size does not throw and chunks the buffer',
+        () {
+      final bytes = _buildSyntheticWav(dataBytes: 88200 * 3);
+      final dataTag = _indexOf(bytes, [0x64, 0x61, 0x74, 0x61]); // 'data'
+      expect(dataTag, greaterThan(0));
+      // A streamed recording that was never finalised still declares the
+      // sentinel size; the chunker must use what is actually present.
+      bytes.setRange(dataTag + 4, dataTag + 8, _packLe(0xFFFFFFFF, 4));
+
+      final result = AudioChunker(targetSeconds: 1).chunk(bytes);
+
+      expect(result.isSuccess, isTrue,
+          reason: result.errorMessage ?? 'expected success');
+      expect(result.chunks, hasLength(3));
+    });
+
+    test('data chunk starting past the end of the buffer returns an error', () {
+      // RIFF header + fmt chunk + a data header declaring 100 bytes with no
+      // payload at all.
+      final bb = BytesBuilder()
+        ..add(Uint8List.fromList('RIFF'.codeUnits))
+        ..add(_packLe(0, 4))
+        ..add(Uint8List.fromList('WAVE'.codeUnits))
+        ..add(Uint8List.fromList('fmt '.codeUnits))
+        ..add(_packLe(16, 4))
+        ..add(_buildSyntheticWav(dataBytes: 0).sublist(20, 36))
+        ..add(Uint8List.fromList('data'.codeUnits))
+        ..add(_packLe(100, 4));
+      final bytes = Uint8List.fromList(bb.toBytes());
+
+      final result = AudioChunker(targetSeconds: 1).chunk(bytes);
+
+      expect(result.isSuccess, isFalse);
+      expect(result.errorMessage, isNotNull);
+    });
+
+    test('fmt chunk truncated after a valid data chunk returns an error', () {
+      final fmt = _buildSyntheticWav(dataBytes: 0).sublist(20, 36);
+      final bb = BytesBuilder()
+        ..add(Uint8List.fromList('RIFF'.codeUnits))
+        ..add(_packLe(0, 4))
+        ..add(Uint8List.fromList('WAVE'.codeUnits))
+        ..add(Uint8List.fromList('data'.codeUnits))
+        ..add(_packLe(100, 4))
+        ..add(Uint8List(100))
+        // fmt header declares 16 bytes but the buffer ends after 2.
+        ..add(Uint8List.fromList('fmt '.codeUnits))
+        ..add(_packLe(16, 4))
+        ..add(fmt.sublist(0, 2));
+      final bytes = Uint8List.fromList(bb.toBytes());
+
+      final result = AudioChunker(targetSeconds: 1).chunk(bytes);
+
+      expect(result.isSuccess, isFalse);
+      expect(result.errorMessage, contains('fmt'));
+    });
+  });
 }

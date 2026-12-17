@@ -102,11 +102,33 @@ class TranscriptionPipeline {
     }
 
     if (effectiveUrl.startsWith('file://')) {
-      return _transcribeFile(effectiveUrl.substring(7));
+      // #2148: filesystem errors (deleted between existsSync and a read,
+      // permission denied, disk full, a malformed audio header) must resolve
+      // to a failed TranscriptionResult, never escape as an untyped
+      // exception: transcribe() is public I/O and promises a domain result.
+      try {
+        return await _transcribeFile(effectiveUrl.substring(7));
+      } catch (e, st) {
+        _logger.w('Pipeline: file transcription failed', e, st);
+        return TranscriptionResult(
+          text: '',
+          extractionMethod: 'file_read_failed',
+          errorMessage: 'Could not read or transcribe the audio file: $e',
+        );
+      }
     }
 
     if (effectiveUrl.startsWith('http://') || effectiveUrl.startsWith('https://')) {
-      return _transcribeUrl(effectiveUrl);
+      try {
+        return await _transcribeUrl(effectiveUrl);
+      } catch (e, st) {
+        _logger.w('Pipeline: URL transcription failed', e, st);
+        return TranscriptionResult(
+          text: '',
+          extractionMethod: 'url_transcription_failed',
+          errorMessage: 'Could not download or transcribe the audio URL: $e',
+        );
+      }
     }
 
     return _extractor.transcribeAudio(rawContent: rawContent, sourceUrl: sourceUrl);

@@ -753,6 +753,32 @@ void main() {
       expect(result.text, 'Real transcript content from the video');
       expect(result.extractionMethod, 'transcribed_llm');
     });
+
+    test('keeps a partial transcript and surfaces the ASR failure as a warning (#2147)',
+        () async {
+      final extractor = buildExtractorWithTranscription(
+        const TranscriptionResult(
+          text: 'Partial transcript from the recording',
+          extractionMethod: 'chunked_asr_partial',
+          errorMessage:
+              '1 of 3 chunk(s) failed ASR transcription: Whisper API error: 429',
+        ),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: 'https://example.com/audio.mp3',
+        sourceType: SourceType.audio,
+      );
+
+      // The text is kept instead of being turned into an error...
+      expect(result.isError, isFalse);
+      expect(result.text, 'Partial transcript from the recording');
+      expect(result.extractionMethod, 'chunked_asr_partial');
+      // ...but the failed chunk is not silently discarded.
+      expect(result.warnings, hasLength(1));
+      expect(result.warnings.single, contains('1 of 3'));
+      expect(result.warnings.single, contains('429'));
+    });
   });
 
   // --- Figure (image/chart/diagram) extraction (Vision Next-Term §4.1) ---

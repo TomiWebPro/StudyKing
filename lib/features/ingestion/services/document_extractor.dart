@@ -162,6 +162,7 @@ class DocumentExtractor {
       chunks: cappedChunks,
       figures: result.figures,
       truncated: true,
+      warnings: result.warnings,
       truncationNote: 'Content truncated to $maxCharsPerSource characters '
           '(source exceeds token ceiling). Some material may be missing.',
     );
@@ -710,11 +711,18 @@ class DocumentExtractor {
           );
 
     if (result.text.isNotEmpty) {
+      // #2147: a chunked run can return text AND an error (some chunks failed
+      // ASR). Keeping only the text would record the source as a clean success
+      // and silently drop the failed-chunk information, so carry it as a
+      // warning while keeping the partial transcript.
       return ExtractionResult(
         text: result.text,
         extractionMethod: result.extractionMethod,
         durationSeconds: result.durationSeconds,
         transcriptionConfidence: result.confidence,
+        warnings: result.isError && result.errorMessage != null
+            ? [result.errorMessage!]
+            : const [],
       );
     }
 

@@ -409,6 +409,35 @@ void main() {
       final result = parser.parse('not json at all');
       expect(result, isEmpty);
     });
+
+    test('keeps valid questions when one array item is malformed (#1637)', () {
+      final result =
+          parser.parse('[{"text":"q1"}, 42, {"text":"q2"}]');
+      expect(result.length, 2);
+      expect(result[0]['text'], 'q1');
+      expect(result[1]['text'], 'q2');
+    });
+
+    test('keeps valid questions in the wrapper form with a malformed item (#1637)',
+        () {
+      final result =
+          parser.parse('{"questions":[{"text":"q1"}, 42, {"text":"q2"}]}');
+      expect(result.length, 2);
+      expect(result[0]['text'], 'q1');
+      expect(result[1]['text'], 'q2');
+    });
+
+    test('surfaces the dropped item error instead of hiding it (#1637)', () {
+      final outcome =
+          parser.parseWithOutcome('[{"text":"q1"}, 42, {"text":"q2"}]');
+
+      // Both valid items survive AND the dropped item is reported.
+      expect(outcome.items, hasLength(2));
+      expect(outcome.hasErrors, isTrue);
+      expect(outcome.errors.single.index, 1);
+      expect(outcome.errors.single.value, 42);
+      expect(outcome.errors.single.error, isA<FormatException>());
+    });
   });
 
   group('ChunkedContentProcessor.generateQuestionsFromChunks caps', () {

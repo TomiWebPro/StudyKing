@@ -1,7 +1,11 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/utils/element_wise_decode.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
 
 class QuestionEvaluationAdapter extends TypeAdapter<QuestionEvaluation> {
+  static final Logger _logger = const Logger('QuestionEvaluationAdapter');
+
   @override
   final int typeId = 14;
 
@@ -11,13 +15,25 @@ class QuestionEvaluationAdapter extends TypeAdapter<QuestionEvaluation> {
     final fields = <int, dynamic>{
       for (int i = 0; i < numOfFields; i++) reader.readByte(): reader.read(),
     };
+    final rawSteps = fields[5] as List?;
+    // #1637: decode steps element-wise so one step persisted under an older
+    // schema (e.g. a Map instead of EvaluationStep) no longer makes the lazy
+    // `.cast<EvaluationStep>()` throw away the whole evaluation on restore.
+    final steps = rawSteps == null
+        ? null
+        : decodeListElementWise<EvaluationStep>(
+            rawSteps,
+            (element) => element as EvaluationStep,
+            logger: _logger,
+            context: 'evaluation steps',
+          ).items;
     return QuestionEvaluation(
       questionId: fields[0] as String,
       correctAnswer: fields[1] as String,
       acceptableAnswers: (fields[2] as List?)?.cast<String>() ?? [],
       evaluationType: EvaluationType.values[fields[3] as int? ?? 0],
       explanation: fields[4] as String?,
-      steps: (fields[5] as List?)?.cast<EvaluationStep>(),
+      steps: steps,
       maxPoints: fields[6] as double?,
       metadata: fields[7] != null ? Map<String, dynamic>.from(fields[7] as Map) : null,
       version: fields[8] as int? ?? 1,
