@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
@@ -15,6 +16,106 @@ import 'package:studyking/features/settings/data/models/user_profile_model.dart'
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 
 final _logger = Logger('SettingsRepoHiveTest');
+
+/// Wraps a real Hive box but throws on selected writes, simulating a disk or
+/// Hive failure while the box is still open.
+class _FailingBox implements Box<dynamic> {
+  _FailingBox(this.inner, {this.failPut = false, this.failClear = false});
+
+  final Box<dynamic> inner;
+  final bool failPut;
+  final bool failClear;
+
+  @override
+  bool get isOpen => inner.isOpen;
+
+  @override
+  Iterable<dynamic> get keys => inner.keys;
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) =>
+      inner.get(key, defaultValue: defaultValue);
+
+  @override
+  bool containsKey(dynamic key) => inner.containsKey(key);
+
+  @override
+  Map<dynamic, dynamic> toMap() => inner.toMap();
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    if (failPut) throw HiveError('injected settings write failure');
+    await inner.put(key, value);
+  }
+
+  @override
+  Future<void> putAll(Map<dynamic, dynamic> entries) async {
+    if (failPut) throw HiveError('injected settings write failure');
+    await inner.putAll(entries);
+  }
+
+  @override
+  Future<void> deleteAll(Iterable<dynamic> keys) async {
+    if (failPut) throw HiveError('injected settings write failure');
+    await inner.deleteAll(keys);
+  }
+
+  @override
+  Future<int> clear() async {
+    if (failClear) throw HiveError('injected settings clear failure');
+    return inner.clear();
+  }
+
+  @override
+  Future<void> compact() => inner.compact();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError(
+        '_FailingBox does not implement ${invocation.memberName}',
+      );
+}
+
+/// Records secure-storage calls so tests can assert that a failed settings
+/// write never touched the credentials.
+class _RecordingSecureApiKeyService extends SecureApiKeyService {
+  _RecordingSecureApiKeyService({this.failClear = false});
+
+  final bool failClear;
+  final List<String> savedApiKeys = [];
+  final List<String> savedBackupApiKeys = [];
+  bool cleared = false;
+
+  @override
+  Future<Result<void>> saveApiKey(String key) async {
+    savedApiKeys.add(key);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> saveBackupApiKey(String key) async {
+    savedBackupApiKeys.add(key);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> clearAll() async {
+    cleared = true;
+    return failClear
+        ? Result.failure('secure storage unavailable')
+        : Result.success(null);
+  }
+}
+
+/// Fails the credential migration like unavailable secure storage would.
+class _FailingMigrationSecureApiKeyService extends SecureApiKeyService {
+  @override
+  Future<Result<void>> migrateFromHive(
+    String primary,
+    String backup, {
+    Map<String, String> services = const {},
+  }) async =>
+      Result.failure('secure storage unavailable');
+}
 
 void main() {
   late String hivePath;
@@ -1059,6 +1160,122 @@ void main() {
         expect(settings.apiKey, isEmpty);
         expect((await repository.getApiKey(service:'default')).data,'sk-profile-cross');
         expect(settings.fontSize, equals(24.0));
+      });
+    });
+
+    group('legacy settings object (#556)', () {
+      test('getSettings returns a stored SettingsBox without overwriting it',
+          () async {
+        await repository.init();
+        final box = Hive.box(HiveBoxNames.settings);
+        await box.put(
+          'settings',
+          SettingsBox(
+            themeMode: 2,
+            fontSize: 22.0,
+            selectedModel: 'legacy-model',
+          ),
+        );
+
+        final result = await repository.getSettings();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.themeMode, 2);
+        expect(result.data!.fontSize, 22.0);
+        expect(result.data!.selectedModel, 'legacy-model');
+        expect(box.get('settings'), isA<SettingsBox>());
+      });
+
+      test('stored SettingsBox survives init failure followed by getSettings',
+          () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', SettingsBox(themeMode: 2, fontSize: 22.0));
+        final repo = SettingsRepository(
+          keys: _FailingMigrationSecureApiKeyService(),
+        );
+
+        final initResult = await repo.init();
+        expect(initResult.isFailure, isTrue);
+
+        final result = await repo.getSettings();
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.themeMode, 2);
+        expect(result.data!.fontSize, 22.0);
+        expect(box.get('settings'), isA<SettingsBox>());
+      });
+
+      test('updateSettings refuses to overwrite an un-migrated legacy object',
+          () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', SettingsBox(themeMode: 2, fontSize: 22.0));
+        final repo = SettingsRepository(
+          keys: _FailingMigrationSecureApiKeyService(),
+        );
+        await repo.init();
+
+        final result =
+            await repo.updateSettings(SettingsUpdate(fontSize: 30.0));
+
+        expect(result.isFailure, isTrue);
+        expect(box.get('settings'), isA<SettingsBox>());
+        expect((box.get('settings') as SettingsBox).fontSize, 22.0);
+      });
+    });
+
+    group('credential write ordering (#790)', () {
+      test('failed settings write leaves secure storage unchanged', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', SettingsBox(fontSize: 18.0).toJson());
+        final keys = _RecordingSecureApiKeyService();
+        final repo = SettingsRepository(
+          keys: keys,
+          settingsBox: _FailingBox(box, failPut: true),
+        );
+        await repo.init();
+
+        final result = await repo.updateSettings(
+          SettingsUpdate(apiKey: 'sk-new', fontSize: 20.0),
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('injected settings write failure'));
+        expect(keys.savedApiKeys, isEmpty);
+        expect(keys.savedBackupApiKeys, isEmpty);
+        final stored = Map<String, dynamic>.from(box.get('settings') as Map);
+        expect(stored['fontSize'], 18.0);
+      });
+
+      test('failed clear leaves settings and keys intact', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', SettingsBox(fontSize: 18.0).toJson());
+        final keys = _RecordingSecureApiKeyService();
+        final repo = SettingsRepository(
+          keys: keys,
+          settingsBox: _FailingBox(box, failClear: true),
+        );
+        await repo.init();
+
+        final result = await repo.clearSettings();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('injected settings clear failure'));
+        expect(keys.cleared, isFalse);
+        expect(box.get('settings'), isNotNull);
+      });
+
+      test('clearSettings returns the key-clear failure', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', SettingsBox(fontSize: 18.0).toJson());
+        final keys = _RecordingSecureApiKeyService(failClear: true);
+        final repo = SettingsRepository(keys: keys, settingsBox: box);
+        await repo.init();
+
+        final result = await repo.clearSettings();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('secure storage unavailable'));
+        expect(keys.cleared, isTrue);
+        expect(box.get('settings'), isNull);
       });
     });
   });

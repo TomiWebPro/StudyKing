@@ -69,6 +69,7 @@ import '../../../core/data/database_migration.dart';
 import '../../../core/data/hive_box_names.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/services/llm_agent/agent_memory.dart';
+import '../../../core/services/secure_api_key_service.dart';
 import '../../../core/utils/logger.dart';
 
 /// Where an exported backup is written.
@@ -85,7 +86,11 @@ enum BackupDirectory {
 }
 
 class DataBackupService {
+  DataBackupService({SecureApiKeyService? secureKeys})
+      : _secureKeys = secureKeys ?? SecureApiKeyService();
+
   static final Logger _logger = const Logger('DataBackupService');
+  final SecureApiKeyService _secureKeys;
   static const _encryptedMagic = [0x53, 0x4b, 0x42, 0x33]; // SKB3
   static const _saltLength = 16;
   static const _nonceLength = 12;
@@ -307,6 +312,18 @@ class DataBackupService {
         writes.add(_RestoreWrite(entry.key, target, records));
       }
       await _applyRestoreWrites(writes, merge: merge);
+      if (data.containsKey(HiveBoxNames.settings)) {
+        // A backup from a pre-migration install carries standalone apiKey /
+        // apiKey_<service> entries: move them to secure storage instead of
+        // leaving them in Hive forever (#1484).
+        final scrubbed = await _scrubLegacySettingsSecrets();
+        if (scrubbed.isFailure) {
+          return Result.failure(
+            'Backup restored, but legacy API keys could not be migrated: '
+            '${scrubbed.error}',
+          );
+        }
+      }
       final migrated = await DatabaseMigration.resumeSessionMigrationAfterRestore();
       if (migrated.isFailure) {
         return Result.failure(
@@ -329,6 +346,46 @@ class DataBackupService {
       _logger.w('Could not apply backup', e, stackTrace);
       return Result.failure('Could not apply backup: $e');
     }
+  }
+
+  /// Standalone settings-box entries that older installs used for API keys.
+  static bool _isSecretSettingsKey(String key) =>
+      key == 'apiKey' || key == 'backupApiKey' || key.startsWith('apiKey_');
+
+  /// Moves legacy API keys that a restore put back into the settings box into
+  /// secure storage, then deletes them from Hive (#1484).
+  ///
+  /// The credential migration only runs at startup, so without this scrub a
+  /// restored pre-migration backup would keep its keys in plaintext Hive
+  /// storage indefinitely and re-export them on the next backup.
+  Future<Result<void>> _scrubLegacySettingsSecrets() async {
+    final box = Hive.box(HiveBoxNames.settings);
+    final names = box.keys
+        .whereType<String>()
+        .where(_isSecretSettingsKey)
+        .toList();
+    if (names.isEmpty) return Result.success(null);
+    String read(String name) {
+      final value = box.get(name);
+      return value is String ? value : '';
+    }
+
+    final migrated = await _secureKeys.migrateFromHive(
+      read('apiKey'),
+      read('backupApiKey'),
+      services: {
+        for (final name in names.where((n) => n.startsWith('apiKey_')))
+          name.substring(7): read(name),
+      },
+    );
+    if (migrated.isFailure) return migrated;
+    await box.deleteAll(names);
+    await box.compact();
+    _logger.i(
+      'Migrated ${names.length} legacy API key(s) from restored settings '
+      'to secure storage',
+    );
+    return Result.success(null);
   }
 
   /// Rewrites a validated restore [storedKey] from the previous student id to
