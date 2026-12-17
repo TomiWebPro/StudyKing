@@ -42,6 +42,42 @@ void main() {
     });
   });
 
+  group('extractYouTubeVideoId', () {
+    const id = 'dQw4w9WgXcQ';
+
+    test('extracts the id from every supported URL form (#2326)', () {
+      expect(extractYouTubeVideoId('https://www.youtube.com/watch?v=$id'), id);
+      expect(extractYouTubeVideoId('https://www.youtube.com/shorts/$id'), id);
+      expect(extractYouTubeVideoId('https://www.youtube.com/embed/$id'), id);
+      expect(extractYouTubeVideoId('https://www.youtube.com/live/$id'), id);
+      expect(extractYouTubeVideoId('https://www.youtube.com/v/$id'), id);
+      expect(
+        extractYouTubeVideoId('https://www.youtube-nocookie.com/embed/$id'),
+        id,
+      );
+      expect(extractYouTubeVideoId('https://youtu.be/$id'), id);
+    });
+
+    test('is case-insensitive on host and path form', () {
+      expect(extractYouTubeVideoId('https://WWW.YOUTUBE.COM/EMBED/$id'), id);
+      expect(extractYouTubeVideoId('https://YOUTU.BE/$id'), id);
+    });
+
+    test('returns null for non-video URLs', () {
+      expect(extractYouTubeVideoId('https://www.youtube.com/'), isNull);
+      expect(
+        extractYouTubeVideoId('https://www.youtube.com/feed/subscriptions'),
+        isNull,
+      );
+      expect(extractYouTubeVideoId('https://example.com/watch?v=$id'), isNull);
+      expect(
+        extractYouTubeVideoId('https://youtube.com.evil.example/watch?v=$id'),
+        isNull,
+      );
+      expect(extractYouTubeVideoId('not a url'), isNull);
+    });
+  });
+
   group('isYouTubeShortUrl', () {
     test('matches only the youtu.be domain', () {
       expect(isYouTubeShortUrl('https://youtu.be/abc123'), isTrue);

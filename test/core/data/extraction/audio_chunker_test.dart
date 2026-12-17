@@ -119,7 +119,11 @@ Uint8List _buildMp3Stream({
   if (layerBits == 3) {
     // Layer I: 384 samples/frame in 4-byte slots.
     frameSize = ((12 * kbps * 1000) ~/ sampleRate) * 4;
+  } else if (layerBits == 2) {
+    // Layer II always carries 1152 samples: factor 144 for every version.
+    frameSize = (144 * kbps * 1000) ~/ sampleRate;
   } else {
+    // Layer III: 72 applies only to MPEG-2/2.5.
     final factor = versionBits == 3 ? 144 : 72;
     frameSize = (factor * kbps * 1000) ~/ sampleRate;
   }
@@ -215,6 +219,88 @@ void main() {
 
       expect(result.chunks, hasLength(1));
       expect(result.chunks.single.bytes.length, 10 * _kMp3FrameSize);
+    });
+
+    test('MPEG-2/2.5 Layer II frames use the 144 factor (#1782)', () {
+      // MPEG-2 Layer II, 128 kbps, 22050 Hz: floor(144 * 128000 / 22050) = 835.
+      // The old Layer III factor (72) produced 417-byte frames, so the
+      // scanner advanced half a frame per step and truncated the last chunk.
+      final mpeg2 = _buildMp3Stream(
+        versionBits: 2,
+        layerBits: 2,
+        bitrateIndex: 12,
+        kbps: 128,
+        sampleRate: 22050,
+        frames: 8,
+      );
+      expect(mpeg2.length, 8 * 835);
+      final r2 = AudioChunker(targetSeconds: 30).chunk(mpeg2);
+      expect(r2.isSuccess, isTrue, reason: r2.errorMessage ?? 'expected success');
+      expect(r2.chunks.single.bytes.length, mpeg2.length);
+      expect(r2.estimatedDurationSeconds, closeTo(8 * 1152 / 22050, 0.001));
+
+      // MPEG-2.5 Layer II, 128 kbps, 11025 Hz: floor(144*128000/11025)=1671.
+      final mpeg25 = _buildMp3Stream(
+        versionBits: 0,
+        layerBits: 2,
+        bitrateIndex: 12,
+        kbps: 128,
+        sampleRate: 11025,
+        frames: 8,
+      );
+      expect(mpeg25.length, 8 * 1671);
+      final r25 = AudioChunker(targetSeconds: 30).chunk(mpeg25);
+      expect(r25.isSuccess, isTrue, reason: r25.errorMessage ?? 'expected success');
+      expect(r25.chunks.single.bytes.length, mpeg25.length);
+      expect(r25.estimatedDurationSeconds, closeTo(8 * 1152 / 11025, 0.001));
+    });
+
+    test('chunks an MP3 whose ID3v2.4 tag has a footer (#2152)', () {
+      // ID3v2.4 header (flag 0x10 = footer) + 20-byte body + 10-byte footer,
+      // then 30 real frames. Ignoring the footer pointed the detector at the
+      // footer's "3DI" magic and reported the MP3 as unsupported.
+      const tagSize = 20;
+      final header = Uint8List(10)
+        ..[0] = 0x49 // I
+        ..[1] = 0x44 // D
+        ..[2] = 0x33 // 3
+        ..[3] = 4
+        ..[4] = 0
+        ..[5] = 0x10;
+      header[6] = (tagSize >> 21) & 0x7F;
+      header[7] = (tagSize >> 14) & 0x7F;
+      header[8] = (tagSize >> 7) & 0x7F;
+      header[9] = tagSize & 0x7F;
+      final footer = Uint8List(10)
+        ..[0] = 0x33 // 3
+        ..[1] = 0x44 // D
+        ..[2] = 0x49 // I
+        ..[3] = 4
+        ..[5] = 0x10;
+      final frames = _buildSyntheticMp3(30);
+      final combined = Uint8List.fromList(
+        header + Uint8List(tagSize) + footer + frames,
+      );
+
+      final result = AudioChunker(targetSeconds: 30).chunk(combined);
+
+      expect(result.isSuccess, isTrue, reason: result.errorMessage ?? '');
+      final totalFrames = result.chunks
+          .fold(0, (s, c) => s + c.bytes.length ~/ _kMp3FrameSize);
+      expect(totalFrames, 30);
+      expect(result.estimatedDurationSeconds, closeTo(_mp3Duration(30), 0.01));
+    });
+
+    test('detects MP3 after a few leading junk bytes (#2152)', () {
+      final frames = _buildSyntheticMp3(30);
+      final combined = Uint8List.fromList([0x00, 0x13, 0x37, 0x42, ...frames]);
+
+      final result = AudioChunker(targetSeconds: 30).chunk(combined);
+
+      expect(result.isSuccess, isTrue, reason: result.errorMessage ?? '');
+      final totalFrames = result.chunks
+          .fold(0, (s, c) => s + c.bytes.length ~/ _kMp3FrameSize);
+      expect(totalFrames, 30);
     });
 
     test('skips a leading ID3v2 tag before chunking frames', () {
@@ -495,6 +581,35 @@ void main() {
       expect(result.isSuccess, isFalse);
       expect(result.errorMessage, isNotNull);
       expect(result.estimatedDurationSeconds, greaterThan(0));
+    });
+  });
+
+  group('AudioChunker.estimateDuration (#2153)', () {
+    test('uses the WAV byte rate instead of the MP3 heuristic', () {
+      // 3s of mono 16-bit 44.1 kHz PCM: the MP3 heuristic would report ~16s.
+      final wav = _buildSyntheticWav(dataBytes: 88200 * 3);
+      final est = AudioChunker.estimateDuration(wav, wav.length);
+      expect(est, closeTo(3.0, 3.0 * 0.2));
+    });
+
+    test('estimates from a partial header probe', () {
+      final wav = _buildSyntheticWav(dataBytes: 88200 * 3);
+      final header = Uint8List.sublistView(wav, 0, 64);
+      final est = AudioChunker.estimateDuration(header, wav.length);
+      expect(est, closeTo(3.0, 3.0 * 0.2));
+    });
+
+    test('keeps the 128 kbps heuristic for MP3', () {
+      final mp3 = _buildSyntheticMp3(300);
+      final est = AudioChunker.estimateDuration(mp3, mp3.length);
+      expect(est, closeTo(_mp3Duration(300), 0.1));
+    });
+
+    test('falls back to the 128 kbps heuristic for unknown data', () {
+      expect(
+        AudioChunker.estimateDuration(Uint8List(0), 16000),
+        closeTo(1.0, 0.001),
+      );
     });
   });
 }
