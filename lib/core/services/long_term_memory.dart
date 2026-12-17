@@ -16,17 +16,31 @@ class LongTermMemory {
   final PendingActionRepository _pendingActionRepo;
   bool _initialized = false;
 
+  /// In-flight init shared by concurrent callers (issue #1675). Only cleared
+  /// when the attempt finishes, so a second caller awaits the same future
+  /// instead of returning early against a half-open store, and a failed
+  /// attempt can be retried because [_initialized] is set only on success.
+  Future<void>? _initFuture;
+
   LongTermMemory({
     AgentMemoryStore? store,
     PendingActionRepository? pendingActionRepo,
   })  : _store = store ?? AgentMemoryStore(),
         _pendingActionRepo = pendingActionRepo ?? PendingActionRepository();
 
-  Future<void> init() async {
-    if (_initialized) return;
-    _initialized = true;
-    await _store.init();
-    await _pendingActionRepo.init();
+  Future<void> init() {
+    if (_initialized) return Future<void>.value();
+    return _initFuture ??= _doInit();
+  }
+
+  Future<void> _doInit() async {
+    try {
+      await _store.init();
+      await _pendingActionRepo.init();
+      _initialized = true;
+    } finally {
+      _initFuture = null;
+    }
   }
 
   Result<String?> recallFact(String studentId, String key) {

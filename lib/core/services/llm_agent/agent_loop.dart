@@ -460,7 +460,12 @@ class AgentLoop {
       if (_taskManager != null) {
         _taskManager.failTask(taskId, e.toString());
       }
-      yield 'An error occurred during processing.';
+      // Propagate the failure instead of yielding it as assistant text
+      // (issue #2169): callers already handle stream errors and show the
+      // error in the UI, while a yielded error string would be buffered and
+      // persisted as a genuine assistant reply (MentorService writes it to
+      // conversation memory and the session summary).
+      rethrow;
     }
   }
 

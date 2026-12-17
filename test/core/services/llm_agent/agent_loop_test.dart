@@ -167,6 +167,34 @@ class _StreamingFakeLlmService extends LlmService {
   }
 }
 
+/// Hand-written fake whose stream yields one chunk and then fails, so the
+/// [AgentLoop.runStream] error path can be tested (#2169).
+class _FailingStreamingFakeLlmService extends LlmService {
+  _FailingStreamingFakeLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async* {
+    yield 'partial answer ';
+    throw StateError('stream failed');
+  }
+}
+
 /// Hand-written fake that yields pre-scripted raw chunks verbatim (no
 /// word-splitting), so tests can script token-level splits of `TOOL_CALL:`
 /// across SSE deltas. One entry per LLM turn.
@@ -951,6 +979,29 @@ void main() {
 
       expect(chunks.join(), contains('nonexistentTool'));
       expect(chunks.join(), isNot(contains('TOOL_CALL')));
+    });
+
+    test('propagates a stream failure instead of yielding error text (#2169)',
+        () async {
+      final loop = AgentLoop(
+        llmService: _FailingStreamingFakeLlmService(),
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final chunks = <String>[];
+      final completed = loop
+          .runStream(
+            userMessage: 'Hello',
+            studentId: 's1',
+            systemPrompt: 'You are a tutor.',
+          )
+          .forEach(chunks.add);
+
+      await expectLater(completed, throwsA(isA<StateError>()));
+      expect(chunks, ['partial answer ']);
+      expect(chunks.join(), isNot(contains('An error occurred')),
+          reason: 'the failure must not be disguised as assistant content');
     });
 
     test('aggregates tokens from per-call LLM tasks', () async {

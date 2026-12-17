@@ -162,6 +162,9 @@ class _NeverAllowBudget extends PrepBudgetService {
 
   @override
   bool canSpend(PrepCategory category, int tokens) => false;
+
+  @override
+  PrepReservation? tryReserve(PrepCategory category, int tokens) => null;
 }
 
 // Reusable singleton instances — avoids passing function refs where PrepBudgetService? is expected.
