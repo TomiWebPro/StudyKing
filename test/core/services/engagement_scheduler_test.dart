@@ -891,6 +891,117 @@ void main() {
         expect(result.isSuccess, true);
         expect(result.data, isEmpty);
       });
+
+      group('daily cap (#1719)', () {
+        EngagementScheduler capScheduler({
+          required int todayMs,
+          required int capMinutes,
+        }) {
+          return EngagementScheduler(
+            tracker: _OverworkTracker(0),
+            masteryService: masteryService,
+            notificationService: NotificationService(),
+            nudgeRepository: nudgeRepo,
+            adherenceRepository: adherenceRepo,
+            planOrchestrator: planOrchestrator,
+            sessionRepository: _TodayDurationSessionRepo(todayMs),
+            dailyCapMinutes: () => capMinutes,
+            config: const EngagementSchedulerConfig(
+              checkHour: 9,
+              checkMinute: 0,
+              studentId: 'test-student',
+            ),
+            l10n: lookupAppLocalizations(const Locale('en')),
+          );
+        }
+
+        test('fires once study time exceeds a 60-minute cap', () async {
+          final capped = capScheduler(todayMs: 90 * 60000, capMinutes: 60);
+
+          final result = await capped.getOverworkNudge('test-student');
+
+          expect(result.isSuccess, true);
+          expect(result.data, hasLength(1));
+          expect(result.data!.first.nudgeType, 'overwork');
+          expect(result.data!.first.hoursStudied, closeTo(1.5, 0.001));
+        });
+
+        test('does not fire under the 4h default when no cap is set', () async {
+          final uncapped = capScheduler(todayMs: 3 * 3600000, capMinutes: 0);
+
+          final result = await uncapped.getOverworkNudge('test-student');
+
+          expect(result.isSuccess, true);
+          expect(result.data, isEmpty);
+        });
+
+        test('keeps the 4h default when no cap is set', () async {
+          final uncapped = capScheduler(todayMs: 5 * 3600000, capMinutes: 0);
+
+          final result = await uncapped.getOverworkNudge('test-student');
+
+          expect(result.isSuccess, true);
+          expect(result.data, hasLength(1));
+          expect(result.data!.first.nudgeType, 'overwork');
+        });
+
+        test('defaults to the persisted SettingsService daily cap', () async {
+          final box = Hive.isBoxOpen(HiveBoxNames.settings)
+              ? Hive.box(HiveBoxNames.settings)
+              : await Hive.openBox(HiveBoxNames.settings);
+          await box.put('dailyCapMinutes', 60);
+          try {
+            final persistedCapScheduler = EngagementScheduler(
+              tracker: _OverworkTracker(0),
+              masteryService: masteryService,
+              notificationService: NotificationService(),
+              nudgeRepository: nudgeRepo,
+              adherenceRepository: adherenceRepo,
+              planOrchestrator: planOrchestrator,
+              sessionRepository: _TodayDurationSessionRepo(90 * 60000),
+              config: const EngagementSchedulerConfig(
+                checkHour: 9,
+                checkMinute: 0,
+                studentId: 'test-student',
+              ),
+              l10n: lookupAppLocalizations(const Locale('en')),
+            );
+
+            final result =
+                await persistedCapScheduler.getOverworkNudge('test-student');
+
+            expect(result.isSuccess, true);
+            expect(result.data, hasLength(1));
+            expect(result.data!.first.hoursStudied, closeTo(1.5, 0.001));
+          } finally {
+            await box.delete('dailyCapMinutes');
+          }
+        });
+
+        test('falls back to the 4h default when the cap reader throws', () async {
+          final throwing = EngagementScheduler(
+            tracker: _OverworkTracker(0),
+            masteryService: masteryService,
+            notificationService: NotificationService(),
+            nudgeRepository: nudgeRepo,
+            adherenceRepository: adherenceRepo,
+            planOrchestrator: planOrchestrator,
+            sessionRepository: _TodayDurationSessionRepo(3 * 3600000),
+            dailyCapMinutes: () => throw StateError('no settings box'),
+            config: const EngagementSchedulerConfig(
+              checkHour: 9,
+              checkMinute: 0,
+              studentId: 'test-student',
+            ),
+            l10n: lookupAppLocalizations(const Locale('en')),
+          );
+
+          final result = await throwing.getOverworkNudge('test-student');
+
+          expect(result.isSuccess, true);
+          expect(result.data, isEmpty);
+        });
+      });
     });
 
     group('overwork nudge hours propagation', () {
