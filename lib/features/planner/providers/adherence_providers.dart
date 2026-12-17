@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'planner_providers.dart' show plannerServiceProvider, clockProvider;
 
@@ -14,6 +15,22 @@ int _calendarDayDiff(DateTime a, DateTime b) {
   final utcA = DateTime.utc(a.year, a.month, a.day);
   final utcB = DateTime.utc(b.year, b.month, b.day);
   return utcA.difference(utcB).inDays;
+}
+
+/// Whether every calendar day strictly between [earlier] and [later] is
+/// a rest day, so a run of good adherence days continues across them.
+bool _consecutiveAcrossRestDays(
+  DateTime earlier,
+  DateTime later,
+  Set<DateTime> restDays,
+) {
+  final span = _calendarDayDiff(later, earlier);
+  if (span <= 0) return false;
+  for (var i = 1; i < span; i++) {
+    final day = DateTime(earlier.year, earlier.month, earlier.day + i);
+    if (!restDays.contains(day)) return false;
+  }
+  return true;
 }
 
 class AdherenceSummaryData {
@@ -50,13 +67,36 @@ final adherenceSummaryProvider =
     return const AdherenceSummaryData();
   }
   try {
+    // Rest days are neutral for adherence: the plan schedules no work
+    // on them, so a rest-day session must not add an adherence day and
+    // a rest day without a session must not break a streak (#520). The
+    // plan is the only source that knows which days are rest days; if
+    // it cannot be read the summary keeps its rest-day-agnostic
+    // behaviour.
+    var restDays = <DateTime>{};
+    try {
+      final planResult = await service.loadExistingPlan();
+      restDays = {
+        for (final day in planResult.data?.dailyPlans ?? const <DailyPlan>[])
+          if (day.isRestDay) day.date.dateOnly,
+      };
+    } catch (e) {
+      _logger.w('Failed to load plan for rest-day-aware adherence summary', e);
+    }
+
     // Adherence records are created per finished session, so a day
     // can have several records and inactive days none. Aggregate to
     // one mean adherence value per calendar day before computing
     // any day-based stat (matches the weeklyTrend aggregation below).
     final recordsByDay = <DateTime, List<PlanAdherenceModel>>{};
     for (final record in records) {
-      recordsByDay.putIfAbsent(record.date.dateOnly, () => []).add(record);
+      final day = record.date.dateOnly;
+      // A rest day is not an adherence day, whatever was recorded on it.
+      if (restDays.contains(day)) continue;
+      recordsByDay.putIfAbsent(day, () => []).add(record);
+    }
+    if (recordsByDay.isEmpty) {
+      return const AdherenceSummaryData();
     }
     final dayScores = <DateTime, double>{};
     for (final entry in recordsByDay.entries) {
@@ -78,40 +118,43 @@ final adherenceSummaryProvider =
     final sortedDays = dayScores.keys.toList()..sort();
     final now = ref.watch(clockProvider).now().dateOnly;
 
-    // Walk backwards over distinct days while they are consecutive
-    // and good. The first accepted day may be today or yesterday
-    // (daysDiff <= 1); each older day must sit exactly one day
-    // before the previously accepted one.
+    // Walk calendar days backwards from today, bridging rest days:
+    // nothing was planned on them, so they neither extend nor break a
+    // streak. The first non-rest day may be missing only when it is
+    // today (the day is still in progress); any other gap, or a day
+    // below the good threshold, ends the streak.
     int currentStreak = 0;
-    int anchorOffset = 0;
-    for (var i = sortedDays.length - 1; i >= 0; i--) {
-      final day = sortedDays[i];
-      final daysDiff = _calendarDayDiff(now, day);
-      if (dayScores[day]! < 0.5 || daysDiff < 0) {
-        break;
+    var walk = now;
+    var firstActiveDay = true;
+    while (true) {
+      if (restDays.contains(walk)) {
+        walk = DateTime(walk.year, walk.month, walk.day - 1);
+        continue;
       }
-      if (currentStreak == 0) {
-        if (daysDiff > 1) {
-          break;
+      final score = dayScores[walk];
+      if (score == null) {
+        if (firstActiveDay && walk == now) {
+          firstActiveDay = false;
+          walk = DateTime(walk.year, walk.month, walk.day - 1);
+          continue;
         }
-        anchorOffset = daysDiff;
-        currentStreak = 1;
-      } else if (daysDiff == anchorOffset + currentStreak) {
-        currentStreak++;
-      } else {
         break;
       }
+      if (score < 0.5) break;
+      currentStreak++;
+      firstActiveDay = false;
+      walk = DateTime(walk.year, walk.month, walk.day - 1);
     }
 
-    // Best streak: longest run of consecutive calendar days with
-    // adherence >= 0.5 (a gap day breaks the run).
+    // Best streak: longest run of good days, bridging rest days (a gap
+    // only breaks the run when a non-rest day is missing).
     int bestStreak = 0;
     int runStreak = 0;
     DateTime? previousDay;
     for (final day in sortedDays) {
       if (dayScores[day]! >= 0.5) {
         if (previousDay != null &&
-            _calendarDayDiff(day, previousDay) == 1) {
+            _consecutiveAcrossRestDays(previousDay, day, restDays)) {
           runStreak++;
         } else {
           runStreak = 1;

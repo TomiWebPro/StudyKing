@@ -55,6 +55,7 @@ class PersonalLearningPlanService {
   final PlanRepository _planRepository;
   final PlanAdherenceRepository _adherenceRepository;
   final QuestionRepository _questionRepository;
+  final SubjectRepository _subjectRepository;
   final RoadmapRepository _roadmapRepository;
   final SyllabusResolver? _syllabusResolver;
   final PlannerAdvisorStrategy? _advisor;
@@ -71,6 +72,7 @@ class PersonalLearningPlanService {
     PlanAdherenceRepository? adherenceRepository,
     RoadmapRepository? roadmapRepository,
     QuestionRepository? questionRepository,
+    SubjectRepository? subjectRepository,
     SyllabusResolver? syllabusResolver,
     PlannerAdvisorStrategy? advisor,
     StudentIdService? studentIdService,
@@ -84,6 +86,7 @@ class PersonalLearningPlanService {
         _adherenceRepository = adherenceRepository ?? PlanAdherenceRepository(),
         _roadmapRepository = roadmapRepository ?? RoadmapRepository(),
         _questionRepository = questionRepository ?? QuestionRepository(),
+        _subjectRepository = subjectRepository ?? SubjectRepository(),
         _syllabusResolver = syllabusResolver,
         _advisor = advisor,
         _studentIdService = studentIdService,
@@ -167,9 +170,10 @@ class PersonalLearningPlanService {
       );
     }
 
+    var emptyCoursePlan = false;
     if (courseName.isNotEmpty) {
       try {
-        final subjectRepo = SubjectRepository();
+        final subjectRepo = _subjectRepository;
         await subjectRepo.init();
         final subjectsResult = await subjectRepo.getAll();
         if (subjectsResult.isSuccess) {
@@ -182,7 +186,14 @@ class PersonalLearningPlanService {
             if (topicsResult.isSuccess) {
               final subjectTopicIds = (topicsResult.data ?? []).map((t) => t.id).toSet();
               final filteredMastery = topicMastery.where((s) => subjectTopicIds.contains(s.topicId)).toList();
-              if (filteredMastery.isNotEmpty) {
+              // A course-scoped plan must only use that subject's mastery.
+              // Keeping another subject's states when the filter matches
+              // nothing would schedule Physics topics under a Chemistry
+              // plan and skew the summary denominator (#519), so an empty
+              // filter falls back to the course's empty-mastery plan.
+              if (filteredMastery.isEmpty) {
+                emptyCoursePlan = true;
+              } else {
                 topicMastery = filteredMastery;
                 completedTopicIds = topicMastery
                     .where((s) => s.masteryLevel.index >= MasteryLevel.proficient.index)
@@ -195,6 +206,12 @@ class PersonalLearningPlanService {
       } catch (e) {
         _logger.w('Failed to resolve subject for mastery filtering', e);
       }
+    }
+    if (emptyCoursePlan) {
+      return _buildEmptyMasteryPlan(
+        studentId: studentId,
+        courseName: courseName,
+      );
     }
 
     final allTopics = <String, Topic>{};
@@ -364,7 +381,7 @@ class PersonalLearningPlanService {
     String? resolvedSubjectId;
     final realTopics = <Topic>[];
     try {
-      final subjectRepo = SubjectRepository();
+      final subjectRepo = _subjectRepository;
       await subjectRepo.init();
       final subjectsResult = await subjectRepo.getAll();
       if (subjectsResult.isSuccess) {
@@ -683,6 +700,16 @@ class PersonalLearningPlanService {
       final plannedQuestions = todayPlan?.targetQuestions ?? 0;
       final plannedMinutes = todayPlan?.targetMinutes ?? 0;
 
+      // Rest days and days outside the plan have no planned workload.
+      // Recording a session against 0/0 would score it as perfect
+      // adherence and inflate the average, completed days and streaks
+      // (#520); there is nothing to adhere to, so nothing is recorded.
+      if (plannedQuestions == 0 && plannedMinutes == 0) {
+        _logger.d(
+            'No planned workload for $studentId today (rest day or outside the plan); skipping adherence record');
+        return Result.success(null);
+      }
+
       // One record per calendar day: several sessions finish per day, so
       // sum the new actuals onto today's existing rows and keep a single
       // planned target. Scoring each session against the whole-day target
@@ -838,14 +865,34 @@ class PersonalLearningPlanService {
         }
       }
 
-      if (adherenceScore >= 0.5 && todayPlan != null) {
-        final completedTopicIds = todayPlan.priorityTopics
-            .map((t) => t.topicId)
-            .toList();
-        if (completedTopicIds.isNotEmpty) {
-          final roadmapResult = await linkDailyPlanToRoadmap(studentId, completedTopicIds);
-          if (roadmapResult.isFailure) {
-            _logger.w('Failed to update roadmap milestones during adherence record: ${roadmapResult.error}');
+      // Milestones only complete for topics with actual study evidence:
+      // a day-level score cannot tell which priority topic the questions
+      // belonged to, so a half-done day used to complete every milestone
+      // touched by the plan without any of those topics being studied
+      // (#518). The mastery state's attempt log is the per-topic evidence.
+      if (adherenceScore >= 0.5 &&
+          todayPlan != null &&
+          !todayPlan.isRestDay &&
+          todayPlan.priorityTopics.isNotEmpty) {
+        final masteryResult = await _repository.getAllMasteryStates(studentId);
+        if (masteryResult.isFailure) {
+          _logger.w('Failed to read mastery states for roadmap linking',
+              masteryResult.error);
+        } else {
+          final attemptedToday = (masteryResult.data ?? [])
+              .where((s) =>
+                  s.totalAttempts > 0 && s.lastAttempt.dateOnly == todayStart)
+              .map((s) => s.topicId)
+              .toSet();
+          final completedTopicIds = todayPlan.priorityTopics
+              .map((t) => t.topicId)
+              .where(attemptedToday.contains)
+              .toList();
+          if (completedTopicIds.isNotEmpty) {
+            final roadmapResult = await linkDailyPlanToRoadmap(studentId, completedTopicIds);
+            if (roadmapResult.isFailure) {
+              _logger.w('Failed to update roadmap milestones during adherence record: ${roadmapResult.error}');
+            }
           }
         }
       }
@@ -879,11 +926,19 @@ class PersonalLearningPlanService {
         if (changed) {
           final completedCount = updatedMilestones.where((m) => m.isCompleted).length;
           final newPercentage = (completedCount / updatedMilestones.length * 100);
-          await _roadmapRepository.saveRoadmap(roadmap.copyWith(
+          final saveResult = await _roadmapRepository.saveRoadmap(roadmap.copyWith(
             milestones: updatedMilestones,
             completionPercentage: newPercentage,
             status: newPercentage >= 100 ? 'completed' : roadmap.status,
           ));
+          // A discarded save Result would report success while the
+          // milestone completion was never persisted (#518).
+          if (saveResult.isFailure) {
+            _logger.w(
+                'Failed to save roadmap ${roadmap.id} after completing milestones',
+                saveResult.error);
+            return Result.failure(saveResult.error);
+          }
         }
       }
       return Result.success(null);
