@@ -36,7 +36,16 @@ class MentorWellbeingService {
         _studentId = studentId;
 
   Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
-    return Result.capture(() => _checkWellbeingInner(), context: 'checkWellbeingAndGenerateNudges');
+    final captured = await Result.capture(
+      _checkWellbeingInner,
+      context: 'checkWellbeingAndGenerateNudges',
+    );
+    // Flatten the captured Result so a repository failure inside the check is
+    // returned as a failure instead of a nested empty success.
+    return captured.when(
+      success: (inner) => inner,
+      failure: (error) => Result.failure(error, errorKind: captured.errorKind),
+    );
   }
 
   /// `yyyyMMdd` for deterministic per-day nudge ids.
@@ -57,7 +66,7 @@ class MentorWellbeingService {
     }
   }
 
-  Future<List<String>> _checkWellbeingInner() async {
+  Future<Result<List<String>>> _checkWellbeingInner() async {
     final messages = <String>[];
     final todayMinutes = await _getTodayStudyMinutes();
     final dailyCap = SettingsService.getDailyCapMinutes();
@@ -79,7 +88,7 @@ class MentorWellbeingService {
     if (revision != null) candidates.add(revision);
     final streakOrInactivity = await _streakOrInactivityCandidate();
     if (streakOrInactivity != null) candidates.add(streakOrInactivity);
-    if (candidates.isEmpty) return messages;
+    if (candidates.isEmpty) return Result.success(messages);
 
     // Stable severity-descending sort (Dart's sort is not stable, so
     // break ties by collection order).
@@ -91,13 +100,27 @@ class MentorWellbeingService {
       });
 
     final todayNudgesResult = await _nudgeRepo.getTodayCount(_studentId);
-    final todayNudges = todayNudgesResult.data ?? 0;
+    if (todayNudgesResult.isFailure) {
+      // Never pretend the budget is zero: a failed read means the nudge
+      // subsystem is broken and the caller must see the failure, not an
+      // empty success indistinguishable from "nothing to nudge" (#2560).
+      _logger.w(
+        'Failed to read today\'s nudge count; cannot respect the daily '
+        'budget',
+        todayNudgesResult.error,
+      );
+      return Result.failure(todayNudgesResult.error);
+    }
+    final todayNudges = todayNudgesResult.data!;
     final remaining =
         EngagementNudgeRepository.maxPerStudentPerDay - todayNudges;
-    if (remaining <= 0) return messages;
+    if (remaining <= 0) return Result.success(messages);
 
     for (final index in order.take(remaining)) {
       final candidate = candidates[index];
+      // A per-nudge write failure (duplicate id, daily cap) is an expected
+      // outcome of this idempotent writer: log it and keep the other
+      // candidates, only the unpersisted message is dropped.
       final createResult = await _nudgeRepo.create(candidate.nudge);
       if (createResult.isFailure) {
         _logger.w(
@@ -108,7 +131,7 @@ class MentorWellbeingService {
       }
       messages.add(candidate.message);
     }
-    return messages;
+    return Result.success(messages);
   }
 
   ({EngagementNudgeModel nudge, String message})? _overworkCandidate(

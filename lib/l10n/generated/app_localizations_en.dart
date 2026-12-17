@@ -849,6 +849,9 @@ class AppLocalizationsEn extends AppLocalizations {
       'Connectivity issue — configure AI provider in Settings';
 
   @override
+  String get mentorNudgesUnavailable => 'Nudges unavailable';
+
+  @override
   String tutorInitFailed(String error) {
     return 'Tutor initialization failed: $error. Go to Settings to configure your AI provider, or retry.';
   }

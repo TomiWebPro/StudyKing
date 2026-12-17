@@ -857,6 +857,9 @@ class AppLocalizationsEs extends AppLocalizations {
       'Problema de conexión — configura el proveedor de IA en Ajustes';
 
   @override
+  String get mentorNudgesUnavailable => 'Avisos no disponibles';
+
+  @override
   String tutorInitFailed(String error) {
     return 'Inicialización del tutor falló: $error. Ve a Ajustes para configurar tu proveedor de IA, o reintenta.';
   }
