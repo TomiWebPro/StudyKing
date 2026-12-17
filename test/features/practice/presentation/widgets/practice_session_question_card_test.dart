@@ -20,6 +20,7 @@ import 'package:studyking/features/questions/presentation/widgets/canvas_drawing
 import 'package:studyking/features/questions/presentation/widgets/graph_drawing_widget.dart';
 import 'package:studyking/features/questions/presentation/widgets/math_input_toolbar.dart';
 import 'package:studyking/features/questions/presentation/widgets/single_answer_widget.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../helpers/locale_switch_harness.dart';
@@ -60,12 +61,17 @@ class FakeVisionInterpretationService extends VisionInterpretationService {
   Future<Result<String>> interpretImage(Uint8List image) => _interpretation;
 }
 
+class _FakeSettingsRepository extends SettingsRepository {
+  @override
+  Future<Result<SettingsBox>> getSettings() async => Result.success(SettingsBox());
+}
+
 void main() {
   Widget buildApp(Widget widget, {List<Override> overrides = const []}) {
     return ProviderScope(
       overrides: [
         settingsProvider.overrideWith(
-          (ref) => SettingsController(SettingsRepository()),
+          (ref) => SettingsController(_FakeSettingsRepository()),
         ),
         ...overrides,
       ],
@@ -839,7 +845,7 @@ void main() {
           child: ProviderScope(
             overrides: [
               settingsProvider.overrideWith(
-                (ref) => SettingsController(SettingsRepository()),
+                (ref) => SettingsController(_FakeSettingsRepository()),
               ),
               visionInterpretationServiceProvider.overrideWithValue(
                 FakeVisionInterpretationService(interpretation.future),

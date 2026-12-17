@@ -1,14 +1,10 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive/hive.dart';
 import 'package:intl/intl.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
-import 'package:studyking/features/planner/data/adapters/student_availability_adapter.dart';
 import 'package:studyking/features/planner/data/models/student_availability_model.dart';
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/planner/presentation/widgets/lesson_booking_sheet.dart';
@@ -48,26 +44,6 @@ Future<void> _showSheet(WidgetTester tester, LessonBookingSheet sheet,
 
 void main() {
   group('LessonBookingSheet', () {
-    setUpAll(() {
-      Hive.init(
-        Directory.systemTemp.createTempSync('lesson_booking_').path,
-      );
-      if (!Hive.isAdapterRegistered(
-        StudentAvailabilityModelAdapter().typeId,
-      )) {
-        Hive.registerAdapter(StudentAvailabilityModelAdapter());
-      }
-    });
-
-    setUp(() async {
-      // Start each test with an empty availability box so a record
-      // written by one test cannot leak into another.
-      final box = await Hive.openBox<StudentAvailabilityModel>(
-        HiveBoxNames.studentAvailability,
-      );
-      await box.clear();
-    });
-
     testWidgets('renders title and topic title', (tester) async {
       await _showSheet(tester, const LessonBookingSheet(
         topicId: 'topic-1',
@@ -810,25 +786,6 @@ void main() {
     testWidgets(
       'reschedule keeps the lesson time and duration despite saved availability defaults',
       (tester) async {
-        // The box is opened in setUp (normal zone); seeding a
-        // record is real I/O, so it must run via runAsync —
-        // real I/O events never fire inside a testWidgets body.
-        final box = Hive.box<StudentAvailabilityModel>(
-          HiveBoxNames.studentAvailability,
-        );
-        // Availability defaults differ from the lesson's scheduled
-        // time (3:00 PM) and duration (45 minutes).
-        await tester.runAsync(
-          () => box.put(
-            'test',
-            StudentAvailabilityModel(
-              studentId: 'test',
-              preferredStartHour: 8,
-              defaultSessionDurationMinutes: 90,
-            ),
-          ),
-        );
-
         DateTime? scheduledAt;
         int? scheduledDuration;
         await tester.pumpWidget(MaterialApp(
@@ -850,6 +807,15 @@ void main() {
                         subjectId: 'subj-1',
                         plannerService:
                             _FakeConflictPlannerService(conflictResult: false),
+                        // Availability defaults differ from the lesson's
+                        // scheduled time (3:00 PM) and duration (45 minutes).
+                        availabilityRepository: _FakeAvailabilityRepository(
+                          availability: StudentAvailabilityModel(
+                            studentId: 'test',
+                            preferredStartHour: 8,
+                            defaultSessionDurationMinutes: 90,
+                          ),
+                        ),
                         initialDate: DateTime(2026, 1, 10, 15, 0),
                         initialDuration: 45,
                         excludeSessionId: 'session-1',
@@ -903,23 +869,6 @@ void main() {
     testWidgets(
       'new booking applies saved availability defaults without crashing',
       (tester) async {
-        // The box is opened in setUp (normal zone); seeding a
-        // record is real I/O, so it must run via runAsync —
-        // real I/O events never fire inside a testWidgets body.
-        final box = Hive.box<StudentAvailabilityModel>(
-          HiveBoxNames.studentAvailability,
-        );
-        await tester.runAsync(
-          () => box.put(
-            'test',
-            StudentAvailabilityModel(
-              studentId: 'test',
-              preferredStartHour: 8,
-              defaultSessionDurationMinutes: 90,
-            ),
-          ),
-        );
-
         await tester.pumpWidget(MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
@@ -939,6 +888,13 @@ void main() {
                         subjectId: 'subj-1',
                         plannerService:
                             _FakeConflictPlannerService(conflictResult: false),
+                        availabilityRepository: _FakeAvailabilityRepository(
+                          availability: StudentAvailabilityModel(
+                            studentId: 'test',
+                            preferredStartHour: 8,
+                            defaultSessionDurationMinutes: 90,
+                          ),
+                        ),
                         onSchedule: _fakeSchedule,
                       ),
                     ),
@@ -1044,10 +1000,12 @@ class _FakeClock implements Clock {
 class _FakeAvailabilityRepository extends StudentAvailabilityRepository {
   final bool initShouldFail;
   final bool readShouldFail;
+  final StudentAvailabilityModel? availability;
 
   _FakeAvailabilityRepository({
     this.initShouldFail = false,
     this.readShouldFail = false,
+    this.availability,
   });
 
   @override
@@ -1059,7 +1017,7 @@ class _FakeAvailabilityRepository extends StudentAvailabilityRepository {
   Future<Result<StudentAvailabilityModel?>> getByStudent(String studentId) async =>
       readShouldFail
           ? Result.failure('availability box read failed')
-          : Result.success(null);
+          : Result.success(availability);
 }
 
 Future<void> _fakeSchedule(DateTime time, int duration) async {}

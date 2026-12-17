@@ -120,8 +120,9 @@ class _FailingExportService extends ProgressExportService {
       Result.failure('simulated JSON export failure');
 }
 
+/// Records the box set the backup widget decided to export (#1597).
 class _FakeBackupService extends DataBackupService {
-  Map<String, List<Map<String, dynamic>>>? exportedBoxData;
+  final exportedBoxData = <Map<String, List<Map<String, dynamic>>>>[];
 
   @override
   Result<BackupSnapshot> collectAllBoxData() => Result.success(
@@ -153,14 +154,18 @@ class _FakeBackupService extends DataBackupService {
     bool compress = true,
     String? encryptionPassword,
   }) async {
-    exportedBoxData = boxData;
-    // Stop right after the strip: the assertion is about what would be
-    // exported, not about writing the file.
-    return Result.failure('stop after strip');
+    // Record what was chosen, then stop before any file or share I/O.
+    exportedBoxData.add(Map.of(boxData));
+    return Result.failure('stopped by fake');
   }
 }
 
-Widget _buildTestApp(Widget child, {StudyProgressTracker? tracker, ProgressExportService? exportService, DataBackupService? backupService}) {
+Widget _buildTestApp(
+  Widget child, {
+  StudyProgressTracker? tracker,
+  ProgressExportService? exportService,
+  DataBackupService? backupService,
+}) {
   return ProviderScope(
     overrides: [
       dashboardStudyProgressTrackerProvider.overrideWithValue(
@@ -172,9 +177,8 @@ Widget _buildTestApp(Widget child, {StudyProgressTracker? tracker, ProgressExpor
       dashboardExportServiceProvider.overrideWithValue(
         exportService ?? _FakeExportService(),
       ),
-      dataBackupServiceProvider.overrideWithValue(
-        backupService ?? DataBackupService(),
-      ),
+      if (backupService != null)
+        dataBackupServiceProvider.overrideWithValue(backupService),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -391,36 +395,95 @@ void main() {
       });
     }
 
-    testWidgets(
-        'excluding sensitive data keeps settings preferences and strips '
-        'credentials (#2077)', (tester) async {
+    // #1597: the dialog copy must match the box set actually exported.
+    testWidgets('backup dialog excludes settings box when exclusion is kept',
+        (tester) async {
       tester.view.physicalSize = const Size(1200, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
 
-      final backup = _FakeBackupService();
+      final backupService = _FakeBackupService();
       await tester.pumpWidget(_buildTestApp(
         const ExportSection(studentId: 'test-student'),
-        backupService: backup,
+        backupService: backupService,
       ));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byIcon(Icons.backup));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Exclude sensitive data'));
+      await tester.tap(find.text('Export Backup'));
       await tester.pumpAndSettle();
 
-      final exported = backup.exportedBoxData!;
+      // Default choice promises exclusion, so no plaintext-key warning.
+      expect(
+        find.text(
+          'Sensitive data will be excluded. You will need to re-enter your API key after restore.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'Your API keys will be readable as plaintext in the backup file. Anyone with access to this file can use your API keys.',
+        ),
+        findsNothing,
+      );
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
+      await tester.pumpAndSettle();
+
+      expect(backupService.exportedBoxData, hasLength(1));
+      final exported = backupService.exportedBoxData.single;
+      expect(exported.keys, contains(HiveBoxNames.subjects));
+      // #2077: the settings box survives, but only credential material is
+      // stripped - preferences must remain restorable.
       final settings = exported[HiveBoxNames.settings]!;
-      // Preferences survive the strip...
+      expect(settings, isNotEmpty);
       expect(settings.first['themeMode'], 2);
       expect(settings.first['fontSize'], 18.0);
-      // ...only credential material is removed.
       expect(settings.first.containsKey('apiKey'), isFalse);
       expect(settings.first.containsKey('backupApiKey'), isFalse);
       expect(settings.any((r) => r['_backupKey'] == 'apiKey'), isFalse);
-      // Other boxes are untouched.
-      expect(exported[HiveBoxNames.subjects], hasLength(1));
+    });
+
+    testWidgets('backup dialog includes settings box when sensitive data is kept',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final backupService = _FakeBackupService();
+      await tester.pumpWidget(_buildTestApp(
+        const ExportSection(studentId: 'test-student'),
+        backupService: backupService,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Export Backup'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Exclude sensitive data'));
+      await tester.pumpAndSettle();
+
+      // Copy now warns about plaintext API keys instead of promising exclusion.
+      expect(
+        find.text(
+          'Sensitive data will be excluded. You will need to re-enter your API key after restore.',
+        ),
+        findsNothing,
+      );
+      expect(
+        find.text(
+          'Your API keys will be readable as plaintext in the backup file. Anyone with access to this file can use your API keys.',
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
+      await tester.pumpAndSettle();
+
+      expect(backupService.exportedBoxData, hasLength(1));
+      expect(
+        backupService.exportedBoxData.single.keys,
+        contains(HiveBoxNames.settings),
+      );
     });
   });
 }

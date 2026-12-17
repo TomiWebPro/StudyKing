@@ -1051,7 +1051,7 @@ class PersonalLearningPlanService {
         ..['lastRedistributionBaseTargets'] = baseTargets;
       final updated = plan.copyWith(
         dailyPlans: updatedPlans,
-        summary: _summaryWithTotalsFrom(plan.summary, updatedPlans),
+        summary: summaryWithTotalsFrom(plan.summary, updatedPlans),
         metadata: updatedMetadata,
       );
       final saveResult = await _planRepository.savePlan(updated);
@@ -1111,7 +1111,7 @@ class PersonalLearningPlanService {
       final extendedPlans = [...plan.dailyPlans, ...newPlans];
       final updated = plan.copyWith(
         dailyPlans: extendedPlans,
-        summary: _summaryWithTotalsFrom(plan.summary, extendedPlans),
+        summary: summaryWithTotalsFrom(plan.summary, extendedPlans),
         planDurationDays: plan.planDurationDays + extraDays,
       );
 
@@ -1420,13 +1420,17 @@ class PersonalLearningPlanService {
   }
 
   /// Recomputes the stored summary totals from [dailyPlans] after a
-  /// mutation that changes day targets (extend, redistribute), keeping
-  /// the invariant `summary.totalMinutes/totalQuestions == fold over
-  /// dailyPlans` that summary cards and pace calculation rely on.
-  /// Topic counts, coverage, focus areas and the workload distribution
+  /// mutation that changes day targets (extend, redistribute, pace, rest
+  /// day), keeping the invariant `summary.totalMinutes/totalQuestions ==
+  /// fold over dailyPlans` that summary cards and pace calculation rely
+  /// on. Topic counts, coverage, focus areas and the workload distribution
   /// describe the plan's content, which those mutations do not change,
   /// so they are preserved from [current].
-  PlanSummary _summaryWithTotalsFrom(
+  ///
+  /// Static so [PlannerService]'s pace/rest-day mutations recompute the
+  /// summary through the same helper instead of duplicating the invariant
+  /// (#544).
+  static PlanSummary summaryWithTotalsFrom(
     PlanSummary current,
     List<DailyPlan> dailyPlans,
   ) {

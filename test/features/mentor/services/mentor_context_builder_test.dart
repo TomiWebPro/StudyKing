@@ -2418,6 +2418,47 @@ void main() {
         await builder.buildContextPrompt();
         expect(builder.currentSyllabusContext, contains('Math'));
       });
+
+      test('a focus subject absent from the plan is cleared, never shown as active',
+          () async {
+        final focusService = SyllabusFocusService()
+          ..setFocus('subj-gone', subjectTitle: 'History');
+        final planner = _FakePlannerService();
+        planner.setPlan(planWithGoals());
+        final builder = _createBuilder(
+          plannerService: planner,
+          focusService: focusService,
+        );
+
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(builder.currentSyllabusContext, isNot(contains('History')));
+        expect(builder.currentSyllabusContext, contains('Syllabus goals'));
+        expect(result.data, isNot(contains('Syllabus focus explicitly set')));
+        expect(focusService.hasFocus, isFalse);
+      });
+
+      test('an upcoming lesson subject absent from the plan does not substitute the first goal',
+          () async {
+        final planner = _FakePlannerService();
+        planner.setPlan(planWithGoals());
+        planner.setScheduledLessons([
+          Session(
+            id: 's-1',
+            studentId: 'test-student',
+            subjectId: 'subj-gone',
+            startTime: DateTime.now().add(const Duration(days: 1)),
+          ),
+        ]);
+        final builder = _createBuilder(plannerService: planner);
+
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(builder.currentSyllabusContext, isNot(contains('Active syllabus')));
+        expect(builder.currentSyllabusContext, contains('Syllabus goals'));
+      });
     });
 
     group('recent mistakes', () {

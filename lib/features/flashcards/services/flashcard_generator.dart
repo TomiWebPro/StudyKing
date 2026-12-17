@@ -53,9 +53,22 @@ class FlashcardGenerator {
         return Result.failure(parseResult.error);
       }
 
-      final flashcards = parseResult.data!;
+      var flashcards = parseResult.data!;
       if (flashcards.isEmpty) {
         return Result.failure('No valid flashcards could be generated');
+      }
+
+      // maxCards is a contract, not just a prompt hint: an LLM that ignores
+      // the instruction must not persist an unbounded number of cards.
+      if (flashcards.length > maxCards) {
+        _logger.w(
+          'FlashcardGenerator: LLM returned ${flashcards.length} flashcards, '
+          'truncating to maxCards ($maxCards)',
+        );
+        flashcards = flashcards.take(maxCards).toList();
+      }
+      if (flashcards.isEmpty) {
+        return Result.failure('No valid flashcards could be generated (maxCards is $maxCards)');
       }
 
       for (final card in flashcards) {

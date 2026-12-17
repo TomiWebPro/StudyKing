@@ -8,13 +8,11 @@ import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
-import 'package:hive/hive.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/features/subjects/data/curriculum_seed_data.dart';
 import 'package:studyking/features/subjects/data/seed_topic_creator.dart';
-import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/subject_form_widgets.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -130,42 +128,47 @@ class _SubjectSelectionScreenState
           : null;
       if (seedEntry != null && mounted) {
         try {
-          if (!Hive.isBoxOpen(HiveBoxNames.topics)) {
-            _logger.w('Skipping seed topic creation: topics box not open', null);
-            throw Exception('Hive topics box not open');
-          }
-          final topicRepo = TopicRepository();
-          await topicRepo.init();
-          final createdTopicsResult =
-              await createSeedTopics(topicRepo, subject.id, seedEntry);
-          if (createdTopicsResult.isFailure) {
-            _showSaveError('Failed to auto-create seed topics', createdTopicsResult.error);
-            return;
-          }
-          final createdTopicIds = createdTopicsResult.data ?? [];
-          final updatedSubject = subject.copyWith(topicIds: createdTopicIds);
-          final putResult = await repo.put(updatedSubject.id, updatedSubject);
-          if (putResult.isFailure) {
-            _showSaveError('Failed to attach seed topics to subject', putResult.error);
-            return;
-          }
-          if (mounted) {
-            final choice = await _showTopicsCreatedDialog(
-                context, l10n, seedEntry.topics);
-            if (choice == _TopicsCreatedChoice.review) {
-              if (!mounted) return;
-              // Pop this (selection) route first, then push detail on
-              // the captured Navigator, and return: continuing into
-              // the upload/API-key flow below would unconditionally
-              // pop whatever is on top — i.e. the detail screen the
-              // user just opened.
-              final navigator = Navigator.of(context);
-              navigator.pop(true);
-              navigator.pushNamed(
-                AppRoutes.subjectDetail,
-                arguments: Subject(id: subject.id, name: subject.name),
-              );
+          final topicRepo = ref.read(topicRepositoryProvider);
+          final topicInit = await topicRepo.init();
+          if (topicInit.isFailure) {
+            // Skip seeding (but keep the saved subject) when the topics
+            // repository cannot be opened.
+            _logger.w(
+              'Skipping seed topic creation: topics repository unavailable',
+              topicInit.error,
+            );
+          } else {
+            final createdTopicsResult =
+                await createSeedTopics(topicRepo, subject.id, seedEntry);
+            if (createdTopicsResult.isFailure) {
+              _showSaveError('Failed to auto-create seed topics', createdTopicsResult.error);
               return;
+            }
+            final createdTopicIds = createdTopicsResult.data ?? [];
+            final updatedSubject = subject.copyWith(topicIds: createdTopicIds);
+            final putResult = await repo.put(updatedSubject.id, updatedSubject);
+            if (putResult.isFailure) {
+              _showSaveError('Failed to attach seed topics to subject', putResult.error);
+              return;
+            }
+            if (mounted) {
+              final choice = await _showTopicsCreatedDialog(
+                  context, l10n, seedEntry.topics);
+              if (choice == _TopicsCreatedChoice.review) {
+                if (!mounted) return;
+                // Pop this (selection) route first, then push detail on
+                // the captured Navigator, and return: continuing into
+                // the upload/API-key flow below would unconditionally
+                // pop whatever is on top — i.e. the detail screen the
+                // user just opened.
+                final navigator = Navigator.of(context);
+                navigator.pop(true);
+                navigator.pushNamed(
+                  AppRoutes.subjectDetail,
+                  arguments: Subject(id: subject.id, name: subject.name),
+                );
+                return;
+              }
             }
           }
         } catch (e) {

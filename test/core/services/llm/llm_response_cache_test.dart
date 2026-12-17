@@ -119,6 +119,45 @@ void main() {
       expect(uninitCache.size, equals(0));
     });
 
+    // #2282: a set made while init is in flight (the provider handed
+    // the cache out before init completed) is deferred until the box
+    // is ready instead of being silently dropped.
+    test('set while init is in flight is applied once ready', () async {
+      final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+      await box.clear();
+
+      final pending = LlmResponseCache();
+      final initFuture = pending.init();
+      pending.set('model-x', 'sp', 'msg', 'resp-x');
+      await initFuture;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(pending.get('model-x', 'sp', 'msg'), equals('resp-x'));
+    });
+
+    // #2282: invalidate/clear issued while init is in flight must run
+    // against the box once it is ready, exactly like set().
+    test('invalidate and clear while init is in flight are deferred',
+        () async {
+      final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+      await box.clear();
+      await box.put('k1', {
+        'response': 'r',
+        'expiresAt': DateTime.now()
+            .add(const Duration(minutes: 5))
+            .millisecondsSinceEpoch,
+      });
+
+      final pending = LlmResponseCache();
+      final initFuture = pending.init();
+      pending.invalidate('model-x');
+      pending.clear();
+      await initFuture;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(box.length, 0);
+    });
+
     test('get and size are safe after the underlying box is closed', () async {
       cache.set('model-a', 'sp', 'msg', 'resp');
       final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);

@@ -3,6 +3,7 @@ import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/services/init_gate.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/settings/data/models/settings_model.dart';
 
@@ -103,7 +104,7 @@ class LlmUsageRecord {
 /// summary, see `llmUsageRevisionProvider` in `llm_providers.dart`) rebuild
 /// when usage is recorded or cleared instead of showing stale totals until
 /// an unrelated interaction happens to rebuild them (#992).
-class LlmUsageMeter extends ChangeNotifier {
+class LlmUsageMeter extends ChangeNotifier with InitGate {
   static final Logger _logger = const Logger('LlmUsageMeter');
 
   bool _isDisposed = false;
@@ -125,7 +126,23 @@ class LlmUsageMeter extends ChangeNotifier {
   // mutations cannot interleave their clear/put sequences.
   Future<void> _saveChain = Future<void>.value();
 
-  Future<void> init() async {
+  @override
+  Logger get initLogger => _logger;
+
+  @override
+  String get initLabel => 'LlmUsageMeter';
+
+  @override
+  String get initFailureMessage =>
+      'Failed to initialize LlmUsageMeter; usage records will be kept in '
+      'memory only and logged on every save instead of being lost '
+      'silently (#2282)';
+
+  /// Idempotent: only the first call opens the box; later calls return
+  /// the same future instead of reloading over newer in-memory state.
+  Future<void> init() => initOnce(_doInit);
+
+  Future<void> _doInit() async {
     _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmUsageRecords);
     _loadFromBox();
   }
@@ -133,7 +150,7 @@ class LlmUsageMeter extends ChangeNotifier {
   void _loadFromBox() {
     final box = _box;
     if (box == null || !box.isOpen) return;
-    _records.clear();
+    final loaded = <LlmUsageRecord>[];
     for (final entry in box.values) {
       if (entry is Map) {
         // One malformed persisted record must never abort the whole restore:
@@ -141,18 +158,35 @@ class LlmUsageMeter extends ChangeNotifier {
         // the (then partial) list, permanently deleting the remaining
         // history (#2145).
         try {
-          _records.add(LlmUsageRecord.fromJson(Map<String, dynamic>.from(entry)));
+          loaded.add(LlmUsageRecord.fromJson(Map<String, dynamic>.from(entry)));
         } catch (e) {
           _logger.w('Skipping corrupt usage record', e);
         }
       }
     }
+    // Merge rather than clear: records created while init was in
+    // flight (#2282) must survive the load; persisted (older)
+    // records come first.
+    final preInit = List<LlmUsageRecord>.from(_records);
+    final existingIds = preInit.map((r) => r.id).toSet();
+    _records
+      ..clear()
+      ..addAll(loaded.where((r) => !existingIds.contains(r.id)))
+      ..addAll(preInit);
     _notifyListeners();
   }
 
   Future<void> _saveToBox() async {
     final box = _box;
-    if (box == null || !box.isOpen) return;
+    if (box == null || !box.isOpen) {
+      if (initFailed) {
+        _logger.w(
+          'LlmUsageMeter box unavailable after failed init; '
+          '${_records.length} record(s) kept in memory only (#2282)',
+        );
+      }
+      return;
+    }
     try {
       // The clear must fully complete before the puts start. Firing
       // both unawaited lets Hive's async keystore updates interleave,
@@ -169,9 +203,17 @@ class LlmUsageMeter extends ChangeNotifier {
 
   /// Schedules an ordered box save. Saves run one after another, each
   /// writing the full current state, so rapid successive mutations
-  /// coalesce without ever interleaving their writes.
+  /// coalesce without ever interleaving their writes. A save scheduled
+  /// while init is still in flight waits for init first (#2282), so a
+  /// record made immediately after the provider hands this instance
+  /// out is persisted instead of being silently skipped.
   void _persist() {
-    _saveChain = _saveChain.then((_) => _saveToBox());
+    _saveChain = _saveChain.then((_) async {
+      // A save scheduled while init is in flight waits for it first
+      // (#2282), so records made right after hand-out are persisted.
+      await ready;
+      await _saveToBox();
+    });
   }
 
   /// Completes once every save scheduled so far has finished.

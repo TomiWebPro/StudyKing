@@ -1545,6 +1545,37 @@ void main() {
       });
     });
 
+    group('loadMissedLessons', () {
+      test('flags a failed read instead of an empty caught-up state',
+          () async {
+        // #525: the UI reads missedLessonsFailed to decide between
+        // "all caught up" and an error/retry state.
+        sessionRepo.returnFailureOnGetAll = true;
+
+        await notifier.loadMissedLessons();
+
+        expect(notifier.currentState.missedLessons, isEmpty);
+        expect(notifier.currentState.missedLessonsFailed, isTrue);
+      });
+
+      test('clears the failure flag on a successful read', () async {
+        notifier.currentState =
+            notifier.currentState.copyWith(missedLessonsFailed: true);
+
+        await notifier.loadMissedLessons();
+
+        expect(notifier.currentState.missedLessonsFailed, isFalse);
+      });
+
+      test('handles exception gracefully', () async {
+        sessionRepo.setThrowOnGetSessions();
+
+        await notifier.loadMissedLessons();
+
+        expect(notifier.currentState.missedLessonsFailed, isTrue);
+      });
+    });
+
     group('checkAdherence', () {
       test('updates state with adherence deviation', () async {
         planOrchestrator.setDeviation(const AdherenceDeviation(
