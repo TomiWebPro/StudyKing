@@ -1331,7 +1331,20 @@ class LlmService {
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
-        final content = data['choices'][0]['message']['content'] as String;
+        // A billed 200 can still carry no completion: providers return
+        // `content: null` for refusals/content-filtered replies and may send
+        // an empty `choices` list. Meter the call first, then report the
+        // failure - never a successful empty answer (#1834).
+        Object? rawContent;
+        final choices = data['choices'];
+        if (choices is List && choices.isNotEmpty) {
+          final choice = choices.first;
+          if (choice is Map) {
+            final choiceMessage = choice['message'];
+            if (choiceMessage is Map) rawContent = choiceMessage['content'];
+          }
+        }
+        final content = rawContent is String ? rawContent : null;
         _trackUsage(
           data,
           modelId,
@@ -1341,8 +1354,13 @@ class LlmService {
           sessionId: sessionId,
           message: message,
           systemPrompt: systemPrompt,
-          content: content,
+          content: content ?? '',
         );
+        if (content == null) {
+          const errorMsg = 'Provider returned no completion content';
+          _failTask(taskId, errorMsg);
+          return Result.failure(errorMsg);
+        }
         return Result.success(content);
       }
       final errorMsg = _errorForStatusCode(response.statusCode, 'OpenRouter');
@@ -1602,11 +1620,17 @@ class LlmService {
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
-        final content = data['message']['content'] as String;
+        // Same metering-first contract as _callOpenRouter (#1834): a 200
+        // with null content is a billed call, not a successful answer.
+        final responseMessage = data['message'];
+        final rawContent =
+            responseMessage is Map ? responseMessage['content'] : null;
+        final content = rawContent is String ? rawContent : null;
         final inputTokens =
             data['prompt_eval_count'] as int? ??
             _estimateInputTokens(message, systemPrompt);
-        final outputTokens = data['eval_count'] as int? ?? content.length ~/ 4;
+        final outputTokens =
+            data['eval_count'] as int? ?? (content?.length ?? 0) ~/ 4;
         _recordCompletion(
           taskId: taskId,
           feature: feature,
@@ -1616,6 +1640,11 @@ class LlmService {
           taskType: taskType,
           sessionId: sessionId,
         );
+        if (content == null) {
+          const errorMsg = 'Ollama returned no completion content';
+          _failTask(taskId, errorMsg);
+          return Result.failure(errorMsg);
+        }
         return Result.success(content);
       }
       final errorMsg = _errorForStatusCode(response.statusCode, 'Ollama');
@@ -1865,7 +1894,17 @@ class LlmService {
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
-        final content = data['choices'][0]['message']['content'] as String;
+        // Same metering-first contract as the OpenRouter path (#1834).
+        Object? rawContent;
+        final choices = data['choices'];
+        if (choices is List && choices.isNotEmpty) {
+          final choice = choices.first;
+          if (choice is Map) {
+            final choiceMessage = choice['message'];
+            if (choiceMessage is Map) rawContent = choiceMessage['content'];
+          }
+        }
+        final content = rawContent is String ? rawContent : null;
         _trackUsage(
           data,
           modelId,
@@ -1875,8 +1914,13 @@ class LlmService {
           sessionId: sessionId,
           message: message,
           systemPrompt: systemPrompt,
-          content: content,
+          content: content ?? '',
         );
+        if (content == null) {
+          const errorMsg = 'Provider returned no completion content';
+          _failTask(taskId, errorMsg);
+          return Result.failure(errorMsg);
+        }
         return Result.success(content);
       }
       final errorMsg = _errorForStatusCode(response.statusCode, 'OpenAI');
