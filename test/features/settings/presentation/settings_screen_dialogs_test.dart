@@ -159,6 +159,36 @@ void main() {
       expect(find.text('Cancel'), findsNothing);
     });
 
+    testWidgets(
+        'sign out dialog stops claiming study data is preserved once '
+        '"Clear all study data" is checked (#1442)', (tester) async {
+      await pumpWithSettings(tester);
+
+      await scrollToWidget(tester, find.text('Sign Out'));
+      await tester.tap(find.text('Sign Out').last);
+      await tester.pumpAndSettle();
+
+      // Default: signing out keeps study data.
+      expect(find.text('Your study data will be preserved.'), findsOneWidget);
+      expect(find.text('Removes all subjects, questions, attempts, and progress'),
+          findsOneWidget);
+
+      // Checking "Clear all study data" must drop the preserve claim and
+      // show the removal warning instead.
+      await tester.tap(find.text('Clear all study data'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Your study data will be preserved.'), findsNothing);
+      expect(find.text('Removes all subjects, questions, attempts, and progress'),
+          findsNWidgets(2));
+
+      // Unchecking restores the preserve row.
+      await tester.tap(find.text('Clear all study data'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Your study data will be preserved.'), findsOneWidget);
+    });
+
     testWidgets('tapping timeout shows timeout dialog with slider', (tester) async {
       await pumpWithSettings(tester, initialSettings: SettingsBox(requestTimeoutSeconds: 120));
 

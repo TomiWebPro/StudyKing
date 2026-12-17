@@ -1406,6 +1406,12 @@ abstract class AppLocalizations {
   /// **'Unable to load models. Please try again.'**
   String get unableToLoadModelsTryAgain;
 
+  /// Model pricing line in the model picker; the price is formatted per million tokens
+  ///
+  /// In en, this message translates to:
+  /// **'{price} per 1M tokens'**
+  String modelPricePerMillion(String price);
+
   /// Error message when mentor initialisation fails
   ///
   /// In en, this message translates to:
@@ -8183,6 +8189,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No failed uploads'**
   String get noFailedUploads;
+
+  /// Subtitle when reading the failed uploads count failed (as opposed to an empty list)
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t check failed uploads'**
+  String get failedUploadsCheckError;
 
   /// Tile title for break duration setting
   ///

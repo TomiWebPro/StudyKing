@@ -13,9 +13,12 @@ import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
+import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart' show ingestionSourceRepositoryProvider;
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -35,6 +38,11 @@ class FakeSettingsRepository implements SettingsRepository {
   bool _shouldThrow = false;
   bool failUpdateSettings = false;
 
+  /// When set, an update that touches the daily reminder time persists this
+  /// time instead of the requested one, simulating a repository that
+  /// normalizes or rejects the value (#1430).
+  TimeOfDay? forcedDailyReminderTime;
+
   @override
   void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
 
@@ -51,6 +59,9 @@ class FakeSettingsRepository implements SettingsRepository {
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
     if (failUpdateSettings) return Result.failure('Simulated update failure');
+    final touchesReminderTime =
+        update.dailyReminderHour != null || update.dailyReminderMinute != null;
+    final forced = touchesReminderTime ? forcedDailyReminderTime : null;
     settings = SettingsBox(
       apiKey: update.apiKey ?? settings.apiKey,
       apiBaseUrl: update.apiBaseUrl ?? settings.apiBaseUrl,
@@ -73,8 +84,8 @@ class FakeSettingsRepository implements SettingsRepository {
       planAdjustmentNotificationsEnabled: update.planAdjustmentNotificationsEnabled ?? settings.planAdjustmentNotificationsEnabled,
       weeklyDigestEnabled: update.weeklyDigestEnabled ?? settings.weeklyDigestEnabled,
       breakDurationSeconds: update.breakDurationSeconds ?? settings.breakDurationSeconds,
-      dailyReminderHour: update.dailyReminderHour ?? settings.dailyReminderHour,
-      dailyReminderMinute: update.dailyReminderMinute ?? settings.dailyReminderMinute,
+      dailyReminderHour: forced?.hour ?? update.dailyReminderHour ?? settings.dailyReminderHour,
+      dailyReminderMinute: forced?.minute ?? update.dailyReminderMinute ?? settings.dailyReminderMinute,
       firstFocusVisit: update.firstFocusVisit ?? settings.firstFocusVisit,
       dailyReminderEnabled: update.dailyReminderEnabled ?? settings.dailyReminderEnabled,
       lastConnectionTestMs: update.lastConnectionTestMs ?? settings.lastConnectionTestMs,
@@ -107,6 +118,31 @@ class FakeSettingsRepository implements SettingsRepository {
 }
 
 final fakeRepo = FakeSettingsRepository();
+
+/// Records what the settings screen asks the shared notification service to
+/// do, instead of touching the local-notifications plugin.
+class FakeNotificationService extends NotificationService {
+  final List<TimeOfDay> dailyReminderTimes = [];
+  bool failInit = false;
+
+  @override
+  Future<Result<void>> init({Function(String?)? onNotificationTap}) async {
+    if (failInit) return Result.failure('Simulated init failure');
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> showDailyReminder({
+    required int id,
+    required String title,
+    required String body,
+    required TimeOfDay remindAt,
+    String? payload,
+  }) async {
+    dailyReminderTimes.add(remindAt);
+    return Result.success(null);
+  }
+}
 
 class FakeLlmTaskManager extends LlmTaskManager {
   final List<LlmTask> _overrideTasks;
@@ -298,6 +334,8 @@ Widget buildSettingsScreen({
   PrepBudget? initialPrepBudget,
   FakePrepBudgetRepository? prepBudgetRepository,
   List<Subject>? subjects,
+  NotificationService? notificationService,
+  SourceRepository? sourceRepository,
 }) {
   if (initialSettings != null) {
     fakeRepo.settings = initialSettings;
@@ -333,6 +371,10 @@ Widget buildSettingsScreen({
         secureApiKeyServiceProvider.overrideWith((ref) => secureApiKeyService),
       if (backupService != null)
         dataBackupServiceProvider.overrideWith((ref) => backupService),
+      if (notificationService != null)
+        notificationServiceProvider.overrideWith((ref) => notificationService),
+      if (sourceRepository != null)
+        ingestionSourceRepositoryProvider.overrideWith((ref) => sourceRepository),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -362,6 +404,8 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   PrepBudget? initialPrepBudget,
   FakePrepBudgetRepository? prepBudgetRepository,
   List<Subject>? subjects,
+  NotificationService? notificationService,
+  SourceRepository? sourceRepository,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3500);
@@ -379,6 +423,8 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     initialPrepBudget: initialPrepBudget,
     prepBudgetRepository: prepBudgetRepository,
     subjects: subjects,
+    notificationService: notificationService,
+    sourceRepository: sourceRepository,
   ));
   await tester.pumpAndSettle();
 }
