@@ -170,6 +170,7 @@ Future<void> pumpProfileScreen(WidgetTester tester, {
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 2000);
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(buildProfileScreen(
     navigatorObserver: navigatorObserver,
     repo: repo,
@@ -205,6 +206,7 @@ Future<void> pumpLocaleAwareProfileScreen(WidgetTester tester,
     {SettingsRepository? repo}) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 2000);
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(buildLocaleAwareProfileScreen(repo: repo));
   await tester.pumpAndSettle();
 }
@@ -461,6 +463,7 @@ void main() {
     testWidgets('can change language to Spanish', (tester) async {
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(800, 2000);
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
       await tester.pumpAndSettle();
 
@@ -503,6 +506,7 @@ void main() {
     testWidgets('tapping delete opens confirmation dialog', (tester) async {
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(800, 2000);
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
       await tester.pumpAndSettle();
 
@@ -518,6 +522,7 @@ void main() {
     testWidgets('cancel delete closes dialog without action', (tester) async {
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(800, 2000);
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
       await tester.pumpAndSettle();
 
@@ -719,6 +724,7 @@ void main() {
       testWidgets('name field has 60 character limit', (tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
@@ -740,6 +746,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
@@ -763,6 +770,7 @@ void main() {
       testWidgets('delete confirmation shows warning message', (tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
@@ -775,6 +783,9 @@ void main() {
       });
 
       testWidgets('cancel delete does not clear profile', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
         await fakeRepo.saveProfileData(UserProfile(
           id: 'cancel-delete-test',
           name: 'Cancel Delete Test',
@@ -803,6 +814,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
@@ -868,6 +880,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
@@ -897,6 +910,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
@@ -937,6 +951,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
@@ -1338,6 +1353,7 @@ void main() {
 
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
         await tester.pumpWidget(buildProfileScreen(repo: repo));
         await tester.pump();
 
@@ -1485,6 +1501,9 @@ void main() {
       });
 
       testWidgets('successful delete navigates back', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        addTearDown(tester.view.reset);
         final navigatorObserver = TestNavigatorObserver();
         await fakeRepo.saveProfileData(UserProfile(
           id: 'delete-test-success',

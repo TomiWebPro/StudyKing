@@ -42,6 +42,7 @@ import 'package:studyking/features/practice/services/spaced_repetition_engine.da
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
@@ -315,6 +316,13 @@ class _FakeDashboardSubjectRepo extends SubjectRepository {
   Future<Result<List<Subject>>> getAll() async => Result.success([]);
 }
 
+/// In-memory settings store so [SettingsController] never opens the real
+/// Hive-backed repository in a widget test.
+class _FakeDashboardSettingsRepo extends SettingsRepository {
+  @override
+  Future<Result<SettingsBox>> getSettings() async => Result.success(SettingsBox());
+}
+
 class FakePlanAdherenceRepository extends PlanAdherenceRepository {
   final List<PlanAdherenceModel> _records;
   final double _average;
@@ -390,7 +398,7 @@ Widget _buildTestApp(
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith(
-        (ref) => SettingsController(SettingsRepository()),
+        (ref) => SettingsController(_FakeDashboardSettingsRepo()),
       ),
       dashboardInitProvider.overrideWith(
         (ref) => dashboardReady ?? Future.value(),
@@ -452,7 +460,7 @@ Widget _buildTestAppWithRoutes(
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith(
-        (ref) => SettingsController(SettingsRepository()),
+        (ref) => SettingsController(_FakeDashboardSettingsRepo()),
       ),
       dashboardInitProvider.overrideWith((ref) => Future.value()),
       ..._optionalCardOverrides(),

@@ -13,6 +13,7 @@ import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/badge_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -38,6 +39,14 @@ class SessionHistoryScreen extends StatefulWidget {
   final QuestionRepository? questionRepository;
   final MasteryGraphService? masteryGraphService;
 
+  /// Injectable subject lookup used by the subject filter and the PDF
+  /// export; tests substitute an in-memory fake so no Hive box is read.
+  final SubjectRepository? subjectRepository;
+
+  /// Injectable badge lookup for the comprehensive export; tests
+  /// substitute a fake so no Hive box is opened.
+  final BadgeService? badgeService;
+
   const SessionHistoryScreen({
     super.key,
     this.sessionRepository,
@@ -46,6 +55,8 @@ class SessionHistoryScreen extends StatefulWidget {
     this.attemptRepository,
     this.questionRepository,
     this.masteryGraphService,
+    this.subjectRepository,
+    this.badgeService,
   });
 
   @override
@@ -189,7 +200,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     final subjectIds = sessions.map((s) => s.subjectId).nonNulls.toSet();
     if (subjectIds.isEmpty) return const {};
     try {
-      final subjectRepo = SubjectRepository();
+      final subjectRepo = widget.subjectRepository ?? SubjectRepository();
       await subjectRepo.init();
       final result = await subjectRepo.getAll();
       if (result.isFailure) {
@@ -315,6 +326,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
             final tracker = StudyProgressTracker(
               attemptRepo: attemptRepo,
               questionRepo: questionRepo,
+              badgeService: widget.badgeService,
               l10n: l10n,
             );
             final exportService = ProgressExportService(
@@ -986,7 +998,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     final subjectIds = _allSessions.map((s) => s.subjectId).nonNulls.toSet().toList()..sort();
     if (subjectIds.isEmpty) return;
 
-    final subjectRepo = SubjectRepository();
+    final subjectRepo = widget.subjectRepository ?? SubjectRepository();
     await subjectRepo.init();
     final subjectNames = <String, String>{};
     for (final id in subjectIds) {
