@@ -19,19 +19,21 @@ class SessionMigrationService {
   /// `sessions`/`focus_sessions` rows sit unmigrated. Clearing the flag
   /// and re-running is collision-safe: rows whose IDs already exist in
   /// `sessions_typed` are kept as-is.
-  static Future<Result<void>> migrateRestoredLegacySessions() =>
-      Result.capture(() async {
-        final versions = await HiveInitializer.box<int>(
-          HiveBoxNames.dbVersion,
-        );
-        await versions.delete(flag);
-        final result = await migrateIfNeeded();
-        if (result.isFailure) {
-          throw StateError(
-            result.error ?? 'Restored legacy session migration failed',
-          );
-        }
-      }, context: 'migrate restored legacy sessions');
+  static Future<Result<void>> migrateRestoredLegacySessions() async {
+    final cleared = await Result.capture(() async {
+      final versions = await HiveInitializer.box<int>(HiveBoxNames.dbVersion);
+      await versions.delete(flag);
+    }, context: 'migrate restored legacy sessions');
+    if (cleared.isFailure) return cleared;
+    final migrated = await migrateIfNeeded();
+    if (migrated.isFailure) {
+      _logger.w('Restored legacy session migration failed: ${migrated.error}');
+      return Result<void>.failure(
+        migrated.error ?? 'Restored legacy session migration failed',
+      );
+    }
+    return Result<void>.success(null);
+  }
 
   static Future<Result<void>> migrateIfNeeded() => Result.capture(() async {
     final versions = await HiveInitializer.box<int>(HiveBoxNames.dbVersion);
