@@ -148,7 +148,8 @@ void main() {
       );
 
       expect(result.text, '');
-      expect(result.extractionMethod, 'youtube_no_transcript');
+      // Every endpoint 404s: an outage, not a caption-less video (#1402).
+      expect(result.extractionMethod, 'youtube_fetch_failed');
       pipeline.dispose();
     });
 
@@ -165,9 +166,9 @@ void main() {
         rawContent: 'https://www.YouTube.com/watch?v=abc123',
       );
 
-      // The transcript path converges on youtube_no_transcript; the download
+      // The transcript path ran (and reports the outage); the download
       // path would have returned pipeline_no_handler (no ASR/LLM configured).
-      expect(result.extractionMethod, 'youtube_no_transcript');
+      expect(result.extractionMethod, 'youtube_fetch_failed');
       pipeline.dispose();
     });
 
@@ -184,7 +185,7 @@ void main() {
         rawContent: 'https://www.youtube-nocookie.com/watch?v=abc123',
       );
 
-      expect(result.extractionMethod, 'youtube_no_transcript');
+      expect(result.extractionMethod, 'youtube_fetch_failed');
       pipeline.dispose();
     });
 
@@ -497,14 +498,15 @@ void main() {
         rawContent: 'https://youtube.com/watch?v=abc123',
       );
 
-      // Caption-less video: empty result, no hallucinated LLM transcript.
+      // No captions available: empty result, no hallucinated LLM transcript.
       expect(result.text, '');
-      expect(result.extractionMethod, 'youtube_no_transcript');
+      expect(result.extractionMethod, 'youtube_fetch_failed');
       // The LLM is never consulted for video URLs.
       expect(chatCalls, 0);
-      // A single extractor pass queries the transcript API twice
-      // (its two endpoint attempts) and the video page once. A
-      // duplicate fallback call would double these counts.
+      // A single extractor pass queries the transcript API twice (its two
+      // endpoint attempts). A duplicate fallback call would double this
+      // count, and the discarded watch-page fetch must no longer happen
+      // (#1402).
       final transcriptApiCalls = requestedUris
           .where((uri) => uri.host == 'youtubetranscript.com')
           .length;
@@ -512,7 +514,7 @@ void main() {
           .where((uri) => uri.host == 'www.youtube.com' && uri.path == '/watch')
           .length;
       expect(transcriptApiCalls, 2);
-      expect(pageFetches, 1);
+      expect(pageFetches, 0);
       pipeline.dispose();
     });
 

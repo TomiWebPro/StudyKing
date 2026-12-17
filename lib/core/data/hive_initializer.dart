@@ -188,6 +188,12 @@ class HiveInitializer {
     if (expected != null && expected != T) {
       throw HiveError('Expected Box<$expected> for $name, got Box<$T>');
     }
+    // Join an in-flight open before the raw-open fast path: during the
+    // plaintext -> encrypted upgrade the legacy plaintext box is open under
+    // the canonical name, and handing it out would let writes be lost when
+    // it is closed and deleted (#1404).
+    final inFlight = _opening[key];
+    if (inFlight != null) return await inFlight as Box<T>;
     if (Hive.isBoxOpen(name)) return Hive.box<T>(name);
     final opening = _opening[key] ??= _openEncrypted<T>(key);
     try {

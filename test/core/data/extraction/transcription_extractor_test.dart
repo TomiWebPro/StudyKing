@@ -396,7 +396,9 @@ void main() {
         extractor = TranscriptionExtractor(
           modelId: 'test-model',
           localeName: 'en',
-          httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+          // A 200 with an empty body is the "service answered, no captions"
+          // case; these tests are about YouTube host detection.
+          httpClient: _MockHttpClient((_) async => http.Response('', 200)),
         );
       });
 
@@ -587,7 +589,7 @@ void main() {
         extractor.dispose();
       });
 
-      test('returns no transcript when API returns 404', () async {
+      test('every endpoint 404 is a fetch failure, not "no captions"', () async {
         final mockClient = _MockHttpClient((_) async => http.Response('', 404));
 
         final extractor = TranscriptionExtractor(
@@ -601,7 +603,9 @@ void main() {
         );
 
         expect(result.text, '');
-        expect(result.extractionMethod, 'youtube_no_transcript');
+        expect(result.extractionMethod, 'youtube_fetch_failed');
+        expect(result.errorMessage, isNotNull);
+        expect(result.errorMessage, isNot(contains('no available captions')));
         extractor.dispose();
       });
 
@@ -638,29 +642,15 @@ void main() {
       });
     });
 
-    group('transcribeVideo with YouTube page content fallback', () {
-      test('fetches title and description from YouTube page with LLM', () async {
+    group('YouTube fetch outcomes distinguish outage from no captions (#1402)', () {
+      test('never fetches the YouTube watch page (dead fallback removed)', () async {
+        final requested = <Uri>[];
         final mockClient = _MockHttpClient((Uri url) async {
-          final urlStr = url.toString();
-          if (urlStr.contains('youtubetranscript.com')) {
-            return http.Response('', 404);
-          }
-          if (urlStr.contains('youtube.com/watch')) {
-            return http.Response(
-              '<html><head><title>Test Video</title>'
-              '<meta name="description" content="A test video description">'
-              '</head></html>',
-              200,
-            );
-          }
-          return http.Response('', 404);
+          requested.add(url);
+          return http.Response('', 200);
         });
 
-        final llm = _FakeLlmService(
-          onChat: () async => Result.success('page based transcript'),
-        );
         final extractor = TranscriptionExtractor(
-          llmService: llm,
           modelId: 'test-model',
           httpClient: mockClient,
           localeName: 'en',
@@ -670,38 +660,18 @@ void main() {
           sourceUrl: null,
         );
 
-        // LLM hallucination fallback removed; YouTube without captions returns empty
         expect(result.text, '');
         expect(result.extractionMethod, 'youtube_no_transcript');
-        expect(result.errorMessage, isNotNull);
+        expect(
+          requested.every((uri) => !uri.toString().contains('youtube.com/watch')),
+          isTrue,
+          reason: 'the watch page was fetched but its value is discarded',
+        );
         extractor.dispose();
       });
 
-      test('uses LLM with just video ID when page fetch fails', () async {
-        final mockClient = _MockHttpClient((_) async => http.Response('', 404));
-
-        final llm = _FakeLlmService(
-          onChat: () async => Result.success('id based transcript'),
-        );
-        final extractor = TranscriptionExtractor(
-          llmService: llm,
-          modelId: 'test-model',
-          httpClient: mockClient,
-          localeName: 'en',
-        );
-        final result = await extractor.transcribeVideo(
-          rawContent: 'https://youtube.com/watch?v=abc123',
-          sourceUrl: null,
-        );
-
-        // LLM hallucination fallback removed; YouTube without captions returns empty
-        expect(result.text, '');
-        expect(result.extractionMethod, 'youtube_no_transcript');
-        expect(result.errorMessage, isNotNull);
-        extractor.dispose();
-      });
-
-      test('handles YouTube fetch exception with LLM fallback', () async {
+      test('a network exception is a fetch failure, not "no captions"',
+          () async {
         final mockClient = _MockHttpClient((Uri url) async {
           throw Exception('Network failure');
         });
@@ -720,13 +690,14 @@ void main() {
           sourceUrl: null,
         );
 
-        // LLM hallucination fallback removed; network failure also returns no-transcript
         expect(result.text, '');
-        expect(result.extractionMethod, 'youtube_no_transcript');
+        expect(result.extractionMethod, 'youtube_fetch_failed');
+        expect(result.errorMessage, contains('could not be reached'));
         extractor.dispose();
       });
 
-      test('returns youtube_no_transcript on exception without LLM', () async {
+      test('a network exception without LLM is still a fetch failure',
+          () async {
         final mockClient = _MockHttpClient((Uri url) async {
           throw Exception('Network failure');
         });
@@ -741,18 +712,17 @@ void main() {
           sourceUrl: null,
         );
 
-        // Fetch exception and no-transcript converge to the same result
         expect(result.text, '');
-        expect(result.extractionMethod, 'youtube_no_transcript');
+        expect(result.extractionMethod, 'youtube_fetch_failed');
         extractor.dispose();
       });
     });
 
     group('YouTube fetches with stalled HTTP responses', () {
-      test('stalled transcript/page GETs time out instead of hanging forever',
+      test('stalled transcript GETs time out instead of hanging forever',
           () async {
         // Every GET stalls for 500ms; a 50ms HTTP timeout must cut each one
-        // short and converge to the explicit no-transcript error.
+        // short and converge to the explicit fetch-failure error.
         final mockClient = _MockHttpClient((_) async {
           await Future<void>.delayed(const Duration(milliseconds: 500));
           return http.Response('', 404);
@@ -774,9 +744,9 @@ void main() {
         stopwatch.stop();
 
         expect(result.text, '');
-        expect(result.extractionMethod, 'youtube_no_transcript');
+        expect(result.extractionMethod, 'youtube_fetch_failed');
         expect(result.errorMessage, isNotNull);
-        // Three bounded GETs at 50ms each — far under the 3x500ms stall.
+        // Two bounded GETs at 50ms each — far under the 2x500ms stall.
         expect(stopwatch.elapsed, lessThan(const Duration(seconds: 2)));
       });
     });
@@ -827,7 +797,7 @@ void main() {
 
     group('YouTube video ID extraction (via transcribeVideo)', () {
       test('extracts video ID from youtube.com/watch URL', () async {
-        final mockClient = _MockHttpClient((_) async => http.Response('', 404));
+        final mockClient = _MockHttpClient((_) async => http.Response('', 200));
         final llm = _FakeLlmService(
           onChat: () async => Result.success('transcript'),
         );
@@ -841,7 +811,7 @@ void main() {
           rawContent: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
           sourceUrl: null,
         );
-        // LLM hallucination fallback removed; YouTube without captions returns empty
+        // No captions in the 200 responses: a content problem, not an outage.
         expect(result.text, '');
         expect(result.extractionMethod, 'youtube_no_transcript');
         expect(result.errorMessage, isNotNull);
@@ -849,7 +819,7 @@ void main() {
       });
 
       test('extracts video ID from youtu.be URL', () async {
-        final mockClient = _MockHttpClient((_) async => http.Response('', 404));
+        final mockClient = _MockHttpClient((_) async => http.Response('', 200));
         final llm = _FakeLlmService(
           onChat: () async => Result.success('transcript'),
         );
@@ -863,7 +833,6 @@ void main() {
           rawContent: 'https://youtu.be/dQw4w9WgXcQ',
           sourceUrl: null,
         );
-        // LLM hallucination fallback removed; YouTube without captions returns empty
         expect(result.text, '');
         expect(result.extractionMethod, 'youtube_no_transcript');
         expect(result.errorMessage, isNotNull);
@@ -871,7 +840,7 @@ void main() {
       });
 
       test('extracts video ID from youtu.be with additional params', () async {
-        final mockClient = _MockHttpClient((_) async => http.Response('', 404));
+        final mockClient = _MockHttpClient((_) async => http.Response('', 200));
         final llm = _FakeLlmService(
           onChat: () async => Result.success('transcript'),
         );
@@ -885,7 +854,6 @@ void main() {
           rawContent: 'https://youtu.be/dQw4w9WgXcQ?t=30',
           sourceUrl: null,
         );
-        // LLM hallucination fallback removed; YouTube without captions returns empty
         expect(result.text, '');
         expect(result.extractionMethod, 'youtube_no_transcript');
         expect(result.errorMessage, isNotNull);

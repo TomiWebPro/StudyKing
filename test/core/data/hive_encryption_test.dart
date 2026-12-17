@@ -225,6 +225,50 @@ void main() {
       },
     );
 
+    test(
+      'a concurrent box() call during the plaintext upgrade shares the '
+      'encrypted handle (#1404)',
+      () async {
+        await withTempHive((dir) async {
+          final legacy = await Hive.openBox<dynamic>('settings');
+          await legacy.putAll({
+            for (var i = 0; i < 300; i++) 'key$i': 'value$i',
+          });
+          await legacy.close();
+
+          final first = HiveInitializer.box<dynamic>('settings');
+          // Wait until the upgrade has both the legacy plaintext box (open
+          // under the canonical name) and its staging box open: the exact
+          // window where the raw-open fast path used to hand out the
+          // plaintext handle.
+          final deadline = DateTime.now().add(const Duration(seconds: 10));
+          while (!(Hive.isBoxOpen('settings') &&
+              Hive.isBoxOpen('settings_sk_staging'))) {
+            if (DateTime.now().isAfter(deadline)) {
+              fail('the plaintext -> encrypted upgrade did not start');
+            }
+            await Future<void>.delayed(Duration.zero);
+          }
+
+          final second = await HiveInitializer.box<dynamic>('settings');
+          final firstBox = await first;
+
+          expect(
+            identical(firstBox, second),
+            isTrue,
+            reason: 'both callers must share the in-flight encrypted open',
+          );
+          // A write through the concurrent handle must survive the upgrade.
+          await second.put('race', 'survives');
+          await HiveInitializer.closeAll();
+
+          final reopened = await HiveInitializer.box<dynamic>('settings');
+          expect(reopened.get('race'), 'survives');
+          expect(reopened.get('key0'), 'value0');
+        });
+      },
+    );
+
     test('a corrupt lesson recap does not abort startup or repeat', () async {
       await withTempHive((dir) async {
         final legacy = await Hive.openBox<dynamic>('lesson_recaps');

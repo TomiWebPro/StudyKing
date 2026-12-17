@@ -10,6 +10,7 @@ import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/utils/llm_json.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
+import 'package:studyking/features/lessons/data/lesson_block_decoder.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -210,10 +211,9 @@ class LessonAgentService {
       return _parseBlocksFromText(llmResponse, subjectId);
     }
 
-    final blocksResult = LlmJson.mapItems<LessonBlock>(
+    final blocksResult = LessonBlockDecoder.decodeItems(
       itemsResult.data!,
-      context: 'LessonAgentService',
-      parse: (item) => _parseBlock(item, subjectId),
+      subjectId: subjectId,
     );
     // All items malformed means no blocks: the caller reports generation
     // failure instead of text-parsing the raw JSON as prose.
@@ -255,7 +255,7 @@ class LessonAgentService {
   }
 
   List<LessonBlock> _parseBlocksFromText(String text, String subjectId) {
-    final blocks = <LessonBlock>[];
+    final rawBlocks = <Map<String, dynamic>>[];
     final lines = text.split('\n');
     var order = 0;
     final buffer = StringBuffer();
@@ -264,14 +264,11 @@ class LessonAgentService {
 
     void flush() {
       if (currentType != null && buffer.isNotEmpty) {
-        blocks.add(LessonBlock(
-          id: const Uuid().v4(),
-          subjectId: subjectId,
-          lessonId: '',
-          type: currentType,
-          content: buffer.toString().trim(),
-          order: order++,
-        ));
+        rawBlocks.add({
+          'type': currentType.name,
+          'content': buffer.toString().trim(),
+          'order': order++,
+        });
         buffer.clear();
       }
     }
@@ -293,61 +290,15 @@ class LessonAgentService {
         buffer.writeln(line);
       }
     }
+    flush();
 
-    if (buffer.isNotEmpty && currentType != null) {
-      blocks.add(LessonBlock(
-        id: const Uuid().v4(),
-        subjectId: subjectId,
-        lessonId: '',
-        type: currentType,
-        content: buffer.toString().trim(),
-        order: order,
-      ));
-    }
-
-    return blocks;
-  }
-
-  /// LLM JSON field types vary (`123` vs `"123"`, `"2"` vs `2`); each field is
-  /// coerced so one badly typed value does not discard the whole block
-  /// (#2540), matching the slide parser's policy (#709).
-  LessonBlock? _parseBlock(dynamic item, String subjectId) {
-    try {
-      if (item is! Map<String, dynamic>) {
-        _logger.w('Skipping malformed lesson block: $item');
-        return null;
-      }
-      final typeStr = _coerceText(item['type']) ?? 'text';
-      final type = LessonBlockType.values.firstWhere(
-        (t) => t.name == typeStr.normalized,
-        orElse: () => LessonBlockType.text,
-      );
-      return LessonBlock(
-        id: const Uuid().v4(),
-        subjectId: subjectId,
-        lessonId: '',
-        type: type,
-        content: _coerceText(item['content']) ?? '',
-        order: _coerceOrder(item['order']) ?? 0,
-      );
-    } catch (e) {
-      _logger.w('Skipping malformed lesson block', e);
-      return null;
-    }
-  }
-
-  static String? _coerceText(dynamic value) {
-    if (value == null) return null;
-    return value is String ? value : value.toString();
-  }
-
-  static int? _coerceOrder(dynamic value) {
-    if (value is num) return value.isFinite ? value.toInt() : null;
-    if (value is String) {
-      final parsed = int.tryParse(value) ?? double.tryParse(value);
-      if (parsed is num && parsed.isFinite) return parsed.toInt();
-    }
-    return null;
+    // Both decode paths share the same tolerant field coercion, so a text
+    // block can never carry fields the JSON path would have rejected.
+    final decoded = LessonBlockDecoder.decodeItems(
+      rawBlocks,
+      subjectId: subjectId,
+    );
+    return decoded.data ?? const <LessonBlock>[];
   }
 
   String _buildLessonPrompt(String topicTitle, String localeName) {
