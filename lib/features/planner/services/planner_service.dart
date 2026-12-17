@@ -1276,7 +1276,18 @@ class PlannerService {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.getAll();
-      if (result.isFailure) return Result.success([]);
+      // A failed read is not an empty schedule (#1381): the lesson-reminder
+      // check must be able to tell "no lessons" from "could not read
+      // lessons", so propagate the repository error instead of masking it
+      // as success([]). Callers that genuinely want an empty fallback map
+      // the failure to [] at their own call site.
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to read sessions for scheduled lessons',
+          result.error,
+        );
+        return Result.failure(result.error ?? 'Failed to read sessions');
+      }
       final now = DateTime.now();
       // Classify by the planned end, not the start (#2627): a lesson is
       // scheduled until its end passes, so a 120-minute lesson started

@@ -148,6 +148,23 @@ class NotificationService {
     }
   }
 
+  /// Resolves the Android scheduling mode for time-critical reminders.
+  ///
+  /// Exact alarms need the user-granted `SCHEDULE_EXACT_ALARM` permission on
+  /// Android 12+; when it is missing the OS rejects an exact schedule, so
+  /// fall back to an inexact (batched) alarm instead of losing the reminder
+  /// entirely (#1382). Non-Android platforms return null here and the mode is
+  /// ignored by the iOS implementation anyway.
+  Future<AndroidScheduleMode> _androidScheduleMode() async {
+    final androidPlugin = plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    final canScheduleExact =
+        await androidPlugin?.canScheduleExactNotifications();
+    return canScheduleExact == true
+        ? AndroidScheduleMode.exactAllowWhileIdle
+        : AndroidScheduleMode.inexactAllowWhileIdle;
+  }
+
   void _onNotificationResponse(NotificationResponse response) {
     _onNotificationTap?.call(response.payload);
   }
@@ -165,6 +182,7 @@ class NotificationService {
     String? payload,
     String? channelId,
     String? channelName,
+    String? channelDescription,
   }) async {
     try {
       final l10n = _l10n;
@@ -172,7 +190,10 @@ class NotificationService {
       final androidDetails = AndroidNotificationDetails(
         channelId ?? NotificationChannelIds.general,
         channelName ?? l10n.notifChannelGeneral,
-        channelDescription: l10n.notifChannelGeneralDesc,
+        // A custom channel id must carry its own description: the Android
+        // plugin creates an unknown channel from these details, so the
+        // general description would be persisted for it (#1383).
+        channelDescription: channelDescription ?? l10n.notifChannelGeneralDesc,
         importance: Importance.high,
         priority: Priority.high,
         showWhen: true,
@@ -259,6 +280,7 @@ class NotificationService {
         iOS: iosDetails,
       );
 
+      final scheduleMode = await _androidScheduleMode();
       try {
         final local = await _resolveLocalLocation();
         final scheduledDate = nextDailyOccurrence(
@@ -273,7 +295,7 @@ class NotificationService {
           details,
           uiLocalNotificationDateInterpretation:
               UILocalNotificationDateInterpretation.absoluteTime,
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          androidScheduleMode: scheduleMode,
           matchDateTimeComponents: DateTimeComponents.time,
           payload: payload,
         );
@@ -290,7 +312,7 @@ class NotificationService {
           body,
           RepeatInterval.daily,
           details,
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          androidScheduleMode: scheduleMode,
           payload: payload,
         );
       }
@@ -316,6 +338,7 @@ class NotificationService {
         payload: 'topic_$topicName',
         channelId: NotificationChannelIds.revision,
         channelName: l10n.notifChannelRevision,
+        channelDescription: l10n.notifChannelRevisionDesc,
       );
       return Result.success(null);
     } catch (e) {
@@ -348,6 +371,7 @@ class NotificationService {
         payload: 'overwork_warning',
         channelId: NotificationChannelIds.wellbeing,
         channelName: l10n.notifChannelWellbeing,
+        channelDescription: l10n.notifChannelWellbeingDesc,
       );
       return Result.success(null);
     } catch (e) {
@@ -370,6 +394,7 @@ class NotificationService {
         payload: 'plan_adjustment',
         channelId: NotificationChannelIds.planning,
         channelName: l10n.notifChannelPlanning,
+        channelDescription: l10n.notifChannelPlanningDesc,
       );
       return Result.success(null);
     } catch (e) {
@@ -395,6 +420,7 @@ class NotificationService {
         payload: 'lesson_${startTime.millisecondsSinceEpoch}',
         channelId: NotificationChannelIds.lessons,
         channelName: l10n.notifChannelLessons,
+        channelDescription: l10n.notifChannelLessonsDesc,
       );
       return Result.success(null);
     } catch (e) {
@@ -422,6 +448,7 @@ class NotificationService {
         payload: 'weak_topics',
         channelId: NotificationChannelIds.mastery,
         channelName: l10n.notifChannelMastery,
+        channelDescription: l10n.notifChannelMasteryDesc,
       );
       return Result.success(null);
     } catch (e) {
@@ -445,6 +472,7 @@ class NotificationService {
         payload: 'badge_$badgeName',
         channelId: NotificationChannelIds.badges,
         channelName: l10n.notifChannelBadges,
+        channelDescription: l10n.notifChannelBadgesDesc,
       );
       return Result.success(null);
     } catch (e) {
@@ -543,7 +571,7 @@ class NotificationService {
         details,
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        androidScheduleMode: await _androidScheduleMode(),
         payload: 'lesson_reminder_$sessionId',
       );
       return Result.success(id);
@@ -574,6 +602,7 @@ class NotificationService {
         payload: 'lesson_$lessonId',
         channelId: NotificationChannelIds.lessons,
         channelName: l10n.notifChannelLessons,
+        channelDescription: l10n.notifChannelLessonsDesc,
       );
       return Result.success(null);
     } catch (e) {
@@ -621,6 +650,7 @@ class NotificationService {
         payload: 'open_mentor',
         channelId: NotificationChannelIds.mentor,
         channelName: l10n.notifChannelMentor,
+        channelDescription: l10n.notifChannelMentorDesc,
       );
     } catch (e) {
       _logger.w('Failed to show weekly digest $id', e);
@@ -643,6 +673,7 @@ class NotificationService {
         payload: 'open_mentor',
         channelId: NotificationChannelIds.mentor,
         channelName: l10n.notifChannelMentor,
+        channelDescription: l10n.notifChannelMentorDesc,
       );
       return Result.success(null);
     } catch (e) {

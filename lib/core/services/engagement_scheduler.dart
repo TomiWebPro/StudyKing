@@ -473,16 +473,25 @@ class EngagementScheduler {
         return;
       }
       final nudges = result.data ?? [];
-      if (nudges.isNotEmpty) {
+      // Deliver every generated message, not just the first (#1380): the
+      // wellbeing check can return several messages in one run (overwork,
+      // late night, revision needed, streak) and each one is persisted as an
+      // EngagementNudgeModel, so each one must reach the notification path
+      // too. The banded id per index keeps them distinct and deterministic
+      // across runs.
+      for (var index = 0; index < nudges.length; index++) {
+        final message = nudges[index];
         final notifResult = await _notificationService.showMentorMessage(
-          id: _notificationIdCounter++,
+          id: NotificationIds.mentorNudgeBase + index,
           title: _l10n.mentorCheckIn,
-          body: nudges.first.length > 120
-              ? '${nudges.first.substring(0, 120)}...'
-              : nudges.first,
+          body: message.length > 120
+              ? '${message.substring(0, 120)}...'
+              : message,
         );
         if (notifResult.isFailure) {
-          _logger.w('Failed to show mentor nudge notification: ${notifResult.error}');
+          _logger.w(
+            'Failed to show mentor nudge notification: ${notifResult.error}',
+          );
         }
       }
     } catch (e) {
