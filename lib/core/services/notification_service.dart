@@ -35,7 +35,7 @@ class NotificationService {
     // return. A null argument keeps the previously registered handler.
     _onNotificationTap = onNotificationTap ?? _onNotificationTap;
     if (_initialized) return Result.success(null);
-    return Result.capture(() async {
+    try {
       const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
       const iosSettings = DarwinInitializationSettings(
         requestAlertPermission: true,
@@ -51,15 +51,86 @@ class NotificationService {
         linux: linuxSettings,
       );
 
-      await plugin.initialize(
+      final initialized = await plugin.initialize(
         initSettings,
         onDidReceiveNotificationResponse: _onNotificationResponse,
       );
 
+      // On iOS/Darwin `initialize` returns the notification authorization
+      // grant: an explicit `false` means the student denied permission, so
+      // reporting success here would leave every reminder silently dead
+      // while the settings toggles stay ON (#1444). `null` is returned on
+      // platforms that expose no permission result and still counts as
+      // success. `_initialized` stays false on denial so a later init retries
+      // after the student re-enables notifications in system settings.
+      if (initialized == false) {
+        _logger.w('Notification permission denied by the system');
+        return Result.failure('notification permission denied');
+      }
+
       await _createNotificationChannels();
 
       _initialized = true;
-    }, context: 'NotificationService.init');
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('NotificationService.init failed', e);
+      return Result.failure(e.toString(), errorKind: classifyResultError(e));
+    }
+  }
+
+  /// Whether the OS currently lets the app post notifications.
+  ///
+  /// Returns `null` on platforms without a notification-permission API
+  /// (e.g. Linux) so callers can tell "unknown" apart from "denied".
+  /// Android reports the POST_NOTIFICATIONS grant, iOS the alert
+  /// authorization; both are read from the plugin, never from the app's
+  /// own persisted toggles.
+  Future<Result<bool?>> checkPermissions() async {
+    try {
+      final android = plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      if (android != null) {
+        return Result.success(await android.areNotificationsEnabled());
+      }
+      final ios = plugin.resolvePlatformSpecificImplementation<
+          IOSFlutterLocalNotificationsPlugin>();
+      if (ios != null) {
+        final options = await ios.checkPermissions();
+        return Result.success(options?.isEnabled);
+      }
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to check notification permissions', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Requests the OS notification permission (the Android 13+ prompt or
+  /// the iOS authorization dialog) and returns the resulting grant.
+  ///
+  /// Returns `null` on platforms without a notification-permission API
+  /// (e.g. Linux), where there is nothing to request.
+  Future<Result<bool?>> requestPermissions() async {
+    try {
+      final android = plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      if (android != null) {
+        return Result.success(await android.requestNotificationsPermission());
+      }
+      final ios = plugin.resolvePlatformSpecificImplementation<
+          IOSFlutterLocalNotificationsPlugin>();
+      if (ios != null) {
+        return Result.success(await ios.requestPermissions(
+          alert: true,
+          badge: true,
+          sound: true,
+        ));
+      }
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to request notification permissions', e);
+      return Result.failure(e.toString());
+    }
   }
 
   Future<void> _createNotificationChannels() async {
