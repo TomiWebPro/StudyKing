@@ -101,6 +101,12 @@ class EngagementScheduler {
   MentorService? _mentorService;
   final Clock _clock;
 
+  /// Reads the student's configured daily study cap in minutes
+  /// (0 = no limit). Defaults to [SettingsService.getDailyCapMinutes];
+  /// injectable so unit tests can exercise the cap-aware overwork
+  /// threshold without a Hive settings box.
+  final int Function() _dailyCapMinutes;
+
   Timer? _dailyTimer;
   Timer? _eveningTimer;
   Timer? _lessonCheckTimer;
@@ -171,6 +177,7 @@ class EngagementScheduler {
     PlannerService? plannerService,
     MentorService? mentorService,
     Clock? clock,
+    int Function()? dailyCapMinutes,
   })  :         _tracker = tracker,
         _masteryService = masteryService,
         _notificationService = notificationService ?? NotificationService(),
@@ -183,7 +190,8 @@ class EngagementScheduler {
         _settingsBox = settingsBox,
         _plannerService = plannerService,
         _mentorService = mentorService,
-        _clock = clock ?? SystemClock();
+        _clock = clock ?? SystemClock(),
+        _dailyCapMinutes = dailyCapMinutes ?? SettingsService.getDailyCapMinutes;
 
   Future<Result<void>> updateSettings(SettingsBox settingsBox) async {
     _settingsBox = settingsBox;
@@ -796,6 +804,24 @@ class EngagementScheduler {
     }
   }
 
+  /// The overwork limit for today, in hours.
+  ///
+  /// The student's daily cap, when set, IS the overwork limit: the same cap
+  /// already drives the mentor wellbeing service's overwork check and the
+  /// focus timer's mid-session warning, so the proactive nudge must not
+  /// contradict it with a fixed 4h threshold. `0` means no limit, in which
+  /// case the fixed [Timeouts.overworkThresholdHours] default applies.
+  double _overworkThresholdHours() {
+    int capMinutes;
+    try {
+      capMinutes = _dailyCapMinutes();
+    } catch (e) {
+      _logger.w('Failed to read daily cap for overwork nudge, using default threshold: $e');
+      capMinutes = 0;
+    }
+    return capMinutes > 0 ? capMinutes / 60 : Timeouts.overworkThresholdHours;
+  }
+
   Future<Result<List<EngagementNudgeModel>>> getOverworkNudge(String studentId) async {
     try {
       // The overwork signal must be TODAY's study time only. The all-time
@@ -815,7 +841,7 @@ class EngagementScheduler {
         todayHours = (todayMsResult.data ?? 0) / 3600000;
       }
 
-      if (todayHours > Timeouts.overworkThresholdHours) {
+      if (todayHours > _overworkThresholdHours()) {
         final localeName = _l10n.localeName;
         final hoursStr = formatDecimal(todayHours, localeName, minFractionDigits: 1, maxFractionDigits: 1);
         return Result.success([EngagementNudgeModel(
