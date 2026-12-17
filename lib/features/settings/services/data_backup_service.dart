@@ -68,6 +68,7 @@ import 'package:studyking/features/teaching/data/models/tutor_session_model.dart
 import '../../../core/data/atomic_box_batch.dart';
 import '../../../core/data/database_migration.dart';
 import '../../../core/data/hive_box_names.dart';
+import '../../../core/data/hive_initializer.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/services/llm_agent/agent_memory.dart';
 import '../../../core/utils/logger.dart';
@@ -484,6 +485,21 @@ class DataBackupService {
     if (failure == null) return Result.success(null);
     _logger.w('Could not clear study data', failure.error);
     return Result.failure('Could not clear study data: ${failure.message}');
+  }
+
+  /// Deletes the Hive data key and encrypted box files after the study data
+  /// was cleared, so the cleared data cannot be decrypted anymore.
+  ///
+  /// Account deletion calls this last: it closes Hive, so every box-backed
+  /// purge step must have finished first (#1184).
+  Future<Result<void>> clearStorageKey() async {
+    try {
+      await HiveInitializer.clearStorageKey();
+      return Result.success(null);
+    } catch (e, stackTrace) {
+      _logger.w('Could not clear the Hive storage key', e, stackTrace);
+      return Result.failure('Could not clear the storage key: $e');
+    }
   }
 
   _BackupBox<dynamic> _openBackupBox(String name) {

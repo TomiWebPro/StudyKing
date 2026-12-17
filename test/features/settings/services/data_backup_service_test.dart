@@ -1198,6 +1198,32 @@ void main() {
       });
     });
 
+    group('clearStorageKey', () {
+      test('deletes the Hive data key and the encrypted box files', () async {
+        const storage = HiveInitializer.dataKeyStorage;
+        const keyName = 'studyking_data_key_v1';
+        final originalKey = await storage.read(key: keyName);
+        addTearDown(() async {
+          if (originalKey == null) {
+            await storage.delete(key: keyName);
+          } else {
+            await storage.write(key: keyName, value: originalKey);
+          }
+        });
+
+        final box = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+        await box.put('sentinel', 'value');
+        expect(await storage.read(key: keyName), isNotNull);
+
+        final result = await service.clearStorageKey();
+
+        expect(result.isSuccess, isTrue);
+        expect(await storage.read(key: keyName), isNull);
+        expect(Hive.isBoxOpen(HiveBoxNames.settings), isFalse);
+        expect(await Hive.boxExists(HiveBoxNames.settings), isFalse);
+      });
+    });
+
     group('settings and mastery-improvement backup round trip', () {
       void ensureBackupAdapters() {
         if (!Hive.isAdapterRegistered(4)) {

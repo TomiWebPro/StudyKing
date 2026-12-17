@@ -634,6 +634,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
                 'settings': settingsRepository.clearSettings,
                 'profile': settingsRepository.clearProfile,
+                // Last: this closes Hive and deletes its key, so every
+                // box-backed step above must finish first (#1184).
+                'storage key': () => ref.read(dataBackupServiceProvider).clearStorageKey(),
               };
               for (final step in purgeSteps.entries) {
                 final result = await step.value();
