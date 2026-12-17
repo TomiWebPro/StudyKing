@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm/token_estimator.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider;
 import 'package:studyking/core/constants/app_constants.dart' show defaultModelForProvider, Timeouts;
@@ -219,7 +220,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
           _messages[idx] = _messages[idx].copyWith(
             content: buffer.toString(),
             isStreaming: false,
-            tokenCount: buffer.length ~/ 4,
+            tokenCount: TokenEstimator.estimateChars(buffer.length),
           );
           _isStreaming = false;
         });

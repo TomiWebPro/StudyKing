@@ -1,4 +1,5 @@
 import 'package:hive/hive.dart';
+import 'package:studyking/core/data/enum_codec.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/models/study_guide_model.dart';
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart';
@@ -27,12 +28,16 @@ class FlashcardAdapter extends TypeAdapter<Flashcard> {
       nextReview: fields[9] as DateTime?,
       mastery: (fields[10] as num?)?.toDouble() ?? 0.0,
       srDataJson: fields[11] as String?,
+      // Missing fields (records written before #2529) decode to the legacy
+      // defaults: manual / pending.
+      generatedBy: generatedByFromRaw(fields[12]),
+      validationStatus: validationStatusFromRaw(fields[13]),
     );
   }
 
   @override
   void write(BinaryWriter writer, Flashcard obj) {
-    writer.writeByte(12);
+    writer.writeByte(14);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -57,6 +62,10 @@ class FlashcardAdapter extends TypeAdapter<Flashcard> {
     writer.write(obj.mastery);
     writer.writeByte(11);
     writer.write(obj.srDataJson);
+    writer.writeByte(12);
+    writer.write(obj.generatedBy.index);
+    writer.writeByte(13);
+    writer.write(obj.validationStatus.index);
   }
 }
 
@@ -79,12 +88,14 @@ class StudyGuideAdapter extends TypeAdapter<StudyGuide> {
       title: fields[4] as String,
       content: fields[5] as String,
       createdAt: fields[6] as DateTime,
+      generatedBy: generatedByFromRaw(fields[7]),
+      validationStatus: validationStatusFromRaw(fields[8]),
     );
   }
 
   @override
   void write(BinaryWriter writer, StudyGuide obj) {
-    writer.writeByte(7);
+    writer.writeByte(9);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -99,6 +110,10 @@ class StudyGuideAdapter extends TypeAdapter<StudyGuide> {
     writer.write(obj.content);
     writer.writeByte(6);
     writer.write(obj.createdAt);
+    writer.writeByte(7);
+    writer.write(obj.generatedBy.index);
+    writer.writeByte(8);
+    writer.write(obj.validationStatus.index);
   }
 }
 
@@ -122,12 +137,14 @@ class ConceptMapAdapter extends TypeAdapter<ConceptMap> {
       nodes: (fields[5] as List?)?.cast<ConceptNode>() ?? [],
       edges: (fields[6] as List?)?.cast<ConceptEdge>() ?? [],
       createdAt: fields[7] as DateTime,
+      generatedBy: generatedByFromRaw(fields[8]),
+      validationStatus: validationStatusFromRaw(fields[9]),
     );
   }
 
   @override
   void write(BinaryWriter writer, ConceptMap obj) {
-    writer.writeByte(8);
+    writer.writeByte(10);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -144,6 +161,10 @@ class ConceptMapAdapter extends TypeAdapter<ConceptMap> {
     writer.write(obj.edges);
     writer.writeByte(7);
     writer.write(obj.createdAt);
+    writer.writeByte(8);
+    writer.write(obj.generatedBy.index);
+    writer.writeByte(9);
+    writer.write(obj.validationStatus.index);
   }
 }
 

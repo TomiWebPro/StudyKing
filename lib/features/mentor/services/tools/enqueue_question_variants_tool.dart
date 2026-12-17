@@ -1,6 +1,7 @@
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/services/llm/token_estimator.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
@@ -60,11 +61,14 @@ class EnqueueQuestionVariantsTool extends PrepTool {
         'required': ['questionId'],
       };
 
+  // Enqueue-time estimates come from the shared estimator (#2594); the
+  // actual variant count is known at execution and re-estimated there.
   @override
-  int get estimatedInputTokens => 5000;
+  int get estimatedInputTokens => TokenEstimator.questionVariants().inputTokens;
 
   @override
-  int get estimatedOutputTokens => 3000;
+  int get estimatedOutputTokens =>
+      TokenEstimator.questionVariants().outputTokens;
 
   @override
   PrepCpuClass get cpuClass => PrepCpuClass.heavy;
@@ -84,12 +88,16 @@ class EnqueueQuestionVariantsTool extends PrepTool {
       return {'success': false, 'error': 'count must be a positive integer'};
     }
 
+    // #2594: the variant count is known here, so the prep-budget estimate
+    // scales with the work actually requested.
+    final estimate = TokenEstimator.questionVariants(count: count);
+
     // Vision §4.2: respect the preparation budget before spending tokens.
     // Atomic check-and-reserve (issue #1933): the estimate is held while the
     // task runs so a concurrent prep task cannot pass the same cap check.
     final budget = _budgetService;
     final budgetReservation =
-        budget?.tryReserve(prepCategory, estimatedTotalTokens);
+        budget?.tryReserve(prepCategory, estimate.totalTokens);
     if (budget != null && budgetReservation == null) {
       _logger.w(
         'Question variant generation denied: prep budget exhausted for ${prepCategory.taskTypeKey}',
@@ -145,7 +153,7 @@ class EnqueueQuestionVariantsTool extends PrepTool {
       if (taskId.isNotEmpty) {
         _taskManager?.completeTask(
           taskId,
-          tokensUsed: estimatedInputTokens + estimatedOutputTokens,
+          tokensUsed: estimate.totalTokens,
         );
       }
 

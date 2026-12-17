@@ -8,6 +8,7 @@ import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_response_cache.dart';
+import 'package:studyking/core/services/llm/token_estimator.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 
@@ -1491,7 +1492,8 @@ void main() {
         await service.chat(message: 'Hi', modelId: 'gpt-4');
 
         expect(capturedInput, 12); // reported field is kept
-        expect(capturedOutput, 'Test response'.length ~/ 4); // missing one estimated
+        expect(capturedOutput,
+            TokenEstimator.estimateTokens('Test response')); // missing one estimated
       });
     });
 
@@ -1664,13 +1666,14 @@ void main() {
         final service = LlmService(config: config, httpClient: client);
         await service.chat(message: 'Hi', modelId: 'm');
 
-        // Usage-less replies are metered with chars/4 estimates (#389).
+        // Usage-less replies are metered with the shared estimator (#389).
         expect(
           capturedInput,
-          (LlmService.defaultSystemPromptForLocale('en').length + 'Hi'.length) ~/
-              4,
+          TokenEstimator.estimateTokens(
+                  LlmService.defaultSystemPromptForLocale('en')) +
+              TokenEstimator.estimateTokens('Hi'),
         );
-        expect(capturedOutput, 'No usage data'.length ~/ 4);
+        expect(capturedOutput, TokenEstimator.estimateTokens('No usage data'));
       });
     });
 
@@ -2784,7 +2787,8 @@ void main() {
       expect(records.length, 1);
       expect(records.first.feature, 'fail-meter');
       expect(records.first.success, isFalse);
-      expect(records.first.outputTokens, 'Hello'.length ~/ 4);
+      expect(records.first.outputTokens,
+          TokenEstimator.estimateTokens('Hello'));
       expect(records.first.inputTokens, greaterThan(0));
     });
 
@@ -2843,10 +2847,12 @@ void main() {
       expect(records.first.success, isTrue);
       expect(
         records.first.inputTokens,
-        (LlmService.defaultSystemPromptForLocale('en').length + 'Hi'.length) ~/
-            4,
+        TokenEstimator.estimateTokens(
+                LlmService.defaultSystemPromptForLocale('en')) +
+            TokenEstimator.estimateTokens('Hi'),
       );
-      expect(records.first.outputTokens, content.length ~/ 4);
+      expect(records.first.outputTokens,
+          TokenEstimator.estimateTokens(content));
     });
   });
 

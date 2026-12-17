@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
@@ -95,6 +96,8 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(result.data?.length, 2);
       expect(result.data?.first.front, 'What is DNA?');
+      expect(result.data?.first.generatedBy, GeneratedBy.ai);
+      expect(result.data?.first.validationStatus, ValidationStatus.pending);
       expect(result.data?.first.sourceId, 'src_1');
       expect(result.data?.first.tags, ['biology']);
     });
