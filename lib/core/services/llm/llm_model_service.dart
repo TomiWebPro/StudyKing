@@ -38,7 +38,11 @@ class AiModel {
     }
 
     if (provider == null || provider.isEmpty) {
-      provider = 'Unknown';
+      // OpenRouter's /models response has no `providers` map: each id is
+      // namespaced as `<vendor>/<model>` (e.g. `anthropic/claude-3.5-sonnet`),
+      // so the vendor prefix is the model's real provider. Keep `Unknown`
+      // only when nothing is derivable.
+      provider = _providerFromIdPrefix(id) ?? 'Unknown';
     }
 
     return AiModel(
@@ -48,6 +52,15 @@ class AiModel {
       contextLength: contextLength,
       pricing: pricing,
     );
+  }
+
+  /// Derives the provider from an OpenRouter-namespaced model id
+  /// (`<vendor>/<model>`), or null when the id carries no vendor prefix.
+  static String? _providerFromIdPrefix(String id) {
+    final parts = id.split('/');
+    if (parts.length < 2) return null;
+    final vendor = parts.first.trim();
+    return vendor.isEmpty ? null : vendor;
   }
 
   @override
