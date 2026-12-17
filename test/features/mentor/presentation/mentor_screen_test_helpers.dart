@@ -13,7 +13,8 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
-import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorEngagementNudgeRepoProvider, mentorSessionRepositoryProvider, mentorProgressTrackerProvider;
+import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorEngagementNudgeRepoProvider, mentorSessionRepositoryProvider, mentorProgressTrackerProvider, mentorServiceProvider;
+import 'package:studyking/features/mentor/services/mentor_service.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, plannerProvider, PlannerNotifier;
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
@@ -422,6 +423,8 @@ Widget buildMentorTestApp({
   TestNavigatorObserver? navigatorObserver,
   VoiceService? voiceService,
   TopicRepository? topicRepository,
+  PlannerService? plannerService,
+  MentorService? mentorService,
 }) {
   return ProviderScope(
     overrides: [
@@ -434,7 +437,11 @@ Widget buildMentorTestApp({
       settingsProvider.overrideWith(
         (ref) => settingsController ?? SettingsController(FakeSettingsRepo()),
       ),
-      plannerServiceProvider.overrideWithValue(FakePlannerService()),
+      plannerServiceProvider.overrideWithValue(
+        plannerService ?? FakePlannerService(),
+      ),
+      if (mentorService != null)
+        mentorServiceProvider.overrideWith((ref, studentId) => mentorService),
       if (plannerNotifier != null)
         plannerProvider.overrideWith((ref) => plannerNotifier),
       mentorEngagementNudgeRepoProvider.overrideWithValue(
