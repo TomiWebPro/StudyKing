@@ -152,6 +152,15 @@ else
   echo "  FAIL: $MISSING source file(s) missing test files."
 fi
 
+# ---- 5. Zero-expect test blocks ----
+echo "--- 5. Checking for zero-expect test blocks ---"
+if python3 scripts/check_zero_expect_tests.py; then
+  :
+else
+  echo "  FAIL: zero-expect test block(s) found (see above)."
+  EXIT_CODE=1
+fi
+
 # ---- Summary ----
 echo ""
 if [ "$EXIT_CODE" -eq 0 ]; then

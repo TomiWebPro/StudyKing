@@ -27,6 +27,14 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      # Cheap text-only gates (no Flutter needed): no test block without an
+      # assertion (#1462) and every ARB key covered by a generated test
+      # (#1463). Both exit non-zero on drift.
+      - name: Test hygiene gates
+        run: |
+          python3 scripts/check_zero_expect_tests.py
+          python3 scripts/l10n_test_coverage.py --check
+
       - name: Install JUnit report converter
         run: dart pub global activate junitreport
 

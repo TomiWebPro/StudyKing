@@ -308,14 +308,17 @@ void main() {
     group('updateStats', () {
       test('updates session count', () async {
         await controller.updateStats(sessionCount: 10);
+        expect(controller.currentState.totalSessionCount, equals(10));
       });
 
       test('updates study time', () async {
         await controller.updateStats(studyTimeMs: 3600000);
+        expect(controller.currentState.totalStudyTimeMs, equals(3600000));
       });
 
       test('updates questions count', () async {
         await controller.updateStats(questions: 50);
+        expect(controller.currentState.totalQuestions, equals(50));
       });
     });
   });
@@ -401,6 +404,11 @@ class _FakeSettingsRepository implements SettingsRepository {
     int? questions,
   }) async {
     if (shouldThrow) return Result.failure('stats update error');
+    _settings = _settings.copyWith(
+      totalSessionCount: sessionCount,
+      totalStudyTimeMs: studyTimeMs,
+      totalQuestions: questions,
+    );
     return Result.success(null);
   }
 
