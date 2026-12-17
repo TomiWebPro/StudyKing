@@ -42,10 +42,21 @@ class SecureApiKeyService {
     context: 'getBackupApiKey',
   );
 
+  /// Saves the key for one provider [service].
+  ///
+  /// The primary `sk_api_key` (used by the active/default provider) is only
+  /// written for the `default` service. A provider-scoped save writes
+  /// `sk_provider_<service>` and leaves the default key untouched, so
+  /// configuring one provider can never clobber another's key (#1429).
+  /// Each service's own key is authoritative for that service: [getForService]
+  /// reads `sk_api_key` for `default` and `sk_provider_<service>` otherwise.
   Future<Result<void>> saveForService(String service, String key) =>
       Result.capture(() async {
-        if (service != 'default') await _write('$_prefix$service', key);
-        await _write(_primary, key);
+        if (service == 'default') {
+          await _write(_primary, key);
+        } else {
+          await _write('$_prefix$service', key);
+        }
       }, context: 'saveForService');
 
   Future<Result<String?>> getForService(String service) => Result.capture(
