@@ -5,6 +5,8 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart' show localeProvider, settingsRepositoryProvider;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
 import 'package:studyking/core/services/secure_api_key_service.dart' show SecureApiKeyService;
+import 'package:studyking/core/services/student_id_service.dart' show StudentIdService;
+import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider;
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -138,8 +140,23 @@ class _FakeSecureApiKeyService extends SecureApiKeyService {
   }
 }
 
+/// Hand-written fake for the student-identity purge step of delete-account
+/// (#1481).
+class _FakeStudentIdService extends StudentIdService {
+  bool resetCalled = false;
+  bool shouldFail = false;
+
+  @override
+  Future<Result<void>> reset() async {
+    resetCalled = true;
+    if (shouldFail) return Result.failure('Simulated reset student id error');
+    return Result.success(null);
+  }
+}
+
 late _FakeDataBackupService _fakeBackupService;
 late _FakeSecureApiKeyService _fakeSecureApiKeyService;
+late _FakeStudentIdService _fakeStudentIdService;
 
 Widget buildProfileScreen({
   TestNavigatorObserver? navigatorObserver,
@@ -151,6 +168,7 @@ Widget buildProfileScreen({
       if (repo != null) settingsRepositoryProvider.overrideWithValue(repo),
       dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
       secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
+      studentIdServiceProvider.overrideWithValue(_fakeStudentIdService),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -186,6 +204,7 @@ Widget buildLocaleAwareProfileScreen({SettingsRepository? repo}) {
       if (repo != null) settingsRepositoryProvider.overrideWithValue(repo),
       dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
       secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
+      studentIdServiceProvider.overrideWithValue(_fakeStudentIdService),
     ],
     child: Consumer(
       builder: (context, ref, _) {
@@ -215,6 +234,7 @@ void main() {
     fakeRepo = _FakeSettingsRepository();
     _fakeBackupService = _FakeDataBackupService();
     _fakeSecureApiKeyService = _FakeSecureApiKeyService();
+    _fakeStudentIdService = _FakeStudentIdService();
   });
 
   group('ProfileScreen', () {
@@ -822,6 +842,55 @@ void main() {
             reason: 'profile was cleared (fake falls back to the default profile)');
         expect(find.text('Profile deleted successfully'), findsOneWidget);
         await tester.pumpAndSettle();
+      });
+
+      testWidgets('confirming delete resets the student identity (#1481)', (tester) async {
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'identity-purge-test',
+          name: 'Identity Purge Test',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(_fakeStudentIdService.resetCalled, isTrue,
+            reason: 'a pre-deletion backup must not match the next account');
+        await tester.pumpAndSettle();
+      });
+
+      testWidgets('failed student-identity reset keeps the dialog open (#1481)', (tester) async {
+        _fakeStudentIdService.shouldFail = true;
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'identity-fail-test',
+          name: 'Identity Fail Test',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('Are you sure'), findsOneWidget,
+            reason: 'dialog stays open when the identity reset fails');
+        expect(find.text('Something went wrong'), findsOneWidget);
+        expect(find.text('Profile deleted successfully'), findsNothing);
       });
 
       testWidgets('failed purge keeps the dialog open and shows an error (#763)', (tester) async {
@@ -1456,6 +1525,8 @@ void main() {
           name: 'Delete Me',
         ));
 
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
@@ -1463,6 +1534,7 @@ void main() {
               settingsRepositoryProvider.overrideWithValue(fakeRepo),
               dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
               secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
+              studentIdServiceProvider.overrideWithValue(_fakeStudentIdService),
             ],
             child: MaterialApp(
               localizationsDelegates: AppLocalizations.localizationsDelegates,

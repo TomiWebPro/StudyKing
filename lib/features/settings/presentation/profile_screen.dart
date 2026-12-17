@@ -8,6 +8,7 @@ import 'package:studyking/core/providers/app_providers.dart' show settingsReposi
 import '../data/models/settings_update.dart';
 import 'package:studyking/core/errors/result.dart' show Result;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
+import 'package:studyking/core/providers/service_providers.dart' show studentIdProvider, studentIdServiceProvider;
 import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
 import '../data/models/user_profile_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -617,6 +618,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
                 'settings': settingsRepository.clearSettings,
                 'profile': settingsRepository.clearProfile,
+                // The student id must not survive deletion (#1481): keeping it
+                // makes a restored pre-deletion backup look like the current
+                // account and get silently merged.
+                'student identity': () => ref.read(studentIdServiceProvider).reset(),
               };
               for (final step in purgeSteps.entries) {
                 final result = await step.value();
@@ -630,6 +635,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   return;
                 }
               }
+              // Drop the cached id so every reader sees the freshly minted one.
+              ref.invalidate(studentIdProvider);
               if (!context.mounted) return;
               Navigator.of(context).pop();
               if (!context.mounted) return;

@@ -65,6 +65,22 @@ class StudentIdService {
     box?.put(_idKey, id);
   }
 
+  /// Forgets this device's student identity: deletes the persisted id and the
+  /// last-activity timestamp and drops the in-memory caches, so the next
+  /// [getStudentId] mints a fresh UUID and absence features start clean.
+  ///
+  /// Used by Delete Account (#1481): a backup restored afterwards still
+  /// carries the old id, so the student-id mismatch dialog is shown instead
+  /// of the deleted account's data being silently merged into the next one.
+  Future<Result<void>> reset() => Result.capture(() async {
+    _cachedId = null;
+    _capturedDaysSinceLastActivity = null;
+    await init();
+    final box = _activeBox;
+    await box?.delete(_idKey);
+    await box?.delete(_lastActivityKey);
+  }, context: 'resetStudentId');
+
   DateTime? getLastActivityAt() {
     final raw = _activeBox?.get(_lastActivityKey);
     if (raw is String) return DateTime.tryParse(raw);
