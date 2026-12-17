@@ -12,6 +12,8 @@ import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/study_utils.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -134,15 +136,30 @@ class _FakeAdherenceRepo extends PlanAdherenceRepository {
   }
 
   @override
-  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5}) async {
+  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = lowAdherenceThreshold}) async {
     if (failConsecutiveLow) return Result.failure('simulated adherence failure');
-    int consecutive = 0;
-    for (final m in _records) {
-      if (m.adherenceScore < threshold) {
-        consecutive++;
-      } else {
-        break;
-      }
+    final metrics = _records.where((r) => r.studentId == studentId).toList();
+    if (metrics.isEmpty) return Result.success(0);
+    // Mirror of the real implementation: one mean score per calendar
+    // day, walk back from today over adjacent days only.
+    final dayTotals = <DateTime, double>{};
+    final dayCounts = <DateTime, int>{};
+    for (final m in metrics) {
+      final day = m.date.dateOnly;
+      dayTotals[day] = (dayTotals[day] ?? 0.0) + m.adherenceScore;
+      dayCounts[day] = (dayCounts[day] ?? 0) + 1;
+    }
+    final dayScores = <DateTime, double>{
+      for (final day in dayTotals.keys)
+        day: dayTotals[day]! / dayCounts[day]!,
+    };
+    var consecutive = 0;
+    var expected = DateTime.now().dateOnly;
+    while (true) {
+      final score = dayScores[expected];
+      if (score == null || score >= threshold) break;
+      consecutive++;
+      expected = DateTime(expected.year, expected.month, expected.day - 1);
     }
     return Result.success(consecutive);
   }
