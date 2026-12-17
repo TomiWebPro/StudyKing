@@ -103,6 +103,33 @@ void main() {
           findsNothing);
     });
 
+    testWidgets('failed save keeps the switch unchanged and shows an error',
+        (tester) async {
+      final fakePrepRepo = FakePrepBudgetRepository();
+      await pumpWithSettings(
+        tester,
+        prepBudgetRepository: fakePrepRepo,
+      );
+
+      await scrollToWidget(tester, find.text("Prepare while I'm away"));
+      final toggle = find.ancestor(
+        of: find.text("Prepare while I'm away"),
+        matching: find.byType(SwitchListTile),
+      );
+      await tester.ensureVisible(toggle);
+
+      fakePrepRepo.shouldFail = true;
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+
+      // No optimistic toggle: the failed save leaves the visible value and
+      // the stored budget untouched, and the failure is surfaced (#2430).
+      expect(fakePrepRepo.saveCallCount, 1);
+      expect(fakePrepRepo.current.enabled, isTrue);
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+      expect(find.byType(SnackBar), findsOneWidget);
+    });
+
     testWidgets('shows category rows with labels and percentages',
         (tester) async {
       await pumpWithSettings(tester);

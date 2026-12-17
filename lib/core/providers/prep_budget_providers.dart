@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
@@ -127,35 +128,41 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
     state = state.copyWith();
   }
 
-  /// Toggles the "Prepare while I'm away" master switch.
-  Future<void> setEnabled(bool value) async {
-    final updated = state.copyWith(enabled: value);
-    state = updated;
+  /// Persists [updated] and only then publishes it as [state].
+  ///
+  /// The state is never assigned optimistically: a failed save leaves the
+  /// visible budget at its last persisted value and the failure is returned
+  /// to the caller (Settings surfaces it) instead of being logged only
+  /// (#2430).
+  Future<Result<void>> _persist(PrepBudget updated, String what) async {
     final result = await _repository.save(updated);
     if (result.isFailure) {
-      _logger.w('Failed to persist prep budget: ${result.error}');
+      _logger.w('Failed to persist $what: ${result.error}');
+      return Result.failure(result.error);
     }
+    if (mounted) state = updated;
+    return Result.success(null);
   }
 
+  /// Toggles the "Prepare while I'm away" master switch.
+  Future<Result<void>> setEnabled(bool value) =>
+      _persist(state.copyWith(enabled: value), 'prep budget');
+
   /// Sets an absolute token cap for [category].
-  Future<void> setCategoryCap(PrepCategory category, int tokens) async {
+  Future<Result<void>> setCategoryCap(PrepCategory category, int tokens) {
     final updated = state.copyWith(caps: {
       for (final c in PrepCategory.values) c: c == category ? tokens : (state.caps[c] ?? 0),
     });
-    state = updated;
-    final result = await _repository.save(updated);
-    if (result.isFailure) {
-      _logger.w('Failed to persist prep budget: ${result.error}');
-    }
+    return _persist(updated, 'prep budget');
   }
 
   /// Sets a category cap from a percentage of [PrepBudget.referenceTotalTokens].
-  Future<void> setCategoryPercent(PrepCategory category, int percent) =>
+  Future<Result<void>> setCategoryPercent(PrepCategory category, int percent) =>
       setCategoryCap(category, (percent.clamp(0, 100) / 100 * PrepBudget.referenceTotalTokens).round());
 
   /// Configures the quiet-hours window (vision §4.2). Pass null for either
   /// hour to disable quiet hours. Hours are clamped to 0–23.
-  Future<void> setQuietHours({int? startHour, int? endHour}) async {
+  Future<Result<void>> setQuietHours({int? startHour, int? endHour}) {
     // Build directly rather than via copyWith: the ?? cascade in copyWith
     // treats an explicit null as "keep current value", so passing null here
     // (i.e. clearing quiet hours) would be silently ignored. Constructing the
@@ -168,29 +175,23 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
       disabledSubjects: Set<String>.of(state.disabledSubjects),
       window: state.window,
     );
-    state = updated;
-    final result = await _repository.save(updated);
-    if (result.isFailure) {
-      _logger.w('Failed to persist quiet hours: ${result.error}');
-    }
+    return _persist(updated, 'quiet hours');
   }
 
   /// Toggles per-subject preparation opt-in (vision §4.2 "per-syllabus opt-in").
   /// When [enabled] is false the subject is added to the disabled set;
   /// when true it is removed.
-  Future<void> setSubjectPrepEnabled(String subjectId, bool enabled) async {
+  Future<Result<void>> setSubjectPrepEnabled(String subjectId, bool enabled) {
     final current = Set<String>.of(state.disabledSubjects);
     if (enabled) {
       current.remove(subjectId);
     } else {
       current.add(subjectId);
     }
-    final updated = state.copyWith(disabledSubjects: current);
-    state = updated;
-    final result = await _repository.save(updated);
-    if (result.isFailure) {
-      _logger.w('Failed to persist subject prep preference: ${result.error}');
-    }
+    return _persist(
+      state.copyWith(disabledSubjects: current),
+      'subject prep preference',
+    );
   }
 }
 

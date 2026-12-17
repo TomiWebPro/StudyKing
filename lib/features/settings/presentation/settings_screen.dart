@@ -13,6 +13,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -2362,6 +2363,19 @@ class _PrepBudgetSection extends ConsumerWidget {
     final loadError = ref.watch(prepBudgetLoadErrorProvider) ??
         controller.loadError;
 
+    // Persist edits through the controller and surface a failed save. The
+    // controller publishes a budget only after it was persisted, so a failed
+    // save leaves the visible value unchanged and shows an error instead of
+    // silently keeping an unpersisted optimistic value (#2430).
+    Future<void> persist(Future<Result<void>> saving) async {
+      final result = await saving;
+      if (result.isFailure && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
+      }
+    }
+
     final loadErrorBanner = loadError == null
         ? const SizedBox.shrink()
         : Padding(
@@ -2392,7 +2406,7 @@ class _PrepBudgetSection extends ConsumerWidget {
             title: Text(l10n.prepareWhileAway),
             subtitle: Text(l10n.prepareWhileAwayDesc),
             value: budget.enabled,
-            onChanged: (v) => controller.setEnabled(v),
+            onChanged: (v) => persist(controller.setEnabled(v)),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -2419,7 +2433,7 @@ class _PrepBudgetSection extends ConsumerWidget {
           title: Text(l10n.prepareWhileAway),
           subtitle: Text(l10n.prepareWhileAwayDesc),
           value: budget.enabled,
-          onChanged: (v) => controller.setEnabled(v),
+          onChanged: (v) => persist(controller.setEnabled(v)),
         ),
         const SizedBox(height: 8),
         ...PrepCategory.values.map((category) => _PrepCategoryRow(
@@ -2430,21 +2444,21 @@ class _PrepBudgetSection extends ConsumerWidget {
               remaining: service.remainingFor(category),
               cost: costs[category] ?? 0.0,
               onPercentChanged: (value) =>
-                  controller.setCategoryPercent(category, value),
+                  persist(controller.setCategoryPercent(category, value)),
             )),
         const SizedBox(height: 8),
         _QuietHoursSection(
           budget: budget,
-          onQuietHoursChanged: (start, end) => controller.setQuietHours(
+          onQuietHoursChanged: (start, end) => persist(controller.setQuietHours(
             startHour: start,
             endHour: end,
-          ),
+          )),
         ),
         const SizedBox(height: 8),
         _PerSubjectPrepSection(
           budget: budget,
           onSubjectToggled: (subjectId, enabled) =>
-              controller.setSubjectPrepEnabled(subjectId, enabled),
+              persist(controller.setSubjectPrepEnabled(subjectId, enabled)),
         ),
       ],
     );

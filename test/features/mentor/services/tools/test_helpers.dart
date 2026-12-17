@@ -152,17 +152,27 @@ class FakeQuestionRepository extends QuestionRepository {
   List<Question> _all;
   FakeQuestionRepository([this._all = const []]);
 
+  /// When non-null, every question read returns this failure.
+  String? failure;
+
   void setQuestions(List<Question> questions) => _all = questions;
 
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<List<Question>>> getBySubject(String subjectId) async =>
-      Result.success(_all.where((q) => q.subjectId == subjectId).toList());
+  Future<Result<List<Question>>> getBySubject(String subjectId) async {
+    final failure = this.failure;
+    if (failure != null) return Result.failure(failure);
+    return Result.success(_all.where((q) => q.subjectId == subjectId).toList());
+  }
 
   @override
-  Future<Result<List<Question>>> getAll() async => Result.success(_all);
+  Future<Result<List<Question>>> getAll() async {
+    final failure = this.failure;
+    if (failure != null) return Result.failure(failure);
+    return Result.success(_all);
+  }
 }
 
 class FakeAttemptRepository extends AttemptRepository {
@@ -445,6 +455,10 @@ class FakePlannerService extends PlannerService {
 
 class FakeSpacedRepetitionService extends SpacedRepetitionService {
   List<Question> dueQuestions;
+
+  /// When non-null, [getPracticeQuestions] returns this failure.
+  String? failure;
+
   FakeSpacedRepetitionService(this.dueQuestions)
       : super(
           questionRepo: FakeQuestionRepository(),
@@ -454,8 +468,11 @@ class FakeSpacedRepetitionService extends SpacedRepetitionService {
   @override
   Future<Result<List<Question>>> getPracticeQuestions(
     String subjectId,
-  ) async =>
-      Result.success(dueQuestions);
+  ) async {
+    final failure = this.failure;
+    if (failure != null) return Result.failure(failure);
+    return Result.success(dueQuestions);
+  }
 }
 
 class FakeReadinessScorer extends ReadinessScorer {

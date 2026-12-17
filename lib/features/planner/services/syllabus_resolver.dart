@@ -57,12 +57,18 @@ class SyllabusResolver {
       }
 
       final depsResult = await _masteryRepository.getAllDependencies();
-      final dependencyMap = <String, TopicDependency>{};
-      if (depsResult.isSuccess) {
-        for (final dep in depsResult.data!) {
-          dependencyMap[dep.topicId] = dep;
-        }
+      if (depsResult.isFailure) {
+        // Never treat a failed dependency read as "no dependencies": that
+        // marks every topic ready and silently loses all prerequisites.
+        _logger.w('Failed to read topic dependencies', depsResult.error);
+        return Result.failure(
+          l10n?.failedToResolveSyllabus(depsResult.error ?? 'unknown') ??
+              'Failed to resolve syllabus: ${depsResult.error}',
+        );
       }
+      final dependencyMap = <String, TopicDependency>{
+        for (final dep in depsResult.data!) dep.topicId: dep,
+      };
 
       Map<String, MasteryState> masteryMap = {};
       if (studentId != null) {
