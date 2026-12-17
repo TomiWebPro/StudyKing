@@ -62,6 +62,12 @@ void main() {
         expect(state.isFirstLaunch, isFalse);
       });
 
+      test('returns false when dontShowAgain is true (#1377)', () {
+        const state = OnboardingState(dontShowAgain: true);
+        expect(state.isFirstLaunch, isFalse,
+            reason: 'a permanently dismissed onboarding is not a first launch');
+      });
+
       test('returns false when completed and dontShowAgain are true', () {
         const state = OnboardingState(completed: true, dontShowAgain: true);
         expect(state.isFirstLaunch, isFalse);

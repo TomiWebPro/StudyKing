@@ -46,6 +46,13 @@ void main() {
         final result = await service.isOnboardingNeeded();
         expect(result.data, isFalse);
       });
+
+      test('isFirstLaunch is false after markDontShowAgain (#1377)', () async {
+        await service.markDontShowAgain();
+        final result = await service.isFirstLaunch();
+        expect(result.data, isFalse,
+            reason: 'model and service must agree on first-launch semantics');
+      });
     });
 
     group('isFirstLaunch', () {
