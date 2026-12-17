@@ -60,6 +60,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   String _errorDetail = '';
   bool _uploadSucceeded = false;
   bool _useUrlInput = false;
+  bool _isFetchingUrl = false;
+  int _urlFetchGeneration = 0;
   bool _useFilePicker = false;
   bool _generateQuestions = true;
   bool _generateLessons = false;
@@ -408,10 +410,23 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
   Future<void> _fetchUrlContent(String url) async {
     final pipeline = _getPipeline();
+    // The fetch can outlive the input it was started for: the student may
+    // switch to paste mode, type, or start another fetch meanwhile. Tag each
+    // request and apply its response only while it is still the newest one
+    // and the input has not been edited or switched (#2235).
+    final generation = ++_urlFetchGeneration;
+    final contentAtRequest = _contentController.text;
+    setState(() => _isFetchingUrl = true);
 
     try {
       final result = await pipeline.fetchAndScrapeUrl(url);
       if (!mounted) return;
+      if (generation != _urlFetchGeneration ||
+          !_useUrlInput ||
+          _contentController.text != contentAtRequest) {
+        _logger.w('Discarded stale URL fetch response for $url');
+        return;
+      }
       final l10n = AppLocalizations.of(context)!;
       if (result.isSuccess && result.data != null) {
         setState(() {
@@ -430,7 +445,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       }
     } catch (e) {
       _logger.w('URL content fetch failed', e);
-      if (mounted) {
+      if (mounted && generation == _urlFetchGeneration) {
         final l10n = AppLocalizations.of(context)!;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -438,6 +453,10 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             backgroundColor: Theme.of(context).colorScheme.error,
           ),
         );
+      }
+    } finally {
+      if (mounted && generation == _urlFetchGeneration) {
+        setState(() => _isFetchingUrl = false);
       }
     }
   }
@@ -1019,12 +1038,22 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                             Align(
                               alignment: AlignmentDirectional.centerEnd,
                               child: TextButton.icon(
-                                icon: const Icon(Icons.download, size: 18),
+                                icon: _isFetchingUrl
+                                    ? const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(Icons.download, size: 18),
                                 label: Text(l10n.fetchAndScrape),
-                                onPressed: () {
-                                  final url = _urlController.text.trim();
-                                  if (url.isNotEmpty) _fetchUrlContent(url);
-                                },
+                                onPressed: _isFetchingUrl
+                                    ? null
+                                    : () {
+                                        final url = _urlController.text.trim();
+                                        if (url.isNotEmpty) _fetchUrlContent(url);
+                                      },
                               ),
                             ),
                           ],
