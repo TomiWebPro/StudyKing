@@ -110,19 +110,19 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
     final plannerNotifier = ref.read(plannerProvider.notifier);
 
     if (_useMultiSyllabus) {
-      final validEntries = _syllabusEntries
-          .where(
-            (e) =>
-                e.selectedSubjectId != null &&
-                e.selectedSubjectId!.isNotEmpty &&
-                int.tryParse(e.daysController.text) != null &&
-                int.tryParse(e.hoursController.text) != null &&
-                int.parse(e.daysController.text) > 0 &&
-                int.parse(e.hoursController.text) > 0,
-          )
-          .toList();
+      // One invalid row blocks generation: silently dropping it would build
+      // a plan from a subset of what the student entered.
+      final validations =
+          _syllabusEntries.map(validateSyllableEntry).toList();
+      final hasInvalidEntry = validations.any((v) => v.isInvalid);
+      final validEntries = [
+        for (var i = 0; i < _syllabusEntries.length; i++)
+          if (validations[i].isTouched && validations[i].isValid)
+            _syllabusEntries[i],
+      ];
 
-      if (validEntries.isEmpty) {
+      if (hasInvalidEntry || validEntries.isEmpty) {
+        setState(() => _showValidation = true);
         if (!mounted) return;
         ScaffoldMessenger.of(
           context,
@@ -448,8 +448,10 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
                   ? Axis.vertical
                   : Axis.horizontal,
               selected: {_useMultiSyllabus},
-              onSelectionChanged: (selection) =>
-                  setState(() => _useMultiSyllabus = selection.single),
+              onSelectionChanged: (selection) => setState(() {
+                _useMultiSyllabus = selection.single;
+                _showValidation = false;
+              }),
             ),
           ),
         ),
@@ -458,6 +460,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
           MultiSyllabusInput(
             entries: _syllabusEntries,
             allSubjects: subjects,
+            showValidation: _showValidation,
             onAddEntry: () =>
                 setState(() => _syllabusEntries.add(SyllableEntry())),
             onRemoveEntry: (index) {
