@@ -68,11 +68,15 @@ class _FakeLessonRepository extends LessonRepository {
   final Map<String, Lesson> _storage = {};
   bool throwOnCreate = false;
   bool failOnlyToc = false;
+  int? failAfter;
+  bool failDelete = false;
   int createCallCount = 0;
 
   @override
   Future<Result<void>> create(Lesson lesson) async {
-    if (throwOnCreate) return Result.failure('Create failed');
+    if (throwOnCreate || createCallCount == failAfter) {
+      return Result.failure('Create failed');
+    }
     if (failOnlyToc && lesson.title.startsWith('Table of Contents')) {
       return Result.failure('TOC create failed');
     }
@@ -125,6 +129,7 @@ class _FakeLessonRepository extends LessonRepository {
 
   @override
   Future<Result<void>> delete(String id) async {
+    if (failDelete) return Result.failure('delete failed');
     _storage.remove(id);
     return Result.success(null);
   }
@@ -370,6 +375,46 @@ void main() {
         expect(fakeLessonRepo.createCallCount, 0);
       });
 
+      test('chapter failure rolls back only this run and retry saves once (#501)', () async {
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async => Result.success(feature == 'slide_deck_structure'
+            ? '{"chapters":[{"title":"A"},{"title":"B"}]}'
+            : '[{"slideType":"concept","content":"ok"}]'));
+
+        Future<Result<List<Lesson>>> generate() => generator.generateSlideDeck(
+          subjectId: 's', topicId: 't', topicTitle: 'Lesson',
+          sourceContent: 'First second', localeName: 'en',
+        );
+        fakeLessonRepo.failAfter = 1;
+        expect((await generate()).isFailure, isTrue);
+        expect((await fakeLessonRepo.getAll()).data, isEmpty);
+        fakeLessonRepo.failAfter = null;
+        final retry = await generate();
+        expect(retry.data, hasLength(3));
+        expect((await fakeLessonRepo.getAll()).data, hasLength(3));
+
+        fakeLessonRepo.failOnlyToc = true;
+        expect((await generate()).isFailure, isTrue);
+        expect((await fakeLessonRepo.getAll()).data, unorderedEquals(retry.data!));
+
+        fakeLessonRepo.failDelete = true;
+        final failure = await generate();
+        final pending = (await fakeLessonRepo.getAll()).data!
+            .where((lesson) => !retry.data!.contains(lesson));
+        expect(pending, hasLength(2));
+        for (final lesson in pending) {
+          expect(failure.error, contains(lesson.id));
+        }
+      });
+
       test('propagates table of contents save failure', () async {
         fakeLlm.setHandler(({
           required String message,
@@ -412,6 +457,7 @@ void main() {
         );
         expect(result.isFailure, isTrue);
         expect(result.error, contains('TOC create failed'));
+        expect((await fakeLessonRepo.getAll()).data, isEmpty);
       });
 
       test('propagates save failure in single-chapter fallback path', () async {

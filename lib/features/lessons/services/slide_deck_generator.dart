@@ -75,19 +75,7 @@ class SlideDeckGenerator {
           topicId: topicId,
           topicTitle: topicTitle,
         );
-        for (final chapter in singleLessons) {
-          final createResult = await _lessonRepository.create(chapter);
-          if (createResult.isFailure) {
-            _logger.w('Failed to save chapter lesson: ${createResult.error}');
-            return Result.failure(createResult.error);
-          }
-        }
-        final tocResult = await _lessonRepository.create(tocLesson);
-        if (tocResult.isFailure) {
-          _logger.w('Failed to save table of contents: ${tocResult.error}');
-          return Result.failure(tocResult.error);
-        }
-        return Result.success([tocLesson, ...singleLessons]);
+        return await _saveDeck(singleLessons, tocLesson);
       }
 
       final chapters = await _generateChapters(
@@ -112,25 +100,47 @@ class SlideDeckGenerator {
         topicTitle: topicTitle,
       );
 
-      for (final chapter in chapters) {
-        final createResult = await _lessonRepository.create(chapter);
-        if (createResult.isFailure) {
-          _logger.w('Failed to save chapter lesson: ${createResult.error}');
-          return Result.failure(createResult.error);
-        }
-      }
-
-      final tocResult = await _lessonRepository.create(tocLesson);
-      if (tocResult.isFailure) {
-        _logger.w('Failed to save table of contents: ${tocResult.error}');
-        return Result.failure(tocResult.error);
-      }
-
-      return Result.success([tocLesson, ...chapters]);
+      return await _saveDeck(chapters, tocLesson);
     } catch (e) {
       _logger.w('Slide deck generation failed', e);
       return Result.failure('SlideDeckGenerator.generateSlideDeck: $e');
     }
+  }
+
+  // Every lesson in this deck has a fresh UUID. On failure roll back only
+  // this attempt, including the fallback path, never a previous deck (#501).
+  Future<Result<List<Lesson>>> _saveDeck(List<Lesson> chapters, Lesson toc) async {
+    final saved = <String>[];
+    for (final lesson in [...chapters, toc]) {
+      String error;
+      try {
+        final write = await _lessonRepository.create(lesson);
+        if (write.isSuccess) {
+          saved.add(lesson.id);
+          continue;
+        }
+        error = write.error ?? 'Lesson write failed';
+      } catch (e, stack) {
+        _logger.w('Slide deck write threw', e, stack);
+        error = e.toString();
+      }
+      _logger.w('Rolling back incomplete slide deck', error);
+      final remaining = <String>[];
+      for (final id in saved.reversed) {
+        try {
+          final removed = await _lessonRepository.delete(id);
+          if (removed.isSuccess) continue;
+          _logger.w('Slide deck rollback failed for $id', removed.error);
+        } catch (e, stack) {
+          _logger.w('Slide deck rollback threw for $id', e, stack);
+        }
+        remaining.add(id);
+      }
+      return Result.failure(remaining.isEmpty
+          ? error
+          : '$error. Could not roll back lessons: ${remaining.join(", ")}');
+    }
+    return Result.success([toc, ...chapters]);
   }
 
   /// Analyzes the source content to identify chapter/section boundaries.
