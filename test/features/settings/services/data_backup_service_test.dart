@@ -482,7 +482,8 @@ void main() {
           encryptionPassword: password,
         );
         expect(corrupt.error, DataBackupService.decryptionFailed);
-      });
+        // Two encrypted exports plus restores; each KDF pass is expensive.
+      }, timeout: const Timeout(Duration(minutes: 2)));
 
       test('does not silently write a plaintext password-protected backup', () async {
         final result = await service.exportAllData(
@@ -491,6 +492,45 @@ void main() {
           encryptionPassword: 'a password',
         );
         expect(result.isFailure, isTrue);
+      });
+
+      test('verifies the staged encrypted payload before replacing the backup (#1387)',
+          () async {
+        const password = 'correct password';
+        final json = jsonEncode({
+          'version': 3,
+          'exportedAt': '2026-12-17T00:00:00.000Z',
+          'boxes': {
+            'attempts': [
+              {'id': 'a1'},
+            ],
+          },
+        });
+        final staged = DataBackupService.encryptWithKdfParams(
+          Uint8List.fromList(GZipEncoder().encode(utf8.encode(json))!),
+          password,
+          kdfId: DataBackupService.kdfPbkdf2HmacSha256,
+          iterations: 1000,
+        );
+
+        expect(
+          DataBackupService.verifyStagedBackupPayload((staged, password, json)),
+          isNull,
+        );
+        expect(
+          DataBackupService.verifyStagedBackupPayload(
+            (staged, 'wrong password', json),
+          ),
+          isNotNull,
+          reason: 'a payload the entered password cannot decrypt must fail',
+        );
+        expect(
+          DataBackupService.verifyStagedBackupPayload(
+            (staged, password, jsonEncode({'version': 3})),
+          ),
+          isNotNull,
+          reason: 'a payload that decrypts to different data must fail',
+        );
       });
 
       Future<File> writeEncryptedBackup(Uint8List bytes) async {

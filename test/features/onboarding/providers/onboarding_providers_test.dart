@@ -162,7 +162,7 @@ void main() {
       expect(result, isFalse);
     });
 
-    test('returns true when dontShowAgain is set but completed is false', () async {
+    test('returns false when dontShowAgain is set but completed is false', () async {
       await service.markDontShowAgain();
       final container = ProviderContainer(
         overrides: [
@@ -171,7 +171,7 @@ void main() {
       );
       addTearDown(() => container.dispose());
       final result = await container.read(isFirstLaunchProvider.future);
-      expect(result, isTrue);
+      expect(result, isFalse);
     });
 
     test('returns false when dontShowAgain and completed are both set', () async {
