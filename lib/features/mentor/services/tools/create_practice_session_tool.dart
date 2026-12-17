@@ -36,11 +36,13 @@ class CreatePracticeSessionTool extends AgentTool {
 
   @override
   String get description =>
-      'Create and prepare a practice session for the student. '
+      'Select practice questions for the student. '
       'Supports modes: spaced_repetition (due reviews), weak_areas (target weak topics), '
       'topic_focus (practice a specific topic), at_risk (questions about to lose mastery), '
       'and exam (timed exam with difficulty quotas). '
-      'Returns question IDs and session details that can be used to launch the session.';
+      'Returns the selected question IDs and the topics they cover so practice can be '
+      'launched for them. This tool does not create or persist a session; do not '
+      'promise the student a session id.';
 
   @override
   Map<String, dynamic> get parameters => {
@@ -76,23 +78,33 @@ class CreatePracticeSessionTool extends AgentTool {
       },
       'questionCount': {
         'type': 'integer',
-        'description': 'Maximum number of questions to include. Default: 10.',
+        'minimum': 1,
+        'maximum': 50,
+        'description': 'Maximum number of questions to include (1-50). Default: 10.',
       },
       'durationMinutes': {
         'type': 'integer',
-        'description': 'Duration in minutes for exam mode.',
+        'minimum': 1,
+        'maximum': 240,
+        'description': 'Duration in minutes for exam mode (1-240). Default: 30.',
       },
       'easyCount': {
         'type': 'integer',
-        'description': 'Number of easy questions for exam mode.',
+        'minimum': 0,
+        'maximum': 50,
+        'description': 'Number of easy questions for exam mode (0-50).',
       },
       'mediumCount': {
         'type': 'integer',
-        'description': 'Number of medium questions for exam mode.',
+        'minimum': 0,
+        'maximum': 50,
+        'description': 'Number of medium questions for exam mode (0-50).',
       },
       'hardCount': {
         'type': 'integer',
-        'description': 'Number of hard questions for exam mode.',
+        'minimum': 0,
+        'maximum': 50,
+        'description': 'Number of hard questions for exam mode (0-50).',
       },
     },
     'required': ['mode'],
@@ -122,6 +134,14 @@ class CreatePracticeSessionTool extends AgentTool {
     final mediumCount = AgentTool.intArg(args, 'mediumCount');
     final hardCount = AgentTool.intArg(args, 'hardCount');
 
+    // LLM-emitted numbers are untrusted: a negative count makes
+    // `Iterable.take` throw RangeError deep inside the services and a negative
+    // duration would be echoed back as a valid exam length. Reject anything
+    // out of range with a structured error before it reaches them.
+    final countError =
+        _rangeError('questionCount', questionCount, min: 1, max: 50);
+    if (countError != null) return countError;
+
     try {
       switch (mode) {
         case 'spaced_repetition':
@@ -146,6 +166,13 @@ class CreatePracticeSessionTool extends AgentTool {
             questionCount: questionCount,
           );
         case 'exam':
+          final examError =
+              _rangeError('durationMinutes', durationMinutes ?? 30,
+                      min: 1, max: 240) ??
+                  _rangeError('easyCount', easyCount, min: 0, max: 50) ??
+                  _rangeError('mediumCount', mediumCount, min: 0, max: 50) ??
+                  _rangeError('hardCount', hardCount, min: 0, max: 50);
+          if (examError != null) return examError;
           return await _createExamSession(
             subjectId: subjectId,
             topicId: topicId,
@@ -167,6 +194,22 @@ class CreatePracticeSessionTool extends AgentTool {
     }
   }
 
+  /// Structured validation error for an out-of-range integer argument, or
+  /// null when [value] is absent or within [min]..[max].
+  static Map<String, dynamic>? _rangeError(
+    String name,
+    int? value, {
+    required int min,
+    required int max,
+  }) {
+    if (value == null) return null;
+    if (value >= min && value <= max) return null;
+    return {
+      'success': false,
+      'error': '$name must be between $min and $max (got $value)',
+    };
+  }
+
   Future<Map<String, dynamic>> _createSpacedRepetitionSession({
     String? subjectId,
     required int questionCount,
@@ -182,7 +225,6 @@ class CreatePracticeSessionTool extends AgentTool {
       return {
         'success': true,
         'mode': 'spaced_repetition',
-        'sessionId': 'sr_${DateTime.now().millisecondsSinceEpoch}',
         'questionCount': 0,
         'message': 'No questions are due for review in this subject. Great job staying on top of your reviews!',
         'isSpacedRepetition': true,
@@ -199,7 +241,6 @@ class CreatePracticeSessionTool extends AgentTool {
     return {
       'success': true,
       'mode': 'spaced_repetition',
-      'sessionId': 'sr_${DateTime.now().millisecondsSinceEpoch}',
       'questionCount': questionIds.length,
       'topicsCovered': topics,
       'isSpacedRepetition': true,
@@ -266,7 +307,6 @@ class CreatePracticeSessionTool extends AgentTool {
     return {
       'success': true,
       'mode': 'weak_areas',
-      'sessionId': 'wa_${DateTime.now().millisecondsSinceEpoch}',
       'questionCount': questionIds.length,
       'topicsCovered': topicsCovered.isNotEmpty ? topicsCovered : topics,
       'questionIds': questionIds,
@@ -310,7 +350,6 @@ class CreatePracticeSessionTool extends AgentTool {
     return {
       'success': true,
       'mode': 'topic_focus',
-      'sessionId': 'tf_${DateTime.now().millisecondsSinceEpoch}',
       'questionCount': questionIds.length,
       'topicsCovered': [topicId],
       'questionIds': questionIds,
@@ -364,7 +403,6 @@ class CreatePracticeSessionTool extends AgentTool {
     return {
       'success': true,
       'mode': 'at_risk',
-      'sessionId': 'ar_${DateTime.now().millisecondsSinceEpoch}',
       'questionCount': questionIds.length,
       'topicsCovered': topics,
       'questionIds': questionIds,
@@ -422,7 +460,6 @@ class CreatePracticeSessionTool extends AgentTool {
     return {
       'success': true,
       'mode': 'exam',
-      'sessionId': 'exam_${DateTime.now().millisecondsSinceEpoch}',
       'questionCount': questionIds.length,
       'durationMinutes': durationMinutes,
       'topicsCovered': topics,
