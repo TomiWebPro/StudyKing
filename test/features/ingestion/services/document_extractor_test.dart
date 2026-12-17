@@ -69,6 +69,17 @@ class ConfigurablePdfExtractor extends PdfExtractor {
       Result.success(result);
 }
 
+/// PDF extractor that always reports an encrypted document (#1087), as
+/// the real [PdfExtractor] now does for `/Encrypt`-bearing files.
+class EncryptedPdfExtractor extends PdfExtractor {
+  @override
+  Future<Result<PdfExtractionResult>> extractFromFile(String filePath) async =>
+      Result.failure(
+        'pdf_encrypted: PDF is encrypted and cannot be extracted '
+        'without the document password',
+      );
+}
+
 class FakeTranscriptionExtractor extends TranscriptionExtractor {
   FakeTranscriptionExtractor() : super(modelId: 'm', localeName: 'en');
 
@@ -1200,6 +1211,162 @@ void main() {
         await dir.delete(recursive: true);
       }
     });
+
+    test(
+      'extracts DOCX image embedded in a table cell as a figure (#1100)',
+      () async {
+        final pngBytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]);
+        final documentXml =
+            '<w:document xmlns:w="w" xmlns:r="r" xmlns:a="a" xmlns:wp="wp">'
+            '<w:body>'
+            '<w:tbl><w:tr>'
+            '<w:tc><w:p><w:r><w:t>CellHeader</w:t></w:r></w:p></w:tc>'
+            '<w:tc>'
+            '<w:p><w:r><w:t>ChartCell</w:t></w:r></w:p>'
+            '<w:p><w:r><w:drawing><wp:inline>'
+            '<a:blip r:embed="rId1"/>'
+            '</wp:inline></w:drawing></w:r></w:p>'
+            '</w:tc>'
+            '</w:tr></w:tbl>'
+            '</w:body></w:document>';
+        final relsXml = '<Relationships xmlns="r">'
+            '<Relationship Id="rId1" Type="image" Target="media/image1.png"/>'
+            '</Relationships>';
+        final archive = Archive()
+          ..addFile(ArchiveFile(
+            'word/document.xml',
+            utf8.encode(documentXml).length,
+            utf8.encode(documentXml),
+          ))
+          ..addFile(ArchiveFile(
+            'word/_rels/document.xml.rels',
+            utf8.encode(relsXml).length,
+            utf8.encode(relsXml),
+          ))
+          ..addFile(ArchiveFile(
+            'word/media/image1.png',
+            pngBytes.length,
+            pngBytes,
+          ));
+
+        final dir = await Directory.systemTemp.createTemp('sk_docx_table_fig');
+        try {
+          final zipBytes = ZipEncoder().encode(archive);
+          expect(zipBytes, isNotNull);
+          final path = '${dir.path}/table.docx';
+          await File(path).writeAsBytes(zipBytes!);
+
+          final extractor = buildExtractor(
+            const OcrExtractionResult(text: '', extractionMethod: 'x'),
+          );
+          final result = await extractor.extractText(
+            rawContent: 'file://$path',
+            sourceType: SourceType.document,
+          );
+
+          expect(result.isError, isFalse, reason: result.errorMessage);
+          expect(result.text, contains('ChartCell'));
+          expect(result.figures.length, 1);
+          expect(result.figures.single.bytes, pngBytes);
+          expect(result.figures.single.mimeType, 'image/png');
+          expect(result.figures.single.source, 'office');
+        } finally {
+          await dir.delete(recursive: true);
+        }
+      },
+    );
+
+    test(
+      'same DOCX image in two table cells yields exactly one figure (#1100)',
+      () async {
+        final pngBytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]);
+        final cellWithImage = '<w:tc>'
+            '<w:p><w:r><w:drawing><wp:inline>'
+            '<a:blip r:embed="rId1"/>'
+            '</wp:inline></w:drawing></w:r></w:p>'
+            '</w:tc>';
+        final documentXml =
+            '<w:document xmlns:w="w" xmlns:r="r" xmlns:a="a" xmlns:wp="wp">'
+            '<w:body><w:tbl><w:tr>'
+            '$cellWithImage$cellWithImage'
+            '</w:tr></w:tbl></w:body></w:document>';
+        final relsXml = '<Relationships xmlns="r">'
+            '<Relationship Id="rId1" Type="image" Target="media/image1.png"/>'
+            '</Relationships>';
+        final archive = Archive()
+          ..addFile(ArchiveFile(
+            'word/document.xml',
+            utf8.encode(documentXml).length,
+            utf8.encode(documentXml),
+          ))
+          ..addFile(ArchiveFile(
+            'word/_rels/document.xml.rels',
+            utf8.encode(relsXml).length,
+            utf8.encode(relsXml),
+          ))
+          ..addFile(ArchiveFile(
+            'word/media/image1.png',
+            pngBytes.length,
+            pngBytes,
+          ));
+
+        final dir = await Directory.systemTemp.createTemp('sk_docx_table_dup');
+        try {
+          final zipBytes = ZipEncoder().encode(archive);
+          expect(zipBytes, isNotNull);
+          final path = '${dir.path}/table-dup.docx';
+          await File(path).writeAsBytes(zipBytes!);
+
+          final extractor = buildExtractor(
+            const OcrExtractionResult(text: '', extractionMethod: 'x'),
+          );
+          final result = await extractor.extractText(
+            rawContent: 'file://$path',
+            sourceType: SourceType.document,
+          );
+
+          expect(result.isError, isFalse, reason: result.errorMessage);
+          expect(result.figures.length, 1);
+          expect(result.figures.single.bytes, pngBytes);
+        } finally {
+          await dir.delete(recursive: true);
+        }
+      },
+    );
+
+    test(
+      'encrypted PDF surfaces pdf_encrypted instead of raw file text (#1087)',
+      () async {
+        final extractor = DocumentExtractor(
+          modelId: 'm',
+          localeName: 'en',
+          ocrExtractor: FakeOcrExtractor(
+            const OcrExtractionResult(text: '', extractionMethod: 'x'),
+          ),
+          pdfExtractor: EncryptedPdfExtractor(),
+          transcriptionExtractor: FakeTranscriptionExtractor(),
+        );
+
+        final dir = await Directory.systemTemp.createTemp('sk_pdf_encrypted');
+        final filePath = '${dir.path}/secret.pdf';
+        // >50 chars of marker text so the legacy raw-text fallback would
+        // happily persist it if the encrypted failure were swallowed.
+        await File(filePath).writeAsString(
+          '%PDF-1.4 RAWSECRET-CIPHERTEXT-MARKER-0123456789 trailing padding',
+        );
+        try {
+          final result = await extractor.extractText(
+            rawContent: 'file://$filePath',
+            sourceType: SourceType.pdf,
+          );
+
+          expect(result.errorMessage, contains('pdf_encrypted'));
+          expect(result.text, isNot(contains('RAWSECRET')));
+        } finally {
+          await dir.delete(recursive: true);
+        }
+      },
+    );
 
     test('extracts PPTX embedded image with page number from slide', () async {
       final jpegBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]);

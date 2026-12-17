@@ -450,7 +450,8 @@ class DocumentExtractor {
 
           if (!isZip) {
             final pdfResult = await _pdfExtractor.extractFromFile(filePath);
-            final extracted = pdfResult.fold(
+            String? pdfFailure;
+            final extracted = pdfResult.fold<ExtractionResult?>(
               (data) {
                 if (data.text.isNotEmpty) {
                   final chunks = _chunkContent(data.text);
@@ -464,9 +465,26 @@ class DocumentExtractor {
                 }
                 return null;
               },
-              (_) => null,
+              (e) {
+                pdfFailure = e;
+                return null;
+              },
             );
             if (extracted != null) return extracted;
+            // An encrypted PDF must surface as an error, never fall
+            // through to decoding the raw (ciphertext) file as text
+            // below (#1087).
+            if (pdfFailure != null && pdfFailure!.startsWith('pdf_encrypted')) {
+              _logger.w(
+                'PDF extraction reported an encrypted document; '
+                'not falling back to raw file text',
+              );
+              return ExtractionResult(
+                text: '',
+                extractionMethod: 'pdf_encrypted',
+                errorMessage: pdfFailure,
+              );
+            }
           }
 
           final content = utf8.decode(bytes, allowMalformed: true);
@@ -1148,10 +1166,21 @@ class DocumentExtractor {
     final buffer = StringBuffer();
     final footnoteBuffer = StringBuffer();
     final figures = <SourceFigure>[];
+    // Archive paths already collected as figures, so a repeated image
+    // (e.g. the same embedded image in several table cells) is only
+    // collected once (#1100).
+    final seenImagePaths = <String>{};
 
     final body = document.findAllElements('w:body').firstOrNull;
     if (body != null) {
-      _walkDocxBody(body, archive, buffer, footnoteBuffer, figures);
+      _walkDocxBody(
+        body,
+        archive,
+        buffer,
+        footnoteBuffer,
+        figures,
+        seenImagePaths,
+      );
     }
 
     final footnotes = _extractDocxFootnotes(archive);
@@ -1183,17 +1212,35 @@ class DocumentExtractor {
     StringBuffer buffer,
     StringBuffer footnoteBuffer,
     List<SourceFigure> figures,
+    Set<String> seenImagePaths,
   ) {
     for (final child in parent.childElements) {
       final localName = child.name.local;
       if (localName == 'p') {
-        _extractDocxParagraph(archive, child, buffer, footnoteBuffer, figures);
+        _extractDocxParagraph(
+          archive,
+          child,
+          buffer,
+          footnoteBuffer,
+          figures,
+          seenImagePaths,
+        );
       } else if (localName == 'tbl') {
         // Table-cell paragraphs are rendered by _extractDocxTable only,
-        // so they are not visited again here (no duplication).
-        buffer.writeln(_extractDocxTable(child));
+        // so they are not visited again here (no duplication). Images
+        // inside cells are still collected as figures (#1100).
+        buffer.writeln(
+          _extractDocxTable(child, archive, figures, seenImagePaths),
+        );
       } else if (_docxBodyWrappers.contains(localName)) {
-        _walkDocxBody(child, archive, buffer, footnoteBuffer, figures);
+        _walkDocxBody(
+          child,
+          archive,
+          buffer,
+          footnoteBuffer,
+          figures,
+          seenImagePaths,
+        );
       } else if (localName == 'altChunk') {
         _extractDocxAltChunk(child, archive, buffer);
       }
@@ -1249,11 +1296,9 @@ class DocumentExtractor {
     StringBuffer buffer,
     StringBuffer footnoteBuffer,
     List<SourceFigure> figures,
+    Set<String> seenImagePaths,
   ) {
     final hasFootnoteRef = paragraph.findAllElements('w:footnoteReference').isNotEmpty;
-    final hasImage = paragraph.findAllElements('a:blip').isNotEmpty ||
-        paragraph.findAllElements('wp:inline').isNotEmpty ||
-        paragraph.findAllElements('wp:anchor').isNotEmpty;
 
     buffer.write(_docxParagraphText(paragraph));
 
@@ -1264,29 +1309,43 @@ class DocumentExtractor {
       }
     }
 
-    if (hasImage) {
-      for (final blip in paragraph.findAllElements('a:blip')) {
-        final rId = blip.getAttribute('r:embed') ?? '';
-        if (rId.isNotEmpty) {
-          final imagePath = _resolveDocxImagePath(archive, rId);
-          if (imagePath.isNotEmpty) {
-            final figure = figureFromArchiveAsset(
-              archive,
-              imagePath,
-              caption: 'Figure (DOCX)',
-            );
-            if (figure != null) {
-              figures.add(figure);
-            }
-          }
-        }
-      }
-    }
+    _collectDocxParagraphFigures(archive, paragraph, figures, seenImagePaths);
 
     buffer.writeln();
   }
 
-  String _extractDocxTable(XmlElement table) {
+  /// Collects every `a:blip` image embedded in [paragraph] (body or
+  /// table-cell paragraph) as a figure, skipping archive paths already
+  /// collected in [seenImagePaths] (#1100).
+  void _collectDocxParagraphFigures(
+    Archive archive,
+    XmlElement paragraph,
+    List<SourceFigure> figures,
+    Set<String> seenImagePaths,
+  ) {
+    for (final blip in paragraph.findAllElements('a:blip')) {
+      final rId = blip.getAttribute('r:embed') ?? '';
+      if (rId.isEmpty) continue;
+      final imagePath = _resolveDocxImagePath(archive, rId);
+      if (imagePath.isEmpty) continue;
+      if (!seenImagePaths.add(imagePath)) continue;
+      final figure = figureFromArchiveAsset(
+        archive,
+        imagePath,
+        caption: 'Figure (DOCX)',
+      );
+      if (figure != null) {
+        figures.add(figure);
+      }
+    }
+  }
+
+  String _extractDocxTable(
+    XmlElement table,
+    Archive archive,
+    List<SourceFigure> figures,
+    Set<String> seenImagePaths,
+  ) {
     final rows = <List<String>>[];
     for (final row in table.findAllElements('w:tr')) {
       final cells = <String>[];
@@ -1294,6 +1353,13 @@ class DocumentExtractor {
         final cellText = StringBuffer();
         for (final paragraph in cell.findAllElements('w:p')) {
           cellText.write(_docxParagraphText(paragraph));
+          // Images inside table cells are figures too (#1100).
+          _collectDocxParagraphFigures(
+            archive,
+            paragraph,
+            figures,
+            seenImagePaths,
+          );
         }
         final gridSpan = int.tryParse(
               cell.findAllElements('w:gridSpan').firstOrNull?.getAttribute('w:val') ??
