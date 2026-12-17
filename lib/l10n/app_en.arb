@@ -1956,6 +1956,14 @@
   "@apiKeysSavedSuccessfully": {
     "description": "Success message when API keys are saved"
   },
+  "modelsBaseUrlRequired": "Enter the API base URL for the Custom provider before loading models.",
+  "@modelsBaseUrlRequired": {
+    "description": "Error shown when loading models for the Custom provider without a base URL"
+  },
+  "modelsInsecureEndpoint": "The provider endpoint is invalid or insecure. Use an https:// URL, or a localhost address for Ollama.",
+  "@modelsInsecureEndpoint": {
+    "description": "Error shown when the provider endpoint fails the allowed-endpoint check while loading models"
+  },
   "unableToSaveApiConfig": "Unable to save API configuration. Please try again.",
   "@unableToSaveApiConfig": {
     "description": "Error message when API config save fails"

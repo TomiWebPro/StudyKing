@@ -251,6 +251,70 @@ void main() {
       });
     });
 
+    group('provider persistence (#1545)', () {
+      setUp(() async {
+        await repository.init();
+      });
+
+      test('saveProvider writes the field startup restores from', () async {
+        await repository.saveProvider(LlmProvider.ollama);
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.llmProviderName, 'ollama',
+            reason: 'main.dart restores the provider from '
+                'SettingsBox.llmProviderName; writing anywhere else loses it '
+                'on restart');
+      });
+
+      test('selected provider survives a restart', () async {
+        await repository.saveProvider(LlmProvider.openAI);
+
+        final restarted = SettingsRepository();
+        expect((await restarted.init()).isSuccess, isTrue);
+        expect((await restarted.getSettings()).data!.llmProviderName,
+            'openAI');
+        expect((await restarted.getProvider()).data, LlmProvider.openAI);
+      });
+
+      test('migrates the legacy raw llmProvider key into settings', () async {
+        await repository.updateSettings(
+          SettingsUpdate(themeMode: ThemeMode.dark),
+        );
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('llmProvider', 'ollama');
+
+        expect((await repository.init()).isSuccess, isTrue);
+
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.llmProviderName, 'ollama');
+        expect(settings.themeModeEnum, ThemeMode.dark);
+        expect(box.get('llmProvider'), isNull,
+            reason: 'the write-only key must be removed after migration');
+      });
+
+      test('the settings map wins over a stale raw key', () async {
+        await repository.saveProvider(LlmProvider.openAI);
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('llmProvider', 'ollama');
+
+        await repository.init();
+
+        expect((await repository.getProvider()).data, LlmProvider.openAI);
+        expect(box.get('llmProvider'), isNull);
+      });
+
+      test('legacy flat settings carry the raw provider into the map',
+          () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('llmProvider', 'openAI');
+
+        final settings = (await repository.getSettings()).data!;
+
+        expect(settings.llmProviderName, 'openAI');
+        expect(box.get('llmProvider'), isNull);
+        expect((box.get('settings') as Map)['llmProviderName'], 'openAI');
+      });
+    });
+
     group('getSettings', () {
       setUp(() async {
         await repository.init();

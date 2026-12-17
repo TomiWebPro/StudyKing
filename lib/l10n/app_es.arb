@@ -1950,6 +1950,14 @@
   "@apiKeysSavedSuccessfully": {
     "description": "Success message when API keys are saved"
   },
+  "modelsBaseUrlRequired": "Ingrese la URL base de la API para el proveedor Personalizado antes de cargar los modelos.",
+  "@modelsBaseUrlRequired": {
+    "description": "Error shown when loading models for the Custom provider without a base URL"
+  },
+  "modelsInsecureEndpoint": "El endpoint del proveedor no es válido o no es seguro. Use una URL https://, o una dirección localhost para Ollama.",
+  "@modelsInsecureEndpoint": {
+    "description": "Error shown when the provider endpoint fails the allowed-endpoint check while loading models"
+  },
   "unableToSaveApiConfig": "No se puede guardar la configuración de API. Intente de nuevo.",
   "@unableToSaveApiConfig": {
     "description": "Error message when API config save fails"

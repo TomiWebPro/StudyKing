@@ -20,6 +20,21 @@ import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/constants/llm_defaults.dart';
 
+/// Why loading the model list failed, so the UI can show an actionable
+/// message instead of collapsing every failure into a generic one (#1491).
+enum ModelLoadErrorKind { baseUrlRequired, insecureEndpoint, unknown }
+
+ModelLoadErrorKind classifyModelLoadError(String? error) {
+  switch (error) {
+    case ModelListingService.baseUrlRequiredError:
+      return ModelLoadErrorKind.baseUrlRequired;
+    case ModelListingService.insecureEndpointError:
+      return ModelLoadErrorKind.insecureEndpoint;
+    default:
+      return ModelLoadErrorKind.unknown;
+  }
+}
+
 class ApiConfigScreen extends ConsumerStatefulWidget {
   const ApiConfigScreen({super.key});
 
@@ -243,21 +258,28 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       final backupBaseUrl = _backupBaseUrlController.text.trim();
       final backupModel = _backupModelController.text.trim();
 
-      ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey);
+      // An empty field means "nothing entered", not "delete the stored key"
+      // (#1490): saving with Ollama selected must not erase the cloud key.
+      // Deleting keys is only done by the explicit clear actions.
+      if (apiKey.isNotEmpty) {
+        ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey);
+      }
       ref.read(apiBaseUrlProvider.notifier).state = baseUrl;
       ref.read(llmProviderProvider.notifier).state = _selectedProvider;
       ref.read(selectedModelProvider.notifier).state = model;
       ref.read(backupLlmProviderProvider.notifier).state = _selectedBackupProvider;
-      ref.read(backupApiKeyProvider.notifier).state = ApiCredential(backupApiKey);
+      if (backupApiKey.isNotEmpty) {
+        ref.read(backupApiKeyProvider.notifier).state = ApiCredential(backupApiKey);
+      }
       ref.read(backupBaseUrlProvider.notifier).state = backupBaseUrl;
       ref.read(backupModelProvider.notifier).state = backupModel;
       await ref.read(settingsProvider.notifier).updateSettings(
             SettingsUpdate(
-              apiKey: apiKey,
+              apiKey: apiKey.isEmpty ? null : apiKey,
               apiBaseUrl: baseUrl,
               selectedModel: model,
               backupLlmProviderName: _selectedBackupProvider.name,
-              backupApiKey: backupApiKey,
+              backupApiKey: backupApiKey.isEmpty ? null : backupApiKey,
               backupBaseUrl: backupBaseUrl,
               backupModel: backupModel,
             ),
@@ -265,8 +287,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           );
 
       final secureService = ref.read(secureApiKeyServiceProvider);
-      await secureService.saveApiKey(apiKey);
-      await secureService.saveBackupApiKey(backupApiKey);
+      if (apiKey.isNotEmpty) {
+        await secureService.saveApiKey(apiKey);
+      }
+      if (backupApiKey.isNotEmpty) {
+        await secureService.saveBackupApiKey(backupApiKey);
+      }
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -416,7 +442,17 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           await service.fetchAvailableModels().timeout(Timeouts.apiCall);
       if (!mounted) return;
       if (result.isFailure) {
-        setState(() => _modelLoadError = l10n.somethingWentWrong);
+        final kind = classifyModelLoadError(result.error);
+        // Keep the underlying reason in the logs: the UI text is localized,
+        // the raw error is what makes a failure diagnosable (#1491).
+        _logger.w('Failed to load models (${kind.name}): ${result.error}');
+        setState(() {
+          _modelLoadError = switch (kind) {
+            ModelLoadErrorKind.baseUrlRequired => l10n.modelsBaseUrlRequired,
+            ModelLoadErrorKind.insecureEndpoint => l10n.modelsInsecureEndpoint,
+            ModelLoadErrorKind.unknown => l10n.somethingWentWrong,
+          };
+        });
         return;
       }
       final models = List<AiModel>.from(result.data ?? [])
@@ -922,7 +958,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         Semantics(
           header: true,
           child: Text(
-            l10n.aiModel,
+            // This dropdown selects a provider, not a model (#2081): the
+            // backup model field is titled separately below.
+            l10n.aiProvider,
             style: theme.textTheme.titleMedium?.copyWith(
               fontWeight: AppWeight.emphasis,
             ),

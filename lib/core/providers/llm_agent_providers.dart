@@ -289,7 +289,13 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
         }
         // All validation passed: apply the switch atomically so the new key
         // is only ever paired with the new endpoint.
-        ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey??'');
+        // A keyless provider (ollama) passes no key: keep the in-memory
+        // credential instead of wiping it, or switching back to a cloud
+        // provider in the same session would send an empty key even though
+        // the real key is still in secure storage (#1604).
+        if (apiKey != null && apiKey.isNotEmpty) {
+          ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey);
+        }
         ref.read(llmProviderProvider.notifier).state = provider;
         ref.read(apiBaseUrlProvider.notifier).state = effectiveBaseUrl;
         // Always apply the resolved model: keeping the previous provider's

@@ -767,6 +767,61 @@ void main() {
       expect(container.read(selectedModelProvider), result['model']);
     });
 
+    test('switching to Ollama keeps the in-memory API key (#1604)', () async {
+      final container = _createContainer(apiKey: 'old-key');
+      addTearDown(() => container.dispose());
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('sk-cloud-key');
+      container.read(llmProviderProvider.notifier).state =
+          LlmProvider.openRouter;
+
+      final result = await switchTool(container).execute({
+        'provider': 'ollama',
+      });
+
+      expect(result['success'], isTrue);
+      expect(container.read(llmProviderProvider), LlmProvider.ollama);
+      expect(container.read(apiKeyProvider).reveal(), 'sk-cloud-key',
+          reason: 'a keyless provider switch must not wipe the stored key; '
+              'the key is still in secure storage and switching back must '
+              'work without a restart');
+    });
+
+    test('a rejected cloud switch does not wipe the kept key (#1604)',
+        () async {
+      final container = _createContainer(apiKey: 'old-key');
+      addTearDown(() => container.dispose());
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('sk-cloud-key');
+      container.read(llmProviderProvider.notifier).state =
+          LlmProvider.openRouter;
+
+      await switchTool(container).execute({'provider': 'ollama'});
+      // No key argument: the tool's own validation rejects a cloud switch
+      // without one, but the credential kept from the Ollama switch must
+      // survive for the next attempt.
+      final result = await switchTool(container).execute({
+        'provider': 'openAI',
+      });
+
+      expect(result['success'], isFalse);
+      expect(container.read(apiKeyProvider).reveal(), 'sk-cloud-key');
+    });
+
+    test('an explicit new key still replaces the credential', () async {
+      final container = _createContainer(apiKey: 'old-key');
+      addTearDown(() => container.dispose());
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('sk-old-key');
+
+      await switchTool(container).execute({
+        'provider': 'openAI',
+        'apiKey': 'sk-new-key',
+      });
+
+      expect(container.read(apiKeyProvider).reveal(), 'sk-new-key');
+    });
+
     test('insecure baseUrl aborts the switch without mutating state',
         () async {
       final container = _createContainer(apiKey: 'old-key');

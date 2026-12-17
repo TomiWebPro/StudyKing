@@ -1583,6 +1583,14 @@ class AppLocalizationsEs extends AppLocalizations {
   String get apiKeysSavedSuccessfully => 'Claves API guardadas exitosamente';
 
   @override
+  String get modelsBaseUrlRequired =>
+      'Ingrese la URL base de la API para el proveedor Personalizado antes de cargar los modelos.';
+
+  @override
+  String get modelsInsecureEndpoint =>
+      'El endpoint del proveedor no es válido o no es seguro. Use una URL https://, o una dirección localhost para Ollama.';
+
+  @override
   String get unableToSaveApiConfig =>
       'No se puede guardar la configuración de API. Intente de nuevo.';
 

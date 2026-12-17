@@ -93,17 +93,44 @@ class FakeSettingsRepository implements SettingsRepository {
 final fakeApiRepo = FakeSettingsRepository();
 
 class FakeSecureApiKeyService extends SecureApiKeyService {
-  FakeSecureApiKeyService() : super();
+  FakeSecureApiKeyService({String storedKey = '', String storedBackupKey = ''})
+      : _storedKey = storedKey,
+        _storedBackupKey = storedBackupKey,
+        super();
+
+  String _storedKey;
+  String _storedBackupKey;
+  final List<String> savedKeys = [];
+  final List<String> savedBackupKeys = [];
+
   @override
-  Future<Result<void>> saveApiKey(String key) async => Result.success(null);
+  Future<Result<void>> saveApiKey(String key) async {
+    savedKeys.add(key);
+    // Mirror the real service: an empty value deletes the stored key.
+    _storedKey = key;
+    return Result.success(null);
+  }
+
   @override
-  Future<Result<String>> getApiKey() async => Result.success('');
+  Future<Result<String>> getApiKey() async => Result.success(_storedKey);
+
   @override
-  Future<Result<void>> saveBackupApiKey(String key) async => Result.success(null);
+  Future<Result<void>> saveBackupApiKey(String key) async {
+    savedBackupKeys.add(key);
+    _storedBackupKey = key;
+    return Result.success(null);
+  }
+
   @override
-  Future<Result<String>> getBackupApiKey() async => Result.success('');
+  Future<Result<String>> getBackupApiKey() async =>
+      Result.success(_storedBackupKey);
+
   @override
-  Future<Result<void>> clearAll() async => Result.success(null);
+  Future<Result<void>> clearAll() async {
+    _storedKey = '';
+    _storedBackupKey = '';
+    return Result.success(null);
+  }
 }
 
 class _TestSettingsNotifier extends SettingsController {
@@ -128,6 +155,7 @@ Widget buildApiConfigScreen({
   String initialBackupModel = '',
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
+  FakeSecureApiKeyService? secureService,
 }) {
   return ProviderScope(
     overrides: [
@@ -140,7 +168,8 @@ Widget buildApiConfigScreen({
       backupApiKeyProvider.overrideWith((ref) => ApiCredential(initialBackupApiKey)),
       backupBaseUrlProvider.overrideWith((ref) => initialBackupBaseUrl),
       backupModelProvider.overrideWith((ref) => initialBackupModel),
-      secureApiKeyServiceProvider.overrideWith((ref) => FakeSecureApiKeyService()),
+      secureApiKeyServiceProvider.overrideWith(
+          (ref) => secureService ?? FakeSecureApiKeyService()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -162,6 +191,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
   String initialBackupModel = '',
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
+  FakeSecureApiKeyService? secureService,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3500);
@@ -175,6 +205,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
     initialBackupModel: initialBackupModel,
     initialBackupProvider: initialBackupProvider,
     navigatorObserver: navigatorObserver,
+    secureService: secureService,
   ));
   await tester.pumpAndSettle();
 }
@@ -1447,6 +1478,98 @@ void main() {
           tester.widget<TextField>(find.byType(TextField).at(1)).controller!.text,
           'https://api.openai.com/v1',
         );
+      });
+    });
+
+    group('Empty key save (#1490)', () {
+      testWidgets('saving with Ollama and an empty key field keeps the stored key',
+          (tester) async {
+        final secure = FakeSecureApiKeyService(storedKey: 'sk-stored-cloud-key');
+        await pumpApiConfigScreen(
+          tester,
+          initialProvider: LlmProvider.ollama,
+          initialBaseUrl: 'http://localhost:11434',
+          secureService: secure,
+        );
+
+        await scrollToWidget(
+            tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pumpAndSettle();
+
+        expect(secure.savedKeys, isEmpty,
+            reason: 'an empty field means "nothing entered", not '
+                '"delete the stored key"');
+        expect((await secure.getApiKey()).data, 'sk-stored-cloud-key');
+      });
+
+      testWidgets('saving a typed key still persists it', (tester) async {
+        final secure = FakeSecureApiKeyService();
+        await pumpApiConfigScreen(tester, secureService: secure);
+
+        await tester.enterText(find.byType(TextField).first, 'sk-new-key');
+        await tester.pumpAndSettle();
+        await scrollToWidget(
+            tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pumpAndSettle();
+
+        expect(secure.savedKeys, ['sk-new-key']);
+        expect((await secure.getApiKey()).data, 'sk-new-key');
+      });
+    });
+
+    group('Model load errors (#1491)', () {
+      Future<void> tapRefreshModels(WidgetTester tester) async {
+        final refresh = find.byTooltip('Refresh available models');
+        await scrollToWidget(tester, refresh);
+        await tester.tap(refresh);
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets('custom provider without base URL shows the base-URL message',
+          (tester) async {
+        await pumpApiConfigScreen(
+          tester,
+          initialProvider: LlmProvider.custom,
+          initialBaseUrl: '',
+        );
+
+        await tapRefreshModels(tester);
+
+        expect(
+            find.text(
+                'Enter the API base URL for the Custom provider before loading models.'),
+            findsOneWidget);
+        expect(find.text('Something went wrong'), findsNothing);
+      });
+
+      testWidgets('insecure endpoint shows the endpoint message', (tester) async {
+        await pumpApiConfigScreen(
+          tester,
+          initialProvider: LlmProvider.custom,
+          initialBaseUrl: 'http://insecure.example',
+        );
+
+        await tapRefreshModels(tester);
+
+        expect(
+            find.text(
+                'The provider endpoint is invalid or insecure. Use an https:// URL, or a localhost address for Ollama.'),
+            findsOneWidget);
+        expect(find.text('Something went wrong'), findsNothing);
+      });
+    });
+
+    group('Backup provider label (#2081)', () {
+      testWidgets('backup provider dropdown is titled as a provider',
+          (tester) async {
+        await pumpApiConfigScreen(tester);
+
+        // The model selector keeps the model title; both the primary and
+        // the backup dropdown are titled as providers.
+        expect(find.text('AI Model'), findsOneWidget);
+        expect(find.text('AI Provider'), findsNWidgets(2));
       });
     });
 
