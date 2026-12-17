@@ -258,7 +258,7 @@ class TranscriptionPipeline {
         // cannot hear audio. Silent recordings never reach here — the
         // chunked path now reports them as `chunked_asr_empty` (#1640),
         // which the `isError` check above returns as-is.
-        return _largeFileFailure(fileSizeBytes);
+        return await _largeFileFailure(fileSizeBytes, filePath: filePath);
       }
 
       final asrResult = await _asrEngine.transcribeFile(
@@ -291,7 +291,7 @@ class TranscriptionPipeline {
     } else if (fileSizeBytes > maxFileSizeBytes) {
       // No ASR configured and the recording is too large to safely send to an
       // LLM (base64 inflates it ~33%). Fail loud with guidance.
-      return _largeFileFailure(fileSizeBytes);
+      return await _largeFileFailure(fileSizeBytes, filePath: filePath);
     }
 
     return _extractor.transcribeAudio(
@@ -300,7 +300,16 @@ class TranscriptionPipeline {
     );
   }
 
-  TranscriptionResult _largeFileFailure(int fileSizeBytes) {
+  Future<TranscriptionResult> _largeFileFailure(
+    int fileSizeBytes, {
+    String? filePath,
+  }) async {
+    // #2153: read the leading header so a WAV estimate uses its real byte
+    // rate instead of the format-blind 128 kbps MP3 heuristic. The estimate
+    // travels as a typed numeric param; presentation owns formatting.
+    final est = filePath != null
+        ? await _estimateDurationForFile(filePath, fileSizeBytes)
+        : AudioChunker.estimateDuration(Uint8List(0), fileSizeBytes);
     return TranscriptionResult(
       text: '',
       extractionMethod: 'asr_file_too_large',
@@ -309,7 +318,7 @@ class TranscriptionPipeline {
         params: {
           'fileSizeBytes': fileSizeBytes,
           'maxFileSizeBytes': maxFileSizeBytes,
-          'estimatedDurationSeconds': _estimateDurationSeconds(fileSizeBytes),
+          'estimatedDurationSeconds': est,
         },
       ),
     );
@@ -354,11 +363,34 @@ class TranscriptionPipeline {
     );
   }
 
-  double _estimateDurationSeconds(int bytes) {
-    // Heuristic: assume a 128 kbps MP3 stream (a typical lecture recording).
-    const bitsPerSecond = 128000;
-    return (bytes * 8) / bitsPerSecond;
+  /// Duration estimate for a file of [fileSizeBytes], reading the leading
+  /// header so WAV files use their real byte rate instead of the MP3
+  /// heuristic. Falls back to [AudioChunker.estimateDuration]'s default when
+  /// the header cannot be read.
+  Future<double> _estimateDurationForFile(
+    String filePath,
+    int fileSizeBytes,
+  ) async {
+    try {
+      final raf = await File(filePath).open();
+      try {
+        final header = await raf.read(_headerProbeBytes);
+        return AudioChunker.estimateDuration(header, fileSizeBytes);
+      } finally {
+        await raf.close();
+      }
+    } catch (e, st) {
+      _logger.w(
+        'Pipeline: failed to read audio header for duration estimate',
+        e,
+        st,
+      );
+      return AudioChunker.estimateDuration(Uint8List(0), fileSizeBytes);
+    }
   }
+
+  /// How many leading bytes are read to recognise a container header (#2153).
+  static const _headerProbeBytes = 64 * 1024;
 
   /// Human-readable size for developer logs and technical details only;
   /// invariant `en` format like other non-UI strings (#210).
@@ -392,7 +424,9 @@ class TranscriptionPipeline {
         for (var i = 0; i < 4; i++) {
           tagSize = (tagSize << 7) | (prefix[6 + i] & 0x7F);
         }
-        final frameOffset = 10 + tagSize;
+        // Flag 0x10 adds a 10-byte footer after the tag body (#2152).
+        final frameOffset =
+            10 + tagSize + ((prefix[5] & 0x10) != 0 ? 10 : 0);
         if (frameOffset >= prefix.length && frameOffset < fileSizeBytes) {
           await raf.setPosition(frameOffset);
           final sliceLength =
