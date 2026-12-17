@@ -248,6 +248,46 @@ class LlmTaskManager {
     return reconciled;
   }
 
+  /// Merges tasks written to the box by an external writer (e.g. a backup
+  /// restore) into memory, keeping live tasks: a task already known here wins
+  /// because it may be running. Restored queued/running tasks cannot still be
+  /// executing (their process is gone), so they are reconciled to failed like
+  /// on a cold start. The merged list is persisted again so the next save
+  /// cannot drop the restored history (#557).
+  Future<void> reloadFromBox() {
+    _saveChain = _saveChain.then((_) async {
+      final box = _box;
+      if (box == null || !box.isOpen) return;
+      final knownIds = {for (final task in _tasks) task.id};
+      var restoredAny = false;
+      for (final entry in box.values) {
+        if (entry is! Map) continue;
+        try {
+          var task = LlmTask.fromJson(Map<String, dynamic>.from(entry));
+          if (knownIds.contains(task.id)) continue;
+          if (task.status == LlmTaskStatus.running ||
+              task.status == LlmTaskStatus.queued) {
+            task = task.copyWith(
+              status: LlmTaskStatus.failed,
+              endTime: DateTime.now(),
+              error: 'Interrupted by app restart',
+            );
+          }
+          _tasks.add(task);
+          knownIds.add(task.id);
+          restoredAny = true;
+        } catch (e) {
+          _logger.w('Skipping malformed persisted LLM task entry', e);
+        }
+      }
+      if (restoredAny) {
+        _notify();
+        await _saveToBox();
+      }
+    });
+    return _saveChain;
+  }
+
   Future<void> _saveToBox() async {
     final box = _box;
     if (box == null || !box.isOpen) return;

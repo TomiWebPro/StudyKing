@@ -975,6 +975,15 @@ class AppLocalizationsEn extends AppLocalizations {
       'Nothing was restored: every selected record was skipped.';
 
   @override
+  String get importSectionUnavailable =>
+      'Unsupported or not available on this device';
+
+  @override
+  String importNoSupportedBoxes(String boxes) {
+    return 'Nothing can be restored from this backup: these sections are unsupported or not available on this device: $boxes';
+  }
+
+  @override
   String clearStudyDataFailed(String error) {
     return 'Could not clear study data: $error';
   }

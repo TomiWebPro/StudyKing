@@ -237,6 +237,13 @@ class DataBackupService {
     required Object? Function(String, Map<String, dynamic>) deserialize,
     ({String previousId, String currentId})? studentIdRemap,
   }) async {
+    if (studentIdRemap != null &&
+        (studentIdRemap.previousId.isEmpty ||
+            studentIdRemap.currentId.isEmpty)) {
+      // An empty id would rewrite records to studentId '' and derive
+      // corrupted keys like '_<topicId>' for mastery states (#330).
+      return Result.failure('Invalid student id remap: ids must not be empty');
+    }
     final writes = <_RestoreWrite>[];
     var skippedRecords = 0;
     try {

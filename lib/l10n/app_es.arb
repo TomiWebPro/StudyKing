@@ -1143,6 +1143,19 @@
   "@importNothingRestored": {
     "description": "Shown instead of the success dialog when a restore applied no records"
   },
+  "importSectionUnavailable": "No compatible o no disponible en este dispositivo",
+  "@importSectionUnavailable": {
+    "description": "Subtitle of a backup section that cannot be restored on this device (unsupported box or its box is not open)"
+  },
+  "importNoSupportedBoxes": "No se puede restaurar nada de esta copia: estas secciones no son compatibles o no están disponibles en este dispositivo: {boxes}",
+  "@importNoSupportedBoxes": {
+    "description": "Snackbar shown when every section of the backup is unsupported or its box is not open",
+    "placeholders": {
+      "boxes": {
+        "type": "String"
+      }
+    }
+  },
   "clearStudyDataFailed": "No se pudieron borrar los datos de estudio: {error}",
   "@clearStudyDataFailed": {
     "description": "Shown when clearing study data failed, with the boxes that could not be recovered",

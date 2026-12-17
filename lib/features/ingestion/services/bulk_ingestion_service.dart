@@ -357,6 +357,20 @@ class BulkIngestionService extends ChangeNotifier {
     }
   }
 
+  /// Merges jobs written to the box by an external writer (e.g. a backup
+  /// restore) into memory, then persists the merged list so a later save
+  /// cannot drop them (#557).
+  ///
+  /// Queued on the save chain so it cannot interleave with an in-flight save.
+  Future<void> reloadFromBox() {
+    if (_disposed) return Future<void>.value();
+    _saveChain = _saveChain.then((_) async {
+      _loadJobsFromBox();
+      await _saveJobsToBox();
+    });
+    return _saveChain;
+  }
+
   Future<void> _saveJobsToBox() async {
     final box = _box;
     if (box == null || !box.isOpen) return;

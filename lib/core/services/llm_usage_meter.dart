@@ -140,6 +140,17 @@ class LlmUsageMeter extends ChangeNotifier {
     }
   }
 
+  /// Re-reads the persisted records after an external writer (e.g. a backup
+  /// restore) replaced the box, so the next save cannot rewrite it from a
+  /// stale in-memory list and drop the restored history (#557).
+  ///
+  /// Queued on the save chain so it cannot interleave with the clear/put
+  /// sequence of an in-flight save.
+  Future<void> reloadFromBox() {
+    _saveChain = _saveChain.then((_) async => _loadFromBox());
+    return _saveChain;
+  }
+
   /// Schedules an ordered box save. Saves run one after another, each
   /// writing the full current state, so rapid successive mutations
   /// coalesce without ever interleaving their writes.

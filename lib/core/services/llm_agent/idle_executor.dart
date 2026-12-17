@@ -483,6 +483,19 @@ class IdleExecutor {
     _saveChain = _saveChain.then((_) => _saveToBox());
   }
 
+  /// Merges idle tasks written to the box by an external writer (e.g. a
+  /// backup restore) into the queue, then persists the merged list so a
+  /// later save cannot drop them (#557).
+  ///
+  /// Queued on the save chain so it cannot interleave with an in-flight save.
+  Future<void> reloadFromBox() {
+    _saveChain = _saveChain.then((_) async {
+      _loadFromBox();
+      await _saveToBox();
+    });
+    return _saveChain;
+  }
+
   /// Evicts queued/persisted tasks matching [test] and persists the removal.
   /// Used by owning services (e.g. [BulkIngestionService]) to drop stale tasks
   /// they re-own before re-enqueuing fresh ones after a restart.

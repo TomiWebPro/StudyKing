@@ -502,6 +502,40 @@ void main() {
       expect(reloaded.getTotalCost(), equals(0.0));
     });
 
+    test(
+        'restored records survive the next persist after reloadFromBox (#557)',
+        () async {
+      final box = Hive.box(HiveBoxNames.llmUsageRecords);
+      // A backup restore writes records straight to the box, behind the
+      // meter's back.
+      final restored = LlmUsageRecord(
+        id: 'restored-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 10,
+        outputTokens: 5,
+        cost: 0.001,
+        timestamp: DateTime(2026, 1, 1),
+      );
+      await box.put(restored.id, restored.toJson());
+
+      // Without the reload the meter's next save clears the box from its
+      // stale in-memory list and permanently drops the restored record.
+      await meter.reloadFromBox();
+      meter.recordUsage(
+        id: 'live-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 1,
+        outputTokens: 1,
+      );
+      await meter.persistenceComplete;
+
+      expect(box.containsKey('restored-1'), isTrue);
+      expect(box.containsKey('live-1'), isTrue);
+      expect(meter.getRecords().map((r) => r.id), contains('restored-1'));
+    });
+
     test('skips a corrupt persisted entry and keeps the good records (#2145)',
         () async {
       final box = Hive.box(HiveBoxNames.llmUsageRecords);

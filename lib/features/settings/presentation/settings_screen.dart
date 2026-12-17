@@ -23,6 +23,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
+import 'package:studyking/core/services/box_owner_registry.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/settings_service.dart';
@@ -1625,20 +1626,44 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         return;
       }
 
-      final data = result.data!
-        ..removeWhere((name, _) =>
-            !HiveBoxNames.allBackupBoxes.contains(name) ||
-            !Hive.isBoxOpen(name));
+      // Keep the sections that cannot be restored instead of silently
+      // dropping them: an older backup may carry legacy boxes
+      // (student_id, db_version) or boxes this device never opened, and the
+      // user must be told which sections were skipped (#593).
+      final restoredSections = result.data!;
+      final data = <String, List<Map<String, dynamic>>>{};
+      final unavailableBoxes = <String>[];
+      restoredSections.forEach((name, records) {
+        if (HiveBoxNames.allBackupBoxes.contains(name) && Hive.isBoxOpen(name)) {
+          data[name] = records;
+        } else {
+          unavailableBoxes.add(name);
+        }
+      });
       if (!mounted) return;
+      if (unavailableBoxes.isNotEmpty) {
+        _logger.w(
+          'Backup sections skipped (unsupported or box not open): '
+          '${unavailableBoxes.join(', ')}',
+        );
+      }
       if (data.isEmpty) {
+        // An all-filtered backup is not a corrupt file: report exactly which
+        // sections cannot be restored here instead of a generic error.
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(l10n.invalidBackupFileWithError(l10n.somethingWentWrong)),
+          content: Text(l10n.importNoSupportedBoxes(
+            unavailableBoxes.map(_boxDisplayName).join(', '),
+          )),
         ));
         return;
       }
 
       // Show selective restore dialog
-      final selectedBoxes = await _showSelectiveRestoreDialog(l10n, data);
+      final selectedBoxes = await _showSelectiveRestoreDialog(
+        l10n,
+        data,
+        unavailableBoxes: unavailableBoxes,
+      );
       if (selectedBoxes == null || selectedBoxes.isEmpty || !mounted) return;
 
       // Filter data to only selected boxes
@@ -1687,8 +1712,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
         if (backupStudentId != null) break;
       }
-      final currentStudentId = ref.read(studentIdServiceProvider).getStudentId().data ?? '';
-      final idMismatch = backupStudentId != null && backupStudentId != currentStudentId;
+      // A failed read used to become '', and accepting the mismatch dialog
+      // then rewrote every studentId to '' (corrupting derived mastery keys
+      // like '_<topicId>'). Abort instead: never reconcile against an
+      // unknown or empty id (#330).
+      final currentStudentIdResult =
+          ref.read(studentIdServiceProvider).getStudentId();
+      final currentStudentId = currentStudentIdResult.data ?? '';
+      if (currentStudentIdResult.isFailure || currentStudentId.isEmpty) {
+        final error = currentStudentIdResult.error ?? l10n.somethingWentWrong;
+        _logger.w('Import aborted: current student id unavailable', error);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.importFailedWithError(error))),
+          );
+        }
+        return;
+      }
+      final idMismatch = backupStudentId != null &&
+          backupStudentId.isNotEmpty &&
+          backupStudentId != currentStudentId;
 
       // Storage keys derived from the previous student id (availability and
       // plan-context entries, agent-memory keys). Passed to applyRestore so
@@ -1758,6 +1801,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         ref.invalidate(studyProgressTrackerProvider);
         ref.invalidate(mentorServiceProvider(currentStudentId));
         ref.invalidate(engagementSchedulerProvider);
+        // Reload every live owner of a restored box: its cached copy is
+        // stale and its next save would rewrite the box from memory,
+        // dropping the restored records (#557).
+        await BoxOwnerRegistry.reloadFor(filteredData.keys);
+        if (!mounted) return;
         if (restored.allSkipped) {
           // Nothing was written (an all-skipped merge): reporting the
           // backup counts as a success would hide the dropped records.
@@ -1812,7 +1860,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   Future<Set<String>?> _showSelectiveRestoreDialog(
-      AppLocalizations l10n, Map<String, List<Map<String, dynamic>>> data) async {
+      AppLocalizations l10n, Map<String, List<Map<String, dynamic>>> data,
+      {List<String> unavailableBoxes = const []}) async {
     final allKeys = data.keys.toList();
     final selected = Set<String>.from(allKeys);
 
@@ -1857,6 +1906,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     },
                   );
                 }),
+                // Sections present in the backup that cannot be restored on
+                // this device stay visible (disabled) so the user knows what
+                // was skipped instead of losing them silently (#593).
+                ...unavailableBoxes.map((key) => CheckboxListTile(
+                      title: Text(_boxDisplayName(key)),
+                      subtitle: Text(l10n.importSectionUnavailable),
+                      value: false,
+                      onChanged: null,
+                    )),
               ],
             ),
           ),
@@ -2251,6 +2309,15 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
   }
 
   Future<void> _loadModels() async {
+    // Retry must return to the loading state and drop the previous error:
+    // otherwise a successful retry still renders the error card because
+    // `build` checks `_error` first (#606).
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+        _error = null;
+      });
+    }
     try {
       final modelService = ModelListingService(
         apiKey: widget.apiKey,
@@ -2271,6 +2338,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
       final items = result.data!.map((m) => _ModelItem(name: m.name, provider: m.provider, id: m.id)).toList();
       setState(() {
         _models = items;
+        _error = null;
         _isLoading = false;
       });
     } on TimeoutException {

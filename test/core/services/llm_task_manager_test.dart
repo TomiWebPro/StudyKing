@@ -315,6 +315,36 @@ void main() {
       );
     });
 
+    test('restored tasks survive the next persist after reloadFromBox (#557)',
+        () async {
+      final box = Hive.box(HiveBoxNames.llmTasks);
+      final restored = LlmTask(
+        id: 'task_999',
+        feature: 'prep',
+        modelId: 'gpt-4',
+        startTime: DateTime(2026, 1, 1),
+      );
+      // A backup restore writes tasks straight to the box, behind the
+      // manager's back.
+      await box.put(restored.id, restored.toJson());
+
+      // Without the reload the next save clears the box from the stale
+      // in-memory list and permanently drops the restored task.
+      await manager.reloadFromBox();
+
+      manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      await manager.persistenceComplete;
+
+      expect(box.containsKey('task_999'), isTrue);
+      expect(manager.tasks.map((t) => t.id), contains('task_999'));
+      // A restored queued task cannot still be executing: it is reconciled
+      // to failed like on a cold start instead of staying active forever.
+      expect(
+        manager.tasks.firstWhere((t) => t.id == 'task_999').status,
+        LlmTaskStatus.failed,
+      );
+    });
+
     test('startTask updates status to running', () {
       final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
       manager.startTask(taskId);

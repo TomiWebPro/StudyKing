@@ -1616,6 +1616,18 @@ abstract class AppLocalizations {
   /// **'Nothing was restored: every selected record was skipped.'**
   String get importNothingRestored;
 
+  /// Subtitle of a backup section that cannot be restored on this device (unsupported box or its box is not open)
+  ///
+  /// In en, this message translates to:
+  /// **'Unsupported or not available on this device'**
+  String get importSectionUnavailable;
+
+  /// Snackbar shown when every section of the backup is unsupported or its box is not open
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing can be restored from this backup: these sections are unsupported or not available on this device: {boxes}'**
+  String importNoSupportedBoxes(String boxes);
+
   /// Shown when clearing study data failed, with the boxes that could not be recovered
   ///
   /// In en, this message translates to:

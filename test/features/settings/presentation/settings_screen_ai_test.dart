@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -136,6 +137,51 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets('Retry after a failure recovers and shows the model list (#606)',
+        (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 500,
+        responseBody: '',
+        throwsError: true,
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Retry'), findsOneWidget);
+
+      // The network recovers; the retry request is gated so the loading
+      // state can be asserted before it completes.
+      final gate = Completer<void>();
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 200,
+        responseBody:
+            '{"data": [{"id": "anthropic/claude-3", "name": "Claude 3", "providers": {"anthropic": {"id": "anthropic"}}}]}',
+        gate: gate,
+      );
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+
+      // The previous error is cleared and a spinner is shown while retrying.
+      expect(find.text('Retry'), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      // The successful retry renders the model list, not the old error card.
+      expect(find.text('Claude 3'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
     });
   });
 

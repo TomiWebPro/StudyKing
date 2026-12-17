@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
+import 'package:studyking/core/services/box_owner_registry.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/prep_budget_repository.dart';
@@ -42,13 +44,25 @@ final prepBudgetRepositoryProvider = Provider<PrepBudgetRepository>((ref) {
 /// restarts (vision Next-Term §4.2).
 final prepBudgetSettingsProvider =
     StateNotifierProvider<PrepBudgetSettingsController, PrepBudget>((ref) {
-  return PrepBudgetSettingsController(
+  final controller = PrepBudgetSettingsController(
     ref.watch(prepBudgetRepositoryProvider),
     onLoadErrorChanged: (error) =>
         ref.read(prepBudgetLoadErrorProvider.notifier).state = error,
     onSaveErrorChanged: (error) =>
         ref.read(prepBudgetSaveErrorProvider.notifier).state = error,
   );
+  // The budget is cached from the settings box: a restore that rewrites it
+  // must reload this owner instead of leaving it to overwrite the restored
+  // values on its next save (#557).
+  BoxOwnerRegistry.register(
+    HiveBoxNames.settings,
+    controller,
+    controller.reload,
+  );
+  ref.onDispose(
+    () => BoxOwnerRegistry.unregister(HiveBoxNames.settings, controller),
+  );
+  return controller;
 });
 
 /// Error from the most recent attempt to load the persisted prep budget, or

@@ -18,6 +18,8 @@ import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
+import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider;
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -298,6 +300,7 @@ Widget buildSettingsScreen({
   LlmUsageMeter? usageMeter,
   SecureApiKeyService? secureApiKeyService,
   DataBackupService? backupService,
+  StudentIdService? studentIdService,
   bool useThrowingNotifier = false,
   TestNavigatorObserver? navigatorObserver,
   Locale locale = const Locale('en'),
@@ -337,6 +340,8 @@ Widget buildSettingsScreen({
       subjectListProvider.overrideWith((ref) async => subjects ?? []),
       if (secureApiKeyService != null)
         secureApiKeyServiceProvider.overrideWith((ref) => secureApiKeyService),
+      if (studentIdService != null)
+        studentIdServiceProvider.overrideWith((ref) => studentIdService),
       if (backupService != null)
         dataBackupServiceProvider.overrideWith((ref) => backupService),
     ],
@@ -362,6 +367,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   LlmUsageMeter? usageMeter,
   SecureApiKeyService? secureApiKeyService,
   DataBackupService? backupService,
+  StudentIdService? studentIdService,
   bool useThrowingNotifier = false,
   TestNavigatorObserver? navigatorObserver,
   Locale locale = const Locale('en'),
@@ -379,6 +385,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     usageMeter: usageMeter,
     secureApiKeyService: secureApiKeyService,
     backupService: backupService,
+    studentIdService: studentIdService,
     useThrowingNotifier: useThrowingNotifier,
     navigatorObserver: navigatorObserver,
     locale: locale,
@@ -559,17 +566,22 @@ class _FakeHttpClientResponse extends Stream<List<int>>
 }
 
 class _FakeHttpClient implements HttpClient {
-  _FakeHttpClient(this.statusCode, this.body, {this.hang = false, this.throwsError = false});
+  _FakeHttpClient(this.statusCode, this.body,
+      {this.hang = false, this.throwsError = false, this.gate});
   final int statusCode;
   final String body;
   final bool hang;
   final bool throwsError;
 
-  Future<HttpClientResponse> _respond(_FakeHttpClientRequest request) {
+  /// When set, the response waits for it, so a test can hold a request in
+  /// flight and assert the UI's loading state deterministically.
+  final Completer<void>? gate;
+
+  Future<HttpClientResponse> _respond(_FakeHttpClientRequest request) async {
     if (hang) return Completer<HttpClientResponse>().future;
-    return Future.value(
-      _FakeHttpClientResponse(statusCode, utf8.encode(body), request.headers),
-    );
+    final gate = this.gate;
+    if (gate != null) await gate.future;
+    return _FakeHttpClientResponse(statusCode, utf8.encode(body), request.headers);
   }
 
   @override
@@ -674,15 +686,23 @@ class FakeSettingsHttpOverride extends HttpOverrides {
   final String responseBody;
   final bool throwsError;
 
+  /// When set, the fake response waits for it before completing.
+  final Completer<void>? gate;
+
   FakeSettingsHttpOverride({
     required this.responseStatusCode,
     required this.responseBody,
     this.throwsError = false,
+    this.gate,
   });
 
   @override
-  HttpClient createHttpClient(SecurityContext? context) =>
-      _FakeHttpClient(responseStatusCode, responseBody, throwsError: throwsError);
+  HttpClient createHttpClient(SecurityContext? context) => _FakeHttpClient(
+        responseStatusCode,
+        responseBody,
+        throwsError: throwsError,
+        gate: gate,
+      );
 }
 
 class TimeoutSettingsHttpOverride extends HttpOverrides {
