@@ -187,13 +187,13 @@ void main() {
         name: 'malformed_args_rejected',
         script: [
           'TOOL_CALL: record\nARGUMENTS: {this is invalid json}',
-          'Proceeding with empty arguments.',
+          'Retrying with valid arguments.',
         ],
         registryBuilder: () => ToolRegistry()..register(RecordingTool(name: 'record')),
         // #396: malformed args never execute; the model gets a parse-error
         // observation and its retry turn becomes the final content.
         passVerifier: (r) => r.toolCalls.isEmpty &&
-            r.content.contains('Proceeding with empty arguments.') &&
+            r.content.contains('Retrying with valid arguments.') &&
             r.error == null,
         description: 'Malformed JSON args are not executed',
       ),
