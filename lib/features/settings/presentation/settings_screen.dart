@@ -59,7 +59,7 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/core/providers/app_providers.dart'
-    show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, engagementSchedulerProvider;
+    show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, engagementSchedulerProvider, notificationServiceProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
@@ -96,8 +96,40 @@ class SettingsScreen extends ConsumerStatefulWidget {
 class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticKeepAliveClientMixin {
   static final Logger _logger = const Logger('SettingsScreen');
 
+  /// OS notification permission as last read from the platform:
+  /// `null` means the platform has no permission API (or it is unknown),
+  /// `false` means the system blocks every notification regardless of the
+  /// persisted toggles below.
+  bool? _notificationsAllowed;
+
   @override
   bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshNotificationPermission();
+  }
+
+  /// Re-reads the OS notification permission so the reminder section can
+  /// warn when system settings block every notification the toggles
+  /// pretend to enable (#1444).
+  Future<void> _refreshNotificationPermission() async {
+    final permissionResult =
+        await ref.read(notificationServiceProvider).checkPermissions();
+    if (!mounted) return;
+    if (permissionResult.isFailure) {
+      _logger.w(
+        'Failed to check notification permission',
+        permissionResult.error,
+      );
+      return;
+    }
+    final allowed = permissionResult.data;
+    if (allowed != _notificationsAllowed) {
+      setState(() => _notificationsAllowed = allowed);
+    }
+  }
 
   Future<bool> _performAutoBackup() async {
     final l10n = AppLocalizations.of(context)!;
@@ -348,8 +380,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 value: settings.studyRemindersEnabled,
                 onChanged: (value) async {
                   await _persistSettings(SettingsUpdate(studyRemindersEnabled: value), l10n);
+                  if (!value || !mounted) return;
+                  // The toggles only persist a preference; the OS grant is
+                  // what actually decides delivery. Ask for it when the
+                  // student enables reminders and reflect the answer (#1444).
+                  final requestResult =
+                      await ref.read(notificationServiceProvider).requestPermissions();
+                  if (!mounted) return;
+                  if (requestResult.isFailure) {
+                    _logger.w(
+                      'Failed to request notification permission',
+                      requestResult.error,
+                    );
+                  }
+                  await _refreshNotificationPermission();
                 },
               ),
+              if (_notificationsAllowed == false)
+                ListTile(
+                  leading: Icon(
+                    Icons.notifications_off,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                  title: Text(l10n.notificationsBlockedBySystem),
+                  subtitle: Text(l10n.notificationsBlockedBySystemHint),
+                ),
               if (settings.studyRemindersEnabled) ...[
                 SwitchListTile(
                   secondary: const Icon(Icons.alarm),
@@ -981,7 +1036,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       if (!ref.read(settingsProvider).dailyReminderEnabled) return;
       final notifService = NotificationService();
       notifService.setAppLocalizations(l10n);
-      await notifService.init();
+      final initResult = await notifService.init();
+      if (initResult.isFailure) {
+        _logger.w(
+          'Failed to init notifications for daily reminder',
+          initResult.error,
+        );
+        await _refreshNotificationPermission();
+        return;
+      }
       final reminderResult = await notifService.showDailyReminder(
         id: NotificationIds.dailyReminder,
         title: l10n.dailyReminderNotificationTitle,
@@ -2233,7 +2296,8 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
         _models = items;
         _isLoading = false;
       });
-    } on TimeoutException {
+    } on TimeoutException catch (timeout) {
+      _logger.w('Timed out loading model list', timeout);
       if (mounted) {
         final l10n = AppLocalizations.of(context)!;
         setState(() {

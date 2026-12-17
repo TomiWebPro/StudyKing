@@ -369,15 +369,30 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       if (!mounted) return;
 
       if (response.statusCode == 200) {
-        ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(
+        final persistResult =
+            await ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(
           lastConnectionTestMs: DateTime.now().millisecondsSinceEpoch,
         ));
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(l10n.connectionSuccessful(stopwatch.elapsedMilliseconds)),
-            backgroundColor: successColor,
-          ),
-        );
+        if (!mounted) return;
+        if (persistResult.isFailure) {
+          _logger.w(
+            'Failed to persist connection test timestamp',
+            persistResult.error,
+          );
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.somethingWentWrong),
+              backgroundColor: errorColor,
+            ),
+          );
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.connectionSuccessful(stopwatch.elapsedMilliseconds)),
+              backgroundColor: successColor,
+            ),
+          );
+        }
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(

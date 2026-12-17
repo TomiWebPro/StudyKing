@@ -4903,6 +4903,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Get a daily reminder to study at your preferred time';
 
   @override
+  String get notificationsBlockedBySystem =>
+      'Notifications are blocked by the system';
+
+  @override
+  String get notificationsBlockedBySystemHint =>
+      'Allow notifications for StudyKing in your device settings to receive reminders';
+
+  @override
   String get reminderTime => 'Reminder Time';
 
   @override

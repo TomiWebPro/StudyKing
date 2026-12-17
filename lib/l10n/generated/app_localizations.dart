@@ -8076,6 +8076,18 @@ abstract class AppLocalizations {
   /// **'Get a daily reminder to study at your preferred time'**
   String get dailyReminderDescription;
 
+  /// Warning shown in reminder settings when the OS denies notification permission
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications are blocked by the system'**
+  String get notificationsBlockedBySystem;
+
+  /// Hint explaining how to re-enable notifications after an OS denial
+  ///
+  /// In en, this message translates to:
+  /// **'Allow notifications for StudyKing in your device settings to receive reminders'**
+  String get notificationsBlockedBySystemHint;
+
   /// Tile title for daily reminder time setting
   ///
   /// In en, this message translates to:

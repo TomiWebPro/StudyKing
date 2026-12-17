@@ -1,9 +1,8 @@
-import 'dart:convert';
-
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/llm_json.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
@@ -152,46 +151,50 @@ final _gradingParserLogger = const Logger('GradingResponseParser');
 
 /// Parses a grading LLM response into an [LlmEvaluation].
 ///
-/// Accepts responses that embed the JSON object in surrounding
-/// prose. Returns `null` — which callers map to a failure — when
-/// the response contains no parseable object or when required
-/// fields are missing or out of range, so a malformed answer can
-/// never produce a partial or fabricated grade.
+/// Decodes through [LlmJson], so responses that embed the JSON
+/// object in prose or a markdown fence are handled like every other
+/// LLM payload in the app. Returns `null` - which callers map to a
+/// failure - when the response contains no parseable object or when
+/// required fields (`isCorrect`, `score`, `feedback`, `confidence`)
+/// are missing, not a string, or out of range, so a malformed answer
+/// can never produce a partial or fabricated grade.
 LlmEvaluation? parseGradingResponse(String content) {
-  final start = content.indexOf('{');
-  final end = content.lastIndexOf('}');
-  if (start < 0 || end <= start) return null;
-  try {
-    final map = jsonDecode(content.substring(start, end + 1))
-        as Map<String, dynamic>;
-    final isCorrect = _parseBoolField(map['isCorrect']);
-    final score = _parseRangeField(map['score']);
-    final confidence = _parseRangeField(map['confidence']);
-    if (isCorrect == null || score == null || confidence == null) {
-      return null;
-    }
-    // Cross-check the verdict against the score: a `true` verdict with a
-    // failing score, or a `false` verdict with a perfect score, is
-    // contradictory model output. Reject it so the caller flags the answer
-    // for manual review instead of auto-grading it. Partial credit below
-    // the pass mark (`false` with 0 < score < 1) stays valid.
-    if ((isCorrect && score < 0.5) || (!isCorrect && score >= 1.0)) {
-      _gradingParserLogger.w(
-        'Rejecting contradictory grading response: isCorrect=$isCorrect score=$score',
-      );
-      return null;
-    }
-    final feedback = map['feedback'];
-    return LlmEvaluation(
-      isCorrect: isCorrect,
-      score: score,
-      feedback: feedback is String ? feedback : '',
-      confidence: confidence,
-    );
-  } catch (e) {
-    _gradingParserLogger.w('Failed to parse grading LLM response', e);
+  final decoded = LlmJson.decodeObject(
+    content,
+    context: 'GradingResponseParser',
+  );
+  if (decoded.isFailure) return null;
+  final map = decoded.data!;
+  final isCorrect = _parseBoolField(map['isCorrect']);
+  final score = _parseRangeField(map['score']);
+  final confidence = _parseRangeField(map['confidence']);
+  final feedback = map['feedback'];
+  if (isCorrect == null || score == null || confidence == null) {
     return null;
   }
+  if (feedback is! String) {
+    _gradingParserLogger.w(
+      'Rejecting grading response: missing or non-string feedback',
+    );
+    return null;
+  }
+  // Cross-check the verdict against the score: a `true` verdict with a
+  // failing score, or a `false` verdict with a perfect score, is
+  // contradictory model output. Reject it so the caller flags the answer
+  // for manual review instead of auto-grading it. Partial credit below
+  // the pass mark (`false` with 0 < score < 1) stays valid.
+  if ((isCorrect && score < 0.5) || (!isCorrect && score >= 1.0)) {
+    _gradingParserLogger.w(
+      'Rejecting contradictory grading response: isCorrect=$isCorrect score=$score',
+    );
+    return null;
+  }
+  return LlmEvaluation(
+    isCorrect: isCorrect,
+    score: score,
+    feedback: feedback,
+    confidence: confidence,
+  );
 }
 
 bool? _parseBoolField(dynamic value) {
