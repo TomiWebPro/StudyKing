@@ -3,7 +3,6 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
-import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_feedback_widget.dart';
@@ -53,7 +52,6 @@ class _CapturingMasteryRecorder extends MasteryRecorder {
           masteryGraphService: FakeMasteryGraphService(),
           srEngine: SpacedRepetitionEngine(),
           attemptRepo: FakeAttemptRepository(),
-          questionMasteryRepo: QuestionMasteryStateRepository(),
           questionRepo: FakeQuestionRepository(Result.success(const [])),
         );
 

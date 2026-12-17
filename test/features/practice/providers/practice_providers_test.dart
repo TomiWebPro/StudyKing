@@ -655,8 +655,11 @@ void main() {
       addTearDown(container.dispose);
 
       final evaluator = container.read(llmAnswerEvaluatorProvider);
+      // Valid base64 PNG header bytes: the evaluator rejects payloads
+      // that are not real base64 media (see #885), and this test is
+      // about the LLM grading path, not that rejection.
       final result = await evaluator.evaluateGraphDrawing(
-        'base64png',
+        base64Encode(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
         Markscheme(questionId: 'q1', correctAnswer: 'y=2x'),
       );
 
@@ -721,8 +724,10 @@ void main() {
       addTearDown(container.dispose);
 
       final evaluator = container.read(llmAnswerEvaluatorProvider);
+      // Valid base64 media so the failure under test is the missing
+      // LLM key, not the media-payload validation.
       final result = await evaluator.evaluateGraphDrawing(
-        'base64png',
+        base64Encode(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
         Markscheme(questionId: 'q1', correctAnswer: 'y=2x'),
       );
 
