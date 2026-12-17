@@ -28,12 +28,14 @@ class FlashcardAdapter extends TypeAdapter<Flashcard> {
       nextReview: fields[9] as DateTime?,
       mastery: (fields[10] as num?)?.toDouble() ?? 0.0,
       srDataJson: fields[11] as String?,
+      reviewStatesByStudent:
+          (fields[12] as Map?)?.map((k, v) => MapEntry('$k', '$v')) ?? const {},
     );
   }
 
   @override
   void write(BinaryWriter writer, Flashcard obj) {
-    writer.writeByte(12);
+    writer.writeByte(13);
     writer.writeByte(0);
     writer.write(obj.id);
     writer.writeByte(1);
@@ -58,6 +60,8 @@ class FlashcardAdapter extends TypeAdapter<Flashcard> {
     writer.write(obj.mastery);
     writer.writeByte(11);
     writer.write(obj.srDataJson);
+    writer.writeByte(12);
+    writer.write(obj.reviewStatesByStudent);
   }
 }
 

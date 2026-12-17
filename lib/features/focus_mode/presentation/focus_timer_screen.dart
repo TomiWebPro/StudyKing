@@ -121,6 +121,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   /// Subjects that have a question, or null as long as that is not known.
   Set<String>? _withQuestions;
 
+  /// Minimum question count for an all-subjects review run; applied to that
+  /// run only, never written back into [_inlinePracticeQuestionCount].
+  static const int _allSubjectsMinQuestionCount = 50;
+
   bool _subjectsError = false;
   bool _dueCountsError = false;
   bool _statsError = false;
@@ -1916,9 +1920,6 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       // this run regardless of the selected chip (#2196).
       _inlinePracticeTypeOverride = FocusSessionType.spacedRepetition;
       _inlinePracticePendingSummary = null;
-      if (_inlinePracticeQuestionCount < 50) {
-        _inlinePracticeQuestionCount = 50;
-      }
     });
   }
 
@@ -1949,6 +1950,17 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       // not leave it for a later session (#619).
       _masteryBeforeValues = {};
     });
+  }
+
+  /// Question count for the current inline practice run. All-subjects review
+  /// asks for at least [_allSubjectsMinQuestionCount] questions, but that is a
+  /// per-run value: the user's chip selection ([_inlinePracticeQuestionCount])
+  /// is never mutated, so the next quick practice keeps their choice (#1624).
+  int get _effectiveInlinePracticeQuestionCount {
+    if (_inlinePracticeSubject != null) return _inlinePracticeQuestionCount;
+    return _inlinePracticeQuestionCount < _allSubjectsMinQuestionCount
+        ? _allSubjectsMinQuestionCount
+        : _inlinePracticeQuestionCount;
   }
 
   Future<void> _onInlinePracticeComplete(int correct, int total, Map<String, TopicAccuracy> perTopic) async {
@@ -2358,7 +2370,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 child: InlinePracticeWidget(
                   subjectId: subject?.id,
                   topicId: topicId,
-                  questionCount: _inlinePracticeQuestionCount,
+                  questionCount: _effectiveInlinePracticeQuestionCount,
                   sessionType: _inlinePracticeTypeOverride ?? _sessionType,
                   onSummaryShown: _onInlinePracticeSummaryShown,
                   onComplete: _onInlinePracticeComplete,

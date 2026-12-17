@@ -9,6 +9,8 @@ import 'package:studyking/features/flashcards/services/study_guide_generator.dar
 import 'package:studyking/features/flashcards/services/concept_map_generator.dart';
 import 'package:studyking/core/providers/llm_providers.dart'
     show llmServiceProvider;
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdValueProvider;
 
 final flashcardRepoProvider = Provider<FlashcardRepository>((ref) {
   return FlashcardRepository();
@@ -33,8 +35,13 @@ final flashcardGeneratorProvider = Provider<FlashcardGenerator>((ref) {
 
 final flashcardReviewServiceProvider = Provider<FlashcardReviewService>((ref) {
   final flashcardRepo = ref.watch(flashcardRepoProvider);
+  // Watching (not reading) the id rebuilds dependent providers such as
+  // flashcardDueCountProvider once the id resolves on first launch, so a
+  // per-student due count is never computed against the '' bucket (#1666).
+  final studentId = ref.watch(studentIdValueProvider);
   return FlashcardReviewService(
     flashcardRepository: flashcardRepo,
+    studentId: studentId,
     dailyReviewLimit: () => ref.read(settingsProvider).srDailyReviewLimit,
     minIntervalDays: () => ref.read(settingsProvider).srMinIntervalDays,
     maxIntervalDays: () => ref.read(settingsProvider).srMaxIntervalDays,
