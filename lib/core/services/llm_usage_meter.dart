@@ -260,10 +260,18 @@ class LlmUsageMeter extends ChangeNotifier {
         continue;
       }
       if (entry is Map) {
-        final record =
-            LlmUsageRecord.fromJson(Map<String, dynamic>.from(entry));
-        _records.add(record);
-        _trackNewest(record.timestamp);
+        // One malformed persisted record must never abort the whole restore:
+        // init() is fire-and-forget, and the next save rewrites the box from
+        // the (then partial) list, permanently deleting the remaining
+        // history (#2145).
+        try {
+          final record =
+              LlmUsageRecord.fromJson(Map<String, dynamic>.from(entry));
+          _records.add(record);
+          _trackNewest(record.timestamp);
+        } catch (e) {
+          _logger.w('Skipping corrupt usage record', e);
+        }
       }
     }
     if (!restoredAggregates) {

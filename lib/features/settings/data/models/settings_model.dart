@@ -152,7 +152,7 @@ class LLMSettingsModel extends ChangeNotifier {
         cachedInputPrice: pricing.cacheReadPrice,
       ),
     );
-    _lastCost = pricing.toString();
+    _lastCost = '${pricing.inputPrice}/${pricing.outputPrice}';
     notifyListeners();
   }
 
