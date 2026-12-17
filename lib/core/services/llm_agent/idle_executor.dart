@@ -1333,7 +1333,7 @@ class IdleExecutor with InitGate implements BoxMemoryOwner {
 
       // Ownership correlation (issue #575): the prep closure runs inside a zone
       // carrying [attributionId], which LlmTaskManager.createTask stamps as the
-      // default sessionId on every child task created without an explicit one.
+      // default [LlmTask.attributionId] on every child task created without an explicit teaching session (#2171).
       // Foreground tutor/mentor calls carry their own sessionId, so the
       // aggregation below matches only this run's children — concurrent work is
       // never charged to the prep task or its budget category.
@@ -1605,7 +1605,7 @@ class IdleExecutor with InitGate implements BoxMemoryOwner {
   ) {
     for (final child in List<LlmTask>.of(manager.tasks)) {
       if (child.id == parentTaskId) continue;
-      if (child.sessionId != attributionId) continue;
+      if ((child.attributionId ?? child.sessionId) != attributionId) continue;
       if (child.status != LlmTaskStatus.queued &&
           child.status != LlmTaskStatus.running) {
         continue;
@@ -1639,7 +1639,7 @@ class IdleExecutor with InitGate implements BoxMemoryOwner {
     var childOutputTokens = 0;
     final childTaskIds = <String>[];
     for (final t in manager.tasks) {
-      if (t.id == parentTaskId || t.sessionId != attributionId) continue;
+      if (t.id == parentTaskId || (t.attributionId ?? t.sessionId) != attributionId) continue;
       // Nested prep parents summarize calls already counted below (#3585).
       if (t.isAggregatedParent) continue;
       totalTokens += t.tokensUsed;

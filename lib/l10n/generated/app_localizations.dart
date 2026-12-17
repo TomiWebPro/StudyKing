@@ -3644,6 +3644,12 @@ abstract class AppLocalizations {
   /// **'Started: {time}'**
   String startedLabel(String time);
 
+  /// Label showing when a queued task was created (it has not started yet)
+  ///
+  /// In en, this message translates to:
+  /// **'Queued at {time}'**
+  String queuedAtLabel(String time);
+
   /// Label showing end time
   ///
   /// In en, this message translates to:

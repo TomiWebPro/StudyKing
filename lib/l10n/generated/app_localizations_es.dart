@@ -2183,6 +2183,11 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String queuedAtLabel(String time) {
+    return 'En cola desde $time';
+  }
+
+  @override
   String endedLabel(String time) {
     return 'Finalizado: $time';
   }

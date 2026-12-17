@@ -2156,6 +2156,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String queuedAtLabel(String time) {
+    return 'Queued at $time';
+  }
+
+  @override
   String endedLabel(String time) {
     return 'Ended: $time';
   }
