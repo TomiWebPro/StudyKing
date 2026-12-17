@@ -83,6 +83,9 @@ Widget _buildTestAppWithRoutes(
         AppRoutes.dashboard: (_) => const Scaffold(
               body: Center(child: Text('Dashboard')),
             ),
+        AppRoutes.apiConfig: (_) => const Scaffold(
+              body: Center(child: Text('API Config')),
+            ),
       },
     ),
   );
@@ -158,11 +161,12 @@ Future<void> pumpOnboardingDialogOverHome(
 }
 
 /// Navigates to a specific page index by tapping the Next button
-/// [targetPage] times. Uses the FilledButton (locale-agnostic) rather than
-/// the localized "Next" label.
+/// [targetPage] times. Targets the footer action (the last FilledButton in
+/// the dialog) rather than the localized "Next" label, so page-level
+/// FilledButtons (e.g. the API-key page's Configure Now) are never tapped.
 Future<void> navigateToPage(WidgetTester tester, int targetPage) async {
   for (int i = 0; i < targetPage; i++) {
-    await tester.tap(find.byType(FilledButton).first);
+    await tester.tap(find.byType(FilledButton).last);
     await pumpThroughAnimation(tester);
   }
 }
@@ -488,6 +492,37 @@ void main() {
         findsNothing,
       );
     });
+
+    testWidgets(
+      'API key page Configure Now opens the API configuration',
+      (tester) async {
+        final observer = TestNavigatorObserver();
+        await tester.pumpWidget(
+          _buildTestAppWithRoutes(const OnboardingDialog(), observer: observer),
+        );
+        await tester.pump();
+        await navigateToApiKeyPage(tester);
+        // The PageView's scroll activity must settle; while it is
+        // settling the page is wrapped in IgnorePointer and not tappable.
+        await tester.pumpAndSettle();
+        observer.reset();
+
+        await tester.tap(find.text('Configure Now'));
+        await tester.pumpAndSettle();
+
+        final routeNames =
+            observer.pushedRoutes.map((r) => r.settings.name).toList();
+        expect(routeNames, contains(AppRoutes.apiConfig));
+        expect(find.text('API Config'), findsOneWidget);
+
+        // Returning from configuration keeps the onboarding dialog and
+        // its Skip action available.
+        tester.state<NavigatorState>(find.byType(Navigator)).pop();
+        await tester.pumpAndSettle();
+        expect(find.byType(OnboardingDialog), findsOneWidget);
+        expect(find.text('Skip'), findsOneWidget);
+      },
+    );
 
     testWidgets('error during onboarding shows snackbar', (tester) async {
       final svc = _ThrowingOnboardingService();
