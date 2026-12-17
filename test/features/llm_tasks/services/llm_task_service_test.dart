@@ -252,7 +252,7 @@ void main() {
         expect(parentTask.isAggregatedParent, isTrue);
       });
 
-      test('legacy unflagged parent summing its in-window children is counted once', () {
+      test('legacy unflagged parent is no longer guessed from its window (#2003/#2004)', () {
         final parent = service.createTask(feature: 'mentor', modelId: 'm1');
         service.startTask(parent);
 
@@ -264,12 +264,50 @@ void main() {
         service.startTask(c2);
         service.completeTask(c2, tokensUsed: 200, estimatedCost: 0.003);
 
-        // Pre-#889 parents were persisted without the flag.
+        // Pre-#889 parent persisted without the aggregate flag or lineage.
+        // The identical-sum time-window heuristic is deleted: without
+        // explicit lineage every task counts as its own spend.
         service.completeTask(parent, tokensUsed: 300, estimatedCost: 0.005);
 
-        expect(service.totalTokenUsage, 300);
-        expect(service.totalEstimatedCost, closeTo(0.005, 0.0001));
-        expect(service.tokenUsageByFeature['mentor'], 300);
+        expect(service.totalTokenUsage, 600);
+        expect(service.totalEstimatedCost, closeTo(0.010, 0.0001));
+      });
+
+      test('overlapping identical-spend leaves are both counted (#2004)', () {
+        // Two concurrent identical LLM calls: same tokens and cost, the
+        // second starting inside the first's window. The old heuristic
+        // dropped the first from totals; explicit lineage never guesses.
+        final leaf1 = service.createTask(feature: 'summary', modelId: 'm1');
+        service.startTask(leaf1);
+
+        final leaf2 = service.createTask(feature: 'summary', modelId: 'm1');
+        service.startTask(leaf2);
+        service.completeTask(leaf2, tokensUsed: 500, estimatedCost: 0.002);
+
+        service.completeTask(leaf1, tokensUsed: 500, estimatedCost: 0.002);
+
+        expect(service.totalTokenUsage, 1000);
+        expect(service.totalEstimatedCost, closeTo(0.004, 0.0001));
+      });
+
+      test('explicit child lineage excludes the parent from totals (#2003)', () {
+        final parent = service.createTask(feature: 'mentor', modelId: 'm1');
+        service.startTask(parent);
+
+        final child = service.createTask(
+          feature: 'mentor',
+          modelId: 'm1',
+          parentTaskId: parent,
+        );
+        service.startTask(child);
+        service.completeTask(child, tokensUsed: 100, estimatedCost: 0.002);
+
+        // Parent is not flagged, but it is named as the child's parent, so
+        // its own (here: zero) spend must not be added on top of the child.
+        service.completeTask(parent, tokensUsed: 100, estimatedCost: 0.002);
+
+        expect(service.totalTokenUsage, 100);
+        expect(service.totalEstimatedCost, closeTo(0.002, 0.0001));
       });
 
       test('idle-style parent with attribution children is counted once', () {
@@ -285,6 +323,9 @@ void main() {
           modelId: 'm1',
           taskType: 'lesson_prep',
           sessionId: parent,
+          // Explicit lineage recorded at creation (#2003): the prep run owns
+          // the per-call task.
+          parentTaskId: parent,
         );
         service.startTask(child);
         service.completeTask(child, tokensUsed: 400, estimatedCost: 0.001);
@@ -294,6 +335,35 @@ void main() {
         expect(service.totalTokenUsage, 400);
         expect(service.tokenUsageByFeature['lesson_prep'], 400);
       });
+    });
+
+    group('totals scaling and persistence (#2003)', () {
+      test('totals scan runs once per task-list revision, not per accessor', () {
+        // A local manager with no Hive box keeps the seeding synchronous and
+        // I/O-free; the scan-count assertion is about service behaviour.
+        final perfManager = LlmTaskManager();
+        final perfService = LlmTaskService(manager: perfManager);
+        for (var i = 0; i < 1000; i++) {
+          final id = perfManager.createTask(feature: 'f${i % 5}', modelId: 'm');
+          perfManager.startTask(id);
+          perfManager.completeTask(id, tokensUsed: 10, estimatedCost: 0.001);
+        }
+
+        expect(perfService.totalTokenUsage, 10000);
+        expect(perfService.totalEstimatedCost, closeTo(1.0, 1e-6));
+        // Every other accessor reuses the cached view of the same revision.
+        expect(perfService.tokenUsageByFeature.values.fold<int>(0, (a, b) => a + b), 10000);
+        expect(perfService.tokenUsageByTaskType, isNotEmpty);
+        expect(perfService.costByFeature, isNotEmpty);
+        expect(perfService.totalsScanCount, 1,
+            reason: 'one O(n) scan per list revision, not one per accessor');
+
+        // Any mutation bumps the revision and triggers exactly one rescan.
+        perfManager.completeTask(perfManager.tasks.first.id, tokensUsed: 10);
+        expect(perfService.totalTokenUsage, 10000);
+        expect(perfService.totalsScanCount, 2);
+      });
+
     });
 
     group('filtered queries', () {

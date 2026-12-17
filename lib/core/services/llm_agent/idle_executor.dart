@@ -1,5 +1,6 @@
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
@@ -29,6 +30,51 @@ import 'package:studyking/core/utils/logger.dart';
 typedef TaskReconstructor = IdleTaskAction? Function(IdleTask task);
 
 typedef IdleTaskAction = Future<Result<void>> Function();
+
+/// Serialisable description of a deferred agent prep-tool call.
+///
+/// [AgentLoop] persists this JSON in [IdleTask.payload] when it defers a
+/// `PrepTool`; after a restart the owning agent registers a
+/// [TaskReconstructor] that decodes it and re-attaches the tool closure, and
+/// the executor can terminally fail a task whose agent is not present in the
+/// process instead of leaving it at the head of the shared queue forever
+/// (issue #1827).
+class AgentPrepToolPayload {
+  static final Logger _logger = const Logger('AgentPrepToolPayload');
+
+  /// Payload discriminator written into [IdleTask.payload].
+  static const String kind = 'agent_prep_tool';
+
+  final String toolName;
+  final Map<String, dynamic> args;
+
+  const AgentPrepToolPayload({required this.toolName, required this.args});
+
+  String encode() => jsonEncode({'kind': kind, 'tool': toolName, 'args': args});
+
+  /// Decodes [payload] when it is an agent prep-tool payload; returns null for
+  /// absent/malformed blobs and for payloads owned by another reconstructor.
+  static AgentPrepToolPayload? tryParse(String? payload) {
+    if (payload == null) return null;
+    try {
+      final decoded = jsonDecode(payload);
+      if (decoded is! Map<String, dynamic>) return null;
+      if (decoded['kind'] != kind) return null;
+      final toolName = decoded['tool'];
+      if (toolName is! String || toolName.isEmpty) return null;
+      final rawArgs = decoded['args'];
+      return AgentPrepToolPayload(
+        toolName: toolName,
+        args: rawArgs is Map
+            ? Map<String, dynamic>.from(rawArgs)
+            : <String, dynamic>{},
+      );
+    } catch (e) {
+      _logger.w('Ignoring unparseable idle-task payload', e);
+      return null;
+    }
+  }
+}
 
 /// Why a queued [IdleTask] has not started yet.
 ///
@@ -399,6 +445,13 @@ class IdleExecutor {
     }
   }
 
+  /// Unregisters a reconstructor previously added with
+  /// [addTaskReconstructor] (e.g. when the agent that registered it is
+  /// disposed). No-op when it was never registered.
+  void removeTaskReconstructor(TaskReconstructor reconstructor) {
+    _taskReconstructors.remove(reconstructor);
+  }
+
   /// Refreshes the prep-budget gates in place when the student edits the
   /// budget, so the owning provider never has to rebuild (and dispose) this
   /// executor mid-run (issue #574). Rebuilds the [PrepBudgetService] around
@@ -735,6 +788,21 @@ class IdleExecutor {
         if (closure != null) break;
       }
       if (closure == null) {
+        final agentPrep = AgentPrepToolPayload.tryParse(next.payload);
+        if (agentPrep != null) {
+          // The payload names an agent prep tool, but no reconstructor in this
+          // process can resume it (the agent that owned it was never created).
+          // Leaving it queued would starve every later task in the shared
+          // queue forever, so fail it terminally with a logged reason
+          // (issue #1827).
+          next.isCompleted = true;
+          next.error = 'No reconstructor for deferred agent prep tool '
+              '"${agentPrep.toolName}" in this process';
+          _logger.w(next.error!);
+          _persist();
+          _notify();
+          return;
+        }
         _logger.d(
           'No reconstructor matched idle task "${next.description}" '
           '(feature=${next.feature}, taskType=${next.taskType}, '
@@ -826,11 +894,13 @@ class IdleExecutor {
       // LlmUsageMeter, inflating totalPrepTokens() and burning per-category
       // caps at 2x the real rate (Issue: idle-executor-aggregate-double-counts-meter).
       var perCallHasPrepCategory = false;
+      final childTaskIds = <String>[];
       if (manager != null) {
         for (final t in manager.tasks) {
           if (t.id == taskId || t.sessionId != attributionId) continue;
           totalTokens += t.tokensUsed;
           totalCost += t.estimatedCost;
+          childTaskIds.add(t.id);
           if (t.taskType != null &&
               PrepCategory.values.any((c) => c.taskTypeKey == t.taskType)) {
             perCallHasPrepCategory = true;
@@ -841,10 +911,12 @@ class IdleExecutor {
         // Flagged as aggregated (#889): the parent carries this run's summed
         // spend for display, but portal totals count the per-call children
         // (which remain on the manager) once instead of parent + children.
+        // Child ids are recorded as explicit lineage (#2003/#2004).
         manager?.completeAggregatedTask(
           taskId,
           tokensUsed: totalTokens,
           estimatedCost: totalCost,
+          childTaskIds: childTaskIds,
         );
         // Bridge the parent task's feature/taskType onto the LlmUsageMeter so
         // PrepBudgetService can attribute the spend under the correct prep
