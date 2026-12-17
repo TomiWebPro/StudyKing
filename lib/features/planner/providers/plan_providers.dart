@@ -145,7 +145,9 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
         entry.value.fold<double>(0, (sum, s) => sum + s) / entry.value.length;
   }
   final completedDays = plan.dailyPlans.where((d) {
-    if (d.isRestDay) return true;
+    // A rest day counts once it has arrived; a future rest day has not
+    // been "completed" yet (#670).
+    if (d.isRestDay) return !d.date.dateOnly.isAfter(todayStart);
     final dayScore = scoresByDay[d.date.dateOnly];
     return dayScore != null && dayScore >= 0.5;
   }).length;
