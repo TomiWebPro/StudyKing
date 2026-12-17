@@ -1016,7 +1016,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     }
     if (listenResult.isFailure && mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text(listenResult.error ?? 'Failed to start listening')),
+        SnackBar(content: Text(l10n.voiceStartFailed)),
       );
       return;
     }
@@ -1505,7 +1505,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                     ),
                     items: ['easy', 'medium', 'hard'].map((d) => DropdownMenuItem(
                       value: d,
-                      child: Text(d[0].toUpperCase() + d.substring(1)),
+                      child: Text(difficultyWord(
+                        d == 'medium' ? 2 : (d == 'hard' ? 3 : 1),
+                        l10n,
+                      )),
                     )).toList(),
                     onChanged: (v) => selectedDifficulty = v ?? 'easy',
                   ),

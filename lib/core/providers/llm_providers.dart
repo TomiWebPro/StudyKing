@@ -134,6 +134,9 @@ final llmServiceProvider = Provider<LlmService>((ref) {
     taskManager: taskManager,
     usageMeter: usageMeter,
     cache: cache,
+    // Resolve the live UI locale when a user-facing message is produced
+    // (#2440); LLM-facing prompt text stays invariant English.
+    localeName: () => ref.read(localeProvider).languageCode,
   );
   // Close the previous client (and its connection pool) whenever the
   // config changes rebuild this provider, instead of leaking it (#769).

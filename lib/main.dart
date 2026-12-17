@@ -783,7 +783,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         GlobalCupertinoLocalizations.delegate,
       ],
       supportedLocales: AppLocale.supportedLocales,
-      localeResolutionCallback: AppLocale.resolveLocale,
+      localeListResolutionCallback: AppLocale.resolveLocaleList,
       // The documented 1.0-2.0 text-scale clamp (docs/core/theme.md) must
       // hold on the startup path too: the splash/error screens render
       // before the settings-backed [AppMediaQueryOverrides] exist (#2525).
@@ -907,7 +907,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         GlobalCupertinoLocalizations.delegate,
       ],
       supportedLocales: AppLocale.supportedLocales,
-      localeResolutionCallback: AppLocale.resolveLocale,
+      localeListResolutionCallback: AppLocale.resolveLocaleList,
       builder: (context, child) {
         // App-root error boundary (#856): a build error below falls back
         // here with retry instead of a dead global error widget; the

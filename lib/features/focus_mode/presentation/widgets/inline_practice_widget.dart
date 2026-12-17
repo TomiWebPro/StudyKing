@@ -274,7 +274,9 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
               const SizedBox(height: 16),
               Text(l10n.correctFeedback, style: theme.textTheme.titleLarge?.copyWith(fontWeight: AppWeight.emphasis)),
               const SizedBox(height: 12),
-              Text('${formatDecimal(_correctCount.toDouble(), l10n.localeName, minFractionDigits: 0)} / ${formatDecimal(_questions.length.toDouble(), l10n.localeName, minFractionDigits: 0)} ${l10n.correct}',
+              Text(l10n.practiceScoreSummary(
+                  formatDecimal(_correctCount.toDouble(), l10n.localeName, minFractionDigits: 0),
+                  formatDecimal(_questions.length.toDouble(), l10n.localeName, minFractionDigits: 0)),
                 style: theme.textTheme.headlineMedium?.copyWith(
                   fontWeight: AppWeight.emphasis,
                   color: _correctCount == _questions.length ? theme.colorScheme.primary : null,
@@ -283,7 +285,11 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
                 const SizedBox(height: 12),
                 ...perTopicAccuracies.entries.map((e) => Padding(
                   padding: const EdgeInsets.symmetric(vertical: 2),
-                  child: Text('${formatDecimal(e.value.correct.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)}/${formatDecimal(e.value.total.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)} (${formatPercent(e.value.accuracyPercent, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)})',
+                  child: Text(l10n.practiceTopicAccuracy(
+                    formatDecimal(e.value.correct.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+                    formatDecimal(e.value.total.toDouble(), l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+                    formatPercent(e.value.accuracyPercent, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
+                  ),
                     style: theme.textTheme.bodyMedium),
                 )),
               ],
@@ -299,7 +305,10 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
     }
 
     final question = _questions[_currentIndex];
-    final progress = '${_currentIndex + 1} / ${_questions.length}';
+    final progress = l10n.inlinePracticeProgress(
+      formatDecimal((_currentIndex + 1).toDouble(), l10n.localeName, maxFractionDigits: 0),
+      formatDecimal(_questions.length.toDouble(), l10n.localeName, maxFractionDigits: 0),
+    );
 
     return Column(
       children: [
@@ -310,7 +319,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('$_correctCount ${l10n.correct}',
+            Text(l10n.practiceCorrectCount(_correctCount),
               style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.primary)),
             Text(progress, style: theme.textTheme.bodySmall),
           ],

@@ -7231,4 +7231,133 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return '$_temp0 — $_temp1';
   }
+
+  @override
+  String get voiceStartFailed => 'Could not start listening. Please try again.';
+
+  @override
+  String get llmApiKeyEmpty => 'API key is empty';
+
+  @override
+  String get llmNoModelSelected =>
+      'No model selected. Please go to Settings and select an AI model.';
+
+  @override
+  String get llmApiKeyNotConfigured =>
+      'API key not configured. Please set up an API key in Settings to use AI features.';
+
+  @override
+  String get llmApiKeyInvalid =>
+      'API key is invalid or expired. Update in Settings.';
+
+  @override
+  String get llmAccessForbidden =>
+      'Access forbidden. Check your API key permissions.';
+
+  @override
+  String get llmModelNotFound =>
+      'Model not found. Check model name in Settings.';
+
+  @override
+  String get llmTooManyRequests => 'Too many requests. Wait and try again.';
+
+  @override
+  String llmServerError(String provider, String code) {
+    return '$provider server error (HTTP $code). Try again later or switch providers.';
+  }
+
+  @override
+  String llmApiError(String provider, String code) {
+    return '$provider API Error (HTTP $code)';
+  }
+
+  @override
+  String get llmRateLimitExceeded =>
+      'Too many requests. The per-user rate limit was exceeded — please wait a moment and try again.';
+
+  @override
+  String get llmFailoverNotice =>
+      'Primary provider failed after retries. Trying backup provider...';
+
+  @override
+  String get llmBaseUrlRequired => 'Base URL required for custom provider';
+
+  @override
+  String get llmInsecureEndpoint => 'Insecure or invalid provider endpoint';
+
+  @override
+  String get customProvider => 'Custom';
+
+  @override
+  String get ollamaNoKeyRequired => 'Not required for local Ollama';
+
+  @override
+  String get openAiKeyDescription =>
+      'Sent to OpenAI. Get your key from https://platform.openai.com/api-keys';
+
+  @override
+  String get customApiKeyHint => 'your-api-key';
+
+  @override
+  String get customKeyDescription =>
+      'Sent as a Bearer token to your custom endpoint.';
+
+  @override
+  String fileSizeBytes(String value) {
+    return '$value B';
+  }
+
+  @override
+  String fileSizeKilobytes(String value) {
+    return '$value KB';
+  }
+
+  @override
+  String fileSizeMegabytes(String value) {
+    return '$value MB';
+  }
+
+  @override
+  String practiceScoreSummary(String correct, String total) {
+    return '$correct / $total correct';
+  }
+
+  @override
+  String practiceTopicAccuracy(String correct, String total, String percent) {
+    return '$correct/$total ($percent)';
+  }
+
+  @override
+  String inlinePracticeProgress(String current, String total) {
+    return '$current / $total';
+  }
+
+  @override
+  String practiceCorrectCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Correct',
+      one: '1 Correct',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get backupNotFound => 'Backup file not found';
+
+  @override
+  String get invalidBackupFormat => 'The backup file has an invalid format';
+
+  @override
+  String get backupPasswordRequired =>
+      'This backup is protected. Enter its password.';
+
+  @override
+  String get backupDecryptionFailed =>
+      'Could not decrypt the backup. Check the password.';
+
+  @override
+  String get backupFromNewerSchema =>
+      'This backup was made by a newer app version. Update StudyKing and try again.';
 }

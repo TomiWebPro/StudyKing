@@ -64,7 +64,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     ApiConfig.openAIDefaultUrl,
   ];
 
-  static String _providerLabel(LlmProvider provider) {
+  String _providerLabel(LlmProvider provider) {
+    final l10n = AppLocalizations.of(context)!;
     switch (provider) {
       case LlmProvider.openRouter:
         return 'OpenRouter';
@@ -73,7 +74,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       case LlmProvider.ollama:
         return 'Ollama';
       case LlmProvider.custom:
-        return 'Custom';
+        return l10n.customProvider;
     }
   }
 
@@ -93,16 +94,17 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     }
   }
 
-  static String _keyHintFor(LlmProvider provider) {
+  String _keyHintFor(LlmProvider provider) {
+    final l10n = AppLocalizations.of(context)!;
     switch (provider) {
       case LlmProvider.openRouter:
         return 'sk-or-v1-...';
       case LlmProvider.openAI:
         return 'sk-...';
       case LlmProvider.ollama:
-        return 'Not required for local Ollama';
+        return l10n.ollamaNoKeyRequired;
       case LlmProvider.custom:
-        return 'your-api-key';
+        return l10n.customApiKeyHint;
     }
   }
 
@@ -111,11 +113,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       case LlmProvider.openRouter:
         return l10n.apiKeyDescription;
       case LlmProvider.openAI:
-        return 'Sent to OpenAI. Get your key from https://platform.openai.com/api-keys';
+        return l10n.openAiKeyDescription;
       case LlmProvider.ollama:
         return l10n.localProviderNoKeyNeeded('Ollama');
       case LlmProvider.custom:
-        return 'Sent as a Bearer token to your custom endpoint.';
+        return l10n.customKeyDescription;
     }
   }
 
@@ -411,6 +413,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         apiKey: _apiKeyController.text.trim(),
         baseUrl: _baseUrlController.text.trim(),
         provider: _selectedProvider,
+        localeName: l10n.localeName,
       );
       final result =
           await service.fetchAvailableModels().timeout(Timeouts.apiCall);

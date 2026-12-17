@@ -840,9 +840,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           if (!mounted) return;
           if (voiceResult.isFailure) {
             ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-              SnackBar(
-                content: Text(voiceResult.error ?? 'Failed to start listening'),
-              ),
+              SnackBar(content: Text(l10n.voiceStartFailed)),
             );
             return;
           }

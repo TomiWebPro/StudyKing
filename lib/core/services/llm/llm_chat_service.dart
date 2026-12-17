@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../../../core/config/locale_config.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../errors/result.dart';
 import '../conversation_memory.dart';
@@ -247,6 +248,16 @@ class LlmService {
   final LlmResponseCache? _cache;
   final LlmRetryConfig _retryConfig;
 
+  /// Resolves the live UI locale for user-facing error/setup messages (#2440).
+  /// LLM-facing prompt text stays invariant English; only strings shown to
+  /// the user are localized. Defaults to English so tests and headless
+  /// callers keep the previous behavior.
+  final String Function() _localeName;
+
+  AppLocalizations get _l10n => lookupAppLocalizations(
+        AppLocale.fromLocale(Locale(_localeName())).locale,
+      );
+
   /// Mutable, post-construction hook for consumers (e.g. ConversationManager)
   /// to receive actual API-returned input + output token counts on every LLM
   /// call — including streaming turns where the provider returns usage data in
@@ -335,6 +346,7 @@ class LlmService {
     LlmUsageMeter? usageMeter,
     LlmResponseCache? cache,
     LlmRetryConfig? retryConfig,
+    String Function()? localeName,
     int rateLimitCapacity = _defaultBucketCapacity,
     Duration rateLimitRefill = _defaultBucketRefill,
   }) : _httpClient = httpClient ?? http.Client(),
@@ -342,6 +354,7 @@ class LlmService {
        _usageMeter = usageMeter,
        _cache = cache,
        _retryConfig = retryConfig ?? const LlmRetryConfig(),
+       _localeName = localeName ?? (() => 'en'),
        // Validate eagerly (#1950): impossible bucket sizing must fail at
        // construction, not on the first throttled call.
        _bucketCapacity = TokenBucket._validateCapacity(rateLimitCapacity),
@@ -376,15 +389,16 @@ class LlmService {
       config.requestTimeout ??
       ApiConfig.forEnvironment(BuildConfig.environment).openRouterRequestTimeout;
 
-  /// Status code to typed error mapping (B2)
-  static String _errorForStatusCode(int code, String providerName) {
+  /// Status code to typed error mapping (B2), localized for the user (#2440).
+  String _errorForStatusCode(int code, String providerName) {
     return switch (code) {
-      401 => 'API key is invalid or expired. Update in Settings.',
-      403 => 'Access forbidden. Check your API key permissions.',
-      404 => 'Model not found. Check model name in Settings.',
-      429 => 'Too many requests. Wait and try again.',
-      500 || 502 || 503 => '$providerName server error (HTTP $code). Try again later or switch providers.',
-      _ => '$providerName API Error (HTTP $code)',
+      401 => _l10n.llmApiKeyInvalid,
+      403 => _l10n.llmAccessForbidden,
+      404 => _l10n.llmModelNotFound,
+      429 => _l10n.llmTooManyRequests,
+      500 || 502 || 503 =>
+        _l10n.llmServerError(providerName, code.toString()),
+      _ => _l10n.llmApiError(providerName, code.toString()),
     };
   }
 
@@ -425,8 +439,7 @@ class LlmService {
       if (DateTime.now().difference(waitStart) > _bucketMaxWait) {
         _logger.w('LLM rate limit exceeded for student bucket.');
         throw StateError(
-          'Too many requests. The per-user rate limit was exceeded — '
-          'please wait a moment and try again.',
+          _l10n.llmRateLimitExceeded,
         );
       }
       throttled = true;
@@ -549,7 +562,7 @@ class LlmService {
           );
           if (config.hasBackup) {
             onFallback?.call();
-            yield '\n\n[Primary provider failed after retries. Trying backup provider...]\n\n';
+            yield '\n\n[${_l10n.llmFailoverNotice}]\n\n';
             yield* _streamBackup(
               message: message,
               modelId: _resolvedBackupModelId(modelId),
@@ -591,9 +604,9 @@ class LlmService {
     if (resolvedModelId.isEmpty) {
       // Real failure (#1135), never a settings prompt streamed as content
       // and never a provider call with `modelId: ''`.
-      throw const _ProviderHttpError(
+      throw _ProviderHttpError(
         0,
-        'No model selected. Please go to Settings and select an AI model.',
+        _l10n.llmNoModelSelected,
       );
     }
     final backupConfig = LlmConfiguration(
@@ -717,9 +730,7 @@ class LlmService {
               'Backup provider has no model selected; '
               'not failing over with an empty model id.',
             );
-            return Result.failure(
-              'No model selected. Please go to Settings and select an AI model.',
-            );
+            return Result.failure(_l10n.llmNoModelSelected);
           }
           final backupConfig = LlmConfiguration(
             provider: config.backupProvider!,
@@ -853,12 +864,10 @@ class LlmService {
     // providers (agent_must_read.md local-first + offline support;
     // dry-run scenario_new_user_learn_chemistry step 3).
     if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
-      return Result.failure('API key is empty');
+      return Result.failure(_l10n.llmApiKeyEmpty);
     }
     if (modelId.isEmpty) {
-      return Result.failure(
-        'No model selected. Please go to Settings and select an AI model.',
-      );
+      return Result.failure(_l10n.llmNoModelSelected);
     }
 
     final effectiveSystemPrompt =
@@ -980,11 +989,11 @@ class LlmService {
     // Mirrors chat(): keyless local providers (Ollama) stay usable without
     // a key; cloud providers still surface the setup prompt.
     if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
-      yield 'API key not configured. Please set up an API key in Settings to use AI features.';
+      yield _l10n.llmApiKeyNotConfigured;
       return;
     }
     if (modelId.isEmpty) {
-      yield 'No model selected. Please go to Settings and select an AI model.';
+      yield _l10n.llmNoModelSelected;
       return;
     }
 

@@ -11708,6 +11708,192 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{saved,plural,=1{1 question saved} other{{saved} questions saved}} — {failed,plural,=1{1 failed to save} other{{failed} failed to save}}'**
   String questionsSavedFailedCount(int saved, int failed);
+
+  /// Snackbar shown when voice recognition fails to start
+  ///
+  /// In en, this message translates to:
+  /// **'Could not start listening. Please try again.'**
+  String get voiceStartFailed;
+
+  /// LLM setup error: no API key configured
+  ///
+  /// In en, this message translates to:
+  /// **'API key is empty'**
+  String get llmApiKeyEmpty;
+
+  /// LLM setup error: no model chosen
+  ///
+  /// In en, this message translates to:
+  /// **'No model selected. Please go to Settings and select an AI model.'**
+  String get llmNoModelSelected;
+
+  /// Streamed LLM setup prompt when no API key is configured
+  ///
+  /// In en, this message translates to:
+  /// **'API key not configured. Please set up an API key in Settings to use AI features.'**
+  String get llmApiKeyNotConfigured;
+
+  /// LLM HTTP 401 error
+  ///
+  /// In en, this message translates to:
+  /// **'API key is invalid or expired. Update in Settings.'**
+  String get llmApiKeyInvalid;
+
+  /// LLM HTTP 403 error
+  ///
+  /// In en, this message translates to:
+  /// **'Access forbidden. Check your API key permissions.'**
+  String get llmAccessForbidden;
+
+  /// LLM HTTP 404 error
+  ///
+  /// In en, this message translates to:
+  /// **'Model not found. Check model name in Settings.'**
+  String get llmModelNotFound;
+
+  /// LLM HTTP 429 error
+  ///
+  /// In en, this message translates to:
+  /// **'Too many requests. Wait and try again.'**
+  String get llmTooManyRequests;
+
+  /// LLM provider 5xx error
+  ///
+  /// In en, this message translates to:
+  /// **'{provider} server error (HTTP {code}). Try again later or switch providers.'**
+  String llmServerError(String provider, String code);
+
+  /// Generic LLM provider HTTP error
+  ///
+  /// In en, this message translates to:
+  /// **'{provider} API Error (HTTP {code})'**
+  String llmApiError(String provider, String code);
+
+  /// Client-side token bucket limit exceeded
+  ///
+  /// In en, this message translates to:
+  /// **'Too many requests. The per-user rate limit was exceeded — please wait a moment and try again.'**
+  String get llmRateLimitExceeded;
+
+  /// Notice streamed when failing over to the backup LLM provider
+  ///
+  /// In en, this message translates to:
+  /// **'Primary provider failed after retries. Trying backup provider...'**
+  String get llmFailoverNotice;
+
+  /// Model listing error for a custom provider without a base URL
+  ///
+  /// In en, this message translates to:
+  /// **'Base URL required for custom provider'**
+  String get llmBaseUrlRequired;
+
+  /// Model listing error for an insecure provider endpoint
+  ///
+  /// In en, this message translates to:
+  /// **'Insecure or invalid provider endpoint'**
+  String get llmInsecureEndpoint;
+
+  /// Name of the custom LLM provider option
+  ///
+  /// In en, this message translates to:
+  /// **'Custom'**
+  String get customProvider;
+
+  /// API key hint when the selected provider is Ollama
+  ///
+  /// In en, this message translates to:
+  /// **'Not required for local Ollama'**
+  String get ollamaNoKeyRequired;
+
+  /// API key description when the selected provider is OpenAI
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to OpenAI. Get your key from https://platform.openai.com/api-keys'**
+  String get openAiKeyDescription;
+
+  /// API key field hint for a custom provider
+  ///
+  /// In en, this message translates to:
+  /// **'your-api-key'**
+  String get customApiKeyHint;
+
+  /// API key description for a custom provider
+  ///
+  /// In en, this message translates to:
+  /// **'Sent as a Bearer token to your custom endpoint.'**
+  String get customKeyDescription;
+
+  /// File size in bytes
+  ///
+  /// In en, this message translates to:
+  /// **'{value} B'**
+  String fileSizeBytes(String value);
+
+  /// File size in kilobytes
+  ///
+  /// In en, this message translates to:
+  /// **'{value} KB'**
+  String fileSizeKilobytes(String value);
+
+  /// File size in megabytes
+  ///
+  /// In en, this message translates to:
+  /// **'{value} MB'**
+  String fileSizeMegabytes(String value);
+
+  /// Inline practice completion score
+  ///
+  /// In en, this message translates to:
+  /// **'{correct} / {total} correct'**
+  String practiceScoreSummary(String correct, String total);
+
+  /// Per-topic accuracy line in the inline practice summary
+  ///
+  /// In en, this message translates to:
+  /// **'{correct}/{total} ({percent})'**
+  String practiceTopicAccuracy(String correct, String total, String percent);
+
+  /// Inline practice progress header
+  ///
+  /// In en, this message translates to:
+  /// **'{current} / {total}'**
+  String inlinePracticeProgress(String current, String total);
+
+  /// Running count of correct answers in inline practice
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 Correct} other{{count} Correct}}'**
+  String practiceCorrectCount(int count);
+
+  /// Restore error: the backup file does not exist
+  ///
+  /// In en, this message translates to:
+  /// **'Backup file not found'**
+  String get backupNotFound;
+
+  /// Restore error: the backup file cannot be parsed
+  ///
+  /// In en, this message translates to:
+  /// **'The backup file has an invalid format'**
+  String get invalidBackupFormat;
+
+  /// Restore error: an encrypted backup needs a password
+  ///
+  /// In en, this message translates to:
+  /// **'This backup is protected. Enter its password.'**
+  String get backupPasswordRequired;
+
+  /// Restore error: the backup password is wrong
+  ///
+  /// In en, this message translates to:
+  /// **'Could not decrypt the backup. Check the password.'**
+  String get backupDecryptionFailed;
+
+  /// Restore error: backup schema is newer than the app
+  ///
+  /// In en, this message translates to:
+  /// **'This backup was made by a newer app version. Update StudyKing and try again.'**
+  String get backupFromNewerSchema;
 }
 
 class _AppLocalizationsDelegate

@@ -8,6 +8,19 @@ import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 
+/// Stable, non-localized error codes for [VoiceService] failures.
+///
+/// UI layers must map these codes to localized messages; the raw code is
+/// never meant to be shown to the user.
+class VoiceErrorCode {
+  VoiceErrorCode._();
+
+  static const String speechEngineUnavailable = 'speech_engine_unavailable';
+  static const String microphonePermissionRequired =
+      'microphone_permission_required';
+  static const String failedToStartListening = 'failed_to_start_listening';
+}
+
 class VoiceService {
   static final Logger _logger = const Logger('VoiceService');
 
@@ -167,11 +180,11 @@ class VoiceService {
   Future<Result<void>> startListening({String? localeName}) async {
     if (_speech == null) {
       _emitError('Speech engine not available');
-      return Result.failure('Speech engine not available');
+      return Result.failure(VoiceErrorCode.speechEngineUnavailable);
     }
     if (!_isAvailable) {
       _emitError('Microphone permission is required. Please grant access.');
-      return Result.failure('Microphone permission is required');
+      return Result.failure(VoiceErrorCode.microphonePermissionRequired);
     }
     if (_isListening) return Result.success(null);
 
@@ -201,7 +214,7 @@ class VoiceService {
       _emitError('Failed to start listening');
       _isListening = false;
       _emitListeningState(false);
-      return Result.failure(e.toString());
+      return Result.failure(VoiceErrorCode.failedToStartListening);
     }
   }
 

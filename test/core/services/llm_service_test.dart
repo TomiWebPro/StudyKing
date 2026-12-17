@@ -88,6 +88,24 @@ void main() {
         expect(result.error, contains('API key is empty'));
       });
 
+      test('localizes the missing-key error for the current locale (#2440)',
+          () async {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: '',
+        );
+        final service = LlmService(
+          config: config,
+          localeName: () => 'es',
+        );
+        final result = await service.chat(
+          message: 'Hello',
+          modelId: 'test-model',
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('La clave de API está vacía'));
+      });
+
       test('calls OpenRouter provider successfully', () async {
         final mockClient = MockClient((request) async {
           expect(request.method, 'POST');

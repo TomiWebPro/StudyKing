@@ -34,22 +34,36 @@ void main() {
       expect(AppLocale.fromLocale(const Locale('de')), equals(AppLocale.en));
     });
 
-    test('resolveLocale returns first supported locale when input is null', () {
+    test('resolveLocaleList falls back through the preferred list (#2084)',
+        () {
       final supported = [const Locale('en'), const Locale('es')];
-      final result = AppLocale.resolveLocale(null, supported);
-      expect(result, equals(const Locale('en')));
+      expect(
+        AppLocale.resolveLocaleList(
+          [const Locale('fr'), const Locale('es')],
+          supported,
+        ),
+        equals(const Locale('es')),
+      );
     });
 
-    test('resolveLocale returns matching locale', () {
+    test('resolveLocaleList picks the first supported preference', () {
       final supported = [const Locale('en'), const Locale('es')];
-      final result = AppLocale.resolveLocale(const Locale('es'), supported);
-      expect(result, equals(const Locale('es')));
+      expect(
+        AppLocale.resolveLocaleList([const Locale('es')], supported),
+        equals(const Locale('es')),
+      );
     });
 
-    test('resolveLocale returns first supported when no match', () {
+    test('resolveLocaleList falls back to the first supported locale', () {
       final supported = [const Locale('en'), const Locale('es')];
-      final result = AppLocale.resolveLocale(const Locale('fr'), supported);
-      expect(result, equals(const Locale('en')));
+      expect(
+        AppLocale.resolveLocaleList([const Locale('fr')], supported),
+        equals(const Locale('en')),
+      );
+      expect(
+        AppLocale.resolveLocaleList(null, supported),
+        equals(const Locale('en')),
+      );
     });
 
     test('AppLocale.values matches AppLocalizations.supportedLocales', () {
