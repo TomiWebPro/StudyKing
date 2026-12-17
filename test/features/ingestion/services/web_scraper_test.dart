@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -244,6 +245,88 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       expect(result.data!.content, contains('Example feed title'));
+    });
+  });
+
+  group('web scraper charset sniffing (#2338)', () {
+    test('honours an ISO-8859-1 meta charset when the header has none',
+        () async {
+      // "café" encoded as ISO-8859-1: é is the single byte 0xE9, which is
+      // invalid UTF-8 and would decode to U+FFFD without the meta sniff.
+      final bodyBytes = <int>[
+        ...'<html><head><meta charset="iso-8859-1"></head>'
+            '<body><p>caf'.codeUnits,
+        0xE9,
+        ...' au lait served here</p></body></html>'.codeUnits,
+      ];
+      final client = MockClient((_) async => http.Response.bytes(
+            bodyBytes,
+            200,
+            headers: {'content-type': 'text/html'}, // no charset parameter
+          ));
+      final scraper = WebScraper(
+        httpClient: client,
+        hostResolver: _publicHostResolver,
+      );
+      addTearDown(scraper.dispose);
+
+      final result =
+          await scraper.fetchPageContent('https://example.com/latin1');
+
+      expect(result.isSuccess, isTrue, reason: result.error);
+      expect(result.data!.content, contains('café'));
+      expect(result.data!.content, isNot(contains('\uFFFD')));
+    });
+
+    test('honours a legacy http-equiv content-type charset', () async {
+      final bodyBytes = <int>[
+        ...'<html><head><meta http-equiv="Content-Type" '
+            'content="text/html; charset=iso-8859-1"></head>'
+            '<body><p>na'.codeUnits,
+        0xEF, // ï
+        ...'ve</p></body></html>'.codeUnits,
+      ];
+      final client = MockClient((_) async => http.Response.bytes(
+            bodyBytes,
+            200,
+            headers: {'content-type': 'text/html'},
+          ));
+      final scraper = WebScraper(
+        httpClient: client,
+        hostResolver: _publicHostResolver,
+      );
+      addTearDown(scraper.dispose);
+
+      final result =
+          await scraper.fetchPageContent('https://example.com/legacy');
+
+      expect(result.isSuccess, isTrue, reason: result.error);
+      expect(result.data!.content, contains('naïve'));
+      expect(result.data!.content, isNot(contains('\uFFFD')));
+    });
+
+    test('a header charset wins over the meta declaration', () async {
+      // Declares ISO-8859-1 in the meta tag but the header says UTF-8 and
+      // the bytes really are UTF-8: the header must win.
+      const body = '<html><head><meta charset="iso-8859-1"></head>'
+          '<body><p>café served here</p></body></html>';
+      final client = MockClient((_) async => http.Response.bytes(
+            utf8.encode(body),
+            200,
+            headers: {'content-type': 'text/html; charset=utf-8'},
+          ));
+      final scraper = WebScraper(
+        httpClient: client,
+        hostResolver: _publicHostResolver,
+      );
+      addTearDown(scraper.dispose);
+
+      final result =
+          await scraper.fetchPageContent('https://example.com/utf8');
+
+      expect(result.isSuccess, isTrue, reason: result.error);
+      expect(result.data!.content, contains('café'));
+      expect(result.data!.content, isNot(contains('\uFFFD')));
     });
   });
 

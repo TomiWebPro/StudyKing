@@ -152,14 +152,19 @@ class ChunkedContentProcessor {
   }
 
   List<String> _splitBySections(String text) {
-    // Lookahead alternatives that mark a section boundary at the position
-    // after a newline (or start of string):
+    // Zero-width lookahead that marks a section boundary at the start of a
+    // heading line:
     //   • Markdown ATX headers (#..######)
     //   • Markdown Setext headers (text + === / --- on the next line)
     //   • Textbook chapter/section headings (Chapter 1, Section 2.3, Unit I…)
     //   • Multi-level numbered headings (1.1 Title, 2.3.4 Deep Dive)
+    // The match must stay zero-width (anchored with `^`, never consuming the
+    // preceding newline): split() drops whatever the pattern matches, so a
+    // `(?:^|\n)` prefix ate the newline separating a heading from the text
+    // before it and packing glued them into `...last line# Chapter 2`
+    // (#2150).
     final headingPattern = RegExp(
-      r'(?:^|\n)(?=#{1,6}\s|.{1,80}\n={3,}|.{1,80}\n-{3,}|(?:Chapter|Section|Unit|Lesson|Appendix)[ \t]+[0-9IVXLCDMivxlcdm]+(?:[.]\d+)*(?:[.:]?[ \t]+)?|[ \t]*[1-9]\d{0,7}(?:[.]\d+){1}[.:]?[ \t]+[^\n])',
+      r'^(?=#{1,6}\s|.{1,80}\n={3,}|.{1,80}\n-{3,}|(?:Chapter|Section|Unit|Lesson|Appendix)[ \t]+[0-9IVXLCDMivxlcdm]+(?:[.]\d+)*(?:[.:]?[ \t]+)?|[ \t]*[1-9]\d{0,7}(?:[.]\d+){1}[.:]?[ \t]+[^\n])',
       multiLine: true,
       caseSensitive: false,
     );
@@ -503,9 +508,14 @@ class ChunkedContentProcessor {
   }
 
   /// Calls the LLM with exponential-backoff retry for transient failures
-  /// (rate limits, timeouts). Returns the original [Result] after exhausting
-  /// [_maxRetryAttempts] retries so the caller can decide how to handle a
-  /// persistent failure.
+  /// only (rate limits, timeouts, network). Returns the original [Result]
+  /// after exhausting [_maxRetryAttempts] retries so the caller can decide
+  /// how to handle a persistent failure.
+  ///
+  /// Retry classification keys on the structured [Result.errorKind] stamped
+  /// before localization (#1099), never on the display string: a permanent
+  /// error (401/404/malformed request) is attempted once instead of costing
+  /// [_maxRetryAttempts] extra calls and the full backoff (#2233).
   Future<Result<String>> _chatWithRetry({
     required String message,
     required String modelId,
@@ -517,6 +527,14 @@ class ChunkedContentProcessor {
     var delay = _retryInitialDelay;
 
     while (true) {
+      // Never spend another LLM call once the run was cancelled (#2233).
+      if (_cancelled) {
+        return Result.failure(
+          'Processing cancelled',
+          errorKind: ResultErrorKind.unknown,
+        );
+      }
+
       result = await _llmService.chat(
         message: message,
         modelId: modelId,
@@ -525,20 +543,38 @@ class ChunkedContentProcessor {
         taskType: feature,
       );
 
-      if (result.isSuccess || attempt >= _maxRetryAttempts || _cancelled) {
-        break;
-      }
+      if (result.isSuccess) break;
+
+      // Raw LLM failures may not be stamped yet at the boundary; classify
+      // them here (raw error, never localized display text).
+      final errorKind = result.errorKind ?? classifyResultError(result.error);
+      if (!errorKind.isTransient || attempt >= _maxRetryAttempts) break;
 
       attempt++;
       _logger.w(
         'LLM call failed for feature=$feature, attempt $attempt/$_maxRetryAttempts',
         result.error,
       );
-      await Future.delayed(delay);
+      if (!await _waitBeforeRetry(delay)) break;
       delay *= 2;
     }
 
     return result;
+  }
+
+  /// Waits [delay] in small slices so a [cancel] during the backoff window
+  /// stops the next LLM call instead of only being noticed after it returns
+  /// (#2233). Returns false when the run was cancelled while waiting.
+  Future<bool> _waitBeforeRetry(Duration delay) async {
+    const slice = Duration(milliseconds: 50);
+    var remaining = delay;
+    while (remaining > Duration.zero) {
+      if (_cancelled) return false;
+      final step = remaining < slice ? remaining : slice;
+      await Future.delayed(step);
+      remaining -= step;
+    }
+    return !_cancelled;
   }
 }
 

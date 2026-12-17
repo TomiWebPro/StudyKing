@@ -1,4 +1,4 @@
-import 'dart:convert' show Encoding, utf8;
+import 'dart:convert' show Encoding, latin1, utf8;
 import 'dart:io' show InternetAddress;
 import 'dart:typed_data' show BytesBuilder;
 
@@ -195,18 +195,50 @@ class WebScraper {
   }
 
   /// Decodes the response body respecting any charset declared in the
-  /// Content-Type header (e.g. ISO-8859-1, windows-1252). Falls back to UTF-8
-  /// so non-UTF8 pages render correctly instead of producing mojibake.
+  /// Content-Type header (e.g. ISO-8859-1, windows-1252). When the header
+  /// declares none and the payload is HTML, the document's own
+  /// `<meta charset>`/`http-equiv` declaration is honoured before falling
+  /// back to UTF-8 (#2338): an ISO-8859-1 page served as bare `text/html`
+  /// must decode "café" correctly instead of producing U+FFFD.
   String _decodeBody(List<int> bytes, MediaType? mediaType) {
-    Encoding encoding = utf8;
+    Encoding? encoding;
     final charset = mediaType?.parameters['charset'];
     if (charset != null && charset.normalized.isNotEmpty) {
-      final resolved = Encoding.getByName(charset);
-      if (resolved != null) encoding = resolved;
+      encoding = Encoding.getByName(charset);
     }
+    // Only HTML can carry a meta charset declaration; text/plain is read
+    // verbatim so a literal `<meta ...>` in prose is never treated as one.
+    final isHtml =
+        mediaType == null || mediaType.mimeType.normalized != 'text/plain';
+    if (encoding == null && isHtml) {
+      encoding = _sniffHtmlEncoding(bytes);
+    }
+    encoding ??= utf8;
     return encoding == utf8
         ? utf8.decode(bytes, allowMalformed: true)
         : encoding.decode(bytes);
+  }
+
+  /// Sniffs a charset declaration from the first 1024 bytes of an HTML
+  /// payload: the HTML5 `<meta charset="...">` form or the legacy
+  /// `<meta http-equiv="Content-Type" content="...charset=...">` form.
+  ///
+  /// The declaration is ASCII by construction, so the probe is decoded as
+  /// Latin-1 (which maps every byte 1:1) to locate it regardless of the
+  /// payload's real encoding. Returns null when nothing is declared or the
+  /// declared name is unknown to [Encoding.getByName].
+  Encoding? _sniffHtmlEncoding(List<int> bytes) {
+    const sniffLimit = 1024;
+    final head = bytes.length > sniffLimit
+        ? bytes.sublist(0, sniffLimit)
+        : bytes;
+    final probe = latin1.decode(head).toLowerCase();
+    final match = RegExp(
+      r'''<meta[^>]+charset\s*=\s*["']?\s*([a-z0-9][a-z0-9_\-]*)''',
+    ).firstMatch(probe);
+    final declared = match?.group(1);
+    if (declared == null) return null;
+    return Encoding.getByName(declared);
   }
 
   /// Simple politeness delay between successive fetches to avoid hammering a

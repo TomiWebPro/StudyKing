@@ -118,6 +118,29 @@ void main() {
       expect(chunks.last.text, contains('short'));
     });
 
+    test('keeps the newline before a heading so text is not glued (#2150)',
+        () {
+      // Long enough to take the section-splitting path (> maxCharsPerChunk)
+      // while the first two sections still pack into one chunk, which is
+      // where the eaten newline used to glue them together.
+      final text = '${'x' * 1000}\n# Chapter 2\n${'y' * 1000}'
+          '\n# Chapter 3\n${'z' * 1500}';
+
+      final chunks = processor.splitIntoChunks(text);
+
+      expect(chunks.length, greaterThan(1));
+      for (final chunk in chunks) {
+        expect(chunk.text, isNot(contains('x# Chapter 2')),
+            reason: 'heading glued onto the previous line: ${chunk.text}');
+      }
+      expect(
+        chunks.any((c) => c.heading?.contains('Chapter 2') ?? false),
+        isTrue,
+        reason: 'glued heading was no longer detected: '
+            '${chunks.map((c) => c.heading).toList()}',
+      );
+    });
+
     test('does not split on decimal value at start of prose paragraph', () {
       final content = 'C' * 1500;
       final textbookText = 'The value of pi is approximately 3.14 in math.\n\n'
@@ -389,6 +412,102 @@ void main() {
 
       expect(processor.failedChunkCount, 0);
     });
+
+    test('does not retry a permanent auth failure (#2233)', () async {
+      final fake = _ScriptedLlmService([
+        Result.failure('Invalid API key',
+            errorKind: ResultErrorKind.auth),
+      ]);
+      final processor = ChunkedContentProcessor(
+        llmService: fake,
+        localeName: 'en',
+        maxRetryAttempts: 3,
+        retryInitialDelay: Duration.zero,
+      );
+
+      await processor.classifyChunks(
+        chunks: [SourceChunk(chunkIndex: 0, text: 'content')],
+        possibleTopics: ['Biology'],
+        modelId: 'm',
+        subjectId: '',
+      );
+
+      expect(fake.chatCallCount, 1);
+      expect(processor.failedChunkCount, 1);
+    });
+
+    test('a raw 401 without a stamped kind is not retried (#2233)', () async {
+      final fake = _ScriptedLlmService([
+        Result.failure('HTTP 401 Unauthorized'),
+      ]);
+      final processor = ChunkedContentProcessor(
+        llmService: fake,
+        localeName: 'en',
+        maxRetryAttempts: 3,
+        retryInitialDelay: Duration.zero,
+      );
+
+      await processor.classifyChunks(
+        chunks: [SourceChunk(chunkIndex: 0, text: 'content')],
+        possibleTopics: ['Biology'],
+        modelId: 'm',
+        subjectId: '',
+      );
+
+      expect(fake.chatCallCount, 1);
+    });
+
+    test('retries a transient rate-limited failure (#2233)', () async {
+      final fake = _ScriptedLlmService([
+        Result.failure('Too many requests',
+            errorKind: ResultErrorKind.rateLimited),
+        Result.success('Biology'),
+      ]);
+      final processor = ChunkedContentProcessor(
+        llmService: fake,
+        localeName: 'en',
+        maxRetryAttempts: 3,
+        retryInitialDelay: Duration.zero,
+      );
+
+      final result = await processor.classifyChunks(
+        chunks: [SourceChunk(chunkIndex: 0, text: 'content')],
+        possibleTopics: ['Biology'],
+        modelId: 'm',
+        subjectId: '',
+      );
+
+      expect(fake.chatCallCount, 2);
+      expect(result.topicId, 'Biology');
+    });
+
+    test('cancel during backoff prevents the next LLM call (#2233)',
+        () async {
+      final fake = _ScriptedLlmService([
+        Result.failure('Too many requests',
+            errorKind: ResultErrorKind.rateLimited),
+        Result.success('Biology'),
+      ]);
+      final processor = ChunkedContentProcessor(
+        llmService: fake,
+        localeName: 'en',
+        maxRetryAttempts: 3,
+        retryInitialDelay: const Duration(milliseconds: 200),
+      );
+
+      final pending = processor.classifyChunks(
+        chunks: [SourceChunk(chunkIndex: 0, text: 'content')],
+        possibleTopics: ['Biology'],
+        modelId: 'm',
+        subjectId: '',
+      );
+      // Let the first call fail and the backoff start, then cancel.
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      processor.cancel();
+      await pending;
+
+      expect(fake.chatCallCount, 1);
+    });
   });
 
   group('QuestionParser', () {
@@ -508,6 +627,40 @@ class _FailingLlmService extends LlmService {
   }) async {
     chatCalled = true;
     return Result.failure('llm down');
+  }
+}
+
+/// Fake LLM service that replays scripted [Result]s in order (repeating the
+/// last one) and counts calls, so retry classification can be asserted
+/// per attempt (#2233).
+class _ScriptedLlmService extends LlmService {
+  final List<Result<String>> results;
+  int chatCallCount = 0;
+
+  _ScriptedLlmService(this.results)
+      : super(config: const LlmConfiguration(
+          provider: LlmProvider.ollama,
+          apiKey: 'k',
+          baseUrl: '',
+          model: 'm',
+        ));
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    final index =
+        chatCallCount < results.length ? chatCallCount : results.length - 1;
+    chatCallCount++;
+    return results[index];
   }
 }
 

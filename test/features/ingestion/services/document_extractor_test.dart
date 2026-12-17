@@ -2064,5 +2064,55 @@ void main() {
 
       expect(text.split('\n').first.trim(), '| A |  | B |');
     });
+
+    test('separates paragraphs inside a DOCX table cell (#2332)', () async {
+      final text = await extractOffice('cells.docx', {
+        'word/document.xml': docxDocument(
+          '<w:tbl><w:tr><w:tc>'
+          '<w:p><w:r><w:t>First</w:t></w:r></w:p>'
+          '<w:p><w:r><w:t>Second</w:t></w:r></w:p>'
+          '</w:tc></w:tr></w:tbl>',
+        ),
+      });
+
+      expect(text, contains(RegExp(r'First\s+Second')), reason: text);
+      expect(text, isNot(contains('FirstSecond')), reason: text);
+    });
+
+    test('separates paragraphs inside an ODT table cell (#2332)', () async {
+      final text = await extractOffice('cells.odt', {
+        'content.xml':
+            '<office:document-content xmlns:office="urn:o" '
+                'xmlns:text="urn:t" xmlns:table="urn:tbl">'
+                '<office:text><table:table><table:table-row>'
+                '<table:table-cell>'
+                '<text:p>Alpha</text:p><text:p>Beta</text:p>'
+                '</table:table-cell>'
+                '</table:table-row></table:table></office:text>'
+                '</office:document-content>',
+      });
+
+      expect(text, contains(RegExp(r'Alpha\s+Beta')), reason: text);
+      expect(text, isNot(contains('AlphaBeta')), reason: text);
+    });
+
+    test('separates paragraphs inside a DOCX footnote (#2332)', () async {
+      final text = await extractOffice('footnote.docx', {
+        'word/document.xml': docxDocument(
+          '<w:p><w:r><w:t>Body</w:t></w:r>'
+          '<w:r><w:footnoteReference w:id="1"/></w:r></w:p>',
+        ),
+        'word/footnotes.xml':
+            '<w:footnotes xmlns:w="w">'
+                '<w:footnote w:id="1">'
+                '<w:p><w:r><w:t>Note one</w:t></w:r></w:p>'
+                '<w:p><w:r><w:t>Note two</w:t></w:r></w:p>'
+                '</w:footnote>'
+                '</w:footnotes>',
+      });
+
+      expect(text, contains(RegExp(r'Note one\s+Note two')), reason: text);
+      expect(text, isNot(contains('oneNote')), reason: text);
+    });
   });
 }
