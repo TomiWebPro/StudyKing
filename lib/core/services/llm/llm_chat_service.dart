@@ -237,6 +237,12 @@ class LlmService {
 
   /// Per-user token-bucket rate limiter (B3 enhancement)
   static final Map<String, TokenBucket> _userBuckets = {};
+
+  /// Monotonic suffix for task-less usage ids: two completions in the same
+  /// millisecond must never share an id, or the usage meter's id-keyed
+  /// persistence would collapse them into one record (#2217).
+  static int _usageFallbackCounter = 0;
+
   String _studentId = '';
 
   /// Bucket sizing for this instance. Buckets are shared per student id
@@ -1216,7 +1222,7 @@ class LlmService {
     _usageMeter?.recordUsage(
       id: taskId.isNotEmpty
           ? taskId
-          : 'usage_${DateTime.now().millisecondsSinceEpoch}',
+          : 'usage_${DateTime.now().millisecondsSinceEpoch}_${_usageFallbackCounter++}',
       feature: feature,
       modelId: modelId,
       inputTokens: inputTokens,

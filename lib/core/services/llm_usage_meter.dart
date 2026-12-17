@@ -50,12 +50,21 @@ class LlmUsageRecord {
     'inputTokens': inputTokens,
     'outputTokens': outputTokens,
     'cost': cost,
-    'timestamp': timestamp.toIso8601String(),
+    // Persist the instant with an explicit UTC marker (#2215). An offsetless
+    // local string is reinterpreted in whatever timezone loads it, so every
+    // record would shift across a DST change or travel.
+    'timestamp': timestamp.toUtc().toIso8601String(),
     'success': success,
     'taskType': taskType,
     'sessionId': sessionId,
   };
 
+  /// Parses a persisted record.
+  ///
+  /// Records written since #2215 carry a `Z`/offset marker and therefore load
+  /// as the same instant on every device. Legacy records stored an offsetless
+  /// local ISO string: [DateTime.parse] reads those in the device's current
+  /// timezone exactly once, and the next save rewrites them as UTC.
   factory LlmUsageRecord.fromJson(Map<String, dynamic> json) => LlmUsageRecord(
     id: json['id'] as String,
     feature: json['feature'] as String,
@@ -79,6 +88,27 @@ class LlmUsageRecord {
 class LlmUsageMeter extends ChangeNotifier {
   static final Logger _logger = const Logger('LlmUsageMeter');
 
+  /// Maximum retained records: past this the timestamp-oldest spend is
+  /// evicted so a long-lived ledger stays bounded.
+  static const int _maxRecords = 1000;
+
+  final List<LlmUsageRecord> _records = [];
+  Box? _box;
+
+  // Trailing save future: serializes box writes so overlapping
+  // mutations cannot interleave their clear/put sequences.
+  Future<void> _saveChain = Future<void>.value();
+
+  // Save coalescing (#1980): at most one save runs and at most one more is
+  // pending behind it, so a burst of N mutations costs at most two full
+  // rewrites instead of N.
+  bool _saveRunning = false;
+  bool _savePending = false;
+
+  /// [box] is a test seam: production callers leave it null and [init] opens
+  /// the encrypted Hive box, while unit tests inject a hand-written fake.
+  LlmUsageMeter({@visibleForTesting Box<dynamic>? box}) : _box = box;
+
   bool _isDisposed = false;
 
   void _notifyListeners() {
@@ -92,14 +122,8 @@ class LlmUsageMeter extends ChangeNotifier {
     super.dispose();
   }
 
-  final List<LlmUsageRecord> _records = [];
-  Box? _box;
-  // Trailing save future: serializes box writes so overlapping
-  // mutations cannot interleave their clear/put sequences.
-  Future<void> _saveChain = Future<void>.value();
-
   Future<void> init() async {
-    _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmUsageRecords);
+    _box ??= await HiveInitializer.box<dynamic>(HiveBoxNames.llmUsageRecords);
     _loadFromBox();
   }
 
@@ -120,19 +144,52 @@ class LlmUsageMeter extends ChangeNotifier {
         }
       }
     }
+    // Hive iterates box keys in comparator order (plain lexicographic ids),
+    // so `task_10` loads before `task_9` even though it is newer. Restore the
+    // oldest-first invariant by timestamp, otherwise [getRecords] is not
+    // newest-first after a restart and the cap evicts the wrong spend (#1935).
+    _sortOldestFirst();
     _notifyListeners();
+  }
+
+  /// Stable sort of [_records] by timestamp, oldest first: equal timestamps
+  /// keep their previous relative order.
+  void _sortOldestFirst() {
+    final order = List<int>.generate(_records.length, (i) => i);
+    order.sort((a, b) {
+      final byTimestamp = _records[a].timestamp.compareTo(_records[b].timestamp);
+      return byTimestamp != 0 ? byTimestamp : a.compareTo(b);
+    });
+    final sorted = [for (final index in order) _records[index]];
+    _records
+      ..clear()
+      ..addAll(sorted);
+  }
+
+  /// Inserts [record] after every record with an equal or earlier timestamp,
+  /// keeping [_records] ordered oldest-first (stable for equal timestamps).
+  void _insertOldestFirst(LlmUsageRecord record) {
+    var index = _records.length;
+    while (index > 0 &&
+        _records[index - 1].timestamp.isAfter(record.timestamp)) {
+      index--;
+    }
+    _records.insert(index, record);
   }
 
   Future<void> _saveToBox() async {
     final box = _box;
     if (box == null || !box.isOpen) return;
+    // Snapshot before the first await: a mutation during the save schedules a
+    // follow-up save, so writing this snapshot can never lose state.
+    final snapshot = List<LlmUsageRecord>.of(_records);
     try {
       // The clear must fully complete before the puts start. Firing
       // both unawaited lets Hive's async keystore updates interleave,
       // which nondeterministically either drops the just-written
       // records or leaves stale ones behind for the next init().
       await box.clear();
-      for (final record in _records) {
+      for (final record in snapshot) {
         await box.put(record.id, record.toJson());
       }
     } catch (e) {
@@ -140,11 +197,28 @@ class LlmUsageMeter extends ChangeNotifier {
     }
   }
 
-  /// Schedules an ordered box save. Saves run one after another, each
-  /// writing the full current state, so rapid successive mutations
-  /// coalesce without ever interleaving their writes.
+  /// Schedules a box save, coalescing bursts: at most one save runs and at
+  /// most one more is queued behind it, so N rapid mutations cost at most two
+  /// full rewrites instead of one per record (#1980). Every save writes the
+  /// full current state, so coalescing never loses a mutation.
   void _persist() {
-    _saveChain = _saveChain.then((_) => _saveToBox());
+    if (_saveRunning) {
+      _savePending = true;
+      return;
+    }
+    _saveRunning = true;
+    _saveChain = _drainSaveQueue();
+  }
+
+  Future<void> _drainSaveQueue() async {
+    try {
+      do {
+        _savePending = false;
+        await _saveToBox();
+      } while (_savePending);
+    } finally {
+      _saveRunning = false;
+    }
   }
 
   /// Completes once every save scheduled so far has finished.
@@ -176,8 +250,13 @@ class LlmUsageMeter extends ChangeNotifier {
       taskType: taskType,
       sessionId: sessionId,
     );
-    _records.add(record);
-    if (_records.length > 1000) {
+    // Ids key the persisted box: keeping two in-memory records with the same
+    // id would count the spend twice until the next launch, after which only
+    // the last survives and totals silently drop (#2217). Replace instead.
+    _records.removeWhere((r) => r.id == id);
+    _insertOldestFirst(record);
+    if (_records.length > _maxRecords) {
+      // Oldest-first: the first record is the timestamp-oldest spend.
       _records.removeAt(0);
     }
     _persist();
@@ -185,6 +264,10 @@ class LlmUsageMeter extends ChangeNotifier {
     return record;
   }
 
+  /// Records, most recent first.
+  ///
+  /// [limit] caps the result: `null` or a negative value means no limit
+  /// (the common `-1` sentinel), `0` returns an empty list (#2216).
   List<LlmUsageRecord> getRecords({String? feature, int? limit, String? sessionId}) {
     var result = _records.reversed.toList();
     if (feature != null) {
@@ -193,7 +276,7 @@ class LlmUsageMeter extends ChangeNotifier {
     if (sessionId != null) {
       result = result.where((r) => r.sessionId == sessionId).toList();
     }
-    if (limit != null && limit < result.length) {
+    if (limit != null && limit >= 0 && limit < result.length) {
       result = result.take(limit).toList();
     }
     return result;
@@ -244,7 +327,7 @@ class LlmUsageMeter extends ChangeNotifier {
 
   /// Total estimated cost grouped by task type (see [LlmUsageRecord.taskType]).
   Map<String, double> getTotalCostPerTaskType() =>
-      getTotalCostPerTaskTypeSince(DateTime(1970));
+      getTotalCostPerTaskTypeSince(DateTime.utc(1970));
 
   /// Total tokens grouped by task type, counting only records timestamped at
   /// or after [since] (inclusive). Used by the rolling preparation budget so
@@ -261,7 +344,7 @@ class LlmUsageMeter extends ChangeNotifier {
 
   /// Total tokens grouped by task type.
   Map<String, int> getTotalTokensPerTaskType() =>
-      getTotalTokensPerTaskTypeSince(DateTime(1970));
+      getTotalTokensPerTaskTypeSince(DateTime.utc(1970));
 
   /// Clears all usage records from memory and persists the clear to
   /// the box via the same ordered save path as [recordUsage], so the

@@ -70,8 +70,10 @@ class LlmTask {
     'feature': feature,
     'modelId': modelId,
     'status': status.name,
-    'startTime': startTime.toIso8601String(),
-    'endTime': endTime?.toIso8601String(),
+    // Persist instants with an explicit UTC marker (#2215): an offsetless
+    // local string would be reinterpreted in whatever timezone loads it.
+    'startTime': startTime.toUtc().toIso8601String(),
+    'endTime': endTime?.toUtc().toIso8601String(),
     'tokensUsed': tokensUsed,
     'estimatedCost': estimatedCost,
     'error': error,
@@ -82,6 +84,12 @@ class LlmTask {
     'sourceId': sourceId,
   };
 
+  /// Parses a persisted task.
+  ///
+  /// Records written since #2215 carry a `Z`/offset marker and load as the
+  /// same instant on every device. Legacy records stored offsetless local
+  /// strings: [DateTime.parse] reads those in the device's current timezone
+  /// exactly once, and the next save rewrites them as UTC.
   factory LlmTask.fromJson(Map<String, dynamic> json) => LlmTask(
     id: json['id'] as String,
     feature: json['feature'] as String,

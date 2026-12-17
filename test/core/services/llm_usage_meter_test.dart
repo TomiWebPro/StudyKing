@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -74,7 +76,7 @@ void main() {
       expect(restored.inputTokens, original.inputTokens);
       expect(restored.outputTokens, original.outputTokens);
       expect(restored.cost, original.cost);
-      expect(restored.timestamp, original.timestamp);
+      expect(restored.timestamp.isAtSameMomentAs(original.timestamp), isTrue);
       expect(restored.success, original.success);
     });
 
@@ -93,6 +95,63 @@ void main() {
       final restored = LlmUsageRecord.fromJson(json);
       expect(restored.success, isFalse);
       expect(restored.cost, 0.0);
+    });
+
+    // Issue #2215: persisted timestamps must carry an explicit zone so a
+    // reload after a DST change or travel keeps the same instant.
+    test('toJson persists the timestamp in UTC with an explicit marker', () {
+      final local = DateTime(2026, 5, 19, 13, 45);
+      final record = LlmUsageRecord(
+        id: 'tz-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 1,
+        outputTokens: 1,
+        cost: 0.0,
+        timestamp: local,
+      );
+      final json = record.toJson();
+      expect(json['timestamp'], endsWith('Z'));
+      final restored = LlmUsageRecord.fromJson(json);
+      expect(restored.timestamp.isUtc, isTrue);
+      expect(restored.timestamp.isAtSameMomentAs(local), isTrue);
+    });
+
+    test('a record written in one timezone loads as the same instant in another',
+        () {
+      // The persisted string carries its offset, so the instant does not
+      // depend on the timezone of the device that parses it.
+      final json = <String, dynamic>{
+        'id': 'tz-2',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'inputTokens': 1,
+        'outputTokens': 1,
+        'cost': 0.0,
+        'timestamp': '2026-05-19T13:45:00.000+02:00',
+      };
+      final restored = LlmUsageRecord.fromJson(json);
+      expect(
+        restored.timestamp.isAtSameMomentAs(DateTime.utc(2026, 5, 19, 11, 45)),
+        isTrue,
+      );
+    });
+
+    test('legacy offsetless timestamps are read as local exactly once', () {
+      final json = <String, dynamic>{
+        'id': 'tz-legacy',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'inputTokens': 1,
+        'outputTokens': 1,
+        'cost': 0.0,
+        'timestamp': '2026-05-19T13:45:00.000',
+      };
+      final restored = LlmUsageRecord.fromJson(json);
+      expect(restored.timestamp.isUtc, isFalse);
+      expect(restored.timestamp, equals(DateTime(2026, 5, 19, 13, 45)));
+      // Re-saving migrates the record to an explicit UTC marker.
+      expect(restored.toJson()['timestamp'], endsWith('Z'));
     });
 
     test('toJson/fromJson round-trip preserves sessionId', () {
@@ -150,6 +209,13 @@ void main() {
       await meter.init();
     });
 
+    tearDown(() async {
+      // Let the meter's coalesced saves finish before the next setUp clears
+      // the shared Hive box: a late full rewrite would otherwise repopulate
+      // it and leak records into the next test.
+      await meter.persistenceComplete;
+    });
+
     test('starts empty', () {
       expect(meter.getTotalCost(), equals(0.0));
       expect(meter.getTotalTokens(), equals(0));
@@ -189,6 +255,68 @@ void main() {
       expect(reloaded.getRecords().length, 20);
       final ids = reloaded.getRecords().map((r) => r.id).toSet();
       expect(ids, containsAll(['burst-0', 'burst-10', 'burst-19']));
+    });
+
+    test('reload returns newest-first when ids sort out of timestamp order (#1935)',
+        () async {
+      final box = Hive.box(HiveBoxNames.llmUsageRecords);
+      // Hive iterates keys lexicographically: 'task_10' loads before
+      // 'task_9', although task_10 was created later and is the newer spend.
+      final older = LlmUsageRecord(
+        id: 'task_9',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 10,
+        outputTokens: 1,
+        cost: 0.0,
+        timestamp: DateTime(2026, 1, 1, 10),
+      );
+      final newer = LlmUsageRecord(
+        id: 'task_10',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 20,
+        outputTokens: 2,
+        cost: 0.0,
+        timestamp: DateTime(2026, 1, 1, 11),
+      );
+      await box.put(older.id, older.toJson());
+      await box.put(newer.id, newer.toJson());
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+      expect(reloaded.getRecords().map((r) => r.id).toList(),
+          ['task_10', 'task_9']);
+    });
+
+    test('a burst of recordUsage calls coalesces into O(N) box puts (#1980)',
+        () async {
+      final box = _RecordingBox();
+      final burstMeter = LlmUsageMeter(box: box);
+      await burstMeter.init();
+      const count = 100;
+      for (var i = 0; i < count; i++) {
+        burstMeter.recordUsage(
+          id: 'burst-$i',
+          feature: 'chat',
+          modelId: 'gpt-4',
+          inputTokens: 1,
+          outputTokens: 1,
+        );
+      }
+      await burstMeter.persistenceComplete;
+
+      // At most one running + one pending full rewrite: <= 2 * count puts,
+      // versus ~count^2/2 for a save per record.
+      expect(box.putCount, lessThanOrEqualTo(2 * count));
+      expect(box.clearCount, lessThanOrEqualTo(2));
+      expect(box.store.keys.toSet(),
+          {for (var i = 0; i < count; i++) 'burst-$i'});
+
+      final reloaded = LlmUsageMeter(box: box);
+      await reloaded.init();
+      expect(reloaded.getRecords(), hasLength(count));
+      expect(reloaded.getTotalTokens(), count * 2);
     });
 
     test('recordUsage stores unsuccessful record', () {
@@ -552,11 +680,81 @@ void main() {
       expect(meter.getRecords(limit: 0), isEmpty);
     });
 
+    test('getRecords treats a negative limit as no limit (#2216)', () {
+      meter.recordUsage(id: 'r1', feature: 'chat', modelId: 'gpt-4', inputTokens: 10, outputTokens: 5);
+      meter.recordUsage(id: 'r2', feature: 'chat', modelId: 'gpt-4', inputTokens: 10, outputTokens: 5);
+      meter.recordUsage(id: 'r3', feature: 'chat', modelId: 'gpt-4', inputTokens: 10, outputTokens: 5);
+
+      // `-1` is the common "unlimited" sentinel and must not reach
+      // Iterable.take, which asserts a non-negative count.
+      expect(meter.getRecords(limit: -1), hasLength(3));
+      expect(meter.getRecords(limit: 1), hasLength(1));
+      expect(meter.getRecords(limit: 0), isEmpty);
+    });
+
     test('enforces 1000 record cap', () {
       for (int i = 0; i < 1005; i++) {
         meter.recordUsage(id: 'r$i', feature: 'chat', modelId: 'gpt-4', inputTokens: 1, outputTokens: 1);
       }
       expect(meter.getRecords().length, lessThanOrEqualTo(1000));
+    });
+
+    test('the record cap evicts the timestamp-oldest record after a reload (#1935)',
+        () async {
+      final box = _RecordingBox();
+      final base = DateTime.utc(2025, 1, 1);
+      final seeded = <String, LlmUsageRecord>{};
+      for (var i = 0; i < 1000; i++) {
+        // Ids descend while timestamps ascend, so lexicographic box order is
+        // newest-first: a naive first-element eviction would drop the newest.
+        final id = 'task_${999 - i}';
+        seeded[id] = LlmUsageRecord(
+          id: id,
+          feature: 'chat',
+          modelId: 'gpt-4',
+          inputTokens: 1,
+          outputTokens: 1,
+          cost: 0.0,
+          timestamp: base.add(Duration(minutes: i)),
+        );
+      }
+      final boxOrder = seeded.keys.toList()..sort();
+      for (final id in boxOrder) {
+        box.store[id] = seeded[id]!.toJson();
+      }
+
+      final reloaded = LlmUsageMeter(box: box);
+      await reloaded.init();
+      reloaded.recordUsage(
+        id: 'fresh',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 1,
+        outputTokens: 1,
+      );
+
+      final ids = reloaded.getRecords().map((r) => r.id).toSet();
+      expect(ids, contains('fresh'));
+      expect(ids, contains('task_0'),
+          reason: 'the newest seeded record must survive');
+      expect(ids, isNot(contains('task_999')),
+          reason: 'the timestamp-oldest record must be evicted');
+      expect(reloaded.getRecords(), hasLength(1000));
+    });
+
+    test('duplicate ids replace instead of double-counting and survive reload (#2217)',
+        () async {
+      meter.recordUsage(id: 'dup', feature: 'chat', modelId: 'gpt-4', inputTokens: 100, outputTokens: 50);
+      meter.recordUsage(id: 'dup', feature: 'chat', modelId: 'gpt-4', inputTokens: 10, outputTokens: 5);
+
+      expect(meter.getRecords(), hasLength(1));
+      expect(meter.getTotalTokens(), 15);
+      await meter.persistenceComplete;
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+      expect(reloaded.getRecords(), hasLength(1));
+      expect(reloaded.getTotalTokens(), meter.getTotalTokens());
     });
 
     test('recordUsage stores sessionId on the record', () {
@@ -630,4 +828,80 @@ void main() {
       expect(filtered.last.id, equals('r1'));
     });
   });
+}
+
+/// Hand-written Hive box fake: counts writes so the save-coalescing test can
+/// assert a burst stays linear, and keeps contents in memory so reloads can be
+/// verified without touching real storage.
+class _RecordingBox implements Box<dynamic> {
+  final Map<dynamic, dynamic> store = {};
+  int putCount = 0;
+  int clearCount = 0;
+
+  @override
+  String get name => 'recording-box';
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  String? get path => null;
+
+  @override
+  bool get lazy => false;
+
+  @override
+  Iterable<dynamic> get keys => store.keys;
+
+  @override
+  int get length => store.length;
+
+  @override
+  bool get isEmpty => store.isEmpty;
+
+  @override
+  bool get isNotEmpty => store.isNotEmpty;
+
+  @override
+  dynamic keyAt(int index) => store.keys.elementAt(index);
+
+  @override
+  Stream<BoxEvent> watch({dynamic key}) => const Stream<BoxEvent>.empty();
+
+  @override
+  bool containsKey(dynamic key) => store.containsKey(key);
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    putCount++;
+    store[key] = value;
+  }
+
+  @override
+  Future<int> clear() async {
+    clearCount++;
+    final removed = store.length;
+    store.clear();
+    return removed;
+  }
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) =>
+      store[key] ?? defaultValue;
+
+  @override
+  dynamic getAt(int index) => store.values.elementAt(index);
+
+  @override
+  Iterable<dynamic> get values => store.values;
+
+  @override
+  Iterable<dynamic> valuesBetween({dynamic startKey, dynamic endKey}) =>
+      const [];
+
+  @override
+  Map<dynamic, dynamic> toMap() => Map<dynamic, dynamic>.of(store);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
