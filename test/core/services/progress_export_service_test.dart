@@ -168,10 +168,13 @@ class _FakeAttemptRepository implements AttemptRepository {
 
 class _FakeTopicRepository extends TopicRepository {
   final Map<String, Topic> topics = {};
+  final Set<String> failing = {};
 
   @override
-  Future<Result<Topic?>> get(String key) async =>
-      Result.success(topics[key]);
+  Future<Result<Topic?>> get(String key) async {
+    if (failing.contains(key)) return Result.failure('topic lookup failed');
+    return Result.success(topics[key]);
+  }
 }
 
 class _FakeStudyProgressTracker implements StudyProgressTracker {
@@ -738,7 +741,8 @@ void main() {
       const topicId = 'topic_1700000000000_1';
       final unlockedAt = DateTime(2026, 1, 15, 10, 30);
 
-      ProgressExportService serviceWithTopics(Map<String, Topic> topics) {
+      ProgressExportService serviceWithTopics(Map<String, Topic> topics,
+          {Set<String> failing = const {}}) {
         mockTracker.overallStats = {
           'totalAttempts': 10, 'correctAttempts': 7, 'accuracy': 0.7,
           'avgTimePerQuestion': 30.0, 'totalStudyTimeHours': 5.0,
@@ -766,7 +770,8 @@ void main() {
           masteryService: mockMastery,
           attemptRepo: mockAttemptRepo,
           topicRepository: _FakeTopicRepository()
-            ..topics.addAll(topics),
+            ..topics.addAll(topics)
+            ..failing.addAll(failing),
         );
       }
 
@@ -792,6 +797,31 @@ void main() {
       test('Topic column falls back to the raw id only when the lookup '
           'misses', () async {
         final svc = serviceWithTopics({});
+        final bytes = await svc.exportComprehensivePDF('student1', l10n);
+        expect(bytes.isSuccess, isTrue);
+        final rendered = _extractPdfStrings(bytes.data!);
+        expect(rendered.any((s) => s.contains(topicId)), isTrue);
+      });
+
+      test('Topic column keeps the raw id when the lookup fails', () async {
+        final svc = serviceWithTopics({}, failing: {topicId});
+        final bytes = await svc.exportComprehensivePDF('student1', l10n);
+        expect(bytes.isSuccess, isTrue);
+        final rendered = _extractPdfStrings(bytes.data!);
+        expect(rendered.any((s) => s.contains(topicId)), isTrue);
+      });
+
+      test('Topic column keeps the raw id when the topic title is empty',
+          () async {
+        final svc = serviceWithTopics({
+          topicId: Topic(
+            id: topicId,
+            subjectId: 'subject-1',
+            title: '',
+            description: '',
+            syllabusText: '',
+          ),
+        });
         final bytes = await svc.exportComprehensivePDF('student1', l10n);
         expect(bytes.isSuccess, isTrue);
         final rendered = _extractPdfStrings(bytes.data!);
