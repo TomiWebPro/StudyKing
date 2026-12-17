@@ -444,11 +444,15 @@ void main() {
     });
 
     test('getTotalCost sums all records', () {
-      meter.recordUsage(id: 'r1', feature: 'chat', modelId: 'gpt-4', inputTokens: 100, outputTokens: 50);
-      meter.recordUsage(id: 'r2', feature: 'chat', modelId: 'gpt-4', inputTokens: 50, outputTokens: 25);
+      final first = meter.recordUsage(id: 'r1', feature: 'chat', modelId: 'gpt-4', inputTokens: 100, outputTokens: 50);
+      final second = meter.recordUsage(id: 'r2', feature: 'chat', modelId: 'gpt-4', inputTokens: 50, outputTokens: 25);
 
       final total = meter.getTotalCost();
-      expect(total, greaterThan(meter.getTotalCostPerFeature()['chat']! - total));
+      // The exact sum of both records, not a tautology: dropping either
+      // record (or double-counting one) breaks this.
+      expect(total, closeTo(first.cost + second.cost, 1e-12));
+      expect(total, closeTo(meter.getTotalCostPerFeature()['chat']!, 1e-12));
+      expect(total, greaterThan(0));
     });
 
     test('getTotalTokens sums all records', () {
