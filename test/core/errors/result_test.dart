@@ -151,6 +151,30 @@ void main() {
     });
   });
 
+  group('Result<T> - cause', () {
+    test('failure carries an optional structured cause', () {
+      final cause = StateError('partial write');
+      final result = Result<int>.failure('boom', cause: cause);
+      expect(result.isFailure, isTrue);
+      expect(result.cause, same(cause));
+    });
+
+    test('failure without a cause leaves it null', () {
+      expect(Result<int>.failure('boom').cause, isNull);
+    });
+
+    test('success never has a cause', () {
+      expect(Result<int>.success(1).cause, isNull);
+    });
+
+    test('map preserves the failure cause', () {
+      final cause = StateError('partial write');
+      final mapped = Result<int>.failure('boom', cause: cause).map((v) => '$v');
+      expect(mapped.isFailure, isTrue);
+      expect(mapped.cause, same(cause));
+    });
+  });
+
   group('Result.capture', () {
     test('returns success when async block succeeds', () async {
       final result = await Result.capture(() async => 42);

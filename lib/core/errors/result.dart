@@ -9,12 +9,17 @@ sealed class Result<T> {
   final T? data;
   final String? error;
 
+  /// Optional structured detail for a failure, when a message alone cannot
+  /// express what happened (for example a write that was only partially
+  /// applied and must not be retried). Null for ordinary failures.
+  final Object? cause;
+
   static final Logger _logger = const Logger('Result');
 
-  const Result({this.data, this.error});
+  const Result({this.data, this.error, this.cause});
 
   factory Result.success(T data) = SuccessResult<T>;
-  factory Result.failure(String? error) = FailureResult<T>;
+  factory Result.failure(String? error, {Object? cause}) = FailureResult<T>;
 
   bool get isSuccess => this is SuccessResult<T>;
   bool get isFailure => this is FailureResult<T>;
@@ -44,7 +49,7 @@ sealed class Result<T> {
     if (this is SuccessResult<T>) {
       return Result.success(transform(data as T));
     }
-    return Result.failure(error);
+    return Result.failure(error, cause: cause);
   }
 
   static Future<Result<T>> capture<T>(Future<T> Function() block, {String? context}) async {
@@ -75,7 +80,7 @@ class SuccessResult<T> extends Result<T> {
 }
 
 class FailureResult<T> extends Result<T> {
-  const FailureResult(String? error) : super(error: error);
+  const FailureResult(String? error, {super.cause}) : super(error: error);
 }
 
 /// A read that succeeded overall but could not decode every record.

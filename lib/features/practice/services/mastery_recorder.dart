@@ -26,6 +26,47 @@ class RichAttemptOutcome {
   });
 }
 
+/// Failure cause attached to a [MasteryRecorder] [Result] when the
+/// authoritative mastery write was persisted but a follow-up write failed.
+///
+/// Such a write is *not* safely retryable: the mastery graph (which owns the
+/// SM-2 next review) has already advanced, so recording the same answer
+/// again would count it twice. Callers must surface the error without
+/// offering a retry; [MasteryRecordOutcomeX.masteryOutcome] classifies the
+/// result for them.
+class MasteryPartialFailure {
+  const MasteryPartialFailure(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Truthful outcome of a [MasteryRecorder] write.
+enum MasteryRecordOutcome {
+  /// Every write persisted; the answer was recorded exactly once.
+  recorded,
+
+  /// Nothing was persisted; retrying the same answer is safe.
+  retryableFailure,
+
+  /// The mastery write committed but a follow-up write failed. Retrying
+  /// would advance mastery/SM-2 a second time, so callers must not retry.
+  partialNonRetryable,
+}
+
+extension MasteryRecordOutcomeX on Result<void> {
+  /// Classifies this result so a partial write is never mistaken for a clean
+  /// failure that can be retried.
+  MasteryRecordOutcome get masteryOutcome {
+    if (isSuccess) return MasteryRecordOutcome.recorded;
+    return cause is MasteryPartialFailure
+        ? MasteryRecordOutcome.partialNonRetryable
+        : MasteryRecordOutcome.retryableFailure;
+  }
+}
+
 class MasteryRecorder {
   static final Logger _logger = const Logger('MasteryRecorder');
   final MasteryGraphService _masteryGraphService;
@@ -143,7 +184,7 @@ class MasteryRecorder {
       timestamp: timestamp,
     );
     if (recordResult.isFailure) {
-      return Result.failure(recordResult.error);
+      return Result.failure(recordResult.error, cause: recordResult.cause);
     }
 
     return Result.success(RichAttemptOutcome(
@@ -188,78 +229,48 @@ class MasteryRecorder {
     DateTime? timestamp,
   }) async {
     final now = timestamp ?? DateTime.now();
-    StudentAttempt? attempt;
 
+    // Phase 1: read + pure SM-2 computation. Nothing is persisted here, so
+    // any failure is retry-safe.
+    final Question question;
+    final SM2Result srResult;
     try {
       final questionResult = await _questionRepo.get(questionId);
-      final question = questionResult.data;
-      if (question == null) {
+      if (questionResult.isFailure) {
+        return Result.failure(
+          questionResult.error ?? 'Question_not_found: $questionId',
+        );
+      }
+      final loaded = questionResult.data;
+      if (loaded == null) {
         return Result.failure('Question_not_found: $questionId');
       }
-
+      question = loaded;
       final grade = _srEngine.mapConfidenceToGrade(
         isCorrect: isCorrect,
         confidence: confidence,
       );
-      final currentSrData = _deserializeSrData(question.srDataJson);
-      final srResult = _srEngine.scheduleReview(
+      srResult = _srEngine.scheduleReview(
         questionId: questionId,
         grade: grade,
-        currentData: currentSrData,
+        currentData: _deserializeSrData(question.srDataJson),
         now: now,
       );
-
-      attempt = StudentAttempt(
-        id: '${questionId}_${now.millisecondsSinceEpoch}',
-        studentId: studentId,
-        questionId: questionId,
-        subjectId: subjectId,
-        isCorrect: isCorrect,
-        timeSpentMs: timeSpentMs,
-        confidence: confidence,
-        timestamp: now,
-        userAnswer: userAnswer,
+    } catch (e, stackTrace) {
+      _logger.w(
+        'Failed to prepare attempt for question $questionId',
+        e,
+        stackTrace,
       );
-      final attemptResult = await _attemptRepo.create(attempt);
-      if (attemptResult.isFailure) {
-        _logger.w(
-          'Failed to persist attempt for question $questionId',
-          attemptResult.error,
-        );
-        return Result.failure(attemptResult.error);
-      }
+      return Result.failure(e.toString());
+    }
 
-      // Save the SM-2 payload before the mastery graph write. If this
-      // save fails, no mastery state has been touched yet, so deleting
-      // the just-created attempt makes the failure fully retry-safe.
-      final updatedQuestion = question.copyWith(
-        nextReview: srResult.nextReview,
-        srDataJson: _serializeSrData(srResult.updatedData),
-      );
-      final questionSaveResult = await _questionRepo.save(
-        questionId,
-        updatedQuestion,
-      );
-      if (questionSaveResult.isFailure) {
-        _logger.w(
-          'Failed to update spaced-repetition data for question $questionId',
-          questionSaveResult.error,
-        );
-        if (await _deleteAttempt(attempt.id)) {
-          return Result.failure(questionSaveResult.error);
-        }
-        // Compensation failed: the attempt is persisted, so report
-        // success rather than inviting a retry that stores it twice.
-        _logger.w(
-          'Attempt for question $questionId persisted but spaced-repetition save failed and compensation delete failed; treating attempt as unit of success',
-          questionSaveResult.error,
-        );
-        return Result.success(null);
-      }
-
-      // Single authoritative mastery write: the graph service applies
-      // the topic and question updates (including the SM-2 next review)
-      // exactly once for this answer.
+    // Phase 2: the authoritative mastery write is the commit point of this
+    // unit of work. It owns SM-2 (the question mastery state stores the next
+    // review) and applies the topic/question updates exactly once for this
+    // answer. Nothing has been persisted before it, so a failure or throw
+    // here leaves nothing to restore and the caller may safely retry.
+    try {
       final masteryResult = await _masteryGraphService.recordAttempt(
         studentId: studentId,
         topicId: topicId,
@@ -275,43 +286,85 @@ class MasteryRecorder {
         _logger.w(
           'MasteryGraphService.recordAttempt failed: ${masteryResult.error}',
         );
-        final deleted = await _deleteAttempt(attempt.id);
-        final restoredResult = await _questionRepo.save(questionId, question);
-        if (deleted && restoredResult.isSuccess) {
-          return Result.failure(masteryResult.error);
-        }
-        // Compensation incomplete: do not invite a blind retry, which
-        // would store a second attempt and advance SM-2 again.
-        _logger.w(
-          'Attempt for question $questionId persisted but mastery write failed and compensation was incomplete (deleted: $deleted, question restored: ${restoredResult.isSuccess}); treating attempt as unit of success',
-          masteryResult.error,
-        );
-        return Result.success(null);
+        return Result.failure(masteryResult.error);
       }
-
-      // Variant-family aggregation: a family is one concept, so once enough
-      // distinct variants are demonstrated the concept-level verdict must
-      // reach the base question too (#2100).
-      await _aggregateVariantFamilyMastery(
-        studentId: studentId,
-        question: question,
+    } catch (e, stackTrace) {
+      _logger.w(
+        'Mastery write threw for question $questionId; nothing persisted, retry is safe',
+        e,
+        stackTrace,
       );
-
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('MasteryRecorder.recordAttempt failed', e);
-      if (attempt != null && await _deleteAttempt(attempt.id)) {
-        return Result.failure(e.toString());
-      }
-      if (attempt != null) {
-        _logger.w(
-          'Attempt persisted but a later step threw and compensation delete failed; treating attempt as unit of success',
-          e,
-        );
-        return Result.success(null);
-      }
       return Result.failure(e.toString());
     }
+
+    // Phase 3: follow-up writes after the commit point. A failure here is a
+    // partial write - mastery (and the SM-2 next review it owns) already
+    // advanced - so it is reported as non-retryable instead of success.
+    try {
+      final attempt = StudentAttempt(
+        id: '${questionId}_${now.millisecondsSinceEpoch}',
+        studentId: studentId,
+        questionId: questionId,
+        subjectId: subjectId,
+        isCorrect: isCorrect,
+        timeSpentMs: timeSpentMs,
+        confidence: confidence,
+        timestamp: now,
+        userAnswer: userAnswer,
+      );
+      final attemptResult = await _attemptRepo.create(attempt);
+      if (attemptResult.isFailure) {
+        return _partialFailure(
+          'Attempt write failed after mastery commit for question $questionId',
+          attemptResult.error,
+        );
+      }
+
+      final updatedQuestion = question.copyWith(
+        nextReview: srResult.nextReview,
+        srDataJson: _serializeSrData(srResult.updatedData),
+      );
+      final questionSaveResult = await _questionRepo.save(
+        questionId,
+        updatedQuestion,
+      );
+      if (questionSaveResult.isFailure) {
+        return _partialFailure(
+          'SM-2 payload save failed after mastery commit for question $questionId',
+          questionSaveResult.error,
+        );
+      }
+    } catch (e, stackTrace) {
+      _logger.w(
+        'Follow-up write threw after mastery commit for question $questionId',
+        e,
+        stackTrace,
+      );
+      return Result.failure(
+        'Follow-up write threw after mastery commit for question $questionId: $e',
+        cause: MasteryPartialFailure(e.toString()),
+      );
+    }
+
+    // Variant-family aggregation: a family is one concept, so once enough
+    // distinct variants are demonstrated the concept-level verdict must
+    // reach the base question too (#2100).
+    await _aggregateVariantFamilyMastery(
+      studentId: studentId,
+      question: question,
+    );
+
+    return Result.success(null);
+  }
+
+  /// Reports a write that committed mastery but failed a follow-up step.
+  ///
+  /// Never returns success: the [MasteryPartialFailure] cause tells callers
+  /// that a retry would advance mastery/SM-2 a second time.
+  Result<void> _partialFailure(String message, String? detail) {
+    final error = detail == null ? message : '$message: $detail';
+    _logger.w(error);
+    return Result.failure(error, cause: MasteryPartialFailure(error));
   }
 
   /// Re-aggregates a variant family's per-variant mastery through
@@ -405,22 +458,6 @@ class MasteryRecorder {
         'Variant concept-mastery aggregation failed for ${question.id}',
         e,
       );
-    }
-  }
-
-  Future<bool> _deleteAttempt(String attemptId) async {
-    try {
-      final result = await _attemptRepo.delete(attemptId);
-      if (result.isFailure) {
-        _logger.w(
-          'Failed to delete attempt $attemptId during compensation',
-          result.error,
-        );
-      }
-      return result.isSuccess;
-    } catch (e) {
-      _logger.w('Failed to delete attempt $attemptId during compensation', e);
-      return false;
     }
   }
 
