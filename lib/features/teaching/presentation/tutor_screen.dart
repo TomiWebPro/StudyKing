@@ -376,6 +376,9 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         setState(() => _elapsedMinutes++);
         final manager = _manager;
         if (_elapsedMinutes >= _plannedDurationMinutes && manager != null) {
+          // Enter the closing phase exactly once: stop the per-minute ticks
+          // so they cannot re-arm the grace timer after it fired (#2174).
+          _timer?.cancel();
           manager.transitionToClosing();
           _startClosingGraceTimer();
         }

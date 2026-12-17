@@ -2511,6 +2511,36 @@ void main() {
         expect(masteryService.recordedAttempts, isEmpty);
       });
 
+      test('unregisters the token-usage listener when the lesson ends (#2182)',
+          () async {
+        final manager = (await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        final tokensBefore = manager.totalTokensUsed;
+        llmService.dispatchTokenUsage(
+          10,
+          5,
+          'test-model',
+          sessionId: manager.sessionId,
+        );
+        expect(manager.totalTokensUsed, equals(tokensBefore + 15));
+
+        await tutorService.endLesson();
+
+        // The ended lesson's manager no longer listens on the shared service.
+        llmService.dispatchTokenUsage(
+          100,
+          100,
+          'test-model',
+          sessionId: manager.sessionId,
+        );
+        expect(manager.totalTokensUsed, equals(tokensBefore + 15));
+      });
+
       test(
           'overlapping end calls persist and record the lesson exactly once '
           '(#643)', () async {
