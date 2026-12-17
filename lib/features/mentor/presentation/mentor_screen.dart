@@ -57,6 +57,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   final List<ChatMessageData> _messages = [];
   StreamSubscription<String>? _voiceSubscription;
   bool _isSending = false;
+  bool _isLoadingReport = false;
   bool _voiceOutputEnabled = false;
   bool _isInitialized = false;
   bool _initError = false;
@@ -797,12 +798,18 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           final voiceResult = await voiceService.startListening(
             localeName: l10n.localeName,
           );
-          if (voiceResult.isFailure && mounted) {
+          // startListening awaits engine/mic initialization, which can take
+          // arbitrarily long. The screen may be disposed meanwhile (tab
+          // switch), and subscribing then would leak a listener onto a dead
+          // State and write to the disposed text controller (#2371).
+          if (!mounted) return;
+          if (voiceResult.isFailure) {
             ScaffoldMessenger.maybeOf(context)?.showSnackBar(
               SnackBar(
                 content: Text(voiceResult.error ?? 'Failed to start listening'),
               ),
             );
+            return;
           }
           _voiceSubscription?.cancel();
           _voiceSubscription = voiceService.transcribedText.listen((text) {
@@ -811,7 +818,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
               TextPosition(offset: text.length),
             );
           });
-          if (mounted) setState(() {});
+          setState(() {});
         }
       },
     );
@@ -840,7 +847,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           AppBarAction(
             Icons.analytics_outlined,
             l10n.progressReport,
-            _showProgressReport,
+            _isLoadingReport ? null : _showProgressReport,
             primary: true,
           ),
           if (_isInitialized)
@@ -1402,7 +1409,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   }
 
   Future<void> _showProgressReport() async {
-    if (!_isInitialized) return;
+    if (!_isInitialized || _isLoadingReport) return;
+    setState(() => _isLoadingReport = true);
 
     final l10n = _localizations(context);
     try {
@@ -1427,7 +1435,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       if (!mounted) return;
 
       try {
-        showDialog(
+        await showDialog<void>(
           context: context,
           builder: (ctx) {
             final theme = Theme.of(ctx);
@@ -1732,6 +1740,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           ),
         );
       }
+    } finally {
+      if (mounted) setState(() => _isLoadingReport = false);
     }
   }
 
