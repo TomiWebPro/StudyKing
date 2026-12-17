@@ -97,6 +97,53 @@ void main() {
       expect(score, lessThan(1.0));
     });
 
+    test('minutes-only record meeting planned minutes is not low adherence', () {
+      // Focus mode records minutes only; the unreported question count must
+      // not be scored as zero (#1938).
+      final score = calculateAdherenceScore(
+        plannedQuestions: 15,
+        actualQuestions: 0,
+        plannedMinutes: 60,
+        actualMinutes: 60,
+      );
+      expect(score, greaterThanOrEqualTo(0.5));
+      expect(score, 1.0);
+    });
+
+    test('minutes-only record at half the planned minutes scores 0.5', () {
+      final score = calculateAdherenceScore(
+        plannedQuestions: 15,
+        actualQuestions: 0,
+        plannedMinutes: 60,
+        actualMinutes: 30,
+      );
+      expect(score, closeTo(0.5, 1e-9));
+    });
+
+    test(
+      'questions-only record meeting planned questions is not dragged down '
+      'by missing minutes',
+      () {
+        final score = calculateAdherenceScore(
+          plannedQuestions: 15,
+          actualQuestions: 15,
+          plannedMinutes: 60,
+          actualMinutes: 0,
+        );
+        expect(score, 1.0);
+      },
+    );
+
+    test('zero actuals on both dimensions still score zero', () {
+      final score = calculateAdherenceScore(
+        plannedQuestions: 15,
+        actualQuestions: 0,
+        plannedMinutes: 60,
+        actualMinutes: 0,
+      );
+      expect(score, 0.0);
+    });
+
     test('score is symmetric when swapping positive values', () {
       final score1 = calculateAdherenceScore(
         plannedQuestions: 10,

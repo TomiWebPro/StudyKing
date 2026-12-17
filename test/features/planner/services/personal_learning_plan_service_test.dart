@@ -443,6 +443,22 @@ void main() {
       expect(config.includeRestDays, isTrue);
       expect(config.restDayFrequency, equals(3));
     });
+
+    test('clamps planDurationDays to the supported range', () {
+      // One DailyPlan is built and persisted per day, so a huge value must
+      // never reach generation (#2128).
+      final oversized = PlanGenerationConfig(planDurationDays: 100000);
+      expect(
+        oversized.planDurationDays,
+        equals(PlanGenerationConfig.maxPlanDurationDays),
+      );
+
+      final nonPositive = PlanGenerationConfig(planDurationDays: 0);
+      expect(nonPositive.planDurationDays, equals(1));
+
+      final inRange = PlanGenerationConfig(planDurationDays: 30);
+      expect(inRange.planDurationDays, equals(30));
+    });
   });
 
   group('PersonalLearningPlanService', () {

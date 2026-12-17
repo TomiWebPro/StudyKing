@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
@@ -13,11 +15,27 @@ import 'package:studyking/features/planner/presentation/widgets/study_plan_tab.d
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../helpers/locale_switch_harness.dart';
 
 class _FakePlannerService extends PlannerService {
   _FakePlannerService() : super(lessonAgentService: null, localeName: 'en');
+
+  int generatePlanCalls = 0;
+  int? lastDaysValue;
+
+  @override
+  Future<Result<PersonalLearningPlan?>> generatePlan({
+    required String course,
+    required int daysValue,
+    required int hoursValue,
+    String? name,
+  }) async {
+    generatePlanCalls++;
+    lastDaysValue = daysValue;
+    return Result.success(null);
+  }
 
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
@@ -55,12 +73,20 @@ class _FakePlannerService extends PlannerService {
   }
 }
 
-Widget buildApp(Widget widget, {SubjectRepository? subjects}) {
+Widget buildApp(
+  Widget widget, {
+  SubjectRepository? subjects,
+  TopicRepository? topics,
+  PlannerService? plannerService,
+}) {
   return ProviderScope(
     overrides: [
-      plannerServiceProvider.overrideWithValue(_FakePlannerService()),
+      plannerServiceProvider.overrideWithValue(
+        plannerService ?? _FakePlannerService(),
+      ),
       if (subjects != null)
         subjectRepositoryProvider.overrideWithValue(subjects),
+      if (topics != null) topicRepositoryProvider.overrideWithValue(topics),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -79,6 +105,23 @@ class _SubjectList extends SubjectRepository {
   Future<Result<List<Subject>>> getAll() async => Result.success([
     Subject(id: 's', name: 'Algebra', topicIds: [], createdAt: DateTime(2026)),
   ]);
+}
+
+class _TopicList extends TopicRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async =>
+      Result.success([
+        Topic(
+          id: 't1',
+          subjectId: subjectId,
+          title: 'Topic 1',
+          description: '',
+          syllabusText: '',
+        ),
+      ]);
 }
 
 class _RecoveringSubjectRepository extends SubjectRepository {
@@ -175,6 +218,39 @@ void main() {
       await tester.pumpWidget(buildApp(const StudyPlanTab()));
 
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('rejects plan lengths above the cap, accepts the boundary', (
+      tester,
+    ) async {
+      final planner = _FakePlannerService();
+      await tester.pumpWidget(
+        buildApp(
+          const StudyPlanTab(),
+          subjects: _SubjectList(),
+          topics: _TopicList(),
+          plannerService: planner,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final fields = find.byWidgetPredicate(
+        (w) => w is TextField && w.keyboardType == TextInputType.number,
+      );
+      await tester.enterText(fields.first, '366');
+      await tester.enterText(fields.last, '2');
+      await tester.tap(find.text('Generate Plan'));
+      await tester.pumpAndSettle();
+
+      expect(planner.generatePlanCalls, 0);
+      expect(find.text('Enter at most 365 days'), findsOneWidget);
+
+      await tester.enterText(fields.first, '365');
+      await tester.tap(find.text('Generate Plan'));
+      await tester.pumpAndSettle();
+
+      expect(planner.generatePlanCalls, 1);
+      expect(planner.lastDaysValue, 365);
     });
   });
 

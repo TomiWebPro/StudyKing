@@ -28,6 +28,11 @@ import 'package:studyking/features/planner/services/planner_advisor_strategy.dar
 import 'package:studyking/features/planner/services/redistribution_window.dart';
 
 class PlanGenerationConfig {
+  /// Upper bound on plan length. One `DailyPlan` is built and persisted per
+  /// day, so an unbounded value (a typo like 100000) freezes the UI and
+  /// writes a huge plan record (#2128).
+  static const int maxPlanDurationDays = 365;
+
   final int planDurationDays;
   final int targetQuestionsPerDay;
   final double targetMinutesPerDay;
@@ -37,14 +42,14 @@ class PlanGenerationConfig {
   final int restDayFrequency;
 
   PlanGenerationConfig({
-    this.planDurationDays = defaultPlanDurationDays,
+    int planDurationDays = defaultPlanDurationDays,
     this.targetQuestionsPerDay = defaultQuestionsPerDay,
     this.targetMinutesPerDay = defaultMinutesPerDay,
     this.masteryThreshold = defaultMasteryThreshold,
     this.maxQuestionsPerTopic = defaultMaxQuestionsPerTopic,
     this.includeRestDays = false,
     this.restDayFrequency = defaultPlanDurationDays,
-  });
+  }) : planDurationDays = planDurationDays.clamp(1, maxPlanDurationDays);
 }
 
 class PersonalLearningPlanService {

@@ -11,6 +11,7 @@ import 'package:studyking/features/subjects/providers/subject_repository_provide
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
+import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
@@ -196,6 +197,7 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
         daysValue == null ||
         hoursValue == null ||
         daysValue <= 0 ||
+        daysValue > PlanGenerationConfig.maxPlanDurationDays ||
         hoursValue <= 0 ||
         hoursValue > 24) {
       setState(() => _showValidation = true);
@@ -474,8 +476,13 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
                   required bool days,
                 }) {
                   final number = int.tryParse(controller.text);
-                  final invalid =
-                      number == null || number < 1 || (!days && number > 24);
+                  final daysOverLimit = days &&
+                      number != null &&
+                      number > PlanGenerationConfig.maxPlanDurationDays;
+                  final invalid = number == null ||
+                      number < 1 ||
+                      daysOverLimit ||
+                      (!days && number > 24);
                   return TextField(
                     controller: controller,
                     keyboardType: TextInputType.number,
@@ -488,7 +495,13 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
                       helperMaxLines: 4,
                       errorMaxLines: 4,
                       errorText: _showValidation && invalid
-                          ? (days ? l10n.positiveDays : l10n.validHours)
+                          ? (days
+                              ? (daysOverLimit
+                                  ? l10n.maxDays(
+                                      PlanGenerationConfig.maxPlanDurationDays,
+                                    )
+                                  : l10n.positiveDays)
+                              : l10n.validHours)
                           : null,
                     ),
                   );

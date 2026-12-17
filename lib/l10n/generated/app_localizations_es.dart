@@ -62,6 +62,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get positiveDays => 'Ingrese al menos un día';
 
   @override
+  String maxDays(int max) {
+    return 'Ingrese como máximo $max días';
+  }
+
+  @override
   String get hoursHelper => 'Horas por día (1‑24)';
 
   @override
