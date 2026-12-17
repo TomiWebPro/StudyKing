@@ -1365,8 +1365,10 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
     try {
+      // The task prelude runs inside the try (#1492): if _beginTask throws
+      // the persisted task must be failed/cancelled, never left `running`.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final url = _openRouterUrl;
@@ -1459,8 +1461,6 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
-
     // Hoisted above try so the catch block can meter partial output when
     // the stream fails mid-way (#389).
     String fullContent = '';
@@ -1469,6 +1469,9 @@ class LlmService {
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
+      // The task prelude is part of that setup (#1492): a _beginTask throw
+      // must not escape before the finally that cancels the task.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final url = _openRouterUrl;
@@ -1638,8 +1641,10 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
     try {
+      // The task prelude runs inside the try (#1492): if _beginTask throws
+      // the persisted task must be failed/cancelled, never left `running`.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
@@ -1739,8 +1744,6 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
-
     // Hoisted above try so the catch block can meter partial output when
     // the stream fails mid-way (#389).
     String fullContent = '';
@@ -1751,6 +1754,9 @@ class LlmService {
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
+      // The task prelude is part of that setup (#1492): a _beginTask throw
+      // must not escape before the finally that cancels the task.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
@@ -1922,8 +1928,10 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
     try {
+      // The task prelude runs inside the try (#1492): if _beginTask throws
+      // the persisted task must be failed/cancelled, never left `running`.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
@@ -2012,8 +2020,6 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
-
     // Hoisted above try so the catch block can meter partial output when
     // the stream fails mid-way (#389).
     String fullContent = '';
@@ -2022,6 +2028,9 @@ class LlmService {
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
+      // The task prelude is part of that setup (#1492): a _beginTask throw
+      // must not escape before the finally that cancels the task.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);

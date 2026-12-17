@@ -1384,7 +1384,15 @@ class _PdfParser {
         if (src1 is String && src2 is String) {
           final first = srcCode(src1);
           final last = srcCode(src2);
-          if (dst is String) {
+          if (last < first) {
+            // A reversed range is malformed (#1390): expanding it is
+            // meaningless and its negative span would otherwise *grow* the
+            // bfrange budget below, so log the skip and keep the budget.
+            PdfExtractor._logger.w(
+              'ToUnicode bfrange <$src1>..<$src2> is reversed '
+              '(last < first); skipping',
+            );
+          } else if (dst is String) {
             final units = _cmapDstUnits(dst);
             if (units.isNotEmpty) {
               // Cap total bfrange expansion (#2317): a malformed range

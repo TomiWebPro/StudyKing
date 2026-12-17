@@ -50,6 +50,11 @@ class FakeStudentIdService extends StudentIdService {
 
 class FakePlanAdherenceRepository extends PlanAdherenceRepository {
   final List<PlanAdherenceModel> records;
+
+  /// When true, [getByDateRange] returns a failure instead of records,
+  /// mirroring an unreadable Hive box.
+  bool failOnGetByDateRange = false;
+
   FakePlanAdherenceRepository([this.records = const []]);
 
   @override
@@ -61,6 +66,9 @@ class FakePlanAdherenceRepository extends PlanAdherenceRepository {
     DateTime start,
     DateTime end,
   ) async {
+    if (failOnGetByDateRange) {
+      return Result.failure('adherence box unavailable');
+    }
     final filtered = records
         .where((r) =>
             r.studentId == studentId &&
@@ -150,6 +158,10 @@ class FakeMasteryGraphService extends MasteryGraphService {
 
 class FakeQuestionRepository extends QuestionRepository {
   List<Question> _all;
+
+  /// When non-null, every question read returns this failure.
+  String? failure;
+
   FakeQuestionRepository([this._all = const []]);
 
   void setQuestions(List<Question> questions) => _all = questions;
@@ -158,11 +170,18 @@ class FakeQuestionRepository extends QuestionRepository {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<List<Question>>> getBySubject(String subjectId) async =>
-      Result.success(_all.where((q) => q.subjectId == subjectId).toList());
+  Future<Result<List<Question>>> getBySubject(String subjectId) async {
+    final failure = this.failure;
+    if (failure != null) return Result.failure(failure);
+    return Result.success(_all.where((q) => q.subjectId == subjectId).toList());
+  }
 
   @override
-  Future<Result<List<Question>>> getAll() async => Result.success(_all);
+  Future<Result<List<Question>>> getAll() async {
+    final failure = this.failure;
+    if (failure != null) return Result.failure(failure);
+    return Result.success(_all);
+  }
 }
 
 class FakeAttemptRepository extends AttemptRepository {
@@ -180,15 +199,21 @@ class FakeAttemptRepository extends AttemptRepository {
 class FakeStudyProgressTracker extends StudyProgressTracker {
   Map<String, dynamic> overallStats;
 
+  /// When non-null, [getOverallStats] returns this failure.
+  String? failure;
+
   FakeStudyProgressTracker(AppLocalizations l10n,
-      [this.overallStats = const {}])
+      [this.overallStats = const {}, this.failure])
       : super(attemptRepo: FakeAttemptRepository(), l10n: l10n);
 
   @override
   Future<Result<Map<String, dynamic>>> getOverallStats(
     String studentId,
-  ) async =>
-      Result.success(overallStats);
+  ) async {
+    final failure = this.failure;
+    if (failure != null) return Result.failure(failure);
+    return Result.success(overallStats);
+  }
 }
 
 class FakeLessonRepository extends LessonRepository {
@@ -327,6 +352,11 @@ class FakePlannerService extends PlannerService {
           localeName: 'en',
         );
 
+  /// Variant that injects the topic store used by tools resolving
+  /// LLM-supplied topic ids (ScheduleLessonTool).
+  FakePlannerService.withTopics({this.plan, super.topicRepository})
+      : super(localeName: 'en');
+
   @override
   Future<Result<PersonalLearningPlan?>> generatePlan({
     required String course,
@@ -445,7 +475,11 @@ class FakePlannerService extends PlannerService {
 
 class FakeSpacedRepetitionService extends SpacedRepetitionService {
   List<Question> dueQuestions;
-  FakeSpacedRepetitionService(this.dueQuestions)
+
+  /// When non-null, [getPracticeQuestions] returns this failure.
+  String? failure;
+
+  FakeSpacedRepetitionService(this.dueQuestions, {this.failure})
       : super(
           questionRepo: FakeQuestionRepository(),
           attemptRepo: FakeAttemptRepository(),
@@ -454,8 +488,11 @@ class FakeSpacedRepetitionService extends SpacedRepetitionService {
   @override
   Future<Result<List<Question>>> getPracticeQuestions(
     String subjectId,
-  ) async =>
-      Result.success(dueQuestions);
+  ) async {
+    final failure = this.failure;
+    if (failure != null) return Result.failure(failure);
+    return Result.success(dueQuestions);
+  }
 }
 
 class FakeReadinessScorer extends ReadinessScorer {

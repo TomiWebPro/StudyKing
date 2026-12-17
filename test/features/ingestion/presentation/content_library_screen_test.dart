@@ -230,6 +230,47 @@ void main() {
       expect(find.text('Chemistry'), findsOneWidget);
     });
 
+    testWidgets('upload date sort orders by createdAt, not id (#1395)', (tester) async {
+      // Id order ('src_z' < 'src_a') is the opposite of the createdAt
+      // order, so an id-based sort would put the older upload first.
+      final sources = [
+        Source(
+          id: 'src_z',
+          title: 'Older Upload',
+          type: SourceType.pdf,
+          subjectId: 'sub1',
+          studentId: 'stu1',
+          processingStatus: 'completed',
+          createdAt: DateTime(2024, 1, 15),
+        ),
+        Source(
+          id: 'src_a',
+          title: 'Newer Upload',
+          type: SourceType.pdf,
+          subjectId: 'sub1',
+          studentId: 'stu1',
+          processingStatus: 'completed',
+          createdAt: DateTime(2024, 6, 20),
+        ),
+      ];
+      final sourceRepo = _FakeSourceRepo(sources);
+      final subjectRepo = _FakeSubjectRepo(subjects);
+
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: sourceRepo,
+        subjectRepo: subjectRepo,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // Default sort is Upload date descending: the newest source must be
+      // on top even though its id sorts before the older one's.
+      final newerY = tester.getTopLeft(find.text('Newer Upload')).dy;
+      final olderY = tester.getTopLeft(find.text('Older Upload')).dy;
+      expect(newerY, lessThan(olderY));
+    });
+
     testWidgets('renders empty state when no sources exist', (tester) async {
       final sourceRepo = _FakeSourceRepo([]);
       final subjectRepo = _FakeSubjectRepo([]);

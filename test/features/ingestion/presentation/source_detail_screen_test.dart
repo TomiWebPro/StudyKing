@@ -904,6 +904,37 @@ void main() {
       expect(find.text('No structured content available for this source'),
           findsOneWidget);
     });
+
+    testWidgets(
+        'surfaces unreadable chunk entries instead of a silent empty list (#1964)',
+        (tester) async {
+      final sourceWithCorruptChunks = Source(
+        id: 'src1',
+        title: 'Textbook',
+        type: SourceType.pdf,
+        processingStatus: 'completed',
+        // Second entry stores pageStart as a double, which fromJson rejects.
+        chunks: '[{"chunkIndex":0,"text":"valid content"},'
+            '{"chunkIndex":1,"pageStart":2.5,"text":"bad content"}]',
+        extractedText: 'some text',
+      );
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo({'src1': sourceWithCorruptChunks}),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      // The valid chunk survives...
+      expect(find.text('Source Content (1)'), findsOneWidget);
+      expect(find.text('Chunk 1'), findsOneWidget);
+      // ...and the corruption is stated with a way to re-parse the source.
+      expect(find.text('1 stored chunk could not be read'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Reprocess'), findsOneWidget);
+    });
   });
 
   group('SourceDetailScreen - figure rendering', () {

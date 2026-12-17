@@ -12,24 +12,26 @@ class MathInputToolbar extends StatelessWidget {
     this.previewExpression,
   });
 
+  // Insert the backslash-prefixed forms understood by MathExpressionWidget so
+  // the live preview renders the symbol shown on the button.
   static const _symbols = [
     ('^', 'xⁿ'),
     ('_', 'xₙ'),
-    ('sqrt(', '√'),
-    ('pi', 'π'),
-    ('theta', 'θ'),
-    ('alpha', 'α'),
-    ('beta', 'β'),
-    ('infty', '∞'),
-    ('sum', 'Σ'),
-    ('int', '∫'),
-    ('frac{}{}', 'a/b'),
-    ('pm', '±'),
-    ('times', '×'),
-    ('rightarrow', '→'),
-    ('geq', '≥'),
-    ('leq', '≤'),
-    ('neq', '≠'),
+    (r'\sqrt{', '√'),
+    (r'\pi', 'π'),
+    (r'\theta', 'θ'),
+    (r'\alpha', 'α'),
+    (r'\beta', 'β'),
+    (r'\infty', '∞'),
+    (r'\sum', 'Σ'),
+    (r'\int', '∫'),
+    (r'\frac{}{}', 'a/b'),
+    (r'\pm', '±'),
+    (r'\times', '×'),
+    (r'\rightarrow', '→'),
+    (r'\ge', '≥'),
+    (r'\le', '≤'),
+    (r'\neq', '≠'),
   ];
 
   @override

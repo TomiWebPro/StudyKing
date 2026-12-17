@@ -99,6 +99,25 @@ class _GatedStreamHttpClient extends http.BaseClient {
   }
 }
 
+/// Task manager whose task prelude throws after the task was registered and
+/// marked running, reproducing the #1492 leak: without the prelude inside the
+/// try/finally, the task would stay `running` forever.
+class _ThrowingPreludeTaskManager extends LlmTaskManager {
+  int cancelCalls = 0;
+
+  @override
+  void startTask(String taskId) {
+    super.startTask(taskId);
+    throw StateError('task prelude failure');
+  }
+
+  @override
+  void cancelTask(String taskId) {
+    cancelCalls++;
+    super.cancelTask(taskId);
+  }
+}
+
 void main() {
   late String hivePath;
 
@@ -764,6 +783,52 @@ void main() {
         expect(taskManager.tasks.length, 1);
         expect(taskManager.tasks.first.status, LlmTaskStatus.failed);
       });
+
+      test('insecure base URL leaves no running task (#1492)', () async {
+        final client = _FakeHttpClient();
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          baseUrl: 'http://insecure.example',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+        );
+
+        final result = await service.chat(message: 'Hi', modelId: 'm');
+
+        expect(result.isFailure, isTrue);
+        expect(taskManager.tasks, hasLength(1));
+        expect(taskManager.tasks.single.status, isNot(LlmTaskStatus.running));
+      });
+
+      test('a throwing task prelude never leaves the task running (#1492)',
+          () async {
+        final client = _FakeHttpClient();
+        final taskManager = _ThrowingPreludeTaskManager();
+        await taskManager.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+        );
+
+        final result = await service.chat(message: 'Hi', modelId: 'm');
+
+        expect(result.isFailure, isTrue);
+        expect(taskManager.tasks, hasLength(1),
+            reason: 'the task was registered before the prelude threw');
+        expect(taskManager.tasks.single.status, LlmTaskStatus.failed,
+            reason: 'the catch must finalize a task whose prelude threw');
+      });
     });
 
     group('usage meter integration', () {
@@ -1183,6 +1248,55 @@ void main() {
         await expectLater(stream, emitsError(isA<Exception>()));
         expect(taskManager.tasks.length, 1);
         expect(taskManager.tasks.first.status, LlmTaskStatus.failed);
+      });
+
+      test('insecure base URL leaves no running task on stream (#1492)',
+          () async {
+        final client = _FakeHttpClient();
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          baseUrl: 'http://insecure.example',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+        );
+
+        await expectLater(
+          service.chatStream(message: 'Hi', modelId: 'm'),
+          emitsError(isA<FormatException>()),
+        );
+        expect(taskManager.tasks, hasLength(1));
+        expect(taskManager.tasks.single.status, isNot(LlmTaskStatus.running));
+      });
+
+      test('a throwing task prelude never leaves the stream task running (#1492)',
+          () async {
+        final client = _FakeHttpClient();
+        final taskManager = _ThrowingPreludeTaskManager();
+        await taskManager.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+        );
+
+        await expectLater(
+          service.chatStream(message: 'Hi', modelId: 'm'),
+          emitsError(isA<StateError>()),
+        );
+        expect(taskManager.tasks, hasLength(1));
+        expect(taskManager.tasks.single.status, isNot(LlmTaskStatus.running));
+        expect(taskManager.cancelCalls, 1,
+            reason: 'the finally must still run for a prelude throw');
       });
     });
 

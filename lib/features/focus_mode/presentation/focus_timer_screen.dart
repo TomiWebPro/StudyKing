@@ -23,6 +23,7 @@ import 'package:studyking/features/focus_mode/data/models/focus_session_type.dar
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusSessionRepositoryProvider, studyTimerServiceProvider;
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -930,6 +931,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 weeklyMs: _weeklyMs,
                 recentSessions: _recentSessions,
                 lastPracticeSession: _lastFocusSession,
+                topicTitles:
+                    ref.watch(topicTitlesProvider).valueOrNull ?? const {},
               ),
           ],
             ),
@@ -1623,8 +1626,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 Icon(Icons.quickreply, color: cs.primary, size: 20),
                 const SizedBox(width: 8),
                 Expanded(
+                  // The header must name the strategy that actually loaded
+                  // the questions (and is recorded on the saved session),
+                  // not a hardcoded Quick Practice (#1879).
                   child: Text(subject != null
-                      ? '${l10n.quickPractice} — ${subject.name}'
+                      ? '${_labelForSessionType(_sessionType, l10n)} — ${subject.name}'
                       : l10n.reviewDueQuestions,
                     style: theme.textTheme.titleSmall?.copyWith(fontWeight: AppWeight.title)),
                 ),

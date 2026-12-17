@@ -106,6 +106,12 @@ class TutorSessionRepository extends Repository<TutorSession> {
       final sessions = sessionsResult.data!;
       final completed =
           sessions.where((s) => s.status == SessionStatus.completed);
+      // Explanation-only lessons (or sessions the student ended before
+      // answering anything) have no accuracy to contribute: their
+      // `accuracy` is a hard 0.0 by definition, so averaging them in drags
+      // the mean down for every student who also did a graded lesson
+      // (#1364). completedSessions still counts every completed session.
+      final graded = completed.where((s) => s.questionsAsked > 0);
 
       return Result.success({
         'totalSessions': sessions.length,
@@ -114,10 +120,10 @@ class TutorSessionRepository extends Repository<TutorSession> {
             0, (sum, s) => sum + (s.elapsedMinutes / 60.0)),
         'totalQuestions':
             completed.fold<int>(0, (sum, s) => sum + s.questionsAsked),
-        'averageAccuracy': completed.isEmpty
+        'averageAccuracy': graded.isEmpty
             ? 0.0
-            : completed.fold<double>(0, (sum, s) => sum + s.accuracy) /
-                completed.length,
+            : graded.fold<double>(0, (sum, s) => sum + s.accuracy) /
+                graded.length,
       });
     } catch (e, stackTrace) {
       _logger.w('Failed to get session stats', e, stackTrace);

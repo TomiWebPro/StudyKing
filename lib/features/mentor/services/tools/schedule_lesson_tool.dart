@@ -157,6 +157,46 @@ class ScheduleLessonTool extends AgentTool {
       };
     }
 
+    // The ids come from the model, so they may be hallucinated. Resolve the
+    // topic before proposing: booking a session for a topic that does not
+    // exist persists a phantom session that no getBySubject/getByTopic query
+    // can ever link back to the syllabus (#2312).
+    final topicResult = await _plannerService.topicRepository.get(topicId);
+    if (topicResult.isFailure) {
+      _logger.w(
+        'schedule_lesson could not verify topicId=$topicId',
+        topicResult.error,
+      );
+      return {
+        'success': false,
+        'message': 'Could not verify topic "$topicId"; no lesson has been '
+            'booked. Retry, or ask the student to pick a topic from their '
+            'syllabus.',
+      };
+    }
+    final topic = topicResult.data;
+    if (topic == null) {
+      _logger.w('schedule_lesson rejected unknown topicId=$topicId');
+      return {
+        'success': false,
+        'message': 'Unknown topicId "$topicId": no such topic exists. Use a '
+            'topic id from the student\'s syllabus (for example via '
+            'get_syllabus_structure) instead of inventing one.',
+      };
+    }
+    if (topic.subjectId != subjectId) {
+      _logger.w(
+        'schedule_lesson rejected subject mismatch: topicId=$topicId belongs '
+        'to subject ${topic.subjectId}, got subjectId=$subjectId',
+      );
+      return {
+        'success': false,
+        'message': 'subjectId "$subjectId" does not match topic "$topicId", '
+            'which belongs to subject "${topic.subjectId}". Use the topic\'s '
+            'actual subject id.',
+      };
+    }
+
     final durationMinutes = AgentTool.intArg(args, 'durationMinutes') ?? 30;
     if (durationMinutes < minDurationMinutes ||
         durationMinutes > maxDurationMinutes) {

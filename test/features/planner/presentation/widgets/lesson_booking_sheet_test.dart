@@ -10,6 +10,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/planner/data/adapters/student_availability_adapter.dart';
 import 'package:studyking/features/planner/data/models/student_availability_model.dart';
+import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/planner/presentation/widgets/lesson_booking_sheet.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -125,6 +126,50 @@ void main() {
       expect(find.text(format.format(initialDate)), findsNothing);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'date picker bounds follow the injected clock (#1587)',
+      (tester) async {
+        // A clock far in the future: the selected date comes from it, so the
+        // picker bounds must too or initialDate falls after lastDate.
+        final future = DateTime.now().add(const Duration(days: 3650));
+        await _showSheet(tester, LessonBookingSheet(
+          topicId: 'topic-1',
+          topicTitle: 'Algebra Basics',
+          subjectId: 'subj-1',
+          clock: _FakeClock(future),
+          onSchedule: _fakeSchedule,
+        ));
+
+        await tester.tap(find.text('Change').first);
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(DatePickerDialog), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'date picker clamps a past initialDate into range (#1587)',
+      (tester) async {
+        // Reschedule whose lesson date is already in the past: initialDate
+        // must be clamped to firstDate instead of tripping the assert.
+        await _showSheet(tester, LessonBookingSheet(
+          topicId: 'topic-1',
+          topicTitle: 'Algebra Basics',
+          subjectId: 'subj-1',
+          initialDate:
+              DateTime.now().subtract(const Duration(days: 30)),
+          onSchedule: _fakeSchedule,
+        ));
+
+        await tester.tap(find.text('Change').first);
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(DatePickerDialog), findsOneWidget);
+      },
+    );
 
     testWidgets('shows date, time and duration labels', (tester) async {
       await _showSheet(tester, const LessonBookingSheet(
@@ -864,6 +909,67 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'failed availability read is surfaced and applies no defaults (#2552)',
+      (tester) async {
+        await _showSheet(
+          tester,
+          LessonBookingSheet(
+            topicId: 'topic-1',
+            topicTitle: 'Algebra Basics',
+            subjectId: 'subj-1',
+            clock: _FakeClock(DateTime(2026, 10, 12, 10, 30)),
+            availabilityRepository: _FakeAvailabilityRepository(
+              readShouldFail: true,
+            ),
+            onSchedule: _fakeSchedule,
+          ),
+        );
+
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // The failed read is surfaced instead of silently falling back...
+        expect(find.byType(SnackBar), findsOneWidget);
+        expect(
+          find.text('An error occurred. Please try again.'),
+          findsOneWidget,
+        );
+        // ...and no availability defaults are invented: the sheet keeps
+        // its initial one-hour-ahead time and 30-minute duration.
+        expect(find.text('11:00 AM'), findsOneWidget);
+        expect(find.text('30 minutes'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'failed availability init keeps initial values without inventing defaults (#2552)',
+      (tester) async {
+        await _showSheet(
+          tester,
+          LessonBookingSheet(
+            topicId: 'topic-1',
+            topicTitle: 'Algebra Basics',
+            subjectId: 'subj-1',
+            clock: _FakeClock(DateTime(2026, 10, 12, 10, 30)),
+            availabilityRepository: _FakeAvailabilityRepository(
+              initShouldFail: true,
+            ),
+            onSchedule: _fakeSchedule,
+          ),
+        );
+
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(find.byType(SnackBar), findsNothing);
+        expect(find.text('11:00 AM'), findsOneWidget);
+        expect(find.text('30 minutes'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }
 
@@ -874,6 +980,27 @@ class _FakeClock implements Clock {
 
   @override
   DateTime now() => fixed;
+}
+
+class _FakeAvailabilityRepository extends StudentAvailabilityRepository {
+  final bool initShouldFail;
+  final bool readShouldFail;
+
+  _FakeAvailabilityRepository({
+    this.initShouldFail = false,
+    this.readShouldFail = false,
+  });
+
+  @override
+  Future<Result<void>> init() async => initShouldFail
+      ? Result.failure('availability box open failed')
+      : Result.success(null);
+
+  @override
+  Future<Result<StudentAvailabilityModel?>> getByStudent(String studentId) async =>
+      readShouldFail
+          ? Result.failure('availability box read failed')
+          : Result.success(null);
 }
 
 Future<void> _fakeSchedule(DateTime time, int duration) async {}

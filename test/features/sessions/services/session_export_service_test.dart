@@ -14,15 +14,22 @@ import 'package:studyking/l10n/generated/app_localizations_en.dart';
 class _CapturingSharePlatform extends SharePlatform {
   final calls = <ShareParams>[];
 
-  /// Contents of the files handed to [share], read while they still exist:
-  /// the export service deletes its temp files as soon as sharing finishes
-  /// (#2186), so tests must not read them afterwards.
+  /// Bytes of every shared file, read while the file still exists: the
+  /// export service deletes its temp files as soon as sharing finishes
+  /// (#2186), so tests cannot read them afterwards.
   final sharedFileBytes = <List<int>>[];
+
   bool fail = false;
 
   @override
   Future<ShareResult> share(ShareParams params) async {
     calls.add(params);
+    final files = params.files;
+    if (files != null) {
+      for (final file in files) {
+        sharedFileBytes.add(await file.readAsBytes());
+      }
+    }
     if (fail) throw Exception('share unavailable');
     for (final file in params.files ?? const <XFile>[]) {
       sharedFileBytes.add(await file.readAsBytes());
@@ -210,12 +217,18 @@ void main() {
         expect(csv, contains('70.0'));
       });
 
-      test('shows 0.0 accuracy when no questions answered', () {
+      test('uses the PDF undefined token when no questions answered', () async {
         final sessions = [
           createSession(start: startTime),
         ];
         final csv = SessionExportService.sessionsToCSV(sessions);
-        expect(csv, contains('0.0'));
+        final accuracyField = csv.trim().split('\n').last.split(',').last;
+        expect(accuracyField, '-');
+
+        final bytes = await SessionExportService.sessionsToPDF(
+            sessions, AppLocalizationsEn());
+        final rendered = _extractPdfStrings(bytes).join(' ');
+        expect(rendered, contains('-'));
       });
 
       test('escapes commas in values', () {
@@ -813,9 +826,9 @@ void main() {
         expect(origin, isNotNull);
         expect(origin!.width, greaterThan(0));
         expect(origin.height, greaterThan(0));
-        // #2406: the shared CSV file carries the UTF-8 BOM. The bytes are
-        // captured at share time because the temp file is deleted right
-        // after sharing (#2186).
+        // #2406: the shared CSV file carries the UTF-8 BOM. The bytes were
+        // captured at share time because the service deletes the temp file
+        // once sharing finishes (#2186).
         final sharedBytes = sharePlatform.sharedFileBytes.single;
         expect(sharedBytes.take(3).toList(), [0xEF, 0xBB, 0xBF]);
         final view = PlatformDispatcher.instance.implicitView!;

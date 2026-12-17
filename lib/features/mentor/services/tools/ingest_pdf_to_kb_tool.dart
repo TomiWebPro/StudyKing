@@ -294,6 +294,31 @@ class IngestPdfToKbTool extends PrepTool {
     if (sourceChunks.isEmpty) return Result.success('');
 
     final body = sourceChunks.map((chunk) => chunk.text).join('\n\n');
+    final contentHash = sha256.convert(utf8.encode(rawText)).toString();
+
+    // Dedupe within this student's sources before spending storage (and
+    // future retrieval noise) on a document that is already ingested: a
+    // deferred/repeated mentor run must return the existing source id, not a
+    // second copy of the same source and chunks (#1419).
+    final existing = await repository.getByStudent(studentId);
+    if (existing.isFailure) {
+      // Best effort: a failed lookup must not lose the newly parsed document.
+      _logger.w(
+        'Knowledge-base duplicate check failed for $studentId; proceeding',
+        existing.error,
+      );
+    } else {
+      for (final candidate in existing.data ?? const <Source>[]) {
+        if (candidate.contentHash == contentHash) {
+          _logger.d(
+            'Knowledge base already ingested: reusing ${candidate.id} '
+            'for $studentId',
+          );
+          return Result.success(candidate.id);
+        }
+      }
+    }
+
     final source = Source(
       id: IdGenerator.generate('src'),
       title: _resolveTitle(title, sourceChunks, rawText),
@@ -308,7 +333,7 @@ class IngestPdfToKbTool extends PrepTool {
       extractionMethod: 'agent_kb_parse',
       chunks: jsonEncode(sourceChunks.map((chunk) => chunk.toJson()).toList()),
       createdAt: DateTime.now(),
-      contentHash: sha256.convert(utf8.encode(rawText)).toString(),
+      contentHash: contentHash,
     );
 
     final saved = await repository.create(source);

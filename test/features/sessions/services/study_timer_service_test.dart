@@ -284,6 +284,21 @@ void main() {
         expect(storedResult.data!.completed, isTrue);
       });
 
+      // #1370: a completed session must carry its real elapsed time, not 0,
+      // or today-stats and the summary card under-count study time.
+      test('records the elapsed time as actualDurationMs on completion', () async {
+        await service.startSession(
+          plannedDurationMinutes: 25,
+          studentId: 'student-1',
+        );
+        service.reconcileElapsedMs(120000);
+        final result = await service.completeSession();
+        expect(result.isSuccess, true);
+        expect(result.data!.actualDurationMs, 120000);
+        final storedResult = await repository.get(result.data!.id);
+        expect(storedResult.data!.actualDurationMs, 120000);
+      });
+
       test('fires onSessionComplete callback', () async {
         Session? captured;
         service.addOnSessionComplete((session) {
@@ -784,6 +799,100 @@ void main() {
       });
     });
 
+    group('daily cap canonical day attribution (#1458)', () {
+      late _DailyCapRepository capRepository;
+      late TestableStudyTimerService capService;
+
+      setUp(() {
+        capRepository = _DailyCapRepository();
+        capService = TestableStudyTimerService(repository: capRepository);
+      });
+
+      tearDown(() async {
+        await capService.dispose();
+      });
+
+      test('counts an overnight running session by its today portion',
+          () async {
+        capService.setDailyCapMinutes(60);
+        // 25 minutes actually studied since midnight.
+        capRepository.todayDurationMs = 25 * 60000;
+        // Start-day filtering attributes nothing to today: it began
+        // yesterday 23:40 and is still running.
+        capRepository.todaySessions = [
+          Session(
+            id: 'overnight',
+            studentId: 'student-1',
+            startTime: DateTime.now().subtract(const Duration(hours: 2)),
+            plannedDurationMinutes: 90,
+            status: SessionStatus.inProgress,
+            type: SessionType.focus,
+          ),
+        ];
+
+        // Old code read 0 actual + 90 planned and saw the cap as reached.
+        expect((await capService.isDailyCapReached(0)).data, isFalse);
+        expect((await capService.getRemainingDailyCapMinutes()).data, 35);
+      });
+
+      test('a session started today counts only its today portion', () async {
+        capService.setDailyCapMinutes(30);
+        // 50 minutes spanned midnight, only 10 of them fall inside today.
+        capRepository.todayStats = {'totalMs': 50 * 60000};
+        capRepository.todayDurationMs = 10 * 60000;
+
+        expect((await capService.isDailyCapReached(0)).data, isFalse);
+        expect((await capService.getRemainingDailyCapMinutes()).data, 20);
+      });
+
+      test('a running session is not double counted as planned minutes',
+          () async {
+        capService.setDailyCapMinutes(30);
+        capRepository.todayDurationMs = 10 * 60000;
+        capRepository.todaySessions = [
+          Session(
+            id: 'running',
+            studentId: 'student-1',
+            startTime: DateTime.now(),
+            plannedDurationMinutes: 50,
+            status: SessionStatus.inProgress,
+            type: SessionType.focus,
+          ),
+        ];
+
+        // Its 10 elapsed minutes already count via getTodayDurationMs:
+        // 10 + 50 planned minutes would wrongly exceed the cap.
+        expect((await capService.isDailyCapReached(0)).data, isFalse);
+        expect((await capService.getRemainingDailyCapMinutes()).data, 20);
+      });
+
+      test('booked planned lessons still count toward the cap', () async {
+        capService.setDailyCapMinutes(60);
+        capRepository.todaySessions = [
+          Session(
+            id: 'booked',
+            studentId: 'student-1',
+            startTime: DateTime.now(),
+            plannedDurationMinutes: 40,
+            type: SessionType.tutoring,
+          ),
+        ];
+
+        expect((await capService.isDailyCapReached(30)).data, isTrue);
+        expect((await capService.getRemainingDailyCapMinutes()).data, 20);
+      });
+
+      test('propagates getTodayDurationMs failures', () async {
+        capService.setDailyCapMinutes(60);
+        capRepository.failOnTodayDurationMs = true;
+        expect((await capService.isDailyCapReached(0)).isFailure, isTrue);
+        expect(
+          (await capService.getRemainingDailyCapMinutes()).isFailure,
+          isTrue,
+        );
+      });
+    });
+
     group('today stats delegation', () {
       test('getTodayDurationMs returns 0 when no sessions', () async {
         expect((await service.getTodayDurationMs()).data, 0);
@@ -969,6 +1078,10 @@ void main() {
         );
         expect(result.isFailure, isTrue);
         expect(result.error, contains('StudyTimerService.startSession'));
+        // A failed start never leaves a phantom active session (#618, #642).
+        expect(throwingService.hasActiveSession, isFalse);
+        expect(throwingService.currentSession, isNull);
+        expect(throwingService.elapsedMs, 0);
       });
 
       test('completeSession returns failure and restores state when save throws', () async {
@@ -1134,6 +1247,32 @@ void main() {
         );
         expect(result.isFailure, isTrue);
         expect(result.error, 'save failed');
+      });
+
+      test('failed start leaves no active session and no ticking timer', () {
+        fakeAsync((async) {
+          failingSaveRepo.failOnSave = true;
+          final ticks = <int>[];
+          failingSaveService.addOnTick(ticks.add);
+
+          Result<Session>? result;
+          failingSaveService
+              .startSession(plannedDurationMinutes: 25)
+              .then((r) => result = r);
+          async.flushMicrotasks();
+
+          expect(result!.isFailure, isTrue);
+          expect(result!.error, 'save failed');
+          expect(failingSaveService.hasActiveSession, isFalse);
+          expect(failingSaveService.currentSession, isNull);
+          expect(failingSaveService.elapsedMs, 0);
+          expect(failingSaveService.isPaused, isFalse);
+
+          // The periodic ticker must not survive the failed start.
+          async.elapse(const Duration(seconds: 5));
+          expect(ticks, isEmpty);
+          expect(failingSaveService.elapsedMs, 0);
+        });
       });
 
       test('completeSession returns failure when save fails', () async {
@@ -1345,6 +1484,61 @@ void main() {
         expect(retry.isSuccess, isTrue);
         expect(failingSaveService.hasActiveSession, isFalse);
       });
+
+      test('persistently failing auto-complete backs off and stops (#2253)',
+          () {
+        fakeAsync((async) {
+          final repo = _SaveFailingRepository();
+          final svc = StudyTimerService(repository: repo);
+          svc.startSession(plannedDurationMinutes: 1);
+          async.flushMicrotasks();
+          expect(svc.hasActiveSession, isTrue);
+          repo.failOnSave = true;
+          repo.saveCalls = 0;
+
+          // Reach the planned duration: the tick path triggers completion.
+          svc.reconcileElapsedMs(120000);
+          async.flushMicrotasks();
+          expect(repo.saveCalls, 1);
+          expect(svc.hasActiveSession, isTrue);
+
+          // One second later there is no retry: the old bug retried on
+          // every tick because the timer was re-armed at planned duration.
+          async.elapse(const Duration(seconds: 1));
+          async.flushMicrotasks();
+          expect(repo.saveCalls, 1);
+
+          // Bounded exponential backoff: 2s, then 4s, then 8s.
+          async.elapse(const Duration(seconds: 1));
+          async.flushMicrotasks();
+          expect(repo.saveCalls, 2);
+          async.elapse(const Duration(seconds: 4));
+          async.flushMicrotasks();
+          expect(repo.saveCalls, 3);
+          async.elapse(const Duration(seconds: 8));
+          async.flushMicrotasks();
+          expect(repo.saveCalls, 4);
+
+          // Exhausted: no further attempts (4 total), session kept and
+          // paused so the user can retry visibly.
+          async.elapse(const Duration(minutes: 2));
+          async.flushMicrotasks();
+          expect(repo.saveCalls, 4);
+          expect(svc.hasActiveSession, isTrue);
+          expect(svc.isPaused, isTrue);
+
+          // Still retryable manually once the repository recovers.
+          repo.failOnSave = false;
+          Result<Session>? manual;
+          svc.completeSession().then((r) => manual = r);
+          async.flushMicrotasks();
+          expect(manual!.isSuccess, isTrue);
+          expect(svc.hasActiveSession, isFalse);
+
+          svc.dispose();
+          async.flushMicrotasks();
+        });
+      });
     });
   });
 }
@@ -1491,6 +1685,31 @@ class _SaveFailingRepository extends SessionRepository {
   @override
   Future<Result<Map<String, dynamic>>> getTodayStats({required String studentId, required SessionType? type}) async =>
       Result.success({});
+}
+
+/// Configurable repository for the daily-cap day-attribution tests
+/// (#1458): each read can answer with a different notion of "today", so a
+/// test can prove which one the service trusts.
+class _DailyCapRepository extends SessionRepository {
+  int todayDurationMs = 0;
+  List<Session> todaySessions = const [];
+  Map<String, dynamic> todayStats = const {};
+  bool failOnTodayDurationMs = false;
+
+  @override
+  Future<Result<int>> getTodayDurationMs(String studentId) async {
+    if (failOnTodayDurationMs) return Result.failure('today duration failed');
+    return Result.success(todayDurationMs);
+  }
+
+  @override
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async =>
+      Result.success(todaySessions);
+
+  @override
+  Future<Result<Map<String, dynamic>>> getTodayStats(
+          {required String studentId, required SessionType? type}) async =>
+      Result.success(todayStats);
 }
 
 class _FakeNotificationService extends NotificationService {

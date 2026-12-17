@@ -2094,6 +2094,16 @@ void main() {
     });
 
     Future<void> fillCreateDialog(WidgetTester tester, String text) async {
+      // A choice question needs a correct option before it can be saved
+      // (#1464); these tests exercise the save-and-add-another mechanics.
+      // Select it first, while the dialog content is still short enough for
+      // the radio to be hit-testable.
+      final radio = find.byType(Radio<int?>).first;
+      await tester.ensureVisible(radio);
+      await tester.pumpAndSettle();
+      await tester.tap(radio);
+      await tester.pump();
+
       await tester.enterText(_dialogField('Question text'), text);
       await tester.pump();
       await tester.enterText(
@@ -2489,6 +2499,198 @@ void main() {
         saved.data!.firstWhere((q) => q.id == 'q1').text,
         'What is Newton\'s third law?',
       );
+    });
+  });
+
+  group('QuestionBankScreen - answer key correctness (#1464, #1465)', () {
+    Future<void> pumpBank(WidgetTester tester, List<Question> stored) async {
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(stored),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> tapSave(WidgetTester tester) async {
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> fillCreateTextAndOptions(WidgetTester tester, String text) async {
+      await tester.enterText(_dialogField('Question text'), text);
+      await tester.pump();
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.hintText == 'Add Option 1',
+        ),
+        'Option 1 text',
+      );
+      await tester.pump();
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.hintText == 'Add Option 2',
+        ),
+        'Option 2 text',
+      );
+      await tester.pump();
+    }
+
+    testWidgets(
+        'create single-choice question without a correct option is blocked (#1464)',
+        (tester) async {
+      final stored = <Question>[];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      await fillCreateTextAndOptions(tester, 'Pick one');
+
+      await tapSave(tester);
+
+      // Dialog stays open with an inline error; nothing persisted.
+      expect(find.text('Create Question'), findsOneWidget);
+      final errorText = find.text('Enter the correct answer');
+      expect(errorText, findsOneWidget);
+      await tester.ensureVisible(errorText);
+      await tester.pumpAndSettle();
+      expect(stored, isEmpty);
+
+      // Selecting an option clears the error and lets the save through.
+      final radio = find.byType(Radio<int?>).first;
+      await tester.ensureVisible(radio);
+      await tester.pumpAndSettle();
+      await tester.tap(radio);
+      await tester.pump();
+      expect(errorText, findsNothing);
+
+      await tapSave(tester);
+
+      expect(find.text('Create Question'), findsNothing);
+      expect(stored, hasLength(1));
+      expect(stored.single.markscheme?.correctAnswer, 'Option 1 text');
+    });
+
+    testWidgets(
+        'create multi-choice question without a correct option is blocked (#1464)',
+        (tester) async {
+      final stored = <Question>[];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      await _chooseDialogDropdown(tester, 2, 'Multiple Select');
+      await fillCreateTextAndOptions(tester, 'Pick all that apply');
+
+      await tapSave(tester);
+
+      expect(find.text('Create Question'), findsOneWidget);
+      final errorText = find.text('Enter the correct answer');
+      expect(errorText, findsOneWidget);
+      await tester.ensureVisible(errorText);
+      await tester.pumpAndSettle();
+      expect(stored, isEmpty);
+
+      // Checking a box clears the error and lets the save through.
+      final checkbox = find.byType(Checkbox).first;
+      await tester.ensureVisible(checkbox);
+      await tester.pumpAndSettle();
+      await tester.tap(checkbox);
+      await tester.pump();
+      expect(errorText, findsNothing);
+
+      await tapSave(tester);
+
+      expect(find.text('Create Question'), findsNothing);
+      expect(stored, hasLength(1));
+      expect(stored.single.markscheme?.correctAnswer, 'Option 1 text');
+    });
+
+    testWidgets(
+        'deleting the correct option and saving clears the markscheme (#1465)',
+        (tester) async {
+      final stored = [
+        Question(
+          id: 'stale-q',
+          text: 'Pick B',
+          type: QuestionType.singleChoice,
+          difficulty: 1,
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['A', 'B', 'C'],
+          markscheme: Markscheme(correctAnswer: 'B'),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('Pick B'));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Question'), findsOneWidget);
+
+      // Remove the option that is the current answer key (B, second field).
+      final removeButtons = find.byIcon(Icons.remove_circle_outline);
+      expect(removeButtons, findsNWidgets(3));
+      await tester.ensureVisible(removeButtons.at(1));
+      await tester.pumpAndSettle();
+      await tester.tap(removeButtons.at(1));
+      await tester.pumpAndSettle();
+
+      await tapSave(tester);
+
+      // The stale key is gone instead of surviving copyWith.
+      expect(stored.single.options, ['A', 'C']);
+      expect(stored.single.markscheme, isNull);
+    });
+
+    testWidgets(
+        'saved choice question never keeps a key whose option was removed (#1465)',
+        (tester) async {
+      final stored = [
+        Question(
+          id: 'stale-multi-q',
+          text: 'Pick the primes',
+          type: QuestionType.multiChoice,
+          difficulty: 1,
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['2', '3', '4'],
+          markscheme: Markscheme(
+            correctAnswer: '3',
+            acceptableAnswers: const ['4'],
+          ),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('Pick the primes'));
+      await tester.pumpAndSettle();
+
+      // Remove the option backing the secondary acceptable answer (4).
+      final removeButtons = find.byIcon(Icons.remove_circle_outline);
+      expect(removeButtons, findsNWidgets(3));
+      await tester.ensureVisible(removeButtons.at(2));
+      await tester.pumpAndSettle();
+      await tester.tap(removeButtons.at(2));
+      await tester.pumpAndSettle();
+
+      await tapSave(tester);
+
+      expect(stored.single.options, ['2', '3']);
+      // Only the surviving correct option remains: the acceptable answer
+      // backed by the removed option (4) is gone, never stored stale.
+      final markscheme = stored.single.markscheme;
+      expect(markscheme, isNotNull);
+      expect(markscheme!.correctAnswer, '3');
+      expect(markscheme.acceptableAnswers, isEmpty);
     });
   });
 }

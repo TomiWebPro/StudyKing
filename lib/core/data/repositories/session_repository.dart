@@ -311,13 +311,18 @@ class SessionRepository extends Repository<Session> {
   Future<Result<int>> getWeeklyDurationMs(
       {required String studentId, required SessionType? type}) async {
     return Result.capture(() async {
+      // Calendar week (Monday midnight to Monday midnight) from the canonical
+      // helpers: a rolling 7×24h window drifts by an hour across DST and
+      // disagrees with the digest/adherence week (#1148).
       final now = _clock.now();
-      final weekAgo = now.subtract(Timeouts.week);
+      final weekStart = startOfWeek(now);
+      final weekEnd = startOfNextWeek(now);
       final all = box.values.toList();
       return all
           .where((s) =>
               s.studentId == studentId &&
-              s.startTime.isAfter(weekAgo) &&
+              !s.startTime.isBefore(weekStart) &&
+              s.startTime.isBefore(weekEnd) &&
               (type == null || s.type == type))
           .fold<int>(0, (sum, s) => sum + s.actualDurationMs);
     }, context: 'getWeeklyDurationMs');

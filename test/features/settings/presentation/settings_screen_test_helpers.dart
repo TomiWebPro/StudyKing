@@ -111,6 +111,7 @@ final fakeRepo = FakeSettingsRepository();
 class FakeLlmTaskManager extends LlmTaskManager {
   final List<LlmTask> _overrideTasks;
   final List<LlmTask> _overrideActiveTasks;
+  final List<VoidCallback> _fakeListeners = [];
 
   FakeLlmTaskManager({List<LlmTask>? tasks, List<LlmTask>? activeTasks})
       : _overrideTasks = tasks ?? [],
@@ -124,6 +125,30 @@ class FakeLlmTaskManager extends LlmTaskManager {
 
   @override
   List<LlmTask> get activeTasks => _overrideActiveTasks;
+
+  @override
+  void addListener(VoidCallback listener) => _fakeListeners.add(listener);
+
+  @override
+  void removeListener(VoidCallback listener) => _fakeListeners.remove(listener);
+
+  /// Replaces the task lists and notifies listeners like a real lifecycle
+  /// change would, so widget tests can assert reactive UI updates (#1559).
+  void setTasks({List<LlmTask>? tasks, List<LlmTask>? activeTasks}) {
+    if (tasks != null) {
+      _overrideTasks
+        ..clear()
+        ..addAll(tasks);
+    }
+    if (activeTasks != null) {
+      _overrideActiveTasks
+        ..clear()
+        ..addAll(activeTasks);
+    }
+    for (final listener in List<VoidCallback>.of(_fakeListeners)) {
+      listener();
+    }
+  }
 }
 
 class FakeLlmUsageMeter extends LlmUsageMeter {
@@ -225,8 +250,14 @@ class FakePrepBudgetRepository implements PrepBudgetRepository {
   int saveCallCount = 0;
   PrepBudget? lastSaved;
 
+  /// When set, [init] waits on it so a test can hold the initial load in
+  /// flight and assert the UI disables its controls meanwhile.
+  Completer<void>? initGate;
+
   @override
   Future<Result<void>> init() async {
+    final gate = initGate;
+    if (gate != null) await gate.future;
     if (shouldFail) return Result.failure('Simulated init failure');
     return Result.success(null);
   }
@@ -683,4 +714,22 @@ class TimeoutSettingsHttpOverride extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) =>
       _FakeHttpClient(200, '', hang: true);
+}
+
+/// Serves [responses] in order, one per created [HttpClient], repeating the
+/// last response once exhausted. Useful for testing retry flows where the
+/// first request fails and the next one must succeed.
+class SequenceSettingsHttpOverride extends HttpOverrides {
+  SequenceSettingsHttpOverride(this.responses);
+
+  final List<MapEntry<int, String>> responses;
+  int _next = 0;
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    final index = _next < responses.length ? _next : responses.length - 1;
+    final response = responses[index];
+    _next++;
+    return _FakeHttpClient(response.key, response.value);
+  }
 }

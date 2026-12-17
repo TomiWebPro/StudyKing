@@ -32,6 +32,7 @@ import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/features/settings/presentation/widgets/backup_restore_section.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -95,6 +96,10 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticKeepAliveClientMixin {
   static final Logger _logger = const Logger('SettingsScreen');
+
+  /// Minimum length for a backup encryption password. Shorter passwords
+  /// are rejected in the export dialog before any file is written (#1503).
+  static const int _minBackupPasswordLength = 8;
 
   @override
   bool get wantKeepAlive => true;
@@ -508,18 +513,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               const _PrepBudgetSection(),
             ]),
             _section(l10n.backupAndRestore, [
-              Card(
-                margin: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(
-                  children: [
-                    _tile(l10n.exportBackup, l10n.exportAllDataDescription,
-                        Icons.backup, _exportBackup),
-                    _tile(l10n.importBackup, l10n.importFromFileDescription,
-                        Icons.restore_page, _importBackup),
-                    _tile(l10n.autoBackup, l10n.autoBackupDescription,
-                        Icons.schedule, () => _showAutoBackupDialog()),
-                  ],
-                ),
+              BackupRestoreSection(
+                isWeb: kIsWeb,
+                onExportBackup: _exportBackup,
+                onImportBackup: _importBackup,
+                onAutoBackup: _showAutoBackupDialog,
               ),
             ]),
             _section(l10n.aboutSection, [
@@ -1333,93 +1331,140 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         context: context,
         builder: (ctx) {
           var password = '';
+          var confirmation = '';
+          var revealPassword = false;
+          String? passwordError;
+          String? confirmationError;
           return StatefulBuilder(
-            builder: (ctx, setInnerState) => AlertDialog(
-              title: Text(l10n.exportBackup),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(l10n.recordCount(totalRecords)),
-                    const SizedBox(height: 8),
-                    Text(
-                      l10n.boxCountLabel(boxCount),
-                      style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    if (includeSensitive == false) ...[
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: Theme.of(ctx).colorScheme.errorContainer.withValues(alpha: 0.3),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(Icons.warning_amber, size: 16, color: Theme.of(ctx).colorScheme.error),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                l10n.apiKeyPlaintextWarning,
-                                style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                                  color: Theme.of(ctx).colorScheme.error,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    if (boxSummaries.length <= 20)
-                      ...boxSummaries.take(20).map((s) => Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 1),
-                        child: Text(s, style: Theme.of(ctx).textTheme.bodySmall),
-                      ))
-                    else ...[
-                      ...boxSummaries.take(19).map((s) => Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 1),
-                        child: Text(s, style: Theme.of(ctx).textTheme.bodySmall),
-                      )),
+            builder: (ctx, setInnerState) {
+              void clearErrors() {
+                passwordError = null;
+                confirmationError = null;
+              }
+
+              void submitPassword() {
+                final tooShort = password.isNotEmpty &&
+                    password.length < _minBackupPasswordLength;
+                final mismatch = !tooShort && password != confirmation;
+                setInnerState(() {
+                  passwordError = tooShort
+                      ? l10n.backupPasswordTooShort(_minBackupPasswordLength)
+                      : null;
+                  confirmationError =
+                      mismatch ? l10n.backupPasswordMismatch : null;
+                });
+                if (!tooShort && !mismatch) {
+                  Navigator.pop(ctx, password);
+                }
+              }
+
+              return AlertDialog(
+                title: Text(l10n.exportBackup),
+                content: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(l10n.recordCount(totalRecords)),
+                      const SizedBox(height: 8),
                       Text(
-                        l10n.andMoreCount(boxSummaries.length - 19),
+                        l10n.boxCountLabel(boxCount),
                         style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
                           color: Theme.of(ctx).colorScheme.onSurfaceVariant,
                         ),
                       ),
-                    ],
-                    const SizedBox(height: 16),
-                    const Divider(),
-                    const SizedBox(height: 8),
-                    TextField(
-                      decoration: InputDecoration(
-                        labelText: l10n.backupEncryptionPassword,
-                        hintText: l10n.backupEncryptionPasswordHint,
-                        border: const OutlineInputBorder(),
-                        suffixIcon: password.isNotEmpty
-                            ? Icon(Icons.lock, color: Theme.of(ctx).colorScheme.primary)
-                            : const Icon(Icons.lock_open),
+                      const SizedBox(height: 12),
+                      if (includeSensitive == false) ...[
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: Theme.of(ctx).colorScheme.errorContainer.withValues(alpha: 0.3),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.warning_amber, size: 16, color: Theme.of(ctx).colorScheme.error),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  l10n.apiKeyPlaintextWarning,
+                                  style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                                    color: Theme.of(ctx).colorScheme.error,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      if (boxSummaries.length <= 20)
+                        ...boxSummaries.take(20).map((s) => Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 1),
+                          child: Text(s, style: Theme.of(ctx).textTheme.bodySmall),
+                        ))
+                      else ...[
+                        ...boxSummaries.take(19).map((s) => Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 1),
+                          child: Text(s, style: Theme.of(ctx).textTheme.bodySmall),
+                        )),
+                        Text(
+                          l10n.andMoreCount(boxSummaries.length - 19),
+                          style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      const Divider(),
+                      const SizedBox(height: 8),
+                      TextField(
+                        decoration: InputDecoration(
+                          labelText: l10n.backupEncryptionPassword,
+                          hintText: l10n.backupEncryptionPasswordHint,
+                          border: const OutlineInputBorder(),
+                          errorText: passwordError,
+                          suffixIcon: IconButton(
+                            tooltip: revealPassword ? l10n.hidePassword : l10n.showPassword,
+                            icon: Icon(revealPassword ? Icons.visibility_off : Icons.visibility),
+                            onPressed: () =>
+                                setInnerState(() => revealPassword = !revealPassword),
+                          ),
+                        ),
+                        obscureText: !revealPassword,
+                        onChanged: (v) => setInnerState(() {
+                          password = v;
+                          clearErrors();
+                        }),
                       ),
-                      obscureText: true,
-                      onChanged: (v) => setInnerState(() => password = v),
-                    ),
-                  ],
+                      const SizedBox(height: 12),
+                      TextField(
+                        decoration: InputDecoration(
+                          labelText: l10n.backupPasswordConfirm,
+                          border: const OutlineInputBorder(),
+                          errorText: confirmationError,
+                        ),
+                        obscureText: !revealPassword,
+                        onChanged: (v) => setInnerState(() {
+                          confirmation = v;
+                          clearErrors();
+                        }),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: Text(l10n.cancel),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(ctx, password),
-                  child: Text(l10n.exportBackup),
-                ),
-              ],
-            ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: Text(l10n.cancel),
+                  ),
+                  FilledButton(
+                    onPressed: submitPassword,
+                    child: Text(l10n.exportBackup),
+                  ),
+                ],
+              );
+            },
           );
         },
       );
@@ -1433,18 +1478,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       );
       if (result.isSuccess) {
         final filePath = result.data!;
-        late String sizeStr;
-        if (kIsWeb) {
-          sizeStr = '0 B';
-        } else {
-          final fileSize = await XFile(filePath).length();
-          final localeName = l10n.localeName;
-          sizeStr = fileSize > 1048576
-              ? '${formatDecimal(fileSize / 1048576, localeName, maxFractionDigits: 1)} MB'
-              : fileSize > 1024
-                  ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
-                  : '$fileSize B';
-        }
+        final fileSize = await XFile(filePath).length();
+        final localeName = l10n.localeName;
+        final sizeStr = fileSize > 1048576
+            ? '${formatDecimal(fileSize / 1048576, localeName, maxFractionDigits: 1)} MB'
+            : fileSize > 1024
+                ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
+                : '$fileSize B';
         final shareText = l10n.exportBackup;
         // The export lives in the temp directory; delete it once the
         // share completes so the full backup does not linger there. A
@@ -2221,6 +2261,14 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
   }
 
   Future<void> _loadModels() async {
+    // A retry must clear the previous error first, otherwise a successful
+    // reload would still render the stale error view.
+    if (_error != null) {
+      setState(() {
+        _error = null;
+        _isLoading = true;
+      });
+    }
     try {
       final modelService = ModelListingService(
         apiKey: widget.apiKey,
@@ -2232,8 +2280,10 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
       );
       if (!mounted) return;
       if (result.isFailure) {
+        _logger.w('Failed to load model list: ${result.error}');
+        final l10n = AppLocalizations.of(context)!;
         setState(() {
-          _error = result.error ?? '';
+          _error = l10n.unableToLoadModelsTryAgain;
           _isLoading = false;
         });
         return;
@@ -2398,17 +2448,34 @@ class _AiTaskMonitorTile extends ConsumerStatefulWidget {
 class _AiTaskMonitorTileState extends ConsumerState<_AiTaskMonitorTile> {
   int _activeCount = 0;
   int _failedCount = 0;
+  late final LlmTaskManager _taskManager;
 
   @override
   void initState() {
     super.initState();
+    _taskManager = ref.read(llmTaskManagerProvider);
+    // The manager loads persisted tasks asynchronously and notifies on every
+    // task lifecycle change, so subscribing keeps the badge truthful on cold
+    // start and while tasks run or fail, instead of freezing the counts read
+    // here once (#1559).
+    _taskManager.addListener(_onTasksChanged);
     _updateCounts();
   }
 
+  @override
+  void dispose() {
+    _taskManager.removeListener(_onTasksChanged);
+    super.dispose();
+  }
+
+  void _onTasksChanged() {
+    if (!mounted) return;
+    setState(_updateCounts);
+  }
+
   void _updateCounts() {
-    final taskManager = ref.read(llmTaskManagerProvider);
-    _activeCount = taskManager.activeTasks.length;
-    _failedCount = taskManager.tasks.where((t) => t.status == LlmTaskStatus.failed).length;
+    _activeCount = _taskManager.activeTasks.length;
+    _failedCount = _taskManager.tasks.where((t) => t.status == LlmTaskStatus.failed).length;
   }
 
   @override
@@ -2462,6 +2529,13 @@ class _PrepBudgetSection extends ConsumerWidget {
     // budget above stays in its fail-closed/last-known state (issue #1068).
     final loadError = ref.watch(prepBudgetLoadErrorProvider) ??
         controller.loadError;
+    // A failed save reverts the edited value in the controller; show it too so
+    // the student is not left wondering why the toggle jumped back (#1557).
+    final saveError = ref.watch(prepBudgetSaveErrorProvider) ??
+        controller.saveError;
+    // Edits are refused while the load is in flight (a late load would revert
+    // them), so the controls are disabled until it finishes (#1557).
+    final isLoading = controller.isLoading;
 
     final loadErrorBanner = loadError == null
         ? const SizedBox.shrink()
@@ -2483,17 +2557,41 @@ class _PrepBudgetSection extends ConsumerWidget {
             ),
           );
 
+    final saveErrorBanner = saveError == null
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.error_outline,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    l10n.somethingWentWrong,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+
     if (!budget.enabled) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           loadErrorBanner,
+          saveErrorBanner,
           SwitchListTile(
             secondary: const Icon(Icons.account_tree),
             title: Text(l10n.prepareWhileAway),
             subtitle: Text(l10n.prepareWhileAwayDesc),
             value: budget.enabled,
-            onChanged: (v) => controller.setEnabled(v),
+            onChanged: isLoading ? null : (v) => controller.setEnabled(v),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -2515,12 +2613,13 @@ class _PrepBudgetSection extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         loadErrorBanner,
+        saveErrorBanner,
         SwitchListTile(
           secondary: const Icon(Icons.account_tree),
           title: Text(l10n.prepareWhileAway),
           subtitle: Text(l10n.prepareWhileAwayDesc),
           value: budget.enabled,
-          onChanged: (v) => controller.setEnabled(v),
+          onChanged: isLoading ? null : (v) => controller.setEnabled(v),
         ),
         const SizedBox(height: 8),
         ...PrepCategory.values.map((category) => _PrepCategoryRow(
@@ -2530,12 +2629,15 @@ class _PrepBudgetSection extends ConsumerWidget {
               spent: spending[category] ?? 0,
               remaining: service.remainingFor(category),
               cost: costs[category] ?? 0.0,
-              onPercentChanged: (value) =>
-                  controller.setCategoryPercent(category, value),
+              onPercentChanged: isLoading
+                  ? null
+                  : (value) =>
+                      controller.setCategoryPercent(category, value),
             )),
         const SizedBox(height: 8),
         _QuietHoursSection(
           budget: budget,
+          enabled: !isLoading,
           onQuietHoursChanged: (start, end) => controller.setQuietHours(
             startHour: start,
             endHour: end,
@@ -2544,8 +2646,10 @@ class _PrepBudgetSection extends ConsumerWidget {
         const SizedBox(height: 8),
         _PerSubjectPrepSection(
           budget: budget,
-          onSubjectToggled: (subjectId, enabled) =>
-              controller.setSubjectPrepEnabled(subjectId, enabled),
+          onSubjectToggled: isLoading
+              ? null
+              : (subjectId, enabled) =>
+                  controller.setSubjectPrepEnabled(subjectId, enabled),
         ),
       ],
     );
@@ -2559,10 +2663,14 @@ class _QuietHoursSection extends ConsumerWidget {
   const _QuietHoursSection({
     required this.budget,
     required this.onQuietHoursChanged,
+    this.enabled = true,
   });
 
   final PrepBudget budget;
   final void Function(int? start, int? end) onQuietHoursChanged;
+
+  /// When false every control is disabled (e.g. while the budget is loading).
+  final bool enabled;
 
   static final _hours = List.generate(24, (i) => i);
 
@@ -2601,8 +2709,9 @@ class _QuietHoursSection extends ConsumerWidget {
                       child: DropdownButton<int>(
                         value: budget.quietHoursStart,
                         items: _hourItems,
-                        onChanged: (v) =>
-                            onQuietHoursChanged(v, budget.quietHoursEnd),
+                        onChanged: enabled
+                            ? (v) => onQuietHoursChanged(v, budget.quietHoursEnd)
+                            : null,
                         isExpanded: true,
                         underline: const SizedBox.shrink(),
                       ),
@@ -2618,8 +2727,10 @@ class _QuietHoursSection extends ConsumerWidget {
                       child: DropdownButton<int>(
                         value: budget.quietHoursEnd,
                         items: _hourItems,
-                        onChanged: (v) =>
-                            onQuietHoursChanged(budget.quietHoursStart, v),
+                        onChanged: enabled
+                            ? (v) =>
+                                onQuietHoursChanged(budget.quietHoursStart, v)
+                            : null,
                         isExpanded: true,
                         underline: const SizedBox.shrink(),
                       ),
@@ -2631,7 +2742,9 @@ class _QuietHoursSection extends ConsumerWidget {
               TextButton.icon(
                 icon: const Icon(Icons.clear),
                 label: Text(l10n.clearQuietHours),
-                onPressed: () => onQuietHoursChanged(null, null),
+                onPressed: enabled
+                    ? () => onQuietHoursChanged(null, null)
+                    : null,
               ),
             ],
             if (!hasQuietHours)
@@ -2640,7 +2753,9 @@ class _QuietHoursSection extends ConsumerWidget {
                 child: TextButton.icon(
                   icon: const Icon(Icons.schedule),
                   label: Text(l10n.setQuietHours),
-                  onPressed: () => _showStartHourPicker(context),
+                  onPressed: enabled
+                      ? () => _showStartHourPicker(context)
+                      : null,
                 ),
               ),
           ],
@@ -2702,7 +2817,9 @@ class _PerSubjectPrepSection extends ConsumerWidget {
   });
 
   final PrepBudget budget;
-  final void Function(String subjectId, bool enabled) onSubjectToggled;
+
+  /// Null disables every subject toggle (e.g. while the budget is loading).
+  final void Function(String subjectId, bool enabled)? onSubjectToggled;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -2745,7 +2862,9 @@ class _PerSubjectPrepSection extends ConsumerWidget {
                     return SwitchListTile(
                       title: Text(subject.name),
                       value: isEnabled,
-                      onChanged: (v) => onSubjectToggled(subject.id, v),
+                      onChanged: onSubjectToggled == null
+                          ? null
+                          : (v) => onSubjectToggled!(subject.id, v),
                     );
                   }).toList(),
                 );
@@ -2780,7 +2899,9 @@ class _PrepCategoryRow extends StatelessWidget {
   final int spent;
   final int remaining;
   final double cost;
-  final void Function(int) onPercentChanged;
+
+  /// Null disables the slider (e.g. while the budget is loading).
+  final void Function(int)? onPercentChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -2837,7 +2958,9 @@ class _PrepCategoryRow extends StatelessWidget {
             label: l10n.prepCapPercent(percent),
             activeColor: Theme.of(context).colorScheme.primary,
             inactiveColor: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
-            onChanged: (value) => onPercentChanged(value.round()),
+            onChanged: onPercentChanged == null
+                ? null
+                : (value) => onPercentChanged!(value.round()),
           ),
         ],
       ),

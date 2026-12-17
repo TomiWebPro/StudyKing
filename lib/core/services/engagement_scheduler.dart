@@ -8,6 +8,7 @@ import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import '../utils/logger.dart';
 import '../utils/clock.dart';
+import '../utils/time_utils.dart';
 import '../errors/result.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../services/study_progress_tracker.dart';
@@ -44,41 +45,30 @@ class EngagementSchedulerConfig {
     this.studentId = fallbackStudentId,
   });
 
-  Duration get nextCheckDelay {
-    final now = DateTime.now();
-    final nextCheck = DateTime(now.year, now.month, now.day, checkHour, checkMinute);
-    return nextCheck.isAfter(now)
-        ? nextCheck.difference(now)
-        : nextCheck.add(Timeouts.day).difference(now);
-  }
+  /// Delay until the next morning check, measured from [now].
+  ///
+  /// [now] is passed in (the scheduler supplies its injected [Clock]) rather
+  /// than read from `DateTime.now()`, so tests can pin the check time (#479).
+  Duration nextCheckDelay(DateTime now) =>
+      _delayUntilNextOccurrence(now, checkHour, checkMinute);
 
   /// Delay until the next end-of-day check. At 21:00 today's study
   /// duration is meaningful, so the overwork signal — which cannot fire
   /// at the 09:00 morning check when today's total is still ~0 — is
   /// evaluated there instead.
-  Duration get nextEveningCheckDelay {
-    final now = DateTime.now();
-    final nextCheck = DateTime(
-      now.year,
-      now.month,
-      now.day,
-      eveningCheckHour,
-      eveningCheckMinute,
-    );
-    return nextCheck.isAfter(now)
-        ? nextCheck.difference(now)
-        : nextCheck.add(Timeouts.day).difference(now);
-  }
-}
+  /// Delay until the next evening check, measured from [now]. See
+  /// [nextCheckDelay] for why [now] is injected.
+  Duration nextEveningCheckDelay(DateTime now) =>
+      _delayUntilNextOccurrence(now, eveningCheckHour, eveningCheckMinute);
 
-/// Calendar-day difference `a - b` in whole days. Both arguments
-/// are local timestamps; the computation is done on UTC-normalized
-/// dates so a DST transition (a 23h or 25h calendar day) cannot
-/// shift the result the way elapsed-time `difference().inDays` does.
-int _calendarDayDiff(DateTime a, DateTime b) {
-  final utcA = DateTime.utc(a.year, a.month, a.day);
-  final utcB = DateTime.utc(b.year, b.month, b.day);
-  return utcA.difference(utcB).inDays;
+  /// Elapsed delay until the next wall-clock [hour]:[minute].
+  ///
+  /// The target is computed with calendar-day arithmetic via
+  /// [nextDailyOccurrence], so after a DST transition the check still fires
+  /// at the configured wall-clock time instead of an hour off (#479).
+  static Duration _delayUntilNextOccurrence(DateTime now, int hour, int minute) {
+    return nextDailyOccurrence(now, hour, minute).difference(now);
+  }
 }
 
 class EngagementScheduler {
@@ -174,6 +164,11 @@ class EngagementScheduler {
   /// startup) so a long-running app does not report its whole uptime
   /// as absence on the next launch.
   static const String _schedulerLastRunKey = 'scheduler_last_run';
+
+  /// How long persisted engagement nudges are kept. `deleteOld` prunes the
+  /// Hive box at startup so it stays bounded instead of growing forever
+  /// (#475); 30 days keeps a full month of history for the nudge list.
+  static const int _nudgeRetentionDays = 30;
 
   /// In-memory mirror of [_weeklyDigestLastSentKey], also used as the baseline
   /// when Hive is unavailable (e.g. unit tests without a settings box).
@@ -346,6 +341,14 @@ class EngagementScheduler {
         _logger.w('NotificationService init failed: ${notifResult.error}');
       }
       await _nudgeRepository.init();
+      // Bound the nudge box: without a caller, deleteOld never ran and the
+      // box grew with every batch forever (#475).
+      if (_nudgeRepository.isOpen) {
+        final pruneResult = await _nudgeRepository.deleteOld(_nudgeRetentionDays);
+        if (pruneResult.isFailure) {
+          _logger.w('Failed to prune old engagement nudges: ${pruneResult.error}');
+        }
+      }
       // A failed adherence box open must not be masked as a successful
       // init: every later adherence read would fail and the original
       // error would never be surfaced (#1578).
@@ -361,6 +364,12 @@ class EngagementScheduler {
       }
       await _backfillMissedChecks();
       await _autoFinalizeStaleSessions();
+      // The OS can silently drop armed lesson alarms (force-stop, reboot,
+      // revoked permission, iOS pending cap). Reconcile the persisted flags
+      // before the foreground timer starts, so a lesson whose alarm is gone
+      // gets the foreground reminder again instead of being skipped forever
+      // (#476).
+      await _reconcileLessonReminders();
       // Deliver a digest that came due while the app was closed as soon as the
       // app starts, instead of waiting for the next daily check.
       await _sendWeeklyDigestIfDue();
@@ -409,7 +418,7 @@ class EngagementScheduler {
         // Calendar-day count: elapsed-time `difference().inDays`
         // truncates a 23h/25h DST day and would undercount the
         // days the user was away, delaying the welcome-back nudge.
-        final missedDays = _calendarDayDiff(now, lastRun);
+        final missedDays = calendarDaysBetween(now, lastRun);
         if (missedDays >= 2) {
           final createResult = await _nudgeRepository.create(EngagementNudgeModel(
             id: 'missed_backfill_${now.millisecondsSinceEpoch}_${_config.studentId}',
@@ -430,6 +439,19 @@ class EngagementScheduler {
     }
   }
 
+  /// Clears persisted `reminderScheduled` flags whose OS alarm the platform no
+  /// longer holds (see [PlannerService.reconcileLessonReminders]).
+  Future<void> _reconcileLessonReminders() async {
+    final planner = _plannerService;
+    if (planner == null) return;
+    final result = await planner.reconcileLessonReminders();
+    if (result.isFailure) {
+      _logger.w('Lesson reminder reconciliation failed: ${result.error}');
+    } else if ((result.data ?? 0) > 0) {
+      _logger.i('Cleared ${result.data} stale lesson reminder flag(s)');
+    }
+  }
+
   void _startLessonCheckTimer() {
     if (_disposed) return;
     _lessonCheckTimer?.cancel();
@@ -442,7 +464,7 @@ class EngagementScheduler {
   void _scheduleDailyCheck() {
     if (_disposed) return;
     _dailyTimer?.cancel();
-    _dailyTimer = Timer(_config.nextCheckDelay, _runDailyChecks);
+    _dailyTimer = Timer(_config.nextCheckDelay(_clock.now()), _runDailyChecks);
   }
 
   /// Arms the end-of-day timer. At 21:00 today's study duration is
@@ -453,7 +475,8 @@ class EngagementScheduler {
   void _scheduleEveningCheck() {
     if (_disposed) return;
     _eveningTimer?.cancel();
-    _eveningTimer = Timer(_config.nextEveningCheckDelay, _runEveningChecks);
+    _eveningTimer =
+        Timer(_config.nextEveningCheckDelay(_clock.now()), _runEveningChecks);
   }
 
   Future<void> _runDailyChecks() async {
@@ -497,7 +520,7 @@ class EngagementScheduler {
       final now = _clock.now();
       if (!_isDailyCheckDue(now)) return Result.success(null);
       final lastRun = await _readDailyCheckLastRun();
-      if (lastRun != null && _calendarDayDiff(now, lastRun) == 0) {
+      if (lastRun != null && calendarDaysBetween(now, lastRun) == 0) {
         return Result.success(null);
       }
       await runMorningChecksNow();
@@ -652,7 +675,7 @@ class EngagementScheduler {
         return;
       }
       final lessons = lessonsResult.data ?? [];
-      final now = DateTime.now();
+      final now = _clock.now();
       for (final lesson in lessons) {
         if (_disposed) return;
         // Dedupe is per window: the key carries the start time, so a
@@ -832,14 +855,35 @@ class EngagementScheduler {
         _logger.w('Failed to load weak topics for nudge: ${weakResult.error}');
         return;
       }
-      if (weakResult.isSuccess && weakResult.data!.isNotEmpty) {
-        final notifResult = await _notificationService.showLowMasteryWarning(
-          id: _notificationIdCounter++,
-          weakTopics: weakResult.data!.map((s) => s.topicId).toList(),
-        );
-        if (notifResult.isFailure) {
-          _logger.w('Failed to show low mastery warning notification: ${notifResult.error}');
-        }
+      final weakTopics = weakResult.data ?? const [];
+      if (weakTopics.isEmpty) return;
+      final topicIds = weakTopics.map((s) => s.topicId).toList()..sort();
+      final now = _clock.now();
+      // Persist before notifying: the repository's per-day dedupe key
+      // (type + cause + topic set) is what keeps a second check in the same
+      // day from stacking an identical nudge and notification for a topic
+      // that is still weak, and its daily cap bounds the whole batch (#475).
+      // A failed create means "already recorded today / budget spent", so
+      // the notification is skipped exactly like the other nudge paths.
+      final createResult = await _nudgeRepository.create(EngagementNudgeModel(
+        id: 'weak_${now.millisecondsSinceEpoch}_$studentId',
+        studentId: studentId,
+        nudgeType: NudgeType.weakTopics.name,
+        message: _l10n.notifBodyLowMastery(topicIds.take(3).join(', ')),
+        severity: NudgeSeverity.medium.name,
+        topicId: topicIds.join(','),
+        sentAt: now,
+      ));
+      if (createResult.isFailure) {
+        _logger.w('Skipping weak-topic notification: ${createResult.error}');
+        return;
+      }
+      final notifResult = await _notificationService.showLowMasteryWarning(
+        id: _notificationIdCounter++,
+        weakTopics: topicIds,
+      );
+      if (notifResult.isFailure) {
+        _logger.w('Failed to show low mastery warning notification: ${notifResult.error}');
       }
     } catch (e) {
       _logger.w('Failed to check weak topics for nudge: $e');
@@ -857,7 +901,7 @@ class EngagementScheduler {
       }
       if (deviation.isSuccess && deviation.data!.requiresRegeneration) {
         final createResult = await _nudgeRepository.create(EngagementNudgeModel(
-          id: 'adp_reg_${DateTime.now().millisecondsSinceEpoch}_$studentId',
+          id: 'adp_reg_${_clock.now().millisecondsSinceEpoch}_$studentId',
           studentId: studentId,
           nudgeType: NudgeType.autoRegeneration.name,
           message: deviation.data!.message,
@@ -884,7 +928,7 @@ class EngagementScheduler {
         return;
       }
       final sessions = allResult.data ?? [];
-      final now = DateTime.now();
+      final now = _clock.now();
       final cutoff = now.subtract(const Duration(hours: 24));
       for (final session in sessions) {
         // Only sessions that actually started are orphans. A planned
@@ -960,7 +1004,7 @@ class EngagementScheduler {
         final localeName = _l10n.localeName;
         final hoursStr = formatDecimal(todayHours, localeName, minFractionDigits: 1, maxFractionDigits: 1);
         return Result.success([EngagementNudgeModel(
-          id: 'overwork_${DateTime.now().millisecondsSinceEpoch}_$studentId',
+          id: 'overwork_${_clock.now().millisecondsSinceEpoch}_$studentId',
           studentId: studentId,
           nudgeType: NudgeType.overwork.name,
           message: _l10n.nudgeOverwork(hoursStr),
@@ -992,14 +1036,14 @@ class EngagementScheduler {
           // Calendar-day count: elapsed-time `difference().inDays`
           // truncates a 23h/25h DST day, so a 3-calendar-day gap
           // can compute as 2 days and suppress the revision nudge.
-          final daysSince = _calendarDayDiff(now, state.lastAttempt);
+          final daysSince = calendarDaysBetween(now, state.lastAttempt);
           if (daysSince >= 3) {
             nudges.add(EngagementNudgeModel(
               // The topic discriminator (and loop index, in case a topic
               // repeats) keeps ids distinct within one synchronous run:
               // millisecond + studentId alone collides, and the Hive
               // box keyed by id would keep only the last nudge.
-              id: 'revision_${DateTime.now().millisecondsSinceEpoch}_${studentId}_${state.topicId}_$i',
+              id: 'revision_${now.millisecondsSinceEpoch}_${studentId}_${state.topicId}_$i',
               studentId: studentId,
               nudgeType: NudgeType.revision.name,
               message: _l10n.nudgeRevision(daysSince, state.topicId),
@@ -1030,7 +1074,7 @@ class EngagementScheduler {
       final consecutiveLow = consecutiveLowResult.data ?? 0;
       if (consecutiveLow >= 3) {
         nudges.add(EngagementNudgeModel(
-          id: 'plan_${DateTime.now().millisecondsSinceEpoch}_$studentId',
+          id: 'plan_${_clock.now().millisecondsSinceEpoch}_$studentId',
           studentId: studentId,
           nudgeType: NudgeType.planAdjustment.name,
           message: _l10n.nudgePlanAdjustment(consecutiveLow),
@@ -1057,8 +1101,10 @@ class EngagementScheduler {
         );
       }
       final stats = statsResult.data!;
-      final accuracy = stats['accuracy'] as int? ?? 0;
-      final rawHours = (stats['totalStudyTimeHours'] as num?)?.toDouble() ?? 0.0;
+      // Every number in the digest is labelled weekly: read the week-scoped
+      // twins, never the lifetime accuracy/hours (#1148).
+      final accuracy = stats['weeklyAccuracy'] as int? ?? 0;
+      final rawHours = (stats['weeklyStudyTimeHours'] as num?)?.toDouble() ?? 0.0;
       final localeName = _l10n.localeName;
       final totalHours = formatDecimal(rawHours, localeName, minFractionDigits: 1, maxFractionDigits: 1);
       final weeklyActivity = stats['weeklyActivity'] as int? ?? 0;
@@ -1126,7 +1172,7 @@ class EngagementScheduler {
         await _persistWeeklyDigestLastSent(now);
         return;
       }
-      if (_calendarDayDiff(now, lastSent) < 7) return;
+      if (calendarDaysBetween(now, lastSent) < 7) return;
 
       final digestResult = await getWeeklyDigest(_config.studentId);
       if (digestResult.isFailure) {

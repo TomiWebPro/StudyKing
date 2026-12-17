@@ -1164,6 +1164,62 @@ class PlannerService {
     return Result.success(true);
   }
 
+  /// Reconciles persisted `reminderScheduled` flags with the alarms the OS
+  /// actually still holds (#476).
+  ///
+  /// The flag is written on a successful arm and otherwise only cleared by a
+  /// reschedule or a completed/cancelled lesson, so an OS-side loss
+  /// (force-stop, reboot, revoked permission, iOS's 64-pending cap) leaves it
+  /// true forever and the foreground engagement timer skips the lesson. Any
+  /// flag whose OS alarm is gone is cleared here so the foreground fallback
+  /// can remind again; a lesson that was re-armed keeps its flag.
+  ///
+  /// Returns the number of cleared flags.
+  Future<Result<int>> reconcileLessonReminders() async {
+    final ns = _notificationService;
+    if (ns == null) return Result.success(0);
+    try {
+      final pendingResult = await ns.pendingNotificationIds();
+      if (pendingResult.isFailure) {
+        _logger.w(
+          'Failed to read pending notifications for lesson reminder reconciliation',
+          pendingResult.error,
+        );
+        return Result.failure(pendingResult.error);
+      }
+      final pending = pendingResult.data!;
+      final lessonsResult = await getScheduledLessons();
+      if (lessonsResult.isFailure) {
+        _logger.w(
+          'Failed to load lessons for reminder reconciliation',
+          lessonsResult.error,
+        );
+        return Result.failure(lessonsResult.error);
+      }
+      var cleared = 0;
+      for (final lesson in lessonsResult.data ?? const <Session>[]) {
+        if (!lesson.reminderScheduled) continue;
+        if (pending.contains(NotificationService.lessonNotificationId(lesson.id))) {
+          continue;
+        }
+        final updated = lesson.copyWith(reminderScheduled: false);
+        final saveResult = await sessionRepo.save(updated.id, updated);
+        if (saveResult.isFailure) {
+          _logger.w(
+            'Failed to clear stale reminderScheduled for ${lesson.id}',
+            saveResult.error,
+          );
+          continue;
+        }
+        cleared++;
+      }
+      return Result.success(cleared);
+    } catch (e) {
+      _logger.w('Failed to reconcile lesson reminders', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   Future<Result<bool>> cancelLesson(String sessionId) async {
     try {
       await sessionRepo.init();
@@ -1175,6 +1231,9 @@ class PlannerService {
       final cancelled = result.data!.copyWith(
         completed: false,
         status: SessionStatus.cancelled,
+        // The lesson is over: never leave the OS-armed flag behind, or the
+        // engagement timer keeps treating its reminder as handled (#476).
+        reminderScheduled: false,
       );
       final ns = _notificationService;
       if (ns != null) {

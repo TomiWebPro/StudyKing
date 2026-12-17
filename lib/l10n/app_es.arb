@@ -355,6 +355,15 @@
       }
     }
   },
+  "quickPracticeUpToQuestions": "{count, plural, =1{Hasta 1 pregunta, priorizada para usted} other{Hasta {count} preguntas, priorizadas para usted}}",
+  "@quickPracticeUpToQuestions": {
+    "description": "Quick practice subtitle when the session is capped and readiness-ordered",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "comingSoon": "Próximamente",
   "@comingSoon": {
     "description": "Label for unavailable features"
@@ -531,6 +540,15 @@
   "@accuracy": {
     "description": "Label for accuracy stat"
   },
+  "topicAccuracySemantics": "{percent} de exactitud",
+  "@topicAccuracySemantics": {
+    "description": "Screen-reader label for a topic's accuracy progress bar",
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
   "examConfiguration": "Configuración del examen",
   "@examConfiguration": {
     "description": "Heading for exam configuration screen"
@@ -706,11 +724,11 @@
   "@cancel": {
     "description": "Cancel button label"
   },
-  "selectAvatar": "Seleccionar avatar {iconKey}",
+  "selectAvatar": "Seleccionar avatar {avatarName}",
   "@selectAvatar": {
     "description": "Semantic label for avatar selection",
     "placeholders": {
-      "iconKey": {
+      "avatarName": {
         "type": "String"
       }
     }
@@ -5521,6 +5539,22 @@
   "@dismissAllMissed": {
     "description": "Botón para descartar todas las lecciones perdidas"
   },
+  "dismissSession": "Descartar sesión",
+  "@dismissSession": {
+    "description": "Acción de fila para descartar una sesión obsoleta"
+  },
+  "dismissStaleSessionConfirmation": "¿Está seguro de que desea descartar esta sesión? Se marcará como completada con el tiempo que ha estudiado hasta ahora.",
+  "@dismissStaleSessionConfirmation": {
+    "description": "Cuerpo de confirmación al descartar una sesión obsoleta"
+  },
+  "dismiss": "Descartar",
+  "@dismiss": {
+    "description": "Botón afirmativo que descarta la sesión obsoleta"
+  },
+  "keepSession": "Conservar sesión",
+  "@keepSession": {
+    "description": "Botón negativo que conserva la sesión obsoleta"
+  },
   "missedLessonsCount": "Lecciones Perdidas ({count})",
   "@missedLessonsCount": {
     "description": "Section header for missed lessons with count",
@@ -6927,6 +6961,15 @@
   "noChunksAvailable": "No hay contenido estructurado disponible para esta fuente",
   "@noChunksAvailable": {
     "description": "Placeholder when source has no structured chunks"
+  },
+  "unreadableChunks": "{count, plural, =1{No se pudo leer 1 fragmento guardado} other{No se pudieron leer {count} fragmentos guardados}}",
+  "@unreadableChunks": {
+    "description": "Advertencia cuando parte del índice de fragmentos guardados de una fuente está dañado",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   },
   "chunkLabel": "Fragmento {number}",
   "@chunkLabel": {
@@ -8440,6 +8483,35 @@
     "backupEncryptionPasswordHint": "Dejar vacío sin cifrado",
     "@backupEncryptionPasswordHint": {
       "description": "Hint text for encryption password field"
+    },
+    "backupPasswordConfirm": "Confirmar contraseña",
+    "@backupPasswordConfirm": {
+      "description": "Label for the backup password confirmation field"
+    },
+    "backupPasswordMismatch": "Las contraseñas no coinciden",
+    "@backupPasswordMismatch": {
+      "description": "Inline error when the backup password and its confirmation differ"
+    },
+    "backupPasswordTooShort": "Usa al menos {minLength} caracteres",
+    "@backupPasswordTooShort": {
+      "description": "Inline error when the backup encryption password is too short",
+      "placeholders": {
+        "minLength": {
+          "type": "int"
+        }
+      }
+    },
+    "showPassword": "Mostrar contraseña",
+    "@showPassword": {
+      "description": "Tooltip for the button that reveals a password field"
+    },
+    "hidePassword": "Ocultar contraseña",
+    "@hidePassword": {
+      "description": "Tooltip for the button that hides a password field"
+    },
+    "backupUnavailableOnWeb": "La copia de seguridad y la restauración no están disponibles en la versión web. Usa la app móvil o de escritorio.",
+    "@backupUnavailableOnWeb": {
+      "description": "Explains why backup actions are disabled on web"
     },
     "practiceTheseTopics": "Practicar estos temas",
     "@practiceTheseTopics": {

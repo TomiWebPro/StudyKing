@@ -817,7 +817,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                       if (selectedType == QuestionType.singleChoice.name)
                         RadioGroup<int?>(
                           groupValue: selectedCorrectOption,
-                          onChanged: (v) => setInnerState(() => selectedCorrectOption = v),
+                          onChanged: (v) => setInnerState(() {
+                            selectedCorrectOption = v;
+                            answerKeyError = false;
+                          }),
                           child: Column(
                             children: List.generate(optionControllers.length, (i) {
                               final controller = optionControllers[i];
@@ -868,6 +871,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                     setInnerState(() {
                                       if (v == true) {
                                         selectedCorrectOptions.add(i);
+                                        answerKeyError = false;
                                       } else {
                                         selectedCorrectOptions.remove(i);
                                       }
@@ -1215,6 +1219,19 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         );
       }
 
+      // Defense in depth (#1464): never persist a choice question without a
+      // key, no matter which UI path produced it - practice refuses such a
+      // question and MCQ validation always fails.
+      if (_isChoiceType(selectedType) && markscheme == null) {
+        _logger.w('Refusing to create choice question without a correct option');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.correctAnswerRequired)),
+          );
+        }
+        return false;
+      }
+
       final question = Question(
         id: questionId,
         text: textController.text.trim(),
@@ -1323,7 +1340,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                       )).toList(),
                       onChanged: (v) {
                         selectedType = v ?? QuestionType.singleChoice.name;
-                        setInnerState(() {});
+                        setInnerState(() => answerKeyError = false);
                       },
                     ),
                     const SizedBox(height: 12),
@@ -1393,7 +1410,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                       if (selectedType == QuestionType.singleChoice.name)
                         RadioGroup<int?>(
                           groupValue: selectedCorrectOption,
-                          onChanged: (v) => setInnerState(() => selectedCorrectOption = v),
+                          onChanged: (v) => setInnerState(() {
+                            selectedCorrectOption = v;
+                            answerKeyError = false;
+                          }),
                           child: Column(
                             children: List.generate(optionControllers.length, (i) {
                               final controller = optionControllers[i];
@@ -1444,6 +1464,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                     setInnerState(() {
                                       if (v == true) {
                                         selectedCorrectOptions.add(i);
+                                        answerKeyError = false;
                                       } else {
                                         selectedCorrectOptions.remove(i);
                                       }
@@ -1489,6 +1510,17 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                         icon: const Icon(Icons.add, size: 18),
                         label: Text(l10n.addOption),
                       ),
+                      if (answerKeyError)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            l10n.correctAnswerRequired,
+                            style: TextStyle(
+                              color: Theme.of(ctx).colorScheme.error,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
                       const Divider(),
                     ],
                     if (!_isChoiceType(selectedType)) ...[
@@ -1549,10 +1581,21 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                 ),
                 FilledButton(
                   onPressed: () {
+                    final isSingle =
+                        selectedType == QuestionType.singleChoice.name;
+                    final isMulti =
+                        selectedType == QuestionType.multiChoice.name;
                     if (textController.text.trim().isEmpty) return;
-                    if ((selectedType == QuestionType.singleChoice.name ||
-                        selectedType == QuestionType.multiChoice.name) &&
+                    if ((isSingle || isMulti) &&
                         optionControllers.any((c) => c.text.trim().isEmpty)) {
+                      return;
+                    }
+                    // A choice question without a correct option can never be
+                    // answered: practice refuses it and MCQ validation always
+                    // fails (#1464). Block the save instead of persisting it.
+                    if ((isSingle && selectedCorrectOption == null) ||
+                        (isMulti && selectedCorrectOptions.isEmpty)) {
+                      setInnerState(() => answerKeyError = true);
                       return;
                     }
                     if (!_isChoiceType(selectedType) &&

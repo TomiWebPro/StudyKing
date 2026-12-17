@@ -47,15 +47,15 @@ class _AvatarFakeSettingsRepository extends SettingsRepository {
   }
 }
 
-const List<String> _avatarIconKeys = [
-  'Icons.face',
-  'Icons.person',
-  'Icons.school',
-  'Icons.local_hospital',
-  'Icons.leaderboard',
-  'Icons.emoji_events',
-  'Icons.sports_tennis',
-  'Icons.coffee',
+const List<String> _avatarNames = [
+  'Face',
+  'Person',
+  'School',
+  'Local hospital',
+  'Leaderboard',
+  'Emoji events',
+  'Sports tennis',
+  'Coffee',
 ];
 
 Widget buildAvatarProfileScreen({required SettingsRepository repo}) {
@@ -98,8 +98,8 @@ void main() {
       expect(find.text('Choose Avatar'), findsOneWidget);
 
       // All eight avatar options are present and tappable (unique semantics).
-      for (final key in _avatarIconKeys) {
-        expect(find.bySemanticsLabel('Select avatar $key'), findsOneWidget);
+      for (final name in _avatarNames) {
+        expect(find.bySemanticsLabel('Select avatar $name'), findsOneWidget);
       }
 
       // Redesigned layout: a centered grid of tappable tiles, no ChoiceChip.
@@ -113,7 +113,7 @@ void main() {
       await tester.tap(find.byKey(const Key('avatarPickerTrigger')));
       await tester.pumpAndSettle();
 
-      final schoolTile = find.bySemanticsLabel('Select avatar Icons.school');
+      final schoolTile = find.bySemanticsLabel('Select avatar School');
       expect(schoolTile, findsOneWidget);
 
       await tester.tap(schoolTile);
@@ -126,11 +126,11 @@ void main() {
       await tester.tap(find.byKey(const Key('avatarPickerTrigger')));
       await tester.pumpAndSettle();
 
-      final semantics = tester.getSemantics(find.bySemanticsLabel('Select avatar Icons.school'));
+      final semantics = tester.getSemantics(find.bySemanticsLabel('Select avatar School'));
       expect(semantics.getSemanticsData().flagsCollection.isSelected, equals(Tristate.isTrue));
 
       // A non-selected tile must not report selected.
-      final faceSemantics = tester.getSemantics(find.bySemanticsLabel('Select avatar Icons.face'));
+      final faceSemantics = tester.getSemantics(find.bySemanticsLabel('Select avatar Face'));
       expect(faceSemantics.getSemanticsData().flagsCollection.isSelected, equals(Tristate.isFalse));
     });
 
@@ -140,7 +140,7 @@ void main() {
       await tester.tap(find.byKey(const Key('avatarPickerTrigger')));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.bySemanticsLabel('Select avatar Icons.coffee'));
+      await tester.tap(find.bySemanticsLabel('Select avatar Coffee'));
       await tester.pumpAndSettle();
 
       // Sheet closed after selection.
@@ -150,7 +150,7 @@ void main() {
       await tester.tap(find.byKey(const Key('avatarPickerTrigger')));
       await tester.pumpAndSettle();
       expect(
-        tester.getSemantics(find.bySemanticsLabel('Select avatar Icons.coffee')).getSemanticsData().flagsCollection.isSelected,
+        tester.getSemantics(find.bySemanticsLabel('Select avatar Coffee')).getSemanticsData().flagsCollection.isSelected,
         equals(Tristate.isTrue),
       );
     });
@@ -161,17 +161,17 @@ void main() {
       await tester.tap(find.byKey(const Key('avatarPickerTrigger')));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.bySemanticsLabel('Select avatar Icons.leaderboard'));
+      await tester.tap(find.bySemanticsLabel('Select avatar Leaderboard'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('avatarPickerTrigger')));
       await tester.pumpAndSettle();
 
       expect(
-        tester.getSemantics(find.bySemanticsLabel('Select avatar Icons.leaderboard')).getSemanticsData().flagsCollection.isSelected,
+        tester.getSemantics(find.bySemanticsLabel('Select avatar Leaderboard')).getSemanticsData().flagsCollection.isSelected,
         equals(Tristate.isTrue),
       );
       expect(
-        tester.getSemantics(find.bySemanticsLabel('Select avatar Icons.person')).getSemanticsData().flagsCollection.isSelected,
+        tester.getSemantics(find.bySemanticsLabel('Select avatar Person')).getSemanticsData().flagsCollection.isSelected,
         equals(Tristate.isFalse),
       );
     });
