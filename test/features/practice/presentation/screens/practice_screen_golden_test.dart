@@ -47,7 +47,6 @@ import 'package:studyking/features/practice/providers/practice_providers.dart'
         attemptRepositoryProvider,
         masteryGraphServiceProvider,
         spacedRepetitionServiceProvider;
-import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
@@ -251,7 +250,6 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
     : super(
         questionRepo: _FakeQuestionRepository([]),
         attemptRepo: _FakeAttemptRepository(),
-        srEngine: SpacedRepetitionEngine(),
       );
 
   @override

@@ -45,15 +45,18 @@ class FlashcardRepository extends Repository<Flashcard> {
   }
 
   Future<Result<List<Flashcard>>> getDueForReview({DateTime? asOf}) async {
-    return Result.capture(() async {
-      final reviewDate = asOf ?? DateTime.now();
-      final allResult = await getAll();
-      final all = allResult.data ?? [];
-      return all.where((f) {
-        final nextReview = f.nextReview;
-        return nextReview == null || nextReview.isBefore(reviewDate);
-      }).toList();
-    }, context: 'getDueForReview');
+    final reviewDate = asOf ?? DateTime.now();
+    final allResult = await getAll();
+    if (allResult.isFailure) {
+      // A failed read is not an empty deck: never mask it as "no cards due".
+      _logger.w('getDueForReview could not read flashcards', allResult.error);
+      return Result.failure(allResult.error);
+    }
+    final all = allResult.data ?? [];
+    return Result.success(all.where((f) {
+      final nextReview = f.nextReview;
+      return nextReview == null || nextReview.isBefore(reviewDate);
+    }).toList());
   }
 
   Future<Result<int>> getDueCount(String subjectId, {DateTime? asOf}) async {

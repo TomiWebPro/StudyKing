@@ -98,6 +98,13 @@ void main() {
       expect(result.data!.first.id, 'fc1');
     });
 
+    test('getDueForReview on a successful empty deck returns an empty list',
+        () async {
+      final result = await repo.getDueForReview(asOf: DateTime(2026, 8, 1));
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isEmpty);
+    });
+
     test('getDueCount counts due cards for a subject', () async {
       await repo.create(_card(id: 'fc1', subjectId: 'sub1'));
       await repo.create(_card(id: 'fc2', subjectId: 'sub1').copyWith(nextReview: DateTime(2099, 1, 1)));
@@ -152,6 +159,16 @@ void main() {
       final repo = FlashcardRepository();
       final result = await repo.getBySource('s1');
       expect(result.isFailure, isTrue);
+    });
+
+    test('getDueForReview propagates a failed box read instead of an empty list',
+        () async {
+      await Hive.close();
+      final repo = FlashcardRepository();
+      final result = await repo.getDueForReview();
+      expect(result.isFailure, isTrue,
+          reason: 'a broken deck must not be rendered as "no cards due"');
+      expect(result.error, isNotNull);
     });
   });
 }
