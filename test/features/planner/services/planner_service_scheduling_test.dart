@@ -1346,6 +1346,77 @@ void main() {
       expect(saved.startTime, newTime);
     });
 
+    test('a failed re-read after arming does not persist reminderScheduled (#1578)', () async {
+      final futureTime = DateTime.now().add(const Duration(days: 1));
+
+      // The OS alarm arms, but the re-read of the freshly saved session
+      // fails: the stale in-memory snapshot must not be written back.
+      sessionRepo.returnFailureOnGet = true;
+      final result = await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: futureTime,
+        durationMinutes: 45,
+      );
+
+      expect(result.data, isTrue);
+      expect(notifService.scheduled, hasLength(1));
+      final saved = (await sessionRepo.getAll()).data!;
+      expect(saved.single.reminderScheduled, isFalse);
+    });
+
+    test('rescheduleLesson reports a stale alarm when the old cancel fails '
+        'and no new alarm is armed (#1578)', () async {
+      await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final sessionId = (await sessionRepo.getAll()).data!.single.id;
+      notifService.failCancels = true;
+      notifService.scheduled.clear();
+
+      // A past start time means _armLessonReminder skips scheduling, so a
+      // failed cancel leaves the old alarm armed: that must be reported.
+      final result = await svc.rescheduleLesson(
+        sessionId: sessionId,
+        newStartTime: DateTime.now().subtract(const Duration(hours: 1)),
+        durationMinutes: 45,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('stale alarm'));
+      expect(notifService.scheduled, isEmpty);
+    });
+
+    test('rescheduleLesson re-arms over a failed cancel for a future lesson (#1578)',
+        () async {
+      await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final sessionId = (await sessionRepo.getAll()).data!.single.id;
+      notifService.failCancels = true;
+      notifService.scheduled.clear();
+
+      // The re-arm reuses the session-derived notification id, replacing
+      // the old alarm, so the stale cancel does not leave a stale alarm.
+      final newTime = DateTime.now().add(const Duration(days: 5));
+      final result = await svc.rescheduleLesson(
+        sessionId: sessionId,
+        newStartTime: newTime,
+        durationMinutes: 45,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(notifService.scheduled, hasLength(1));
+      expect(notifService.scheduled.single.startTime, newTime);
+    });
+
     test('cancelLessonReminderFor cancels the OS reminder without touching the session', () async {
       final futureTime = DateTime.now().add(const Duration(days: 1));
       await svc.scheduleLesson(

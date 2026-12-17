@@ -3592,6 +3592,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'Un resumen semanal de tu tiempo de estudio, precisión, áreas por mejorar e insignias.';
 
   @override
+  String get foregroundDeliveryNotice =>
+      'Los avisos y resúmenes se ejecutan mientras StudyKing está abierto y se ponen al día la próxima vez que lo abra. Solo el recordatorio diario y las alarmas de lecciones los programa el sistema, por lo que siguen funcionando con la aplicación cerrada.';
+
+  @override
   String notificationTimeToReviewBody(int days, String topic) {
     return 'Han pasado $days días desde que practicó \"$topic\".';
   }

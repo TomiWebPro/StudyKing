@@ -415,6 +415,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     await _persistSettings(SettingsUpdate(weeklyDigestEnabled: value), l10n);
                   },
                 ),
+                // Proactive batches run from in-app timers; only the daily
+                // reminder and lesson alarms are OS-scheduled, so the
+                // foreground-only limitation must be visible here (#1723).
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Text(
+                    l10n.foregroundDeliveryNotice,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
               ],
               ListTile(
                 leading: const Icon(Icons.notifications),
