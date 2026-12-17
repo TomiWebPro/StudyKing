@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/youtube_url_utils.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
@@ -58,6 +59,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   bool _useFilePicker = false;
   bool _generateQuestions = true;
   bool _generateLessons = false;
+  bool _generateSlideDecks = false;
   bool _generateFlashcards = true;
   bool _isSyllabus = false;
   List<XFile> _selectedFiles = [];
@@ -329,6 +331,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         subjectId: _selectedSubjectId ?? '',
         generateQuestions: _generateQuestions,
         generateLessons: _generateLessons,
+        generateSlideDecks: _generateSlideDecks,
         generateFlashcards: _generateFlashcards,
         fullPipeline: fullPipeline,
       );
@@ -496,7 +499,10 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             fixedModelId ?? router.resolve(LlmTaskType.summarization);
         final generationModelId =
             fixedModelId ?? router.resolve(LlmTaskType.generation);
-        if ((_generateQuestions || _generateLessons || _generateFlashcards) &&
+        if ((_generateQuestions ||
+                _generateLessons ||
+                _generateSlideDecks ||
+                _generateFlashcards) &&
             (classificationModelId.isEmpty ||
                 summarizationModelId.isEmpty ||
                 generationModelId.isEmpty)) {
@@ -582,13 +588,22 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           possibleTopics: possibleTopics,
           generateQuestions: _generateQuestions,
           generateLessons: _generateLessons,
+          generateSlideDecks: _generateSlideDecks,
           generateFlashcards: _generateFlashcards,
           onProgress: (status, description) {
             if (mounted) {
               setState(() {
                 _processingStage = status;
                 _processingStageDescription = description;
-                _processingStageIndex = stageOrder.indexOf(status.name).clamp(0, stageOrder.length - 1);
+                // Clamp to the running maximum (#938): the pipeline emits
+                // `validating` (a late enum position) before the lesson,
+                // slide-deck and flashcard stages, which reuse the earlier
+                // `generatingQuestions`/`generatingFlashcards` statuses.
+                // Mapping each status straight to its enum index made the
+                // progress bar and "Stage X of Y" text go backwards after
+                // validation; progress must never decrease within an upload.
+                final candidateIndex = stageOrder.indexOf(status.name).clamp(0, stageOrder.length - 1);
+                if (candidateIndex > _processingStageIndex) _processingStageIndex = candidateIndex;
                 _processingTotalStages = stageOrder.length;
               });
             }
@@ -705,8 +720,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }
 
   SourceType _inferSourceType(String name) {
-    final lower = name.normalized;
-    if (lower.contains('youtube.com') || lower.contains('youtu.be')) {
+    if (isYouTubeUrl(name)) {
       return SourceType.video;
     }
     final ext = name.split('.').last.normalized;
@@ -1048,6 +1062,16 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                 controlAffinity: ListTileControlAffinity.platform,
                 contentPadding: EdgeInsets.zero,
               ),
+              CheckboxListTile(
+                title: Text(l10n.generateSlideDecksFromContent),
+                subtitle: Text(l10n.generateSlideDecksFromContentHint),
+                value: _generateSlideDecks,
+                onChanged: (val) {
+                  setState(() => _generateSlideDecks = val ?? false);
+                },
+                controlAffinity: ListTileControlAffinity.platform,
+                contentPadding: EdgeInsets.zero,
+              ),
 
               const SizedBox(height: 24),
 
@@ -1252,6 +1276,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     final isFailed = job.isFailed;
     final isRunning = job.isRunning;
     final isPending = job.isPending;
+    final isCancelled = job.isCancelled;
     final theme = Theme.of(context);
     final errorForeground = theme.colorScheme.onErrorContainer;
 
@@ -1265,6 +1290,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           .colorScheme
           .primaryContainer
           .withValues(alpha: 0.3);
+    } else if (isCancelled) {
+      bgColor = Theme.of(context).colorScheme.surfaceContainerHighest;
     } else if (isPending) {
       bgColor = Theme.of(context).colorScheme.surfaceContainerHighest;
     }
@@ -1276,6 +1303,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       statusIcon = Icons.error;
     } else if (isRunning) {
       statusIcon = Icons.sync;
+    } else if (isCancelled) {
+      statusIcon = Icons.cancel;
     } else {
       statusIcon = Icons.schedule;
     }
@@ -1296,7 +1325,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                 size: 20,
                 color: isFailed
                     ? errorForeground
-                    : theme.colorScheme.primary,
+                    : isCancelled
+                        ? theme.colorScheme.onSurfaceVariant
+                        : theme.colorScheme.primary,
               ),
               const SizedBox(width: 8),
               Expanded(

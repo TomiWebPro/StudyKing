@@ -45,6 +45,9 @@ class _FakeSourceRepo extends SourceRepository {
   bool _failGetAllWithResult = false;
   bool deleteShouldFail = false;
 
+  /// Number of [getAll] calls, so refresh tests can assert a reload ran.
+  int getAllCalls = 0;
+
   _FakeSourceRepo(this._sources);
 
   void setThrowOnGetAll(bool shouldThrow) => _shouldThrow = shouldThrow;
@@ -60,6 +63,7 @@ class _FakeSourceRepo extends SourceRepository {
 
   @override
   Future<Result<List<Source>>> getAll() async {
+    getAllCalls++;
     if (_shouldThrow) throw Exception('Source repo failed');
     if (_failGetAllWithResult) return Result.failure('Hive read failed');
     return Result.success(List.from(_sources));
@@ -91,6 +95,12 @@ class _FakeQuestionRepo extends QuestionRepository {
   bool deleteShouldFail = false;
   final Map<String, Question> questions;
 
+  /// Question ids whose [get] should report a repository failure.
+  final Set<String> failGetFor = {};
+
+  /// Question ids whose [create] should report a repository failure.
+  final Set<String> failCreateFor = {};
+
   _FakeQuestionRepo([Map<String, Question>? seed])
       : questions = seed ?? <String, Question>{};
 
@@ -98,11 +108,16 @@ class _FakeQuestionRepo extends QuestionRepository {
   Future<void> init() async {}
 
   @override
-  Future<Result<Question?>> get(String key) async =>
-      Result.success(questions[key]);
+  Future<Result<Question?>> get(String key) async {
+    if (failGetFor.contains(key)) return Result.failure('Hive read failed');
+    return Result.success(questions[key]);
+  }
 
   @override
   Future<Result<void>> create(Question question) async {
+    if (failCreateFor.contains(question.id)) {
+      return Result.failure('Hive write failed');
+    }
     questions[question.id] = question;
     return Result.success(null);
   }
@@ -130,6 +145,9 @@ Widget _buildWidget({
   QuestionRepository? questionRepo,
   SubjectRepository? subjectRepo,
   TestNavigatorObserver? navigatorObserver,
+  WidgetBuilder? sourceDetailBuilder,
+  WidgetBuilder? uploadBuilder,
+  String? preselectedSubjectId,
 }) {
   final effectiveQuestionRepo = questionRepo ?? _FakeQuestionRepo();
   return ProviderScope(
@@ -143,18 +161,20 @@ Widget _buildWidget({
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
-      home: const ContentLibraryScreen(),
+      home: ContentLibraryScreen(preselectedSubjectId: preselectedSubjectId),
       onGenerateRoute: (settings) {
         if (settings.name == AppRoutes.sourceDetail) {
           return MaterialPageRoute(
             settings: settings,
-            builder: (_) => const Scaffold(body: Text('Source Detail')),
+            builder: sourceDetailBuilder ??
+                (_) => const Scaffold(body: Text('Source Detail')),
           );
         }
         if (settings.name == AppRoutes.upload) {
           return MaterialPageRoute(
             settings: settings,
-            builder: (_) => const Scaffold(body: Text('Upload')),
+            builder:
+                uploadBuilder ?? (_) => const Scaffold(body: Text('Upload')),
           );
         }
         return null;
@@ -662,6 +682,322 @@ void main() {
         findsOneWidget,
       );
       expect(find.widgetWithText(CheckboxListTile, 'Failed'), findsOneWidget);
+    });
+  });
+
+  // #2339: returning from a pushed screen must reload, not show stale rows.
+  group('ContentLibraryScreen reload on return (#2339)', () {
+    testWidgets('delete in source detail then pop refreshes library',
+        (tester) async {
+      final navigatorObserver = TestNavigatorObserver();
+      final sourceRepo = _FakeSourceRepo(List.of(mockSources));
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        navigatorObserver: navigatorObserver,
+        sourceDetailBuilder: (ctx) => Scaffold(
+          body: ElevatedButton(
+            onPressed: () async {
+              await sourceRepo.delete('src1');
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('DeleteAndBack'),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Physics Textbook'), findsOneWidget);
+
+      await tester.tap(find.text('Physics Textbook'));
+      await tester.pumpAndSettle();
+      expect(find.text('DeleteAndBack'), findsOneWidget);
+
+      await tester.tap(find.text('DeleteAndBack'));
+      await tester.pumpAndSettle();
+
+      expect(
+        navigatorObserver.poppedRoutes.any(
+          (r) => r.settings.name == AppRoutes.sourceDetail,
+        ),
+        isTrue,
+      );
+      expect(find.text('Physics Textbook'), findsNothing);
+      expect(find.text('Chemistry Notes'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('upload then pop refreshes empty library', (tester) async {
+      final sourceRepo = _FakeSourceRepo([]);
+      final uploaded = Source(
+        id: 'src-new',
+        title: 'Uploaded Notes',
+        type: SourceType.document,
+        subjectId: 'sub1',
+        studentId: 'stu1',
+        processingStatus: 'completed',
+        createdAt: DateTime(2024, 3, 1),
+      );
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        uploadBuilder: (ctx) => Scaffold(
+          body: ElevatedButton(
+            onPressed: () async {
+              await sourceRepo.create(uploaded);
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('UploadAndBack'),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('No sources available'), findsOneWidget);
+
+      await tester.tap(find.text('Upload Materials'));
+      await tester.pumpAndSettle();
+      expect(find.text('UploadAndBack'), findsOneWidget);
+
+      await tester.tap(find.text('UploadAndBack'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No sources available'), findsNothing);
+      expect(find.text('Uploaded Notes'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('failed reload on return surfaces error, not empty state',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepo(List.of(mockSources));
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        sourceDetailBuilder: (ctx) => Scaffold(
+          body: ElevatedButton(
+            onPressed: () {
+              sourceRepo.setFailureOnGetAll(true);
+              Navigator.pop(ctx);
+            },
+            child: const Text('FailAndBack'),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Physics Textbook'), findsOneWidget);
+
+      await tester.tap(find.text('Physics Textbook'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('FailAndBack'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No sources available'), findsNothing);
+      expect(find.text('Physics Textbook'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('ContentLibraryScreen browsing fixes', () {
+    Future<void> pumpLibrary(
+      WidgetTester tester, {
+      required _FakeSourceRepo sourceRepo,
+      required _FakeSubjectRepo subjectRepo,
+      _FakeQuestionRepo? questionRepo,
+      String? preselectedSubjectId,
+    }) async {
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: sourceRepo,
+        subjectRepo: subjectRepo,
+        questionRepo: questionRepo,
+        preselectedSubjectId: preselectedSubjectId,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    testWidgets(
+        '#1957 preselected subject is reflected in the chip and can be replaced or cleared',
+        (tester) async {
+      await pumpLibrary(
+        tester,
+        sourceRepo: _FakeSourceRepo(List.of(mockSources)),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        preselectedSubjectId: 'sub1',
+      );
+
+      // The chip shows the applied subject instead of "All subjects".
+      final subjectChip = find.byType(InputChip).first;
+      expect(
+        find.descendant(of: subjectChip, matching: find.text('Physics')),
+        findsOneWidget,
+      );
+      expect(find.text('All subjects'), findsNothing);
+      expect(find.text('Physics Textbook'), findsOneWidget);
+      expect(find.text('Chemistry Notes'), findsNothing);
+
+      // Picking another subject replaces the constraint instead of
+      // intersecting with the preselected one.
+      await tester.tap(subjectChip);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Chemistry').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Chemistry Notes'), findsOneWidget);
+      expect(find.text('Physics Textbook'), findsNothing);
+
+      // Clearing restores every source.
+      await tester.tap(find.byType(InputChip).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('All subjects'));
+      await tester.pumpAndSettle();
+      expect(find.text('Physics Textbook'), findsOneWidget);
+      expect(find.text('Chemistry Notes'), findsOneWidget);
+    });
+
+    testWidgets(
+        '#1959 filtered-empty shows a no-results state with clear-filters, not the upload CTA',
+        (tester) async {
+      final subjectsWithUnused = [
+        ...subjects,
+        Subject(id: 'sub3', name: 'Biology', color: 'red', topicIds: []),
+      ];
+      await pumpLibrary(
+        tester,
+        sourceRepo: _FakeSourceRepo(List.of(mockSources)),
+        subjectRepo: _FakeSubjectRepo(subjectsWithUnused),
+      );
+
+      await tester.tap(find.byType(InputChip).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Biology'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No sources match the current filters'), findsOneWidget);
+      expect(find.text('No sources available'), findsNothing);
+      expect(find.text('Upload Materials'), findsNothing);
+
+      await tester.tap(find.text('Clear filters'));
+      await tester.pumpAndSettle();
+      expect(find.text('Physics Textbook'), findsOneWidget);
+      expect(find.text('Chemistry Notes'), findsOneWidget);
+      expect(find.text('No sources match the current filters'), findsNothing);
+    });
+
+    testWidgets('#1961 status filter offers every ProcessingStatus',
+        (tester) async {
+      tester.view.physicalSize = const Size(800, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await pumpLibrary(
+        tester,
+        sourceRepo: _FakeSourceRepo(List.of(mockSources)),
+        subjectRepo: _FakeSubjectRepo(subjects),
+      );
+
+      await tester.tap(find.text('All statuses').first);
+      await tester.pumpAndSettle();
+
+      for (final status in ProcessingStatus.values) {
+        expect(
+          find.byKey(ValueKey('status-filter-${status.name}')),
+          findsOneWidget,
+          reason: '${status.name} is persisted but not filterable',
+        );
+      }
+    });
+
+    testWidgets('#2236 pull-to-refresh reloads a short list', (tester) async {
+      final sourceRepo = _FakeSourceRepo([mockSources.first]);
+      await pumpLibrary(
+        tester,
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+      );
+      final callsBefore = sourceRepo.getAllCalls;
+
+      await tester.fling(find.byType(ListView), const Offset(0, 300), 1000);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+
+      expect(sourceRepo.getAllCalls, greaterThan(callsBefore));
+    });
+
+    testWidgets('#2236 empty state supports the same pull-to-refresh gesture',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepo([]);
+      await pumpLibrary(
+        tester,
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+      );
+      final callsBefore = sourceRepo.getAllCalls;
+
+      final emptyScrollable = find.descendant(
+        of: find.byType(RefreshIndicator),
+        matching: find.byType(SingleChildScrollView),
+      );
+      expect(emptyScrollable, findsOneWidget);
+
+      await tester.fling(emptyScrollable, const Offset(0, 300), 1000);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+
+      expect(sourceRepo.getAllCalls, greaterThan(callsBefore));
+    });
+
+    testWidgets(
+        '#2237 partial undo keeps links to questions that were never deleted',
+        (tester) async {
+      final sourceWithQuestions = Source(
+        id: 'src1',
+        title: 'Physics Textbook',
+        type: SourceType.pdf,
+        subjectId: 'sub1',
+        studentId: 'stu1',
+        processingStatus: 'completed',
+        createdAt: DateTime(2024, 1, 15),
+        generatedQuestionIds: ['q1', 'q2', 'q3'],
+      );
+      final questionRepo = _FakeQuestionRepo({
+        'q1': _question('q1'),
+        'q2': _question('q2'),
+        'q3': _question('q3'),
+      });
+      // q3's pre-delete snapshot read fails, so it is never deleted.
+      questionRepo.failGetFor.add('q3');
+      final sourceRepo = _FakeSourceRepo([sourceWithQuestions]);
+      await pumpLibrary(
+        tester,
+        sourceRepo: sourceRepo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        questionRepo: questionRepo,
+      );
+
+      await tester.drag(find.byKey(const ValueKey('src1')), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(CheckboxListTile, 'Also delete questions generated from this source'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(questionRepo.questions.keys, contains('q3'));
+      expect(questionRepo.questions.keys, isNot(contains('q1')));
+
+      // One of the deleted questions fails to be recreated on Undo.
+      questionRepo.failCreateFor.add('q2');
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      final restored = await sourceRepo.get('src1');
+      expect(restored.data, isNotNull);
+      // q1 was restored, q2 was deleted and not restored, and q3 was
+      // never deleted so its link must survive.
+      expect(restored.data!.generatedQuestionIds, ['q1', 'q3']);
     });
   });
 

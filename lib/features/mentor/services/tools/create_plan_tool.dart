@@ -54,6 +54,9 @@ class CreatePlanTool extends AgentTool {
   @override
   String get description =>
       'Create a learning plan or roadmap for a course over a specified number of days. '
+      'Call this only when the student explicitly asks to create a plan or roadmap. '
+      'Do NOT call it for mere mentions of plans, questions about planning, '
+      'negations, or hypotheticals. '
       'Creating a plan also makes it the active plan, replacing any existing '
       'active plan. IMPORTANT: the first call only creates a proposal and '
       'returns requiresConfirmation=true plus a confirmationToken; it does NOT '

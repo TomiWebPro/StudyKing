@@ -131,42 +131,55 @@ class _AppErrorWidget extends StatelessWidget {
     // #2284: never render `errorWithMessage('')` ("Error: " with no
     // detail) — show a sanitized, non-empty summary instead.
     final summary = AppErrorWidgetBuilder.sanitizedSummary(details.exception);
-    return Material(
-      color: Theme.of(context).colorScheme.surface,
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.error_outline,
-                size: 64,
-                color: Theme.of(context).colorScheme.error,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                l10n?.somethingWentWrong ?? 'Something went wrong',
-                style: Theme.of(context).textTheme.titleLarge,
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                l10n?.errorWithMessage(summary) ??
-                    'An unexpected error occurred: $summary',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+    final theme = Theme.of(context);
+    // This widget can be inflated above MaterialApp (#2702), where no
+    // Directionality ancestor exists; Icon/Text assert in that case.
+    // Preserve an ambient direction when present, otherwise fall back
+    // to LTR so the last-resort error UI renders standalone.
+    final textDirection =
+        Directionality.maybeOf(context) ?? TextDirection.ltr;
+    return Directionality(
+      textDirection: textDirection,
+      child: Material(
+        color: theme.colorScheme.surface,
+        child: Center(
+          // Scrollable so large text on short viewports overflows into
+          // a scroll instead of painting RenderFlex overflow (#2675),
+          // matching ErrorRetryWidget.
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.error_outline,
+                  size: 64,
+                  color: theme.colorScheme.error,
                 ),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 24),
-              if (onRetry != null)
-                FilledButton.icon(
-                  onPressed: onRetry,
-                  icon: const Icon(Icons.refresh),
-                  label: Text(l10n?.retry ?? 'Retry'),
+                const SizedBox(height: 16),
+                Text(
+                  l10n?.somethingWentWrong ?? 'Something went wrong',
+                  style: theme.textTheme.titleLarge,
+                  textAlign: TextAlign.center,
                 ),
-            ],
+                const SizedBox(height: 8),
+                Text(
+                  l10n?.errorWithMessage(summary) ??
+                      'An unexpected error occurred: $summary',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 24),
+                if (onRetry != null)
+                  FilledButton.icon(
+                    onPressed: onRetry,
+                    icon: const Icon(Icons.refresh),
+                    label: Text(l10n?.retry ?? 'Retry'),
+                  ),
+              ],
+            ),
           ),
         ),
       ),

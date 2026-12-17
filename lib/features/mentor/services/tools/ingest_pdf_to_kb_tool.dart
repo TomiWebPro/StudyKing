@@ -159,9 +159,12 @@ class IngestPdfToKbTool extends PrepTool {
     }
 
     // Vision §4.2: respect the preparation budget before spending tokens.
+    // Atomic check-and-reserve (issue #1933): the estimate is held while the
+    // task runs so a concurrent prep task cannot pass the same cap check.
     final budget = _budgetService;
-    if (budget != null &&
-        !budget.canSpend(prepCategory, estimatedTotalTokens)) {
+    final budgetReservation =
+        budget?.tryReserve(prepCategory, estimatedTotalTokens);
+    if (budget != null && budgetReservation == null) {
       _logger.w(
         'PDF ingestion denied: prep budget exhausted for ${prepCategory.taskTypeKey}',
       );
@@ -252,6 +255,8 @@ class IngestPdfToKbTool extends PrepTool {
       _logger.w('PDF ingestion failed: $e', e);
       if (taskId.isNotEmpty) _taskManager?.failTask(taskId, e.toString());
       return {'success': false, 'error': e.toString()};
+    } finally {
+      budgetReservation?.release();
     }
   }
 

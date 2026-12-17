@@ -18,6 +18,7 @@ import 'package:studyking/features/ingestion/data/repositories/source_repository
 import 'package:studyking/features/ingestion/presentation/upload_screen.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/features/questions/services/question_validator.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
@@ -103,6 +104,7 @@ class _FakeContentPipeline extends ContentPipeline {
   SourceType? lastSourceType;
   bool fetchAndScrapeUrlCalled = false;
   String? lastFetchUrl;
+  bool? lastGenerateSlideDecks;
   bool fetchAndScrapeReturnsSuccess = true;
   String? fetchAndScrapeContent;
   bool processUploadShouldThrow = false;
@@ -156,7 +158,7 @@ class _FakeContentPipeline extends ContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
-    QuestionValidator? validator,
+    QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
@@ -167,6 +169,7 @@ class _FakeContentPipeline extends ContentPipeline {
     }
     processUploadCalled = true;
     processFullPipelineCalled = true;
+    lastGenerateSlideDecks = generateSlideDecks;
     lastTitle = title;
     lastContent = content;
     lastSourceType = type;
@@ -228,7 +231,7 @@ class _FailingPipeline extends _FakeContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
-    QuestionValidator? validator,
+    QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
@@ -281,7 +284,7 @@ class _ErrorPipeline extends _FakeContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
-    QuestionValidator? validator,
+    QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
@@ -337,7 +340,7 @@ class _DelayedPipeline extends _FakeContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
-    QuestionValidator? validator,
+    QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
@@ -345,6 +348,61 @@ class _DelayedPipeline extends _FakeContentPipeline {
   }) async {
     processUploadCalled = true;
     await completer.future;
+    return Result.success(Source(
+      id: existingSourceId ?? 'src_test',
+      title: title,
+      type: type,
+      content: content,
+      studentId: studentId,
+    ));
+  }
+}
+
+/// Pipeline fake that emits the post-validation status sequence the real
+/// pipeline produces (#938) — validating, then lesson/flashcard stages
+/// reusing earlier statuses, then completed — pausing on a [Completer] gate
+/// after each emission so tests can read the progress bar between stages.
+class _StagedProgressPipeline extends _FakeContentPipeline {
+  final List<Completer<void>> gates =
+      List.generate(4, (_) => Completer<void>());
+
+  static const _stages = <(ProcessingStatus, String)>[
+    (ProcessingStatus.validating, 'Validating questions'),
+    (ProcessingStatus.generatingQuestions, 'Generating lesson'),
+    (ProcessingStatus.generatingFlashcards, 'Generating flashcards'),
+    (ProcessingStatus.completed, 'Complete'),
+  ];
+
+  @override
+  Future<Result<Source>> processFullPipeline({
+    required String title,
+    required String content,
+    required SourceType type,
+    required String studentId,
+    required String classificationModelId,
+    required String summarizationModelId,
+    required String generationModelId,
+    String subjectId = '',
+    String topicId = '',
+    String syllabusId = '',
+    String sourceUrl = '',
+    String language = '',
+    List<String> possibleTopics = const [],
+    bool generateQuestions = false,
+    bool generateLessons = false,
+    bool generateSlideDecks = false,
+    bool generateFlashcards = false,
+    QuestionDataValidator? validator,
+    List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
+    ProcessingProgressCallback? onProgress,
+    String? existingSourceId,
+    List<String> oldQuestionIds = const [],
+  }) async {
+    processUploadCalled = true;
+    for (var i = 0; i < _stages.length; i++) {
+      onProgress?.call(_stages[i].$1, _stages[i].$2);
+      await gates[i].future;
+    }
     return Result.success(Source(
       id: existingSourceId ?? 'src_test',
       title: title,
@@ -399,6 +457,18 @@ class _DelayedBulkService extends BulkIngestionService {
     enqueueCallCount++;
     return pending.future;
   }
+}
+
+/// Service fake exposing a fixed job list (e.g. a cancelled job restored
+/// from persistence) without running any pipeline work.
+class _FixedJobsBulkService extends BulkIngestionService {
+  _FixedJobsBulkService(this._fixedJobs)
+      : super(pipeline: _FakeContentPipeline(), idleExecutor: _SyncIdleExecutor());
+
+  final List<BulkIngestionJob> _fixedJobs;
+
+  @override
+  List<BulkIngestionJob> get jobs => List.unmodifiable(_fixedJobs);
 }
 
 /// A [FilePickerPlatform] fake that returns a configurable number of files.
@@ -902,6 +972,37 @@ void main() {
         expect(find.textContaining('TimeoutException'), findsNothing);
       });
 
+      // #2741: the slide-deck toggle must reach processFullPipeline.
+      testWidgets('slide-deck toggle forwards generateSlideDecks',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Test Title');
+        await tester.enterText(find.byType(TextField).last, 'Test Content');
+        await tester.pump();
+
+        final slideDeckToggle =
+            find.text('Generate slide deck from this content');
+        expect(slideDeckToggle, findsOneWidget);
+        await tester.ensureVisible(slideDeckToggle);
+        await tester.pump();
+        await tester.tap(slideDeckToggle);
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pumpAndSettle();
+
+        expect(pipeline.processFullPipelineCalled, isTrue);
+        expect(pipeline.lastGenerateSlideDecks, isTrue);
+      });
+
       testWidgets('shows uploading state with spinner', (tester) async {
         final pipeline = _DelayedPipeline();
 
@@ -927,6 +1028,61 @@ void main() {
         pipeline.completer.complete();
         await tester.pump();
 
+        expect(find.text('Content uploaded successfully!'), findsOneWidget);
+      });
+
+      testWidgets(
+          'progress never goes backwards after validation (#938)',
+          (tester) async {
+        final pipeline = _StagedProgressPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Test Title');
+        await tester.pump();
+        final contentFields = find.byType(TextField);
+        await tester.enterText(contentFields.last, 'Test Content');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+
+        double? progressBarValue() {
+          final bars = find.byType(LinearProgressIndicator);
+          if (bars.evaluate().isEmpty) return null;
+          return tester.widget<LinearProgressIndicator>(bars).value;
+        }
+
+        final observed = <double>[];
+        for (var i = 0; i < pipeline.gates.length; i++) {
+          await tester.pump();
+          final value = progressBarValue();
+          expect(value, isNotNull,
+              reason: 'progress bar must be visible at stage $i');
+          observed.add(value!);
+          if (i < pipeline.gates.length - 1) {
+            pipeline.gates[i].complete();
+          }
+        }
+
+        for (var i = 1; i < observed.length; i++) {
+          expect(observed[i], greaterThanOrEqualTo(observed[i - 1]),
+              reason: 'progress went backwards between stage ${i - 1} and '
+                  '$i: $observed (validating must not be followed by a '
+                  'drop when lesson/flashcard stages reuse earlier '
+                  'statuses)');
+        }
+        expect(observed.last, 1.0,
+            reason: 'completed stage must show full progress');
+
+        pipeline.gates.last.complete();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
         expect(find.text('Content uploaded successfully!'), findsOneWidget);
       });
     });
@@ -1571,6 +1727,34 @@ void main() {
 
         expect(find.text('Background Queue'), findsOneWidget);
         expect(find.text('provider-job.pdf'), findsOneWidget);
+      });
+
+      testWidgets('cancelled job renders cancel icon, not pending (#2812)',
+          (tester) async {
+        final cancelledJob = BulkIngestionJob(
+          id: 'job-cancelled',
+          fileName: 'cancelled.pdf',
+          title: 'Cancelled',
+          filePath: '/test/cancelled.pdf',
+          sourceType: SourceType.pdf,
+          studentId: 'test-student',
+          classificationModelId: 'test-model',
+          summarizationModelId: 'test-model',
+          generationModelId: 'test-model',
+        )..status = BulkJobStatus.cancelled;
+        final bulkService = _FixedJobsBulkService([cancelledJob]);
+
+        await tester.pumpWidget(
+            _buildWidgetWithBulkService(bulkService: bulkService));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Background Queue'), findsOneWidget);
+        expect(find.text('cancelled.pdf'), findsOneWidget);
+        expect(find.byIcon(Icons.cancel), findsOneWidget);
+        expect(find.byIcon(Icons.schedule), findsNothing);
+        expect(find.text('Cancel'), findsNothing);
+        expect(find.text('Retry'), findsNothing);
+        expect(find.byIcon(Icons.close), findsNothing);
       });
     });
   });

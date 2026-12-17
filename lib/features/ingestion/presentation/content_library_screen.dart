@@ -57,12 +57,37 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
     super.initState();
     _sourceRepo = ref.read(sourceRepositoryProvider);
     _questionRepo = ref.read(questionRepositoryProvider);
+    // Seed the visible subject filter from the route argument so the chip
+    // shows the subject actually filtered on and clearing it restores every
+    // source instead of intersecting two hidden constraints (#1957).
+    _subjectFilter = widget.preselectedSubjectId ?? '';
     _load();
   }
 
   @override
   void dispose() {
     super.dispose();
+  }
+
+  /// Awaits the pushed route and reloads on return so deletes, uploads and
+  /// reprocessing done in the pushed screen are reflected instead of the
+  /// stale rows loaded once in [initState] (#2339). A failed reload keeps
+  /// [_load]'s existing behaviour: it logs and surfaces the error-retry
+  /// state rather than masquerading as an empty library.
+  Future<void> _openSourceDetail(String sourceId) async {
+    await Navigator.pushNamed(
+      context,
+      AppRoutes.sourceDetail,
+      arguments: sourceId,
+    );
+    if (!mounted) return;
+    await _load();
+  }
+
+  Future<void> _openUpload() async {
+    await Navigator.pushNamed(context, AppRoutes.upload);
+    if (!mounted) return;
+    await _load();
   }
 
   Future<void> _load() async {
@@ -164,9 +189,8 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
 
   List<Source> get _filteredSources {
     var result = _sources.where((s) {
-      if (widget.preselectedSubjectId != null && widget.preselectedSubjectId!.isNotEmpty) {
-        if (s.subjectId != widget.preselectedSubjectId) return false;
-      }
+      // The route's preselected subject is seeded into [_subjectFilter] on
+      // init, so one visible constraint drives the filtering (#1957).
       if (_subjectFilter.isNotEmpty && s.subjectId != _subjectFilter) return false;
       if (_typeFilters.isNotEmpty && !_typeFilters.contains(s.type.name)) return false;
       if (_statusFilters.isNotEmpty && !_statusFilters.contains(s.statusEnum.name)) return false;
@@ -369,10 +393,17 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
                     '${question.id}', e);
               }
             }
+            final deletedIds = deletedQuestions.map((q) => q.id).toSet();
+            final keptIds = <String>{
+              ...restoredIds,
+              // Ids never deleted (snapshot read or delete failed) still
+              // reference live questions and must stay linked (#2237).
+              ...source.generatedQuestionIds.where((id) => !deletedIds.contains(id)),
+            };
             final sourceToRestore = restoreFailed
                 ? source.copyWith(
                     generatedQuestionIds: source.generatedQuestionIds
-                        .where(restoredIds.contains)
+                        .where(keptIds.contains)
                         .toList(),
                   )
                 : source;
@@ -413,6 +444,60 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
     );
   }
 
+  /// Empty-state body inside the [RefreshIndicator], so the pull gesture
+  /// works even when nothing (or nothing matching) is listed (#2236).
+  /// Distinguishes a truly empty library (upload CTA) from a filter that
+  /// matches nothing (clear-filters action) (#1959).
+  Widget _buildEmptyState(AppLocalizations l10n, ThemeData theme) {
+    final filteredEmpty = _sources.isNotEmpty;
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  filteredEmpty ? Icons.search_off : Icons.folder_open,
+                  size: 64,
+                  color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  filteredEmpty ? l10n.noSourcesMatchFilters : l10n.noSourcesAvailable,
+                  style: theme.textTheme.bodyLarge,
+                ),
+                const SizedBox(height: 8),
+                if (filteredEmpty)
+                  TextButton.icon(
+                    icon: const Icon(Icons.filter_alt_off),
+                    label: Text(l10n.clearFilters),
+                    onPressed: _clearFilters,
+                  )
+                else
+                  ElevatedButton.icon(
+                    icon: const Icon(Icons.cloud_upload),
+                    label: Text(l10n.uploadMaterials),
+                    onPressed: () => _openUpload(),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _clearFilters() {
+    setState(() {
+      _subjectFilter = '';
+      _typeFilters = {};
+      _statusFilters = {};
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -450,26 +535,12 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
                     _buildFilterBar(l10n),
                     const Divider(height: 1),
                     Expanded(
-                      child: filteredSources.isEmpty
-                          ? Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.folder_open, size: 64, color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4)),
-                                  const SizedBox(height: 16),
-                                  Text(l10n.noSourcesAvailable, style: theme.textTheme.bodyLarge),
-                                  const SizedBox(height: 8),
-                                  ElevatedButton.icon(
-                                    icon: const Icon(Icons.cloud_upload),
-                                    label: Text(l10n.uploadMaterials),
-                                    onPressed: () => Navigator.pushNamed(context, AppRoutes.upload),
-                                  ),
-                                ],
-                              ),
-                            )
-                          : RefreshIndicator(
-                              onRefresh: _load,
-                              child: ListView.builder(
+                      child: RefreshIndicator(
+                        onRefresh: _load,
+                        child: filteredSources.isEmpty
+                            ? _buildEmptyState(l10n, theme)
+                            : ListView.builder(
+                                physics: const AlwaysScrollableScrollPhysics(),
                                 padding: ResponsiveUtils.listPadding(context),
                                 itemCount: filteredSources.length,
                                 itemBuilder: (context, index) {
@@ -481,19 +552,14 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
                                     typeIcon: _typeIcon(source.type),
                                     statusColor: _statusColor(source.statusEnum, context),
                                     statusLabel: processingStatusLabel(source.statusEnum, l10n),
-                                    onTap: () {
-                                      Navigator.pushNamed(
-                                        context,
-                                        AppRoutes.sourceDetail,
-                                        arguments: source.id,
-                                      );
-                                    },
+                                    onTap: () => _openSourceDetail(source.id),
+                                    onReprocess: () => _openSourceDetail(source.id),
                                     onConfirmDismiss: () => _confirmAndDeleteSource(source),
                                     onDismissed: () => _handleSourceDismissed(source),
                                   );
                                 },
                               ),
-                            ),
+                      ),
                     ),
                   ],
                 ),
@@ -676,7 +742,12 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
               Flexible(
                 child: ListView(
                   children: [
-                    ...ProcessingStatus.values.where((s) => s != ProcessingStatus.extracting && s != ProcessingStatus.validating).map((s) => CheckboxListTile(
+                    // Every ProcessingStatus a Source can persist is
+                    // filterable, including transient ones such as
+                    // extracting/validating, so a source stuck mid-pipeline
+                    // after a crash can still be found (#1961).
+                    ...ProcessingStatus.values.map((s) => CheckboxListTile(
+                          key: ValueKey('status-filter-${s.name}'),
                           title: Text(processingStatusLabel(s, l10n)),
                           value: _statusFilters.contains(s.name),
                           onChanged: (val) {
@@ -711,6 +782,10 @@ class _SourceListTile extends StatelessWidget {
   final String statusLabel;
   final VoidCallback onTap;
 
+  /// Opens the detail screen from the reprocess action; the owner awaits
+  /// the push and reloads on return, same as [onTap] (#2339).
+  final VoidCallback onReprocess;
+
   /// Shows the single delete confirmation, performs the repository delete,
   /// and returns true only on success (see `_confirmAndDeleteSource`).
   final Future<bool> Function() onConfirmDismiss;
@@ -725,6 +800,7 @@ class _SourceListTile extends StatelessWidget {
     required this.statusColor,
     required this.statusLabel,
     required this.onTap,
+    required this.onReprocess,
     required this.onConfirmDismiss,
     required this.onDismissed,
   });
@@ -797,9 +873,7 @@ class _SourceListTile extends StatelessWidget {
                   IconButton(
                     icon: Icon(Icons.refresh, size: 20, color: theme.colorScheme.error),
                     tooltip: l10n.reprocess,
-                    onPressed: () {
-                      Navigator.pushNamed(context, AppRoutes.sourceDetail, arguments: source.id);
-                    },
+                    onPressed: onReprocess,
                   ),
                 const SizedBox(width: 4),
                 DirectionalChevron(),

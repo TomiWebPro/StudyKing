@@ -32,8 +32,37 @@ final llmTaskManagerProvider = Provider<LlmTaskManager>((ref) {
 final llmUsageMeterProvider = Provider<LlmUsageMeter>((ref) {
   final meter = LlmUsageMeter();
   unawaited(meter.init());
+  ref.onDispose(meter.dispose);
   return meter;
 });
+
+/// Total-token revision of [llmUsageMeterProvider].
+///
+/// [LlmUsageMeter] is a [ChangeNotifier], but a plain
+/// `ref.watch(llmUsageMeterProvider)` only yields the (stable) meter
+/// instance, so watchers never rebuild when usage is recorded. This
+/// notifier subscribes to the meter and republishes its total token count
+/// as provider state: watching this provider in a widget rebuilds it on
+/// every recorded/cleared usage entry (#992). Because it watches the meter
+/// provider itself, an overridden meter instance drives it too.
+class LlmUsageRevisionNotifier extends Notifier<int> {
+  @override
+  int build() {
+    final meter = ref.watch(llmUsageMeterProvider);
+    void onUsageChanged() {
+      state = meter.getTotalTokens();
+    }
+
+    meter.addListener(onUsageChanged);
+    ref.onDispose(() => meter.removeListener(onUsageChanged));
+    return meter.getTotalTokens();
+  }
+}
+
+final llmUsageRevisionProvider =
+    NotifierProvider<LlmUsageRevisionNotifier, int>(
+  LlmUsageRevisionNotifier.new,
+);
 
 /// Exposes device/system load so the [IdleExecutor] can defer heavy
 /// off-period prep under CPU/battery pressure (Vision Next-Term §4.3).

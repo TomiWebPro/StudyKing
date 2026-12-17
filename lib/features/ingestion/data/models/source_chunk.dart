@@ -54,6 +54,24 @@ class SourceChunk {
     }
     return const [];
   }
+
+  /// Parses a source's persisted chunk index ([json]), falling back to a
+  /// single synthetic chunk carrying [fallbackText] (the source's
+  /// `extractedText`) when the chunk index is empty or unparseable but the
+  /// fallback text is non-empty.
+  ///
+  /// Sources persisted before effective chunks were written back (#827) may
+  /// carry `chunks: ''` while their `extractedText` is complete. This is the
+  /// single shared fallback for every reader of source content
+  /// (`SourceRepository.searchChunks` and `read_source_content`), so search
+  /// can find such a source and the read tool can actually return its
+  /// material instead of an empty successful read (#2026). When real chunks
+  /// are present they always win and the fallback is ignored.
+  static List<SourceChunk> parseWithFallback(String json, String fallbackText) {
+    final chunks = parse(json);
+    if (chunks.isNotEmpty || fallbackText.isEmpty) return chunks;
+    return [SourceChunk(chunkIndex: 0, text: fallbackText)];
+  }
 }
 
 /// A single chunk-level search match returned by [SourceRepository.searchChunks].

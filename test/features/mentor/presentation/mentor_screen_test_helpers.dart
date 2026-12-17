@@ -140,8 +140,10 @@ class FakeTutorSessionRepository extends TutorSessionRepository {
       Result.success([]);
 }
 
-DatabaseService fakeMentorDatabaseService() => DatabaseService(
-      topicRepository: TopicRepository(),
+DatabaseService fakeMentorDatabaseService({TopicRepository? topicRepository}) => DatabaseService(
+      // In-memory topic repo by default: the real Hive-backed repository can
+      // never complete its box open under the widget-test fake-async zone.
+      topicRepository: topicRepository ?? FakeTopicListRepo(const []),
       questionRepository: QuestionRepository(),
       attemptRepository: FakeAttemptRepo(),
       lessonRepository: LessonRepository(),
@@ -155,17 +157,33 @@ class FakeSessionRepo extends SessionRepository {
   @override
   Future<Result<List<Session>>> getAll() async => Result.success([]);
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async => Result.success([]);
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async => Result.success([]);
   @override
-  Future<Result<int>> getTodayDurationMs() async => Result.success(0);
+  Future<Result<int>> getTodayDurationMs(String studentId) async => Result.success(0);
 }
+
+/// Scripted planning-intent tool-call responses for [FakeLlmService.chat]
+/// (#1468): the fake LLM's structured decision per scheduling test.
+const noMatchIntentResponse = '{"intent":"no_match"}';
+const scheduleAlgebraIntentResponse = '{"intent":"schedule","topicTitle":"algebra"}';
+const scheduleCalculusIntentResponse = '{"intent":"schedule","topicTitle":"calculus"}';
+const scheduleAlgebra240IntentResponse = '{"intent":"schedule","topicTitle":"algebra","durationMinutes":240}';
+const scheduleAlgebra37IntentResponse = '{"intent":"schedule","topicTitle":"algebra","durationMinutes":37}';
+const scheduleAlgebraResolvedIntentResponse = '{"intent":"schedule","topicId":"topic-algebra","durationMinutes":30}';
+const scheduleAlgebra240ResolvedIntentResponse = '{"intent":"schedule","topicId":"topic-algebra","durationMinutes":240}';
+const planCalculus30IntentResponse = '{"intent":"plan","days":30,"goal":"learning calculus"}';
 
 class FakeLlmService extends LlmService {
   final bool shouldThrow;
   final Duration? responseDelay;
 
+  /// Structured response returned from [chat] — consumed by
+  /// MentorPlanningIntentResolver as the LLM tool-call decision. Defaults to
+  /// no-match so ordinary chat tests flow through untouched.
+  final String planningIntentResponse;
+
   final String reply;
-  FakeLlmService({this.reply = 'Mentor response', this.shouldThrow = false, this.responseDelay, bool hasApiKey = true})
+  FakeLlmService({this.reply = 'Mentor response', this.shouldThrow = false, this.responseDelay, bool hasApiKey = true, this.planningIntentResponse = noMatchIntentResponse})
       : super(
           config: LlmConfiguration(
             provider: LlmProvider.openRouter,
@@ -188,6 +206,21 @@ class FakeLlmService extends LlmService {
     if (shouldThrow) throw Exception('Simulated LLM error');
     if (responseDelay != null) await Future.delayed(responseDelay!);
     yield reply;
+  }
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    return Result.success(planningIntentResponse);
   }
 }
 
@@ -383,10 +416,13 @@ Widget buildMentorTestApp({
   EngagementNudgeRepository? nudgeRepo,
   TestNavigatorObserver? navigatorObserver,
   VoiceService? voiceService,
+  TopicRepository? topicRepository,
 }) {
   return ProviderScope(
     overrides: [
-      databaseProvider.overrideWithValue(fakeMentorDatabaseService()),
+      databaseProvider.overrideWithValue(
+        fakeMentorDatabaseService(topicRepository: topicRepository),
+      ),
       llmServiceProvider.overrideWithValue(
         llmService ?? FakeLlmService(),
       ),
@@ -431,6 +467,24 @@ class FakeTopicRepoNullData extends TopicRepository {
   Future<Result<Topic?>> get(String key) async {
     return Result.success(null);
   }
+}
+
+/// Hand-written topic repository with an in-memory topic list, for tests that
+/// need the schedule topic picker / LLM topic candidates to resolve (#2836).
+class FakeTopicListRepo extends TopicRepository {
+  final List<Topic> topics;
+
+  FakeTopicListRepo(this.topics);
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<Topic?>> get(String key) async =>
+      Result.success(topics.where((t) => t.id == key).firstOrNull);
+
+  @override
+  Future<Result<List<Topic>>> getAll() async => Result.success(topics);
 }
 
 class FakeControllableVoiceService extends VoiceService {
@@ -479,10 +533,14 @@ class FakePlannerNotifier extends PlannerNotifier {
   String? createdGoal;
   int? createdDays;
 
+  /// When set, [createRoadmap] returns this instead of a created roadmap
+  /// (e.g. `Result.failure(...)` to exercise the mentor screen's error path).
+  Result<RoadmapModel?>? roadmapResultOverride;
+
   FakePlannerNotifier() : super(FakePlannerService());
 
   @override
-  Future<void> createRoadmap({
+  Future<Result<RoadmapModel?>> createRoadmap({
     required String goal,
     required int days,
     required AppLocalizations l10n,
@@ -491,6 +549,14 @@ class FakePlannerNotifier extends PlannerNotifier {
     didCreateRoadmap = true;
     createdGoal = goal;
     createdDays = days;
+    final override = roadmapResultOverride;
+    if (override != null) return override;
+    return Result.success(RoadmapModel(
+      id: 'roadmap-test',
+      studentId: 'student-1',
+      goal: goal,
+      createdAt: DateTime.now(),
+    ));
   }
 }
 

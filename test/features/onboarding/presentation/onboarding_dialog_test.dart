@@ -1,3 +1,5 @@
+import 'dart:ui' show CheckedState;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -200,6 +202,25 @@ void main() {
       await tester.pumpWidget(_buildTestApp(const OnboardingDialog()));
       await tester.pump();
       expect(find.text('Subjects'), findsOneWidget);
+    });
+
+    testWidgets('dont-show-again checkbox is a single checkbox node',
+        (tester) async {
+      final semanticsHandle = tester.ensureSemantics();
+
+      await tester.pumpWidget(_buildTestApp(const OnboardingDialog()));
+      await tester.pump();
+
+      final data = tester
+          .getSemantics(find.byType(CheckboxListTile))
+          .getSemanticsData();
+      expect(data.label, "Don't show again");
+      expect(data.flagsCollection.isChecked, CheckedState.isFalse);
+      // CheckboxListTile already represents itself: no wrapping node may
+      // add a button role or a second copy of the label.
+      expect(data.flagsCollection.isButton, isFalse);
+
+      semanticsHandle.dispose();
     });
 
     testWidgets('renders first page description', (tester) async {
@@ -948,6 +969,44 @@ void main() {
       expect(find.text('Configure Now'), findsOneWidget);
       expect(find.text('Dismiss'), findsOneWidget);
     });
+    testWidgets(
+      'actions do not overflow at 320dp with Spanish labels',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        var overflow = false;
+        final original = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null && message.contains('overflowed')) {
+            overflow = true;
+          }
+          original(message, wrapWidth: wrapWidth);
+        };
+        try {
+          await tester.pumpWidget(MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: const Locale('es'),
+            home: Scaffold(
+              body: ApiKeyBanner(onDismiss: () {}, onDontShowAgain: () {}),
+            ),
+          ));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+        } finally {
+          debugPrint = original;
+        }
+
+        expect(overflow, isFalse,
+            reason: 'the action row must wrap instead of overflowing');
+        expect(find.text('Configurar ahora'), findsOneWidget);
+        expect(find.text('No mostrar de nuevo'), findsOneWidget);
+        expect(find.text('Descartar'), findsOneWidget);
+      },
+    );
   });
 
   group('LocalDataNotice', () {
@@ -1079,6 +1138,192 @@ void main() {
       final result = await service.isOnboardingNeeded();
       expect(result.data, isFalse);
     });
+
+    testWidgets(
+      'failed write keeps dialog open with error and does not navigate',
+      (tester) async {
+        final failingService = OnboardingService(
+          storage: _FailingOnboardingStorage(),
+        );
+        await pumpOnboardingDialogOverHome(
+          tester,
+          OnboardingDialog(service: failingService),
+        );
+        expect(find.byType(OnboardingDialog), findsOneWidget);
+
+        await tester.tap(find.text('Skip'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.text('Something went wrong'), findsOneWidget);
+        expect(find.byType(OnboardingDialog), findsOneWidget);
+        expect(find.text('Dashboard'), findsNothing);
+        expect(find.text('Home'), findsOneWidget);
+        final result = await failingService.isOnboardingNeeded();
+        expect(result.data, isTrue);
+      },
+    );
+
+    testWidgets(
+      'failed write on Get Started keeps dialog open',
+      (tester) async {
+        final failingService = OnboardingService(
+          storage: _FailingOnboardingStorage(),
+        );
+        await pumpOnboardingDialogOverHome(
+          tester,
+          OnboardingDialog(service: failingService),
+        );
+        await navigateToLastPage(tester);
+        await tester.pump();
+        await tester.tap(find.text('Get Started'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.text('Something went wrong'), findsOneWidget);
+        expect(find.byType(OnboardingDialog), findsOneWidget);
+        expect(find.text('Dashboard'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'system back cannot dismiss dialog without recording completion',
+      (tester) async {
+        await pumpOnboardingDialogOverHome(
+          tester,
+          OnboardingDialog(service: service),
+        );
+        expect(find.byType(OnboardingDialog), findsOneWidget);
+        final popScope = tester.widget<PopScope>(
+          find.byWidgetPredicate((w) => w is PopScope),
+        );
+        expect(popScope.canPop, isFalse);
+
+        // Simulate the Android back button: maybePop consults
+        // PopScope, which must veto the pop before completion.
+        final navigator =
+            Navigator.of(tester.element(find.byType(OnboardingDialog)));
+        await navigator.maybePop();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.byType(OnboardingDialog), findsOneWidget);
+        expect(find.text('Dashboard'), findsNothing);
+        final needed = await service.isOnboardingNeeded();
+        expect(needed.data, isTrue);
+
+        // The explicit Skip action records completion and only then
+        // leaves the dialog.
+        await tester.tap(find.text('Skip'));
+        await tester.pump();
+        await tester.pumpAndSettle();
+        expect(find.text('Dashboard'), findsOneWidget);
+        expect(find.byType(OnboardingDialog), findsNothing);
+        final afterSkip = await service.isOnboardingNeeded();
+        expect(afterSkip.data, isFalse);
+      },
+    );
+
+    testWidgets(
+      'settings-tour reset then back leaves dialog; Skip re-records flag',
+      (tester) async {
+        // Mirror settings _showOnboardingTour: flags are reset before
+        // the tour is shown again.
+        await service.markCompleted();
+        final reset = await service.resetOnboarding();
+        expect(reset.isSuccess, isTrue);
+        expect((await service.isOnboardingNeeded()).data, isTrue);
+
+        await pumpOnboardingDialogOverHome(
+          tester,
+          OnboardingDialog(service: service),
+        );
+        final navigator =
+            Navigator.of(tester.element(find.byType(OnboardingDialog)));
+        await navigator.maybePop();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.byType(OnboardingDialog), findsOneWidget);
+
+        await tester.tap(find.text('Skip'));
+        await tester.pump();
+        await tester.pumpAndSettle();
+        // Exiting via Skip re-recorded completion, so onboarding
+        // will not be shown again on the next launch.
+        expect((await service.isOnboardingNeeded()).data, isFalse);
+      },
+    );
+  });
+
+  group('page transition honours reduce motion (#2496)', () {
+    Widget buildApp({
+      bool reduceMotion = false,
+      bool disableAnimations = false,
+    }) {
+      return ProviderScope(
+        overrides: [
+          settingsProvider.overrideWith(
+            (ref) => _FakeSettingsController(reduceMotion: reduceMotion),
+          ),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              disableAnimations: disableAnimations,
+            ),
+            child: child!,
+          ),
+          home: const Scaffold(body: OnboardingDialog()),
+        ),
+      );
+    }
+
+    PageController pageController(WidgetTester tester) =>
+        tester.widget<PageView>(find.byType(PageView)).controller!;
+
+    Future<void> tapNext(WidgetTester tester) async {
+      await tester.tap(find.text('Next'));
+      await tester.pump();
+    }
+
+    testWidgets(
+      'OS disableAnimations jumps to the next page without animating',
+      (tester) async {
+        await tester.pumpWidget(buildApp(disableAnimations: true));
+        await tester.pumpAndSettle();
+
+        await tapNext(tester);
+
+        expect(pageController(tester).page, 1.0);
+      },
+    );
+
+    testWidgets(
+      'in-app reduceMotion setting jumps to the next page without animating',
+      (tester) async {
+        await tester.pumpWidget(buildApp(reduceMotion: true));
+        await tester.pumpAndSettle();
+
+        await tapNext(tester);
+
+        expect(pageController(tester).page, 1.0);
+      },
+    );
+
+    testWidgets('default motion animates the page transition', (tester) async {
+      await tester.pumpWidget(buildApp());
+      await tester.pumpAndSettle();
+
+      await tapNext(tester);
+
+      // One frame in, the 300 ms animation is still in flight.
+      expect(pageController(tester).page, lessThan(1.0));
+      await tester.pumpAndSettle();
+      expect(pageController(tester).page, 1.0);
+    });
   });
 }
 
@@ -1087,6 +1332,19 @@ class _SlowInMemoryStorage extends InMemoryOnboardingStorage {
   Future<void> setBool(String key, bool value) async {
     await Future<void>.delayed(const Duration(milliseconds: 50));
     await super.setBool(key, value);
+  }
+}
+
+/// Storage whose writes always fail (reads report "not stored").
+class _FailingOnboardingStorage implements OnboardingStorage {
+  @override
+  Future<bool> getBool(String key, {bool defaultValue = false}) async {
+    return defaultValue;
+  }
+
+  @override
+  Future<void> setBool(String key, bool value) async {
+    throw Exception('Storage write failure');
   }
 }
 

@@ -56,12 +56,21 @@ final idleExecutorProvider = Provider<IdleExecutor>((ref) {
       budget: initialBudget,
     ),
   );
+  // Portal Retry must re-run the idle prep that failed instead of queueing a
+  // dead LlmTask nobody starts (#2127): the executor owns the mapping from a
+  // failed parent task back to its IdleTask via LlmTask.sourceId.
+  taskManager.onRetry = executor.retryOwnedTask;
   // Push budget edits into the live executor; never rebuild it (issue #574).
   ref.listen<PrepBudget>(prepBudgetSettingsProvider, (_, next) {
     executor.updatePrepBudget(next);
   });
   executor.init();
   executor.startIdleMonitoring();
-  ref.onDispose(executor.dispose);
+  ref.onDispose(() {
+    if (taskManager.onRetry == executor.retryOwnedTask) {
+      taskManager.onRetry = null;
+    }
+    executor.dispose();
+  });
   return executor;
 });

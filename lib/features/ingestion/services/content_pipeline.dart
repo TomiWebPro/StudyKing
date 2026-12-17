@@ -1,3 +1,4 @@
+import 'dart:async' show Completer;
 import 'dart:convert';
 import 'package:crypto/crypto.dart' show sha256;
 
@@ -25,15 +26,39 @@ import 'package:studyking/features/subjects/data/repositories/subject_repository
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/features/flashcards/services/flashcard_generator.dart';
-
-typedef QuestionValidator = bool Function(Map<String, dynamic> questionData);
+import 'package:studyking/features/questions/services/question_validator.dart';
 typedef ProcessingProgressCallback = void Function(ProcessingStatus status, String stageDescription);
+
+/// Tally of the validating stage (#2746): how many re-read questions were
+/// approved vs flagged needs-review, plus warnings for questions that
+/// could not be re-read or transitioned.
+class _QuestionValidationOutcome {
+  final int validatedCount;
+  final int needsReviewCount;
+  final List<String> warnings;
+
+  const _QuestionValidationOutcome({
+    required this.validatedCount,
+    required this.needsReviewCount,
+    required this.warnings,
+  });
+
+  /// True only when at least one persisted question was re-read and every
+  /// re-read question was rejected — unreadable questions stay pending and
+  /// do not count either way.
+  bool get allRejected => needsReviewCount > 0 && validatedCount == 0;
+}
 
 class ContentPipeline {
   final LlmService _llmService;
   final SourceRepository _sourceRepository;
 
   SourceRepository get sourceRepository => _sourceRepository;
+
+  /// The slide-deck generator wired into this pipeline (#2741), exposed
+  /// for provider-wiring tests; `null` only when a caller constructs the
+  /// pipeline without one (the stage then records a skip marker).
+  SlideDeckGenerator? get slideDeckGenerator => _slideDeckGenerator;
   final TopicRepository _topicRepository;
   final QuestionRepository _questionRepository;
   final LessonAgentService? _lessonAgentService;
@@ -43,6 +68,7 @@ class ContentPipeline {
   final WebScraper _webScraper;
   final ChunkedContentProcessor _chunkedProcessor;
   final SubjectRepository _subjectRepository;
+  final QuestionValidator _questionValidator;
   final String _localeName;
   final String _feature;
   static final Logger _logger = const Logger('ContentPipeline');
@@ -61,6 +87,7 @@ class ContentPipeline {
     WebScraper? webScraper,
     ChunkedContentProcessor? chunkedProcessor,
     SubjectRepository? subjectRepository,
+    QuestionValidator? questionValidator,
     required String transcriptionModelId,
     required String localeName,
     AsrEngine? asrEngine,
@@ -78,10 +105,35 @@ class ContentPipeline {
         _chunkedProcessor = chunkedProcessor ??
             ChunkedContentProcessor(llmService: llmService, localeName: localeName, feature: feature),
         _subjectRepository = subjectRepository ?? SubjectRepository(),
+        _questionValidator = questionValidator ?? const QuestionValidator(),
         _localeName = localeName,
         _feature = feature;
 
   bool _cancelled = false;
+
+  /// Tail of the run queue: completes when the currently executing
+  /// [processFullPipeline] run has finished. New runs chain onto it, so at
+  /// most one run executes at a time (#2334).
+  Future<void> _runTail = Future<void>.value();
+
+  /// Runs [action] after every previously queued run has finished.
+  ///
+  /// This pipeline holds mutable per-run state - the cooperative cancel flag
+  /// ([_cancelled]), the chunked processor's cancel flag and
+  /// `failedChunkCount`, and [_failedQuestionSaveCount]. Two concurrent runs
+  /// (e.g. a bulk-queue job and a foreground upload sharing the singleton)
+  /// would clobber each other: a second run's `reset()` zeroes the first
+  /// run's counters so it can complete as success while its chunks failed,
+  /// and its `_cancelled = false` resurrects a run its owner just cancelled
+  /// (#2334). Serialising the users removes the whole class of races.
+  Future<T> _serialised<T>(Future<T> Function() action) {
+    final released = Completer<void>();
+    final previous = _runTail;
+    _runTail = released.future;
+    return previous
+        .then((_) => action())
+        .whenComplete(released.complete);
+  }
 
   /// Generated questions whose repository create failed during the current
   /// run (#826). Reset at the start of each question-generation stage and
@@ -159,6 +211,11 @@ class ContentPipeline {
     return null;
   }
 
+  /// Classifies a raw failure before localization (#1099). The returned
+  /// kind is stamped on the [Result] so retry logic downstream keys on the
+  /// structured kind, never on the localized display string.
+  ResultErrorKind errorKindFor(dynamic error) => classifyResultError(error);
+
   String userFriendlyError(dynamic error) {
     final l10n = _l10n;
     final msg = error.toString();
@@ -174,27 +231,30 @@ class ContentPipeline {
           ? l10n.pipelineErrorDuplicate
           : l10n.pipelineErrorDuplicateTitle(duplicateTitle);
     }
-    if (msg.contains('TimeoutException') || msg.contains('timed out')) {
-      return l10n.pipelineErrorTimeout;
+    switch (errorKindFor(error)) {
+      case ResultErrorKind.timeout:
+        return l10n.pipelineErrorTimeout;
+      case ResultErrorKind.rateLimited:
+        return l10n.pipelineErrorRateLimited;
+      case ResultErrorKind.auth:
+        return l10n.pipelineErrorInvalidApiKey;
+      case ResultErrorKind.modelNotFound:
+        return l10n.pipelineErrorModelNotFound;
+      case ResultErrorKind.malformedResponse:
+        return l10n.pipelineErrorMalformedResponse;
+      case ResultErrorKind.unreadableFile:
+        return l10n.pipelineErrorUnreadableFile;
+      case ResultErrorKind.network:
+      case ResultErrorKind.unknown:
+        return msg;
     }
-    if (msg.contains('429') || msg.contains('rate limit') || msg.contains('Too many requests')) {
-      return l10n.pipelineErrorRateLimited;
-    }
-    if (msg.contains('401') || msg.contains('API key') || msg.contains('auth')) {
-      return l10n.pipelineErrorInvalidApiKey;
-    }
-    if (msg.contains('404') || msg.contains('not found') || msg.contains('Model not found')) {
-      return l10n.pipelineErrorModelNotFound;
-    }
-    if (msg.contains('FormatException') || msg.contains('JSON') || msg.contains('parse')) {
-      return l10n.pipelineErrorMalformedResponse;
-    }
-    if (msg.contains('pdf') || msg.contains('Could not read')) {
-      return l10n.pipelineErrorUnreadableFile;
-    }
-    return msg;
   }
 
+  /// Processes [content] through the full ingestion pipeline.
+  ///
+  /// Runs are serialised onto this shared instance (#2334): the second
+  /// caller waits until the first run finishes, so per-run cancellation and
+  /// failure counters can never leak between runs.
   Future<Result<Source>> processFullPipeline({
     required String title,
     required String content,
@@ -213,7 +273,59 @@ class ContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
-    QuestionValidator? validator,
+    QuestionDataValidator? validator,
+    List<String> allowedQuestionTypes = _defaultAllowedTypes,
+    ProcessingProgressCallback? onProgress,
+    String? existingSourceId,
+    List<String> oldQuestionIds = const [],
+  }) {
+    return _serialised(
+      () => _processFullPipeline(
+        title: title,
+        content: content,
+        type: type,
+        studentId: studentId,
+        classificationModelId: classificationModelId,
+        summarizationModelId: summarizationModelId,
+        generationModelId: generationModelId,
+        subjectId: subjectId,
+        topicId: topicId,
+        syllabusId: syllabusId,
+        sourceUrl: sourceUrl,
+        language: language,
+        possibleTopics: possibleTopics,
+        generateQuestions: generateQuestions,
+        generateLessons: generateLessons,
+        generateSlideDecks: generateSlideDecks,
+        generateFlashcards: generateFlashcards,
+        validator: validator,
+        allowedQuestionTypes: allowedQuestionTypes,
+        onProgress: onProgress,
+        existingSourceId: existingSourceId,
+        oldQuestionIds: oldQuestionIds,
+      ),
+    );
+  }
+
+  Future<Result<Source>> _processFullPipeline({
+    required String title,
+    required String content,
+    required SourceType type,
+    required String studentId,
+    required String classificationModelId,
+    required String summarizationModelId,
+    required String generationModelId,
+    String subjectId = '',
+    String topicId = '',
+    String syllabusId = '',
+    String sourceUrl = '',
+    String language = '',
+    List<String> possibleTopics = const [],
+    bool generateQuestions = false,
+    bool generateLessons = false,
+    bool generateSlideDecks = false,
+    bool generateFlashcards = false,
+    QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = _defaultAllowedTypes,
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
@@ -346,8 +458,11 @@ class ContentPipeline {
           'Extraction failed for source ${source.id}: '
           '${extractionResult.errorMessage}',
         );
+        final rawExtractionError =
+            extractionResult.errorMessage ?? 'Extraction failed';
         return Result.failure(
-          userFriendlyError(extractionResult.errorMessage ?? 'Extraction failed'),
+          userFriendlyError(rawExtractionError),
+          errorKind: errorKindFor(rawExtractionError),
         );
       }
 
@@ -373,9 +488,27 @@ class ContentPipeline {
               // trusting it.
               : _chunkedProcessor.splitIntoChunks(textToClassify);
 
+      // #2742: surface truncation on the persisted source so the student
+      // can see material was cut off (rendered by SourceDetailScreen for
+      // non-failed sources), instead of silently completing.
+      final truncationNote = extractionResult.truncated
+          ? (extractionResult.truncationNote ??
+              'Content was truncated during extraction; some material may be missing.')
+          : null;
+      if (truncationNote != null) {
+        _logger.w(
+          'Extracted content truncated for source ${source.id}: $truncationNote',
+        );
+      }
+
       updated = updated.copyWith(
         extractedText: extractionResult.text,
         extractionMethod: extractionResult.extractionMethod,
+        errorMessage: truncationNote != null
+            ? (updated.errorMessage.isEmpty
+                ? truncationNote
+                : '${updated.errorMessage} $truncationNote')
+            : updated.errorMessage,
         chunks: _chunksToJson(chunks),
         // #1898: keep stored figures when this extraction found none;
         // only replace them when the run actually regenerates figures.
@@ -607,12 +740,50 @@ class ContentPipeline {
         if (_cancelled) return Result.failure('Pipeline cancelled');
         onProgress?.call(ProcessingStatus.validating, _l10n.pipelineStageValidatingQuestions);
         updated = _updateStatus(updated, ProcessingStatus.validating);
-        final validationResults = _validateGeneratedQuestions(
+        // #2746: the validating stage really validates — every persisted
+        // question is re-read and transitioned pending -> approved /
+        // needsReview. When validation rejects everything, the source
+        // must not silently complete.
+        final validation = await _validateGeneratedQuestions(
           updated,
           questionIds,
         );
-        if (validationResults.isNotEmpty) {
-          _logger.w('Question validation warnings: $validationResults');
+        if (validation.warnings.isNotEmpty) {
+          _logger.w('Question validation warnings: ${validation.warnings}');
+        }
+        if (validation.allRejected) {
+          final failureMessage =
+              'All ${questionIds.length} generated question(s) failed '
+              'validation for source $sourceId; none were approved.';
+          final failed = _withExtractionMeta(
+            updated.copyWith(
+              errorMessage: updated.errorMessage.isEmpty
+                  ? failureMessage
+                  : '${updated.errorMessage} $failureMessage',
+              processingStatus: ProcessingStatus.failed.name,
+            ),
+            'questionValidationRejectedCount',
+            validation.needsReviewCount,
+          );
+          final failedSave = await _saveSource(failed);
+          if (failedSave.isFailure) {
+            return Result.failure(failedSave.error);
+          }
+          return Result.failure(failureMessage);
+        }
+        if (validation.needsReviewCount > 0) {
+          final recorded = await _recordStageProblem(
+            updated,
+            'questionValidationNeedsReviewCount',
+            validation.needsReviewCount,
+            '${validation.needsReviewCount} generated question(s) failed '
+                'validation and were flagged needs-review; '
+                'partial results generated.',
+          );
+          if (recorded.isFailure) {
+            return Result.failure(recorded.error);
+          }
+          updated = recorded.data!;
         }
         updated = _updateStatus(updated, ProcessingStatus.completed);
 
@@ -626,21 +797,22 @@ class ContentPipeline {
         if (_lessonAgentService != null && updated.topicId.isNotEmpty) {
           onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingLesson);
           final textForLesson = updated.extractedText.isNotEmpty ? updated.extractedText : content;
-          final lesson = await _lessonAgentService.generateLessonFromSource(
+          final lessonResult = await _lessonAgentService.generateLessonFromSource(
             subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
             topicId: updated.topicId,
             topicTitle: title,
             sourceContent: textForLesson,
             localeName: _localeName,
           );
-          if (lesson == null) {
-            // #825: a null lesson (LLM failure, empty blocks, or a failed
-            // repository create) must not be reported as a completed lesson.
-            // Record a partial-failure marker on the source instead.
+          if (lessonResult.isFailure || lessonResult.data == null) {
+            // #825/#2743: a failed lesson (LLM failure, empty blocks, or a
+            // failed repository create) must not be reported as a completed
+            // lesson. Record a partial-failure marker on the source instead.
             const lessonFailureMessage =
                 'Lesson generation failed for this source; no lesson was generated.';
             _logger.w(
-              'Stage 5 failed: lesson generation returned no lesson '
+              'Stage 5 failed: lesson generation failed '
+              '(${lessonResult.error ?? 'no lesson returned'}) '
               'for source ${updated.id}',
             );
             final recorded = await _recordStageProblem(
@@ -878,10 +1050,10 @@ class ContentPipeline {
             failedSave.error,
           );
         }
-        return Result.failure(userMsg);
+        return Result.failure(userMsg, errorKind: errorKindFor(e));
       } catch (e2) {
         _logger.w('Failed to save failed source', e2);
-        return Result.failure(userMsg);
+        return Result.failure(userMsg, errorKind: errorKindFor(e));
       }
     }
   }
@@ -896,7 +1068,7 @@ class ContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
-    QuestionValidator? validator,
+    QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = _defaultAllowedTypes,
     ProcessingProgressCallback? onProgress,
     List<String>? oldQuestionIds,
@@ -934,15 +1106,84 @@ class ContentPipeline {
     );
   }
 
-  List<String> _validateGeneratedQuestions(
+  /// Validating stage (#2746): re-reads every persisted question and
+  /// transitions it `pending -> approved` when it passes the shared
+  /// [QuestionValidator], or `-> needsReview` (with reasons) when it does
+  /// not. Questions that cannot be re-read stay pending and are reported
+  /// as warnings rather than silently approved.
+  Future<_QuestionValidationOutcome> _validateGeneratedQuestions(
     Source source,
     List<String> questionIds,
-  ) {
+  ) async {
     final warnings = <String>[];
     if (questionIds.isEmpty) {
       warnings.add('No questions were generated for source ${source.id}');
+      return _QuestionValidationOutcome(
+        validatedCount: 0,
+        needsReviewCount: 0,
+        warnings: warnings,
+      );
     }
-    return warnings;
+
+    var validatedCount = 0;
+    var needsReviewCount = 0;
+    final seenNormalizedTexts = <String>{};
+
+    for (final questionId in questionIds) {
+      final getResult = await _questionRepository.get(questionId);
+      final question = getResult.data;
+      if (getResult.isFailure || question == null) {
+        _logger.w(
+          'Could not re-read generated question $questionId for source '
+          '${source.id}; leaving it pending (${getResult.error ?? 'not found'})',
+        );
+        warnings.add(
+          'Could not re-read generated question $questionId; left pending',
+        );
+        continue;
+      }
+
+      final reasons = _questionValidator.validateQuestion(
+        question,
+        seenNormalizedTexts: seenNormalizedTexts,
+      );
+      if (question.text.normalized.isNotEmpty) {
+        seenNormalizedTexts.add(question.text.normalized);
+      }
+      final targetStatus = _questionValidator.statusForReasons(reasons);
+
+      if (question.validationStatus != targetStatus) {
+        final updateResult = await _questionRepository.setValidationStatus(
+          questionId,
+          targetStatus,
+        );
+        if (updateResult.isFailure) {
+          _logger.w(
+            'Failed to transition question $questionId to '
+            '${targetStatus.name}',
+            updateResult.error,
+          );
+          warnings.add(
+            'Failed to update validation status for question $questionId',
+          );
+        }
+      }
+
+      if (reasons.isEmpty) {
+        validatedCount++;
+      } else {
+        needsReviewCount++;
+        warnings.add(
+          'Question $questionId failed validation: ${reasons.join(', ')}',
+        );
+      }
+    }
+
+    return _QuestionValidationOutcome(
+      validatedCount: validatedCount,
+      needsReviewCount: needsReviewCount,
+      warnings: warnings,
+    );
   }
 
   Future<Result<String>> fetchAndScrapeUrl(String url) async {
@@ -1051,13 +1292,26 @@ class ContentPipeline {
   /// normalized title match always wins; otherwise the longest stored
   /// title containing [topicTitle] wins (ties break on title, then id),
   /// so the result never depends on Hive insertion order.
-  Topic? _bestMatchingTopic(String topicTitle, List<Topic> topics) {
+  Topic? _bestMatchingTopic(
+    String topicTitle,
+    List<Topic> topics, {
+    String subjectId = '',
+  }) {
     final normalizedNeedle = topicTitle.normalized;
     if (normalizedNeedle.isEmpty) return null;
 
+    // Scope the match to the source's subject (#2336): a same-titled topic
+    // from another subject must not be linked, mirroring the syllabus
+    // dedupe in _extractTopicsFromSyllabus. An empty [subjectId] keeps the
+    // legacy global search. No global fallback when a subject is given —
+    // _findOrCreateTopicId auto-creates under that subject instead.
+    final candidates = subjectId.isEmpty
+        ? topics
+        : topics.where((t) => t.subjectId == subjectId);
+
     Topic? bestContainment;
     var bestContainmentLength = -1;
-    for (final topic in topics) {
+    for (final topic in candidates) {
       final normalizedTitle = topic.title.normalized;
       if (normalizedTitle.isEmpty) continue;
       if (normalizedTitle == normalizedNeedle) return topic;
@@ -1089,8 +1343,11 @@ class ContentPipeline {
   ) async {
     try {
       final topicsResult = await _topicRepository.getAll();
-      final topicMatch =
-          _bestMatchingTopic(topicTitle, topicsResult.data ?? []);
+      final topicMatch = _bestMatchingTopic(
+        topicTitle,
+        topicsResult.data ?? [],
+        subjectId: subjectId,
+      );
       if (topicMatch != null) return topicMatch.id;
 
       if (subjectId.isNotEmpty) {
@@ -1157,7 +1414,7 @@ class ContentPipeline {
     required String sourceId,
     required String studentId,
     required String generationModelId,
-    QuestionValidator? validator,
+    QuestionDataValidator? validator,
     List<String> allowedTypes = _defaultAllowedTypes,
   }) async {
     final questionIds = <String>[];
@@ -1440,25 +1697,11 @@ class ContentPipeline {
     }
   }
 
-  QuestionType? _parseQuestionType(String typeStr) {
-    for (final t in QuestionType.values) {
-      if (t.name == typeStr) return t;
-    }
-    return null;
-  }
+  QuestionType? _parseQuestionType(String typeStr) =>
+      QuestionValidator.parseQuestionType(typeStr);
 
-  static const List<String> _defaultAllowedTypes = [
-    'singleChoice',
-    'multiChoice',
-    'typedAnswer',
-    'mathExpression',
-    'essay',
-    'canvas',
-    'graphDrawing',
-    'stepByStep',
-    'fileUpload',
-    'audioRecording',
-  ];
+  static const List<String> _defaultAllowedTypes =
+      QuestionValidator.defaultAllowedTypes;
 
   Future<List<String>> _generateQuestions(
     String content,
@@ -1467,7 +1710,7 @@ class ContentPipeline {
     String sourceId,
     String studentId,
     String generationModelId, {
-    QuestionValidator? validator,
+    QuestionDataValidator? validator,
     List<String> allowedTypes = _defaultAllowedTypes,
   }) async {
     final questionIds = <String>[];
@@ -1553,51 +1796,19 @@ class ContentPipeline {
     return questionIds;
   }
 
+  /// Generation-time structural check (#2746): delegates to the shared
+  /// [QuestionValidator] so generation and the validating stage enforce
+  /// identical rules.
   bool _isValidGeneratedQuestion(
     Map<String, dynamic> qData, {
-    QuestionValidator? validator,
+    QuestionDataValidator? validator,
     List<String> allowedTypes = _defaultAllowedTypes,
-  }) {
-    final text = qData['text'] as String? ?? '';
-    if (text.isEmpty) return false;
-
-    final typeStr = qData['type'] as String? ?? 'singleChoice';
-    if (!allowedTypes.contains(typeStr)) return false;
-
-    final questionType = _parseQuestionType(typeStr);
-    if (questionType == null) return false;
-
-    switch (questionType) {
-      case QuestionType.singleChoice:
-      case QuestionType.multiChoice:
-        final options = (qData['options'] as List<dynamic>?)?.cast<String>() ?? [];
-        if (options.length < 2) return false;
-        final correctAnswer = qData['correctAnswer'] as String? ?? '';
-        if (correctAnswer.isEmpty) return false;
-        if (!options.contains(correctAnswer)) return false;
-        break;
-      case QuestionType.typedAnswer:
-      case QuestionType.mathExpression:
-      case QuestionType.essay:
-        final correctAnswer = qData['correctAnswer'] as String? ?? '';
-        if (correctAnswer.isEmpty) return false;
-        break;
-      case QuestionType.canvas:
-      case QuestionType.graphDrawing:
-        break;
-      case QuestionType.stepByStep:
-      case QuestionType.fileUpload:
-      case QuestionType.audioRecording:
-        break;
-    }
-
-    final explanation = qData['explanation'] as String? ?? '';
-    if (explanation.isEmpty) return false;
-
-    if (validator != null && !validator(qData)) return false;
-
-    return true;
-  }
+  }) =>
+      _questionValidator.isValidData(
+        qData,
+        allowedTypes: allowedTypes,
+        extraValidator: validator,
+      );
 
   List<Map<String, dynamic>> _parseQuestionResponse(String response) {
     try {

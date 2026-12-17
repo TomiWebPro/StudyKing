@@ -3,6 +3,9 @@ import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show localeProvider;
 import 'package:studyking/core/providers/llm_providers.dart';
+import 'package:studyking/core/providers/ocr_provider.dart'
+    show ocrModeProvider;
+import 'package:studyking/core/services/instrumentation_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
@@ -35,6 +38,10 @@ final visionInterpretationServiceProvider =
     preferredModelId: router.resolve(LlmTaskType.transcription),
   );
   final ocrExtractor = OcrExtractor(
+    // Honor the student's OCR mode setting (fast = on-device only) just
+    // like the ingestion path does, instead of always defaulting to
+    // hybrid and potentially sending the image to the LLM (#1071).
+    mode: ref.watch(ocrModeProvider),
     llmService: llmService,
     modelId: modelId,
     localeName: locale.languageCode,
@@ -65,4 +72,25 @@ final studentIdValueProvider = Provider<String>((ref) {
 final learningMethodAnalyticsServiceProvider =
     Provider<LearningMethodAnalyticsService>((ref) {
   return LearningMethodAnalyticsService();
+});
+
+/// One long-lived mastery-improvement tracker for the whole app run.
+///
+/// The tracker remembers the previous mastery state per student/topic in
+/// memory and only writes an improvement metric when a later state differs.
+/// A fresh tracker per session discards that memory, so every metric is
+/// silently dropped (#2448). Consumers that instrument mastery must share
+/// this instance instead of constructing their own.
+final masteryImprovementTrackerProvider =
+    Provider<MasteryImprovementTracker>((ref) {
+  return MasteryImprovementTracker();
+});
+
+/// The shared instrumentation service for mastery tracking. The dashboard
+/// and the manual session tracker both read this provider, so they compare
+/// against the same previous-state memory (#2448).
+final instrumentationServiceProvider = Provider<InstrumentationService>((ref) {
+  return InstrumentationService(
+    improvementTracker: ref.watch(masteryImprovementTrackerProvider),
+  );
 });

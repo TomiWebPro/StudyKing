@@ -590,5 +590,43 @@ void main() {
       );
       expect(progress.value, closeTo(1.0, 0.01));
     });
+
+    testWidgets('clamps progress when elapsed exceeds planned duration (#2797)',
+        (tester) async {
+      // Background reconciliation can push elapsedSeconds past the planned
+      // duration; the ring must not assert or overflow.
+      await tester.pumpWidget(_buildTestApp(
+        const FocusTimerWidget(
+          plannedDurationMinutes: 25,
+          elapsedSeconds: 1560,
+          isActive: true,
+        ),
+      ));
+
+      expect(tester.takeException(), isNull);
+      final progress = tester.widget<CircularProgressIndicator>(
+        find.byType(CircularProgressIndicator),
+      );
+      expect(progress.value, 1.0);
+      expect(find.text('DONE!'), findsOneWidget);
+      expect(find.text('00 00'), findsOneWidget);
+    });
+
+    testWidgets('clamps progress for a large elapsed overshoot (#2797)',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        const FocusTimerWidget(
+          plannedDurationMinutes: 25,
+          elapsedSeconds: 3600,
+          isActive: true,
+        ),
+      ));
+
+      expect(tester.takeException(), isNull);
+      final progress = tester.widget<CircularProgressIndicator>(
+        find.byType(CircularProgressIndicator),
+      );
+      expect(progress.value, 1.0);
+    });
   });
 }
