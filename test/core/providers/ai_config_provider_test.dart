@@ -18,7 +18,8 @@ void main() {
       addTearDown(container.dispose);
 
       markAiConfigReady();
-      await container.read(aiConfigReadyProvider.future);
+      await expectLater(container.read(aiConfigReadyProvider.future), completes);
+      expect(container.read(aiConfigReadyProvider).hasValue, isTrue);
     });
 
     test('double-complete is idempotent', () {

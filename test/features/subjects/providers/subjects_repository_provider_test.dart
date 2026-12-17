@@ -415,6 +415,8 @@ void main() {
       final result = await repo.addTopicToSubject('nonexistent', 'topic-1');
       expect(result.isFailure, isTrue);
       expect(result.error, 'Subject_not_found: nonexistent');
+      final fetched = await repo.get('nonexistent');
+      expect(fetched.data, isNull);
     });
 
     test('removeTopicFromSubject removes topic id from subject', () async {
@@ -438,6 +440,8 @@ void main() {
       final result = await repo.removeTopicFromSubject('nonexistent', 't1');
       expect(result.isFailure, isTrue);
       expect(result.error, 'Subject_not_found: nonexistent');
+      final fetched = await repo.get('nonexistent');
+      expect(fetched.data, isNull);
     });
 
     test('build() is called again after invalidate', () async {
