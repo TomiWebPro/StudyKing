@@ -427,6 +427,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
             content: Text(AppLocalizations.of(context)!.somethingWentWrong),
           ),
         );
+        // A non-gradable question must fail open (#2445): advance past it
+        // so the student is never trapped with no forward control.
+        _nextQuestion();
       }
       return;
     }
