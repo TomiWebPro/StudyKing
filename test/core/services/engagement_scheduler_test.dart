@@ -26,6 +26,7 @@ import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/mentor/services/mentor_service.dart';
+import 'package:studyking/features/mentor/services/mentor_wellbeing_service.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -371,11 +372,13 @@ class _FakeLlmService extends LlmService {
 /// return canned messages, so the scheduler's _sendMentorNudges path can be
 /// tested without LLM or Hive involvement.
 class _FakeMentorService extends MentorService {
-  final List<String> nudges;
+  final List<WellbeingNudgeMessage> nudges;
   int checkCount = 0;
 
   _FakeMentorService({
-    this.nudges = const ['Wellbeing check: remember to take a break.'],
+    this.nudges = const [
+      (id: 'wellbeing-1', message: 'Wellbeing check: remember to take a break.'),
+    ],
   }) : super(
           database: DatabaseService(
             topicRepository: TopicRepository(),
@@ -399,7 +402,7 @@ class _FakeMentorService extends MentorService {
         );
 
   @override
-  Future<Result<List<String>>> checkWellbeingAndGenerateNudges() async {
+  Future<Result<List<WellbeingNudgeMessage>>> checkWellbeingAndGenerateNudges() async {
     checkCount++;
     return Result.success(nudges);
   }
@@ -2629,7 +2632,7 @@ void main() {
           notificationService: notif,
           sessionRepository: _TodayDurationSessionRepo(5 * 3600000),
           mentorService: _FakeMentorService(
-            nudges: ['Wellbeing check: take a study break'],
+            nudges: [(id: 'wellbeing-1', message: 'Wellbeing check: take a study break')],
           ),
         );
 
@@ -2675,7 +2678,7 @@ void main() {
           sessionRepository: _FakeSessionRepo(),
           plannerService: _FakePlannerService(),
           mentorService: _FakeMentorService(
-            nudges: ['Wellbeing check: take a study break'],
+            nudges: [(id: 'wellbeing-1', message: 'Wellbeing check: take a study break')],
           ),
           config: const EngagementSchedulerConfig(
             checkHour: 9,
@@ -2743,7 +2746,7 @@ void main() {
           sessionRepository: _FakeSessionRepo(),
           plannerService: _FakePlannerService(),
           mentorService: _FakeMentorService(
-            nudges: ['Streak saved!'],
+            nudges: [(id: 'streak-1', message: 'Streak saved!')],
           ),
           config: const EngagementSchedulerConfig(
             checkHour: 9,
@@ -2805,7 +2808,7 @@ void main() {
 
         // The key is saved mid-session; main pushes the live mentor in.
         final liveMentor = _FakeMentorService(
-          nudges: ['Saved after startup'],
+          nudges: [(id: 'wellbeing-2', message: 'Saved after startup')],
         );
         final updateResult =
             await scheduler.updateMentorService(liveMentor);
@@ -2821,7 +2824,7 @@ void main() {
       test('rotating the pushed mentor stops use of the previous credential (#1127)',
           () async {
         final notif = _FakeNotificationService();
-        final oldMentor = _FakeMentorService(nudges: ['Old key nudge']);
+        final oldMentor = _FakeMentorService(nudges: [(id: 'wellbeing-3', message: 'Old key nudge')]);
         final scheduler = mentorScheduler(
           notificationService: notif,
           mentorService: oldMentor,
@@ -2835,7 +2838,7 @@ void main() {
         expect(notif.mentorMessages, hasLength(1));
 
         // Key rotated: the new mentor replaces the stale snapshot.
-        final rotatedMentor = _FakeMentorService(nudges: ['Rotated key nudge']);
+        final rotatedMentor = _FakeMentorService(nudges: [(id: 'wellbeing-4', message: 'Rotated key nudge')]);
         await scheduler.updateMentorService(rotatedMentor);
         await scheduler.runDailyChecksNow();
 

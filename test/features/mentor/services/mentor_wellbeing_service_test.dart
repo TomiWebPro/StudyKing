@@ -18,23 +18,50 @@ class _FakeSessionRepo extends SessionRepository {
   List<Session> _todaySessions = [];
   int _todayDurationMs = 0;
   int? _consecutiveDays;
+  bool _failTodayDuration = false;
+  bool _failConsecutiveDays = false;
+  bool _failTodaySessions = false;
+  bool _failYesterdaySessions = false;
 
   void setAllSessions(List<Session> sessions) => _allSessions = sessions;
   void setTodaySessions(List<Session> sessions) => _todaySessions = sessions;
   void setTodayDurationMs(int ms) => _todayDurationMs = ms;
   void setConsecutiveDays(int days) => _consecutiveDays = days;
+  void setFailTodayDuration() => _failTodayDuration = true;
+  void setFailConsecutiveDays() => _failConsecutiveDays = true;
+  void setFailTodaySessions() => _failTodaySessions = true;
+  void setFailYesterdaySessions() => _failYesterdaySessions = true;
+
+  static DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
 
   @override
   Future<Result<List<Session>>> getAll() async => Result.success(_allSessions);
 
   @override
-  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async => Result.success(_todaySessions);
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
+    final now = DateTime.now();
+    final day = _dateOnly(date);
+    if (day == _dateOnly(now) && _failTodaySessions) {
+      return Result.failure('Simulated today session read failure');
+    }
+    if (day == _dateOnly(now.subtract(const Duration(days: 1))) &&
+        _failYesterdaySessions) {
+      return Result.failure('Simulated yesterday session read failure');
+    }
+    return Result.success(_todaySessions);
+  }
 
   @override
-  Future<Result<int>> getTodayDurationMs(String studentId) async => Result.success(_todayDurationMs);
+  Future<Result<int>> getTodayDurationMs(String studentId) async =>
+      _failTodayDuration
+          ? Result.failure('Simulated duration read failure')
+          : Result.success(_todayDurationMs);
 
   @override
   Future<Result<int>> getConsecutiveStudyDays() async {
+    if (_failConsecutiveDays) {
+      return Result.failure('Simulated streak read failure');
+    }
     if (_consecutiveDays != null) return Result.success(_consecutiveDays!);
     return super.getConsecutiveStudyDays();
   }
@@ -286,7 +313,7 @@ void main() {
 
         final result = await service.checkWellbeingAndGenerateNudges();
         expect(
-          result.data!.where((m) => m.contains('late-night')),
+          result.data!.where((m) => m.message.contains('late-night')),
           isEmpty,
         );
         expect(nudgeRepo.createdNudges, isEmpty);
@@ -313,7 +340,7 @@ void main() {
 
         final result = await service.checkWellbeingAndGenerateNudges();
         expect(
-          result.data!.where((m) => m.contains('late-night')),
+          result.data!.where((m) => m.message.contains('late-night')),
           isEmpty,
         );
         expect(nudgeRepo.createdNudges, isEmpty);
@@ -332,7 +359,7 @@ void main() {
         final service = _createService(masteryService: mastery);
         final result = await service.checkWellbeingAndGenerateNudges();
         expect(result.data, isNotEmpty);
-        expect(result.data!.first, contains('revision'));
+        expect(result.data!.first.message, contains('revision'));
       });
 
       test('does not create revision nudge with fewer than 3 at-risk questions', () async {
@@ -347,7 +374,7 @@ void main() {
 
         final service = _createService(masteryService: mastery);
         final result = await service.checkWellbeingAndGenerateNudges();
-        expect(result.data!.where((m) => m.contains('revision')), isEmpty);
+        expect(result.data!.where((m) => m.message.contains('revision')), isEmpty);
       });
 
       test('handles repository errors gracefully', () async {
@@ -356,16 +383,70 @@ void main() {
 
         final service = _createService(sessionRepository: sessionRepo);
         final result = await service.checkWellbeingAndGenerateNudges();
-        expect(result.data, isA<List<String>>());
+        expect(result.data, isA<List<WellbeingNudgeMessage>>());
       });
 
-      test('returns empty when getTodayDurationMs fails', () async {
+      // Issue #1940: a failed duration read must be distinguishable from an
+      // honest 0 minutes (logged, overwork skipped), not silently become 0.
+      test('skips the overwork check when getTodayDurationMs fails', () async {
         final sessionRepo = _FakeSessionRepo();
-        sessionRepo.setTodayDurationMs(0);
+        sessionRepo.setFailTodayDuration();
+        sessionRepo.setConsecutiveDays(0);
 
-        final service = _createService(sessionRepository: sessionRepo);
+        final nudgeRepo = _FakeNudgeRepo();
+        final service = _createService(
+          sessionRepository: sessionRepo,
+          nudgeRepo: nudgeRepo,
+        );
         final result = await service.checkWellbeingAndGenerateNudges();
+        expect(result.isSuccess, isTrue);
         expect(result.data, isEmpty);
+        expect(nudgeRepo.createdNudges, isEmpty);
+      });
+
+      // Issue #1940: a failed streak read must skip the streak/inactivity
+      // checks instead of falling through to "0 days" inactivity warnings.
+      test('skips inactivity nudge when the streak read fails', () async {
+        final old = DateTime.now().subtract(const Duration(hours: 72));
+        final sessionRepo = _FakeSessionRepo();
+        sessionRepo.setAllSessions([
+          Session(id: 'old-1', studentId: 'test-student', startTime: old, completed: true),
+        ]);
+        sessionRepo.setFailConsecutiveDays();
+
+        final nudgeRepo = _FakeNudgeRepo();
+        final service = _createService(
+          sessionRepository: sessionRepo,
+          nudgeRepo: nudgeRepo,
+        );
+        final result = await service.checkWellbeingAndGenerateNudges();
+        expect(result.isSuccess, isTrue);
+        expect(nudgeRepo.createdNudges, isEmpty);
+        expect(result.data!.where((m) => m.message.contains('48 hours')), isEmpty);
+      });
+
+      // Issue #1940: with yesterday's sessions unreadable the late-night
+      // check is skipped (not run on half the data) and logged.
+      test('skips late-night nudge when yesterday session read fails', () async {
+        final now = DateTime.now();
+        final lateSession = completedLateSession(
+          'late-today',
+          DateTime(now.year, now.month, now.day, 23, 0),
+        );
+        final sessionRepo = _FakeSessionRepo();
+        sessionRepo.setTodaySessions([lateSession]);
+        sessionRepo.setFailYesterdaySessions();
+        sessionRepo.setConsecutiveDays(1);
+
+        final nudgeRepo = _FakeNudgeRepo();
+        final service = _createService(
+          sessionRepository: sessionRepo,
+          nudgeRepo: nudgeRepo,
+        );
+        final result = await service.checkWellbeingAndGenerateNudges();
+        expect(result.isSuccess, isTrue);
+        expect(nudgeRepo.createdNudges, isEmpty);
+        expect(result.data!.where((m) => m.message.contains('late-night')), isEmpty);
       });
 
       group('inactivity nudges', () {
@@ -396,7 +477,7 @@ void main() {
 
         final result = await service.checkWellbeingAndGenerateNudges();
         expect(result.data, isNotEmpty);
-        expect(result.data!.first, contains('48 hours'));
+        expect(result.data!.first.message, contains('48 hours'));
         });
 
         test('creates 7-day inactivity nudge', () async {
@@ -412,7 +493,7 @@ void main() {
 
         final result = await service.checkWellbeingAndGenerateNudges();
         expect(result.data, isNotEmpty);
-        expect(result.data!.first, contains('days'));
+        expect(result.data!.first.message, contains('days'));
         });
 
         test('creates 14-day inactivity nudge', () async {
@@ -428,7 +509,7 @@ void main() {
 
           final result = await service.checkWellbeingAndGenerateNudges();
         expect(result.data, isNotEmpty);
-        expect(result.data!.first, contains('days'));
+        expect(result.data!.first.message, contains('days'));
         });
 
         test('creates 30-day inactivity nudge', () async {
@@ -444,7 +525,7 @@ void main() {
 
           final result = await service.checkWellbeingAndGenerateNudges();
         expect(result.data, isNotEmpty);
-        expect(result.data!.first, contains('days'));
+        expect(result.data!.first.message, contains('days'));
         });
       });
 
@@ -569,7 +650,7 @@ void main() {
           final service = _createService(nudgeRepo: nudgeRepo);
 
           final result = await service.checkWellbeingAndGenerateNudges();
-          expect(result.data, isA<List<String>>());
+          expect(result.data, isA<List<WellbeingNudgeMessage>>());
 
           await box.clear();
           await box.close();
@@ -589,7 +670,7 @@ void main() {
           final service = _createService(sessionRepository: sessionRepo);
           final result = await service.checkWellbeingAndGenerateNudges();
           expect(result.data, isNotEmpty);
-          expect(result.data!.any((m) => m.contains('study streak')), isTrue);
+          expect(result.data!.any((m) => m.message.contains('study streak')), isTrue);
         });
 
         test('persists streak nudge to repository for 7+ consecutive days', () async {
@@ -604,7 +685,7 @@ void main() {
 
           final result = await service.checkWellbeingAndGenerateNudges();
           expect(result.data, isNotEmpty);
-          expect(result.data!.any((m) => m.contains('study streak')), isTrue);
+          expect(result.data!.any((m) => m.message.contains('study streak')), isTrue);
           expect(nudgeRepo.createdNudges, isNotEmpty);
           final persisted = nudgeRepo.createdNudges.firstWhere(
             (n) => n.message.contains('study streak'),
@@ -644,7 +725,7 @@ void main() {
             );
 
             final result = await service.checkWellbeingAndGenerateNudges();
-            expect(result.data!.any((m) => m.contains('study streak')), isFalse,
+            expect(result.data!.any((m) => m.message.contains('study streak')), isFalse,
                 reason: 'day $days is not a streak milestone');
             expect(nudgeRepo.createdNudges, isEmpty);
           }

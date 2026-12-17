@@ -39,6 +39,7 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/mentor/services/mentor_planning_intent_resolver.dart';
 import 'package:studyking/features/mentor/services/mentor_service.dart';
+import 'package:studyking/features/mentor/services/mentor_wellbeing_service.dart';
 import 'package:studyking/features/mentor/services/mentor_schedule_handler.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
@@ -1736,7 +1737,7 @@ void main() {
         final failingRepo = _FakeSessionRepo();
         final service = createMentorService(sessionRepository: failingRepo);
         final result = await service.checkWellbeingAndGenerateNudges();
-        expect(result.data, isA<List<String>>());
+        expect(result.data, isA<List<WellbeingNudgeMessage>>());
       });
 
       test('handles mastery service failure gracefully', () async {
@@ -1752,7 +1753,7 @@ void main() {
         mastery.setWeakTopicsResult(Result.failure('Weak topics unavailable'));
         final service = createMentorService(masteryService: mastery);
         final result = await service.checkWellbeingAndGenerateNudges();
-        expect(result.data, isA<List<String>>());
+        expect(result.data, isA<List<WellbeingNudgeMessage>>());
       });
 
       test('generates revision nudge when 3+ at-risk questions', () async {
@@ -1767,7 +1768,7 @@ void main() {
         final service = createMentorService(masteryService: mastery);
         final result = await service.checkWellbeingAndGenerateNudges();
         expect(result.data, isNotEmpty);
-        expect(result.data!.first, contains('revision'));
+        expect(result.data!.first.message, contains('revision'));
       });
     });
 
