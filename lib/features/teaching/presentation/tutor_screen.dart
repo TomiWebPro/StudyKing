@@ -19,6 +19,7 @@ import 'package:studyking/core/errors/handlers.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart'
     show LlmSetupException;
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show settingsProvider;
@@ -167,6 +168,20 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   DateTime? _deadline;
   Timer? _closingTimer;
   int _elapsedMinutes = 0;
+
+  /// Clock driving the lesson-minute counter. Injected via `clockProvider` so
+  /// tests can move time deterministically (#2464).
+  Clock _clock = SystemClock();
+
+  /// Active time already accumulated across suspended segments, plus the
+  /// wall-clock start of the segment currently running. Suspended time is
+  /// excluded: [didChangeAppLifecycleState] folds the running segment into
+  /// [_activeElapsed] on pause and starts a new one on resume, so the lesson
+  /// hour counts engaged time only (#2464, canonical active-elapsed
+  /// semantics shared with #2451). [_activeSegmentStart] is null while the
+  /// app is not in the foreground.
+  Duration _activeElapsed = Duration.zero;
+  DateTime? _activeSegmentStart;
   LessonPlan? _lessonPlan;
   bool _voiceOutputEnabled = false;
   bool _throttleWasActive = false;
@@ -202,21 +217,29 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
     // One semantics for study time (canonical-suspended-study-time): the
     // lesson clock pauses while the app is not in the foreground, exactly
-    // like focus and practice (#2451).
+    // like focus and practice (#2451). The screen-level active clock (#2464)
+    // folds/pauses in lockstep so its elapsed minutes exclude suspended
+    // time even when the periodic tick itself is suspended.
     if (!_isInitialized) return;
     if (state == AppLifecycleState.resumed) {
       _tutorService.resumeLessonTimer();
+      _resumeLessonClock();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.hidden) {
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
       _tutorService.pauseLessonTimer();
+      _pauseLessonClock();
     }
   }
 
+
   Future<void> _initializeTutor() async {
     _tutorService = widget.tutorService ?? ref.read(tutorServiceProvider);
+    _clock = ref.read(clockProvider);
 
     // Resolve the identity once before building the agent or checking
     // prerequisites: the id namespaces every memory key of `llmAgentProvider`
@@ -310,6 +333,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
           _isInitialized = false;
           _displayMessages = [];
           _elapsedMinutes = 0;
+          _resetLessonClock();
           _lessonPlan = null;
           // Clean retry state: a leftover retry banner or slides view from
           // the failed attempt must not survive into the new lesson (#1748).
@@ -368,6 +392,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         );
       }
       _timer?.cancel();
+      _resetLessonClock();
 
       _deadline = ref
           .read(clockProvider)
@@ -379,7 +404,13 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         // that still fires (desktop) must not advance the lesson pacing or
         // arm the closing transition (#2451).
         if (_tutorService.isLessonTimerPaused) return;
-        setState(() => _elapsedMinutes++);
+        // Compute from the active segment instead of incrementing per tick:
+        // periodic timers do not replay ticks missed while the isolate was
+        // suspended, and suspended time must not consume the class hour
+        // (#2464).
+        final minutes = _currentActiveElapsed().inMinutes;
+        if (minutes == _elapsedMinutes) return;
+        setState(() => _elapsedMinutes = minutes);
         final manager = _manager;
         if (_elapsedMinutes >= _plannedDurationMinutes && manager != null) {
           // Enter the closing phase exactly once: stop the per-minute ticks
@@ -1167,6 +1198,32 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     }
     _timer?.cancel();
     return result;
+  }
+
+  /// Starts a fresh active segment for a new lesson and clears the counter.
+  void _resetLessonClock() {
+    _activeElapsed = Duration.zero;
+    _activeSegmentStart = _clock.now();
+  }
+
+  /// Active lesson time right now: folded segments plus the running one.
+  Duration _currentActiveElapsed() {
+    final start = _activeSegmentStart;
+    if (start == null) return _activeElapsed;
+    return _activeElapsed + _clock.now().difference(start);
+  }
+
+  /// Stops counting while the app is suspended or backgrounded.
+  void _pauseLessonClock() {
+    final start = _activeSegmentStart;
+    if (start == null) return;
+    _activeElapsed += _clock.now().difference(start);
+    _activeSegmentStart = null;
+  }
+
+  /// Resumes counting when the app returns to the foreground.
+  void _resumeLessonClock() {
+    _activeSegmentStart ??= _clock.now();
   }
 
   void _startClosingGraceTimer() {
