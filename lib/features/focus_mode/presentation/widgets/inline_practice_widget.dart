@@ -317,6 +317,11 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         ),
         const SizedBox(height: 12),
         PracticeSessionQuestionCard(
+          // A fresh key per question throws away the previous question's
+          // stateful answer widgets. Without it the canvas/graph drawing
+          // state survives into the next question and Q2 would submit
+          // Q1's strokes (#2376).
+          key: ValueKey('question_$_currentIndex'),
           question: question,
           currentAnswer: _currentAnswer,
           isSubmitted: _isSubmitted,

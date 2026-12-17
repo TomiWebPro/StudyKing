@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -117,9 +119,14 @@ class _FakeDataBackupService extends DataBackupService {
   bool clearStudyDataCalled = false;
   bool shouldFail = false;
 
+  /// When set, the purge parks here so a test can act while it is in flight.
+  Completer<void>? clearStudyDataGate;
+
   @override
   Future<Result<void>> clearStudyData() async {
     clearStudyDataCalled = true;
+    final gate = clearStudyDataGate;
+    if (gate != null) await gate.future;
     if (shouldFail) return Result.failure('Simulated clear study data error');
     return Result.success(null);
   }
@@ -878,6 +885,52 @@ void main() {
         expect(find.text('Profile deleted successfully'), findsNothing);
         expect(find.textContaining('Are you sure'), findsOneWidget,
             reason: 'dialog stays open on clearProfile failure');
+      });
+
+      testWidgets('barrier tap during purge neither dismisses the dialog nor loses the outcome (#2378)', (tester) async {
+        final gate = Completer<void>();
+        _fakeBackupService.clearStudyDataGate = gate;
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'barrier-test',
+          name: 'Barrier Test',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        // Start the purge; it parks on the gated study-data clear.
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pump();
+        expect(_fakeBackupService.clearStudyDataCalled, isTrue);
+
+        // Barrier tap mid-purge must not close the dialog.
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pump();
+        expect(find.textContaining('Are you sure'), findsOneWidget,
+            reason: 'dialog stays open while the purge is in flight');
+        // Both actions are disabled while purging.
+        expect(
+          tester.widget<TextButton>(find.widgetWithText(TextButton, 'Cancel')).onPressed,
+          isNull,
+        );
+        expect(
+          tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Delete')).onPressed,
+          isNull,
+        );
+
+        // Once the purge finishes its outcome is still surfaced.
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(find.text('Profile deleted successfully'), findsOneWidget);
+        final profileResult = await fakeRepo.getProfileData();
+        expect(profileResult.data!.id, equals('default_profile'),
+            reason: 'the purge ran to completion');
       });
 
       testWidgets('delete button has danger styling', (tester) async {
