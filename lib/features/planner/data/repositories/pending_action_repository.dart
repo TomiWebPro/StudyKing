@@ -83,20 +83,12 @@ class PendingActionRepository extends Repository<PendingActionModel> {
     }
   }
 
-  Future<Result<void>> markRejected(String id) async {
-    try {
-      final action = box.get(id);
-      if (action == null) return Result.success(null);
-      final result = await super.save(id, action.copyWith(status: 'rejected'));
-      if (result.isFailure) {
-        _logger.w('Failed to reject pending action $id', result.error);
-      }
-      return result;
-    } catch (e) {
-      _logger.w('Failed to reject pending action $id', e);
-      return Result.failure(e.toString());
-    }
-  }
+  /// Rejects a still-`pending` action. An `executing` action (claimed by an
+  /// accept already running its side effects) is never rejected: that would
+  /// let a dismiss land between the claim and the execution, leaving a
+  /// half-applied action that can no longer be retried (#2302).
+  Future<Result<void>> markRejected(String id) =>
+      _transitionStatus(id, fromStatus: 'pending', toStatus: 'rejected');
 
   Future<Result<void>> clearAll(String studentId) async {
     try {

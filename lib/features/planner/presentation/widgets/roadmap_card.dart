@@ -11,11 +11,14 @@ import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'milestone_timeline.dart';
 
-class RoadmapCard extends StatelessWidget {
+class RoadmapCard extends StatefulWidget {
   final RoadmapModel roadmap;
   final DateTime? asOf;
-  final void Function(String roadmapId, String milestoneId, bool isCompleted)?
-  onToggleMilestone;
+  final Future<void> Function(
+    String roadmapId,
+    String milestoneId,
+    bool isCompleted,
+  )? onToggleMilestone;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
 
@@ -28,29 +31,58 @@ class RoadmapCard extends StatelessWidget {
     this.onDelete,
   });
 
+  @override
+  State<RoadmapCard> createState() => _RoadmapCardState();
+}
+
+class _RoadmapCardState extends State<RoadmapCard> {
+  /// Milestone ids with a toggle call in flight (#2301): their checkbox is
+  /// disabled so a tap cannot send the same intent twice, and it shows the
+  /// optimistic value below instead of the not-yet-persisted one.
+  final Set<String> _pendingMilestoneIds = {};
+  final Map<String, bool> _optimisticValues = {};
+
   String _formatTopicNames(List<String> topicIds, AppLocalizations l10n) {
     if (topicIds.isEmpty) return '';
     if (topicIds.length <= 2) return topicIds.join(', ');
     return '${topicIds.take(2).join(', ')}${l10n.andMoreCount(topicIds.length - 2)}';
   }
 
+  Future<void> _toggleMilestone(MilestoneModel milestone, bool value) async {
+    if (_pendingMilestoneIds.contains(milestone.id)) return;
+    setState(() {
+      _pendingMilestoneIds.add(milestone.id);
+      _optimisticValues[milestone.id] = value;
+    });
+    try {
+      await widget.onToggleMilestone!(widget.roadmap.id, milestone.id, value);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _pendingMilestoneIds.remove(milestone.id);
+          _optimisticValues.remove(milestone.id);
+        });
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final completedMilestones = roadmap.milestones
+    final completedMilestones = widget.roadmap.milestones
         .where((m) => m.isCompleted)
         .length;
-    final totalMilestones = roadmap.milestones.length;
+    final totalMilestones = widget.roadmap.milestones.length;
     final progress = totalMilestones > 0
         ? completedMilestones / totalMilestones
-        : roadmap.completionPercentage / 100.0;
-    final statusColor = roadmap.status == 'active'
+        : widget.roadmap.completionPercentage / 100.0;
+    final statusColor = widget.roadmap.status == 'active'
         ? theme.colorScheme.primary
-        : roadmap.status == 'completed'
+        : widget.roadmap.status == 'completed'
         ? theme.colorScheme.tertiary
         : theme.colorScheme.error;
-    final statusLabel = switch (roadmap.status) {
+    final statusLabel = switch (widget.roadmap.status) {
       'active' => l10n.inProgress,
       'completed' => l10n.completed,
       _ => l10n.notStarted,
@@ -79,7 +111,7 @@ class RoadmapCard extends StatelessWidget {
                 ],
                 Expanded(
                   child: Text(
-                    roadmap.goal,
+                    widget.roadmap.goal,
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: AppWeight.title,
                     ),
@@ -87,14 +119,14 @@ class RoadmapCard extends StatelessWidget {
                     overflow: stackStatus ? null : TextOverflow.ellipsis,
                   ),
                 ),
-                if (onEdit != null || onDelete != null)
+                if (widget.onEdit != null || widget.onDelete != null)
                   PopupMenuButton<String>(
                     onSelected: (value) {
-                      if (value == 'edit') onEdit?.call();
-                      if (value == 'delete') onDelete?.call();
+                      if (value == 'edit') widget.onEdit?.call();
+                      if (value == 'delete') widget.onDelete?.call();
                     },
                     itemBuilder: (ctx) => [
-                      if (onEdit != null)
+                      if (widget.onEdit != null)
                         PopupMenuItem(
                           value: 'edit',
                           child: Row(
@@ -109,7 +141,7 @@ class RoadmapCard extends StatelessWidget {
                             ],
                           ),
                         ),
-                      if (onDelete != null)
+                      if (widget.onDelete != null)
                         PopupMenuItem(
                           value: 'delete',
                           child: Row(
@@ -157,20 +189,21 @@ class RoadmapCard extends StatelessWidget {
                 ),
               ],
             ),
-            if (roadmap.targetCompletionDate != null) ...[
+            if (widget.roadmap.targetCompletionDate != null) ...[
               const SizedBox(height: 4),
               Text(
-                '${l10n.targetCompletion}: ${DateFormat.yMMMd(l10n.localeName).format(roadmap.targetCompletionDate!)}',
+                '${l10n.targetCompletion}: ${DateFormat.yMMMd(l10n.localeName).format(widget.roadmap.targetCompletionDate!)}',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
             ],
-            if (onToggleMilestone != null && roadmap.milestones.isNotEmpty) ...[
+            if (widget.onToggleMilestone != null &&
+                widget.roadmap.milestones.isNotEmpty) ...[
               const SizedBox(height: 8),
               const Divider(height: 1),
               const SizedBox(height: 8),
-              ...roadmap.milestones.map(
+              ...widget.roadmap.milestones.map(
                 (milestone) => SizedBox(
                   height: 56,
                   child: CheckboxListTile(
@@ -196,18 +229,17 @@ class RoadmapCard extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                           )
                         : null,
-                    value: milestone.isCompleted,
-                    onChanged: (val) => onToggleMilestone!(
-                      roadmap.id,
-                      milestone.id,
-                      val ?? false,
-                    ),
+                    value: _optimisticValues[milestone.id] ??
+                        milestone.isCompleted,
+                    onChanged: _pendingMilestoneIds.contains(milestone.id)
+                        ? null
+                        : (val) => _toggleMilestone(milestone, val ?? false),
                   ),
                 ),
               ),
             ],
             const SizedBox(height: 8),
-            MilestoneTimeline(roadmap: roadmap, asOf: asOf),
+            MilestoneTimeline(roadmap: widget.roadmap, asOf: widget.asOf),
           ],
         ),
       ),

@@ -53,6 +53,13 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   bool _conflictCheckFailed = false;
   bool _isCheckingConflict = false;
 
+  /// Identity of the latest conflict check (#2310): every check bumps it and
+  /// only the check whose generation is still current may write
+  /// [_hasConflict] / [_conflictCheckFailed] / [_isCheckingConflict]. Without
+  /// it a slow earlier check could overwrite the result of a newer one and
+  /// clear the in-flight flag while the newer check is still running.
+  int _conflictCheckGeneration = 0;
+
   @override
   void initState() {
     super.initState();
@@ -286,6 +293,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   Future<void> _checkConflicts(DateTime time) async {
     final service = widget.plannerService;
     if (service == null) return;
+    final generation = ++_conflictCheckGeneration;
     setState(() => _isCheckingConflict = true);
     try {
       final conflictResult = await service.hasSchedulingConflict(
@@ -293,6 +301,9 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
         durationMinutes: _durationMinutes,
         excludeSessionId: widget.excludeSessionId,
       );
+      // A superseded check must not touch the state (#2310): the newest
+      // check owns _hasConflict / _conflictCheckFailed / _isCheckingConflict.
+      if (!mounted || generation != _conflictCheckGeneration) return;
       // Fail closed (#2033/#2048): a failed conflict read is not "no
       // conflict" — block booking until a check succeeds.
       if (conflictResult.isFailure) {
@@ -300,23 +311,19 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
           'Failed to check scheduling conflict; blocking booking',
           conflictResult.error,
         );
-        if (mounted) {
-          setState(() {
-            _conflictCheckFailed = true;
-            _hasConflict = false;
-          });
-        }
+        setState(() {
+          _conflictCheckFailed = true;
+          _hasConflict = false;
+        });
         return;
       }
-      if (mounted) {
-        setState(() {
-          _conflictCheckFailed = false;
-          _hasConflict = conflictResult.data ?? false;
-        });
-      }
+      setState(() {
+        _conflictCheckFailed = false;
+        _hasConflict = conflictResult.data ?? false;
+      });
     } catch (e) {
       _logger.w('Failed to check scheduling conflict', e);
-      if (mounted) {
+      if (mounted && generation == _conflictCheckGeneration) {
         setState(() => _conflictCheckFailed = true);
         final l10n = AppLocalizations.of(context)!;
         ScaffoldMessenger.of(context).showSnackBar(
@@ -324,7 +331,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
         );
       }
     } finally {
-      if (mounted) {
+      if (mounted && generation == _conflictCheckGeneration) {
         setState(() => _isCheckingConflict = false);
       }
     }

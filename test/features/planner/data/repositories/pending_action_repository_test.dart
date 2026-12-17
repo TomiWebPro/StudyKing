@@ -71,9 +71,14 @@ class _FakePendingActionRepository extends PendingActionRepository {
   @override
   Future<Result<void>> markRejected(String id) async {
     final action = _storage[id];
-    if (action != null) {
-      _storage[id] = action.copyWith(status: 'rejected');
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
     }
+    if (action.status != 'pending') {
+      return Result.failure(
+          'Pending action $id is not pending (status: ${action.status})');
+    }
+    _storage[id] = action.copyWith(status: 'rejected');
     return Result.success(null);
   }
 
@@ -207,8 +212,20 @@ void main() {
         expect(result.data?.status, 'rejected');
       });
 
-      test('does nothing for non-existent action', () async {
-        await repository.markRejected('none');
+      test('returns failure for non-existent action', () async {
+        final result = await repository.markRejected('none');
+        expect(result.isFailure, isTrue);
+      });
+
+      test('refuses to reject an executing action (#2302)', () async {
+        await repository.create(createTestAction(id: 'a1', studentId: 's1'));
+        expect((await repository.markExecuting('a1')).isSuccess, isTrue);
+
+        final result = await repository.markRejected('a1');
+
+        expect(result.isFailure, isTrue);
+        expect((await repository.get('a1')).data?.status, 'executing',
+            reason: 'a claimed action must never be flipped to rejected');
       });
     });
 

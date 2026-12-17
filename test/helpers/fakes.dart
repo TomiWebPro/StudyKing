@@ -275,9 +275,14 @@ class FakePendingActionRepository extends PendingActionRepository {
   @override
   Future<Result<void>> markRejected(String id) async {
     final action = _storage[id];
-    if (action != null) {
-      _storage[id] = action.copyWith(status: 'rejected');
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
     }
+    if (action.status != 'pending') {
+      return Result.failure(
+          'Pending action $id is not pending (status: ${action.status})');
+    }
+    _storage[id] = action.copyWith(status: 'rejected');
     return Result.success(null);
   }
 }

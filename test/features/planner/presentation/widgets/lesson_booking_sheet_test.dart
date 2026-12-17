@@ -474,6 +474,47 @@ void main() {
       expect(find.byType(SnackBar), findsOneWidget);
     });
 
+    testWidgets(
+        'a stale conflict check cannot overwrite the latest result (#2310)',
+        (tester) async {
+      final queuedService = _QueuedConflictPlannerService();
+      await _showSheet(tester, LessonBookingSheet(
+        topicId: 'topic-1',
+        topicTitle: 'Algebra Basics',
+        subjectId: 'subj-1',
+        plannerService: queuedService,
+        onSchedule: _fakeSchedule,
+      ));
+
+      // Two overlapping checks: the older one is still running when the
+      // user changes the duration again.
+      await tester.tap(find.byIcon(Icons.add_circle_outline));
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.add_circle_outline));
+      await tester.pump();
+      expect(queuedService.checks, hasLength(2));
+
+      Finder scheduleButton() =>
+          find.byWidgetPredicate((widget) => widget is FilledButton);
+
+      // The newer check finishes first and finds the slot free.
+      queuedService.checks[1].complete(Result.success(false));
+      await tester.pump();
+      expect(tester.widget<FilledButton>(scheduleButton()).onPressed, isNotNull,
+          reason: 'the latest check finished, so the sheet stops checking');
+
+      // The older check finishes last and reports a conflict: it is
+      // stale and must not re-enable the conflict warning or the
+      // checking state.
+      queuedService.checks[0].complete(Result.success(true));
+      await tester.pump();
+
+      expect(find.text('Time conflict with existing scheduled lesson'),
+          findsNothing);
+      expect(tester.widget<FilledButton>(scheduleButton()).onPressed, isNotNull);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('no conflict warning when plannerService is null',
         (tester) async {
       await _showSheet(tester, const LessonBookingSheet(
@@ -877,6 +918,25 @@ class _FakeClock implements Clock {
 }
 
 Future<void> _fakeSchedule(DateTime time, int duration) async {}
+
+/// Conflict checks that stay pending until the test completes each one,
+/// so overlapping checks can be finished out of order (#2310).
+class _QueuedConflictPlannerService extends PlannerService {
+  _QueuedConflictPlannerService() : super(fixedStudentId: 'test');
+
+  final List<Completer<Result<bool>>> checks = [];
+
+  @override
+  Future<Result<bool>> hasSchedulingConflict({
+    required DateTime startTime,
+    required int durationMinutes,
+    String? excludeSessionId,
+  }) {
+    final completer = Completer<Result<bool>>();
+    checks.add(completer);
+    return completer.future;
+  }
+}
 
 class _FakeConflictPlannerService extends PlannerService {
   final bool conflictResult;
