@@ -138,7 +138,6 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     final sessionRepo = ref.read(sessionRepositoryProvider);
     _sessionService = PracticeSessionService(
       sessionRepo: sessionRepo,
-      srService: _srService,
       studentIdService: _studentIdService,
       subjectId: widget.args.subjectId,
     );

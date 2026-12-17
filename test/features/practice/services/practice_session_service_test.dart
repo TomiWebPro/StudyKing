@@ -1,15 +1,10 @@
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
-import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
-import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/practice/services/practice_session_service.dart';
-import 'package:studyking/core/data/models/student_attempt_model.dart';
-import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import '../../../helpers/fakes.dart';
 
 class _FakeSessionRepository extends SessionRepository {
@@ -18,7 +13,6 @@ class _FakeSessionRepository extends SessionRepository {
   bool shouldThrowOnSave = false;
   bool shouldThrowOnGetAll = false;
 
-  @override
   @override
   Future<Result<void>> save(String key, Session session) async {
     if (shouldThrowOnSave) return Result.failure('Session save error');
@@ -32,67 +26,6 @@ class _FakeSessionRepository extends SessionRepository {
     if (shouldThrowOnGetAll) return Result.failure('Session getAll error');
     return Result.success(sessions);
   }
-}
-
-class _FakeSpacedRepetitionService extends SpacedRepetitionService {
-  final List<_UpdateCall> updateCalls = [];
-  bool shouldThrow = false;
-
-  _FakeSpacedRepetitionService()
-      : super(
-          questionRepo: _FakeQuestionRepo(),
-          attemptRepo: _FakeAttemptRepo(),
-        );
-
-  @override
-  Future<Result<void>> updateNextReviewDate(
-      String questionId, double masteryLevel) async {
-    if (shouldThrow) return Result.failure('SR service error');
-    updateCalls.add(_UpdateCall(questionId, masteryLevel));
-    return Result.success(null);
-  }
-}
-
-class _FakeQuestionRepo extends QuestionRepository {
-  @override
-  Future<Result<void>> init() async => Result.success(null);
-
-  @override
-  Future<Result<List<Question>>> getAll() async => Result.success([]);
-
-  @override
-  Future<Result<Question?>> get(String key) async => Result.success(null);
-
-  @override
-  Future<Result<void>> save(String key, Question value) async =>
-      Result.success(null);
-
-  @override
-  Future<Result<void>> delete(String key) async => Result.success(null);
-}
-
-class _FakeAttemptRepo extends AttemptRepository {
-  @override
-  Future<Result<void>> init() async => Result.success(null);
-
-  @override
-  Future<Result<List<StudentAttempt>>> getAll() async => Result.success([]);
-
-  @override
-  Future<Result<StudentAttempt?>> get(String key) async => Result.success(null);
-
-  @override
-  Future<Result<void>> save(String key, StudentAttempt item) async =>
-      Result.success(null);
-
-  @override
-  Future<Result<void>> delete(String key) async => Result.success(null);
-}
-
-class _UpdateCall {
-  final String questionId;
-  final double masteryLevel;
-  _UpdateCall(this.questionId, this.masteryLevel);
 }
 
 class _FakeClock implements Clock {
@@ -110,15 +43,12 @@ class _FakeClock implements Clock {
 void main() {
   group('PracticeSessionService', () {
     late _FakeSessionRepository sessionRepo;
-    late _FakeSpacedRepetitionService srService;
     late PracticeSessionService service;
 
     setUp(() {
       sessionRepo = _FakeSessionRepository();
-      srService = _FakeSpacedRepetitionService();
       service = PracticeSessionService(
         sessionRepo: sessionRepo,
-        srService: srService,
         studentIdService: FakeStudentIdService(),
         subjectId: 'subj-1',
       );
@@ -141,7 +71,6 @@ void main() {
       final clock = _FakeClock(start);
       final session = PracticeSessionService(
         sessionRepo: sessionRepo,
-        srService: srService,
         studentIdService: FakeStudentIdService(),
         clock: clock,
         subjectId: 'subj-1',
@@ -158,7 +87,6 @@ void main() {
       final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
       final svc = PracticeSessionService(
         sessionRepo: sessionRepo,
-        srService: srService,
         studentIdService: FakeStudentIdService(),
         clock: clock,
         subjectId: 'subj-1',
@@ -169,30 +97,6 @@ void main() {
         async.elapse(const Duration(milliseconds: 1100));
         expect(svc.elapsedNotifier.value.inSeconds, greaterThanOrEqualTo(1));
         svc.cancelTimer();
-      });
-    });
-
-    group('updateNextReview', () {
-      test('records correct answer with mastery 0.8', () async {
-        await service.updateNextReview('q1', true);
-
-        expect(srService.updateCalls, hasLength(1));
-        expect(srService.updateCalls[0].questionId, 'q1');
-        expect(srService.updateCalls[0].masteryLevel, 0.8);
-      });
-
-      test('records incorrect answer with mastery 0.2', () async {
-        await service.updateNextReview('q1', false);
-
-        expect(srService.updateCalls, hasLength(1));
-        expect(srService.updateCalls[0].masteryLevel, 0.2);
-      });
-
-      test('handles errors gracefully when SR service fails', () async {
-        srService.shouldThrow = true;
-        final result = await service.updateNextReview('q1', true);
-        expect(result.error, 'SR service error');
-        expect(srService.updateCalls, isEmpty);
       });
     });
 
@@ -243,7 +147,6 @@ void main() {
       final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
       final svc = PracticeSessionService(
         sessionRepo: sessionRepo,
-        srService: srService,
         studentIdService: FakeStudentIdService(),
         clock: clock,
         subjectId: 'subj-1',
@@ -269,7 +172,6 @@ void main() {
         final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
         final svc = PracticeSessionService(
           sessionRepo: sessionRepo,
-          srService: srService,
           studentIdService: FakeStudentIdService(),
           clock: clock,
           subjectId: 'subj-1',
@@ -304,7 +206,6 @@ void main() {
         final clock = _FakeClock(DateTime(2024, 6, 15, 10, 0, 0));
         final customService = PracticeSessionService(
           sessionRepo: sessionRepo,
-          srService: srService,
           studentIdService: FakeStudentIdService(),
           clock: clock,
           subjectId: 'subj-1',
@@ -322,7 +223,6 @@ void main() {
         final repo = _FakeSessionRepository();
         final customService = PracticeSessionService(
           sessionRepo: repo,
-          srService: srService,
           studentIdService: FakeStudentIdService(),
           clock: clock,
           subjectId: 'subj-1',
@@ -343,32 +243,12 @@ void main() {
   });
 
   group('PracticeSessionService - coverage gaps', () {
-    test('updateNextReview handles exception gracefully', () async {
-      final sessionRepo = _FakeSessionRepo();
-      final srService = _FakeSrService();
-      final clock = _CoverageFakeClock(DateTime(2026, 5, 16));
-      srService.shouldThrow = true;
-
-      final service = PracticeSessionService(
-        sessionRepo: sessionRepo,
-        srService: srService,
-        studentIdService: FakeStudentIdService(),
-        clock: clock,
-        subjectId: 'sub1',
-      );
-
-      await service.updateNextReview('q1', true);
-      service.dispose();
-    });
-
     test('dispose with active timer and no timer is safe', () async {
       final sessionRepo = _FakeSessionRepo();
-      final srService = _FakeSrService();
       final clock = _CoverageFakeClock(DateTime(2026, 5, 16));
 
       final service1 = PracticeSessionService(
         sessionRepo: sessionRepo,
-        srService: srService,
         studentIdService: FakeStudentIdService(),
         clock: clock,
         subjectId: 'sub1',
@@ -378,7 +258,6 @@ void main() {
 
       final service2 = PracticeSessionService(
         sessionRepo: sessionRepo,
-        srService: srService,
         studentIdService: FakeStudentIdService(),
         clock: clock,
         subjectId: 'sub1',
@@ -388,14 +267,12 @@ void main() {
 
     test('autoSaveSession handles exception gracefully', () async {
       final sessionRepo = _FakeSessionRepo();
-      final srService = _FakeSrService();
       final clock = _CoverageFakeClock(DateTime(2026, 5, 16));
 
       sessionRepo.shouldThrow = true;
 
       final service = PracticeSessionService(
         sessionRepo: sessionRepo,
-        srService: srService,
         studentIdService: FakeStudentIdService(),
         clock: clock,
         subjectId: 'sub1',
@@ -432,23 +309,6 @@ class _FakeSessionRepo extends SessionRepository {
   @override
   Future<Result<List<Session>>> getAll() async {
     return Result.success(sessions);
-  }
-}
-
-class _FakeSrService extends SpacedRepetitionService {
-  bool shouldThrow = false;
-
-  _FakeSrService()
-      : super(
-          questionRepo: QuestionRepository(),
-          attemptRepo: AttemptRepository(),
-        );
-
-  @override
-  Future<Result<void>> updateNextReviewDate(
-      String questionId, double masteryLevel) async {
-    if (shouldThrow) return Result.failure('SR error');
-    return Result.success(null);
   }
 }
 
