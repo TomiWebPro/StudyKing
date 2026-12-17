@@ -124,6 +124,14 @@ class AppTheme {
   static const double _largeTargetMin = 56;
   static const double _defaultTargetMin = 48;
 
+  // RoundSliderOverlayShape has no ==/hashCode, so a fresh instance per
+  // _baseTheme call makes otherwise identical ThemeData unequal. Shared
+  // const instances keep SliderThemeData value-equal (#2527).
+  static const RoundSliderOverlayShape _defaultSliderOverlayShape =
+      RoundSliderOverlayShape(overlayRadius: 24);
+  static const RoundSliderOverlayShape _largeSliderOverlayShape =
+      RoundSliderOverlayShape(overlayRadius: 28);
+
   static TextStyle? kpiStyle(BuildContext context, {Color? color}) {
     final theme = Theme.of(context);
     return theme.textTheme.titleLarge?.copyWith(
@@ -278,9 +286,9 @@ class AppTheme {
         // (2 * overlayRadius), so the radius must stay at the 48dp
         // Material touch target (56dp with large touch targets) even
         // though the visual thumb remains 8dp (#995).
-        overlayShape: RoundSliderOverlayShape(
-          overlayRadius: largeTouchTargets ? 28 : 24,
-        ),
+        overlayShape: largeTouchTargets
+            ? _largeSliderOverlayShape
+            : _defaultSliderOverlayShape,
         activeTrackColor: colorScheme.primary,
         inactiveTrackColor: colorScheme.outlineVariant,
       ),
