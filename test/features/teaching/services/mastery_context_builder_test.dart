@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/features/teaching/services/mastery_context_builder.dart';
 
@@ -11,6 +12,7 @@ void main() {
       required String topicTitle,
       int asked = 2,
       int correct = 1,
+      SessionStatus status = SessionStatus.completed,
     }) =>
         TutorSession(
           id: 's1',
@@ -21,6 +23,7 @@ void main() {
           startTime: DateTime(2024, 1, 1),
           questionsAsked: asked,
           questionsCorrect: correct,
+          status: status,
         );
 
     MasteryState makeWeakTopic({
@@ -98,6 +101,67 @@ void main() {
       );
 
       expect(context, isNull);
+    });
+
+    test('#1652: excludes cancelled/discarded lessons from history', () {
+      // cancelActiveSession persists a discarded lesson with its real
+      // exercise counts and SessionStatus.cancelled: it must never read as
+      // "Recent lesson history".
+      final context = builder.build(
+        weakTopics: [],
+        recentSessions: [
+          makeSession(
+            topicTitle: 'Discarded lesson',
+            asked: 3,
+            correct: 2,
+            status: SessionStatus.cancelled,
+          ),
+        ],
+      );
+
+      expect(context, isNull);
+    });
+
+    test('#1652: keeps completed lessons alongside cancelled ones', () {
+      final context = builder.build(
+        weakTopics: [],
+        recentSessions: [
+          makeSession(
+            topicTitle: 'Discarded lesson',
+            asked: 3,
+            correct: 2,
+            status: SessionStatus.cancelled,
+          ),
+          makeSession(
+            topicTitle: 'Finished lesson',
+            asked: 4,
+            correct: 3,
+            status: SessionStatus.completed,
+          ),
+        ],
+      );
+
+      expect(context, isNotNull);
+      expect(context, contains('Finished lesson'));
+      expect(context, isNot(contains('Discarded lesson')));
+    });
+
+    test('#1652: cancelled lessons do not consume the 3-session limit', () {
+      final context = builder.build(
+        weakTopics: [],
+        recentSessions: [
+          for (var i = 0; i < 3; i++)
+            makeSession(
+              topicTitle: 'Discarded $i',
+              status: SessionStatus.cancelled,
+            ),
+          makeSession(topicTitle: 'Kept lesson'),
+        ],
+      );
+
+      expect(context, isNotNull);
+      expect(context, contains('Kept lesson'));
+      expect(context, isNot(contains('Discarded')));
     });
 
     test('limits to at most 3 weak topics and 3 recent sessions', () {
