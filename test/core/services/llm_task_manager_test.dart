@@ -347,7 +347,8 @@ void main() {
       expect(task.taskType, isNull);
     });
 
-    test('retryTask propagates taskType from the original task', () {
+    test('retryTask hands the original task (with taskType) to the handler',
+        () {
       final taskId = manager.createTask(
         feature: 'mentor',
         modelId: 'gpt-4',
@@ -355,10 +356,30 @@ void main() {
       );
       manager.failTask(taskId, 'error');
 
-      final retryId = manager.retryTask(taskId);
-      final retried = manager.tasks.firstWhere((t) => t.id == retryId);
-      expect(retried.taskType, 'mentor');
-      expect(retried.feature, 'mentor');
+      LlmTask? retried;
+      manager.onRetry = (task) => retried = task;
+
+      expect(manager.canRetry, isTrue);
+      expect(manager.retryTask(taskId), '');
+      expect(retried, isNotNull);
+      expect(retried!.taskType, 'mentor');
+      expect(retried!.feature, 'mentor');
+      expect(manager.tasks, hasLength(1),
+          reason: 'retry must not queue a dead task of its own');
+    });
+
+    test('retryTask creates no task when no retry handler is registered', () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.failTask(taskId, 'error');
+
+      expect(manager.canRetry, isFalse);
+      expect(manager.retryTask(taskId), '');
+      expect(manager.tasks, hasLength(1));
+      expect(
+        manager.tasks.where((t) => t.status == LlmTaskStatus.queued),
+        isEmpty,
+        reason: 'a queued task without an owner to start it is a dead record',
+      );
     });
 
     test('startTask does nothing for non-existent task', () {
@@ -606,7 +627,8 @@ void main() {
       expect(task.sessionId, isNull);
     });
 
-    test('retryTask propagates sessionId from the original task', () {
+    test('retryTask hands the original task (with sessionId) to the handler',
+        () {
       final taskId = manager.createTask(
         feature: 'teaching',
         modelId: 'gpt-4',
@@ -614,10 +636,37 @@ void main() {
       );
       manager.failTask(taskId, 'error');
 
-      final retryId = manager.retryTask(taskId);
-      final retried = manager.tasks.firstWhere((t) => t.id == retryId);
-      expect(retried.sessionId, equals('sess_newton_001'));
-      expect(retried.feature, 'teaching');
+      LlmTask? retried;
+      manager.onRetry = (task) => retried = task;
+
+      expect(manager.retryTask(taskId), '');
+      expect(retried, isNotNull);
+      expect(retried!.sessionId, equals('sess_newton_001'));
+      expect(retried!.feature, 'teaching');
+      expect(manager.tasks, hasLength(1));
+    });
+
+    test('sourceId survives the JSON round-trip', () {
+      final task = LlmTask(
+        id: 'task_1',
+        feature: 'background',
+        modelId: 'background',
+        startTime: DateTime(2024, 1, 1),
+        sourceId: 'idle_7',
+      );
+
+      expect(LlmTask.fromJson(task.toJson()).sourceId, 'idle_7');
+      expect(
+        LlmTask.fromJson(
+          LlmTask(
+            id: 'task_2',
+            feature: 'chat',
+            modelId: 'm',
+            startTime: DateTime(2024, 1, 1),
+          ).toJson(),
+        ).sourceId,
+        isNull,
+      );
     });
 
     test('rapid successive recordUsage calls persist sessionId across re-init',
