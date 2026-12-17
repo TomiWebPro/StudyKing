@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:archive/archive.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path/path.dart' as path;
@@ -15,6 +16,7 @@ import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
+import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_improvement_adapter.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.dart';
 import 'package:studyking/features/planner/data/adapters/student_availability_adapter.dart';
@@ -1330,6 +1332,32 @@ void main() {
         expect(restored['fontSize'], 22.0);
         expect(restored['weeklyDigestEnabled'], isFalse);
         expect(restored['ocrMode'], 'fast');
+      });
+
+      test('restore scrubs pre-migration API keys into secure storage (#1484)',
+          () async {
+        FlutterSecureStorage.setMockInitialValues({});
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+
+        final applied = await service.applyRestore(
+          {
+            HiveBoxNames.settings: [
+              {'_backupKey': 'apiKey', '_backupValue': 'sk-legacy'},
+              {'_backupKey': 'apiKey_openai', '_backupValue': 'sk-openai'},
+              {'_backupKey': 'fontSize', '_backupValue': 18.0},
+            ],
+          },
+          merge: false,
+          deserialize: (_, record) => record,
+        );
+
+        expect(applied.error, isNull);
+        expect(settings.containsKey('apiKey'), isFalse);
+        expect(settings.containsKey('apiKey_openai'), isFalse);
+        expect(settings.get('fontSize'), 18.0);
+        final keys = SecureApiKeyService();
+        expect((await keys.getApiKey()).data, 'sk-legacy');
+        expect((await keys.getForService('openai')).data, 'sk-openai');
       });
     });
 

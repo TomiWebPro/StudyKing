@@ -15,7 +15,13 @@ import '../models/user_profile_model.dart';
 class SettingsRepository {
   static final _logger = const Logger('SettingsRepository');
   final SecureApiKeyService _keys;
-  SettingsRepository({SecureApiKeyService? keys}):_keys=keys??SecureApiKeyService();
+  SettingsRepository({
+    SecureApiKeyService? keys,
+    Box<dynamic>? settingsBox,
+    Box<dynamic>? profileBox,
+  })  : _keys = keys ?? SecureApiKeyService(),
+        _settingsBox = settingsBox,
+        _profileBox = profileBox;
 
   Box<dynamic>? _settingsBox;
   Box<dynamic>? _profileBox;
@@ -38,10 +44,24 @@ class SettingsRepository {
     return Result.success(box);
   }
 
+  /// A stored [SettingsBox] object means the credential migration has not
+  /// completed yet (e.g. secure storage was unavailable at init). Rewriting
+  /// the settings map would silently drop the API keys embedded in it, so
+  /// writers must refuse until `init()` has migrated it (#556).
+  Result<void> _guardUnmigratedLegacyRecord(Box<dynamic> box) {
+    if (box.get(_settingsKey) is SettingsBox) {
+      _logger.w('Settings are pending legacy credential migration; refusing to overwrite');
+      return Result.failure('Settings are pending legacy credential migration');
+    }
+    return Result.success(null);
+  }
+
+  /// Opens the settings and profile boxes (unless they were injected, e.g. by
+  /// a test) and migrates legacy credentials out of the settings box.
   Future<Result<void>> init() async {
     try {
-      _settingsBox = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
-      _profileBox = await HiveInitializer.box<dynamic>(HiveBoxNames.profile);
+      _settingsBox ??= await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+      _profileBox ??= await HiveInitializer.box<dynamic>(HiveBoxNames.profile);
       return await _migrateCredentials(_settingsBox!);
     } catch (e) {
       _logger.w('Failed to initialize settings repository', e);
@@ -169,6 +189,18 @@ class SettingsRepository {
       if (stored is Map) {
         return Result.success(SettingsBox.fromJson(stored.cast<String, dynamic>()));
       }
+      if (stored is SettingsBox) {
+        // A failed credential migration leaves the legacy object in the box
+        // (#556): return its persisted values without rebuilding defaults
+        // over it. The next init() retries the migration into secure storage.
+        return Result.success(SettingsBox.fromJson(stored.toJson()));
+      }
+      if (stored != null) {
+        _logger.w('Unrecognized stored settings type ${stored.runtimeType}');
+        return Result.failure(
+          'Unrecognized stored settings type: ${stored.runtimeType}',
+        );
+      }
 
       final legacy = SettingsBox(
         apiBaseUrl: box.get('apiBaseUrl', defaultValue: ApiConfig.openRouterBaseUrlString),
@@ -214,14 +246,6 @@ class SettingsRepository {
       final currentResult = await getSettings();
       if (currentResult.isFailure) return Result.failure(currentResult.error);
 
-      if(update.apiKey!=null){
-        final saved=await _keys.saveApiKey(update.apiKey!);
-        if(saved.isFailure) return saved;
-      }
-      if(update.backupApiKey!=null){
-        final saved=await _keys.saveBackupApiKey(update.backupApiKey!);
-        if(saved.isFailure) return saved;
-      }
       final updated = currentResult.data!.copyWith(
         apiBaseUrl: update.apiBaseUrl,
         selectedModel: update.selectedModel,
@@ -253,7 +277,19 @@ class SettingsRepository {
         ocrMode: update.ocrMode,
       );
 
+      final guard = _guardUnmigratedLegacyRecord(box);
+      if (guard.isFailure) return guard;
+      // Persist the settings map first: a failed write must not leave new
+      // credentials in secure storage while the UI keeps the old state (#790).
       await box.put(_settingsKey, updated.toJson());
+      if (update.apiKey != null) {
+        final saved = await _keys.saveApiKey(update.apiKey!);
+        if (saved.isFailure) return saved;
+      }
+      if (update.backupApiKey != null) {
+        final saved = await _keys.saveBackupApiKey(update.backupApiKey!);
+        if (saved.isFailure) return saved;
+      }
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to update settings', e);
@@ -278,6 +314,8 @@ class SettingsRepository {
         totalStudyTimeMs: studyTimeMs,
         totalQuestions: questions,
       );
+      final guard = _guardUnmigratedLegacyRecord(box);
+      if (guard.isFailure) return guard;
       await box.put(_settingsKey, updated.toJson());
       return Result.success(null);
     } catch (e) {
@@ -291,9 +329,11 @@ class SettingsRepository {
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     final box = boxResult.data!;
     try {
-      final cleared=await _keys.clearAll();
-      if(cleared.isFailure) return cleared;
+      // Clear the stored settings first: if this write fails, the credentials
+      // they point at are still intact (#790).
       await box.clear();
+      final cleared = await _keys.clearAll();
+      if (cleared.isFailure) return cleared;
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to clear settings', e);
