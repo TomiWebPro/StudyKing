@@ -251,6 +251,44 @@ void main() {
       });
     });
 
+    group('saveApiKeyBannerDismissal (#1706)', () {
+      setUp(() async {
+        await repository.init();
+      });
+
+      test('persists the value into the settings box', () async {
+        final result = await repository.saveApiKeyBannerDismissal(
+          'apiKeyBannerDismissedTime',
+          1234,
+        );
+
+        expect(result.isSuccess, isTrue);
+        final box = Hive.box(HiveBoxNames.settings);
+        expect(box.get('apiKeyBannerDismissedTime'), 1234);
+      });
+
+      test('persists a permanent dismissal flag', () async {
+        final result = await repository.saveApiKeyBannerDismissal(
+          'apiKeyBannerPermanentlyDismissed',
+          true,
+        );
+
+        expect(result.isSuccess, isTrue);
+        final box = Hive.box(HiveBoxNames.settings);
+        expect(box.get('apiKeyBannerPermanentlyDismissed'), isTrue);
+      });
+
+      test('returns failure when the settings box is not initialized', () async {
+        final repo = SettingsRepository();
+        final result = await repo.saveApiKeyBannerDismissal(
+          'apiKeyBannerDismissedTime',
+          1,
+        );
+
+        expect(result.isFailure, isTrue);
+      });
+    });
+
     group('getSettings', () {
       setUp(() async {
         await repository.init();

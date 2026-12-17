@@ -105,6 +105,24 @@ class SettingsRepository {
     }
   }
 
+  /// Persists an API-key banner dismissal flag through the repository
+  /// (#1706), so UI callbacks no longer write the settings box directly
+  /// and a failed write is reported instead of silently dropped.
+  Future<Result<void>> saveApiKeyBannerDismissal(
+    String key,
+    Object value,
+  ) async {
+    final boxResult = _requireSettingsBox();
+    if (boxResult.isFailure) return Result.failure(boxResult.error);
+    try {
+      await boxResult.data!.put(key, value);
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to save API-key banner dismissal for $key', e);
+      return Result.failure('Failed to save API-key banner dismissal: $e');
+    }
+  }
+
   Future<Result<LlmProvider>> getProvider() async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);

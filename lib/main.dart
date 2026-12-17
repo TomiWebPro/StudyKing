@@ -89,10 +89,25 @@ AppStartupState get startupState => _startupStateNotifier.value;
 ValueNotifier<AppStartupState> get startupStateNotifier =>
     _startupStateNotifier;
 
-/// Set when the guarded pre-`runApp` setup in [main] failed (#2268), so
-/// the first frame can render the error state instead of launching an
-/// initialization that is doomed to fail on unopened boxes.
-bool _preRunAppFailed = false;
+/// Runs the pre-`runApp` setup under a guard and a bounded timeout
+/// (#2268, #1435): a failure here must still reach `runApp` so the user
+/// sees the startup error/retry screen instead of a blank window, and the
+/// retry can re-attempt exactly this stage. [hiveInit] is injectable so a
+/// test can drive the throwing path without touching real storage.
+@visibleForTesting
+Future<Result<void>> initializePreRunApp({
+  Future<void> Function()? hiveInit,
+}) async {
+  try {
+    SecurityConfig.enforceStartupGuards();
+    AppConstants.initialize();
+    await (hiveInit ?? Hive.initFlutter)().timeout(kPreRunAppTimeout);
+    return Result<void>.success(null);
+  } catch (e, stackTrace) {
+    _mainLogger.e('Pre-launch initialization failed', e, stackTrace);
+    return startupFailureFor(e);
+  }
+}
 
 /// Startup work the app shell runs after the first frame. Returns a
 /// [Result] so required-resource failures are reported as values, never
@@ -169,6 +184,28 @@ String resolveInitialLanguageCode(String? savedLanguage, Locale deviceLocale) {
   final saved = savedLanguage?.normalized ?? '';
   if (saved.isNotEmpty) return saved;
   return AppLocale.fromLocale(deviceLocale).locale.languageCode;
+}
+
+/// Persists the first-launch detected language and reports the outcome
+/// truthfully (#1434): a failed profile write is logged as an error and
+/// never announced as saved, while a successful write is logged at info
+/// level.
+@visibleForTesting
+Future<void> persistDetectedLanguage(
+  SettingsRepository repository,
+  UserProfile baseProfile,
+  String language,
+) async {
+  final saveProfileResult = await repository.saveProfileData(
+    baseProfile.copyWith(language: language),
+  );
+  if (saveProfileResult.isFailure) {
+    _mainLogger.w(
+      'Failed to auto-save detected language: ${saveProfileResult.error}',
+    );
+  } else {
+    _mainLogger.i('Auto-saved detected language: $language');
+  }
 }
 
 /// Runs one auto-backup check: when the configured interval has elapsed
@@ -248,21 +285,14 @@ void main() async {
     return true;
   };
 
-  // Guard the pre-runApp setup (#2268): a failure here must still reach
-  // runApp so the user sees the startup error state instead of a blank
-  // window. The timeout keeps a hung storage init from blocking launch.
-  try {
-    SecurityConfig.enforceStartupGuards();
-    AppConstants.initialize();
-    await Hive.initFlutter().timeout(kPreRunAppTimeout);
-  } catch (e, stackTrace) {
-    _mainLogger.e('Pre-launch initialization failed', e, stackTrace);
-    _preRunAppFailed = true;
+  final preRunAppResult = await initializePreRunApp();
+  final preRunAppFailed = preRunAppResult.isFailure;
+  if (preRunAppFailed) {
     _startupStateNotifier.value = AppStartupState.failed;
   }
 
   // Show splash screen immediately; run heavy init after first frame
-  runApp(ProviderScope(child: StudyKingApp()));
+  runApp(ProviderScope(child: StudyKingApp(preRunAppFailed: preRunAppFailed)));
 }
 
 /// Runs the full startup sequence and reports the outcome as a [Result]
@@ -336,17 +366,11 @@ Future<Result<void>> _runAppInitialization({
           // device language so it is never re-detected.
           final baseProfile =
               profile ?? UserProfile(id: 'default_profile', name: '');
-          final saveProfileResult = await initSettingsRepo.saveProfileData(
-            baseProfile.copyWith(language: initialLanguage),
+          await persistDetectedLanguage(
+            initSettingsRepo,
+            baseProfile,
+            initialLanguage,
           );
-          if (saveProfileResult.isFailure) {
-            _mainLogger.w(
-              'Failed to auto-save detected language: '
-              '${saveProfileResult.error}',
-            );
-          } else {
-            _mainLogger.w('Auto-saved detected language: $initialLanguage');
-          }
         }
       } else {
         _mainLogger.w('Error loading profile: ${initProfileResult.error}');
@@ -632,6 +656,16 @@ class StudyKingApp extends ConsumerStatefulWidget {
   /// failure/timeout paths without touching Hive (#2268).
   final StartupInitializer? startupInitializer;
 
+  /// Re-runs the pre-`runApp` setup when the error screen's retry is pressed
+  /// after that stage failed (#1435); defaults to [initializePreRunApp].
+  final StartupInitializer? preRunAppInitializer;
+
+  /// Whether the pre-`runApp` setup (security guards, constants, Hive) has
+  /// already failed for this launch, so the first frame shows the
+  /// error/retry state instead of launching a doomed initialization
+  /// (#1435).
+  final bool preRunAppFailed;
+
   /// Budget for [startupInitializer]; exceeding it lands on
   /// [StartupErrorScreen] instead of hanging on the splash.
   final Duration startupTimeout;
@@ -639,6 +673,8 @@ class StudyKingApp extends ConsumerStatefulWidget {
   const StudyKingApp({
     super.key,
     this.startupInitializer,
+    this.preRunAppInitializer,
+    this.preRunAppFailed = false,
     this.startupTimeout = kStartupTimeout,
   });
 
@@ -651,7 +687,8 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   bool _providersInited = false;
   bool _initialized = false;
   bool _startupLaunched = false;
-  bool _startupFailed = _preRunAppFailed;
+  bool _preRunAppFailed = false;
+  bool _startupFailed = false;
   String? _startupErrorDetail;
   StartupRunHandle? _startupHandle;
   Timer? _autoBackupTimer;
@@ -659,6 +696,8 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   @override
   void initState() {
     super.initState();
+    _preRunAppFailed = widget.preRunAppFailed;
+    _startupFailed = _preRunAppFailed;
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_preRunAppFailed) {
@@ -709,6 +748,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
               return;
             }
             _startupStateNotifier.value = AppStartupState.ready;
+            _seedProviders();
             setState(() => _initialized = true);
             _startAutoBackupTimer();
           })
@@ -721,14 +761,79 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     );
   }
 
-  void _retryStartup() {
+  Future<void> _retryStartup() async {
     _startupLaunched = false;
     setState(() {
       _startupFailed = false;
       _initialized = false;
       _startupErrorDetail = null;
     });
+    // A failure before the first frame (security guards, Hive) is not
+    // re-attempted by the post-first-frame startup path, so redo that stage
+    // here before relaunching (#1435).
+    if (_preRunAppFailed) {
+      _startupStateNotifier.value = AppStartupState.initializing;
+      final preRunApp =
+          await (widget.preRunAppInitializer ?? initializePreRunApp)();
+      if (!mounted) return;
+      if (preRunApp.isFailure) {
+        _startupStateNotifier.value = AppStartupState.failed;
+        setState(() {
+          _startupFailed = true;
+          _startupErrorDetail = preRunApp.error;
+        });
+        return;
+      }
+      _preRunAppFailed = false;
+    }
+    if (!mounted) return;
     _launchStartup();
+  }
+
+  /// One-time seeding of the AI configuration providers from the values
+  /// loaded during startup (#1436). Runs from the mounted-guarded startup
+  /// completion instead of [build]'s post-frame callback, so a disposed
+  /// state can never write providers; the done flag is set only after every
+  /// write succeeded, so a partial failure is retried rather than marked
+  /// done.
+  void _seedProviders() {
+    if (_providersInited) return;
+    try {
+      final settings = ref.read(settingsProvider);
+      ref.read(apiKeyProvider.notifier).state = _effectiveApiKey;
+      ref.read(apiBaseUrlProvider.notifier).state = settings.apiBaseUrl;
+      ref.read(selectedModelProvider.notifier).state = settings.selectedModel;
+      final providerName = settings.llmProviderName;
+      if (providerName.isNotEmpty) {
+        ref.read(llmProviderProvider.notifier).state = LlmProvider.values
+            .firstWhere(
+              (p) => p.name == providerName,
+              orElse: () => LlmProvider.openRouter,
+            );
+      }
+      final backupProviderName = settings.backupLlmProviderName;
+      if (backupProviderName.isNotEmpty) {
+        ref.read(backupLlmProviderProvider.notifier).state = LlmProvider.values
+            .firstWhere(
+              (p) => p.name == backupProviderName,
+              orElse: () => LlmProvider.openRouter,
+            );
+      }
+      final effectiveBackupApiKey = _effectiveBackupApiKey;
+      if (effectiveBackupApiKey.isNotEmpty) {
+        ref.read(backupApiKeyProvider.notifier).state = effectiveBackupApiKey;
+      }
+      if (settings.backupBaseUrl.isNotEmpty) {
+        ref.read(backupBaseUrlProvider.notifier).state = settings.backupBaseUrl;
+      }
+      if (settings.backupModel.isNotEmpty) {
+        ref.read(backupModelProvider.notifier).state = settings.backupModel;
+      }
+      markAiConfigReady();
+      _providersInited = true;
+    } catch (e, stackTrace) {
+      _mainLogger.w('Failed to seed AI configuration providers', e, stackTrace);
+    }
   }
 
   void _startAutoBackupTimer() {
@@ -834,44 +939,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
             ? liveMentorService
             : null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       _engagementScheduler?.updateSettings(settings);
       if (liveStudentId.isNotEmpty) {
         _engagementScheduler?.updateMentorService(schedulerMentor);
-      }
-      if (!_providersInited) {
-        _providersInited = true;
-        ref.read(apiKeyProvider.notifier).state = _effectiveApiKey;
-        ref.read(apiBaseUrlProvider.notifier).state = settings.apiBaseUrl;
-        ref.read(selectedModelProvider.notifier).state = settings.selectedModel;
-        final providerName = settings.llmProviderName;
-        if (providerName.isNotEmpty) {
-          ref.read(llmProviderProvider.notifier).state = LlmProvider.values
-              .firstWhere(
-                (p) => p.name == providerName,
-                orElse: () => LlmProvider.openRouter,
-              );
-        }
-        final backupProviderName = settings.backupLlmProviderName;
-        if (backupProviderName.isNotEmpty) {
-          ref.read(backupLlmProviderProvider.notifier).state = LlmProvider
-              .values
-              .firstWhere(
-                (p) => p.name == backupProviderName,
-                orElse: () => LlmProvider.openRouter,
-              );
-        }
-        final effectiveBackupApiKey = _effectiveBackupApiKey;
-        if (effectiveBackupApiKey.isNotEmpty) {
-          ref.read(backupApiKeyProvider.notifier).state = effectiveBackupApiKey;
-        }
-        if (settings.backupBaseUrl.isNotEmpty) {
-          ref.read(backupBaseUrlProvider.notifier).state =
-              settings.backupBaseUrl;
-        }
-        if (settings.backupModel.isNotEmpty) {
-          ref.read(backupModelProvider.notifier).state = settings.backupModel;
-        }
-        markAiConfigReady();
       }
     });
 
@@ -1046,29 +1117,23 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _handleFirstLaunch());
   }
 
-  /// Persists an API-key banner dismissal (#2272): guards the settings
-  /// box with `Hive.isBoxOpen`, awaits the write, and logs failures
-  /// instead of throwing from the tap handler or silently discarding a
-  /// failed `put`. The banner hides regardless of the write outcome.
+  /// Persists an API-key banner dismissal through the settings repository
+  /// (#1706) instead of writing Hive directly from the tap handler. The
+  /// banner is hidden only after the write actually succeeded; a failed
+  /// write is logged and keeps it visible, so the dismissal is retried
+  /// instead of silently reappearing on the next launch.
   Future<void> _persistBannerDismissal(String key, Object value) async {
+    final result = await ref
+        .read(settingsProvider.notifier)
+        .setApiKeyBannerDismissed(key, value);
+    if (result.isFailure) {
+      _mainLogger.w(
+        'Failed to persist banner dismissal for key $key: ${result.error}',
+      );
+      return;
+    }
     if (mounted) {
       setState(() => _apiKeyBannerDismissed = true);
-    }
-    try {
-      if (!Hive.isBoxOpen(HiveBoxNames.settings)) {
-        _mainLogger.w(
-          'Settings box is not open; cannot persist banner dismissal '
-          'for key $key',
-        );
-        return;
-      }
-      await Hive.box(HiveBoxNames.settings).put(key, value);
-    } catch (e, stackTrace) {
-      _mainLogger.w(
-        'Failed to persist banner dismissal for key $key',
-        e,
-        stackTrace,
-      );
     }
   }
 

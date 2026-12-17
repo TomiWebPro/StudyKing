@@ -4,9 +4,31 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/database_migration.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/main.dart' show runStartupWithTimeout, startupFailureFor;
+import 'package:studyking/main.dart'
+    show initializePreRunApp, runStartupWithTimeout, startupFailureFor;
 
 void main() {
+  group('initializePreRunApp (#1435)', () {
+    test('a throwing Hive init becomes a failure Result, never an escape', () async {
+      final result = await initializePreRunApp(
+        hiveInit: () async => throw StateError('hive exploded'),
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('hive exploded'));
+    });
+
+    test('a successful Hive init reports success', () async {
+      var hiveInitCalls = 0;
+      final result = await initializePreRunApp(
+        hiveInit: () async => hiveInitCalls++,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(hiveInitCalls, 1);
+    });
+  });
+
   group('runStartupWithTimeout (#2268)', () {
     test('successful initializer reports success', () async {
       final result = await runStartupWithTimeout(
