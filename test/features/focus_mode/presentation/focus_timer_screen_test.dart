@@ -612,6 +612,30 @@ class _FakeSettingsRepository extends SettingsRepository {
   Future<Result<void>> updateSettings(SettingsUpdate update) async => Result.success(null);
 }
 
+/// Settings repository whose writes always fail, either as a failed
+/// [Result] or as an async throw, for the first-focus-visit tests
+/// (#1571, #2020).
+class _FailingSettingsRepository extends SettingsRepository {
+  final SettingsBox _box;
+  final bool throwOnUpdate;
+  int updateAttempts = 0;
+
+  _FailingSettingsRepository({SettingsBox? box, this.throwOnUpdate = false})
+      : _box = box ?? SettingsBox(firstFocusVisit: true);
+
+  @override
+  Future<Result<SettingsBox>> getSettings() async => Result.success(_box);
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    updateAttempts++;
+    if (throwOnUpdate) {
+      throw Exception('settings write failed');
+    }
+    return Result.failure('settings write failed');
+  }
+}
+
 class _FakeMasteryGraphService extends MasteryGraphService {
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async => Result.success(<MasteryState>[]);
@@ -1526,6 +1550,51 @@ void main() {
       expect(service.hasActiveSession, isFalse);
     });
 
+    testWidgets('mid-session cap dialog can fire in two consecutive sessions (#1561)',
+        (tester) async {
+      final service = _MidSessionCapService();
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // First session: the first minute tick opens the dialog.
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      service.emitTick(60000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Daily Limit Reached'), findsOneWidget);
+
+      // Dismiss, finish the session and skip the break.
+      await tester.tap(find.text('Continue Anyway'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await _scrollTap(tester, find.text('Mark Complete'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.text('Skip'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Focus for 25 minutes'), findsOneWidget);
+
+      // Second session: elapsed restarts at 0, so the stale checkpoint
+      // from the first session must not swallow the guard's minute tick.
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      service.emitTick(60000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Daily Limit Reached'), findsOneWidget);
+    });
+
     testWidgets('no cap dialog when session ends while cap check is in flight (#1076)',
         (tester) async {
       final observer = TestNavigatorObserver();
@@ -1867,6 +1936,56 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(observer.poppedRoutes, isEmpty);
+    });
+  });
+
+  group('FocusTimerScreen - first focus visit flag (#1571, #2020)', () {
+    testWidgets('failed flag write is logged and the onboarding card stays',
+        (tester) async {
+      _installLogCapture();
+      final settingsRepo = _FailingSettingsRepository(
+        box: SettingsBox(firstFocusVisit: true),
+      );
+      await tester.pumpWidget(
+          _buildTestApp(const FocusTimerScreen(), settingsRepo: settingsRepo));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      _uninstallLogCapture();
+
+      // The write was attempted exactly once and its failure is visible:
+      // the flag stays true (so it retries next launch) and the card is
+      // still shown for this visit instead of the failure being silent.
+      expect(settingsRepo.updateAttempts, 1);
+      expect(find.text('Got it'), findsOneWidget);
+      expect(
+        _capturedLogs.any((l) =>
+            l.contains('[W]') &&
+            l.contains('first focus visit') &&
+            l.contains('settings write failed')),
+        isTrue,
+        reason: 'captured logs: $_capturedLogs',
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('throwing flag write leaks no unhandled async error',
+        (tester) async {
+      _installLogCapture();
+      final settingsRepo = _FailingSettingsRepository(throwOnUpdate: true);
+      await tester.pumpWidget(
+          _buildTestApp(const FocusTimerScreen(), settingsRepo: settingsRepo));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      _uninstallLogCapture();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Got it'), findsOneWidget);
+      expect(
+        _capturedLogs.any((l) =>
+            l.contains('[W]') && l.contains('first focus visit')),
+        isTrue,
+        reason: 'captured logs: $_capturedLogs',
+      );
     });
   });
 
