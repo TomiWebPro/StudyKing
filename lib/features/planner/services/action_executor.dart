@@ -382,8 +382,8 @@ class ActionExecutor {
       }
       final plan = result.data;
       // The regenerated plan is only useful once it is persisted and made
-      // active (#2374): reporting success while discarding it would tell
-      // the student the adjustment was applied when nothing changed.
+      // active (#2374, #1944): reporting success while discarding it would
+      // tell the student the adjustment was applied when nothing changed.
       if (plan == null) {
         _logger.w('Regeneration produced no plan; adjustment was not applied');
         return Result.failure('Plan regeneration produced no plan');

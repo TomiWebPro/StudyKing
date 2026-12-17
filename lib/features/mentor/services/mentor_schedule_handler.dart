@@ -212,6 +212,7 @@ class MentorScheduleHandler {
       msg = l10n.mentorScheduleSuccess(
         proposal.topicTitle,
         localizedDateTime(proposal.proposedTime, _localeName),
+        proposal.durationMinutes,
       );
     } else {
       success = false;
@@ -290,18 +291,17 @@ class MentorScheduleHandler {
   }
 
   Future<Result<String>> _suggestRescheduleOnce(String sessionId) async {
-    final result = await Result.capture(
-        () => _suggestRescheduleInner(sessionId),
-        context: 'suggestReschedule');
-    final rescheduleData = result.data;
-    if (result.isSuccess && rescheduleData != null) {
-      return rescheduleData;
+    try {
+      return await _suggestRescheduleInner(sessionId);
+    } catch (e) {
+      // An unexpected failure is not "no free slot", and the session id is
+      // not a topic title: report the generic failure instead (#2118).
+      _logger.w('suggestReschedule failed for session $sessionId', e);
+      final msg = lookupAppLocalizations(Locale(_localeName))
+          .mentorRescheduleFail;
+      await _memory.addSystemMessage(msg).logFailure(_logger, 'Failed to persist mentor schedule notice');
+      return Result.failure(msg);
     }
-    final l10n = lookupAppLocalizations(Locale(_localeName));
-    final msg = l10n.mentorRescheduleNoFreeSlot(sessionId);
-    await _memory.addSystemMessage(msg).logFailure(_logger, 'Failed to persist mentor schedule notice');
-    _logger.w('suggestReschedule failed: ${result.error}');
-    return Result.failure(msg);
   }
 
   Future<Result<String>> _suggestRescheduleInner(String sessionId) async {
@@ -364,8 +364,10 @@ class MentorScheduleHandler {
         'refusing to record a pending action',
         hasConflictResult.error,
       );
-      final msg = lookupAppLocalizations(Locale(_localeName))
-          .mentorRescheduleNoFreeSlot(topicTitle);
+      // A failed conflict read is not "no free slot" (#2118): the real
+      // conflict branch below keeps the no-free-slot text with the topic.
+      final msg =
+          lookupAppLocalizations(Locale(_localeName)).mentorRescheduleFail;
       await _memory.addSystemMessage(msg).logFailure(_logger, 'Failed to persist mentor schedule notice');
       return Result.failure(msg);
     }
@@ -457,7 +459,10 @@ class MentorScheduleHandler {
         'Failed to record reschedule pending action for session $sessionId',
         createResult.error,
       );
-      return Result.failure(createResult.error);
+      final msg =
+          lookupAppLocalizations(Locale(_localeName)).mentorRescheduleFail;
+      await _memory.addSystemMessage(msg).logFailure(_logger, 'Failed to persist mentor schedule notice');
+      return Result.failure(msg);
     }
 
     await _memory.addSystemMessage(msg).logFailure(_logger, 'Failed to persist mentor schedule notice');

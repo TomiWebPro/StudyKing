@@ -6057,12 +6057,13 @@
       "freeSlot": { "type": "String" }
     }
   },
-  "mentorScheduleSuccess": "Lesson on \"{topic}\" scheduled for {time} (30 min). You can review or reschedule anytime.",
+  "mentorScheduleSuccess": "Lesson on \"{topic}\" scheduled for {time} ({duration} min). You can review or reschedule anytime.",
   "@mentorScheduleSuccess": {
     "description": "Success message after scheduling a lesson",
     "placeholders": {
       "topic": { "type": "String" },
-      "time": { "type": "String" }
+      "time": { "type": "String" },
+      "duration": { "type": "int" }
     }
   },
   "mentorScheduleFail": "I was unable to schedule the lesson. Please try again or check your planner.",
@@ -6236,6 +6237,10 @@
     "placeholders": {
       "topic": { "type": "String" }
     }
+  },
+  "mentorRescheduleFail": "I couldn't reschedule the lesson. Please try again or check your planner.",
+  "@mentorRescheduleFail": {
+    "description": "Generic message when rescheduling fails for a reason other than no free slot"
   },
   "mentorReschedulePending": "Suggested rescheduling \"{topic}\" to {time} - pending confirmation stored in repository.",
   "@mentorReschedulePending": {
