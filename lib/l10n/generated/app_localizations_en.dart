@@ -4447,6 +4447,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get recapNotAvailable => 'No recap is available for this lesson yet.';
 
   @override
+  String get recapUnavailable => 'The recap couldn\'t be loaded.';
+
+  @override
   String languageInstruction(String localeName) {
     return 'IMPORTANT: Respond in the same language as the student (locale: $localeName). Do not use English unless the student does.';
   }

@@ -4494,6 +4494,9 @@ class AppLocalizationsEs extends AppLocalizations {
       'Aún no hay un resumen disponible para esta lección.';
 
   @override
+  String get recapUnavailable => 'No se pudo cargar el resumen.';
+
+  @override
   String languageInstruction(String localeName) {
     return 'IMPORTANTE: Responda en el mismo idioma que el estudiante (locale: $localeName). No use inglés a menos que el estudiante lo haga.';
   }

@@ -5833,6 +5833,10 @@
   "@recapNotAvailable": {
     "description": "Message shown when no recap exists for a lesson"
   },
+  "recapUnavailable": "The recap couldn't be loaded.",
+  "@recapUnavailable": {
+    "description": "Message shown when reading the lesson recap failed (retryable)"
+  },
   "languageInstruction": "IMPORTANT: Respond in the same language as the student (locale: {localeName}). Do not use English unless the student does.",
   "@languageInstruction": {
     "description": "Instruction for LLM to respond in the student's language",

@@ -7332,6 +7332,12 @@ abstract class AppLocalizations {
   /// **'No recap is available for this lesson yet.'**
   String get recapNotAvailable;
 
+  /// Message shown when reading the lesson recap failed (retryable)
+  ///
+  /// In en, this message translates to:
+  /// **'The recap couldn\'t be loaded.'**
+  String get recapUnavailable;
+
   /// Instruction for LLM to respond in the student's language
   ///
   /// In en, this message translates to:
