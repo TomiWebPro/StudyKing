@@ -3601,6 +3601,56 @@ void main() {
         expect(blockTypes, equals({LessonBlockType.text}));
       });
 
+      test(
+          'placeholder lesson is stored under the weak topic subject, not the session subject',
+          () async {
+        // The weakest topic belongs to science while the tutoring session is
+        // math: the placeholder must be filed under science so
+        // getBySubject/getBySubjectAndTopic find it (#2573).
+        masteryService.weakTopicsToReturn = [
+          MasteryState(
+            studentId: 'student-1',
+            topicId: 'cell-structure',
+            lastAttempt: DateTime.now(),
+            lastUpdated: DateTime.now(),
+            subjectId: 'science',
+          ),
+        ];
+
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          lessonRepository: fakeLessonRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+        );
+
+        final session = TutorSession(
+          id: 'session-1',
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'current-topic',
+          topicTitle: 'Current Topic',
+          startTime: DateTime.now(),
+        );
+
+        await service.generateNextTopicLesson(session);
+
+        final lesson = fakeLessonRepo.createdLessons.single;
+        expect(lesson.subjectId, 'science');
+        expect(lesson.subjectId, isNot('math'));
+        expect(lesson.topicId, 'cell-structure');
+        expect(lesson.blocks, isNotEmpty);
+        for (final block in lesson.blocks) {
+          expect(block.lessonId, lesson.id);
+          expect(block.subjectId, 'science');
+        }
+      });
+
       test('returns success without creating lesson when no weak topics',
           () async {
         masteryService.weakTopicsToReturn = [];

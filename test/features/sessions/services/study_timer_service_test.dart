@@ -389,6 +389,53 @@ void main() {
         expect(service.elapsedMs, 0);
         expect(service.isPaused, isFalse);
       });
+
+      test('failed cancel save keeps the tick timer running (fake-async)', () {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final repo = _SaveFailingRepository();
+        final svc = StudyTimerService(repository: repo, clock: clock);
+        fakeAsync((async) {
+          svc.startSession(plannedDurationMinutes: 25);
+          async.flushMicrotasks();
+          final started = svc.currentSession!;
+
+          // Advance the injected clock in step with the fake timer: each
+          // fired tick measures exactly one second.
+          for (var i = 0; i < 2; i++) {
+            clock.advance(const Duration(seconds: 1));
+            async.elapse(const Duration(seconds: 1));
+          }
+          expect(svc.elapsedMs, 2000);
+
+          repo.failOnSave = true;
+          svc.cancelSession();
+          async.flushMicrotasks();
+
+          // The failed save restored the live session instead of leaving
+          // an active-but-frozen one (#2569).
+          expect(svc.currentSession!.id, started.id);
+          expect(svc.currentSession!.status, SessionStatus.inProgress);
+          expect(svc.currentSession!.endTime, isNull);
+          expect(svc.elapsedMs, 2000);
+
+          // The periodic timer was restarted: time keeps accruing.
+          for (var i = 0; i < 3; i++) {
+            clock.advance(const Duration(seconds: 1));
+            async.elapse(const Duration(seconds: 1));
+          }
+          expect(svc.elapsedMs, 5000);
+
+          // And a retry persists the full elapsed time.
+          repo.failOnSave = false;
+          svc.cancelSession();
+          async.flushMicrotasks();
+          expect(repo._store[started.id]!.actualDurationMs, 5000);
+          expect(svc.hasActiveSession, isFalse);
+
+          svc.dispose();
+          async.flushMicrotasks();
+        });
+      });
     });
 
     group('reconcileElapsedMs', () {
@@ -1150,6 +1197,40 @@ void main() {
         final result = await failingSaveService.cancelSession();
         expect(result.isFailure, isTrue);
         expect(result.error, 'save failed');
+      });
+
+      test('failed cancel save restores the live session for retry', () async {
+        final started = (await failingSaveService.startSession(
+          plannedDurationMinutes: 25,
+        )).data!;
+        failingSaveService.reconcileElapsedMs(60000);
+        failingSaveService.pauseSession();
+        failingSaveRepo.failOnSave = true;
+
+        final result = await failingSaveService.cancelSession();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'save failed');
+        expect(failingSaveService.hasActiveSession, isTrue);
+        expect(failingSaveService.currentSession!.id, started.id);
+        expect(
+          failingSaveService.currentSession!.status,
+          SessionStatus.inProgress,
+        );
+        expect(failingSaveService.currentSession!.endTime, isNull);
+        expect(failingSaveService.elapsedMs, 60000);
+        expect(failingSaveService.isPaused, isTrue);
+
+        // The coalescing guard cleared on failure: the retry persists the
+        // full elapsed time instead of the frozen snapshot.
+        failingSaveRepo.failOnSave = false;
+        failingSaveService.resumeSession();
+        failingSaveService.reconcileElapsedMs(5000);
+        final retry = await failingSaveService.cancelSession();
+        expect(retry.isSuccess, isTrue);
+        expect(retry.data!.actualDurationMs, 65000);
+        expect(failingSaveService.hasActiveSession, isFalse);
+        expect(failingSaveService.elapsedMs, 0);
       });
 
       test('startSession aborts when cancelling the previous session fails',

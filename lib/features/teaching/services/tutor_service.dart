@@ -1058,16 +1058,21 @@ class TutorService {
 
         // Fallback: minimal placeholder when the prep tool is not wired
         // (e.g. no API key). Ensures the lesson list always has content.
+        // The lesson belongs to the weak topic's subject, not the session's:
+        // storing it under the session subject hides it from
+        // getBySubject/getBySubjectAndTopic for the topic's real subject
+        // (#2573). Blocks carry the lesson's own id, not the topic id.
+        final lessonId = const Uuid().v4();
         final lesson = Lesson(
-          id: const Uuid().v4(),
-          subjectId: session.subjectId,
+          id: lessonId,
+          subjectId: subjectId,
           title: topicTitle,
           topicId: nextTopic.topicId,
           blocks: [
             LessonBlock(
               id: const Uuid().v4(),
-              subjectId: session.subjectId,
-              lessonId: nextTopic.topicId,
+              subjectId: subjectId,
+              lessonId: lessonId,
               type: LessonBlockType.text,
               content: 'Pre-generated lesson for $topicTitle. Open to start learning.',
               order: 0,
