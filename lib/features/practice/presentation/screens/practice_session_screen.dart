@@ -667,12 +667,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       final shouldFinalize = await _showMistakeReview();
       if (!shouldFinalize) return;
       if (!mounted) return;
-      final breakdown = _computeTopicBreakdown();
-      Navigator.pop(context, PracticeSessionResult(
-        questionsAnswered: _questions.length,
-        correctAnswers: _correctAnswers,
-        topicBreakdown: breakdown,
-      ));
+      // Finalise in place like the mistake-free path so a session with
+      // mistakes also shows the inline results screen (#2565). The
+      // PracticeSessionResult pop now happens only when the student
+      // leaves the results screen (see the PopScope in build).
+      await _finalizeSession();
     } else {
       await _finalizeSession();
       // _finalizeSession only marks the session complete when the auto-save
@@ -1232,7 +1231,12 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                                     _buildConfidenceSelector(),
                                     SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                                     PracticeSessionNavButtons(
-                                      onPrevious: _previousQuestion,
+                                      // Disabled on the first question: a
+                                      // tappable-but-inert Previous button
+                                      // gives no feedback (#2568).
+                                      onPrevious: _currentIndex > 0
+                                          ? _previousQuestion
+                                          : null,
                                       onNext: _nextQuestion,
                                     ),
                                   ],

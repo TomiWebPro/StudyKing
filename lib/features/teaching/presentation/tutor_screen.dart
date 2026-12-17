@@ -118,6 +118,15 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   @override
   bool get wantKeepAlive => true;
 
+  /// The lesson length used by the countdown, progress bar and closing
+  /// timer. Non-positive durations (unvalidated route args or a planner
+  /// that persisted zero/negative minutes, #2047) are normalised to the
+  /// default once, matching [TutorService.startLesson] (#2563).
+  int get _plannedDurationMinutes =>
+      widget.durationMinutes > 0
+          ? widget.durationMinutes
+          : Timeouts.defaultLessonDurationMinutes;
+
   @override
   void initState() {
     super.initState();
@@ -221,7 +230,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       _timer = Timer.periodic(const Duration(minutes: 1), (_) {
         if (!mounted) return;
         setState(() => _elapsedMinutes++);
-        if (_elapsedMinutes >= widget.durationMinutes && _manager != null) {
+        if (_elapsedMinutes >= _plannedDurationMinutes && _manager != null) {
           _manager!.transitionToClosing();
           _startClosingGraceTimer();
         }
@@ -960,7 +969,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   Widget build(BuildContext context) {
     super.build(context);
     final l10n = AppLocalizations.of(context)!;
-    final remaining = widget.durationMinutes - _elapsedMinutes;
+    final remaining = _plannedDurationMinutes - _elapsedMinutes;
     final isEnding = remaining <= 0;
     final voiceController = ref.watch(voiceServiceProvider);
 
@@ -1021,7 +1030,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                     children: [
                       LessonProgressBar(
                         elapsedMinutes: _elapsedMinutes,
-                        plannedDurationMinutes: widget.durationMinutes,
+                        plannedDurationMinutes: _plannedDurationMinutes,
                         exerciseCount: _manager!.exerciseCount,
                         correctCount: _manager!.correctCount,
                         topicTitle: widget.topicTitle,

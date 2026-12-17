@@ -333,6 +333,17 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String quickPracticeUpToQuestions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Hasta $count preguntas, priorizadas para usted',
+      one: 'Hasta 1 pregunta, priorizada para usted',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get comingSoon => 'Próximamente';
 
   @override

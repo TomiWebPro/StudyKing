@@ -20,12 +20,15 @@ import 'package:studyking/core/providers/service_providers.dart' show studentIdS
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
 import 'package:studyking/features/practice/presentation/screens/practice_session_screen.dart';
+import 'package:studyking/features/practice/presentation/screens/practice_results_screen.dart';
+import 'package:studyking/features/practice/services/mistake_review_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
+import '../../../../helpers/fakes.dart' as global_fakes;
 import '../shared_test_helpers.dart';
 
 final _l10n = AppLocalizationsEn();
@@ -73,6 +76,22 @@ class _SessionTopics extends FakeTopicRepository {
         ),
     ]);
   }
+}
+
+/// Returns one reviewable mistake so the mistake-review sheet is shown
+/// on completion (#2565).
+class _OneMistakeReviewService extends FakeMistakeReviewService {
+  _OneMistakeReviewService(this.mistake);
+
+  final MistakeEntry mistake;
+
+  @override
+  Future<Result<List<MistakeEntry>>> getMistakesFromSession({
+    required String studentId,
+    required String subjectId,
+    DateTime? after,
+  }) async =>
+      Result.success([mistake]);
 }
 
 void main() {
@@ -817,6 +836,39 @@ void main() {
 
         expect(find.text('First question'), findsOneWidget);
       });
+
+      testWidgets('previous is disabled on question 1 and enabled afterwards (#2568)', (tester) async {
+        final questions = [
+          question(id: 'q1', text: 'First question', type: QuestionType.typedAnswer, markschemeText: 'a'),
+          question(id: 'q2', text: 'Second question', type: QuestionType.typedAnswer, markschemeText: 'b'),
+        ];
+
+        await tester.pumpWidget(sessionApp(result: Result.success(questions)));
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        ElevatedButton previousButton() => tester.widget<ElevatedButton>(
+              find.widgetWithText(ElevatedButton, _l10n.previous),
+            );
+        Future<void> answer(String text) async {
+          await tester.enterText(find.byType(TextField).first, text);
+          await tester.pump();
+          await tester.ensureVisible(find.text(_l10n.submitAnswer));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(_l10n.submitAnswer));
+          await tester.pumpAndSettle();
+        }
+
+        await answer('a');
+        expect(previousButton().onPressed, isNull);
+
+        await tester.ensureVisible(find.text(_l10n.next));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.next));
+        await tester.pumpAndSettle();
+        await answer('b');
+        expect(previousButton().onPressed, isNotNull);
+      });
     });
 
     group('back navigation popscope', () {
@@ -944,6 +996,65 @@ void main() {
         await tester.pumpAndSettle();
         expect(observer.poppedRoutes.length, greaterThan(0));
         expect(find.text('Open Session'), findsOneWidget);
+      });
+
+      testWidgets('a session with mistakes shows the results screen after the review is dismissed (#2565)', (tester) async {
+        final q1 = question(id: 'q1', text: 'Wrong one', type: QuestionType.typedAnswer, markschemeText: 'a');
+        final q2 = question(id: 'q2', text: 'Right one', type: QuestionType.typedAnswer, markschemeText: 'b');
+        final observer = TestNavigatorObserver();
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([q1, q2]),
+          observer: observer,
+          planOrchestrator: global_fakes.FakePlanAdherenceOrchestrator(),
+          mistakeReviewService: _OneMistakeReviewService(
+            MistakeEntry(question: q1, correctAnswer: 'a'),
+          ),
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        Future<void> answer(String text) async {
+          await tester.enterText(find.byType(TextField).first, text);
+          await tester.pump();
+          await tester.ensureVisible(find.text(_l10n.submitAnswer));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(_l10n.submitAnswer));
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> next() async {
+          await tester.ensureVisible(find.text(_l10n.next));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(_l10n.next));
+          await tester.pumpAndSettle();
+        }
+
+        // FakeReadinessScorer reverses the order, so the first question
+        // shown is q2 (answer 'b' correct) and the second is q1 (wrong).
+        await answer('b');
+        await next();
+        await answer('wrong');
+        await next();
+
+        // The mistake-review sheet is shown first; dismissing it must
+        // land on the inline results screen instead of popping the route.
+        expect(find.text(_l10n.reviewMistakes), findsOneWidget);
+        await tester.tap(find.text(_l10n.dismiss));
+        await tester.pumpAndSettle();
+
+        // Dismissing the sheet pops only the sheet route; the session
+        // page route must stay and render the inline results.
+        expect(
+          observer.poppedRoutes.whereType<MaterialPageRoute<void>>(),
+          isEmpty,
+        );
+        expect(find.byType(PracticeResultsScreen), findsOneWidget);
+        final results = tester.widget<PracticeResultsScreen>(
+          find.byType(PracticeResultsScreen),
+        );
+        expect(results.totalQuestions, 2);
+        expect(results.correctAnswers, 1);
       });
     });
 
