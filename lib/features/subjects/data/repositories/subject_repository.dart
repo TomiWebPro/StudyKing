@@ -39,6 +39,15 @@ class SubjectRepository extends Repository<Subject> {
       String subjectId, String topicId) async {
     try {
       final getResult = await get(subjectId);
+      // #2350: a failed read must never be reported as a successful link -
+      // callers branch on isFailure and would believe topicIds was updated.
+      if (getResult.isFailure) {
+        _logger.w(
+          'Failed to read subject $subjectId before linking topic $topicId',
+          getResult.error,
+        );
+        return Result.failure(getResult.error);
+      }
       final subject = getResult.data;
       if (subject != null) {
         if (subject.topicIds.contains(topicId)) {
@@ -49,6 +58,7 @@ class SubjectRepository extends Repository<Subject> {
         );
         return await super.put(subjectId, updated);
       }
+      // No subject with that id: nothing to link, still a success no-op.
       return Result.success(null);
     } catch (e, stackTrace) {
       _logger.w('Failed to add topic to subject', e, stackTrace);
@@ -60,6 +70,15 @@ class SubjectRepository extends Repository<Subject> {
       String subjectId, String topicId) async {
     try {
       final getResult = await get(subjectId);
+      // #2350: propagate a failed read instead of pretending the unlink
+      // succeeded.
+      if (getResult.isFailure) {
+        _logger.w(
+          'Failed to read subject $subjectId before unlinking topic $topicId',
+          getResult.error,
+        );
+        return Result.failure(getResult.error);
+      }
       final subject = getResult.data;
       if (subject != null) {
         final updated = subject.copyWith(
@@ -67,6 +86,7 @@ class SubjectRepository extends Repository<Subject> {
         );
         return await super.put(subjectId, updated);
       }
+      // No subject with that id: nothing to unlink, still a success no-op.
       return Result.success(null);
     } catch (e, stackTrace) {
       _logger.w('Failed to remove topic from subject', e, stackTrace);

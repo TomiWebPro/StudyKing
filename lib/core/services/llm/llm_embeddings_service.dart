@@ -65,6 +65,14 @@ class EmbeddingService {
     required String modelId,
   }) async {
     try {
+      // A custom provider without a base URL has no endpoint of its own: the
+      // old fallback substituted api.openai.com while still sending the
+      // custom provider's key, disclosing that credential to a third party
+      // (#1923). Fail closed instead, mirroring
+      // ModelListingService.fetchAvailableModels.
+      if (provider == LlmProvider.custom && baseUrl.trim().isEmpty) {
+        return Result.failure('Base URL required for custom provider');
+      }
       if(!isAllowedEndpoint(_embeddingsUrl,ollama:provider==LlmProvider.ollama)){
         return Result.failure('Insecure or invalid provider endpoint');
       }

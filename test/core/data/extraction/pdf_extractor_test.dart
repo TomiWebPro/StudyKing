@@ -145,6 +145,7 @@ Uint8List _buildPdfWithImage({
   required String resourcesMode,
   required List<int> imageStreamBytes,
   String imageDictExtra = '',
+  String colorSpace = '/DeviceRGB',
   int width = 1,
   int height = 1,
 }) {
@@ -170,7 +171,7 @@ Uint8List _buildPdfWithImage({
     '<< >>',
     _streamBody(
       '/Type /XObject /Subtype /Image /Width $width /Height $height '
-      '/ColorSpace /DeviceRGB /BitsPerComponent 8 $imageDictExtra',
+      '/ColorSpace $colorSpace /BitsPerComponent 8 $imageDictExtra',
       imageStreamBytes,
     ),
     resourcesMode == 'indirect' ? '<< /XObject 9 0 R >>' : '<< >>',
@@ -272,6 +273,36 @@ void main() {
         expect(result.isSuccess, isTrue);
         final data = result.fold((d) => d, (_) => null);
         expect(data!.text, contains('Hello (escaped) and'));
+      });
+
+      test('ignores backslash-LF continuation in literal strings', () async {
+        // PDF 32000-1 §7.3.4.2: `\` + EOL inside `( ... )` is ignored.
+        final bytes = _buildPdf(['Hello \\\nWorld']);
+        final result = await extractor.extractFromBytes(bytes);
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Hello World'));
+      });
+
+      test('ignores backslash-CRLF continuation in literal strings', () async {
+        final bytes = _buildPdf(['Hello \\\r\nWorld']);
+        final result = await extractor.extractFromBytes(bytes);
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Hello World'));
+      });
+
+      test('line continuation inside a TJ array string', () async {
+        const content = 'BT /F1 12 Tf [(Hello \\\nWorld)] TJ ET';
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithFilteredContent(
+            filterDict: '',
+            streamBytes: content.codeUnits,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Hello World'));
       });
 
       test('extracts text from TJ arrays', () async {
@@ -477,6 +508,65 @@ void main() {
         expect(data!.images, hasLength(1));
         expect(data.images!.single.bytes, [10, 20, 11, 21]);
       });
+
+      test(
+        'PNG predictor resolves ICCBased array /ColorSpace to 3 components',
+        () async {
+          // 2x2 RGB image, /Colors absent: the component count must come
+          // from [/ICCBased <profile>] (/N 3), else rowSize is 2 not 6.
+          // Row 1: filter None, pixels [10,20,30,40,50,60].
+          // Row 2: filter Up, deltas [1..6] -> [11,22,33,44,55,66].
+          final encoded = const ZLibEncoder().encode(
+            const [0, 10, 20, 30, 40, 50, 60, 2, 1, 2, 3, 4, 5, 6],
+          );
+          final pdf = _wrapPdf([
+            '<< /Type /Catalog /Pages 2 0 R >>',
+            '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+                '/Resources << /XObject << /img_1 6 0 R >> >> >>',
+            _streamBody('', 'BT /F1 12 Tf (HelloImageText) Tj ET'.codeUnits),
+            '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+            _streamBody(
+              '/Type /XObject /Subtype /Image /Width 2 /Height 2 '
+              '/ColorSpace [/ICCBased 7 0 R] /BitsPerComponent 8 '
+              '/Filter /FlateDecode '
+              '/DecodeParms << /Predictor 12 /Columns 2 >>',
+              encoded,
+            ),
+            '<< /N 3 >>',
+          ]);
+          final result = await extractor.extractFromBytes(pdf);
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.images, hasLength(1));
+          expect(data.images!.single.bytes, [
+            10, 20, 30, 40, 50, 60, //
+            11, 22, 33, 44, 55, 66,
+          ]);
+        },
+      );
+
+      test(
+        'PNG predictor resolves CalRGB array /ColorSpace to 3 components',
+        () async {
+          final encoded = const ZLibEncoder().encode(
+            const [0, 1, 2, 3, 4, 5, 6, 2, 1, 1, 1, 1, 1, 1],
+          );
+          final result = await extractor.extractFromBytes(
+            _buildPdfWithImage(
+              resourcesMode: 'direct',
+              imageStreamBytes: encoded,
+              colorSpace: '[/CalRGB << /WhitePoint [0.95 1 1.09] >>]',
+              imageDictExtra:
+                  '/Filter /FlateDecode /DecodeParms << /Predictor 12 >>',
+              width: 2,
+              height: 2,
+            ),
+          );
+          final data = result.fold((d) => d, (_) => null);
+          expect(data!.images, hasLength(1));
+          expect(data.images!.single.bytes, [1, 2, 3, 4, 5, 6, 2, 3, 4, 5, 6, 7]);
+        },
+      );
     });
 
     group('indirect /Length (#930)', () {

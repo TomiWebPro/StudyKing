@@ -359,7 +359,14 @@ class _FakeHttpClientResponse implements HttpClientResponse {
   @override
   StreamSubscription<List<int>> listen(void Function(List<int> event)? onData,
       {Function? onError, void Function()? onDone, bool? cancelOnError}) {
-    return const Stream.empty().cast<List<int>>().listen((_) {});
+    // Forward completion so package:http can finish reading the body;
+    // swallowing onDone hangs Response.fromStream until .timeout() fires.
+    return const Stream<List<int>>.empty().listen(
+      onData,
+      onError: onError,
+      onDone: onDone,
+      cancelOnError: cancelOnError,
+    );
   }
 
   @override
@@ -560,6 +567,33 @@ class _FakeHttpHeaders implements HttpHeaders {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _CountingHttpOverride extends HttpOverrides {
+  int requestCount = 0;
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    return _CountingHttpClient(this);
+  }
+}
+
+class _CountingHttpClient extends _FakeHttpClient {
+  final _CountingHttpOverride overrides;
+
+  _CountingHttpClient(this.overrides);
+
+  @override
+  Future<HttpClientRequest> postUrl(Uri url) {
+    overrides.requestCount++;
+    return super.postUrl(url);
+  }
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) {
+    overrides.requestCount++;
+    return super.openUrl(method, url);
+  }
 }
 
 class _FakeNon200HttpOverride extends HttpOverrides {
@@ -1536,6 +1570,81 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(navigatorObserver.poppedRoutes, isNotEmpty);
+      });
+    });
+    group('Test Connection Endpoint Validation', () {
+      testWidgets('blocked http endpoint sends no request and shows error', (tester) async {
+        final counting = _CountingHttpOverride();
+        HttpOverrides.global = counting;
+        addTearDown(() => HttpOverrides.global = null);
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-test-key',
+          initialBaseUrl: 'http://example.com',
+          initialSelectedModel: 'gpt-4o-mini',
+        ));
+        await tester.pumpAndSettle();
+
+        await scrollToWidget(tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pumpAndSettle();
+
+        expect(counting.requestCount, 0);
+        expect(find.textContaining('Connection failed'), findsOneWidget);
+      });
+
+      testWidgets('https endpoint still tests successfully', (tester) async {
+        final counting = _CountingHttpOverride();
+        HttpOverrides.global = counting;
+        addTearDown(() => HttpOverrides.global = null);
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-test-key',
+          initialBaseUrl: 'https://example.com/v1',
+          initialSelectedModel: 'gpt-4o-mini',
+        ));
+        await tester.pumpAndSettle();
+
+        await scrollToWidget(tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pumpAndSettle();
+
+        expect(counting.requestCount, 1);
+        expect(find.textContaining('Connection successful'), findsOneWidget);
+      });
+
+      testWidgets('ollama localhost endpoint is still allowed', (tester) async {
+        final counting = _CountingHttpOverride();
+        HttpOverrides.global = counting;
+        addTearDown(() => HttpOverrides.global = null);
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: '',
+          initialBaseUrl: 'http://localhost:11434',
+          initialProvider: LlmProvider.ollama,
+          initialSelectedModel: 'llama3',
+        ));
+        await tester.pumpAndSettle();
+
+        await scrollToWidget(tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pumpAndSettle();
+
+        expect(counting.requestCount, 1);
+        expect(find.textContaining('Connection successful'), findsOneWidget);
       });
     });
   });

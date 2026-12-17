@@ -193,6 +193,7 @@ void main() {
             subjectId: 's1',
             initialPrompt: 'I am stuck on this question',
             contextQuestionId: 'q42',
+            lessonId: 'l9',
           ),
         ),
       ) as PageRouteBuilder;
@@ -216,6 +217,7 @@ void main() {
       expect(captured, isNotNull);
       expect(captured!.contextQuestionId, 'q42');
       expect(captured!.initialPrompt, 'I am stuck on this question');
+      expect(captured!.lessonId, 'l9');
       expect(captured!.topicId, 't1');
     });
   });

@@ -93,6 +93,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   bool _starting = false;
   bool _cancelling = false;
   bool _capDialogOpen = false;
+  bool _hubLaunching = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -113,7 +114,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _service.hasActiveSession) {
-      _reconcileBackgroundTime();
+      unawaited(_reconcileBackgroundTime());
     }
     if (state == AppLifecycleState.paused && _inBreak) {
       _breakTimer?.cancel();
@@ -122,18 +123,25 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     }
   }
 
-  void _reconcileBackgroundTime() {
+  Future<void> _reconcileBackgroundTime() async {
     if (!_service.hasActiveSession || _lastTickMs <= 0) return;
     final expectedMs = DateTime.now().millisecondsSinceEpoch - _lastTickMs;
-    if (expectedMs > 2000) {
-      final maxPlannedMs = (_service.currentSession?.plannedDurationMinutes ?? 25) * msPerMinute;
-      final clampedMs = expectedMs > maxPlannedMs ? maxPlannedMs : expectedMs;
-      _service.reconcileElapsedMs(clampedMs);
-      if (_service.elapsedMs >= maxPlannedMs) {
-        _service.completeSession();
+    if (expectedMs <= 2000) return;
+    final maxPlannedMs = (_service.currentSession?.plannedDurationMinutes ?? 25) * msPerMinute;
+    final clampedMs = expectedMs > maxPlannedMs ? maxPlannedMs : expectedMs;
+    _service.reconcileElapsedMs(clampedMs);
+    if (_service.elapsedMs >= maxPlannedMs) {
+      // The completion persists the session: surface a failed save like
+      // every other call site instead of discarding the Result.
+      final result = await _service.completeSession();
+      if (result.isFailure && mounted) {
+        final l10n = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.failedToSaveSession(result.error ?? ''))),
+        );
       }
-      _checkMidSessionCap();
     }
+    _checkMidSessionCap();
   }
 
   Future<void> _initService() async {
@@ -508,15 +516,40 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     if (mounted) setState(() {});
     try {
       if (!await _confirmDailyCapAllowsStart()) return;
+      // The route may be gone by now (back during the cap reads): starting
+      // a session would leave it ticking with no UI (#2377).
+      if (!mounted) return;
 
+      final effectiveSubjectId = _selectedSubjectId.isNotEmpty
+          ? _selectedSubjectId
+          : widget.preselectedSubjectId;
+      // The preselected topic belongs to the preselected subject; once the
+      // user picks another subject it must not be attached to the session
+      // (#2385).
+      final topicId = widget.preselectedTopicId != null &&
+              effectiveSubjectId == widget.preselectedSubjectId
+          ? widget.preselectedTopicId
+          : null;
       final result = await _service.startSession(
         plannedDurationMinutes: _selectedMinutes,
         type: SessionType.focus,
-        subjectId: _selectedSubjectId.isNotEmpty
-            ? _selectedSubjectId
-            : widget.preselectedSubjectId,
-        topicId: widget.preselectedTopicId,
+        subjectId: effectiveSubjectId,
+        topicId: topicId,
       );
+      if (!mounted) {
+        // The screen was popped while startSession was in flight; the
+        // service already owns a ticking session, so cancel it (#2377).
+        if (_service.hasActiveSession) {
+          final cancelResult = await _service.cancelSession();
+          if (cancelResult.isFailure) {
+            _logger.w(
+              'Failed to cancel session started after the focus screen was popped',
+              cancelResult.error,
+            );
+          }
+        }
+        return;
+      }
       if (result.isFailure) {
         _logger.w('Failed to start focus session', result.error);
         if (mounted) {
@@ -574,8 +607,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     _loadDueCounts();
   }
 
-  void _startWeakAreasPractice() async {
-    if (_subjects.isEmpty) return;
+  Future<void> _startWeakAreasPractice() async {
+    if (_hubLaunching || _subjects.isEmpty) return;
+    // Synchronous latch: both hub launchers await mastery/question reads
+    // before pushing, and a double tap would otherwise stack duplicate
+    // practice routes (#2386).
+    _hubLaunching = true;
+    if (mounted) setState(() {});
     final l10n = AppLocalizations.of(context)!;
     var studentId = ref.read(studentIdValueProvider);
     try {
@@ -633,10 +671,16 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           SnackBar(content: Text(l10n.noWeakAreasFound)),
         );
       }
+    } finally {
+      _hubLaunching = false;
+      if (mounted) setState(() {});
     }
   }
 
-  void _startSpacedRepetition(Subject subject) async {
+  Future<void> _startSpacedRepetition(Subject subject) async {
+    if (_hubLaunching) return;
+    _hubLaunching = true;
+    if (mounted) setState(() {});
     final l10n = AppLocalizations.of(context)!;
     final srService = ref.read(spacedRepetitionServiceProvider);
     try {
@@ -666,6 +710,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           SnackBar(content: Text(l10n.noQuestionsAvailable)),
         );
       }
+    } finally {
+      _hubLaunching = false;
+      if (mounted) setState(() {});
     }
   }
 
@@ -679,6 +726,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Future<bool> _onWillPop() async {
+    // A start is in flight: block the pop instead of tearing the screen
+    // down while the session is being created (#2377).
+    if (_starting) return false;
     if (!_service.hasActiveSession) return true;
     final l10n = AppLocalizations.of(context)!;
     final result = await showDialog<bool>(
@@ -753,7 +803,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     }
 
     return PopScope(
-      canPop: !_service.hasActiveSession,
+      // An in-flight start must not be popped: startSession would keep
+      // ticking with no UI behind the route (#2377).
+      canPop: !_starting && !_service.hasActiveSession,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
         final navigator = Navigator.of(context);
@@ -930,8 +982,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   ),
                 ),
                 Semantics(
-                  button: true,
-                  label: _studyMode ? l10n.focusMode : l10n.practice,
+                  // Announce the mode shown in the header; the old label
+                  // was swapped, and the extra button flag duplicated the
+                  // Switch's own toggle semantics (#2161).
+                  label: _studyMode ? l10n.practice : l10n.focus,
                   child: Switch(
                     value: _studyMode,
                     onChanged: (_service.hasActiveSession || _inBreak)
@@ -1069,7 +1123,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           children: [
             Expanded(
               child: OutlinedButton.icon(
-                onPressed: _subjects.any((s) => (_dueCounts[s.id] ?? 0) > 0)
+                onPressed: !_hubLaunching && _subjects.any((s) => (_dueCounts[s.id] ?? 0) > 0)
                     ? () => _startSpacedRepetition(_subjects.firstWhere((s) => (_dueCounts[s.id] ?? 0) > 0))
                     : null,
                 icon: const Icon(Icons.replay, size: 18),
@@ -1079,7 +1133,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
             const SizedBox(width: 8),
             Expanded(
               child: OutlinedButton.icon(
-                onPressed: _subjects.isNotEmpty ? _startWeakAreasPractice : null,
+                onPressed: !_hubLaunching && _subjects.isNotEmpty ? _startWeakAreasPractice : null,
                 icon: const Icon(Icons.psychology_outlined, size: 18),
                 label: Text(l10n.weakAreas, style: const TextStyle(fontSize: 13)),
               ),

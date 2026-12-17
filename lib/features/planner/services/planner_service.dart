@@ -220,7 +220,14 @@ class PlannerService {
     ));
   }
 
-  Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
+  Future<Result<PersonalLearningPlan?>> loadExistingPlan() =>
+      loadExistingPlanFor(studentId);
+
+  /// Student-scoped variant of [loadExistingPlan]: reads [studentId]'s
+  /// active/legacy plan instead of this service's own student, so a
+  /// provider family keyed by student returns that student's data (#2304).
+  Future<Result<PersonalLearningPlan?>> loadExistingPlanFor(
+      String studentId) async {
     try {
       await planRepo.init();
       await planContextRepo.init();
@@ -235,7 +242,7 @@ class PlannerService {
       final result = await planRepo.loadPlan(studentId);
       return Result.success(result.data);
     } catch (e) {
-      _logger.w('loadExistingPlan failed', e);
+      _logger.w('loadExistingPlanFor($studentId) failed', e);
       return Result.failure(e.toString());
     }
   }
@@ -1108,6 +1115,27 @@ class PlannerService {
     }
   }
 
+  /// Cancels the OS-level lesson reminder armed for [sessionId] without
+  /// touching the session itself.
+  ///
+  /// Used when a booked lesson is completed: its reminder must not fire
+  /// afterwards, but the session row is still a completed lesson rather than
+  /// a cancelled one. Returns `true` when a reminder was cancelled, `false`
+  /// when no notification service is wired.
+  Future<Result<bool>> cancelLessonReminderFor(String sessionId) async {
+    final ns = _notificationService;
+    if (ns == null) return Result.success(false);
+    final result = await ns.cancelLessonReminder(sessionId);
+    if (result.isFailure) {
+      _logger.w(
+        'Failed to cancel OS lesson reminder for session $sessionId',
+        result.error,
+      );
+      return Result.failure(result.error);
+    }
+    return Result.success(true);
+  }
+
   Future<Result<bool>> cancelLesson(String sessionId) async {
     try {
       await sessionRepo.init();
@@ -1484,18 +1512,31 @@ class PlannerService {
     }
   }
 
-  Future<Result<List<PlanAdherenceModel>>> getAdherenceRecords() async {
+  Future<Result<List<PlanAdherenceModel>>> getAdherenceRecords() =>
+      getAdherenceRecordsFor(studentId);
+
+  /// Student-scoped variant of [getAdherenceRecords]: reads [studentId]'s
+  /// records instead of this service's own student, so a provider family
+  /// keyed by student returns that student's data (#2304).
+  Future<Result<List<PlanAdherenceModel>>> getAdherenceRecordsFor(
+      String studentId) async {
     try {
       await adherenceRepo.init();
       final result = await adherenceRepo.getByStudent(studentId);
       return result;
     } catch (e) {
-      _logger.w('getAdherenceRecords failed', e);
+      _logger.w('getAdherenceRecordsFor($studentId) failed', e);
       return Result.failure(e.toString());
     }
   }
 
-  Future<Result<Map<String, int>>> getAdherenceMetrics() async {
+  Future<Result<Map<String, int>>> getAdherenceMetrics() =>
+      getAdherenceMetricsFor(studentId);
+
+  /// Student-scoped variant of [getAdherenceMetrics]: aggregates
+  /// [studentId]'s records instead of this service's own student (#2304).
+  Future<Result<Map<String, int>>> getAdherenceMetricsFor(
+      String studentId) async {
     try {
       await adherenceRepo.init();
       final recordsResult = await adherenceRepo.getByStudent(studentId);

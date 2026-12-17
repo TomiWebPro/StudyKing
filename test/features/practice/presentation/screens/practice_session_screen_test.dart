@@ -862,7 +862,8 @@ void main() {
         expect(find.text('Q1'), findsOneWidget);
       });
 
-      testWidgets('exit completes session and shows results without route pop', (tester) async {
+      testWidgets('exit leaves the session in one action and saves the result', (tester) async {
+        final observer = TestNavigatorObserver();
         final questions = [
           question(id: 'q1', text: 'Q1', type: QuestionType.typedAnswer, markschemeText: 'a'),
         ];
@@ -871,6 +872,7 @@ void main() {
         await tester.pumpWidget(sessionApp(
           result: Result.success(questions),
           sessionRepo: fakeSessionRepo,
+          observer: observer,
         ));
         await tester.tap(find.text('Open Session'));
         await tester.pump();
@@ -881,11 +883,18 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
 
         await tester.tap(find.text('Exit'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpAndSettle();
 
-        expect(find.text('Practice Complete!'), findsOneWidget);
-        expect(fakeSessionRepo.sessions.length, 1);
+        // One action: the session route is gone and the student is back
+        // on the previous screen, never parked on the inline results.
+        expect(
+          observer.poppedRoutes.where((route) => route is! DialogRoute),
+          hasLength(1),
+        );
+        expect(find.byType(PracticeSessionScreen), findsNothing);
+        expect(find.text('Open Session'), findsOneWidget);
+        expect(find.text('Practice Complete!'), findsNothing);
+        expect(fakeSessionRepo.sessions, hasLength(1));
       });
     });
 
@@ -1159,6 +1168,47 @@ void main() {
         expect(find.text(_l10n.incorrectFeedback), findsNothing);
         expect(find.text(_l10n.correctFeedback), findsNothing);
       });
+
+      testWidgets('keyless question advances to the next question instead of trapping', (tester) async {
+        final now = DateTime.now();
+        final keyless = Question(
+          id: 'q-null',
+          text: 'No markscheme',
+          type: QuestionType.typedAnswer,
+          subjectId: 'subject-a',
+          topicId: 'topic-a',
+          markscheme: null,
+          options: [],
+          createdAt: now,
+          updatedAt: now,
+        );
+        final graded = question(
+          id: 'q2',
+          text: 'Second question',
+          type: QuestionType.typedAnswer,
+          markschemeText: 'b',
+        );
+
+        // orderedQuestionIds preserves the [keyless, graded] order (the
+        // default readiness scorer reverses it).
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([keyless, graded]),
+          orderedQuestionIds: ['q-null', 'q2'],
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextField).first, 'any answer');
+        await tester.pump();
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+
+        // Fail open: the ungradable question must not block the session.
+        expect(find.text('Second question'), findsOneWidget);
+        expect(find.text('No markscheme'), findsNothing);
+      });
     });
 
     group('submit answer edge cases', () {
@@ -1415,7 +1465,7 @@ void main() {
         expect(find.text(_l10n.practiceComplete), findsNothing);
 
         // Second exit attempt retries the save; it succeeds this time, so
-        // the session is persisted and the results screen is shown.
+        // the session is persisted and the exit leaves in one action.
         await tester.tap(find.byType(BackButton));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
@@ -1425,7 +1475,8 @@ void main() {
         expect(sessionRepo.saveAttempts, 2);
         expect(sessionRepo.sessions.length, 1);
         expect(sessionRepo.sessions.first.subjectId, 'subject-a');
-        expect(find.text(_l10n.practiceComplete), findsOneWidget);
+        expect(find.text('Open Session'), findsOneWidget);
+        expect(find.text(_l10n.practiceComplete), findsNothing);
       });
     });
 

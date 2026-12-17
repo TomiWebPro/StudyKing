@@ -138,6 +138,12 @@ class TutorArgs {
   /// question the student was stuck on.
   final String? contextQuestionId;
 
+  /// Optional id of an already-opened lesson (e.g. from the lesson detail
+  /// screen) that the tutor session should reuse instead of creating a new
+  /// one. When set, the lesson recap produced at lesson end is stored under
+  /// this id, so the detail screen can read it back (#1853).
+  final String? lessonId;
+
   const TutorArgs({
     required this.topicId,
     required this.topicTitle,
@@ -146,6 +152,7 @@ class TutorArgs {
     this.scheduledSessionId,
     this.initialPrompt,
     this.contextQuestionId,
+    this.lessonId,
   });
 }
 
@@ -266,6 +273,7 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
             scheduledSessionId: args.scheduledSessionId,
             initialPrompt: args.initialPrompt,
             contextQuestionId: args.contextQuestionId,
+            lessonId: args.lessonId,
           ),
           routeSettings,
         );

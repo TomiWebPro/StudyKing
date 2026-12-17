@@ -5,6 +5,7 @@ import 'package:archive/archive.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:path/path.dart' as path;
 import 'package:studyking/core/data/adapters/learning_preference_adapter.dart';
 import 'package:studyking/core/data/database_migration.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -15,6 +16,7 @@ import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_improvement_adapter.dart';
+import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.dart';
 import 'package:studyking/features/planner/data/adapters/student_availability_adapter.dart';
 import 'package:studyking/features/planner/data/models/student_availability_model.dart';
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
@@ -135,9 +137,11 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   // Expected plugin: path_provider ^2.0 (channel: plugins.flutter.io/path_provider)
   const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+  late Directory tempDir;
 
   setUp(() async {
     final directory = await Directory.systemTemp.createTemp('studyking_backup_test_');
+    tempDir = directory;
     addTearDown(() async {
       await Hive.close();
       await directory.delete(recursive: true);
@@ -149,7 +153,9 @@ void main() {
         return directory.path;
       }
       if (methodCall.method == 'getApplicationDocumentsDirectory') {
-        return directory.path;
+        final docs = Directory(path.join(directory.path, 'documents'));
+        await docs.create();
+        return docs.path;
       }
       return null;
     });
@@ -259,12 +265,54 @@ void main() {
       test('export with persistent outputDir succeeds', () async {
         final result = await service.exportAllData(
           boxData: {'test': [{'k': 'v'}]},
-          outputDir: 'persistent',
+          outputDir: BackupDirectory.persistent,
           compress: false,
         );
 
         expect(result.isSuccess, isTrue);
         expect(result.data, isA<String>());
+      });
+
+      test('writes to the directory requested by BackupDirectory (#2083)',
+          () async {
+        final temporary = await service.exportAllData(
+          boxData: {},
+          filename: 'temp_export',
+          compress: false,
+        );
+        final persistent = await service.exportAllData(
+          boxData: {},
+          filename: 'persistent_export',
+          outputDir: BackupDirectory.persistent,
+          compress: false,
+        );
+
+        expect(temporary.isSuccess, isTrue);
+        expect(persistent.isSuccess, isTrue);
+        expect(temporary.data, startsWith(tempDir.path));
+        expect(
+          persistent.data,
+          startsWith(path.join(tempDir.path, 'documents')),
+        );
+      });
+
+      test('sweeps stale staging directories from a killed export (#1610)',
+          () async {
+        final stale = Directory(path.join(tempDir.path, '.studyking-backup-killed'));
+        await stale.create();
+        await File(path.join(stale.path, 'backup')).writeAsString('{"plaintext":true}');
+        final unrelated = Directory(path.join(tempDir.path, 'unrelated'));
+        await unrelated.create();
+
+        final result = await service.exportAllData(
+          boxData: {'test': [{'k': 'v'}]},
+          compress: false,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(await stale.exists(), isFalse);
+        expect(await unrelated.exists(), isTrue,
+            reason: 'only .studyking-backup-* entries are staging leftovers');
       });
 
       test('export with custom filename includes the name', () async {
@@ -307,6 +355,38 @@ void main() {
         expect(boxes.containsKey('testBox'), isTrue);
         final boxData = boxes['testBox'] as List;
         expect(boxData.length, equals(1));
+      });
+    });
+
+    group('collectAllBoxData (#2210)', () {
+      test('reports unopened boxes instead of dropping them silently', () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await sessions.put('s1', 'value');
+
+        final result = service.collectAllBoxData();
+
+        expect(result.isSuccess, isTrue);
+        final snapshot = result.data!;
+        expect(snapshot.boxData[HiveBoxNames.sessions], hasLength(1));
+        expect(snapshot.skippedBoxes, contains(HiveBoxNames.attempts));
+        expect(snapshot.skippedBoxes, isNot(contains(HiveBoxNames.sessions)));
+        expect(snapshot.isComplete, isFalse);
+      });
+
+      test('is complete when every backup box is open', () async {
+        for (final boxName in HiveBoxNames.allBackupBoxes) {
+          await Hive.openBox(boxName);
+        }
+
+        final snapshot = service.collectAllBoxData();
+
+        expect(snapshot.isSuccess, isTrue);
+        expect(
+          snapshot.data!.isComplete,
+          isTrue,
+          reason: 'skipped: ${snapshot.data!.skippedBoxes}',
+        );
+        expect(snapshot.data!.recordCount, 0);
       });
     });
 
@@ -416,7 +496,7 @@ void main() {
       test('round trips typed Hive boxes with their original keys', () async {
         final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
         await sessions.put(42, '{"id":"session-1","duration":120}');
-        final data = service.collectAllBoxData();
+        final data = service.collectAllBoxData().data!.boxData;
         expect(data[HiveBoxNames.sessions], hasLength(1));
 
         final exported = await service.exportAllData(boxData: data);
@@ -457,7 +537,7 @@ void main() {
           );
           await metrics.put('m1', metric);
 
-          final data = service.collectAllBoxData();
+          final data = service.collectAllBoxData().data!.boxData;
           expect(data[HiveBoxNames.masteryImprovementMetrics], hasLength(1));
 
           final exported = await service.exportAllData(boxData: data);
@@ -500,7 +580,7 @@ void main() {
         final timestamp = DateTime.utc(2026, 1, 2, 3, 4, 5);
         await box.put('lastOpened', timestamp);
 
-        final data = service.collectAllBoxData();
+        final data = service.collectAllBoxData().data!.boxData;
         final record = data[HiveBoxNames.dashboardLayoutPrefs]!.single;
         expect(record['_backupValueType'], 'DateTime');
 
@@ -627,7 +707,7 @@ void main() {
         );
         await planContext.put('student-1', 'plan-123');
 
-        final data = service.collectAllBoxData();
+        final data = service.collectAllBoxData().data!.boxData;
         expect(data[HiveBoxNames.planContext], hasLength(1));
 
         final exported = await service.exportAllData(boxData: data);
@@ -721,6 +801,124 @@ void main() {
 
         expect(planContext.get('current-student'), 'plan-123');
         expect(planContext.get('old-student'), isNull);
+      });
+
+      test(
+        'remaps availability and mastery keys when record studentId is stale (#1609)',
+        () async {
+          if (!Hive.isAdapterRegistered(35)) {
+            Hive.registerAdapter(StudentAvailabilityModelAdapter());
+          }
+          if (!Hive.isAdapterRegistered(16)) {
+            Hive.registerAdapter(MasteryStateAdapter());
+          }
+          final availability = await Hive.openBox<StudentAvailabilityModel>(
+            HiveBoxNames.studentAvailability,
+          );
+          final mastery = await Hive.openBox<MasteryState>(
+            HiveBoxNames.masteryStates,
+          );
+
+          final result = await service.applyRestore(
+            {
+              HiveBoxNames.studentAvailability: [
+                {
+                  '_backupKey': 'old-student',
+                  'studentId': 'old-student',
+                  'preferredStudyDays': [1, 2],
+                  'preferredStartHour': 8,
+                  'preferredEndHour': 20,
+                  'maxSessionsPerDay': 2,
+                  'defaultSessionDurationMinutes': 45,
+                  'blackoutDates': <String>[],
+                },
+              ],
+              HiveBoxNames.masteryStates: [
+                {
+                  '_backupKey': 'old-student_topic-1',
+                  'studentId': 'old-student',
+                  'topicId': 'topic-1',
+                },
+              ],
+            },
+            merge: false,
+            studentIdRemap: (
+              previousId: 'old-student',
+              currentId: 'current-student',
+            ),
+            deserialize: (boxName, record) => switch (boxName) {
+              HiveBoxNames.studentAvailability =>
+                StudentAvailabilityModel.fromJson(record),
+              HiveBoxNames.masteryStates => MasteryState(
+                  studentId: record['studentId'] as String,
+                  topicId: record['topicId'] as String,
+                  lastAttempt: DateTime.utc(2026),
+                  lastUpdated: DateTime.utc(2026),
+                ),
+              _ => record,
+            },
+          );
+
+          expect(result.error, isNull);
+          expect(availability.get('current-student'), isNotNull);
+          expect(availability.get('old-student'), isNull);
+          expect(mastery.get('current-student_topic-1'), isNotNull);
+          expect(mastery.get('old-student_topic-1'), isNull);
+        },
+      );
+
+      test('names the box and key when one record cannot be deserialized (#1845)',
+          () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await sessions.put('existing', 'keep');
+
+        final result = await service.applyRestore(
+          {
+            HiveBoxNames.sessions: [
+              {'_backupKey': 'good', '_backupValue': 'ok'},
+              {'_backupKey': 'bad', 'id': 'broken'},
+            ],
+          },
+          merge: false,
+          deserialize: (_, record) {
+            if (record['id'] == 'broken') {
+              throw const FormatException('bad session');
+            }
+            return record;
+          },
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains(HiveBoxNames.sessions));
+        expect(result.error, contains('bad'));
+        expect(sessions.toMap(), {'existing': 'keep'});
+      });
+
+      test('merge restore skips a malformed record and keeps the rest (#1845)',
+          () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+
+        final result = await service.applyRestore(
+          {
+            HiveBoxNames.sessions: [
+              {'_backupKey': 'good', '_backupValue': 'ok'},
+              {'_backupKey': 'bad', 'id': 'broken'},
+            ],
+          },
+          merge: true,
+          deserialize: (_, record) {
+            if (record['id'] == 'broken') {
+              throw const FormatException('bad session');
+            }
+            return record;
+          },
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.appliedRecords, 1);
+        expect(result.data!.skippedRecords, 1);
+        expect(sessions.get('good'), 'ok');
+        expect(sessions.containsKey('bad'), isFalse);
       });
 
       test('merge restore reports applied and skipped records', () async {
@@ -946,7 +1144,7 @@ void main() {
         }));
         await metrics.put('m2', buildMetric(key: 'm2'));
 
-        final data = service.collectAllBoxData();
+        final data = service.collectAllBoxData().data!.boxData;
         final settingsRecords = data[HiveBoxNames.settings]!;
         expect(
           settingsRecords

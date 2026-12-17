@@ -214,6 +214,9 @@ void main() {
 
       expect(result.data!.needsManualReview, isTrue);
       expect(result.data!.isCorrect, isFalse);
+      // No markscheme means guaranteed manual review: the paid ASR call must
+      // never run (#1946).
+      expect(transcription.callCount, 0);
     });
   });
 

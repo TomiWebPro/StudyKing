@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -22,7 +23,10 @@ import 'package:uuid/uuid.dart';
 ///    [PlannerService.scheduleLesson] invoked.
 ///
 /// The token is single-use and bound to the exact topic/time/duration, so a
-/// stale or edited proposal can never be booked with an earlier token.
+/// stale or edited proposal can never be booked with an earlier token. The
+/// TTL is also enforced at confirmation time (mirroring
+/// `ConfirmationGate.consume`): an expired token is removed and never books,
+/// even if no newer proposal has been created since it was issued.
 class ScheduleLessonTool extends AgentTool {
   static final Logger _logger = const Logger('ScheduleLessonTool');
 
@@ -30,18 +34,25 @@ class ScheduleLessonTool extends AgentTool {
   /// grow the in-memory store without limit.
   static const int _maxPendingProposals = 32;
   static const Duration _proposalTtl = Duration(minutes: 15);
+
+  /// Tolerance for a scheduledTime that is "now": the model may propose the
+  /// current minute and execution latency must not make it look past.
+  static const Duration _pastGrace = Duration(minutes: 1);
   static const int minDurationMinutes = 1;
   static const int maxDurationMinutes = 240;
 
   final PlannerService _plannerService;
   final String _localeName;
+  final Clock _clock;
   final Map<String, _ScheduleProposal> _pendingProposals = {};
 
   ScheduleLessonTool({
     required PlannerService plannerService,
     required String localeName,
+    Clock? clock,
   }) : _plannerService = plannerService,
-       _localeName = localeName;
+       _localeName = localeName,
+       _clock = clock ?? SystemClock();
 
   @override
   String get name => 'schedule_lesson';
@@ -98,7 +109,11 @@ class ScheduleLessonTool extends AgentTool {
     // failure instead of letting FormatException escape execute().
     final scheduledTimeRaw = args['scheduledTime'];
     DateTime? scheduledTime;
+    var hasTimeOfDay = false;
     if (scheduledTimeRaw is String && scheduledTimeRaw.isNotEmpty) {
+      // A date-only string ("2026-12-16") parses to 00:00 and would silently
+      // book a midnight lesson; require an explicit time of day.
+      hasTimeOfDay = scheduledTimeRaw.contains(':');
       try {
         scheduledTime = DateTime.parse(scheduledTimeRaw);
       } catch (e) {
@@ -114,6 +129,18 @@ class ScheduleLessonTool extends AgentTool {
 
     if (scheduledTime == null) {
       return {'success': false, 'message': l10n.toolScheduleLessonInvalidTime};
+    }
+
+    // A past scheduledTime books an already-overdue session, arms a past
+    // reminder and shows permanently overdue in adherence (#2029). Reject it
+    // (with a small grace for "now") before any proposal or booking happens.
+    final now = _clock.now();
+    if (!hasTimeOfDay || scheduledTime.isBefore(now.subtract(_pastGrace))) {
+      _logger.w(
+        'schedule_lesson rejected scheduledTime=$scheduledTimeRaw '
+        '(now=${now.toIso8601String()}, hasTimeOfDay=$hasTimeOfDay)',
+      );
+      return {'success': false, 'message': l10n.toolScheduleLessonPastTime};
     }
 
     final topicId = args['topicId']?.toString() ?? '';
@@ -145,6 +172,7 @@ class ScheduleLessonTool extends AgentTool {
       };
     }
     final token = args['confirmationToken']?.toString().trim() ?? '';
+    var tokenExpired = false;
 
     if (token.isNotEmpty) {
       final pending = _pendingProposals[token];
@@ -152,6 +180,16 @@ class ScheduleLessonTool extends AgentTool {
         _logger.w(
           'schedule_lesson received unknown or expired confirmationToken',
         );
+      } else if (_clock.now().difference(pending.createdAt) > _proposalTtl) {
+        // Enforce the TTL here, not only when the next proposal is pruned:
+        // an old token must never book, however long ago it was issued
+        // (mirrors `ConfirmationGate.consume`, which checks expiry before
+        // the fingerprint and discards the token either way).
+        _logger.w(
+          'schedule_lesson confirmationToken expired; refusing to book',
+        );
+        _pendingProposals.remove(token);
+        tokenExpired = true;
       } else if (!pending.matches(
         topicId: topicId,
         subjectId: subjectId,
@@ -206,7 +244,7 @@ class ScheduleLessonTool extends AgentTool {
       subjectId: subjectId,
       scheduledTime: scheduledTime,
       durationMinutes: durationMinutes,
-      createdAt: DateTime.now(),
+      createdAt: _clock.now(),
     );
     _prunePendingProposals();
 
@@ -223,17 +261,23 @@ class ScheduleLessonTool extends AgentTool {
       },
       // LLM-facing invariant English per AGENTS.md (prompts/tool notes may
       // stay in `en`); the model paraphrases this for the student.
-      'message':
-          'No lesson has been booked. Present this proposal to the '
-          'student ("$topicTitle" on ${scheduledTime.toIso8601String()} for '
-          '$durationMinutes minutes) and ask them to explicitly confirm. Only '
-          'after they agree, call schedule_lesson again with the same '
-          'arguments plus confirmationToken "$newToken".',
+      'message': tokenExpired
+          ? 'The confirmation token has expired and is invalid. No lesson '
+                'has been booked. Present this new proposal to the student '
+                '("$topicTitle" on ${scheduledTime.toIso8601String()} for '
+                '$durationMinutes minutes) and ask them to explicitly '
+                'confirm. Only after they agree, call schedule_lesson again '
+                'with the same arguments plus confirmationToken "$newToken".'
+          : 'No lesson has been booked. Present this proposal to the '
+                'student ("$topicTitle" on ${scheduledTime.toIso8601String()} '
+                'for $durationMinutes minutes) and ask them to explicitly '
+                'confirm. Only after they agree, call schedule_lesson again '
+                'with the same arguments plus confirmationToken "$newToken".',
     };
   }
 
   void _prunePendingProposals() {
-    final now = DateTime.now();
+    final now = _clock.now();
     _pendingProposals.removeWhere(
       (_, proposal) => now.difference(proposal.createdAt) > _proposalTtl,
     );
