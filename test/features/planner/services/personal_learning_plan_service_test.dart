@@ -291,6 +291,10 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
   bool failOnGetByStudent = false;
   String? createError;
 
+  /// When true, the next [delete] fails once (then clears), simulating a
+  /// Hive delete failure during duplicate cleanup.
+  bool failNextDelete = false;
+
   /// When set, [create] waits for it before writing, so a test can
   /// interleave a second call or a plan mutation mid-record.
   Future<void>? createGate;
@@ -314,6 +318,10 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
 
   @override
   Future<Result<void>> delete(String key) async {
+    if (failNextDelete) {
+      failNextDelete = false;
+      return Result.failure('adherence delete failed');
+    }
     _records.removeWhere((m) => m.id == key);
     return Result.success(null);
   }
@@ -1760,6 +1768,53 @@ void main() {
           expect(record.adherenceScore, closeTo(1.0, 0.001));
         });
 
+        test('a failed duplicate cleanup never double-counts the next record',
+            () async {
+          // Issue #1336: writing the merged row before deleting the
+          // superseded rows meant a failed delete left the merged totals
+          // next to the raw rows, so the next session summed them again
+          // (35 + 10 + 5 became 65 instead of the true 50).
+          final now = DateTime.now();
+          await planRepo.savePlan(_testPlan(now, dayCount: 3));
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh-old-1', studentId: 'student1',
+            date: now.subtract(const Duration(minutes: 1)),
+            plannedQuestions: 15, actualQuestions: 5,
+            plannedMinutes: 60, actualMinutes: 35,
+            adherenceScore: 0.4,
+          ));
+          await adherenceRepo.create(PlanAdherenceModel(
+            id: 'adh-old-2', studentId: 'student1', date: now,
+            plannedQuestions: 15, actualQuestions: 2,
+            plannedMinutes: 60, actualMinutes: 10,
+            adherenceScore: 0.2,
+          ));
+
+          adherenceRepo.failNextDelete = true;
+          final failed = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 1,
+            actualMinutes: 5,
+          );
+          expect(failed.isFailure, isTrue);
+          // No merged row was written and no raw row was lost: the day
+          // totals are intact for the retry.
+          expect(
+            adherenceRepo.records.map((r) => r.id).toSet(),
+            {'adh-old-1', 'adh-old-2'},
+          );
+
+          final retried = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 1,
+            actualMinutes: 5,
+          );
+          expect(retried.isSuccess, isTrue);
+          expect(adherenceRepo.records, hasLength(1));
+          expect(adherenceRepo.records.single.actualMinutes, 50);
+          expect(adherenceRepo.records.single.actualQuestions, 8);
+        });
+
         test('two interleaved calls sum their actuals instead of losing one',
             () async {
           await planRepo.savePlan(_testPlan(DateTime.now(), dayCount: 3));
@@ -2853,6 +2908,85 @@ void main() {
           expect(result.isSuccess, isTrue);
           final stored = planRepo.storedPlan!;
           expect(stored.metadata!['lastRedistributionDate'], yesterday.toIso8601String());
+        });
+
+        test('rest-day-only window leaves the marker untouched for a retry',
+            () async {
+          // Issue #1337: stamping lastRedistributionDate when no minute was
+          // placed blocked the day's catch-up via the ranRecently guard.
+          final now = DateTime.now();
+          final today = DateTime(now.year, now.month, now.day);
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now.subtract(const Duration(days: 1)),
+            dailyPlans: [
+              DailyPlan(date: today, dayNumber: 1,
+                priorityTopics: [], reviewQuestionIds: [], stretchGoalQuestionIds: [],
+                targetQuestions: 15, targetMinutes: 30, focus: 'Study'),
+              DailyPlan(date: today.add(const Duration(days: 1)), dayNumber: 2,
+                priorityTopics: [], reviewQuestionIds: [], stretchGoalQuestionIds: [],
+                targetQuestions: 15, targetMinutes: 30, focus: 'Study',
+                isRestDay: true),
+              DailyPlan(date: today.add(const Duration(days: 2)), dayNumber: 3,
+                priorityTopics: [], reviewQuestionIds: [], stretchGoalQuestionIds: [],
+                targetQuestions: 15, targetMinutes: 30, focus: 'Study',
+                isRestDay: true),
+            ],
+            summary: PlanSummary(totalQuestions: 45, totalMinutes: 90, newTopics: 1, reviewTopics: 0, estimatedCoverage: 0.5, focusAreas: []),
+            recommendations: [],
+            planDurationDays: 3,
+          );
+          await planRepo.savePlan(plan);
+
+          final first = await svc.redistributeMissedWorkload(
+            'student1', 30, plan, strategy: 'days:1', now: today,
+          );
+          expect(first.isSuccess, isTrue);
+          expect(planRepo.storedPlan!.metadata?['lastRedistributionDate'], isNull);
+
+          // The student (or planner) frees a day: the same catch-up can now
+          // run because the failed attempt did not stamp the marker.
+          final freed = plan.copyWith(
+            dailyPlans: [
+              plan.dailyPlans[0],
+              plan.dailyPlans[1].copyWith(isRestDay: false),
+              plan.dailyPlans[2],
+            ],
+          );
+          await planRepo.savePlan(freed);
+          final second = await svc.redistributeMissedWorkload(
+            'student1', 30, freed, strategy: 'days:1', now: today,
+          );
+          expect(second.isSuccess, isTrue);
+          final stored = planRepo.storedPlan!;
+          expect(stored.metadata?['lastRedistributionDate'],
+              today.toIso8601String());
+          expect(stored.dailyPlans[1].targetMinutes, greaterThan(30));
+        });
+
+        test('zero missed minutes leaves the marker untouched', () async {
+          final now = DateTime.now();
+          final today = DateTime(now.year, now.month, now.day);
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now.subtract(const Duration(days: 1)),
+            dailyPlans: [
+              DailyPlan(date: today.add(const Duration(days: 1)), dayNumber: 1,
+                priorityTopics: [], reviewQuestionIds: [], stretchGoalQuestionIds: [],
+                targetQuestions: 15, targetMinutes: 30, focus: 'Study'),
+            ],
+            summary: PlanSummary(totalQuestions: 15, totalMinutes: 30, newTopics: 1, reviewTopics: 0, estimatedCoverage: 0.5, focusAreas: []),
+            recommendations: [],
+            planDurationDays: 1,
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await svc.redistributeMissedWorkload(
+            'student1', 0, plan, strategy: 'days:1', now: today,
+          );
+          expect(result.isSuccess, isTrue);
+          expect(planRepo.storedPlan!.metadata?['lastRedistributionDate'], isNull);
+          expect(planRepo.storedPlan!.dailyPlans.single.targetMinutes, 30);
         });
 
         test('redistributeMissedWorkload handles invalid strategy default', () async {
