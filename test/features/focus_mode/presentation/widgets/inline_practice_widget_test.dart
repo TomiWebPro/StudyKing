@@ -410,9 +410,46 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.check_circle), findsOneWidget);
-      expect(find.text('Correct!'), findsOneWidget);
+      expect(find.text('Practice Complete!'), findsOneWidget);
+      expect(find.text('Correct!'), findsNothing);
       expect(find.textContaining('1 / 1'), findsOneWidget);
       expect(find.text('Close'), findsOneWidget);
+    });
+
+    // #1284: the completion card title must not be the per-answer
+    // "Correct!" feedback string when the score is mixed.
+    testWidgets('mixed-score completion card is titled Practice Complete, not Correct! (#1284)', (tester) async {
+      final questions = [
+        typedQuestion(id: 'q1', correctAnswer: 'Paris'),
+        typedQuestion(id: 'q2', correctAnswer: 'Paris'),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.quickPractice),
+        questionRepo: _FakeQuestionRepository(questions),
+      ));
+      await tester.pumpAndSettle();
+
+      // First question answered correctly.
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+
+      // Second question answered wrong (clear the uncontrolled field first).
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'London');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Practice Complete!'), findsOneWidget);
+      expect(find.text('Correct!'), findsNothing);
+      expect(find.textContaining('1 / 2'), findsOneWidget);
     });
 
     testWidgets('records all attempts (correct and incorrect) via MasteryRecorder', (tester) async {
