@@ -224,6 +224,11 @@ void main() {
         expect(tool.receivedArgs, isEmpty);
         expect(collected, contains('Let me try that.'));
 
+        // The model is asked to retry and its retry text is streamed (#2434).
+        expect(collected, contains('I will try again with valid input.'));
+        expect(fakeLlm.chatMessages, hasLength(2));
+        expect(fakeLlm.chatMessages[1], contains('invalid arguments'));
+
         // No syntax leaked.
         expect(collected, isNot(contains('TOOL_CALL')));
         expect(collected, isNot(contains('ARGUMENTS')));

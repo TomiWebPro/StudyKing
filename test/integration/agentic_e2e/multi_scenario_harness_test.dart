@@ -184,7 +184,7 @@ void main() {
         name: 'malformed_args_degradation',
         script: [
           'TOOL_CALL: record\nARGUMENTS: {this is invalid json}',
-          'Proceeding with empty arguments.',
+          'Retrying with valid arguments.',
         ],
         registryBuilder: () => ToolRegistry()..register(RecordingTool(name: 'record')),
         passVerifier: (r) => r.toolCalls.isEmpty && r.content.isNotEmpty && r.error == null,

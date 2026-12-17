@@ -79,6 +79,14 @@ void main() {
       expect(AgentTool.intArg({'days': 'abc'}, 'days'), isNull);
       expect(AgentTool.intArg({'days': ''}, 'days'), isNull);
     });
+
+    test('returns null for non-finite numbers instead of throwing (#1926)', () {
+      // An LLM can emit an absurd exponent (`1e999` decodes to infinity).
+      expect(AgentTool.intArg({'days': double.infinity}, 'days'), isNull);
+      expect(
+          AgentTool.intArg({'days': double.negativeInfinity}, 'days'), isNull);
+      expect(AgentTool.intArg({'days': double.nan}, 'days'), isNull);
+    });
   });
 
   group('AgentTool.boundedIntArg', () {
