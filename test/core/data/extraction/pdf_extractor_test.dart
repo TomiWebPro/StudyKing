@@ -795,6 +795,28 @@ void main() {
         expect(data.images, isEmpty);
       });
 
+      test('TIFF predictor row longer than the payload is rejected', () async {
+        // 1_000_000 columns is under the absolute cap but still far
+        // longer than the 3-byte decompressed payload (#1296).
+        final encoded = const ZLibEncoder().encode(const [0, 10, 20]);
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithImage(
+            resourcesMode: 'direct',
+            imageStreamBytes: encoded,
+            imageDictExtra:
+                '/Filter /FlateDecode '
+                '/DecodeParms << /Predictor 2 /Columns 1000000 '
+                '/Colors 1 /BitsPerComponent 8 >>',
+            width: 2,
+            height: 2,
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('HelloImageText'));
+        expect(data.images, isEmpty);
+      });
+
       test(
         'PNG predictor resolves ICCBased array /ColorSpace to 3 components',
         () async {
