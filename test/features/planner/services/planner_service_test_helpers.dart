@@ -133,6 +133,7 @@ class FakePlanRepository extends PlanRepository {
 
 class FakeRoadmapRepository extends RoadmapRepository {
   final Map<String, RoadmapModel> _roadmaps = {};
+  bool failOnSave = false;
 
   @override
   Future<Result<void>> init() async {
@@ -141,6 +142,7 @@ class FakeRoadmapRepository extends RoadmapRepository {
 
   @override
   Future<Result<void>> saveRoadmap(RoadmapModel roadmap) async {
+    if (failOnSave) return Result.failure('save roadmap failure');
     _roadmaps[roadmap.id] = roadmap;
     return Result.success(null);
   }

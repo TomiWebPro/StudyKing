@@ -5,6 +5,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
@@ -13,6 +14,16 @@ import 'package:studyking/features/planner/services/syllabus_resolver.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'planner_service_test_helpers.dart';
+
+/// Clock that always reports [fixed], for pinning scheduled/missed
+/// classification (#358).
+class _FixedClock implements Clock {
+  final DateTime _fixed;
+  _FixedClock(this._fixed);
+
+  @override
+  DateTime now() => _fixed;
+}
 
 /// Notification service whose OS pending list cannot be read, used to
 /// verify reconciliation propagates (instead of masking) the failure.
@@ -408,6 +419,13 @@ void main() {
   group('getScheduledLessons edge cases', () {
     test('returns failure list when getAll throws', () async {
       sessionRepo.throwOnGetAll = true;
+      final lessons = await service.getScheduledLessons();
+      expect(lessons.isFailure, isTrue);
+    });
+
+    test('returns failure when getAll returns failure', () async {
+      // #525: same honesty rule as getMissedLessons.
+      sessionRepo.returnFailureOnGetAll = true;
       final lessons = await service.getScheduledLessons();
       expect(lessons.isFailure, isTrue);
     });
@@ -1079,10 +1097,11 @@ void main() {
       expect(missed.isFailure, isTrue);
     });
 
-    test('returns empty when getAll returns failure', () async {
+    test('returns failure when getAll returns failure', () async {
+      // #525: a read error is propagated, never reported as "no lessons".
       sessionRepo.returnFailureOnGetAll = true;
       final missed = await service.getMissedLessons();
-      expect(missed.data, isEmpty);
+      expect(missed.isFailure, isTrue);
     });
 
     test('returns missed lessons sorted by newest first', () async {
@@ -1140,6 +1159,14 @@ void main() {
 
     test('completes when no missed lessons', () async {
       await service.dismissAllMissed();
+    });
+
+    test('returns failure (not success) when the missed read fails', () async {
+      // #525: before the read failure was propagated, dismissAllMissed
+      // reported success without dismissing anything.
+      sessionRepo.returnFailureOnGetAll = true;
+      final result = await service.dismissAllMissed();
+      expect(result.isFailure, isTrue);
     });
 
     test('returns failure when a save returns Result.failure', () async {
@@ -1654,6 +1681,93 @@ void main() {
       final stored = (await sessionRepo.get('truly-missed')).data!;
       expect(stored.status, SessionStatus.cancelled);
       expect(stored.completed, isFalse);
+    });
+  });
+
+  group('lesson classification uses duration and the injected clock (#358)',
+      () {
+    final fixedNow = DateTime(2026, 5, 10, 12, 0);
+
+    Future<void> seed({
+      required String id,
+      required DateTime start,
+      required int minutes,
+    }) async {
+      final session = Session(
+        id: id,
+        studentId: 'test-student',
+        subjectId: 'sub_physics',
+        topicId: 'topic-$id',
+        type: SessionType.tutoring,
+        startTime: start,
+        plannedDurationMinutes: minutes,
+        completed: false,
+        status: SessionStatus.planned,
+        tutorMetadata: TutorMetadata(topicTitle: 'Seeded $id'),
+      );
+      await sessionRepo.save(session.id, session);
+    }
+
+    PlannerService fixedClockService() => createPlannerService(
+          repository: masteryRepo,
+          topicRepository: topicRepo,
+          planRepo: planRepo,
+          roadmapRepo: roadmapRepo,
+          sessionRepo: sessionRepo,
+          pendingActionRepo: pendingActionRepo,
+          planOrchestrator: planOrchestrator,
+          clock: _FixedClock(fixedNow),
+        );
+
+    test('a 90-minute lesson is not missed 61 minutes after start',
+        () async {
+      await seed(
+        id: 'long-lesson',
+        start: fixedNow.subtract(const Duration(minutes: 61)),
+        minutes: 90,
+      );
+
+      final svc = fixedClockService();
+      final missed = (await svc.getMissedLessons()).data!;
+      expect(missed.map((s) => s.id), isNot(contains('long-lesson')));
+      final scheduled = (await svc.getScheduledLessons()).data!;
+      expect(scheduled.map((s) => s.id), contains('long-lesson'));
+    });
+
+    test('a 30-minute lesson is missed after it ends', () async {
+      await seed(
+        id: 'short-lesson',
+        start: fixedNow.subtract(const Duration(minutes: 40)),
+        minutes: 30,
+      );
+
+      final svc = fixedClockService();
+      final missed = (await svc.getMissedLessons()).data!;
+      expect(missed.map((s) => s.id), contains('short-lesson'));
+      final scheduled = (await svc.getScheduledLessons()).data!;
+      expect(scheduled.map((s) => s.id), isNot(contains('short-lesson')));
+    });
+
+    test('dismissAllMissed acts only on lessons the fixed clock calls missed',
+        () async {
+      await seed(
+        id: 'still-running',
+        start: fixedNow.subtract(const Duration(minutes: 61)),
+        minutes: 90,
+      );
+      await seed(
+        id: 'ended',
+        start: fixedNow.subtract(const Duration(minutes: 40)),
+        minutes: 30,
+      );
+
+      await fixedClockService().dismissAllMissed();
+
+      final running = (await sessionRepo.get('still-running')).data!;
+      expect(running.status, SessionStatus.planned);
+      final ended = (await sessionRepo.get('ended')).data!;
+      expect(ended.status, SessionStatus.cancelled);
+      expect(ended.completed, isFalse);
     });
   });
 }

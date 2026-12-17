@@ -686,23 +686,124 @@ class PlannerService {
     try {
       await roadmapRepo.init();
       final existingResult = await roadmapRepo.loadRoadmap(roadmapId);
+      if (existingResult.isFailure) {
+        _logger.w(
+          'Failed to load roadmap $roadmapId for update',
+          existingResult.error,
+        );
+        return Result.failure(existingResult.error);
+      }
       final existing = existingResult.data;
       if (existing == null) return Result.success(null);
 
       final now = _clock.now();
       final targetDate = addCalendarDays(now, days);
+      // `copyWith` keeps the existing subject when the argument is null, so
+      // the milestone regeneration must reason about that effective value.
+      final effectiveSubjectId = subjectId ?? existing.subjectId;
+      final subjectChanged = effectiveSubjectId != existing.subjectId;
+
+      // #524: a changed subject must re-resolve the syllabus, otherwise the
+      // milestones keep covering the old subject's topics.
+      var reResolveTopics = false;
+      var syllabusTopicIds = <String>[];
+      if (subjectChanged && effectiveSubjectId != null) {
+        final resolved = await syllabusResolver.resolveSyllabus(
+          subjectId: effectiveSubjectId,
+          studentId: studentId,
+          l10n: l10n,
+        );
+        if (resolved.isSuccess) {
+          reResolveTopics = true;
+          syllabusTopicIds = resolved.data!.map((n) => n.topic.id).toList();
+        } else {
+          _logger.w(
+            'Failed to resolve syllabus for subject $effectiveSubjectId while '
+            'updating roadmap $roadmapId; keeping existing milestone topics',
+            resolved.error,
+          );
+        }
+      }
+
       final updated = existing.copyWith(
         goal: goal,
         targetCompletionDate: targetDate,
         subjectId: subjectId,
+        milestones: _regenerateMilestones(
+          existing: existing.milestones,
+          days: days,
+          now: now,
+          l10n: l10n,
+          subjectId: effectiveSubjectId,
+          syllabusTopicIds: syllabusTopicIds,
+          reResolveTopics: reResolveTopics,
+        ),
       );
 
-      await roadmapRepo.saveRoadmap(updated);
+      final saveResult = await roadmapRepo.saveRoadmap(updated);
+      if (saveResult.isFailure) {
+        // #524: the edit must not be reported as applied when the write
+        // failed.
+        _logger.w(
+          'Failed to save updated roadmap $roadmapId',
+          saveResult.error,
+        );
+        return Result.failure(saveResult.error);
+      }
       return Result.success(updated);
     } catch (e) {
       _logger.w('updateRoadmap failed', e);
       return Result.failure(e.toString());
     }
+  }
+
+  /// Rebuilds the milestones of an edited roadmap (#524).
+  ///
+  /// The week count follows the edited [days] (the same formula as
+  /// [createRoadmap]), each deadline is re-anchored from [now], and topics
+  /// are re-partitioned: from the re-resolved [syllabusTopicIds] when the
+  /// subject changed, otherwise from the union of the existing milestones'
+  /// topics. Milestone ids, completion flags and progress are preserved by
+  /// index so `plannedVsActual` keeps matching and completed weeks stay
+  /// completed.
+  List<MilestoneModel> _regenerateMilestones({
+    required List<MilestoneModel> existing,
+    required int days,
+    required DateTime now,
+    required AppLocalizations l10n,
+    required String? subjectId,
+    required List<String> syllabusTopicIds,
+    required bool reResolveTopics,
+  }) {
+    final count = (days / 7).ceil().clamp(1, 52);
+    final topicIds = reResolveTopics
+        ? syllabusTopicIds
+        : existing.expand((m) => m.topicsCovered).toList();
+    final milestones = <MilestoneModel>[];
+    for (var i = 0; i < count; i++) {
+      final previous = i < existing.length ? existing[i] : null;
+      final startIdx = (i * topicIds.length / count).round();
+      final endIdx = ((i + 1) * topicIds.length / count).round();
+      final milestoneTopics = topicIds.sublist(
+        startIdx.clamp(0, topicIds.length),
+        endIdx.clamp(0, topicIds.length),
+      );
+      milestones.add(MilestoneModel(
+        id: previous?.id ?? const Uuid().v4(),
+        title: l10n.weekNumber(i + 1),
+        description: subjectId != null
+            ? l10n.syllabusTopics(milestoneTopics.length)
+            : l10n.milestoneForWeek(i + 1),
+        deadline: addCalendarDays(now, ((i + 1) * days / count).round()),
+        order: i + 1,
+        topicsCovered: milestoneTopics,
+        assessmentCriteria: previous?.assessmentCriteria ??
+            (subjectId != null ? [l10n.masteryRequirement] : const <String>[]),
+        isCompleted: previous?.isCompleted ?? false,
+        progress: previous?.progress ?? 0.0,
+      ));
+    }
+    return milestones;
   }
 
   Future<Result<RoadmapModel?>> toggleMilestoneCompletion({
@@ -774,6 +875,19 @@ class PlannerService {
   bool _isStillRunning(Session session, DateTime now) =>
       session.status == SessionStatus.inProgress ||
       !_plannedEnd(session).isBefore(now);
+
+  /// Shared scheduled classification (#358): [getScheduledLessons] is the
+  /// only reader of "upcoming", so it must not re-derive the conditions.
+  bool _isScheduledLesson(Session session, DateTime now) =>
+      !_isInactiveLesson(session) && _isStillRunning(session, now);
+
+  /// Shared missed classification (#358): [getMissedLessons] and
+  /// [dismissAllMissed] must agree on exactly which lessons count as missed
+  /// so the dismiss flow can never act on a lesson the read did not report.
+  bool _isMissedLesson(Session session, DateTime now) =>
+      !_isInactiveLesson(session) &&
+      session.status != SessionStatus.inProgress &&
+      _plannedEnd(session).isBefore(now);
 
   Future<Result<bool>> scheduleLesson({
     required String topicId,
@@ -1335,14 +1449,22 @@ class PlannerService {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.getAll();
-      if (result.isFailure) return Result.success([]);
-      final now = DateTime.now();
+      if (result.isFailure) {
+        // #525: a failed read is not "no lessons" -- reporting success
+        // empty hides the error behind an "all caught up" UI.
+        _logger.w(
+          'Failed to read sessions for scheduled lessons',
+          result.error,
+        );
+        return Result.failure(result.error);
+      }
+      final now = _clock.now();
       // Classify by the planned end, not the start (#2627): a lesson is
       // scheduled until its end passes, so a 120-minute lesson started
       // 70 minutes ago is still scheduled (and an in-progress lesson
       // stays scheduled however long it runs).
       final lessons = result.data!
-          .where((s) => !_isInactiveLesson(s) && _isStillRunning(s, now))
+          .where((s) => _isScheduledLesson(s, now))
           .toList()
         ..sort((a, b) => a.startTime.compareTo(b.startTime));
       return Result.success(lessons);
@@ -1356,16 +1478,19 @@ class PlannerService {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.getAll();
-      if (result.isFailure) return Result.success([]);
-      final now = DateTime.now();
+      if (result.isFailure) {
+        // #525: propagate the read failure so the planner can show an
+        // error/retry state instead of a false "all caught up", and so
+        // dismissAllMissed's failure check can actually fire.
+        _logger.w('Failed to read sessions for missed lessons', result.error);
+        return Result.failure(result.error);
+      }
+      final now = _clock.now();
       // Missed only once the planned end has passed and the lesson is
       // not in progress (#2627): in-progress sessions are never missed,
       // even if they overrun their planned end.
       final lessons = result.data!
-          .where((s) =>
-              !_isInactiveLesson(s) &&
-              s.status != SessionStatus.inProgress &&
-              _plannedEnd(s).isBefore(now))
+          .where((s) => _isMissedLesson(s, now))
           .toList()
         ..sort((a, b) => b.startTime.compareTo(a.startTime));
       return Result.success(lessons);
@@ -1381,12 +1506,14 @@ class PlannerService {
       final missedResult = await getMissedLessons();
       if (missedResult.isFailure) return Result.failure(missedResult.error);
       final missed = missedResult.data!;
+      final now = _clock.now();
       for (final session in missed) {
-        // Defense in depth (#2627): never dismiss a session that is
-        // still running, even if it somehow reached the missed list.
-        if (_isStillRunning(session, DateTime.now())) {
+        // Defense in depth (#2627/#358): never dismiss a session the
+        // shared missed predicate no longer classifies as missed (e.g. a
+        // still-running lesson that somehow reached the missed list).
+        if (!_isMissedLesson(session, now)) {
           _logger.w(
-            'Skipping dismiss for still-running lesson ${session.id}',
+            'Skipping dismiss for lesson that is no longer missed: ${session.id}',
           );
           continue;
         }
@@ -1657,8 +1784,14 @@ class PlannerService {
 
       final ratio = newTargetMinutesPerDay / oldTarget;
 
-      if (recalculateDuration && plan.summary.totalMinutes > 0) {
-        final newTotalDays = (plan.summary.totalMinutes / newTargetMinutesPerDay).ceil();
+      // #544: derive the current workload from the daily plans, never the
+      // stored summary -- a summary left stale by an earlier mutation would
+      // compress the plan to the wrong number of days.
+      final currentTotalMinutes =
+          plan.dailyPlans.fold<int>(0, (sum, day) => sum + day.targetMinutes);
+
+      if (recalculateDuration && currentTotalMinutes > 0) {
+        final newTotalDays = (currentTotalMinutes / newTargetMinutesPerDay).ceil();
         final oldNonRestDays = plan.dailyPlans.where((d) => !d.isRestDay).length;
         if (newTotalDays < oldNonRestDays && newTotalDays > 0) {
           final compressedPlans = plan.dailyPlans.where((d) => !d.isRestDay).toList();
@@ -1687,6 +1820,11 @@ class PlannerService {
             targetQuestionsPerDay: (plan.targetQuestionsPerDay * ratio).round().clamp(5, 50),
             dailyPlans: newPlans,
             planDurationDays: newTotalDays,
+            // #544: the summary totals must follow the compressed days.
+            summary: PersonalLearningPlanService.summaryWithTotalsFrom(
+              plan.summary,
+              newPlans,
+            ),
           );
           final saveResult = await planRepo.savePlan(updatedPlan);
           if (saveResult.isFailure) {
@@ -1715,6 +1853,11 @@ class PlannerService {
         targetMinutesPerDay: newTargetMinutesPerDay,
         targetQuestionsPerDay: newTargetQuestions,
         dailyPlans: updatedPlans,
+        // #544: rescaling the days must rescale the summary totals too.
+        summary: PersonalLearningPlanService.summaryWithTotalsFrom(
+          plan.summary,
+          updatedPlans,
+        ),
       );
 
       final saveResult = await planRepo.savePlan(updatedPlan);
@@ -1917,8 +2060,15 @@ class PlannerService {
         return d;
       }).toList();
 
-      final saveResult =
-          await planRepo.savePlan(plan.copyWith(dailyPlans: updatedPlans));
+      final saveResult = await planRepo.savePlan(plan.copyWith(
+        dailyPlans: updatedPlans,
+        // #544: a rest day zeroes that day's targets, so the summary totals
+        // must be recomputed from the updated days before saving.
+        summary: PersonalLearningPlanService.summaryWithTotalsFrom(
+          plan.summary,
+          updatedPlans,
+        ),
+      ));
       if (saveResult.isFailure) {
         // #810: never report a rest day as applied when the write failed;
         // callers (e.g. ScheduleRestDayTool) read success from this Result.
