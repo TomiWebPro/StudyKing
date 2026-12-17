@@ -107,6 +107,12 @@ class _ThrowingSpacedRepetitionService extends _FakeSpacedRepetitionService {
       List<String> subjectIds) async {
     throw Exception('SR unavailable');
   }
+
+  @override
+  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
+      List<String> subjectIds) async {
+    throw Exception('SR unavailable');
+  }
 }
 
 class _FakeAttemptRepo extends AttemptRepository {

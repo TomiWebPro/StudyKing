@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 enum SessionType { practice, focus, tutoring, manual }
 enum SessionStatus { planned, inProgress, completed, cancelled }
 
@@ -74,7 +76,7 @@ class TutorMetadata {
           lessonPlanJson == other.lessonPlanJson &&
           confidenceRating == other.confidenceRating &&
           tutorNotes == other.tutorNotes &&
-          topicsCovered == other.topicsCovered &&
+          listEquals(topicsCovered, other.topicsCovered) &&
           totalMessages == other.totalMessages &&
           totalTokensUsed == other.totalTokensUsed;
 
