@@ -139,6 +139,53 @@ class SlideDeckGenerator {
     required String topicTitle,
     required String localeName,
   }) async {
+    // Analyze the actual source behind each set of offsets (#502). A model
+    // seeing only the first window cannot specify boundaries for the rest.
+    const limit = 8000;
+    if (sourceContent.length <= limit) {
+      return _analyzeWindow(sourceContent, topicTitle);
+    }
+    final chapters = <_ChapterInfo>[];
+    var offset = 0;
+    while (offset < sourceContent.length) {
+      final end = _safeBoundary(sourceContent, offset + limit);
+      final window = sourceContent.substring(offset, end);
+      if (window.trim().isNotEmpty) {
+        final parts = await _analyzeWindow(window, topicTitle);
+        if (parts.isEmpty) {
+          chapters.add(_ChapterInfo(
+            title: topicTitle, sections: [], startIndex: offset, endIndex: end,
+          ));
+        }
+        // Contiguous ranges avoid dropping a tail or duplicating overlapping
+        // text when approximate offsets disagree. Keep fallback slices local.
+        var start = 0;
+        for (var i = 0; i < parts.length && start < window.length; i++) {
+          final part = parts[i];
+          var stop = window.length;
+          if (i + 1 < parts.length) {
+            final next = parts[i + 1].startIndex ?? part.endIndex;
+            final boundary = next != null && next > start && next < window.length
+                ? next
+                : start + (window.length - start) ~/ (parts.length - i);
+            stop = _safeBoundary(window, boundary);
+            if (stop <= start) continue;
+          }
+          chapters.add(_ChapterInfo(
+            title: part.title,
+            sections: part.sections,
+            startIndex: offset + start,
+            endIndex: offset + stop,
+          ));
+          start = stop;
+        }
+      }
+      offset = end;
+    }
+    return chapters;
+  }
+
+  Future<List<_ChapterInfo>> _analyzeWindow(String sourceContent, String topicTitle) async {
     final prompt = _buildStructureAnalysisPrompt(sourceContent, topicTitle);
 
     final result = await _llmService.chat(
@@ -372,7 +419,7 @@ class SlideDeckGenerator {
     final chunks = <String>[];
     var start = 0;
     while (start < content.length) {
-      var end = start + maxChars;
+      var end = _safeBoundary(content, start + maxChars);
       if (end >= content.length) {
         final chunk = content.substring(start);
         if (chunk.trim().isNotEmpty) chunks.add(chunk);
@@ -707,7 +754,7 @@ class SlideDeckGenerator {
   String _buildStructureAnalysisPrompt(String sourceContent, String topicTitle) {
     return 'Analyze the following source material and identify its chapter/section structure.\n\n'
         'Topic: $topicTitle\n\n'
-        'Source content (may be truncated):\n${_truncate(sourceContent, 8000)}\n\n'
+        'Source content:\n$sourceContent\n\n'
         'Return a JSON object with a "chapters" array. Each chapter should have:\n'
         '- "title": the chapter/section title\n'
         '- "sections": an array of subsection titles within the chapter\n'
@@ -771,9 +818,11 @@ class SlideDeckGenerator {
         'for textbook chapters in $localeName. Return valid JSON only.';
   }
 
-  String _truncate(String text, int maxLength) {
-    if (text.length <= maxLength) return text;
-    return '${text.substring(0, maxLength)}\n...[truncated]';
+  // Never split a UTF-16 surrogate pair between requests.
+  static int _safeBoundary(String text, int index) {
+    if (index >= text.length) return text.length;
+    final unit = text.codeUnitAt(index);
+    return index > 0 && unit >= 0xdc00 && unit <= 0xdfff ? index - 1 : index;
   }
 }
 

@@ -1145,6 +1145,46 @@ void main() {
             reason: 'badly typed fields are coerced, not fatal');
       });
 
+      test('long sources use local analysis offsets and keep every window (#502)', () async {
+        final analyses = <String>[];
+        final slides = <String>[];
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            analyses.add(message);
+            if (analyses.length == 2) return Result.failure('no structure');
+            return Result.success(jsonEncode({
+              'chapters': [
+                {'title': 'First', 'startIndex': 0, 'endIndex': 2},
+                {'title': 'Second', 'startIndex': 3},
+              ],
+            }));
+          }
+          slides.add(message);
+          return Result.success('[{"slideType":"concept","content":"ok"}]');
+        });
+
+        final source = 'HEAD${'a' * 7995}🚀MIDDLE${'b' * 8000}TAIL';
+        final result = await generator.generateSlideDeck(
+          subjectId: 's', topicId: 't', topicTitle: 'Lesson',
+          sourceContent: source, localeName: 'en',
+        );
+        expect(result.isSuccess, isTrue);
+        expect(analyses, hasLength(3));
+        expect(analyses[1], contains('🚀MIDDLE'));
+        expect(analyses.last, contains('TAIL'));
+        expect(slides.where((message) => message.contains('🚀MIDDLE')), hasLength(1));
+        expect(slides.where((message) => message.contains('TAIL')), hasLength(1));
+      });
+
       test('chapter longer than 6000 chars produces slides covering content past the first chunk (#1094)', () async {
         const tailMarker = 'TAILMARKER';
         final sourceContent = '${'a' * 6500}$tailMarker${'b' * 500}';
