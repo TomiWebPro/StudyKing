@@ -15,7 +15,7 @@ import 'core/utils/error_boundary.dart';
 import 'core/theme/app_theme.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'core/providers/app_providers.dart';
-import 'core/services/llm/llm_chat_service.dart';
+import 'core/services/llm/llm_chat_service.dart' show LlmProvider;
 import 'core/providers/llm_providers.dart';
 import 'core/providers/ai_config_provider.dart';
 import 'core/services/secure_api_key_service.dart';
@@ -40,12 +40,6 @@ import 'core/routes/app_router.dart';
 import 'core/routes/tab_navigator.dart';
 import 'core/utils/time_utils.dart';
 import 'core/services/engagement_scheduler.dart';
-import 'core/services/study_progress_tracker.dart';
-import 'core/services/mastery_graph_service.dart';
-import 'core/services/plan_adherence_orchestrator.dart';
-import 'core/data/repositories/engagement_nudge_repository.dart';
-import 'core/data/repositories/plan_adherence_repository.dart';
-import 'features/planner/services/planner_service.dart';
 import 'features/planner/providers/planner_providers.dart'
     show plannerServiceProvider;
 import 'features/teaching/data/models/tutor_session_model.dart';
@@ -66,7 +60,6 @@ import 'core/widgets/splash_screen.dart';
 
 final Logger _mainLogger = const Logger('App');
 
-EngagementScheduler? _engagementScheduler;
 ApiCredential _effectiveApiKey = const ApiCredential('');
 ApiCredential _effectiveBackupApiKey = const ApiCredential('');
 
@@ -157,8 +150,6 @@ Future<Result<void>> runStartupWithTimeout(
     timer.cancel();
   }
 }
-
-EngagementScheduler? getEngagementScheduler() => _engagementScheduler;
 
 /// Resolves the initial language code at startup.
 ///
@@ -405,67 +396,6 @@ Future<Result<void>> _runAppInitialization({
       _mainLogger.w('Error loading initial settings: ${settingsResult.error}');
     }
 
-    try {
-      final masteryService = MasteryGraphService();
-      _mainLogger.w(
-        'Using English locale fallback for EngagementScheduler during startup',
-      );
-      final defaultL10n = lookupAppLocalizations(const Locale('en'));
-
-      // The scheduler must address the persisted student; falling back to
-      // the scheduler's `'default'` id silently attributes every nudge to
-      // a student that never exists.
-      final schedulerStudentId =
-          studentIdService.getStudentId().data ??
-          EngagementSchedulerConfig.fallbackStudentId;
-      // No MentorService is built here: a startup-built instance would
-      // freeze the API-key snapshot from launch, so saving/rotating a key
-      // later in the session would never reach the proactive nudges
-      // (#1127). Instead `_StudyKingAppState.build` pushes the live
-      // provider-built mentor (which rebuilds whenever the LLM config
-      // changes) into the scheduler after initialization.
-      final schedulerRef = EngagementScheduler(
-        tracker: StudyProgressTracker(
-          attemptRepo: mainDb.attemptRepository,
-          masteryService: masteryService,
-          sessionRepo: mainDb.sessionRepository,
-          questionRepo: mainDb.questionRepository,
-          l10n: defaultL10n,
-        ),
-        masteryService: masteryService,
-        nudgeRepository: EngagementNudgeRepository(),
-        adherenceRepository: PlanAdherenceRepository(),
-        planOrchestrator: PlanAdherenceOrchestrator(l10n: defaultL10n),
-        sessionRepository: mainDb.sessionRepository,
-        plannerService: PlannerService(l10n: defaultL10n),
-        config: EngagementSchedulerConfig(studentId: schedulerStudentId),
-        l10n: defaultL10n,
-        // Hand the already-loaded settings over at construction time:
-        // init() immediately evaluates lesson reminders and the weekly
-        // digest, and without the box it treats every toggle as enabled
-        // (#1602).
-        settingsBox: settings,
-      );
-      // Apply the persisted settings BEFORE init(): init() delivers the
-      // weekly digest and runs the first lesson check, and with no settings
-      // box every notification toggle reads as enabled, so a user who turned
-      // them off could still be notified at launch (#474).
-      if (settings != null) {
-        await schedulerRef.updateSettings(settings);
-      }
-      final schedulerInitResult = await schedulerRef.init();
-      if (schedulerInitResult.isFailure) {
-        _mainLogger.w(
-          'Failed to init EngagementScheduler: ${schedulerInitResult.error}',
-        );
-        schedulerRef.dispose();
-      } else {
-        _engagementScheduler = schedulerRef;
-      }
-    } catch (e, stackTrace) {
-      _mainLogger.w('Failed to init EngagementScheduler', e, stackTrace);
-    }
-
     // Run auto-backup check
     unawaited(_runAutoBackupCheck());
 
@@ -681,6 +611,12 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   StartupRunHandle? _startupHandle;
   Timer? _autoBackupTimer;
 
+  // The single EngagementScheduler owned by engagementSchedulerProvider.
+  // Tracked so init runs once per instance (including after a provider
+  // invalidation) and so dispose does not construct a scheduler just to
+  // tear it down.
+  EngagementScheduler? _scheduler;
+
   @override
   void initState() {
     super.initState();
@@ -769,8 +705,9 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     _autoBackupTimer?.cancel();
     // The app-level scheduler owns daily/evening/lesson timers; dispose
     // is terminal and must run with the rest of app teardown (#2270).
-    _engagementScheduler?.dispose();
-    _engagementScheduler = null;
+    final scheduler = _scheduler;
+    _scheduler = null;
+    scheduler?.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -781,12 +718,12 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       _runAutoBackupCheck();
       // Catch up the daily nudge batch when the app returns to the
       // foreground after the check time on a day it has not run yet.
-      _engagementScheduler?.runDailyCheckCatchUpIfDue();
+      _scheduler?.runDailyCheckCatchUpIfDue();
       // Re-apply the settings so a timezone change while the app was
       // running re-arms the daily reminder in the new zone (#1576). The
       // applied-spec dedupe keeps this a no-op when nothing changed.
       final settings = ref.read(settingsProvider);
-      unawaited(_engagementScheduler?.updateSettings(settings));
+      unawaited(_scheduler?.updateSettings(settings));
     }
   }
 
@@ -871,10 +808,24 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         liveMentorService != null && liveMentorService.hasApiKey
             ? liveMentorService
             : null;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _engagementScheduler?.updateSettings(settings);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      // engagementSchedulerProvider owns the single EngagementScheduler:
+      // apply settings before init() (init delivers the weekly digest and
+      // runs the first lesson check, #474), then init once per instance.
+      final scheduler = ref.read(engagementSchedulerProvider);
+      await scheduler.updateSettings(settings);
+      if (!identical(_scheduler, scheduler)) {
+        final initResult = await scheduler.init();
+        if (initResult.isFailure) {
+          _mainLogger.w(
+            'Failed to init EngagementScheduler: ${initResult.error}',
+          );
+        } else {
+          _scheduler = scheduler;
+        }
+      }
       if (liveStudentId.isNotEmpty) {
-        _engagementScheduler?.updateMentorService(schedulerMentor);
+        scheduler.updateMentorService(schedulerMentor);
       }
       if (!_providersInited) {
         _providersInited = true;
@@ -1364,7 +1315,8 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     final apiKey = ref.watch(apiKeyProvider);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _engagementScheduler?.updateLocalization(l10n);
+      // engagementSchedulerProvider keeps its scheduler's localization in
+      // sync (it watches l10nProvider), so publishing the locale is enough.
       ref.read(l10nProvider.notifier).state = l10n;
     });
 
