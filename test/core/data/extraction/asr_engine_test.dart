@@ -28,6 +28,22 @@ class _MockHttpClient extends http.BaseClient {
   }
 }
 
+/// Records whether [close] was called, so ownership tests can assert that a
+/// consumer never closes an injected client.
+class _TrackingHttpClient extends http.BaseClient {
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    return http.StreamedResponse(Stream.value(const <int>[]), 200);
+  }
+
+  @override
+  void close() {
+    closed = true;
+  }
+}
+
 void main() {
   group('NoopAsrEngine', () {
     test('isAvailable returns false', () {
@@ -57,6 +73,18 @@ void main() {
     test('isAvailable returns true when API key is set', () {
       final engine = WhisperApiAsrEngine(apiKey: 'sk-test-key');
       expect(engine.isAvailable, isTrue);
+    });
+
+    test('dispose does not close an injected http client', () {
+      final client = _TrackingHttpClient();
+      final engine = WhisperApiAsrEngine(
+        apiKey: 'sk-test-key',
+        httpClient: client,
+      );
+
+      engine.dispose();
+
+      expect(client.closed, isFalse);
     });
 
     test('returns whisper_no_api_key when no API key configured', () async {

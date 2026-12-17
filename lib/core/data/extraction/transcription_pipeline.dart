@@ -57,6 +57,10 @@ class TranscriptionPipeline {
   final AsrEngine? _asrEngine;
   final LlmService? _llmService;
   final http.Client _httpClient;
+
+  /// Whether [_httpClient] was created internally (and must be closed by
+  /// [dispose]) rather than injected by the caller.
+  final bool _ownsClient;
   static final Logger _logger = const Logger('TranscriptionPipeline');
 
   static const _chunkDurationSeconds = 30;
@@ -96,6 +100,7 @@ class TranscriptionPipeline {
         _asrEngine = asrEngine,
         _llmService = llmService,
         _httpClient = httpClient ?? http.Client(),
+        _ownsClient = httpClient == null,
         maxFileSizeBytes = maxFileSizeBytes ?? _maxAsrFileSizeBytesDefault,
         maxDownloadBytes = maxDownloadBytes ?? _maxDownloadBytesDefault,
         downloadTimeout = downloadTimeout ?? Timeouts.apiCall;
@@ -605,7 +610,10 @@ class TranscriptionPipeline {
     return '.mp3';
   }
 
+  /// Closes the internally created HTTP client, if any. An injected client
+  /// remains owned (and closed) by its caller, and the shared extractor/ASR
+  /// engine are owned by their providers.
   void dispose() {
-    _httpClient.close();
+    if (_ownsClient) _httpClient.close();
   }
 }

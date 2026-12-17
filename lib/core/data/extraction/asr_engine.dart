@@ -19,6 +19,10 @@ class WhisperApiAsrEngine implements AsrEngine {
   final String? _apiKey;
   final Uri _apiUrl;
   final http.Client _httpClient;
+
+  /// Whether [_httpClient] was created internally (and must be closed by
+  /// [dispose]) rather than injected by the caller.
+  final bool _ownsClient;
   static final Logger _logger = const Logger('WhisperApiAsrEngine');
 
   WhisperApiAsrEngine({
@@ -27,7 +31,8 @@ class WhisperApiAsrEngine implements AsrEngine {
     http.Client? httpClient,
   })  : _apiKey = apiKey,
         _apiUrl = _resolveApiUrl(baseUrl),
-        _httpClient = httpClient ?? http.Client();
+        _httpClient = httpClient ?? http.Client(),
+        _ownsClient = httpClient == null;
 
   /// Resolves the transcription endpoint. An explicit [baseUrl] (or the
   /// `OPENAI_BASE_URL` override via [ApiConfig.openAIDefaultUrl]) is
@@ -184,8 +189,10 @@ class WhisperApiAsrEngine implements AsrEngine {
     return score.clamp(0.0, 1.0);
   }
 
+  /// Closes the internally created HTTP client, if any. Injected clients
+  /// remain owned (and closed) by their caller.
   void dispose() {
-    _httpClient.close();
+    if (_ownsClient) _httpClient.close();
   }
 }
 
