@@ -3261,6 +3261,124 @@ void main() {
       });
     });
 
+    group('cancelActiveSession surfaces persistence failures', () {
+      TutorService serviceWith(TutorSessionRepository tutorSessionRepo) {
+        final db = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: fakeQuestionRepo,
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: fakeSessionRepo,
+          subjectRepository: SubjectRepository(),
+          conversationRepository: conversationRepo,
+          tutorSessionRepository: tutorSessionRepo,
+        );
+        return TutorService(
+          database: db,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+        );
+      }
+
+      test(
+          'failed cancelled-status save returns failure, keeps the manager, '
+          'and a retry persists the cancelled status (#1583, #2398)', () async {
+        final toggleRepo = ToggleTutorSessionRepository();
+        final service = serviceWith(toggleRepo);
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+
+        final failed = await service.cancelActiveSession();
+
+        expect(failed.isFailure, isTrue);
+        expect(failed.error, isNotNull);
+        // State retained: the caller can still retry the discard.
+        expect(service.currentManager, same(manager));
+        expect(toggleRepo.savedSessions, isEmpty);
+
+        toggleRepo.shouldFail = false;
+        final retried = await service.cancelActiveSession();
+
+        expect(retried.isSuccess, isTrue);
+        expect(service.currentManager, isNull);
+        expect(toggleRepo.savedSessions.last.status, SessionStatus.cancelled);
+      });
+
+      test(
+          'successful cancel restores a booked scheduled session to planned '
+          'and clears the state', () async {
+        await fakeSessionRepo.save(
+          'scheduled-session-1',
+          Session(
+            id: 'scheduled-session-1',
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            type: SessionType.tutoring,
+            startTime: DateTime.now(),
+            completed: false,
+          ),
+        );
+        final manager = (await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          scheduledSessionId: 'scheduled-session-1',
+          localeName: 'en',
+        )).data!;
+        expect(
+          fakeSessionRepo.savedSessions.last.status,
+          SessionStatus.inProgress,
+        );
+
+        final result = await tutorService.cancelActiveSession();
+
+        expect(result.isSuccess, isTrue);
+        expect(tutorService.currentManager, isNull);
+        expect(fakeSessionRepo.savedSessions.last.status, SessionStatus.planned);
+        expect(fakeSessionRepo.savedSessions.last.completed, isFalse);
+        expect(manager.sessionId, isNotEmpty);
+      });
+
+      test(
+          'startLesson returns failure and keeps the previous manager when '
+          'the previous session cannot be cancelled', () async {
+        final toggleRepo = ToggleTutorSessionRepository();
+        final service = serviceWith(toggleRepo);
+        final first = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+
+        toggleRepo.shouldFail = true;
+        final second = await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+
+        expect(second.isFailure, isTrue);
+        // The uncancellable session is not orphaned by overwriting the handle.
+        expect(service.currentManager, same(first));
+      });
+    });
+
     group('unevaluable exercises skip mastery write-through', () {
       test('evaluator failure creates no question and no attempt', () async {
         final service = TutorService(
@@ -3455,6 +3573,49 @@ void main() {
 
         final blockTypes = lesson.blocks.map((b) => b.type).toSet();
         expect(blockTypes, equals({LessonBlockType.text}));
+      });
+
+      test(
+          'reports failure without a lesson id when the placeholder lesson '
+          'cannot be persisted (#1582)', () async {
+        masteryService.weakTopicsToReturn = [
+          MasteryState(
+            studentId: 'student-1',
+            topicId: 'weak_topic_id',
+            lastAttempt: DateTime.now(),
+            lastUpdated: DateTime.now(),
+            subjectId: 'math',
+          ),
+        ];
+
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          lessonRepository: FakeFailingLessonRepository(),
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+        );
+
+        final session = TutorSession(
+          id: 'session-1',
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'current-topic',
+          topicTitle: 'Current Topic',
+          startTime: DateTime.now(),
+        );
+
+        final result = await service.generateNextTopicLesson(session);
+
+        // An unpersisted lesson must never be announced as prepared: the
+        // idle prep would record success and startLesson would find nothing.
+        expect(result['success'], isFalse);
+        expect(result.containsKey('lessonId'), isFalse);
+        expect(result['error'], contains('lesson box unavailable'));
       });
 
       test('returns success without creating lesson when no weak topics',

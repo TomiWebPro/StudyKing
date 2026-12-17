@@ -18,6 +18,10 @@ import 'package:studyking/core/data/models/session_model.dart';
 
 class FakeConversationRepo extends ConversationRepository {
   final List<ConversationMessage> _messages = [];
+  final List<String> deletedSessionIds = [];
+  bool failDelete = false;
+
+  List<ConversationMessage> get savedMessages => List.unmodifiable(_messages);
 
   @override
   Future<Result<void>> saveMessage(ConversationMessage message) async {
@@ -28,6 +32,14 @@ class FakeConversationRepo extends ConversationRepository {
   @override
   Future<Result<List<ConversationMessage>>> getSessionMessages(String sessionId) async {
     return Result.success(_messages.where((m) => m.sessionId == sessionId).toList());
+  }
+
+  @override
+  Future<Result<void>> deleteSessionMessages(String sessionId) async {
+    if (failDelete) return Result.failure('Simulated delete failure');
+    deletedSessionIds.add(sessionId);
+    _messages.removeWhere((m) => m.sessionId == sessionId);
+    return Result.success(null);
   }
 }
 
@@ -1142,7 +1154,7 @@ void main() {
         await manager.sendMessage('Hello').toList();
         expect(manager.messages.length, equals(2));
 
-        manager.clearMessages();
+        await manager.clearMessages();
         expect(manager.messages, isEmpty);
       });
     });
@@ -1558,6 +1570,95 @@ void main() {
         expect(m.messages.length, equals(2));
         expect(m.messages[0].content, equals('Welcome back!'));
         expect(m.messages[1].content, equals('Hello again!'));
+      });
+
+      ConversationManager persistedManager(FakeConversationRepo repo) =>
+          ConversationManager(
+            llmService: llmService,
+            modelId: 'test-model',
+            sessionId: 'persist-session',
+            studentId: 'student-123',
+            topicTitle: 'Test',
+            subjectId: 'test',
+            topicId: 't1',
+            exerciseEvaluator: exerciseEvaluator,
+            persistenceRepo: repo,
+            localeName: 'en',
+          );
+
+      test('clearMessages deletes the persisted session messages (#2190)',
+          () async {
+        final repo = FakeConversationRepo();
+        final m = persistedManager(repo);
+        await m.initialize();
+        await m.sendMessage('Hello').toList();
+        expect(repo.savedMessages, isNotEmpty);
+
+        final result = await m.clearMessages();
+
+        expect(result.isSuccess, isTrue);
+        expect(repo.deletedSessionIds, equals(['persist-session']));
+        // Hive no longer holds the transcript a reload would bring back.
+        expect(repo.savedMessages, isEmpty);
+        expect(m.messages, isEmpty);
+      });
+
+      test('clearMessages keeps the transcript when the delete fails (#2190)',
+          () async {
+        final repo = FakeConversationRepo()..failDelete = true;
+        final m = persistedManager(repo);
+        await m.initialize();
+        await m.sendMessage('Hello').toList();
+        final messagesBefore = m.messages.length;
+
+        final result = await m.clearMessages();
+
+        expect(result.isFailure, isTrue);
+        // Not half-cleared: memory still matches what is on disk.
+        expect(m.messages, hasLength(messagesBefore));
+      });
+
+      test(
+          'retry after a failed stream neither re-persists the message nor '
+          're-evaluates the exercise answer (#2251)', () async {
+        final repo = FakeConversationRepo();
+        final m = persistedManager(repo);
+        await m.initialize();
+
+        // Tutor poses an exercise, so the next student turn is graded.
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        await m.sendMessage('give me an exercise').toList();
+        expect(m.phase, equals(ConversationPhase.exercise));
+
+        // The answer is persisted and evaluated, then the reply stream fails.
+        llmService.shouldThrowStream = true;
+        await expectLater(
+          m.sendMessage('correct').toList(),
+          throwsA(isA<Exception>()),
+        );
+        int studentRows() => repo.savedMessages
+            .where((msg) =>
+                msg.role == MessageRole.student && msg.content == 'correct')
+            .length;
+        expect(studentRows(), equals(1));
+        expect(m.evaluatedExercises, hasLength(1));
+        expect(m.exerciseCount, equals(1));
+
+        // Retry: only the reply is regenerated.
+        llmService.shouldThrowStream = false;
+        llmService.streamResponse = 'Great job!';
+        await m.sendMessage('correct', isRetry: true).toList();
+
+        expect(studentRows(), equals(1));
+        expect(
+          m.messages
+              .where((msg) =>
+                  msg.role == MessageRole.student && msg.content == 'correct')
+              .length,
+          equals(1),
+        );
+        expect(m.evaluatedExercises, hasLength(1));
+        expect(m.exerciseCount, equals(1));
       });
     });
 
