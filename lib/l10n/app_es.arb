@@ -5532,12 +5532,13 @@
       "freeSlot": { "type": "String" }
     }
   },
-  "mentorScheduleSuccess": "Lección \"{topic}\" programada para {time} (30 min). Puede revisarla o reprogramarla en cualquier momento.",
+  "mentorScheduleSuccess": "Lección \"{topic}\" programada para {time} ({duration} min). Puede revisarla o reprogramarla en cualquier momento.",
   "@mentorScheduleSuccess": {
     "description": "Success message after scheduling a lesson",
     "placeholders": {
       "topic": { "type": "String" },
-      "time": { "type": "String" }
+      "time": { "type": "String" },
+      "duration": { "type": "int" }
     }
   },
   "mentorScheduleFail": "No pude programar la lección. Por favor, inténtelo de nuevo o revise su planificador.",
@@ -5703,6 +5704,10 @@
     "placeholders": {
       "topic": { "type": "String" }
     }
+  },
+  "mentorRescheduleFail": "No pude reprogramar la lección. Por favor, inténtelo de nuevo o revise su planificador.",
+  "@mentorRescheduleFail": {
+    "description": "Generic message when rescheduling fails for a reason other than no free slot"
   },
   "mentorReschedulePending": "Reprogramación sugerida de \"{topic}\" para {time} - confirmación pendiente almacenada en el repositorio.",
   "@mentorReschedulePending": {

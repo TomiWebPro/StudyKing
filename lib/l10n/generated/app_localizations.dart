@@ -7031,8 +7031,8 @@ abstract class AppLocalizations {
   /// Success message after scheduling a lesson
   ///
   /// In en, this message translates to:
-  /// **'Lesson on \"{topic}\" scheduled for {time} (30 min). You can review or reschedule anytime.'**
-  String mentorScheduleSuccess(String topic, String time);
+  /// **'Lesson on \"{topic}\" scheduled for {time} ({duration} min). You can review or reschedule anytime.'**
+  String mentorScheduleSuccess(String topic, String time, int duration);
 
   /// Failure message when lesson cannot be scheduled
   ///
@@ -7213,6 +7213,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Unable to find a free slot for rescheduling \"{topic}\". Please check your availability in the planner.'**
   String mentorRescheduleNoFreeSlot(String topic);
+
+  /// Generic message when rescheduling fails for a reason other than no free slot
+  ///
+  /// In en, this message translates to:
+  /// **'I couldn\'t reschedule the lesson. Please try again or check your planner.'**
+  String get mentorRescheduleFail;
 
   /// Message when rescheduling suggestion is pending
   ///

@@ -4278,8 +4278,8 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String mentorScheduleSuccess(String topic, String time) {
-    return 'Lección \"$topic\" programada para $time (30 min). Puede revisarla o reprogramarla en cualquier momento.';
+  String mentorScheduleSuccess(String topic, String time, int duration) {
+    return 'Lección \"$topic\" programada para $time ($duration min). Puede revisarla o reprogramarla en cualquier momento.';
   }
 
   @override
@@ -4409,6 +4409,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String mentorRescheduleNoFreeSlot(String topic) {
     return 'No se pudo encontrar un espacio libre para reprogramar \"$topic\". Por favor, verifique su disponibilidad en el planificador.';
   }
+
+  @override
+  String get mentorRescheduleFail =>
+      'No pude reprogramar la lección. Por favor, inténtelo de nuevo o revise su planificador.';
 
   @override
   String mentorReschedulePending(String topic, String time) {

@@ -1615,7 +1615,7 @@ void main() {
     test('mentorReschedulePending', () => expect(l10n.mentorReschedulePending('test', 'test'), isNotEmpty));
     test('mentorRescheduledConfirmation', () => expect(l10n.mentorRescheduledConfirmation('test'), isNotEmpty));
     test('mentorScheduleConflict', () => expect(l10n.mentorScheduleConflict('test', 'test'), isNotEmpty));
-    test('mentorScheduleSuccess', () => expect(l10n.mentorScheduleSuccess('test', 'test'), isNotEmpty));
+    test('mentorScheduleSuccess', () => expect(l10n.mentorScheduleSuccess('test', 'test', 30), isNotEmpty));
     test('mentorScheduleTopic', () => expect(l10n.mentorScheduleTopic('test'), isNotEmpty));
     test('mentorTopicAccuracyEntry', () => expect(l10n.mentorTopicAccuracyEntry('test', 3), isNotEmpty));
     test('mentorTopicsStudied', () => expect(l10n.mentorTopicsStudied('test'), isNotEmpty));
@@ -3382,7 +3382,7 @@ void main() {
     test('mentorReschedulePending', () => expect(l10n.mentorReschedulePending('test', 'test'), isNotEmpty));
     test('mentorRescheduledConfirmation', () => expect(l10n.mentorRescheduledConfirmation('test'), isNotEmpty));
     test('mentorScheduleConflict', () => expect(l10n.mentorScheduleConflict('test', 'test'), isNotEmpty));
-    test('mentorScheduleSuccess', () => expect(l10n.mentorScheduleSuccess('test', 'test'), isNotEmpty));
+    test('mentorScheduleSuccess', () => expect(l10n.mentorScheduleSuccess('test', 'test', 30), isNotEmpty));
     test('mentorScheduleTopic', () => expect(l10n.mentorScheduleTopic('test'), isNotEmpty));
     test('mentorTopicAccuracyEntry', () => expect(l10n.mentorTopicAccuracyEntry('test', 3), isNotEmpty));
     test('mentorTopicsStudied', () => expect(l10n.mentorTopicsStudied('test'), isNotEmpty));

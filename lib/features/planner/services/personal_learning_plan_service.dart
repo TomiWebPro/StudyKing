@@ -345,9 +345,14 @@ class PersonalLearningPlanService {
 
     try {
       await _planRepository.init();
-      await _planRepository.savePlan(plan);
+      final saveResult = await _planRepository.savePlan(plan);
+      if (saveResult.isFailure) {
+        _logger.w('Failed to save generated plan: ${saveResult.error}');
+        return Result.failure(saveResult.error ?? 'Failed to save generated plan');
+      }
     } catch (e) {
       _logger.w('Failed to save generated plan', e);
+      return Result.failure('Failed to save generated plan: $e');
     }
 
     return Result.success(plan);

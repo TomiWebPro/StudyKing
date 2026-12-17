@@ -200,6 +200,13 @@ class ActionExecutor {
         _logger.w('Failed to suggest regeneration: ${result.error}');
         return Result.failure(result.error);
       }
+      if (result.data == null) {
+        // A null regeneration means nothing changed: reporting success
+        // here would mark the pending action completed for a no-op.
+        _logger.w('Plan adjustment produced no regenerated plan; '
+            'leaving the pending action uncompleted');
+        return Result.failure('Plan regeneration produced no plan');
+      }
       return Result.success(true);
     } catch (e) {
       _logger.w('Failed to suggest regeneration', e);

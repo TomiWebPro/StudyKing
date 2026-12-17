@@ -119,6 +119,8 @@ class GetLessonHistoryTool extends AgentTool {
     var lessons = loadedLessons ?? const <Lesson>[];
     lessons = lessons.where((l) => l.createdAt.isAfter(cutoff)).toList();
     lessons.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    // Count every match before paging: the returned page is not the total.
+    final totalFound = lessons.length;
     lessons = lessons.take(limit).toList();
 
     if (lessons.isEmpty) {
@@ -199,7 +201,7 @@ class GetLessonHistoryTool extends AgentTool {
     return {
       'success': true,
       'lessons': lessonData,
-      'totalFound': lessonData.length,
+      'totalFound': totalFound,
     };
   }
 }
