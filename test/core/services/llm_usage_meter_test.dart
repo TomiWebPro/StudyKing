@@ -191,6 +191,45 @@ void main() {
       expect(ids, containsAll(['burst-0', 'burst-10', 'burst-19']));
     });
 
+    // #2282: a record made while init is in flight (provider handed
+    // the instance out early) must survive the box load — merge, not
+    // clear — and must persist for reload.
+    test('record made before init completes survives load and persists',
+        () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.llmUsageRecords);
+      await box.clear();
+      final seed = LlmUsageRecord(
+        id: 'seed-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 7,
+        outputTokens: 3,
+        cost: 0.001,
+        timestamp: DateTime(2026, 1, 1),
+      );
+      await box.put(seed.id, seed.toJson());
+
+      final pending = LlmUsageMeter();
+      final initFuture = pending.init();
+      pending.recordUsage(
+        id: 'window-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 10,
+        outputTokens: 5,
+      );
+      await initFuture;
+      await pending.persistenceComplete;
+
+      expect(pending.getRecords().map((r) => r.id),
+          containsAll(['seed-1', 'window-1']));
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+      expect(reloaded.getRecords().map((r) => r.id),
+          containsAll(['seed-1', 'window-1']));
+    });
+
     test('recordUsage stores unsuccessful record', () {
       meter.recordUsage(
         id: 'r1',

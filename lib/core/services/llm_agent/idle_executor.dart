@@ -14,6 +14,7 @@ import 'package:studyking/core/services/prep_budget.dart'
     show PrepBudget, PrepBudgetService, PrepCategory, PrepReservation;
 import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/services/init_gate.dart';
 
 /// Rebuilds the executable closure for an [IdleTask] that was restored from
 /// persistence without one.
@@ -214,7 +215,7 @@ class IdleTask {
       );
 }
 
-class IdleExecutor {
+class IdleExecutor with InitGate {
   static final Logger _logger = const Logger('IdleExecutor');
   final LlmTaskManager? _llmTaskManager;
   final SystemMonitorService? _systemMonitor;
@@ -292,9 +293,6 @@ class IdleExecutor {
 
   // --- Hive persistence (Vision Next-Term §4.2: queue survives termination) ---
   Box? _box;
-  // In-flight init future: lets tests await the fire-and-forget init() that
-  // owning providers/factories invoke. Null until the first init() call.
-  Future<void>? _initFuture;
   // True once the in-flight init has finished (successfully or not).
   // enqueue/execution only await the init future while it is still pending
   // (issue #894), so the common no-init / init-done paths keep their
@@ -314,7 +312,7 @@ class IdleExecutor {
   /// production code rather than by an explicit test-side init() call.
   /// Resolves immediately (as a completed future) if init() was never called.
   @visibleForTesting
-  Future<void> get initComplete => _initFuture ?? Future.value();
+  Future<void> get initComplete => ready;
 
   /// Whether the background polling timer spawned by [startIdleMonitoring] is
   /// currently live. True between [startIdleMonitoring] and [stopIdleMonitoring];
@@ -357,21 +355,23 @@ class IdleExecutor {
   /// runs without Hive), the failure is logged and persistence is disabled for
   /// this instance rather than propagating. Idempotent: concurrent/retry calls
   /// share the same in-flight future (see [initComplete]).
-  Future<void> init() {
-    _initFuture ??= _doInit();
-    return _initFuture!;
-  }
+  Future<void> init() => initOnce(_doInit);
+
+  @override
+  Logger get initLogger => _logger;
+
+  @override
+  String get initLabel => 'IdleExecutor';
+
+  @override
+  String get initFailureMessage =>
+      'IdleExecutor.init could not open the idle-tasks box; '
+      'persistence disabled for this instance';
 
   Future<void> _doInit() async {
     try {
       _box = await HiveInitializer.box<dynamic>(HiveBoxNames.idleTasks);
       _loadFromBox();
-    } catch (e) {
-      _logger.w(
-        'IdleExecutor.init could not open the idle-tasks box; '
-        'persistence disabled for this instance',
-        e,
-      );
     } finally {
       _initDone = true;
     }
@@ -588,8 +588,7 @@ class IdleExecutor {
     // restore before touching the queue so this task cannot be wiped (or
     // overtaken) by it (issue #894). No-op when init was never called or
     // has already finished.
-    final pendingInit = _initFuture;
-    if (pendingInit != null && !_initDone) await pendingInit;
+    if (initStarted && !_initDone) await ready;
     final id = 'idle_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
     _queue.add(IdleTask(
       id: id,
@@ -621,8 +620,7 @@ class IdleExecutor {
   }) async {
     // Same init-pending guard as [enqueue] (issue #894): never touch the
     // queue while the restore is still in flight.
-    final pendingInit = _initFuture;
-    if (pendingInit != null && !_initDone) await pendingInit;
+    if (initStarted && !_initDone) await ready;
     final id = 'idle_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
     _queue.add(IdleTask(
       id: id,
@@ -656,8 +654,7 @@ class IdleExecutor {
     // (older) tasks must enter the queue before anything is picked, so
     // FIFO order is preserved (issue #894). No-op once init has finished
     // or was never called.
-    final pendingInit = _initFuture;
-    if (pendingInit != null && !_initDone) await pendingInit;
+    if (initStarted && !_initDone) await ready;
     if (_disposed || _isExecuting) return;
     final next = _queue.where((t) => !t.isCompleted && !t.isRunning).firstOrNull;
     if (next == null) return;
