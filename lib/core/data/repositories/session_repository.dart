@@ -21,7 +21,30 @@ class SessionRepository extends Repository<Session> {
   static final Logger _logger = const Logger('SessionRepository');
   final Clock _clock;
 
+  /// Sessions this process is actually running, with the studied time and
+  /// clock reading at registration. Only these rows may be counted up to
+  /// "now" by [getTodayDurationMs]; anything else left `inProgress` in Hive
+  /// is a crashed/paused orphan whose downtime must not count (#1884).
+  final Map<String, _LiveSession> _liveSessions = {};
+
   SessionRepository({Clock? clock}) : _clock = clock ?? SystemClock(), super(boxName: HiveBoxNames.sessionsTyped);
+
+  /// Marks [sessionId] as running in this process.
+  ///
+  /// [baseElapsedMs] is the studied time already accumulated before
+  /// [at] (e.g. when resuming after a pause), so elapsed time is
+  /// `baseElapsedMs + (now - at)` and paused gaps never count.
+  void registerLiveSession(String sessionId, {int baseElapsedMs = 0, DateTime? at}) {
+    _liveSessions[sessionId] = _LiveSession(
+      baseElapsedMs: baseElapsedMs,
+      registeredAt: at ?? _clock.now(),
+    );
+  }
+
+  /// Stops counting [sessionId] up to "now" (completed, cancelled or paused).
+  void unregisterLiveSession(String sessionId) {
+    _liveSessions.remove(sessionId);
+  }
 
   Future<Result<void>> init() async {
     return Result.capture(() async {
@@ -131,13 +154,14 @@ class SessionRepository extends Repository<Session> {
   /// Total study time (in milliseconds) attributed to today.
   ///
   /// Each session that actually happened contributes the portion of its
-  /// interval falling inside today's local calendar day: a session still
-  /// running (`endTime == null`, status in-progress) counts up to now, and
-  /// a session spanning midnight is split between the two days. Planned
-  /// lessons that never started contribute nothing. For finished sessions
-  /// with a recorded [Session.actualDurationMs] shorter than the wall-clock
-  /// interval (e.g. paused time excluded by the study timer), the recorded
-  /// duration is scaled into the day-overlap so paused time stays excluded.
+  /// interval falling inside today's local calendar day: a session this
+  /// process is running counts its studied time (never app downtime after
+  /// a crash), and a session spanning midnight is split between the two
+  /// days. Planned lessons that never started contribute nothing. For
+  /// finished sessions with a recorded [Session.actualDurationMs] shorter
+  /// than the wall-clock interval (e.g. paused time excluded by the study
+  /// timer), the recorded duration is scaled into the day-overlap so
+  /// paused time stays excluded.
   Future<Result<int>> getTodayDurationMs(String studentId) async {
     final allResult = await getAll();
     if (allResult.isFailure) return Result.failure(allResult.error);
@@ -172,7 +196,7 @@ class SessionRepository extends Repository<Session> {
   }
 
   /// Milliseconds of [s] falling inside `[dayStart, dayEnd)`.
-  static int _durationMsOnDay(
+  int _durationMsOnDay(
     Session s,
     DateTime dayStart,
     DateTime dayEnd,
@@ -198,13 +222,14 @@ class SessionRepository extends Repository<Session> {
       return (effectiveMs * overlapMs) ~/ intervalMs;
     }
     if (s.status == SessionStatus.inProgress) {
-      // Running session: count [startTime, now] ∩ day. A persisted
-      // actualDurationMs ahead of the wall clock (clock skew only) wins.
-      var effectiveEnd = now;
-      if (s.actualDurationMs > 0) {
-        final actualEnd = start.add(Duration(milliseconds: s.actualDurationMs));
-        if (actualEnd.isAfter(effectiveEnd)) effectiveEnd = actualEnd;
-      }
+      // Only the session this process is actually running may count up to
+      // now. A row left in-progress by a crash (or a pause) would otherwise
+      // credit all app downtime as study time until the 24h stale
+      // finalizer (#1884): fall back to its persisted studied time.
+      final live = _liveSessions[s.id];
+      final studiedMs = live?.elapsedMsAt(now) ?? s.actualDurationMs;
+      if (studiedMs <= 0) return 0;
+      final effectiveEnd = start.add(Duration(milliseconds: studiedMs));
       return _overlapMs(start, effectiveEnd, dayStart, dayEnd);
     }
     // Legacy record that happened (actualDurationMs > 0) but never stored
@@ -415,5 +440,21 @@ class SessionRepository extends Repository<Session> {
       }
       return consecutive;
     }, context: 'getConsecutiveStudyDays');
+  }
+}
+
+/// One running session as seen by this process: studied time already
+/// accumulated when it was registered plus the wall time since, so a
+/// resumed session continues from its persisted elapsed time instead of
+/// re-counting the pause gap (#1884).
+class _LiveSession {
+  const _LiveSession({required this.baseElapsedMs, required this.registeredAt});
+
+  final int baseElapsedMs;
+  final DateTime registeredAt;
+
+  int elapsedMsAt(DateTime now) {
+    final since = now.difference(registeredAt).inMilliseconds;
+    return baseElapsedMs + (since > 0 ? since : 0);
   }
 }

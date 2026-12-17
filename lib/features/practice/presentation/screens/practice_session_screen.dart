@@ -416,8 +416,25 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         : 0;
     final userAnswer = _currentAnswer!;
 
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Refusing to record attempt: student identity unavailable',
+        studentIdResult.error,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.somethingWentWrong),
+          ),
+        );
+        setState(() => _isSubmitting = false);
+      }
+      return;
+    }
+
     final recordResult = await _masteryRecorder.recordAttempt(
-      studentId: _studentIdService.getStudentId().data ?? '',
+      studentId: studentIdResult.data!,
       questionId: question.id,
       subjectId: question.subjectId,
       topicId: question.topicId,
@@ -809,12 +826,20 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     // lookup re-enters _completeSession and must not double-count.
     if (_hasRecordedAdherence) return;
     _hasRecordedAdherence = true;
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Cannot record adherence: student identity unavailable',
+        studentIdResult.error,
+      );
+      return;
+    }
     final elapsedMinutes = DateTime.now()
         .difference(_sessionService.sessionStartTime)
         .inMinutes;
     final planOrchestrator = ref.read(planOrchestratorProvider);
     await planOrchestrator.recordActivity(
-      studentId: _studentIdService.getStudentId().data ?? '',
+      studentId: studentIdResult.data!,
       actualQuestions: _questions.length,
       actualMinutes: elapsedMinutes.clamp(1, 480),
     );

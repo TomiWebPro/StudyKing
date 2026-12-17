@@ -17,7 +17,7 @@ class SessionAdapter extends TypeAdapter<Session> {
       studentId: fields[1] as String,
       subjectId: fields[2] as String?,
       topicId: fields[3] as String?,
-      type: SessionType.values[fields[4] as int],
+      type: _readType(fields[4] as int?),
       startTime: DateTime.fromMillisecondsSinceEpoch(fields[5] as int),
       endTime: fields[6] != null
           ? DateTime.fromMillisecondsSinceEpoch(fields[6] as int)
@@ -57,6 +57,17 @@ class SessionAdapter extends TypeAdapter<Session> {
       return SessionStatus.planned;
     }
     return SessionStatus.values[index];
+  }
+
+  /// Bounds-checked [SessionType] decode (#2069): a corrupt frame or an
+  /// index written by a newer enum must not turn every session read into
+  /// a `RangeError`. Mirrors [_readStatus], falling back to
+  /// [SessionType.practice].
+  SessionType _readType(int? index) {
+    if (index == null || index < 0 || index >= SessionType.values.length) {
+      return SessionType.practice;
+    }
+    return SessionType.values[index];
   }
 
   TutorMetadata _readTutorMetadata(Map fields) {

@@ -237,6 +237,27 @@ void main() {
         expect(result.error, 'Session save error');
         expect(sessionRepo.saveCalled, isFalse);
       });
+
+      test('aborts without persisting when student identity is unavailable (#2208)',
+          () async {
+        final serviceWithFailingId = PracticeSessionService(
+          sessionRepo: sessionRepo,
+          srService: srService,
+          studentIdService: FakeStudentIdService()..setShouldFail(true),
+          subjectId: 'subj-1',
+        );
+
+        final result = await serviceWithFailingId.autoSaveSession(
+          questionsAnswered: 3,
+          correctAnswers: 2,
+        );
+
+        expect(result.isFailure, isTrue,
+            reason: 'the failure must be surfaced, not swallowed');
+        expect(sessionRepo.saveCalled, isFalse,
+            reason: 'no session may be persisted under an empty owner');
+        expect(sessionRepo.sessions, isEmpty);
+      });
     });
 
     test('startTimer cancels previous timer and resets elapsed', () {

@@ -333,10 +333,24 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       return;
     }
 
+    final studentIdResult = _studentIdService.requireStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w(
+        'Refusing to record attempt: student identity unavailable',
+        studentIdResult.error,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+      );
+      setState(() => _isSubmitting = false);
+      return;
+    }
+
     Result<void> recordResult;
     try {
       recordResult = await _masteryRecorder.recordAttempt(
-        studentId: _studentIdService.getStudentId().data ?? '',
+        studentId: studentIdResult.data!,
         questionId: question.id,
         subjectId: question.subjectId,
         topicId: question.topicId,

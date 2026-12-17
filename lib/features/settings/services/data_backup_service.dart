@@ -540,6 +540,39 @@ class DataBackupService {
     }
   }
 
+  /// Deletes the persistent auto-backup file recorded under
+  /// `lastAutoBackupPath` in the settings box (#2209).
+  ///
+  /// The auto-backup is an unencrypted dump of the profile and study data,
+  /// so it must not outlive the account it belongs to. Purge flows (delete
+  /// account) call this *before* clearing the settings box, which holds the
+  /// only pointer to the file, and must continue with the rest of the purge
+  /// when this fails: a failed delete is logged and returned as a failure
+  /// for reporting, never thrown.
+  Future<Result<void>> deleteAutoBackupFile() async {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) {
+      _logger.w('Auto-backup file not removed: settings box is not open');
+      return Result.success(null);
+    }
+    final box = Hive.box(HiveBoxNames.settings);
+    final filePath = box.get('lastAutoBackupPath', defaultValue: '') as String;
+    if (filePath.isEmpty) return Result.success(null);
+    try {
+      await deleteBackupFile(File(filePath));
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Could not delete auto-backup file $filePath', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Deletes one backup file. Overridable so tests can exercise the
+  /// failure path (permission error) without relying on the filesystem.
+  @visibleForTesting
+  Future<void> deleteBackupFile(File file) async {
+    if (await file.exists()) await file.delete();
+  }
+
   static encrypt.Key _deriveKey(String password, Uint8List salt) {
     final derivation = PBKDF2KeyDerivator(HMac(SHA256Digest(), 64))
       ..init(Pbkdf2Parameters(salt, 600000, 32));

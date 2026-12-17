@@ -60,5 +60,25 @@ void main() {
       final b = container.read(studentIdServiceProvider);
       expect(identical(a, b), isTrue);
     });
+
+    test('studentIdProvider surfaces an identity failure instead of an empty id (#2208)', () async {
+      final fakeIdService = FakeStudentIdService()..setShouldFail(true);
+      final container = ProviderContainer(
+        overrides: [
+          studentIdServiceProvider.overrideWithValue(fakeIdService),
+        ],
+      );
+      addTearDown(() => container.dispose());
+
+      await expectLater(
+        container.read(studentIdProvider.future),
+        throwsA(isA<StateError>()),
+      );
+      expect(
+        () => container.read(studentIdValueProvider),
+        throwsA(isA<StateError>()),
+        reason: 'a failed identity load must not masquerade as an empty id',
+      );
+    });
   });
 }

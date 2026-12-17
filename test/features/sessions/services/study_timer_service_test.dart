@@ -248,6 +248,21 @@ void main() {
         service.pauseSession();
         expect(service.elapsedMs, 0);
       });
+
+      test('pauseSession persists the studied time to the row (#1884)', () async {
+        final started = (await service.startSession(plannedDurationMinutes: 25)).data!;
+        service.reconcileElapsedMs(60000);
+
+        service.pauseSession();
+        // The paused-row save is queued behind the service's persist chain.
+        await Future<void>.delayed(Duration.zero);
+
+        final stored = await repository.get(started.id);
+        expect(stored.data!.actualDurationMs, 60000,
+            reason: 'a paused row must carry its studied time so the '
+                'wall-clock pause gap never counts as study time');
+        expect(service.isPaused, isTrue);
+      });
     });
 
     group('completeSession', () {

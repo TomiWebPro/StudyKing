@@ -71,6 +71,16 @@ class PracticeSessionService {
     required int correctAnswers,
   }) async {
     try {
+      // Never persist a session owned by nobody: a failed identity read
+      // aborts the save with a logged, surfaced error (#2208).
+      final studentIdResult = _studentIdService.requireStudentId();
+      if (studentIdResult.isFailure) {
+        _logger.w(
+          'Cannot auto-save practice session: student identity unavailable',
+          studentIdResult.error,
+        );
+        return Result.failure(studentIdResult.error);
+      }
       final startTime = _sessionStartTime;
       final now = _clock.now();
       final endTime = now.isBefore(startTime) ? startTime : now;
@@ -84,7 +94,7 @@ class PracticeSessionService {
         actualDurationMs: duration,
         questionsAnswered: questionsAnswered,
         correctAnswers: correctAnswers,
-        studentId: _studentIdService.getStudentId().data ?? '',
+        studentId: studentIdResult.data!,
         subjectId: subjectId,
         type: SessionType.practice,
       );

@@ -51,17 +51,31 @@ final visionInterpretationServiceProvider =
 final studentIdProvider = FutureProvider<String>((ref) async {
   final service = ref.read(studentIdServiceProvider);
   await service.init();
-  return service.getStudentId().data ?? '';
+  final result = service.requireStudentId();
+  if (result.isFailure) {
+    // A missing identity must surface as an error, never as '' which
+    // callers then treat as a valid owner (#2208).
+    throw StateError('Student id unavailable: ${result.error}');
+  }
+  return result.data!;
 });
 
-/// Synchronous view of the student id. Returns `''` until
-/// [studentIdProvider]'s future resolves (e.g. on the very first read
-/// after a fresh launch), so async callbacks must not trust a single
-/// synchronous read: read this first and, when empty, await
-/// `ref.read(studentIdProvider.future)` (#765). Synchronous `watch`
-/// consumers rebuild automatically once the future resolves.
+/// Synchronous view of the student id.
+///
+/// Returns `''` only while [studentIdProvider] is loading (e.g. on the
+/// very first read after a fresh launch), so async callbacks must not
+/// trust a single synchronous read: read this first and, when empty,
+/// await `ref.read(studentIdProvider.future)` (#765). A failed identity
+/// load propagates as an error instead of masquerading as '' (#2208).
+/// Synchronous `watch` consumers rebuild automatically once the future
+/// resolves.
 final studentIdValueProvider = Provider<String>((ref) {
-  return ref.watch(studentIdProvider).valueOrNull ?? '';
+  final id = ref.watch(studentIdProvider);
+  return id.when(
+    data: (value) => value,
+    loading: () => '',
+    error: (error, stackTrace) => Error.throwWithStackTrace(error, stackTrace),
+  );
 });
 
 /// The analytics service is created lazily without touching Hive: every

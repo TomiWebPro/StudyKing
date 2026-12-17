@@ -24,6 +24,8 @@ class StudyTimerService {
   int _elapsedMs = 0;
   bool _isPaused = false;
   Future<Result<Session>>? _completingFuture;
+  Future<void> _pendingPersist = Future<void>.value();
+  bool _hasPendingPersist = false;
   final List<void Function(Session)> _onSessionComplete = [];
   final List<void Function(int elapsedMs)> _onTick = [];
   DateTime? _lastTickTime;
@@ -213,6 +215,9 @@ class StudyTimerService {
         _logger.w('Failed to persist started session', saveResult.error);
         return Result.failure(saveResult.error);
       }
+      // Only this process's running session may be counted up to "now" by
+      // the repository; a crashed row left in Hive must not (#1884).
+      _repository.registerLiveSession(_currentSession!.id, at: now);
       _logger.i('Session started: ${_currentSession!.id} type: ${type.name}');
       return Result.success(_currentSession!);
     } catch (e) {
@@ -249,17 +254,56 @@ class StudyTimerService {
   }
 
   Result<void> pauseSession() {
-    if (_currentSession == null) return Result.success(null);
+    final session = _currentSession;
+    if (session == null) return Result.success(null);
     _isPaused = true;
     _lastTickTime = null;
+    // A paused session is no longer running: persist the studied time and
+    // stop counting it up to "now" so the pause gap never counts (#1884).
+    _repository.unregisterLiveSession(session.id);
+    final paused = session.copyWith(actualDurationMs: _elapsedMs);
+    _currentSession = paused;
+    _persistPausedElapsed(paused);
     _logger.i('Session paused');
     return Result.success(null);
   }
 
+  /// Fire-and-forget save of the paused row, serialized behind
+  /// [_pendingPersist] so it can never overwrite a later completion or
+  /// cancellation of the same session.
+  void _persistPausedElapsed(Session paused) {
+    _hasPendingPersist = true;
+    _pendingPersist = _pendingPersist.then((_) => _savePausedElapsed(paused));
+  }
+
+  Future<void> _savePausedElapsed(Session paused) async {
+    if (!identical(_currentSession, paused)) return;
+    try {
+      final saveResult = await _repository.save(paused.id, paused);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'Failed to persist paused session elapsed time',
+          saveResult.error,
+        );
+      }
+    } catch (e) {
+      _logger.w('Failed to persist paused session elapsed time', e);
+    }
+  }
+
   Result<void> resumeSession() {
-    if (_currentSession == null) return Result.success(null);
+    final session = _currentSession;
+    if (session == null) return Result.success(null);
     _isPaused = false;
     _lastTickTime = _clock.now();
+    // Continue from the studied time only: the live count is
+    // `baseElapsedMs + time since resume`, so the pause gap is excluded
+    // (#1884).
+    _repository.registerLiveSession(
+      session.id,
+      baseElapsedMs: _elapsedMs,
+      at: _lastTickTime!,
+    );
     _logger.i('Session resumed');
     return Result.success(null);
   }
@@ -345,6 +389,13 @@ class StudyTimerService {
     );
     _currentSession = completingSession;
 
+    // Let a queued paused-row save land first: it must never overwrite the
+    // completed row written below.
+    if (_hasPendingPersist) {
+      await _pendingPersist;
+      _hasPendingPersist = false;
+    }
+
     final Result<void> saveResult;
     try {
       saveResult = await _repository.save(
@@ -374,6 +425,7 @@ class StudyTimerService {
 
     final completed = completingSession;
     final elapsedMs = completingSession.actualDurationMs;
+    _repository.unregisterLiveSession(completed.id);
     if (identical(_currentSession, completingSession)) {
       _currentSession = null;
       _elapsedMs = 0;
@@ -415,12 +467,20 @@ class StudyTimerService {
       status: SessionStatus.cancelled,
     );
 
+    // Let a queued paused-row save land first: it must never overwrite the
+    // cancelled row written below.
+    if (_hasPendingPersist) {
+      await _pendingPersist;
+      _hasPendingPersist = false;
+    }
+
     final saveResult =
         await _repository.save(_currentSession!.id, _currentSession!);
     if (saveResult.isFailure) {
       _logger.w('Failed to persist cancelled session', saveResult.error);
       return Result.failure(saveResult.error);
     }
+    _repository.unregisterLiveSession(_currentSession!.id);
 
     final cancelled = _currentSession!;
     _currentSession = null;
@@ -527,6 +587,8 @@ class StudyTimerService {
     try {
       _timer?.cancel();
       _timer = null;
+      final session = _currentSession;
+      if (session != null) _repository.unregisterLiveSession(session.id);
       return Result.success(null);
     } catch (e) {
       _logger.w('dispose failed', e);
