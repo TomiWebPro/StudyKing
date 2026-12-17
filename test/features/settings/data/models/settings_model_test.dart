@@ -361,6 +361,20 @@ void main() {
         );
         expect(cost, closeTo(3.0, 1e-9));
       });
+
+      test('pricingConfig getter/setter round-trips through the resolver',
+          () {
+        addTearDown(TokenPricingResolver.instance.reset);
+        const config = TokenPricingConfig(
+          inputCostPerToken: 0.001,
+          outputCostPerToken: 0.002,
+        );
+
+        UsageRecord.pricingConfig = config;
+
+        expect(UsageRecord.pricingConfig, same(config));
+        expect(TokenPricingResolver.instance.fallback, same(config));
+      });
     });
 
     group('aggregation calculations', () {

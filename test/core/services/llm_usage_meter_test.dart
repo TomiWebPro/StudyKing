@@ -769,6 +769,101 @@ void main() {
       expect(reloaded.getTotalTokens(), meter.getTotalTokens());
     });
 
+    test('duplicate id replacement subtracts only its own bucket share (#2217)',
+        () {
+      meter.recordUsage(id: 'keep', feature: 'chat', modelId: 'gpt-4', inputTokens: 10, outputTokens: 0);
+      meter.recordUsage(id: 'dup', feature: 'chat', modelId: 'gpt-4', inputTokens: 100, outputTokens: 0);
+      expect(meter.getTotalTokens(), 110);
+
+      // The day bucket still holds 'keep', so replacing 'dup' must leave a
+      // positive remainder instead of deleting the whole bucket.
+      meter.recordUsage(id: 'dup', feature: 'chat', modelId: 'gpt-4', inputTokens: 5, outputTokens: 0);
+
+      expect(meter.getRecords(), hasLength(2));
+      expect(meter.getTotalTokens(), 15);
+      expect(meter.getTotalTokensPerFeature()['chat'], 15);
+    });
+
+    test('an out-of-order older record is inserted before newer ones (#1935)',
+        () {
+      meter.recordUsage(id: 'newer', feature: 'chat', modelId: 'gpt-4', inputTokens: 1, outputTokens: 0,
+          timestamp: DateTime.now().subtract(const Duration(minutes: 1)));
+      meter.recordUsage(id: 'older', feature: 'chat', modelId: 'gpt-4', inputTokens: 1, outputTokens: 0,
+          timestamp: DateTime.now().subtract(const Duration(hours: 1)));
+
+      final ids = meter.getRecords().map((r) => r.id).toList();
+      expect(ids, ['newer', 'older'], reason: 'newest first');
+    });
+
+    test('a throwing aggregates payload is caught and rebuilt from raw records',
+        () async {
+      final box = Hive.box(HiveBoxNames.llmUsageRecords);
+      final good = LlmUsageRecord(
+        id: 'good-2',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 10,
+        outputTokens: 5,
+        cost: 0.0,
+        timestamp: DateTime.now(),
+      );
+      await box.put(good.id, good.toJson());
+      await box.put(LlmUsageMeter.aggregatesBoxKey, <String, dynamic>{
+        'version': 1,
+        'buckets': <String, dynamic>{
+          '1': <String, dynamic>{
+            'tokensByTaskType': <String, dynamic>{'tutor': 'not-a-number'},
+          },
+        },
+      });
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+
+      // The corrupt aggregates are discarded and the totals fall back to the
+      // surviving raw records instead of aborting the restore.
+      expect(reloaded.getTotalTokens(), 15);
+    });
+
+    test('windowed queries fall back to day aggregates when raw records are gone',
+        () async {
+      final box = Hive.box(HiveBoxNames.llmUsageRecords);
+      final now = DateTime.now().toUtc();
+      final today = DateTime.utc(now.year, now.month, now.day)
+              .millisecondsSinceEpoch ~/
+          Duration.millisecondsPerDay;
+      final oldDay = today - 30;
+      await box.put(LlmUsageMeter.aggregatesBoxKey, <String, dynamic>{
+        'version': 1,
+        'buckets': <String, dynamic>{
+          '$oldDay': <String, dynamic>{
+            'tokensByTaskType': <String, dynamic>{'tutor': 100},
+            'costByTaskType': <String, dynamic>{'tutor': 1.0},
+            'tokensByFeature': <String, dynamic>{'chat': 100},
+            'costByFeature': <String, dynamic>{'chat': 1.0},
+          },
+          '$today': <String, dynamic>{
+            'tokensByTaskType': <String, dynamic>{'tutor': 7},
+            'costByTaskType': <String, dynamic>{'tutor': 0.5},
+            'tokensByFeature': <String, dynamic>{'chat': 7},
+            'costByFeature': <String, dynamic>{'chat': 0.5},
+          },
+        },
+      });
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+      expect(reloaded.getRecords(), isEmpty);
+
+      final since = now.subtract(const Duration(days: 1));
+      // The old day is excluded (day granularity), today's bucket is summed.
+      expect(reloaded.getTotalTokensPerTaskTypeSince(since)['tutor'], 7);
+      expect(reloaded.getTotalCostPerTaskTypeSince(since)['tutor'],
+          closeTo(0.5, 1e-9));
+      // All-time totals still include both days.
+      expect(reloaded.getTotalTokensPerTaskType()['tutor'], 107);
+    });
+
     test('recordUsage stores sessionId on the record', () {
       final record = meter.recordUsage(
         id: 'sess1',
