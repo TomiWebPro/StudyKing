@@ -25,6 +25,7 @@ import 'core/data/data.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/features/settings/services/auto_backup_settings.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -192,12 +193,9 @@ Future<void> runAutoBackupCheck({
       if (!Hive.isBoxOpen(HiveBoxNames.settings)) return;
       box = Hive.box(HiveBoxNames.settings);
     }
-    final intervalDays =
-        box.get('autoBackupIntervalDays', defaultValue: 0) as int;
+    final intervalDays = AutoBackupSettings.intervalDays(box);
     if (intervalDays <= 0) return;
-    final lastBackupStr =
-        box.get('lastAutoBackupDate', defaultValue: '') as String;
-    final lastBackup = DateTime.tryParse(lastBackupStr);
+    final lastBackup = AutoBackupSettings.lastBackupDate(box);
     final nextBackup = (lastBackup ?? DateTime.fromMillisecondsSinceEpoch(0))
         .add(Duration(days: intervalDays));
     if (DateTime.now().isAfter(nextBackup)) {
