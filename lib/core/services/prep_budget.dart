@@ -181,11 +181,18 @@ class PrepBudget {
     window: PrepBudgetWindow.week,
   );
 
+  /// A copy with the provided fields replaced.
+  ///
+  /// Because `null` already means "keep the current value" for the nullable
+  /// quiet-hours fields, passing null cannot clear them (issue #1936). Set
+  /// [clearQuietHours] to reset both hours to null first; explicitly provided
+  /// [quietHoursStart]/[quietHoursEnd] still win over the clear.
   PrepBudget copyWith({
     bool? enabled,
     Map<PrepCategory, int>? caps,
     int? quietHoursStart,
     int? quietHoursEnd,
+    bool clearQuietHours = false,
     Set<String>? disabledSubjects,
     PrepBudgetWindow? window,
   }) {
@@ -196,12 +203,21 @@ class PrepBudget {
       // passed must never change live budget state without a copyWith, save or
       // notification (issue #2121).
       caps: Map<PrepCategory, int>.of(caps ?? this.caps),
-      quietHoursStart: quietHoursStart ?? this.quietHoursStart,
-      quietHoursEnd: quietHoursEnd ?? this.quietHoursEnd,
+      quietHoursStart: clearQuietHours
+          ? quietHoursStart
+          : (quietHoursStart ?? this.quietHoursStart),
+      quietHoursEnd: clearQuietHours
+          ? quietHoursEnd
+          : (quietHoursEnd ?? this.quietHoursEnd),
       disabledSubjects: Set<String>.of(disabledSubjects ?? this.disabledSubjects),
       window: window ?? this.window,
     );
   }
+
+  /// A copy with quiet hours disabled. Equivalent to
+  /// `copyWith(clearQuietHours: true)` and clearer at call sites that only
+  /// want to turn the quiet window off.
+  PrepBudget withoutQuietHours() => copyWith(clearQuietHours: true);
 
   /// Whether [now] falls within the quiet-hours window, meaning heavy prep
   /// tasks should be deferred to avoid disturbing the student.

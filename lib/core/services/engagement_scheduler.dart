@@ -1189,7 +1189,7 @@ class EngagementScheduler {
       // too. The banded id per index keeps them distinct and deterministic
       // across runs.
       for (var index = 0; index < nudges.length; index++) {
-        final message = nudges[index];
+        final message = nudges[index].message;
         final notifResult = await _notificationService.showMentorMessage(
           id: NotificationIds.mentorNudgeBase + index,
           title: _l10n.mentorCheckIn,

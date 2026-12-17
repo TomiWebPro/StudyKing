@@ -93,6 +93,52 @@ void main() {
       expect(result.error, isNotNull);
     });
 
+    // Issue #1934: a partially persisted prep state must never load as
+    // permissive defaults (master switch back on, full caps).
+    test('load fails when only a non-master prep key is persisted', () async {
+      await repo.init();
+      final box = Hive.box(HiveBoxNames.settings);
+      await box.put('prepBudgetWindow', PrepBudgetWindow.day.name);
+
+      final result = repo.load();
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+      expect(result.error, contains('Failed to load prep budget'));
+    });
+
+    test('load fails when caps are persisted without the master switch', () async {
+      await repo.init();
+      final box = Hive.box(HiveBoxNames.settings);
+      await box.put('prepBudgetCaps', {'embeddings': 75000});
+
+      final result = repo.load();
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+    });
+
+    test('load fails when the master switch is persisted without caps', () async {
+      await repo.init();
+      final box = Hive.box(HiveBoxNames.settings);
+      await box.put('prepBudgetEnabled', false);
+
+      final result = repo.load();
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+    });
+
+    test('load returns defaults when the box only holds unrelated settings', () async {
+      await repo.init();
+      final box = Hive.box(HiveBoxNames.settings);
+      // The settings box is shared: an unrelated key is not partial prep
+      // state and must not turn a first run into a failure.
+      await box.put('dailyCapMinutes', 60);
+
+      final result = repo.load();
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isNotNull);
+      expect(result.data!.enabled, isTrue);
+    });
+
     test('load fails when a persisted value cannot be decoded', () async {
       await repo.init();
       final box = Hive.box(HiveBoxNames.settings);

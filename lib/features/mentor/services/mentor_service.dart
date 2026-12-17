@@ -764,7 +764,7 @@ class MentorService {
   /// screen renders nudges from it (the "While you were away" block,
   /// plus the in-chat append after a chat turn). Persisting them in
   /// memory as well made every proactive nudge render twice.
-  Future<Result<List<String>>> checkWellbeingAndGenerateNudges({
+  Future<Result<List<WellbeingNudgeMessage>>> checkWellbeingAndGenerateNudges({
     bool Function(EngagementNudgeModel nudge)? isNudgeEnabled,
   }) async {
     return _wellbeingService.checkWellbeingAndGenerateNudges(
