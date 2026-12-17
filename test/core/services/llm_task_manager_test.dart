@@ -347,7 +347,8 @@ void main() {
       expect(task.taskType, isNull);
     });
 
-    test('retryTask propagates taskType from the original task', () {
+    test('retryTask hands the original task (with taskType) to the handler',
+        () {
       final taskId = manager.createTask(
         feature: 'mentor',
         modelId: 'gpt-4',
@@ -355,10 +356,30 @@ void main() {
       );
       manager.failTask(taskId, 'error');
 
-      final retryId = manager.retryTask(taskId);
-      final retried = manager.tasks.firstWhere((t) => t.id == retryId);
-      expect(retried.taskType, 'mentor');
-      expect(retried.feature, 'mentor');
+      LlmTask? retried;
+      manager.onRetry = (task) => retried = task;
+
+      expect(manager.canRetry, isTrue);
+      expect(manager.retryTask(taskId), '');
+      expect(retried, isNotNull);
+      expect(retried!.taskType, 'mentor');
+      expect(retried!.feature, 'mentor');
+      expect(manager.tasks, hasLength(1),
+          reason: 'retry must not queue a dead task of its own');
+    });
+
+    test('retryTask creates no task when no retry handler is registered', () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.failTask(taskId, 'error');
+
+      expect(manager.canRetry, isFalse);
+      expect(manager.retryTask(taskId), '');
+      expect(manager.tasks, hasLength(1));
+      expect(
+        manager.tasks.where((t) => t.status == LlmTaskStatus.queued),
+        isEmpty,
+        reason: 'a queued task without an owner to start it is a dead record',
+      );
     });
 
     test('startTask does nothing for non-existent task', () {
@@ -606,7 +627,8 @@ void main() {
       expect(task.sessionId, isNull);
     });
 
-    test('retryTask propagates sessionId from the original task', () {
+    test('retryTask hands the original task (with sessionId) to the handler',
+        () {
       final taskId = manager.createTask(
         feature: 'teaching',
         modelId: 'gpt-4',
@@ -614,10 +636,37 @@ void main() {
       );
       manager.failTask(taskId, 'error');
 
-      final retryId = manager.retryTask(taskId);
-      final retried = manager.tasks.firstWhere((t) => t.id == retryId);
-      expect(retried.sessionId, equals('sess_newton_001'));
-      expect(retried.feature, 'teaching');
+      LlmTask? retried;
+      manager.onRetry = (task) => retried = task;
+
+      expect(manager.retryTask(taskId), '');
+      expect(retried, isNotNull);
+      expect(retried!.sessionId, equals('sess_newton_001'));
+      expect(retried!.feature, 'teaching');
+      expect(manager.tasks, hasLength(1));
+    });
+
+    test('sourceId survives the JSON round-trip', () {
+      final task = LlmTask(
+        id: 'task_1',
+        feature: 'background',
+        modelId: 'background',
+        startTime: DateTime(2024, 1, 1),
+        sourceId: 'idle_7',
+      );
+
+      expect(LlmTask.fromJson(task.toJson()).sourceId, 'idle_7');
+      expect(
+        LlmTask.fromJson(
+          LlmTask(
+            id: 'task_2',
+            feature: 'chat',
+            modelId: 'm',
+            startTime: DateTime(2024, 1, 1),
+          ).toJson(),
+        ).sourceId,
+        isNull,
+      );
     });
 
     test('rapid successive recordUsage calls persist sessionId across re-init',
@@ -753,5 +802,204 @@ void main() {
       expect(warnings.length, greaterThanOrEqualTo(6));
       expect(manager.tasks, isEmpty);
     });
+
+    // #1678: a task persisted as running/queued can never still be
+    // executing after a restart, so init() must reconcile it instead of
+    // keeping it active forever.
+    test('restored running/queued tasks are reconciled on init (#1678)',
+        () async {
+      final box = _RecordingBox();
+      box.store['task_1'] = LlmTask(
+        id: 'task_1',
+        feature: 'chat',
+        modelId: 'm',
+        status: LlmTaskStatus.running,
+        startTime: DateTime(2026, 1, 1),
+      ).toJson();
+      box.store['task_2'] = LlmTask(
+        id: 'task_2',
+        feature: 'chat',
+        modelId: 'm',
+        status: LlmTaskStatus.queued,
+        startTime: DateTime(2026, 1, 1),
+      ).toJson();
+      box.store['task_3'] = LlmTask(
+        id: 'task_3',
+        feature: 'chat',
+        modelId: 'm',
+        status: LlmTaskStatus.done,
+        startTime: DateTime(2026, 1, 1),
+      ).toJson();
+
+      final restored = LlmTaskManager(box: box);
+      await restored.init();
+
+      expect(restored.activeTasks, isEmpty,
+          reason: 'ghost running/queued tasks must not survive a restart');
+      final interrupted = restored.tasks
+          .where((t) => t.status == LlmTaskStatus.failed)
+          .toList();
+      expect(interrupted.map((t) => t.id).toSet(), {'task_1', 'task_2'});
+      expect(
+        interrupted.every((t) => t.error == 'Interrupted by app restart'),
+        isTrue,
+      );
+      // The reconciliation is persisted: a second restart must not see the
+      // ghosts again.
+      expect((box.store['task_1'] as Map)['status'], 'failed');
+      expect((box.store['task_2'] as Map)['status'], 'failed');
+      expect((box.store['task_3'] as Map)['status'], 'done');
+
+      final secondRestart = LlmTaskManager(box: box);
+      await secondRestart.init();
+      expect(secondRestart.activeTasks, isEmpty);
+      expect(
+        secondRestart.tasks.where((t) => t.status == LlmTaskStatus.failed),
+        hasLength(2),
+      );
+    });
+
+    // #2170: _saveToBox must iterate a snapshot, not the live list, so a
+    // create+prune during one of its awaits cannot skip a surviving task.
+    test('a mutation during an in-progress save cannot skip a task (#2170)',
+        () async {
+      final box = _RecordingBox();
+      // Seed over the retention cap so the mid-save createTask prunes.
+      for (var i = 1; i <= 1001; i++) {
+        box.store['task_$i'] = LlmTask(
+          id: 'task_$i',
+          feature: 'seed',
+          modelId: 'm',
+          status: LlmTaskStatus.done,
+          startTime: DateTime(2026, 1, 1),
+        ).toJson();
+      }
+      final racing = LlmTaskManager(box: box);
+      await racing.init();
+      expect(racing.tasks, hasLength(1001));
+
+      var mutated = false;
+      String? lateTaskId;
+      box.onPut = (_) {
+        if (mutated) return;
+        mutated = true;
+        // Runs between two `await box.put(...)` calls of the save loop:
+        // appending makes the list grow, pruning removes index 0, so an
+        // iterator over the live list skips the element shifted into 0.
+        lateTaskId = racing.createTask(feature: 'late', modelId: 'm');
+      };
+
+      // createTask prunes (1002 -> 1001) and schedules the save.
+      racing.createTask(feature: 'trigger', modelId: 'm');
+      // First await covers the save that was scheduled before it; the mid-save
+      // mutation scheduled a second one, so await the chain again to let the
+      // repair save start (and capture the first save's box contents).
+      await racing.persistenceComplete;
+      await racing.persistenceComplete;
+
+      final writtenByFirstSave = box.storeAtSecondClear;
+      expect(writtenByFirstSave, isNotNull,
+          reason: 'the second save must have started');
+      // The task created mid-save is legitimately written by the repair save,
+      // not the first one; every task that existed when the first save started
+      // and survived its mutation must already be on disk.
+      final expectedInFirstSave =
+          racing.tasks.where((t) => t.id != lateTaskId).toList();
+      expect(expectedInFirstSave, isNotEmpty);
+      for (final task in expectedInFirstSave) {
+        expect(
+          writtenByFirstSave!.containsKey(task.id),
+          isTrue,
+          reason: 'task ${task.id} survived in memory but was skipped '
+              'by the in-progress save',
+        );
+      }
+    });
   });
+}
+
+/// Hand-written fake Hive box for the task-manager save/reconcile tests.
+///
+/// [put] records every write and lets the test run code exactly between two
+/// of the save loop's awaits; [clear] captures the box contents when the
+/// second save starts, so a test can inspect what the first save wrote
+/// before the repair save overwrites it.
+class _RecordingBox implements Box<dynamic> {
+  final Map<dynamic, dynamic> store = {};
+  void Function(int putNumber)? onPut;
+  Map<dynamic, dynamic>? storeAtSecondClear;
+  int _putsSinceClear = 0;
+  int _clears = 0;
+
+  @override
+  String get name => 'recording-box';
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  String? get path => null;
+
+  @override
+  bool get lazy => false;
+
+  @override
+  Iterable<dynamic> get keys => store.keys;
+
+  @override
+  int get length => store.length;
+
+  @override
+  bool get isEmpty => store.isEmpty;
+
+  @override
+  bool get isNotEmpty => store.isNotEmpty;
+
+  @override
+  dynamic keyAt(int index) => store.keys.elementAt(index);
+
+  @override
+  Stream<BoxEvent> watch({dynamic key}) => const Stream<BoxEvent>.empty();
+
+  @override
+  bool containsKey(dynamic key) => store.containsKey(key);
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    _putsSinceClear++;
+    store[key] = value;
+    onPut?.call(_putsSinceClear);
+  }
+
+  @override
+  Future<int> clear() async {
+    _clears++;
+    if (_clears == 2) {
+      storeAtSecondClear = Map<dynamic, dynamic>.of(store);
+    }
+    final removed = store.length;
+    store.clear();
+    _putsSinceClear = 0;
+    return removed;
+  }
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) =>
+      store[key] ?? defaultValue;
+
+  @override
+  dynamic getAt(int index) => store.values.elementAt(index);
+
+  @override
+  Iterable<dynamic> get values => store.values;
+
+  @override
+  Iterable<dynamic> valuesBetween({dynamic startKey, dynamic endKey}) =>
+      const [];
+
+  @override
+  Map<dynamic, dynamic> toMap() => Map<dynamic, dynamic>.of(store);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

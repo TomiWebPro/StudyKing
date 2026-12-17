@@ -303,6 +303,32 @@ void main() {
         expect(a == b, isFalse);
       });
 
+      test('== deep-compares topicsCovered across distinct list instances', () {
+        final a = TutorMetadata(topicsCovered: ['A', 'B']);
+        final b = TutorMetadata(topicsCovered: ['A', 'B']);
+        expect(identical(a.topicsCovered, b.topicsCovered), isFalse);
+        expect(a == b, isTrue);
+        expect(a.hashCode, b.hashCode);
+      });
+
+      test('== detects differing topicsCovered element with same length', () {
+        final a = TutorMetadata(topicsCovered: ['A', 'B']);
+        final b = TutorMetadata(topicsCovered: ['A', 'C']);
+        expect(a == b, isFalse);
+      });
+
+      test('equals its serialization round-trip with non-empty topicsCovered', () {
+        final original = TutorMetadata(
+          topicTitle: 'Algebra',
+          topicsCovered: ['T1', 'T2'],
+          totalMessages: 10,
+        );
+        final restored = TutorMetadata.fromJson(original.toJson());
+        expect(identical(original.topicsCovered, restored.topicsCovered), isFalse);
+        expect(restored, original);
+        expect(restored.hashCode, original.hashCode);
+      });
+
       test('== detects differing totalMessages', () {
         final a = TutorMetadata(totalMessages: 1);
         final b = TutorMetadata(totalMessages: 2);

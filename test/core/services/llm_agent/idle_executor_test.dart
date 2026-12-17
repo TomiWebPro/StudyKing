@@ -600,6 +600,69 @@ void main() {
     });
   });
 
+  group('IdleExecutor portal retry ownership (#2127)', () {
+    test('retryTask re-runs a failed prep task through its idle owner',
+        () async {
+      final manager = LlmTaskManager();
+      final executor = IdleExecutor(llmTaskManager: manager);
+      Future<void>? retryFuture;
+      manager.onRetry = (task) =>
+          retryFuture = executor.retryOwnedTask(task);
+
+      var runs = 0;
+      await executor.enqueuePrepTool(
+        'retryable prep',
+        () async {
+          runs++;
+          return runs == 1
+              ? {'success': false, 'error': 'transient failure'}
+              : {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'background',
+        taskType: 'background',
+      );
+
+      final failed = manager.tasks.single;
+      expect(failed.status, LlmTaskStatus.failed);
+      expect(failed.sourceId, executor.queue.single.id,
+          reason: 'the parent LlmTask must point back at its idle owner');
+
+      manager.retryTask(failed.id);
+      // retryTask hands the task to the executor; await that retry path so
+      // the re-run completes deterministically.
+      await retryFuture;
+
+      expect(runs, 2, reason: 'Retry must actually re-run the work');
+      expect(
+        manager.tasks.where((t) => t.status == LlmTaskStatus.queued),
+        isEmpty,
+        reason: 'Retry must never leave a dead queued task behind',
+      );
+      expect(executor.queue.single.isCompleted, isTrue);
+      executor.dispose();
+    });
+
+    test('retryOwnedTask ignores a task with no idle owner', () async {
+      final manager = LlmTaskManager();
+      final executor = IdleExecutor(llmTaskManager: manager);
+
+      await executor.retryOwnedTask(LlmTask(
+        id: 'task_orphan',
+        feature: 'chat',
+        modelId: 'm',
+        status: LlmTaskStatus.failed,
+        startTime: DateTime.now(),
+        sourceId: 'idle_missing',
+      ));
+
+      expect(executor.queue, isEmpty, reason: 'an unknown owner is never guessed');
+      expect(manager.tasks, isEmpty,
+          reason: 'no LlmTask may be created for an unowned retry');
+      executor.dispose();
+    });
+  });
+
   group('IdleExecutor per-subject opt-in enforcement', () {
     // Mirrors a PrepBudget whose disabledSubjects contains only 'chemistry':
     // the predicate returns true (enabled) for every subject except chemistry.
@@ -2662,4 +2725,11 @@ class MutableFakePrepBudgetService extends PrepBudgetService {
 
   @override
   int remainingFor(PrepCategory category) => remainingForValue;
+
+  // The executor takes an atomic reservation (issue #1933), so the toggle
+  // must gate the reservation too: false simulates an exhausted cap, true
+  // delegates to the real ledger-backed reserve on the empty test meter.
+  @override
+  PrepReservation? tryReserve(PrepCategory category, int tokens) =>
+      canSpendValue ? super.tryReserve(category, tokens) : null;
 }

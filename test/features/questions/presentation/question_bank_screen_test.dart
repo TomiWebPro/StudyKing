@@ -10,6 +10,7 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/answer_validation_service.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider, sourceRepositoryProvider;
@@ -1908,6 +1909,77 @@ void main() {
       expect(stored.single.explanation, 'Keep me');
     });
 
+    testWidgets('changing difficulty clears the stale difficultyText (#2571)',
+        (tester) async {
+      final stored = [
+        Question(
+          id: 'diff-q',
+          text: 'What is 2+2?',
+          type: QuestionType.singleChoice,
+          difficulty: 1,
+          difficultyText: 'Easy (from ingestion)',
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['3', '4'],
+          markscheme: Markscheme(correctAnswer: '4'),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('What is 2+2?'));
+      await tester.pumpAndSettle();
+
+      final dropdowns = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(DropdownButton<String>),
+      );
+      // subject(0), topic(1), type(2), difficulty(3)
+      await tester.ensureVisible(dropdowns.at(3));
+      await tester.tap(dropdowns.at(3));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hard').last);
+      await tester.pumpAndSettle();
+
+      await tapSave(tester);
+
+      expect(stored.single.difficulty, 3);
+      expect(stored.single.difficultyText, isNull);
+    });
+
+    testWidgets('unchanged difficulty keeps the ingested difficultyText (#2571)',
+        (tester) async {
+      final stored = [
+        Question(
+          id: 'diff-q2',
+          text: 'What is 3+3?',
+          type: QuestionType.singleChoice,
+          difficulty: 1,
+          difficultyText: 'Easy (from ingestion)',
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['5', '6'],
+          markscheme: Markscheme(correctAnswer: '6'),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('What is 3+3?'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_dialogField('Question text'), 'What is 3+3 (edited)?');
+      await tester.pump();
+
+      await tapSave(tester);
+
+      expect(stored.single.difficulty, 1);
+      expect(stored.single.difficultyText, 'Easy (from ingestion)');
+    });
+
     testWidgets('multi-choice correct options are preloaded and survive save (#1003)',
         (tester) async {
       final stored = [multiChoiceQuestion()];
@@ -2064,6 +2136,114 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Create Question'), findsNothing);
       expect(stored, hasLength(1));
+    });
+  });
+
+  group('QuestionBankScreen - edit preserves markscheme detail (#2178)', () {
+    Question stepQuestion() => Question(
+          id: 'step-q',
+          text: 'Solve x + 2 = 5 showing your steps',
+          type: QuestionType.stepByStep,
+          difficulty: 1,
+          subjectId: 'sub1',
+          topicId: 't1',
+          markscheme: Markscheme(
+            questionId: 'step-q',
+            correctAnswer: 'x = 3',
+            acceptableAnswers: const ['3'],
+            explanation: 'Subtract 2 from both sides',
+            markschemePoints: 3,
+            steps: [
+              MarkSchemeStep(
+                stepNumber: '1',
+                requiredAnswer: 'x + 2 = 5',
+                points: 1,
+                description: 'Write the equation',
+              ),
+              MarkSchemeStep(
+                stepNumber: '2',
+                requiredAnswer: 'x = 3',
+                points: 2,
+                description: 'Subtract 2 from both sides',
+              ),
+            ],
+          ),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        );
+
+    testWidgets(
+        'editing only the difficulty keeps steps, points, explanation and questionId',
+        (tester) async {
+      final stored = [stepQuestion()];
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(stored),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Solve x + 2 = 5 showing your steps'));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Question'), findsOneWidget);
+
+      // Subject, topic, type, difficulty (sources dropdown absent: none set).
+      await _chooseDialogDropdown(tester, 3, 'Hard');
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      final saved = stored.single;
+      expect(saved.difficulty, 3);
+      final markscheme = saved.markscheme!;
+      expect(markscheme.questionId, 'step-q');
+      expect(markscheme.correctAnswer, 'x = 3');
+      expect(markscheme.acceptableAnswers, ['3']);
+      expect(markscheme.explanation, 'Subtract 2 from both sides');
+      expect(markscheme.markschemePoints, 3);
+      expect(markscheme.steps.map((s) => s.requiredAnswer).toList(),
+          ['x + 2 = 5', 'x = 3']);
+      // Still graded by the preserved steps after the edit.
+      final validation = QuestionAnswerValidator.validateStepByStep(
+        'x + 2 = 5 then x = 3',
+        markscheme,
+        messages: ValidationMessages.english,
+      );
+      expect(validation.isCorrect, isTrue);
+    });
+
+    testWidgets('editing the answer key keeps the stored steps', (tester) async {
+      final stored = [stepQuestion()];
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(stored),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Solve x + 2 = 5 showing your steps'));
+      await tester.pumpAndSettle();
+
+      final answerField = _dialogField('Correct Answer');
+      expect(answerField, findsOneWidget);
+      await tester.enterText(answerField, 'x = 3 (final)');
+      await tester.pump();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      final markscheme = stored.single.markscheme!;
+      expect(markscheme.correctAnswer, 'x = 3 (final)');
+      expect(markscheme.steps, hasLength(2));
+      expect(markscheme.markschemePoints, 3);
+      expect(markscheme.questionId, 'step-q');
     });
   });
 

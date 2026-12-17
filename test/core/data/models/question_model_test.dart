@@ -685,6 +685,26 @@ void main() {
         expect(copy.nextReview, now);
       });
 
+      test('clearDifficultyText clears the stored label (#2571)', () {
+        final question = Question(
+          id: 'q-1',
+          text: 'Text',
+          type: QuestionType.singleChoice,
+          subjectId: 's1',
+          topicId: 't1',
+          difficulty: 1,
+          difficultyText: 'easy',
+          createdAt: now,
+          updatedAt: now,
+        );
+        final copy = question.copyWith(
+          difficulty: 3,
+          clearDifficultyText: true,
+        );
+        expect(copy.difficulty, 3);
+        expect(copy.difficultyText, isNull);
+      });
+
       test('updates updatedAt', () {
         final later = DateTime(2026, 6, 1);
         final question = Question(

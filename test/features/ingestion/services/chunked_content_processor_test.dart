@@ -90,6 +90,34 @@ void main() {
       expect(numberHeadings.any((c) => c.heading!.contains('2.3')), isTrue);
     });
 
+    test('hard-splits a single long section to the per-chunk ceiling (#2335)',
+        () {
+      final textbookText = '# Chapter 1\n'
+          '${'a' * 9000}'
+          '\n# Chapter 2\n'
+          'short';
+
+      final chunks = processor.splitIntoChunks(textbookText);
+
+      expect(chunks.length, greaterThan(2));
+      for (var i = 0; i < chunks.length; i++) {
+        expect(chunks[i].chunkIndex, i);
+        expect(
+          chunks[i].text.length,
+          lessThanOrEqualTo(ChunkedContentProcessor.maxCharsPerChunk),
+          reason: 'chunk $i exceeds the ceiling',
+        );
+      }
+      // Order/content preserved and heading metadata kept per piece.
+      expect(chunks.map((c) => c.text).join(), contains('a' * 9000));
+      expect(chunks.first.heading, contains('Chapter 1'));
+      expect(
+        chunks.any((c) => c.heading?.contains('Chapter 2') ?? false),
+        isTrue,
+      );
+      expect(chunks.last.text, contains('short'));
+    });
+
     test('does not split on decimal value at start of prose paragraph', () {
       final content = 'C' * 1500;
       final textbookText = 'The value of pi is approximately 3.14 in math.\n\n'
@@ -128,6 +156,60 @@ void main() {
 
       expect(result.topicId, 'Biology');
       expect(result.confidence, 1.0);
+    });
+
+    test('failed chunks count against confidence (#2337)', () async {
+      final processor = ChunkedContentProcessor(
+        llmService: _ContentBasedLlmService({'good chunk': 'Biology'}),
+        localeName: 'en',
+        maxRetryAttempts: 0,
+        retryInitialDelay: Duration.zero,
+      );
+      final chunks = [
+        SourceChunk(chunkIndex: 0, text: 'good chunk'),
+        ...List.generate(
+          9,
+          (i) => SourceChunk(chunkIndex: i + 1, text: 'bad chunk $i'),
+        ),
+      ];
+
+      final result = await processor.classifyChunks(
+        chunks: chunks,
+        possibleTopics: ['Biology', 'Chemistry'],
+        modelId: 'm',
+        subjectId: '',
+      );
+
+      expect(result.topicId, 'Biology');
+      // Only 1 of 10 chunks voted, so confidence must be low, not 1.0.
+      expect(result.confidence, closeTo(0.1, 1e-9));
+      expect(processor.failedChunkCount, 9);
+    });
+
+    test('vote ties resolve deterministically by topic name (#2337)', () async {
+      final processor = ChunkedContentProcessor(
+        llmService: _ContentBasedLlmService({
+          'chem chunk': 'Chemistry',
+          'bio chunk': 'Biology',
+        }),
+        localeName: 'en',
+        maxRetryAttempts: 0,
+        retryInitialDelay: Duration.zero,
+      );
+      final chunks = [
+        SourceChunk(chunkIndex: 0, text: 'chem chunk'),
+        SourceChunk(chunkIndex: 1, text: 'bio chunk'),
+      ];
+
+      final result = await processor.classifyChunks(
+        chunks: chunks,
+        possibleTopics: ['Biology', 'Chemistry'],
+        modelId: 'm',
+        subjectId: '',
+      );
+
+      expect(result.topicId, 'Biology');
+      expect(result.confidence, closeTo(0.5, 1e-9));
     });
 
     test('returns empty topic when the LLM fails', () async {
@@ -517,5 +599,40 @@ class _RetryingLlmService extends LlmService {
       return Result.failure('rate limited');
     }
     return Result.success('Biology');
+  }
+}
+
+/// Fake LLM that succeeds with a scripted response when the prompt
+/// contains the mapped marker, and fails otherwise. Lets a test make
+/// exactly some chunks classify and the rest fail (#2337).
+class _ContentBasedLlmService extends LlmService {
+  final Map<String, String> responsesByMarker;
+
+  _ContentBasedLlmService(this.responsesByMarker)
+      : super(config: const LlmConfiguration(
+          provider: LlmProvider.ollama,
+          apiKey: 'k',
+          baseUrl: '',
+          model: 'm',
+        ));
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    for (final entry in responsesByMarker.entries) {
+      if (message.contains(entry.key)) {
+        return Result.success(entry.value);
+      }
+    }
+    return Result.failure('llm down for this chunk');
   }
 }

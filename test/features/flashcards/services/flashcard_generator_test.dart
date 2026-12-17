@@ -121,6 +121,136 @@ void main() {
       expect(result.data?.first.front, 'Formula?');
     });
 
+    test('fails when the flashcards key is not a list', () async {
+      final llm = _FakeLlmService(
+        responseJson: '{"flashcards": "not a list"}',
+      );
+      final generator = FlashcardGenerator(
+        llmService: llm,
+        flashcardRepository: repo,
+      );
+
+      final result = await generator.generateFlashcards(
+        content: 'Content.',
+        sourceId: 'src_1',
+        topicId: 'topic_1',
+        subjectId: 'sub_1',
+        modelId: 'test-model',
+      );
+
+      expect(result.isFailure, isTrue,
+          reason: 'a malformed wrapper must not look like zero cards');
+      expect(result.data, isNull);
+      expect(result.error, contains('not a JSON array'));
+      expect(result.error, isNot(contains('No valid flashcards')));
+    });
+
+    test('fails when the wrapper has no flashcards key', () async {
+      final llm = _FakeLlmService(responseJson: '{"cards": []}');
+      final generator = FlashcardGenerator(
+        llmService: llm,
+        flashcardRepository: repo,
+      );
+
+      final result = await generator.generateFlashcards(
+        content: 'Content.',
+        sourceId: 'src_1',
+        topicId: 'topic_1',
+        subjectId: 'sub_1',
+        modelId: 'test-model',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('missing "flashcards"'));
+    });
+
+    test('normalises a map of flashcard items', () async {
+      final llm = _FakeLlmService(
+        responseJson:
+            '{"flashcards": {"a": {"front": "Q1", "back": "A1"}, "b": {"front": "Q2", "back": "A2"}}}',
+      );
+      final generator = FlashcardGenerator(
+        llmService: llm,
+        flashcardRepository: repo,
+      );
+
+      final result = await generator.generateFlashcards(
+        content: 'Content.',
+        sourceId: 'src_1',
+        topicId: 'topic_1',
+        subjectId: 'sub_1',
+        modelId: 'test-model',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.length, 2);
+    });
+
+    test('normalises a single flat flashcard map', () async {
+      final llm = _FakeLlmService(
+        responseJson: '{"flashcards": {"front": "Only Q", "back": "Only A"}}',
+      );
+      final generator = FlashcardGenerator(
+        llmService: llm,
+        flashcardRepository: repo,
+      );
+
+      final result = await generator.generateFlashcards(
+        content: 'Content.',
+        sourceId: 'src_1',
+        topicId: 'topic_1',
+        subjectId: 'sub_1',
+        modelId: 'test-model',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.length, 1);
+      expect(result.data?.first.front, 'Only Q');
+    });
+
+    test('empty flashcards list is a parse success but generation fails', () async {
+      final llm = _FakeLlmService(responseJson: '{"flashcards": []}');
+      final generator = FlashcardGenerator(
+        llmService: llm,
+        flashcardRepository: repo,
+      );
+
+      final result = await generator.generateFlashcards(
+        content: 'Content.',
+        sourceId: 'src_1',
+        topicId: 'topic_1',
+        subjectId: 'sub_1',
+        modelId: 'test-model',
+      );
+
+      // The decode itself succeeds with 0 items; producing no cards is a
+      // failure of the generation contract, not a silent empty success.
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('No valid flashcards'));
+    });
+
+    test('decodes prose-wrapped flashcards', () async {
+      final llm = _FakeLlmService(
+        responseJson:
+            'Here are your flashcards:\n```json\n[{"front": "Q1", "back": "A1"}]\n```\nHope this helps!',
+      );
+      final generator = FlashcardGenerator(
+        llmService: llm,
+        flashcardRepository: repo,
+      );
+
+      final result = await generator.generateFlashcards(
+        content: 'Content.',
+        sourceId: 'src_1',
+        topicId: 'topic_1',
+        subjectId: 'sub_1',
+        modelId: 'test-model',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.length, 1);
+    });
+
     test('skips flashcards with empty front or back', () async {
       final flashcardsJson = '''[
         {"front": "Valid?", "back": "Yes"},
@@ -177,10 +307,32 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(result.data?.length, 2);
       expect(
-        records.any((r) => r.contains('malformed flashcard item')),
+        records.any((r) => r.contains('malformed item')),
         isTrue,
         reason: 'expected a warning to be logged for the skipped item',
       );
+    });
+
+    test('fails when every item is malformed', () async {
+      final llm = _FakeLlmService(
+        responseJson: '["not a card", {"front": "", "back": "A"}]',
+      );
+      final generator = FlashcardGenerator(
+        llmService: llm,
+        flashcardRepository: repo,
+      );
+
+      final result = await generator.generateFlashcards(
+        content: 'Content.',
+        sourceId: 'src_1',
+        topicId: 'topic_1',
+        subjectId: 'sub_1',
+        modelId: 'test-model',
+      );
+
+      expect(result.isFailure, isTrue,
+          reason: 'all-malformed items must not become an empty success');
+      expect(result.data, isNull);
     });
 
     test('returns failure on invalid JSON', () async {

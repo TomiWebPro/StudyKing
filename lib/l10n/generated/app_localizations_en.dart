@@ -12,6 +12,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get lessonsLoadFailed => 'Could not load lessons.';
 
   @override
+  String get topicsLoadFailed => 'Could not load topics.';
+
+  @override
   String get lessonStatusesLoadFailed => 'Could not load lesson progress.';
 
   @override
@@ -932,6 +935,37 @@ class AppLocalizationsEn extends AppLocalizations {
   String get importSuccess => 'Data restored successfully';
 
   @override
+  String importRestoredRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count records restored',
+      one: '1 record restored',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String importSkippedRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count records skipped',
+      one: '1 record skipped',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get importNothingRestored =>
+      'Nothing was restored: every selected record was skipped.';
+
+  @override
+  String clearStudyDataFailed(String error) {
+    return 'Could not clear study data: $error';
+  }
+
+  @override
   String get importFailed => 'Failed to restore data';
 
   @override
@@ -1594,6 +1628,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sessionDeleted => 'Session deleted';
 
   @override
+  String get sessionRunningCannotDelete =>
+      'This session is still running. Stop the timer before deleting it.';
+
+  @override
   String get undo => 'Undo';
 
   @override
@@ -1947,6 +1985,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get performanceMetrics => 'Performance Metrics';
+
+  @override
+  String get studyTimeBySubject => 'Study Time by Subject';
+
+  @override
+  String get noStudyTimeRecorded => 'No study time recorded yet';
 
   @override
   String daysCount(int count) {
@@ -2606,6 +2650,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get mentorReschedulePrompt =>
       '\nWould you like to reschedule any of these?';
+
+  @override
+  String get mentorPlanningWhichLesson =>
+      'Which lesson do you mean? Please tell me the topic or time of the lesson you want to change:';
 
   @override
   String mentorRecentSessionOnDate(String date) {
@@ -4187,6 +4235,24 @@ class AppLocalizationsEn extends AppLocalizations {
       'I was unable to schedule the lesson. Please try again or check your planner.';
 
   @override
+  String mentorScheduleFailWithReason(String reason) {
+    return 'I couldn\'t schedule the lesson: $reason';
+  }
+
+  @override
+  String mentorScheduleCapExceeded(int cap, int planned) {
+    return 'I couldn\'t book the lesson: it would exceed your $cap-minute daily study cap ($planned minutes are already planned for that day). Try a shorter lesson or another day.';
+  }
+
+  @override
+  String get mentorSchedulePickTopic => 'Topic for this lesson';
+
+  @override
+  String mentorScheduleTopicNotFound(String topic) {
+    return 'I couldn\'t find a topic called \"$topic\", so I haven\'t booked anything. Please pick one of your existing topics and try again.';
+  }
+
+  @override
   String toolScheduleLessonResult(String topicTitle) {
     return 'Lesson scheduled: $topicTitle';
   }
@@ -4572,6 +4638,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String lessonTimeStatus(String topicId, String time, String completedSuffix) {
     return '$topicId, $time$completedSuffix';
+  }
+
+  @override
+  String lessonDateTime(String date, String time) {
+    return '$date, $time';
   }
 
   @override
@@ -5792,6 +5863,22 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get dependencyCycleBlocked =>
+      'Cannot save: this would create a circular dependency.';
+
+  @override
+  String prerequisiteCycleHidden(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count topics are hidden because they already depend on this topic.',
+      one: '1 topic is hidden because it already depends on this topic.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get deleteTopicTitle => 'Delete Topic';
 
   @override
@@ -6759,6 +6846,15 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not read this file. Make sure it\'s a valid PDF or document.';
 
   @override
+  String get pipelineErrorDuplicate =>
+      'This content was already uploaded. It was not uploaded again.';
+
+  @override
+  String pipelineErrorDuplicateTitle(String title) {
+    return 'This content was already uploaded as \"$title\". It was not uploaded again.';
+  }
+
+  @override
   String get pipelineStageExtracting => 'Extracting text from content...';
 
   @override
@@ -6981,6 +7077,14 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get generateFlashcardsFromContentHint =>
       'Create flip cards for spaced-repetition review';
+
+  @override
+  String get generateSlideDecksFromContent =>
+      'Generate slide deck from this content';
+
+  @override
+  String get generateSlideDecksFromContentHint =>
+      'Creates a chapter-by-chapter slide deck from this material';
 
   @override
   String get aiProvider => 'AI Provider';

@@ -503,6 +503,7 @@ void main() {
     late _FakeAttemptRepo2 fakeAttemptRepo;
     late _FakeQuestionRepo2 fakeQuestionRepo;
     late _FakeLlmAnswerEvaluator fakeEvaluator;
+    late _FakeQMasteryRepo fakeQMasteryRepo;
     late MasteryRecorder recorder;
 
     Question buildRichQuestion(QuestionType type) => Question(
@@ -520,7 +521,9 @@ void main() {
         );
 
     setUp(() {
-      fakeMasteryGraph = _FakeMasteryGraphSvc();
+      fakeQMasteryRepo = _FakeQMasteryRepo();
+      fakeMasteryGraph =
+          _FakeMasteryGraphSvc(questionMasteryRepo: fakeQMasteryRepo);
       fakeEngine = _FakeSrEngine();
       fakeAttemptRepo = _FakeAttemptRepo2();
       fakeQuestionRepo = _FakeQuestionRepo2();
@@ -561,7 +564,7 @@ void main() {
       expect(fakeAttemptRepo.attempts, isEmpty);
       expect(fakeMasteryGraph.lastIsCorrect, isNull);
       expect(fakeEngine.scheduleReviewCallCount, 0);
-      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
+      expect(fakeMasteryGraph.lastSm2NextReview, isNull);
       final saved = await fakeQuestionRepo.get('q-rich');
       expect(saved.data?.nextReview, isNull);
       expect(saved.data?.srDataJson, isNull);
@@ -617,7 +620,7 @@ void main() {
       expect(fakeAttemptRepo.attempts, isEmpty);
       expect(fakeMasteryGraph.lastIsCorrect, isNull);
       expect(fakeEngine.scheduleReviewCallCount, 0);
-      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
+      expect(fakeMasteryGraph.lastSm2NextReview, isNull);
       final saved = await fakeQuestionRepo.get('q-rich');
       expect(saved.data?.nextReview, isNull);
       expect(saved.data?.srDataJson, isNull);
@@ -644,7 +647,7 @@ void main() {
       expect(fakeAttemptRepo.attempts, isEmpty);
       expect(fakeMasteryGraph.lastIsCorrect, isNull);
       expect(fakeEngine.scheduleReviewCallCount, 0);
-      expect(fakeQMasteryRepo.lastUpdatedState, isNull);
+      expect(fakeMasteryGraph.lastSm2NextReview, isNull);
       final saved = await fakeQuestionRepo.get('q-rich');
       expect(saved.data?.nextReview, isNull);
       expect(saved.data?.srDataJson, isNull);
@@ -965,6 +968,110 @@ void main() {
       expect(sharedTopicRepo.store['s1_t1']!.totalAttempts, 1);
     });
   });
+
+  group('MasteryRecorder - variant family concept mastery (#2100)', () {
+    late _SharedQuestionMasteryRepo qmsRepo;
+    late _SharedTopicMasteryRepo topicRepo;
+    late _FakeQuestionRepo2 questionRepo;
+    late _FakeAttemptRepo2 attemptRepo;
+    late MasteryRecorder recorder;
+
+    Question familyQuestion(String id, DateTime createdAt) => Question(
+          id: id,
+          text: 'Variant $id?',
+          type: QuestionType.singleChoice,
+          subjectId: 'sub1',
+          topicId: 't1',
+          variantGroupId: 'g1',
+          createdAt: createdAt,
+          updatedAt: createdAt,
+        );
+
+    setUp(() {
+      qmsRepo = _SharedQuestionMasteryRepo();
+      topicRepo = _SharedTopicMasteryRepo();
+      questionRepo = _FakeQuestionRepo2();
+      attemptRepo = _FakeAttemptRepo2();
+      recorder = MasteryRecorder(
+        masteryGraphService: MasteryGraphService(
+          masteryStateRepo: topicRepo,
+          questionMasteryRepo: qmsRepo,
+        ),
+        srEngine: SpacedRepetitionEngine(),
+        attemptRepo: attemptRepo,
+        questionRepo: questionRepo,
+      );
+    });
+
+    Future<void> seedFamily() async {
+      await questionRepo.save(
+          'base', familyQuestion('base', DateTime(2026, 1, 1)));
+      await questionRepo.save('v1', familyQuestion('v1', DateTime(2026, 1, 2)));
+      await questionRepo.save('v2', familyQuestion('v2', DateTime(2026, 1, 3)));
+    }
+
+    Future<Result<void>> answer(String questionId) => recorder.recordAttempt(
+          studentId: 's1',
+          questionId: questionId,
+          subjectId: 'sub1',
+          topicId: 't1',
+          isCorrect: true,
+          timeSpentMs: 5000,
+          confidence: 4,
+          userAnswer: 'answer',
+          timestamp: DateTime(2026, 1, 10),
+        );
+
+    test('mastering all variants marks the concept mastered on the base question',
+        () async {
+      await seedFamily();
+      // The base was only ever answered wrong; the variants were passed.
+      qmsRepo.store['s1_base'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'base',
+        incorrectCount: 2,
+        lastAttempt: DateTime(2026, 1, 5),
+      );
+      qmsRepo.store['s1_v1'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'v1',
+        correctCount: 1,
+        lastAttempt: DateTime(2026, 1, 5),
+        masteryLevel: 0.8,
+      );
+      qmsRepo.store['s1_v2'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'v2',
+        correctCount: 1,
+        lastAttempt: DateTime(2026, 1, 5),
+        masteryLevel: 0.8,
+      );
+
+      final result = await answer('v2');
+
+      expect(result.isSuccess, isTrue, reason: result.error);
+      final base = qmsRepo.store['s1_base']!;
+      expect(base.masteryLevel, greaterThan(0.0));
+      expect(base.reviewUrgency, 0.0);
+    });
+
+    test('a partially attempted family stays unmastered', () async {
+      await seedFamily();
+      qmsRepo.store['s1_v1'] = QuestionMasteryState(
+        studentId: 's1',
+        questionId: 'v1',
+        correctCount: 1,
+        lastAttempt: DateTime(2026, 1, 5),
+        masteryLevel: 0.8,
+      );
+
+      final result = await answer('v1');
+
+      expect(result.isSuccess, isTrue, reason: result.error);
+      // Only one distinct variant demonstrated: the base is never marked.
+      expect(qmsRepo.store['s1_base'], isNull);
+    });
+  });
 }
 
 class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
@@ -1017,7 +1124,7 @@ class _FakeMasteryGraphSvc extends MasteryGraphService {
   DateTime? lastSm2NextReview;
   DateTime? lastNow;
 
-  _FakeMasteryGraphSvc() : super();
+  _FakeMasteryGraphSvc({super.questionMasteryRepo});
 
   @override
   Future<Result<void>> recordAttempt({
@@ -1036,6 +1143,24 @@ class _FakeMasteryGraphSvc extends MasteryGraphService {
     lastSm2NextReview = sm2NextReview;
     lastNow = now;
     if (shouldFail) return Result.failure('Mastery graph failure');
+    return Result.success(null);
+  }
+}
+
+/// Capturing question-mastery repo fake: records the last state passed to
+/// [updateQuestionMasteryState] so manual-review tests can assert that no
+/// question-mastery mutation was persisted (#863).
+class _FakeQMasteryRepo extends QuestionMasteryStateRepository {
+  QuestionMasteryState? lastUpdatedState;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<void>> updateQuestionMasteryState(
+    QuestionMasteryState state,
+  ) async {
+    lastUpdatedState = state;
     return Result.success(null);
   }
 }
@@ -1124,6 +1249,13 @@ class _FakeQuestionRepo2 extends QuestionRepository {
   Future<Result<List<Question>>> getAll() async => Result.success([]);
 
   @override
+  Future<Result<List<Question>>> getByVariantGroupId(String groupId) async {
+    return Result.success(
+      _questions.values.where((q) => q.variantGroupId == groupId).toList(),
+    );
+  }
+
+  @override
   Future<Result<Question?>> get(String id) async {
     return Result.success(_questions[id]);
   }
@@ -1173,6 +1305,15 @@ class _SharedQuestionMasteryRepo extends QuestionMasteryStateRepository {
     if (shouldFailUpdate) return Result.failure('QM update failed');
     store['${state.studentId}_${state.questionId}'] = state;
     return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<QuestionMasteryState>>> getAllForStudent(
+    String studentId,
+  ) async {
+    return Result.success(
+      store.values.where((s) => s.studentId == studentId).toList(),
+    );
   }
 }
 

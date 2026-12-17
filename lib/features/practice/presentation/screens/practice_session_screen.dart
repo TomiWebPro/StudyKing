@@ -47,6 +47,7 @@ import 'package:studyking/features/practice/presentation/widgets/mistake_review_
 import 'package:studyking/features/practice/services/question_type_localizer.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/clock.dart';
 
 /// Submitted answer state for one question, keyed by question id so
 /// Back/Next navigation restores that question's own answer, correctness
@@ -88,6 +89,8 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   late final DifficultyController _difficultyAdapter;
   late final TopicRepository _topicRepo;
   late final SourceRepository _sourceRepo;
+  late final Clock _clock;
+  bool _hasRecordedAdherence = false;
   List<Topic> _topics = [];
   List<Source> _sources = [];
   List<Question> _questions = [];
@@ -131,6 +134,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     _difficultyAdapter = DifficultyController();
     _topicRepo = ref.read(topicRepositoryProvider);
     _sourceRepo = ref.read(sourceRepositoryProvider);
+    _clock = ref.read(practiceClockProvider);
     final sessionRepo = ref.read(sessionRepositoryProvider);
     _sessionService = PracticeSessionService(
       sessionRepo: sessionRepo,
@@ -173,7 +177,15 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       }
 
       final result = await _questionRepo.getBySubject(widget.args.subjectId);
-      if (result.isFailure || result.data == null) {
+      if (result.isFailure) {
+        // A failed read is not an empty bank (#1659): offer an error with
+        // retry instead of the "No Questions Available" upload dialog.
+        if (!mounted) return;
+        AppErrorHandler.handleError(context, result.error ?? 'Questions Load failed', 'Questions Load',
+            retry: true, retryCallback: _retryLoadQuestions);
+        return;
+      }
+      if (result.data == null) {
         if (!mounted) return;
         setState(() => _questions = []);
         _showNoQuestionsDialog();
@@ -221,7 +233,13 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   Future<void> _loadOrderedQuestions() async {
     try {
       final result = await _questionRepo.getBySubject(widget.args.subjectId);
-      if (result.isFailure || result.data == null) {
+      if (result.isFailure) {
+        if (!mounted) return;
+        AppErrorHandler.handleError(context, result.error ?? 'Questions Load failed', 'Questions Load',
+            retry: true, retryCallback: _retryLoadQuestions);
+        return;
+      }
+      if (result.data == null) {
         if (!mounted) return;
         setState(() => _questions = []);
         _showNoQuestionsDialog();
@@ -256,7 +274,13 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   Future<void> _loadSrDueQuestions() async {
     try {
       final result = await _srService.getPracticeQuestions(widget.args.subjectId);
-      if (result.isFailure || result.data == null || result.data!.isEmpty) {
+      if (result.isFailure) {
+        if (!mounted) return;
+        AppErrorHandler.handleError(context, result.error ?? 'Questions Load failed', 'Questions Load',
+            retry: true, retryCallback: _retryLoadQuestions);
+        return;
+      }
+      if (result.data == null || result.data!.isEmpty) {
         if (!mounted) return;
         setState(() => _questions = []);
         _showNoQuestionsDialog();
@@ -311,7 +335,8 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     _isFeedbackVisible = false;
     _isCorrect = false;
     _currentConfidence = 3;
-    _questionStartTime = DateTime.now();
+    _questionStartTime = _clock.now();
+    _hasRecordedAdherence = false;
     _submittedByQuestionId.clear();
     _draftAnswerByQuestionId.clear();
     if (mounted) setState(() {});
@@ -402,12 +427,15 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
             content: Text(AppLocalizations.of(context)!.somethingWentWrong),
           ),
         );
+        // A non-gradable question must fail open (#2445): advance past it
+        // so the student is never trapped with no forward control.
+        _nextQuestion();
       }
       return;
     }
     final isCorrect = _validateAnswer(question, _currentAnswer!);
     final timeSpentMs = _questionStartTime != null
-        ? DateTime.now().difference(_questionStartTime!).inMilliseconds
+        ? _clock.now().difference(_questionStartTime!).inMilliseconds
         : 0;
     final userAnswer = _currentAnswer!;
 
@@ -539,7 +567,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       _currentConfidence = 3;
     }
     _isSubmitting = false;
-    _questionStartTime = DateTime.now();
+    _questionStartTime = _clock.now();
   }
 
   void _nextQuestion() {
@@ -635,6 +663,23 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       subjectId: widget.args.subjectId,
       after: _sessionService.sessionStartTime,
     );
+    if (mistakesResult.isFailure) {
+      // A failed lookup is not "no mistakes": surface it and stay on
+      // the session (return false) so a later Next tap retries the
+      // review instead of silently finalising without it.
+      _logger.w(
+        'Failed to load mistakes for review',
+        mistakesResult.error,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.somethingWentWrong),
+          ),
+        );
+      }
+      return false;
+    }
     final mistakes = mistakesResult.data ?? [];
     if (!mounted || mistakes.isEmpty) return true;
     final completer = Completer<bool>();
@@ -704,10 +749,14 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       _isSessionComplete = false;
       _sessionAutoSaved = false;
       _isSavingSession = false;
+      _hasRecordedAdherence = false;
       _currentAnswer = null;
       _isSubmitted = false;
       _isSubmitting = false;
       _isFeedbackVisible = false;
+      _isCorrect = false;
+      _currentConfidence = 3;
+      _questionStartTime = _clock.now();
     });
     _sessionService.startTimer();
   }
@@ -726,10 +775,14 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       _isSessionComplete = false;
       _sessionAutoSaved = false;
       _isSavingSession = false;
+      _hasRecordedAdherence = false;
       _currentAnswer = null;
       _isSubmitted = false;
       _isSubmitting = false;
       _isFeedbackVisible = false;
+      _isCorrect = false;
+      _currentConfidence = 3;
+      _questionStartTime = _clock.now();
     });
     _sessionService.startTimer();
   }
@@ -775,6 +828,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   }
 
   Future<void> _recordAdherence() async {
+    // Guarded like the save-once flag: a retry after a failed mistake
+    // lookup re-enters _completeSession and must not double-count.
+    if (_hasRecordedAdherence) return;
+    _hasRecordedAdherence = true;
     final elapsedMinutes = DateTime.now()
         .difference(_sessionService.sessionStartTime)
         .inMinutes;
@@ -845,6 +902,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       _isFeedbackVisible = false;
       _sessionAutoSaved = false;
       _isSavingSession = false;
+      _hasRecordedAdherence = false;
     });
     _loadQuestions();
     _sessionService.startTimer();

@@ -176,7 +176,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
   /// (`model`), so the pending flag keeps them out of the "Manual" bucket
   /// (agent_must_read.md §9; vision_next_term.md §4.3).
   bool _isAiGenerated(Question q) =>
-      q.model != null || q.validationStatus == ValidationStatus.pending;
+      q.model != null ||
+      q.validationStatus == ValidationStatus.pending ||
+      q.validationStatus == ValidationStatus.needsReview;
 
   bool _isChoiceType(String typeName) =>
       typeName == QuestionType.singleChoice.name ||
@@ -423,13 +425,32 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         ? await QuestionExportUtils.exportAsCsv(filtered)
         : await QuestionExportUtils.exportAsJson(filtered);
 
-    if (result.isSuccess && mounted) {
-      await QuestionExportUtils.shareFile(result.data!);
-    } else if (mounted) {
+    if (!mounted) return;
+    if (result.isFailure) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.exportFailed(result.error ?? ''))),
       );
+      return;
     }
+    final shareResult = await QuestionExportUtils.shareFile(
+      result.data!,
+      sharePositionOrigin: _sharePositionOrigin(),
+    );
+    if (shareResult.isFailure && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+      );
+    }
+  }
+
+  /// Anchor for the iPad share popover: the screen's global rect, or null
+  /// (the share utility then falls back to the screen center, #2205).
+  Rect? _sharePositionOrigin() {
+    final box = context.findRenderObject();
+    if (box is RenderBox && box.hasSize) {
+      return box.localToGlobal(Offset.zero) & box.size;
+    }
+    return null;
   }
 
   Future<void> _batchImportQuestions() async {
@@ -987,16 +1008,26 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       final correctOptions = (result['correctOptions'] as List<dynamic>?)?.cast<int>();
       final sourceIds = (result['sourceIds'] as List<dynamic>?)?.cast<String>() ?? selectedSourceIds.toList();
 
+      // Edit only the fields the dialog exposes on top of the stored
+      // markscheme: rebuilding it from scratch dropped steps, points,
+      // explanation and questionId, silently degrading step-based grading
+      // (#2178). The base also carries the question id when the stored scheme
+      // is missing or was itself persisted without one.
+      final storedMarkscheme = question.markscheme ??
+          Markscheme(questionId: question.id, correctAnswer: '');
       Markscheme? markscheme;
       if (correctOption != null && correctOption < options.length) {
-        markscheme = Markscheme(correctAnswer: options[correctOption]);
+        markscheme = storedMarkscheme.copyWith(
+          correctAnswer: options[correctOption],
+          acceptableAnswers: const [],
+        );
       } else if (correctOptions != null && correctOptions.isNotEmpty) {
         final correctTexts = correctOptions
             .where((i) => i < options.length)
             .map((i) => options[i])
             .toList();
         if (correctTexts.isNotEmpty) {
-          markscheme = Markscheme(
+          markscheme = storedMarkscheme.copyWith(
             correctAnswer: correctTexts.first,
             acceptableAnswers: correctTexts.skip(1).toList(),
           );
@@ -1004,7 +1035,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       } else {
         final correctText = (result['correctAnswerText'] as String?)?.trim() ?? '';
         if (correctText.isNotEmpty) {
-          markscheme = Markscheme(
+          markscheme = storedMarkscheme.copyWith(
             correctAnswer: correctText,
             acceptableAnswers: _parseAcceptableAnswers(
               result['acceptableAnswersText'] as String?,
@@ -1023,6 +1054,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
           orElse: () => question.type,
         ),
         difficulty: difficultyValue,
+        // The stored difficulty label belongs to the old difficulty; clear
+        // it when the difficulty changed so the display falls back to the
+        // numeric difficulty (#2571).
+        clearDifficultyText: difficultyValue != question.difficulty,
         options: options,
         sourceIds: sourceIds,
         markscheme: markscheme,
@@ -1117,9 +1152,16 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       );
       final options = remapped.options;
 
+      // Generate the id first so the markscheme carries the same questionId
+      // as the question it belongs to (the edit path preserves it, #2178).
+      final questionId = IdGenerator.generate('question');
+
       Markscheme? markscheme;
       if (remapped.correctOption != null && remapped.correctOption! < options.length) {
-        markscheme = Markscheme(correctAnswer: options[remapped.correctOption!]);
+        markscheme = Markscheme(
+          questionId: questionId,
+          correctAnswer: options[remapped.correctOption!],
+        );
       } else if (remapped.correctOptions.isNotEmpty) {
         final correctTexts = remapped.correctOptions
             .where((i) => i < options.length)
@@ -1127,6 +1169,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
             .toList();
         if (correctTexts.isNotEmpty) {
           markscheme = Markscheme(
+            questionId: questionId,
             correctAnswer: correctTexts.first,
             acceptableAnswers: correctTexts.skip(1).toList(),
           );
@@ -1145,6 +1188,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
           return;
         }
         markscheme = Markscheme(
+          questionId: questionId,
           correctAnswer: correctText,
           acceptableAnswers: _parseAcceptableAnswers(
             acceptableAnswersController.text,
@@ -1153,7 +1197,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       }
 
       final question = Question(
-        id: IdGenerator.generate('question'),
+        id: questionId,
         text: textController.text.trim(),
         subjectId: selectedSubjectId,
         topicId: TopicDropdown.validId(_allTopics, selectedSubjectId, selectedTopicId),
@@ -1674,7 +1718,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                                           _isAiGenerated(q) ? l10n.aiGenerated : l10n.manual,
                                                           theme,
                                                         ),
-                                                        if (q.validationStatus == ValidationStatus.pending)
+                                                        if (q.validationStatus == ValidationStatus.pending ||
+                                                            q.validationStatus == ValidationStatus.needsReview)
                                                           _smallChip(l10n.needsReview, theme, warning: true),
                                                       ],
                                                     ),
@@ -1695,7 +1740,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                                     value: 'variants',
                                                     child: Text(l10n.generateVariants),
                                                   ),
-                                                  if (q.validationStatus == ValidationStatus.pending)
+                                                  if (q.validationStatus == ValidationStatus.pending ||
+                                                      q.validationStatus == ValidationStatus.needsReview)
                                                     PopupMenuItem(
                                                       value: 'approve',
                                                       child: Text(l10n.approve),
