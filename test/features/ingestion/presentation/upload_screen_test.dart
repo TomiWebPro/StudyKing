@@ -1003,7 +1003,37 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
 
-        expect(find.text('Content uploaded successfully!'), findsOneWidget);
+        expect(find.text('Content uploaded successfully!'), findsWidgets);
+      });
+
+      // #1317: the success banner was reset in the same synchronous
+      // continuation that set it, so no frame ever rendered it.
+      testWidgets('success banner survives after the snackbars are gone (#1317)',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await enterTextAndSubmit(tester, title: 'Title', content: 'Content');
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        // The transient snackbar and the in-page banner both show it.
+        expect(find.text('Content uploaded successfully!'), findsWidgets);
+
+        // Dismiss the snackbars: only the in-page banner may remain.
+        tester
+            .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+            .clearSnackBars();
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Content uploaded successfully!'),
+          findsOneWidget,
+          reason: 'the success banner must stay after the snackbar expires',
+        );
+        expect(find.byIcon(Icons.check_circle), findsOneWidget);
       });
 
       testWidgets('shows error display container when pipeline fails',
@@ -1131,7 +1161,7 @@ void main() {
         pipeline.completer.complete();
         await tester.pump();
 
-        expect(find.text('Content uploaded successfully!'), findsOneWidget);
+        expect(find.text('Content uploaded successfully!'), findsWidgets);
       });
 
       testWidgets(
@@ -1222,7 +1252,7 @@ void main() {
         pipeline.gates.last.complete();
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
-        expect(find.text('Content uploaded successfully!'), findsOneWidget);
+        expect(find.text('Content uploaded successfully!'), findsWidgets);
       });
     });
 
