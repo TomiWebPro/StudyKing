@@ -5,6 +5,7 @@ import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/features/questions/data/adapters/question_adapter.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
 class _QuestionTypeAdapter extends TypeAdapter<QuestionType> {
   @override
@@ -207,6 +208,39 @@ void main() {
 
       expect(restored.validationStatus, ValidationStatus.pending);
       await box.close();
+    });
+
+    test('srDataJson lives at field 20 and a bad validationStatus index '
+        'decodes to pending (#334, #335)', () {
+      final adapter = QuestionAdapter();
+      final created = DateTime(2026, 5, 12);
+      const srDataJson = '{"repetitions":2,"easeFactor":2.5}';
+      final question = Question(
+        id: 'q-corrupt',
+        text: 'Corrupt frame',
+        type: QuestionType.essay,
+        subjectId: 'sub7',
+        topicId: 'top7',
+        createdAt: created,
+        updatedAt: created,
+        srDataJson: srDataJson,
+        validationStatus: ValidationStatus.approved,
+      );
+
+      final writeCache = <int, dynamic>{};
+      adapter.write(TestBinaryWriter(writeCache), question);
+
+      // Field 20 is the annotated srDataJson index in Question.
+      expect(writeCache[1 + 2 * 20], 20);
+      expect(writeCache[2 + 2 * 20], srDataJson);
+
+      corruptAdapterField(writeCache, 21, 999);
+
+      final restored = adapter.read(TestBinaryReader(writeCache));
+
+      expect(restored.id, 'q-corrupt');
+      expect(restored.srDataJson, srDataJson);
+      expect(restored.validationStatus, ValidationStatus.pending);
     });
   });
 }

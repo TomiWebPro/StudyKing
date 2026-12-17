@@ -699,5 +699,28 @@ void main() {
       expect(restored.completed, isFalse);
       expect(restored.status, SessionStatus.planned);
     });
+
+    test('out-of-range SessionType index decodes to practice (#335)', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
+        ..registerAdapter(SessionAdapter());
+      final adapter = SessionAdapter();
+
+      // Minimal frame: only the fields the adapter reads non-nullably.
+      final writer = BinaryWriterImpl(registry);
+      writer.writeByte(6);
+      writer.writeByte(0); writer.write('bad-type');
+      writer.writeByte(1); writer.write('student-1');
+      writer.writeByte(2); writer.write(null);
+      writer.writeByte(3); writer.write(null);
+      writer.writeByte(4); writer.write(999);
+      writer.writeByte(5); writer.write(DateTime(2025, 6, 15).millisecondsSinceEpoch);
+
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.id, 'bad-type');
+      expect(restored.type, SessionType.practice);
+    });
   });
 }

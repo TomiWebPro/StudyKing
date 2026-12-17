@@ -2,6 +2,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/adapters/datetime_codec.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/hive_type_ids.dart';
+import 'package:studyking/core/utils/enum_decode_utils.dart';
 
 class SessionAdapter extends TypeAdapter<Session> {
   @override
@@ -18,7 +19,12 @@ class SessionAdapter extends TypeAdapter<Session> {
       studentId: fields[1] as String,
       subjectId: fields[2] as String?,
       topicId: fields[3] as String?,
-      type: SessionType.values[fields[4] as int],
+      type: EnumDecodeUtils.enumAt(
+        SessionType.values,
+        fields[4],
+        fallback: SessionType.practice,
+        context: 'Session.type',
+      ),
       startTime: DateTimeCodec.decode(
         fields[5] as int,
         isUtc: fields[22] as bool? ?? false,
@@ -69,16 +75,25 @@ class SessionAdapter extends TypeAdapter<Session> {
     required bool completed,
     required bool hasEndTime,
   }) {
-    if (index != null && index >= 0 && index < SessionStatus.values.length) {
-      return SessionStatus.values[index];
-    }
     // Legacy records written before the status field existed have no
     // field 20. Derive the status from the persisted completed flag
     // (and end time) instead of defaulting to planned, which would make
-    // finished sessions reappear as scheduled lessons.
-    if (completed && hasEndTime) return SessionStatus.completed;
-    if (completed) return SessionStatus.inProgress;
-    return SessionStatus.planned;
+    // finished sessions reappear as scheduled lessons. The same fallback
+    // is used for an out-of-range index.
+    final SessionStatus fallback;
+    if (completed && hasEndTime) {
+      fallback = SessionStatus.completed;
+    } else if (completed) {
+      fallback = SessionStatus.inProgress;
+    } else {
+      fallback = SessionStatus.planned;
+    }
+    return EnumDecodeUtils.enumAt(
+      SessionStatus.values,
+      index,
+      fallback: fallback,
+      context: 'Session.status',
+    );
   }
 
   TutorMetadata _readTutorMetadata(Map fields) {

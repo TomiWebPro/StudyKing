@@ -1,5 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/adapters/datetime_codec.dart';
+import 'package:studyking/core/utils/enum_decode_utils.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 
 class ConversationMessageAdapter extends TypeAdapter<ConversationMessage> {
@@ -18,8 +19,18 @@ class ConversationMessageAdapter extends TypeAdapter<ConversationMessage> {
     return ConversationMessage(
       id: fields[0] as String,
       sessionId: fields[1] as String,
-      role: MessageRole.values[fields[2] as int],
-      type: MessageType.values[fields[3] as int],
+      role: EnumDecodeUtils.enumAt(
+        MessageRole.values,
+        fields[2],
+        fallback: MessageRole.system,
+        context: 'ConversationMessage.role',
+      ),
+      type: EnumDecodeUtils.enumAt(
+        MessageType.values,
+        fields[3],
+        fallback: MessageType.text,
+        context: 'ConversationMessage.type',
+      ),
       content: fields[4] as String,
       metadataJson: fields[5] as String?,
       timestamp: DateTimeCodec.decode(

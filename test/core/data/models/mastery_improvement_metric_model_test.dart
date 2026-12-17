@@ -190,7 +190,10 @@ void main() {
 
       expect(restored.studentId, isEmpty);
       expect(restored.previousAccuracy, 0.0);
-      expect(restored.previousLevel, MasteryLevel.expert);
+      // Documented fallback for corrupt enum indexes: the neutral first level,
+      // never a clamp to the last value (which would grant a corrupt record
+      // "expert") - see #565.
+      expect(restored.previousLevel, MasteryLevel.novice);
       expect(restored.currentLevel, MasteryLevel.novice);
     });
 
@@ -261,8 +264,10 @@ void main() {
         'currentLevel': 999,
       });
 
+      // Out-of-range indexes decode to the documented neutral fallback
+      // instead of clamping - a corrupt record must not claim "expert" (#565).
       expect(restored.previousLevel, MasteryLevel.novice);
-      expect(restored.currentLevel, MasteryLevel.values.last);
+      expect(restored.currentLevel, MasteryLevel.novice);
     });
 
     test('fromJson accepts a DateTime instance and malformed date', () {

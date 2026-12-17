@@ -106,5 +106,26 @@ void main() {
       expect(EvaluationStepAdapter() == EvaluationStepAdapter(), isTrue);
       expect(EvaluationStepAdapter() == Object(), isFalse);
     });
+
+    test('out-of-range evaluationType index decodes to exactMatch (#335)', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(QuestionEvaluationAdapter());
+      final adapter = QuestionEvaluationAdapter();
+
+      // Minimal frame: questionId, correctAnswer, acceptableAnswers and the
+      // (corrupt) evaluationType index.
+      final writer = BinaryWriterImpl(registry);
+      writer.writeByte(4);
+      writer.writeByte(0); writer.write('q1');
+      writer.writeByte(1); writer.write('A');
+      writer.writeByte(2); writer.write(null);
+      writer.writeByte(3); writer.write(999);
+
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.questionId, 'q1');
+      expect(restored.evaluationType, EvaluationType.exactMatch);
+    });
   });
 }

@@ -213,6 +213,28 @@ class TestBinaryReader implements BinaryReader {
   }
 }
 
+/// Overwrites the persisted value of [fieldIndex] in a [TestBinaryWriter]
+/// cache, so an adapter can be exercised with a corrupt frame.
+///
+/// Adapter frames written by the hand-written adapters are laid out as
+/// `[fieldCount, key0, value0, key1, value1, ...]`, so field `n` sits at
+/// positions `1 + 2n` (key) and `2 + 2n` (value). Throws when the layout no
+/// longer matches, which keeps the corruption tests honest.
+void corruptAdapterField(
+  Map<int, dynamic> cache,
+  int fieldIndex,
+  Object? value,
+) {
+  final keyPosition = 1 + 2 * fieldIndex;
+  if (cache[keyPosition] != fieldIndex) {
+    throw StateError(
+      'Adapter frame layout changed: expected field $fieldIndex at '
+      'position $keyPosition but found ${cache[keyPosition]}.',
+    );
+  }
+  cache[2 + 2 * fieldIndex] = value;
+}
+
 /// Reusable Hive test lifecycle helpers.
 ///
 /// Usage in `setUpAll`:

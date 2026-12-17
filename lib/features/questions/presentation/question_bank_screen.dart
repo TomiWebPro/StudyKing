@@ -5,6 +5,7 @@ import 'package:studyking/core/widgets/topic_dropdown.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/enum_decode_utils.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -1887,7 +1888,15 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                 _filterChip(
                   label: _typeFilter.isEmpty
                       ? l10n.allTypes
-                      : questionTypeLabel(QuestionType.values[int.parse(_typeFilter)], l10n),
+                      : questionTypeLabel(
+                          EnumDecodeUtils.enumAt(
+                            QuestionType.values,
+                            int.tryParse(_typeFilter),
+                            fallback: QuestionType.singleChoice,
+                            context: 'question bank type filter',
+                          ),
+                          l10n,
+                        ),
                   selected: _typeFilter.isNotEmpty,
                   onTap: () => _showTypeFilter(l10n),
                   onClear: _typeFilter.isNotEmpty ? () => setState(() => _typeFilter = '') : null,

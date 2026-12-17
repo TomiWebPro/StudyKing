@@ -6,6 +6,7 @@ import 'package:hive/src/registry/type_registry_impl.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_improvement_adapter.dart';
 import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
 void main() {
   group('MasteryImprovementMetricAdapter', () {
@@ -178,6 +179,33 @@ void main() {
       expect(restored.currentAccuracy, 0.0);
       expect(restored.accuracyDelta, -1.0);
       expect(restored.currentMasteryLevel, 1.0);
+    });
+
+    test('out-of-range level indices decode to novice (#335)', () {
+      final adapter = MasteryImprovementMetricAdapter();
+      final metric = MasteryImprovementMetric(
+        date: DateTime(2025, 6, 15),
+        studentId: 'student-1',
+        topicId: 'topic-1',
+        previousAccuracy: 0.1,
+        currentAccuracy: 0.2,
+        accuracyDelta: 0.1,
+        previousMasteryLevel: 0.1,
+        currentMasteryLevel: 0.2,
+        previousLevel: MasteryLevel.expert,
+        currentLevel: MasteryLevel.expert,
+      );
+
+      final writeCache = <int, dynamic>{};
+      adapter.write(TestBinaryWriter(writeCache), metric);
+      corruptAdapterField(writeCache, 8, -1);
+      corruptAdapterField(writeCache, 9, 999);
+
+      final restored = adapter.read(TestBinaryReader(writeCache));
+
+      expect(restored.studentId, 'student-1');
+      expect(restored.previousLevel, MasteryLevel.novice);
+      expect(restored.currentLevel, MasteryLevel.novice);
     });
   });
 }

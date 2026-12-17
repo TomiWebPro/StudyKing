@@ -1063,5 +1063,35 @@ void main() {
         expect(obj.toString(), contains('Question'));
       });
     });
+
+    group('fromJson corrupt enum indexes (#565)', () {
+      Map<String, dynamic> baseJson() => {
+            'id': 'q1',
+            'text': 'T',
+            'subjectId': 's1',
+            'topicId': 't1',
+            'createdAt': now.toIso8601String(),
+            'updatedAt': now.toIso8601String(),
+          };
+
+      test('type falls back to singleChoice', () {
+        for (final corrupt in [999, -1, 'x', null]) {
+          final json = baseJson()..['type'] = corrupt;
+          expect(Question.fromJson(json).type, QuestionType.singleChoice,
+              reason: 'type=$corrupt');
+        }
+      });
+
+      test('validationStatus falls back to pending', () {
+        for (final corrupt in [999, -1, 'x']) {
+          final json = baseJson()..['validationStatus'] = corrupt;
+          expect(
+            Question.fromJson(json).validationStatus,
+            ValidationStatus.pending,
+            reason: 'validationStatus=$corrupt',
+          );
+        }
+      });
+    });
   });
 }

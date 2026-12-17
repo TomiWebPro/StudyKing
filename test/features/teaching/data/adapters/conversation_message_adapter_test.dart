@@ -715,4 +715,51 @@ void main() {
       expect(restored.lessonId, isNull);
     });
   });
+
+  group('corrupt enum frames (#335)', () {
+    test('out-of-range role and type indices decode to defaults', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(ConversationMessageAdapter());
+      final adapter = ConversationMessageAdapter();
+      final timestampMs = DateTime(2025, 1, 15, 10).millisecondsSinceEpoch;
+
+      final writer = BinaryWriterImpl(registry);
+      writer.writeByte(7);
+      writer.writeByte(0); writer.write('corrupt-msg');
+      writer.writeByte(1); writer.write('session-1');
+      writer.writeByte(2); writer.write(999);
+      writer.writeByte(3); writer.write(-1);
+      writer.writeByte(4); writer.write('corrupt');
+      writer.writeByte(5); writer.write(null);
+      writer.writeByte(6); writer.write(timestampMs);
+
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.id, 'corrupt-msg');
+      expect(restored.role, MessageRole.system);
+      expect(restored.type, MessageType.text);
+    });
+
+    test('out-of-range TutorSession status index decodes to planned', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(TutorSessionAdapter());
+      final adapter = TutorSessionAdapter();
+
+      final writer = BinaryWriterImpl(registry);
+      writer.writeByte(7);
+      writer.writeByte(0); writer.write('s');
+      writer.writeByte(1); writer.write('stu');
+      writer.writeByte(2); writer.write('sub');
+      writer.writeByte(3); writer.write('t');
+      writer.writeByte(4); writer.write('T');
+      writer.writeByte(5); writer.write(99);
+      writer.writeByte(6); writer.write(DateTime(2025, 1, 15).millisecondsSinceEpoch);
+
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      final restored = adapter.read(reader);
+
+      expect(restored.status, SessionStatus.planned);
+    });
+  });
 }

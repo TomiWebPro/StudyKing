@@ -1,6 +1,7 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/utils/enum_decode_utils.dart';
 
 class LessonBlockAdapter extends TypeAdapter<LessonBlock> {
   @override
@@ -14,19 +15,30 @@ class LessonBlockAdapter extends TypeAdapter<LessonBlock> {
     };
     final rawType = fields[3];
     final LessonBlockType type;
-    if (rawType is int) {
-      type = LessonBlockType.values[rawType.clamp(0, LessonBlockType.values.length - 1)];
-    } else if (rawType is LessonBlockType) {
+    if (rawType is LessonBlockType) {
+      // Frames written while the field held the enum object itself.
       type = rawType;
     } else {
-      type = LessonBlockType.text;
+      type = EnumDecodeUtils.enumAt(
+        LessonBlockType.values,
+        rawType,
+        fallback: LessonBlockType.text,
+        context: 'LessonBlock.type',
+      );
     }
     final rawSlide = fields[11];
-    SlideType? slideType;
-    if (rawSlide is int) {
-      slideType = SlideType.values[rawSlide.clamp(0, SlideType.values.length - 1)];
-    } else if (rawSlide is SlideType) {
+    final SlideType? slideType;
+    if (rawSlide is SlideType) {
       slideType = rawSlide;
+    } else {
+      // A block without a slide type is valid, so null is the documented
+      // fallback for a missing or corrupt index.
+      slideType = EnumDecodeUtils.enumAt<SlideType?>(
+        SlideType.values,
+        rawSlide,
+        fallback: null,
+        context: 'LessonBlock.slideType',
+      );
     }
     return LessonBlock(
       id: fields[0] as String,

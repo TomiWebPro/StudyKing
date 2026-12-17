@@ -6,6 +6,7 @@ import '../data/models/markscheme_model.dart';
 import '../data/models/question_model.dart';
 import '../../core/errors/result.dart';
 import 'id_generator.dart';
+import 'enum_decode_utils.dart';
 import 'logger.dart';
 import 'string_extensions.dart';
 
@@ -232,11 +233,12 @@ class QuestionImportUtils {
   }
 
   static QuestionType _parseType(String typeValue) {
-    final typeIdx = int.tryParse(typeValue);
-    if (typeIdx != null && typeIdx >= 0 && typeIdx < QuestionType.values.length) {
-      return QuestionType.values[typeIdx];
-    }
-    return QuestionType.singleChoice;
+    return EnumDecodeUtils.enumAt(
+      QuestionType.values,
+      int.tryParse(typeValue),
+      fallback: QuestionType.singleChoice,
+      context: 'CSV question type "$typeValue"',
+    );
   }
 
   static List<String> _parseCsvLine(String line) {

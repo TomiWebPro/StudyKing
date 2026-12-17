@@ -1,5 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/utils/answer_comparator.dart';
+import 'package:studyking/core/utils/enum_decode_utils.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
 enum EvaluationType {
@@ -67,7 +68,12 @@ class QuestionEvaluation extends HiveObject {
     questionId: json['questionId'],
     correctAnswer: json['correctAnswer'],
     acceptableAnswers: List<String>.from(json['acceptableAnswers'] ?? []),
-    evaluationType: EvaluationType.values[json['evaluationType'] ?? 0],
+    evaluationType: EnumDecodeUtils.enumAt(
+      EvaluationType.values,
+      json['evaluationType'],
+      fallback: EvaluationType.exactMatch,
+      context: 'QuestionEvaluation.fromJson.evaluationType',
+    ),
     explanation: json['explanation'],
     steps: (json['steps'] as List?)?.map((s) => EvaluationStep.fromJson(s)).toList(),
     maxPoints: json['maxPoints']?.toDouble(),

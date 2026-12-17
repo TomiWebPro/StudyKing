@@ -166,5 +166,23 @@ void main() {
       expect(MasteryLevel.proficient.index, 3);
       expect(MasteryLevel.expert.index, 4);
     });
+
+    test('fromJson falls back to novice for a corrupt masteryLevel (#565)', () {
+      Map<String, dynamic> json(Object? level) => {
+            'studentId': 's1',
+            'topicId': 't1',
+            'lastAttempt': baseTime.toIso8601String(),
+            'lastUpdated': baseTime.toIso8601String(),
+            'masteryLevel': level,
+          };
+
+      for (final corrupt in [999, -1, 'x', null]) {
+        expect(
+          MasteryState.fromJson(json(corrupt)).masteryLevel,
+          MasteryLevel.novice,
+          reason: 'masteryLevel=$corrupt',
+        );
+      }
+    });
   });
 }

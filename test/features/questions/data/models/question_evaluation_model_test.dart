@@ -612,5 +612,17 @@ void main() {
       );
       expect(eval.isMatch('London'), isFalse);
     });
+
+    test('fromJson falls back to exactMatch for a corrupt evaluationType (#565)', () {
+      for (final corrupt in [999, -1, 'x', null]) {
+        final eval = QuestionEvaluation.fromJson({
+          'questionId': 'q1',
+          'correctAnswer': 'Paris',
+          'evaluationType': corrupt,
+        });
+        expect(eval.evaluationType, EvaluationType.exactMatch,
+            reason: 'evaluationType=$corrupt');
+      }
+    });
   });
 }

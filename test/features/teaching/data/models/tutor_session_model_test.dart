@@ -563,6 +563,44 @@ void main() {
         expect(a.hashCode, a.hashCode);
       });
     });
+
+    group('isUtc mirrors (#569)', () {
+      test('derive from the times', () {
+        final utc = TutorSession(
+          id: id, studentId: studentId,
+          subjectId: subjectId, topicId: topicId,
+          topicTitle: topicTitle,
+          startTime: DateTime.utc(2026, 5, 16, 10),
+          endTime: DateTime.utc(2026, 5, 16, 11),
+        );
+        expect(utc.startTimeIsUtc, isTrue);
+        expect(utc.endTimeIsUtc, isTrue);
+      });
+
+      test('are false for local times and a null endTime', () {
+        final local = TutorSession(
+          id: id, studentId: studentId,
+          subjectId: subjectId, topicId: topicId,
+          topicTitle: topicTitle, startTime: startTime,
+        );
+        expect(local.startTimeIsUtc, isFalse);
+        expect(local.endTimeIsUtc, isFalse);
+      });
+
+      test('copyWith keeps them in sync with the copied times', () {
+        final session = TutorSession(
+          id: id, studentId: studentId,
+          subjectId: subjectId, topicId: topicId,
+          topicTitle: topicTitle, startTime: startTime,
+        );
+        final copy = session.copyWith(
+          startTime: DateTime.utc(2026, 5, 17),
+          endTime: DateTime.utc(2026, 5, 17, 1),
+        );
+        expect(copy.startTimeIsUtc, isTrue);
+        expect(copy.endTimeIsUtc, isTrue);
+      });
+    });
   });
 
   group('SessionStatus enum', () {

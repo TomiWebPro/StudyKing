@@ -1,6 +1,7 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/adapters/datetime_codec.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/utils/enum_decode_utils.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 
 class TutorSessionAdapter extends TypeAdapter<TutorSession> {
@@ -22,7 +23,12 @@ class TutorSessionAdapter extends TypeAdapter<TutorSession> {
       subjectId: fields[2] as String,
       topicId: fields[3] as String,
       topicTitle: fields[4] as String,
-      status: SessionStatus.values[fields[5] as int],
+      status: EnumDecodeUtils.enumAt(
+        SessionStatus.values,
+        fields[5],
+        fallback: SessionStatus.planned,
+        context: 'TutorSession.status',
+      ),
       startTime: DateTimeCodec.decode(
         fields[6] as int,
         isUtc: fields[18] as bool? ?? false,
@@ -43,6 +49,8 @@ class TutorSessionAdapter extends TypeAdapter<TutorSession> {
       totalMessages: fields[15] as int? ?? 0,
       totalTokensUsed: fields[16] as int? ?? 0,
       lessonId: fields[17] as String?,
+      startTimeIsUtc: fields[18] as bool?,
+      endTimeIsUtc: fields[19] as bool?,
     );
   }
 
@@ -88,8 +96,8 @@ class TutorSessionAdapter extends TypeAdapter<TutorSession> {
     writer.writeByte(17);
     writer.write(obj.lessonId);
     writer.writeByte(18);
-    writer.write(DateTimeCodec.encodeIsUtc(obj.startTime));
+    writer.write(obj.startTimeIsUtc);
     writer.writeByte(19);
-    writer.write(obj.endTime != null && DateTimeCodec.encodeIsUtc(obj.endTime!));
+    writer.write(obj.endTimeIsUtc);
   }
 }

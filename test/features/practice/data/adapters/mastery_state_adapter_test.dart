@@ -5,6 +5,7 @@ import 'package:hive/src/binary/binary_writer_impl.dart';
 import 'package:hive/src/registry/type_registry_impl.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import '../../../../helpers/hive_test_utils.dart';
 
 void main() {
   group('MasteryStateAdapter', () {
@@ -204,6 +205,27 @@ void main() {
       expect(restored.readinessScore, 1.0);
       expect(restored.reviewUrgency, 1.0);
       expect(restored.weakSubtopics, ['a', 'b', 'c']);
+    });
+
+    test('out-of-range masteryLevel index decodes to novice (#335)', () {
+      final adapter = MasteryStateAdapter();
+      final now = DateTime(2025, 6, 15);
+      final state = MasteryState(
+        studentId: 'student-1',
+        topicId: 'topic-1',
+        lastAttempt: now,
+        lastUpdated: now,
+        masteryLevel: MasteryLevel.expert,
+      );
+
+      final writeCache = <int, dynamic>{};
+      adapter.write(TestBinaryWriter(writeCache), state);
+      corruptAdapterField(writeCache, 15, 999);
+
+      final restored = adapter.read(TestBinaryReader(writeCache));
+
+      expect(restored.studentId, 'student-1');
+      expect(restored.masteryLevel, MasteryLevel.novice);
     });
   });
 }

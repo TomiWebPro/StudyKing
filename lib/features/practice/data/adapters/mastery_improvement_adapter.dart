@@ -1,6 +1,7 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/utils/enum_decode_utils.dart';
 
 class MasteryImprovementMetricAdapter extends TypeAdapter<MasteryImprovementMetric> {
   @override
@@ -21,8 +22,18 @@ class MasteryImprovementMetricAdapter extends TypeAdapter<MasteryImprovementMetr
       accuracyDelta: fields[5] as double,
       previousMasteryLevel: fields[6] as double,
       currentMasteryLevel: fields[7] as double,
-      previousLevel: MasteryLevel.values[fields[8] as int],
-      currentLevel: MasteryLevel.values[fields[9] as int],
+      previousLevel: EnumDecodeUtils.enumAt(
+        MasteryLevel.values,
+        fields[8],
+        fallback: MasteryLevel.novice,
+        context: 'MasteryImprovementMetric.previousLevel',
+      ),
+      currentLevel: EnumDecodeUtils.enumAt(
+        MasteryLevel.values,
+        fields[9],
+        fallback: MasteryLevel.novice,
+        context: 'MasteryImprovementMetric.currentLevel',
+      ),
       metadata: fields[10] != null ? Map<String, dynamic>.from(fields[10] as Map) : null,
     );
   }

@@ -176,5 +176,23 @@ void main() {
 
       expect(restored.topicConfidence, '');
     });
+
+    test('out-of-range type index decodes to SourceType.pdf (#335)', () {
+      final adapter = SourceAdapter();
+      final source = Source(
+        id: 'src-corrupt',
+        title: 'Corrupt frame',
+        type: SourceType.video,
+      );
+
+      final writeCache = <int, dynamic>{};
+      adapter.write(TestBinaryWriter(writeCache), source);
+      corruptAdapterField(writeCache, 2, 999);
+
+      final restored = adapter.read(TestBinaryReader(writeCache));
+
+      expect(restored.id, 'src-corrupt');
+      expect(restored.type, SourceType.pdf);
+    });
   });
 }

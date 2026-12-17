@@ -181,5 +181,104 @@ void main() {
             reason: 'Failed for SessionStatus.${status.name}');
       }
     });
+
+    test('out-of-range status index decodes to planned (#335)', () {
+      final adapter = TutorSessionAdapter();
+      final session = TutorSession(
+        id: 'ts-bad-status',
+        studentId: 'student1',
+        subjectId: 'subj1',
+        topicId: 'topic1',
+        topicTitle: 'Corrupt',
+        status: SessionStatus.completed,
+        startTime: DateTime.utc(2024, 6, 15, 10),
+      );
+
+      final writeCache = <int, dynamic>{};
+      adapter.write(TestBinaryWriter(writeCache), session);
+      corruptAdapterField(writeCache, 5, 999);
+
+      final restored = adapter.read(TestBinaryReader(writeCache));
+
+      expect(restored.id, 'ts-bad-status');
+      expect(restored.status, SessionStatus.planned);
+    });
+
+    test('persists isUtc mirrors at the declared fields 18/19 (#569)', () {
+      final adapter = TutorSessionAdapter();
+      final session = TutorSession(
+        id: 'ts-utc',
+        studentId: 'student1',
+        subjectId: 'subj1',
+        topicId: 'topic1',
+        topicTitle: 'UTC',
+        startTime: DateTime.utc(2024, 6, 15, 10),
+        endTime: DateTime.utc(2024, 6, 15, 11),
+      );
+
+      expect(session.startTimeIsUtc, isTrue);
+      expect(session.endTimeIsUtc, isTrue);
+
+      final writeCache = <int, dynamic>{};
+      adapter.write(TestBinaryWriter(writeCache), session);
+
+      // The frame covers exactly fields 0..19, matching the annotated
+      // schema on TutorSession.
+      expect(writeCache[0], 20);
+      expect(writeCache[1 + 2 * 18], 18);
+      expect(writeCache[2 + 2 * 18], isTrue);
+      expect(writeCache[1 + 2 * 19], 19);
+      expect(writeCache[2 + 2 * 19], isTrue);
+    });
+
+    test('constructor derives the isUtc mirrors from the times (#569)', () {
+      final utc = TutorSession(
+        id: 'a', studentId: 's', subjectId: 's', topicId: 't',
+        topicTitle: 'T',
+        startTime: DateTime.utc(2024, 6, 15, 10),
+        endTime: DateTime.utc(2024, 6, 15, 11),
+      );
+      expect(utc.startTimeIsUtc, isTrue);
+      expect(utc.endTimeIsUtc, isTrue);
+
+      final local = TutorSession(
+        id: 'b', studentId: 's', subjectId: 's', topicId: 't',
+        topicTitle: 'T',
+        startTime: DateTime(2024, 6, 15, 10),
+      );
+      expect(local.startTimeIsUtc, isFalse);
+      expect(local.endTimeIsUtc, isFalse);
+
+      final copied = local.copyWith(
+        startTime: DateTime.utc(2024, 6, 15, 12),
+        endTime: DateTime.utc(2024, 6, 15, 13),
+      );
+      expect(copied.startTimeIsUtc, isTrue);
+      expect(copied.endTimeIsUtc, isTrue);
+    });
+
+    test('legacy frame without fields 18/19 decodes as local time (#569)', () {
+      final adapter = TutorSessionAdapter();
+      final epoch = DateTime(2024, 6, 15, 10).millisecondsSinceEpoch;
+
+      // A frame from before the isUtc fields existed: fields 0..6 only.
+      final cache = <int, dynamic>{
+        0: 7,
+        1: 0, 2: 'legacy',
+        3: 1, 4: 'student1',
+        5: 2, 6: 'subj1',
+        7: 3, 8: 'topic1',
+        9: 4, 10: 'Legacy',
+        11: 5, 12: SessionStatus.planned.index,
+        13: 6, 14: epoch,
+      };
+
+      final restored = adapter.read(TestBinaryReader(cache));
+
+      expect(restored.startTime.isUtc, isFalse);
+      expect(restored.startTime.millisecondsSinceEpoch, epoch);
+      expect(restored.startTimeIsUtc, isFalse);
+      expect(restored.endTimeIsUtc, isFalse);
+    });
   });
 }

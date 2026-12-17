@@ -1,5 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/utils/enum_decode_utils.dart';
 
 @HiveType(typeId: 6)
 class LessonBlock extends HiveObject {
@@ -70,12 +71,16 @@ class LessonBlock extends HiveObject {
   };
 
   factory LessonBlock.fromJson(Map<String, dynamic> json) {
-    final slideIndex = json['slideType'];
     return LessonBlock(
       id: json['id'],
       subjectId: json['subjectId'],
       lessonId: json['lessonId'],
-      type: LessonBlockType.values[json['type']],
+      type: EnumDecodeUtils.enumAt(
+        LessonBlockType.values,
+        json['type'],
+        fallback: LessonBlockType.text,
+        context: 'LessonBlock.fromJson.type',
+      ),
       content: json['content'],
       order: json['order'] ?? 0,
       answerKey: json['answerKey'] ?? '',
@@ -83,11 +88,12 @@ class LessonBlock extends HiveObject {
       sectionTitle: json['sectionTitle'],
       chapterOrder: json['chapterOrder'],
       sectionOrder: json['sectionOrder'],
-      slideType: slideIndex is int &&
-              slideIndex >= 0 &&
-              slideIndex < SlideType.values.length
-          ? SlideType.values[slideIndex]
-          : null,
+      slideType: EnumDecodeUtils.enumAt<SlideType?>(
+        SlideType.values,
+        json['slideType'],
+        fallback: null,
+        context: 'LessonBlock.fromJson.slideType',
+      ),
     );
   }
 

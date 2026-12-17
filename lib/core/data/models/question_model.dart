@@ -1,6 +1,7 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import '../enums.dart';
 import 'markscheme_model.dart';
+import '../../utils/enum_decode_utils.dart';
 
 /// Shared model used by 4 features (questions, practice, planner, core services).
 /// Retained in core because it is shared across >=3 features.
@@ -70,7 +71,10 @@ class Question extends HiveObject {
   final String variantGroupId;
 
   /// JSON-serialized SM-2 data (repetitions, easeFactor, previousInterval, lastReview).
-  /// Managed by [SpacedRepetitionEngine] — not a Hive field.
+  /// Managed by [SpacedRepetitionEngine]. Persisted by the hand-written
+  /// `QuestionAdapter` at field 20, so it is declared here too: an undeclared
+  /// index would be silently dropped by a regenerated adapter (#334).
+  @HiveField(20)
   final String? srDataJson;
 
   /// Validation status for AI-generated questions (vision_next_term.md §4.3:
@@ -131,12 +135,12 @@ class Question extends HiveObject {
   };
 
   factory Question.fromJson(Map<String, dynamic> json) {
-    final typeIndex = json['type'];
-    final type = typeIndex is int &&
-            typeIndex >= 0 &&
-            typeIndex < QuestionType.values.length
-        ? QuestionType.values[typeIndex]
-        : QuestionType.singleChoice;
+    final type = EnumDecodeUtils.enumAt(
+      QuestionType.values,
+      json['type'],
+      fallback: QuestionType.singleChoice,
+      context: 'Question.fromJson.type',
+    );
     
     Markscheme? parsedMarkscheme;
     final markschemeData = json['markscheme'];
@@ -183,10 +187,12 @@ class Question extends HiveObject {
   }
 
   static ValidationStatus _parseValidationStatus(dynamic raw) {
-    if (raw is int && raw >= 0 && raw < ValidationStatus.values.length) {
-      return ValidationStatus.values[raw];
-    }
-    return ValidationStatus.pending;
+    return EnumDecodeUtils.enumAt(
+      ValidationStatus.values,
+      raw,
+      fallback: ValidationStatus.pending,
+      context: 'Question.fromJson.validationStatus',
+    );
   }
 
   Question copyWith({

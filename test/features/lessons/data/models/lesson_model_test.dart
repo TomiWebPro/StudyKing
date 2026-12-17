@@ -923,13 +923,15 @@ void main() {
         expect(() => Lesson.fromJson(json), throwsA(isA<FormatException>()));
       });
 
-      test('fromJson throws when generatedBy index is out of range', () {
+      test('fromJson falls back when generatedBy index is out of range', () {
         final json = {
           'id': 'l1', 'subjectId': 's1', 'title': 'T',
           'topicId': 't1', 'generatedBy': 999,
           'createdAt': now.toIso8601String(),
         };
-        expect(() => Lesson.fromJson(json), throwsA(isA<RangeError>()));
+        final lesson = Lesson.fromJson(json);
+        expect(lesson.generatedBy, GeneratedBy.ai);
+        expect(lesson.validationStatus, ValidationStatus.pending);
       });
     });
 

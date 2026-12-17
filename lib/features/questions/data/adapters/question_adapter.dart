@@ -1,6 +1,7 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/utils/enum_decode_utils.dart';
 
 class QuestionAdapter extends TypeAdapter<Question> {
   @override
@@ -34,9 +35,12 @@ class QuestionAdapter extends TypeAdapter<Question> {
       nextReview: fields[18] as DateTime?,
       variantGroupId: fields[19] as String? ?? '',
       srDataJson: fields[20] as String?,
-      validationStatus: fields[21] == null
-          ? ValidationStatus.pending
-          : ValidationStatus.values[fields[21] as int],
+      validationStatus: EnumDecodeUtils.enumAt(
+        ValidationStatus.values,
+        fields[21],
+        fallback: ValidationStatus.pending,
+        context: 'Question.validationStatus',
+      ),
     );
   }
 
