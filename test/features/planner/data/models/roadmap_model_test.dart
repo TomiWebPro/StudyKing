@@ -165,6 +165,22 @@ void main() {
         expect(copy.completionPercentage, 100.0);
         expect(copy.goal, goal);
       });
+
+      test('an empty plannedVsActual replaces the old map and round-trips (#555)',
+          () {
+        final r = RoadmapModel(
+          id: id,
+          studentId: studentId,
+          goal: goal,
+          createdAt: now,
+          plannedVsActual: {'ms-1': 1700000000000.0},
+        );
+        final cleared = r.copyWith(plannedVsActual: const {});
+        expect(cleared.plannedVsActual, isEmpty);
+
+        final restored = RoadmapModel.fromJson(cleared.toJson());
+        expect(restored.plannedVsActual, isEmpty);
+      });
     });
   });
 
