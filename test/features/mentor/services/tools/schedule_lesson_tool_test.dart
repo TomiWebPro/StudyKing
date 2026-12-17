@@ -454,6 +454,92 @@ void main() {
       expect(planner.scheduleLessonCallCount, 0);
     });
 
+    test('rejects a past scheduledTime and never books (#2029)', () async {
+      planner.scheduleResult = true;
+      final clock = _AdvancingClock(DateTime(2026, 1, 10, 12));
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+        clock: clock,
+      );
+
+      final result = await tool.execute(
+        request(scheduledTime: DateTime(2026, 1, 9, 12)),
+      );
+
+      expect(result['success'], isFalse);
+      expect(result['requiresConfirmation'], isNot(isTrue),
+          reason: 'a past time must not even create a proposal');
+      expect(result['confirmationToken'], isNull);
+      expect(result['message'], isA<String>());
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('rejects a past scheduledTime even with a valid token (#2029)',
+        () async {
+      planner.scheduleResult = true;
+      final clock = _AdvancingClock(DateTime(2026, 1, 10, 12));
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+        clock: clock,
+      );
+
+      final proposal = await tool.execute(
+        request(scheduledTime: DateTime(2026, 1, 11, 12)),
+      );
+      final token = proposal['confirmationToken'] as String;
+
+      final result = await tool.execute(
+        request(
+          scheduledTime: DateTime(2026, 1, 9, 12),
+          confirmationToken: token,
+        ),
+      );
+
+      expect(result['success'], isFalse);
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('rejects a date-only scheduledTime instead of booking midnight '
+        '(#2029)', () async {
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final result = await tool.execute({
+        'topicId': 't1',
+        'topicTitle': 'Algebra',
+        'subjectId': 's1',
+        // Far future so only the missing time-of-day can reject it.
+        'scheduledTime': '2030-12-16',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['requiresConfirmation'], isNot(isTrue));
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('accepts a scheduledTime inside the past grace window', () async {
+      final clock = _AdvancingClock(DateTime(2026, 1, 10, 12));
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+        clock: clock,
+      );
+
+      final result = await tool.execute(
+        request(
+          scheduledTime: clock.now().subtract(const Duration(seconds: 30)),
+        ),
+      );
+
+      expect(result['requiresConfirmation'], isTrue,
+          reason: 'a "now" proposal must survive execution latency');
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
     test('returns validation failure when scheduledTime is missing', () async {
       final tool = ScheduleLessonTool(
         plannerService: planner,

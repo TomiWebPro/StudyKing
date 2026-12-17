@@ -7082,6 +7082,12 @@ abstract class AppLocalizations {
   /// **'Invalid scheduledTime. Provide an ISO 8601 datetime string (e.g. 2025-01-31T14:00:00Z).'**
   String get toolScheduleLessonInvalidTime;
 
+  /// Error message when schedule_lesson receives a past or date-only scheduledTime
+  ///
+  /// In en, this message translates to:
+  /// **'scheduledTime must be in the future and include a time of day. Provide a future ISO 8601 datetime (e.g. 2025-01-31T14:00:00Z).'**
+  String get toolScheduleLessonPastTime;
+
   /// Result message when a rest day is scheduled via tool
   ///
   /// In en, this message translates to:
