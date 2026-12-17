@@ -251,12 +251,14 @@ class _FakeStudyProgressTracker extends StudyProgressTracker {
 /// (#2647), and a controllable absence length for the catch-up check
 /// (#2649).
 class _StubStudentIdService extends StudentIdService {
-  _StubStudentIdService({this.daysSinceLastActivity = -1});
+  _StubStudentIdService({this.daysSinceLastActivity = -1, this.id = 'service-student'});
+
+  final String id;
 
   final int daysSinceLastActivity;
 
   @override
-  Result<String> getStudentId() => Result.success('service-student');
+  Result<String> getStudentId() => Result.success(id);
 
   @override
   int getDaysSinceLastActivity() => daysSinceLastActivity;
@@ -349,6 +351,7 @@ PersonalLearningPlan _testPlan() {
 }
 
 Widget _buildTestApp({
+  String? fixedStudentId = 'test-student',
   OnboardingService? onboardingService,
   DatabaseService? databaseService,
   SettingsRepository? settingsRepository,
@@ -388,7 +391,7 @@ Widget _buildTestApp({
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
       routes: {AppRoutes.settings: (_) => const SettingsScreen()},
-      home: const MainScreen(fixedStudentId: 'test-student'),
+      home: MainScreen(fixedStudentId: fixedStudentId),
     ),
   );
 }
@@ -1187,6 +1190,41 @@ void main() {
         expect(dashboard.studentId, isNot('service-student'));
       },
     );
+
+    for (final missingId in [true, false]) {
+      testWidgets('catch-up logs and stops on ${missingId ? "no ID" : "read failure"} (#602)',
+          (tester) async {
+        final logged = <String>[];
+        final original = debugPrint;
+        addTearDown(() => debugPrint = original);
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null) logged.add(message);
+        };
+        final planService = _FakePersonalLearningPlanService(Result.success(null));
+        final planner = _FakePlannerService(
+          planService: planService,
+          planResult: missingId ? Result.success(_testPlan()) : Result.failure('read failed'),
+        );
+        await tester.pumpWidget(_buildTestApp(
+          fixedStudentId: null,
+          studentIdService: _StubStudentIdService(
+            daysSinceLastActivity: 10, id: missingId ? '' : 'student',
+          ),
+          plannerService: planner,
+          onboardingService: OnboardingService(
+            storage: InMemoryOnboardingStorage({OnboardingService.onboardingKey: true}),
+          ),
+        ));
+        await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(logged, contains(contains(missingId
+            ? 'Skipping plan extension without a student id'
+            : 'Failed to load plan for extension')));
+        expect(find.text(lookupAppLocalizations(const Locale('en')).absenceDetectedTitle),
+            findsNothing);
+        expect(planService.extendPlanCalls, 0);
+      });
+    }
 
     testWidgets(
       'a failed catch-up extension surfaces an error instead of success (#2649)',
