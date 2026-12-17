@@ -682,6 +682,7 @@ class InvalidThenValidQuestionsProcessor extends FakeChunkedContentProcessor {
     required List<SourceChunk> chunks,
     required String modelId,
     required QuestionParser questionParser,
+    bool Function(Map<String, dynamic> questionData)? questionValidator,
   }) async {
     return [
       ChunkQuestionResult(
