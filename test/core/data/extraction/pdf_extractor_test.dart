@@ -686,6 +686,19 @@ void main() {
       });
     });
 
+    group('simple-font /ToUnicode fallback (#1972)', () {
+      test('unmapped byte falls through to the default byte table', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithSimpleFontPartialToUnicode(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        // 0x41 is mapped by /ToUnicode to 'X'; 0x42 is not mapped there and
+        // must fall through to the base/default byte table ('B').
+        expect(data!.text, contains('XB'));
+      });
+    });
+
     group('mixed codespace skip (#1973)', () {
       test('keeps codes following an unmapped one', () async {
         final result = await extractor.extractFromBytes(
@@ -728,6 +741,27 @@ void main() {
         expect(result.isSuccess, isTrue);
         final data = result.fold((d) => d, (_) => null);
         expect(data!.text.trim(), 'B');
+      });
+
+      test('/Encoding as an indirect dictionary applies its /Differences',
+          () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithIndirectEncoding('<< /Differences [65 /B] >>'),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text.trim(), 'B');
+      });
+
+      test('missing /Differences object logs and keeps default decoding',
+          () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithIndirectEncoding('<< /Differences 99 0 R >>'),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        // No glyph names applied; 0x41 decodes through the default table.
+        expect(data!.text.trim(), 'A');
       });
     });
 
@@ -1213,6 +1247,53 @@ List<int> _lzwEncodeLiteral(List<int> bytes) {
   }
   if (bitCount > 0) out.add((buffer << (8 - bitCount)) & 0xFF);
   return out;
+}
+
+/// One-page PDF whose simple font `/Encoding` is the indirect object 6
+/// with body [encodingObject] (e.g. `<< /Differences [65 /B] >>`), so the
+/// indirect-dictionary path and the missing-object warning are exercised
+/// (#1975).
+Uint8List _buildPdfWithIndirectEncoding(String encodingObject) {
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', 'BT /F1 12 Tf (A) Tj ET'.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
+        '/Encoding 6 0 R >>',
+    encodingObject,
+  ]);
+}
+
+/// One-page PDF with a simple font whose `/ToUnicode` CMap maps only code
+/// 0x41 to `X`; the content `(AB)` therefore decodes `A` through the CMap
+/// and `B` through the base/default byte table (#1972).
+Uint8List _buildPdfWithSimpleFontPartialToUnicode() {
+  final cmap = <String>[
+    '/CIDInit /ProcSet findresource begin',
+    '12 dict begin',
+    'begincmap',
+    '1 begincodespacerange',
+    '<00> <FF>',
+    'endcodespacerange',
+    '1 beginbfchar',
+    '<41> <0058>',
+    'endbfchar',
+    'endcmap',
+    'end',
+    'end',
+  ].join('\n');
+  return _wrapPdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R '
+        '/Resources << /Font << /F1 5 0 R >> >> >>',
+    _streamBody('', 'BT /F1 12 Tf (AB) Tj ET'.codeUnits),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
+        '/ToUnicode 6 0 R >>',
+    _streamBody('', cmap.codeUnits),
+  ]);
 }
 
 /// One-page PDF whose simple font has `/Encoding << /Differences 7 0 R >>`:
