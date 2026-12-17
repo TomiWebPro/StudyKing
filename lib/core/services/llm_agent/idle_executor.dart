@@ -662,6 +662,11 @@ class IdleExecutor {
     final next = _queue.where((t) => !t.isCompleted && !t.isRunning).firstOrNull;
     if (next == null) return;
 
+    // #2782: whether THIS run ended in a deferral (a task that asked to be
+    // retried later, e.g. the deferrable marker). The finally block re-arms
+    // the backlog only after real work; a deferral must wait for the poll.
+    var deferredThisRun = false;
+
     // Vision Next-Term §4.2 quiet-hours: defer ALL off-period prep tasks when
     // the student has configured a quiet-hours window and the current time is
     // within it. This prevents notifications, network traffic, and CPU use
@@ -837,7 +842,14 @@ class IdleExecutor {
       _logger.d('Executing idle task: ${next.description}');
       final result = await runZoned(
         () => next.taskFn!(),
-        zoneValues: {prepAttributionKey: attributionId},
+        zoneValues: {
+          prepAttributionKey: attributionId,
+          // Spend ownership (#2780): every per-call task created inside
+          // this run is stamped with the parent idle task's id, so its
+          // tokens/cost roll up into the parent at completion instead of
+          // being re-summed here from whichever children survived the cap.
+          llmTaskParentKey: attributionId,
+        },
       );
       if (result.isFailure) {
         final reason = result.error ?? 'Idle task failed';
@@ -848,6 +860,7 @@ class IdleExecutor {
           _logger.d(
             'Deferring idle task "${next.description}" (deferrable result)',
           );
+          deferredThisRun = true;
           next.error = null;
           if (taskId.isNotEmpty) {
             manager?.completeTask(taskId, tokensUsed: 0, estimatedCost: 0.0);
@@ -867,13 +880,12 @@ class IdleExecutor {
       }
       next.error = null;
       next.isCompleted = true;
-      // Aggregate tokens from this run's OWN per-call LLM tasks — matched by
-      // the attribution sessionId above — onto the parent idle task, so the
-      // task-manager portal surfaces real per-task token spend (vision
-      // Next-Term §4.2 token transparency) without sweeping in concurrent
-      // foreground work that merely overlapped the run (issue #575).
+      // The parent idle task owns this run's per-call spend (#2780): every
+      // per-call LlmTask created inside the run inherits the parent id (the
+      // attribution zone above) and rolls its tokens/cost into the parent as
+      // it completes. Read the owned total back instead of re-summing
+      // manager.tasks - the cap may already have evicted some children.
       var totalTokens = 0;
-      var totalCost = 0.0;
       // Track whether any of THIS run's per-call LlmTasks already recorded on
       // the meter under a PrepCategory key. If so, those tokens are already
       // attributed on the meter and the aggregate bridge must NOT re-record
@@ -883,9 +895,7 @@ class IdleExecutor {
       var perCallHasPrepCategory = false;
       if (manager != null) {
         for (final t in manager.tasks) {
-          if (t.id == taskId || t.sessionId != attributionId) continue;
-          totalTokens += t.tokensUsed;
-          totalCost += t.estimatedCost;
+          if (t.parentTaskId != attributionId) continue;
           if (t.taskType != null &&
               PrepCategory.values.any((c) => c.taskTypeKey == t.taskType)) {
             perCallHasPrepCategory = true;
@@ -893,14 +903,11 @@ class IdleExecutor {
         }
       }
       if (taskId.isNotEmpty) {
-        // Flagged as aggregated (#889): the parent carries this run's summed
-        // spend for display, but portal totals count the per-call children
-        // (which remain on the manager) once instead of parent + children.
-        manager?.completeAggregatedTask(
-          taskId,
-          tokensUsed: totalTokens,
-          estimatedCost: totalCost,
-        );
+        // Flagged as aggregated (#889): the parent carries this run's spend
+        // and is the one owner the portal counts (#2780).
+        manager?.completeAggregatedTask(taskId);
+        final parentTask = manager?.taskById(taskId);
+        totalTokens = parentTask?.tokensUsed ?? 0;
         // Bridge the parent task's feature/taskType onto the LlmUsageMeter so
         // PrepBudgetService can attribute the spend under the correct prep
         // category (Vision Next-Term §4.2). This is ONLY needed when per-call
@@ -942,6 +949,14 @@ class IdleExecutor {
       _isExecuting = false;
       _notify();
       _persist();
+      // #2782: drain a runnable backlog instead of waiting for the next 30 s
+      // poll tick. _isExecuting already enforces one concurrent run, so the
+      // re-armed call runs strictly after this one. A deferral (or a gate
+      // deferral on the next task) returns without re-arming, so deferred
+      // work still waits for the poll instead of busy-looping.
+      if (!deferredThisRun && !_disposed) {
+        unawaited(_tryExecuteNext());
+      }
     }
   }
 

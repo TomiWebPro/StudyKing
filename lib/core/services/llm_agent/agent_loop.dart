@@ -66,13 +66,6 @@ class AgentLoop {
     ) ?? '';
     _taskManager?.startTask(taskId);
 
-    // Snapshot task IDs that already existed before this run so we can
-    // aggregate token counts from the LLM service's per-call tasks after
-    // the loop finishes (they share the same [LlmTaskManager]).
-    final preRunTaskIds = _taskManager != null
-        ? Set<String>.from(_taskManager.tasks.map((t) => t.id))
-        : const <String>{};
-
     final messages = <Map<String, String>>[];
     messages.add({'role': 'system', 'content': _buildAgentSystemPrompt(systemPrompt)});
     if (history != null) {
@@ -87,17 +80,23 @@ class AgentLoop {
     try {
       while (iteration < _maxIterations) {
         iteration++;
-        final result = await _llmService.chat(
-          message: messages.last['content']!,
-          modelId: _modelId,
-          systemPrompt: _buildAgentSystemPrompt(systemPrompt),
-          // The last message is passed as `message` above; chat appends it
-          // after the history entries, so it must NOT also appear in history
-          // or the LLM would receive it twice. Index 0 is the agent system
-          // prompt, which chat also takes separately as `systemPrompt`.
-          history: messages.sublist(1, messages.length - 1),
-          feature: feature,
-          sessionId: sessionId,
+        final result = await runZoned(
+          () => _llmService.chat(
+            message: messages.last['content']!,
+            modelId: _modelId,
+            systemPrompt: _buildAgentSystemPrompt(systemPrompt),
+            // The last message is passed as `message` above; chat appends it
+            // after the history entries, so it must NOT also appear in history
+            // or the LLM would receive it twice. Index 0 is the agent system
+            // prompt, which chat also takes separately as `systemPrompt`.
+            history: messages.sublist(1, messages.length - 1),
+            feature: feature,
+            sessionId: sessionId,
+          ),
+          // Spend ownership (#2780): per-call tasks created inside this turn
+          // are stamped with the agent-turn task id, so their spend rolls up
+          // into it instead of being re-summed here at the end.
+          zoneValues: {llmTaskParentKey: taskId},
         );
 
         if (result.isFailure) {
@@ -189,26 +188,10 @@ class AgentLoop {
         finalContent = 'I completed the required actions. Is there anything else you need help with?';
       }
 
-      // Aggregate tokens from LLM-service per-call tasks created during this
-      // run, so the agent-turn task carries real token usage instead of 0
-      // (vision next-term §4.2 token transparency). The parent is flagged
-      // as aggregated (#889) so portal totals count the children once
-      // instead of parent + children.
-      var totalTokens = 0;
-      var totalCost = 0.0;
-      if (_taskManager != null) {
-        for (final t in _taskManager.tasks) {
-          if (preRunTaskIds.contains(t.id) || t.id == taskId) continue;
-          totalTokens += t.tokensUsed;
-          totalCost += t.estimatedCost;
-        }
-      }
-
-      _taskManager?.completeAggregatedTask(
-        taskId,
-        tokensUsed: totalTokens,
-        estimatedCost: totalCost,
-      );
+      // The agent-turn task owns the spend of every per-call task created
+      // during this run (rolled up as they completed, #2780); flag it as the
+      // aggregated owner so the portal counts it once.
+      _taskManager?.completeAggregatedTask(taskId);
       return AgentResponse(content: finalContent, toolCalls: toolCalls);
     } catch (e) {
       _logger.w('Agent loop error', e);
@@ -256,10 +239,6 @@ class AgentLoop {
         '';
     _taskManager?.startTask(taskId);
 
-    final preRunTaskIds = _taskManager != null
-        ? Set<String>.from(_taskManager.tasks.map((t) => t.id))
-        : const <String>{};
-
     final messages = <Map<String, String>>[];
     messages.add({'role': 'system', 'content': _buildAgentSystemPrompt(systemPrompt)});
     if (history != null) {
@@ -279,13 +258,19 @@ class AgentLoop {
         final buffer = StringBuffer();
         var yieldedCount = 0; // chars of [buffer] already emitted to caller
 
-        await for (final chunk in _llmService.chatStream(
-          message: messages.last['content']!,
-          modelId: _modelId,
-          systemPrompt: _buildAgentSystemPrompt(systemPrompt),
-          history: messages.sublist(1, messages.length - 1),
-          feature: feature,
-          sessionId: sessionId,
+        await for (final chunk in _inZone(
+          _llmService.chatStream(
+            message: messages.last['content']!,
+            modelId: _modelId,
+            systemPrompt: _buildAgentSystemPrompt(systemPrompt),
+            history: messages.sublist(1, messages.length - 1),
+            feature: feature,
+            sessionId: sessionId,
+          ),
+          // Spend ownership (#2780): per-call tasks created inside this turn
+          // are stamped with the agent-turn task id, so their spend rolls up
+          // into it instead of being re-summed here at the end.
+          {llmTaskParentKey: taskId},
         )) {
           buffer.write(chunk);
           final current = buffer.toString();
@@ -402,7 +387,12 @@ class AgentLoop {
 
         dynamic toolResult;
         try {
-          toolResult = await tool.execute(toolArgs);
+          toolResult = await runZoned(
+            () => tool.execute(toolArgs),
+            // Tool-internal LLM calls are part of this agent turn's spend
+            // (#2780), matching what the old end-of-run sum counted.
+            zoneValues: {llmTaskParentKey: taskId},
+          );
         } catch (e) {
           _logger.w('Tool execution failed: $e');
           toolResult = {'error': e.toString()};
@@ -436,25 +426,10 @@ class AgentLoop {
         yield finalContent;
       }
 
-      // Aggregate tokens from LLM-service per-call tasks created during this
-      // run, so the agent-turn task carries real token usage instead of 0
-      // (vision next-term §4.2 token transparency). Flagged as aggregated
-      // (#889) so portal totals count the children once.
-      var totalTokens = 0;
-      var totalCost = 0.0;
-      if (_taskManager != null) {
-        for (final t in _taskManager.tasks) {
-          if (preRunTaskIds.contains(t.id) || t.id == taskId) continue;
-          totalTokens += t.tokensUsed;
-          totalCost += t.estimatedCost;
-        }
-      }
-
-      _taskManager?.completeAggregatedTask(
-        taskId,
-        tokensUsed: totalTokens,
-        estimatedCost: totalCost,
-      );
+      // The agent-turn task owns the spend of every per-call task created
+      // during this run (rolled up as they completed, #2780); flag it as the
+      // aggregated owner so the portal counts it once.
+      _taskManager?.completeAggregatedTask(taskId);
     } catch (e) {
       _logger.w('Agent loop stream error', e);
       if (_taskManager != null) {
@@ -467,6 +442,34 @@ class AgentLoop {
       // conversation memory and the session summary).
       rethrow;
     }
+  }
+
+  /// Subscribes to [source] inside a zone forked with [zoneValues] and
+  /// re-yields its events.
+  ///
+  /// `async*` generator bodies run in the zone where the stream is *listened
+  /// to*, not where it was created (unlike ordinary async methods). Streaming
+  /// LLM calls create their per-call [LlmTask] inside such a generator, so a
+  /// plain `runZoned(() => chatStream(...))` would not attribute them to the
+  /// agent turn (#2780). Listening inside the zone does - pause, resume and
+  /// cancel are forwarded so backpressure still reaches the source.
+  Stream<T> _inZone<T>(Stream<T> source, Map<Object, Object> zoneValues) {
+    final controller = StreamController<T>();
+    StreamSubscription<T>? subscription;
+    controller.onListen = () {
+      subscription = runZoned(
+        () => source.listen(
+          controller.add,
+          onError: controller.addError,
+          onDone: controller.close,
+        ),
+        zoneValues: zoneValues,
+      );
+    };
+    controller.onPause = () => subscription?.pause();
+    controller.onResume = () => subscription?.resume();
+    controller.onCancel = () => subscription?.cancel();
+    return controller.stream;
   }
 
   /// Message yielded to the student when a [PrepTool] is deferred to the
