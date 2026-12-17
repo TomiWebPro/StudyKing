@@ -60,6 +60,45 @@ import 'database_migration.dart';
 import 'hive_box_names.dart';
 import 'hive_type_ids.dart';
 
+/// The Hive data key is missing, unreadable, or cannot decrypt the
+/// existing boxes.
+///
+/// [message] is user-facing: the startup error screen shows it next to a
+/// retry action, because a Keystore error is often transient (device still
+/// locked, key temporarily invalidated) and retrying after the device is
+/// unlocked can succeed. Encrypted boxes are never deleted in this state
+/// (#1698).
+class HiveKeyUnavailableException implements Exception {
+  final String message;
+  final Object? cause;
+
+  const HiveKeyUnavailableException(this.message, [this.cause]);
+
+  const HiveKeyUnavailableException.missingKey()
+    : this(
+        'Your encrypted study data cannot be opened because its storage '
+        'key is missing from this device. Retry after unlocking the '
+        'device. If the key was lost, restore the app data from a device '
+        'backup.',
+      );
+
+  HiveKeyUnavailableException.unreadable(Object cause)
+    : this(
+        'Your encrypted study data cannot be opened because its storage '
+        'key is unavailable. Retry after unlocking the device.',
+        cause,
+      );
+
+  const HiveKeyUnavailableException.unwritable()
+    : this(
+        'The storage key for your study data could not be saved on this '
+        'device. Retry after unlocking the device.',
+      );
+
+  @override
+  String toString() => '$message${cause == null ? '' : ' ($cause)'}';
+}
+
 class HiveInitializer {
   static final Logger _logger = const Logger('HiveInitializer');
   static final _opening = <String, Future<Box<dynamic>>>{};
@@ -178,25 +217,84 @@ class HiveInitializer {
   static const _keyName = 'studyking_data_key_v1';
   static Future<({Box<int> manifest, List<int> key})>? _unlocking;
 
+  /// Dedicated secure storage for the Hive data key.
+  ///
+  /// Deliberately isolated from the API-key storage: a Keystore
+  /// decryption error while reading a provider key must never be able to
+  /// delete the key that decrypts every Hive box (#1698). `resetOnError:
+  /// false` stops the Android plugin from wiping entries on a decryption
+  /// failure, and the separate storage namespace isolates this key from
+  /// any reset the API-key store may still perform in its own namespace.
+  @visibleForTesting
+  static const dataKeyStorage = FlutterSecureStorage(
+    aOptions: AndroidOptions(
+      resetOnError: false,
+      storageNamespace: 'studyking_data_key',
+    ),
+  );
+
+  /// Where builds before the isolation stored the Hive key (next to the
+  /// API keys). Only read to migrate the key; `resetOnError` is disabled
+  /// so the migration read cannot wipe it either.
+  static const _legacyDataKeyStorage = FlutterSecureStorage(
+    aOptions: AndroidOptions(resetOnError: false),
+  );
+
+  /// Reads the Hive data key, migrating the one written by older builds
+  /// into [dataKeyStorage] on first run after the update.
+  static Future<String?> _readDataKey() async {
+    try {
+      final current = await dataKeyStorage.read(key: _keyName);
+      if (current != null) return current;
+    } catch (e) {
+      _logger.w('Failed to read the Hive data key from secure storage', e);
+      throw HiveKeyUnavailableException.unreadable(e);
+    }
+    try {
+      final legacy = await _legacyDataKeyStorage.read(key: _keyName);
+      if (legacy == null) return null;
+      await dataKeyStorage.write(key: _keyName, value: legacy);
+      final migrated = await dataKeyStorage.read(key: _keyName);
+      if (migrated == legacy) {
+        // Verified copy: drop the unprotected original so an API-key
+        // storage reset can no longer take the data key with it.
+        await _legacyDataKeyStorage.delete(key: _keyName);
+      }
+      return migrated ?? legacy;
+    } catch (e) {
+      _logger.w('Failed to migrate the Hive data key to isolated storage', e);
+      throw HiveKeyUnavailableException.unreadable(e);
+    }
+  }
+
   static Future<({Box<int> manifest, List<int> key})> _unlock() async {
-    const storage = FlutterSecureStorage();
-    var encoded = await storage.read(key: _keyName);
+    var encoded = await _readDataKey();
     if (encoded == null) {
       if (await Hive.boxExists(_manifestName)) {
-        throw StateError(
-          'Storage key unavailable. Restore the original device key.',
-        );
+        throw const HiveKeyUnavailableException.missingKey();
       }
       encoded = base64Encode(Hive.generateSecureKey());
-      await storage.write(key: _keyName, value: encoded);
-      if (await storage.read(key: _keyName) != encoded) {
-        throw StateError('Failed to provision storage key');
+      try {
+        await dataKeyStorage.write(key: _keyName, value: encoded);
+        if (await dataKeyStorage.read(key: _keyName) != encoded) {
+          throw const HiveKeyUnavailableException.unwritable();
+        }
+      } on HiveKeyUnavailableException {
+        rethrow;
+      } catch (e) {
+        _logger.w('Failed to provision the Hive data key', e);
+        throw HiveKeyUnavailableException.unreadable(e);
       }
     }
     final key = base64Decode(encoded);
     // Hive recovery can truncate undecodable frames on a key mismatch.
-    final manifest = await _open<int>(_manifestName, HiveAesCipher(key));
-    return (manifest: manifest, key: key);
+    try {
+      final manifest = await _open<int>(_manifestName, HiveAesCipher(key));
+      return (manifest: manifest, key: key);
+    } catch (e) {
+      _logger.w('Failed to open the encrypted Hive manifest', e);
+      throw HiveKeyUnavailableException.unreadable(e);
+    }
   }
 
   static Future<Box<T>> _openEncrypted<T>(String name) async {

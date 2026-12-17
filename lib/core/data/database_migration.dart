@@ -1,6 +1,7 @@
 import 'package:studyking/features/sessions/services/session_migration_service.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import '../errors/result.dart';
 import '../utils/logger.dart';
 import 'hive_box_names.dart';
 
@@ -28,6 +29,33 @@ class DatabaseMigration {
           throw StateError('Missing database migration $step');
       }
       await versions.put('version', step);
+    }
+  }
+
+  /// Re-runs the idempotent session migration after a backup restore.
+  ///
+  /// Migration state is device-local: the `db_version` box is not part of a
+  /// backup, so restoring an older backup on a device whose migrations already
+  /// ran would leave the restored legacy `sessions`/`focus_sessions` rows
+  /// invisible to `SessionRepository` forever (#2610). Clearing the flag makes
+  /// the drain move them into `sessions_typed`; running it twice is a no-op.
+  ///
+  /// A no-op when Hive is not initialized (`db_version` not open), e.g. in
+  /// unit tests that restore into ad-hoc boxes.
+  static Future<Result<void>> resumeSessionMigrationAfterRestore() async {
+    if (!Hive.isBoxOpen(versionBoxName)) return Result.success(null);
+    try {
+      final versions = Hive.box<int>(versionBoxName);
+      await versions.delete(SessionMigrationService.flag);
+      final moved = await SessionMigrationService.migrateIfNeeded();
+      if (moved.isFailure) {
+        _logger.w('Session migration after restore failed', moved.error);
+        return Result.failure(moved.error ?? 'Session migration failed');
+      }
+      return Result.success(null);
+    } catch (e, stackTrace) {
+      _logger.w('Could not resume migrations after restore', e, stackTrace);
+      return Result.failure('Could not resume migrations after restore: $e');
     }
   }
 

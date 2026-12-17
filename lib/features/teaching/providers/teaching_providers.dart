@@ -82,6 +82,14 @@ final tutorServiceProvider = Provider<TutorService>((ref) {
     masteryRecorder: ref.watch(masteryRecorderProvider),
     learningAnalytics: ref.watch(learningMethodAnalyticsServiceProvider),
     topicRepository: ref.watch(topicRepositoryProvider),
+    localeName: ref.watch(localeProvider).languageCode,
+    // Read at use time so restored prep tasks (which run without a live
+    // lesson) follow the current locale instead of a stale startLesson value
+    // (#2098).
+    localeNameResolver: () => ref.read(localeProvider).languageCode,
+    // Reads image answers (drawing canvas) so exercises answered with a
+    // picture are evaluated and recorded like text answers (#2099).
+    visionInterpretationService: ref.watch(visionInterpretationServiceProvider),
   );
 });
 

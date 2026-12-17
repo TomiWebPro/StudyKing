@@ -27,6 +27,7 @@ void main() {
     test('contentLibrary', () => expect(AppRoutes.contentLibrary, '/content-library'));
     test('sourceDetail', () => expect(AppRoutes.sourceDetail, '/source-detail'));
     test('questionBank', () => expect(AppRoutes.questionBank, '/question-bank'));
+    test('topicList', () => expect(AppRoutes.topicList, '/topic-list'));
   });
 
   group('Subject', () {
@@ -219,6 +220,23 @@ void main() {
         scheduledSessionId: 'session-123',
       );
       expect(args.scheduledSessionId, 'session-123');
+    });
+
+    test('lessonId defaults to null and can be set', () {
+      final defaults = const TutorArgs(
+        topicId: 't1',
+        topicTitle: 'Algebra',
+        subjectId: 's1',
+      );
+      expect(defaults.lessonId, isNull);
+
+      final withLesson = const TutorArgs(
+        topicId: 't1',
+        topicTitle: 'Algebra',
+        subjectId: 's1',
+        lessonId: 'l9',
+      );
+      expect(withLesson.lessonId, 'l9');
     });
   });
 

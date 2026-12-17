@@ -120,9 +120,12 @@ void main() {
         studentIdService: FakeStudentIdService(),
       );
       final topics = await service.loadTopicsWithNames(questionRepo);
-      expect(topics, hasLength(2));
+      expect(topics, hasLength(4));
       expect(topics['t1'], 'Algebra');
       expect(topics['t2'], 'Geometry');
+      // Questions without a display name still list their topic id (#2444).
+      expect(topics['t4'], 't4');
+      expect(topics['t5'], 't5');
     });
 
     test('loadTopicsWithNames returns empty map when getAll fails', () async {
@@ -343,7 +346,8 @@ void main() {
       studentIdService: FakeStudentIdService(),
     );
     final topics = await service.loadTopicsWithNames(questionRepo);
-    expect(topics, hasLength(1));
+    expect(topics, hasLength(2));
+    expect(topics['t1'], 't1');
     expect(topics['t2'], 'Algebra');
   });
 

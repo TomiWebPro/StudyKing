@@ -11,10 +11,16 @@ class PdfPageText {
   final String text;
   final int charCount;
 
+  /// True when the page contained CID/Type0 text that could not be mapped
+  /// to Unicode (no usable `/ToUnicode` CMap). Such text is dropped rather
+  /// than persisted as NUL-laden garbage.
+  final bool hasUnmappedCidText;
+
   const PdfPageText({
     required this.pageNumber,
     required this.text,
     required this.charCount,
+    this.hasUnmappedCidText = false,
   });
 }
 
@@ -60,12 +66,19 @@ class PdfExtractionResult {
   /// images.
   final List<PdfPageImage>? images;
 
+  /// True when some CID/Type0 text in the document had no `/ToUnicode`
+  /// mapping and was dropped instead of being reported as garbage text.
+  /// When *no* mappable text remains at all, extraction fails with
+  /// `no_text_found` instead of returning success.
+  final bool hasUnmappedCidText;
+
   const PdfExtractionResult({
     required this.text,
     this.pageCount,
     required this.extractionMethod,
     this.pages,
     this.images,
+    this.hasUnmappedCidText = false,
   });
 }
 
@@ -121,11 +134,28 @@ class PdfExtractor {
       final parsed = parser.parse();
 
       if (parsed.text.trim().isEmpty) {
+        if (parsed.hasUnmappedCidText) {
+          _logger.w(
+            'PDF contained CID/Type0 text without a usable /ToUnicode '
+            'mapping; refusing to report undecoded garbage as text',
+          );
+          return Result.failure(
+            'no_text_found: CID/Type0 text has no /ToUnicode mapping '
+            'and cannot be decoded; OCR not available',
+          );
+        }
         _logger.w(
           'No extractable text found in PDF (likely scanned/image-only)',
         );
         return Result.failure(
           'no_text_found: no extractable text; OCR not available',
+        );
+      }
+
+      if (parsed.hasUnmappedCidText) {
+        _logger.w(
+          'Some CID/Type0 text had no /ToUnicode mapping and was dropped; '
+          'the remaining text was extracted normally',
         );
       }
 
@@ -136,6 +166,7 @@ class PdfExtractor {
           extractionMethod: 'pdf_text_extracted',
           pages: parsed.pages,
           images: parsed.images,
+          hasUnmappedCidText: parsed.hasUnmappedCidText,
         ),
       );
     } catch (e, st) {
@@ -150,8 +181,15 @@ class _ParsedPdf {
   final int? pageCount;
   final List<PdfPageText> pages;
   final List<PdfPageImage> images;
+  final bool hasUnmappedCidText;
 
-  _ParsedPdf(this.text, this.pageCount, this.pages, this.images);
+  _ParsedPdf(
+    this.text,
+    this.pageCount,
+    this.pages,
+    this.images,
+    this.hasUnmappedCidText,
+  );
 }
 
 /// Minimal but correct PDF object parser tailored to text extraction.
@@ -166,6 +204,20 @@ class _PdfParser {
   }
 
   final Map<int, _PdfObject> _objects = {};
+
+  /// Resolved font decoding information by font object number (#817).
+  /// `null` values are cached misses (missing/unresolvable font objects).
+  final Map<int, _FontInfo?> _fontInfoCache = {};
+
+  /// Set while extracting a page when CID/Type0 text could not be mapped
+  /// through a `/ToUnicode` CMap (#817); reset per page by `_collectPages`.
+  bool _hasUnmappedCidText = false;
+
+  /// Total number of codes a `/ToUnicode` `bfrange` may expand into
+  /// across one document (#2317). Bounds the work a malformed huge
+  /// range can force on the isolate; exceeding ranges are truncated.
+  static const int _maxBfrangeExpansions = 65536;
+  int _bfrangeBudgetRemaining = _maxBfrangeExpansions;
 
   _ParsedPdf parse() {
     _indexObjects();
@@ -206,6 +258,7 @@ class _PdfParser {
       pageTexts.isNotEmpty ? pageTexts.length : null,
       pageTexts,
       pageImages,
+      pageTexts.any((page) => page.hasUnmappedCidText),
     );
   }
 
@@ -219,6 +272,106 @@ class _PdfParser {
       final body = _src.substring(start, end);
       _objects[num] = _PdfObject(num, body);
     }
+    _indexObjectStreams();
+  }
+
+  /// Indexes objects packed inside `/Type /ObjStm` streams (#2315). Such
+  /// objects have no literal `N 0 obj` header, so PDFs 1.5+ whose catalog
+  /// or page tree lives in an object stream (objects generated with
+  /// `qpdf --object-streams=generate`) previously failed outright with
+  /// `Catalog object $n is missing`. Each ObjStm is decoded with the
+  /// regular stream decoder; its `/First` bytes hold `/N` whitespace
+  /// separated `num offset` pairs, and each embedded body runs from
+  /// `/First + offset` to the next object's offset (or end of stream).
+  /// Literal objects always win: embedded entries never overwrite an
+  /// object that was already indexed.
+  void _indexObjectStreams() {
+    final objStms = _objects.values
+        .where((obj) => _hasType(obj.dict, 'ObjStm'))
+        .toList();
+    if (objStms.isEmpty) return;
+    for (final objStm in objStms) {
+      final streamBytes = objStm.streamBytes;
+      if (streamBytes == null) {
+        PdfExtractor._logger.w(
+          'Object stream ${objStm.num} has no stream data; '
+          'its embedded objects are unavailable',
+        );
+        continue;
+      }
+      final decoded = _decodeStreamBytes(streamBytes, objStm.dict);
+      if (decoded == null) {
+        PdfExtractor._logger.w(
+          'Object stream ${objStm.num} could not be decoded; '
+          'its embedded objects are unavailable',
+        );
+        continue;
+      }
+      final parsed = _parseDict(objStm.dict);
+      final count = _intValue(parsed['/N']) ?? _getInt(objStm.dict, '/N');
+      final first =
+          _intValue(parsed['/First']) ?? _getInt(objStm.dict, '/First');
+      if (count == null ||
+          first == null ||
+          count <= 0 ||
+          count > 100000 ||
+          first < 0 ||
+          first > decoded.length) {
+        PdfExtractor._logger.w(
+          'Object stream ${objStm.num} has invalid /N or /First '
+          '(/N=$count, /First=$first); skipping it',
+        );
+        continue;
+      }
+      final decodedStr = String.fromCharCodes(decoded);
+      final tokens = decodedStr
+          .substring(0, first)
+          .split(RegExp(r'\s+'))
+          .where((token) => token.isNotEmpty)
+          .toList();
+      if (tokens.length < count * 2) {
+        PdfExtractor._logger.w(
+          'Object stream ${objStm.num} header holds ${tokens.length} '
+          'tokens for $count declared objects; skipping it',
+        );
+        continue;
+      }
+      final nums = <int>[];
+      final offsets = <int>[];
+      var headerOk = true;
+      for (var i = 0; i < count; i++) {
+        final num = int.tryParse(tokens[i * 2]);
+        final offset = int.tryParse(tokens[i * 2 + 1]);
+        if (num == null || offset == null || offset < 0) {
+          PdfExtractor._logger.w(
+            'Object stream ${objStm.num} header entry $i '
+            '(${tokens[i * 2]} ${tokens[i * 2 + 1]}) is not a numeric '
+            'object/offset pair; skipping that entry',
+          );
+          headerOk = false;
+          break;
+        }
+        nums.add(num);
+        offsets.add(offset);
+      }
+      if (!headerOk) continue;
+      for (var i = 0; i < count; i++) {
+        final num = nums[i];
+        if (_objects.containsKey(num)) continue;
+        final start = first + offsets[i];
+        final end = i + 1 < count ? first + offsets[i + 1] : decoded.length;
+        if (start < first || start > end || end > decoded.length) {
+          PdfExtractor._logger.w(
+            'Object stream ${objStm.num} entry for object $num has an '
+            'out-of-range span ($start..$end); skipping it',
+          );
+          continue;
+        }
+        final body = decodedStr.substring(start, end).trim();
+        if (body.isEmpty) continue;
+        _objects[num] = _PdfObject(num, body);
+      }
+    }
   }
 
   int? _findRoot() {
@@ -229,6 +382,14 @@ class _PdfParser {
       final slice = _src.substring(trailerIdx, sliceEnd);
       final rootRef = _refIn(slice, '/Root');
       if (rootRef != null) return rootRef;
+    }
+    // Cross-reference streams carry /Root in their own dictionary
+    // instead of a classic trailer (#2315).
+    for (final obj in _objects.values) {
+      if (_hasType(obj.dict, 'XRef')) {
+        final xrefRoot = _refIn(obj.dict, '/Root');
+        if (xrefRoot != null) return xrefRoot;
+      }
     }
     // Fallback: scan for an object that declares itself the catalog.
     for (final obj in _objects.values) {
@@ -257,10 +418,7 @@ class _PdfParser {
       inheritedResources,
       pagesNode['/Resources'],
     );
-    final kidsRaw = pagesNode['/Kids'];
-    final kids = kidsRaw is List
-        ? kidsRaw.whereType<int>().toList()
-        : const <int>[];
+    final kids = _resolveKidsRefs(pagesNode['/Kids']);
     if (kids.isEmpty) return;
 
     for (final kidNum in kids) {
@@ -273,12 +431,14 @@ class _PdfParser {
           currentInherited,
           pageDict['/Resources'],
         );
+        _hasUnmappedCidText = false;
         final text = _extractPageText(kidObj, effectiveResources);
         out.add(
           PdfPageText(
             pageNumber: pageNumber,
             text: text,
             charCount: text.length,
+            hasUnmappedCidText: _hasUnmappedCidText,
           ),
         );
         imagesOut.addAll(_extractPageImages(effectiveResources, pageNumber));
@@ -287,6 +447,100 @@ class _PdfParser {
         _collectPages(childNode, out, imagesOut, depth + 1, currentInherited);
       }
     }
+  }
+
+  /// Resolves a `/Pages` node's `/Kids` value to the object numbers of its
+  /// child page-tree nodes. `/Kids` may be a direct array of references or
+  /// an indirect reference to an array object (which may itself chain to
+  /// further array objects), mirroring `_resolveContentRefs` (#2316).
+  /// Without this, `/Kids 7 0 R` collapses to the int `7` and the whole
+  /// page tree was silently abandoned. Missing or cyclic references are
+  /// logged and skipped.
+  List<int> _resolveKidsRefs(dynamic kids) {
+    final result = <int>[];
+    final expanding = <int>{};
+
+    void expandArrayRef(int ref, int depth) {
+      if (depth > 10) {
+        PdfExtractor._logger.w(
+          'Page-tree /Kids resolution too deep at object $ref '
+          '(possible cycle); stopping that branch',
+        );
+        return;
+      }
+      final obj = _objects[ref];
+      if (obj == null) {
+        PdfExtractor._logger.w(
+          'Page-tree /Kids references missing object $ref; skipping it',
+        );
+        return;
+      }
+      if (!expanding.add(ref)) {
+        PdfExtractor._logger.w(
+          'Cyclic page-tree /Kids reference at object $ref; '
+          'stopping that branch',
+        );
+        return;
+      }
+      try {
+        final parsed = _parseTopLevelValue(obj.dict);
+        if (parsed is List) {
+          for (final element in parsed) {
+            if (element is int) {
+              result.add(element);
+            } else if (element is List) {
+              for (final nested in element) {
+                if (nested is int) result.add(nested);
+              }
+            } else {
+              PdfExtractor._logger.w(
+                'Indirect /Kids array object $ref contains a '
+                'non-reference element; skipping it',
+              );
+            }
+          }
+        } else if (parsed is int) {
+          expandArrayRef(parsed, depth + 1);
+        } else {
+          PdfExtractor._logger.w(
+            'Referenced /Kids object $ref is neither an array of '
+            'references nor a further reference; skipping it',
+          );
+        }
+      } finally {
+        expanding.remove(ref);
+      }
+    }
+
+    if (kids == null) {
+      PdfExtractor._logger.w(
+        'Pages node has no /Kids entry; no pages collected from it',
+      );
+      return result;
+    }
+    if (kids is int) {
+      expandArrayRef(kids, 0);
+    } else if (kids is List) {
+      for (final element in kids) {
+        if (element is int) {
+          result.add(element);
+        } else if (element is List) {
+          for (final nested in element) {
+            if (nested is int) result.add(nested);
+          }
+        } else {
+          PdfExtractor._logger.w(
+            'Page /Kids array contains a non-reference element; '
+            'skipping it',
+          );
+        }
+      }
+    } else {
+      PdfExtractor._logger.w(
+        'Page /Kids has an unsupported value; no pages collected from it',
+      );
+    }
+    return result;
   }
 
   // --- Image (figure/chart) extraction for vision-solidification ---
@@ -455,23 +709,33 @@ class _PdfParser {
 
   String _extractPageText(_PdfObject pageObj, dynamic resources) {
     final pageDict = _parseDict(pageObj.dict);
-
-    final contentRefs = <int>[];
-    final contents = pageDict['/Contents'];
-    if (contents is int) {
-      contentRefs.add(contents);
-    } else if (contents is List) {
-      contentRefs.addAll(contents.whereType<int>());
-    }
+    final contentRefs = _resolveContentRefs(pageDict['/Contents']);
 
     final buffer = StringBuffer();
     for (final ref in contentRefs) {
       final contentObj = _objects[ref];
-      if (contentObj == null) continue;
+      if (contentObj == null) {
+        PdfExtractor._logger.w(
+          'Page /Contents references missing object $ref; '
+          'skipping that stream',
+        );
+        continue;
+      }
       final streamBytes = contentObj.streamBytes;
-      if (streamBytes == null) continue;
+      if (streamBytes == null) {
+        PdfExtractor._logger.w(
+          'Content object $ref has no stream data; skipping that stream',
+        );
+        continue;
+      }
       final decoded = _decodeStreamBytes(streamBytes, contentObj.dict);
-      if (decoded == null) continue;
+      if (decoded == null) {
+        PdfExtractor._logger.w(
+          'Could not decode content stream object $ref; '
+          'skipping that stream',
+        );
+        continue;
+      }
       _appendTextFromContent(
         String.fromCharCodes(decoded),
         resources,
@@ -480,11 +744,101 @@ class _PdfParser {
         buffer,
       );
     }
-    return buffer.toString().trim();
+    // NULs are never legitimate extracted text; unmapped CID bytes would
+    // otherwise survive as NUL-laden garbage reported as success (#817).
+    return buffer.toString().replaceAll('\x00', '').trim();
+  }
+
+  /// Resolves a page `/Contents` value to the object numbers of its content
+  /// streams. `/Contents` may be a single reference, a direct array of
+  /// references, or a reference to an indirect array object (which may in
+  /// turn reference further arrays, #816). Missing or cyclic references
+  /// are logged and skipped rather than silently losing the page.
+  List<int> _resolveContentRefs(dynamic contents) {
+    final result = <int>[];
+    final expanding = <int>{};
+
+    void expandRef(int ref, int depth) {
+      if (depth > 10) {
+        PdfExtractor._logger.w(
+          'Page /Contents resolution too deep at object $ref '
+          '(possible cycle); stopping that branch',
+        );
+        return;
+      }
+      final obj = _objects[ref];
+      if (obj == null) {
+        PdfExtractor._logger.w(
+          'Page /Contents references missing object $ref; skipping it',
+        );
+        return;
+      }
+      if (obj.streamBytes != null) {
+        result.add(ref);
+        return;
+      }
+      if (!expanding.add(ref)) {
+        PdfExtractor._logger.w(
+          'Cyclic page /Contents reference at object $ref; '
+          'stopping that branch',
+        );
+        return;
+      }
+      try {
+        final parsed = _parseTopLevelValue(obj.dict);
+        if (parsed is List) {
+          for (final element in parsed) {
+            if (element is int) {
+              expandRef(element, depth + 1);
+            } else {
+              PdfExtractor._logger.w(
+                'Indirect /Contents array object $ref contains a '
+                'non-reference element; skipping it',
+              );
+            }
+          }
+        } else if (parsed is int) {
+          expandRef(parsed, depth + 1);
+        } else {
+          PdfExtractor._logger.w(
+            'Referenced /Contents object $ref is neither a stream nor '
+            'an array of references; skipping it',
+          );
+        }
+      } finally {
+        expanding.remove(ref);
+      }
+    }
+
+    void expandValue(dynamic value, int depth) {
+      if (value is int) {
+        expandRef(value, depth);
+      } else if (value is List) {
+        for (final element in value) {
+          expandValue(element, depth + 1);
+        }
+      } else if (value != null) {
+        PdfExtractor._logger.w(
+          'Page /Contents has an unsupported value; '
+          'no content streams resolved from it',
+        );
+      }
+    }
+
+    if (contents == null) {
+      PdfExtractor._logger.w(
+        'Page has no /Contents entry; no text to extract from it',
+      );
+      return result;
+    }
+    expandValue(contents, 0);
+    return result;
   }
 
   /// Scans decoded content in operator order, following `/Name Do` into
   /// Form XObjects so text painted only inside a form is extracted.
+  /// Tracks the active font (`Tf`) so strings can be decoded through the
+  /// font's `/ToUnicode` CMap / `/Encoding` instead of byte-by-byte (#817).
   void _appendTextFromContent(
     String content,
     dynamic resources,
@@ -498,15 +852,24 @@ class _PdfParser {
       );
       return;
     }
+    _FontInfo? activeFont;
     final tokenRe = RegExp(
-      r'\((?:[^()\\]|\\.)*\)\s*Tj'
+      // `\\[\s\S]` (not `\\.`) so a backslash-EOL line continuation
+      // inside a literal string still tokenises (#1976).
+      r'\((?:[^()\\]|\\[\s\S])*\)\s*Tj'
       r'|<[0-9A-Fa-f\s]*>\s*Tj'
       r'|\[[\s\S]*?\]\s*TJ'
+      r'|/([^\s\(\)\<\>\[\]\{\}/%]+)\s+[+-]?[\d.]+\s+Tf(?![A-Za-z])'
       r'|/([^\s\(\)\<\>\[\]\{\}/%]+)\s+Do(?![A-Za-z])',
     );
 
     for (final m in tokenRe.allMatches(content)) {
-      final doName = m.group(1);
+      final tfName = m.group(1);
+      if (tfName != null) {
+        activeFont = _fontForName(_decodePdfName(tfName), resources);
+        continue;
+      }
+      final doName = m.group(2);
       if (doName != null) {
         _appendFormText(
           _decodePdfName(doName),
@@ -524,13 +887,18 @@ class _PdfParser {
           token.lastIndexOf(']'),
         );
         final innerStrings = _allStringTokens(inner);
-        final decoded = innerStrings.map(_decodeStringToken).join();
+        final decoded = innerStrings
+            .map((t) => _decodeStringToken(t, activeFont))
+            .join();
         if (decoded.trim().isNotEmpty) {
           buffer.writeln(decoded);
         }
       } else {
         final tjIdx = token.lastIndexOf(RegExp(r'\s*Tj'));
-        final decoded = _decodeStringToken(token.substring(0, tjIdx));
+        final decoded = _decodeStringToken(
+          token.substring(0, tjIdx),
+          activeFont,
+        );
         if (decoded.trim().isNotEmpty) {
           buffer.writeln(decoded);
         }
@@ -584,48 +952,68 @@ class _PdfParser {
 
   List<String> _allStringTokens(String inner) {
     final tokens = <String>[];
-    final re = RegExp(r'\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f\s]*>');
+    // `\\[\s\S]` so backslash-EOL line continuations are part of the
+    // string token instead of truncating it (#1976).
+    final re = RegExp(r'\((?:[^()\\]|\\[\s\S])*\)|<[0-9A-Fa-f\s]*>');
     for (final m in re.allMatches(inner)) {
       tokens.add(m.group(0)!);
     }
     return tokens;
   }
 
-  String _decodeStringToken(String token) {
-    final trimmed = token.trim();
-    if (trimmed.startsWith('(') && trimmed.endsWith(')')) {
-      return _decodeLiteral(trimmed.substring(1, trimmed.length - 1));
-    } else if (trimmed.startsWith('<') && trimmed.endsWith('>')) {
-      return _decodeHex(trimmed.substring(1, trimmed.length - 1));
-    }
-    return '';
+  String _decodeStringToken(String token, _FontInfo? font) {
+    return _decodeStringBytes(_stringTokenBytes(token), font);
   }
 
-  String _decodeLiteral(String s) {
-    final buf = StringBuffer();
+  /// Raw bytes of a PDF string token: literal-string bytes with escapes
+  /// resolved, or hex-string bytes. Keeping bytes (not pre-decoded
+  /// characters) lets CID/Type0 fonts map 2-byte codes through their
+  /// `/ToUnicode` CMap instead of decoding byte-by-byte into garbage.
+  List<int> _stringTokenBytes(String token) {
+    final trimmed = token.trim();
+    if (trimmed.startsWith('(') && trimmed.endsWith(')')) {
+      return _literalStringBytes(trimmed.substring(1, trimmed.length - 1));
+    } else if (trimmed.startsWith('<') && trimmed.endsWith('>')) {
+      return _hexStringTokenBytes(trimmed.substring(1, trimmed.length - 1));
+    }
+    return const <int>[];
+  }
+
+  List<int> _literalStringBytes(String s) {
+    final bytes = <int>[];
     var i = 0;
     while (i < s.length) {
       final c = s[i];
       if (c == '\\' && i + 1 < s.length) {
         final n = s[i + 1];
         if (n == 'n') {
-          buf.write('\n');
+          bytes.add(0x0A);
         } else if (n == 'r') {
-          buf.write('\r');
+          bytes.add(0x0D);
         } else if (n == 't') {
-          buf.write('\t');
+          bytes.add(0x09);
         } else if (n == 'b') {
-          buf.write('\b');
+          bytes.add(0x08);
         } else if (n == 'f') {
-          buf.write('\f');
+          bytes.add(0x0C);
         } else if (n == '(') {
-          buf.write('(');
+          bytes.add(0x28);
         } else if (n == ')') {
-          buf.write(')');
+          bytes.add(0x29);
         } else if (n == '\\') {
-          buf.write('\\');
+          bytes.add(0x5C);
         } else if (n == '/') {
-          buf.write('/');
+          bytes.add(0x2F);
+        } else if (n == '\r' || n == '\n') {
+          // PDF 32000-1 §7.3.4.2: backslash followed by an end-of-line
+          // marker (CR, LF or CRLF) is a line continuation and is
+          // ignored entirely (#1976).
+          if (n == '\r' && i + 2 < s.length && s[i + 2] == '\n') {
+            i += 3;
+          } else {
+            i += 2;
+          }
+          continue;
         } else if (n.codeUnitAt(0) >= 0x30 && n.codeUnitAt(0) <= 0x37) {
           var j = i + 1;
           var digits = '';
@@ -637,30 +1025,446 @@ class _PdfParser {
             j++;
           }
           final code = int.tryParse(digits, radix: 8) ?? 0;
-          buf.write(_decodeByte(code));
+          bytes.add(code & 0xFF);
           i = j;
           continue;
         } else {
-          buf.write(n);
+          bytes.add(n.codeUnitAt(0) & 0xFF);
         }
         i += 2;
         continue;
       } else {
-        buf.write(_decodeByte(c.codeUnitAt(0)));
+        bytes.add(c.codeUnitAt(0) & 0xFF);
       }
       i++;
+    }
+    return bytes;
+  }
+
+  List<int> _hexStringTokenBytes(String s) {
+    final clean = s.replaceAll(RegExp(r'\s'), '');
+    final bytes = <int>[];
+    for (var i = 0; i < clean.length - 1; i += 2) {
+      final byte = int.tryParse(clean.substring(i, i + 2), radix: 16);
+      if (byte != null) bytes.add(byte);
+    }
+    return bytes;
+  }
+
+  /// Decodes string [bytes] under [font]. Without font information this is
+  /// the legacy WinAnsi-ish per-byte decoding (NUL bytes dropped). With a
+  /// `/ToUnicode` CMap, codes are mapped through it; unmapped codes of a
+  /// composite (Type0/CID) font are dropped and flagged via
+  /// [_hasUnmappedCidText] instead of leaking byte-wise garbage (#817).
+  String _decodeStringBytes(List<int> bytes, _FontInfo? font) {
+    if (font == null) return _decodeBytesLegacy(bytes);
+
+    if (font.cmapByLength.isNotEmpty) {
+      final lengths = <int>{
+        ...font.codeLengths,
+        ...font.cmapByLength.keys,
+      }.toList()..sort((a, b) => b.compareTo(a));
+      final buf = StringBuffer();
+      var i = 0;
+      while (i < bytes.length) {
+        String? mapped;
+        var used = 0;
+        for (final length in lengths) {
+          if (length <= 0 || i + length > bytes.length) continue;
+          var code = 0;
+          for (var k = 0; k < length; k++) {
+            code = (code << 8) | bytes[i + k];
+          }
+          final candidate = font.cmapByLength[length]?[code];
+          if (candidate != null) {
+            mapped = candidate;
+            used = length;
+            break;
+          }
+        }
+        if (mapped != null) {
+          buf.write(mapped);
+          i += used;
+          continue;
+        }
+        if (font.isComposite) {
+          _hasUnmappedCidText = true;
+          final skip = lengths.isEmpty ? 2 : lengths.first;
+          i += (i + skip <= bytes.length) ? skip : (bytes.length - i);
+          continue;
+        }
+        final diff = font.differences[bytes[i]];
+        buf.write(diff ?? _decodeByteOrEmpty(bytes[i]));
+        i++;
+      }
+      return buf.toString();
+    }
+
+    if (font.isComposite) {
+      // Type0/CID text without any mapping: the bytes are 2-byte codes,
+      // not text. Drop them and flag the page instead of reporting the
+      // byte-wise decoding (full of NULs) as successful extraction.
+      if (bytes.isNotEmpty) _hasUnmappedCidText = true;
+      return '';
+    }
+
+    final buf = StringBuffer();
+    for (final byte in bytes) {
+      final diff = font.differences[byte];
+      buf.write(diff ?? _decodeByteOrEmpty(byte));
     }
     return buf.toString();
   }
 
-  String _decodeHex(String s) {
-    final clean = s.replaceAll(RegExp(r'\s'), '');
+  String _decodeBytesLegacy(List<int> bytes) {
     final buf = StringBuffer();
-    for (var i = 0; i < clean.length - 1; i += 2) {
-      final byte = int.tryParse(clean.substring(i, i + 2), radix: 16);
-      if (byte != null) buf.write(_decodeByte(byte));
+    for (final byte in bytes) {
+      buf.write(_decodeByteOrEmpty(byte));
     }
     return buf.toString();
+  }
+
+  static String _decodeByteOrEmpty(int byte) {
+    if (byte == 0) return '';
+    return _decodeByte(byte);
+  }
+
+  // --- Font / ToUnicode handling (#817) ---
+
+  _FontInfo? _fontForName(String name, dynamic resources) {
+    final resolvedResources = _resolveDictValue(resources);
+    final fontMap = resolvedResources == null
+        ? null
+        : _resolveDictValue(resolvedResources['/Font']);
+    if (fontMap == null) {
+      PdfExtractor._logger.w(
+        'No /Font dictionary in resources while resolving font /$name; '
+        'using legacy byte decoding',
+      );
+      return null;
+    }
+    final value = fontMap['/$name'];
+    if (value == null) {
+      PdfExtractor._logger.w(
+        'Font /$name not found in /Resources /Font; '
+        'using legacy byte decoding',
+      );
+      return null;
+    }
+    if (value is int) {
+      if (_fontInfoCache.containsKey(value)) return _fontInfoCache[value];
+      final obj = _objects[value];
+      if (obj == null) {
+        PdfExtractor._logger.w(
+          'Font object $value for /$name is missing; '
+          'using legacy byte decoding',
+        );
+        _fontInfoCache[value] = null;
+        return null;
+      }
+      final info = _buildFontInfo(_parseDict(obj.dict));
+      _fontInfoCache[value] = info;
+      return info;
+    }
+    if (value is Map) {
+      return _buildFontInfo(Map<String, dynamic>.from(value));
+    }
+    PdfExtractor._logger.w(
+      'Font /$name has an unsupported /Font entry; '
+      'using legacy byte decoding',
+    );
+    return null;
+  }
+
+  _FontInfo _buildFontInfo(Map<String, dynamic> dict) {
+    final subtype = _nameValue(dict['/Subtype']);
+    final descendantDicts = <Map<String, dynamic>>[];
+    final descendants = dict['/DescendantFonts'];
+    if (descendants is List) {
+      for (final element in descendants) {
+        final resolved = _resolveDictValue(element);
+        if (resolved != null) descendantDicts.add(resolved);
+      }
+    } else if (descendants is int) {
+      final resolved = _resolveDictValue(descendants);
+      if (resolved != null) descendantDicts.add(resolved);
+    }
+
+    var cmap = _cmapFromToUnicodeValue(dict['/ToUnicode']);
+    if (cmap == null) {
+      for (final descendant in descendantDicts) {
+        cmap = _cmapFromToUnicodeValue(descendant['/ToUnicode']);
+        if (cmap != null) break;
+      }
+    }
+
+    return _FontInfo(
+      isComposite:
+          subtype == 'Type0' ||
+          subtype == 'CIDFontType0' ||
+          subtype == 'CIDFontType2' ||
+          descendantDicts.isNotEmpty,
+      cmapByLength: cmap?.byLength ?? const <int, Map<int, String>>{},
+      codeLengths: cmap?.lengths ?? const <int>{},
+      differences: _encodingDifferences(dict['/Encoding']),
+    );
+  }
+
+  _ToUnicodeCMap? _cmapFromToUnicodeValue(dynamic value) {
+    if (value is! int) return null;
+    final obj = _objects[value];
+    if (obj == null) {
+      PdfExtractor._logger.w(
+        'Missing /ToUnicode CMap object $value; CID text cannot be mapped',
+      );
+      return null;
+    }
+    final streamBytes = obj.streamBytes;
+    if (streamBytes == null) {
+      PdfExtractor._logger.w(
+        '/ToUnicode object $value has no stream data; '
+        'CID text cannot be mapped',
+      );
+      return null;
+    }
+    final decoded = _decodeStreamBytes(streamBytes, obj.dict);
+    if (decoded == null) return null;
+    return _parseToUnicodeCMap(String.fromCharCodes(decoded));
+  }
+
+  Map<int, String> _encodingDifferences(dynamic encoding) {
+    Map<String, dynamic>? dict;
+    if (encoding is int) {
+      dict = _resolveDictValue(encoding);
+    } else if (encoding is Map) {
+      dict = Map<String, dynamic>.from(encoding);
+    }
+    if (dict == null) return const <int, String>{};
+    return _parseDifferences(dict['/Differences']);
+  }
+
+  Map<int, String> _parseDifferences(dynamic value) {
+    final result = <int, String>{};
+    if (value is! List) return result;
+    int? code;
+    for (final element in value) {
+      if (element is int) {
+        code = element;
+      } else if (element is num) {
+        code = element.toInt();
+      } else if (element is String && element.startsWith('/') && code != null) {
+        final unicode = _glyphNameToUnicode(element.substring(1));
+        if (unicode.isNotEmpty) result[code] = unicode;
+        code++;
+      }
+    }
+    return result;
+  }
+
+  static String _glyphNameToUnicode(String name) {
+    if (name.startsWith('uni') && name.length > 3) {
+      final rest = name.substring(3);
+      if (rest.length >= 4 &&
+          rest.length % 4 == 0 &&
+          int.tryParse(rest, radix: 16) != null) {
+        final units = <int>[];
+        for (var i = 0; i < rest.length; i += 4) {
+          units.add(int.parse(rest.substring(i, i + 4), radix: 16));
+        }
+        return String.fromCharCodes(units);
+      }
+    }
+    if (name.startsWith('u') && name.length > 1) {
+      final rest = name.substring(1);
+      final code = (rest.length >= 4 && rest.length <= 6)
+          ? int.tryParse(rest, radix: 16)
+          : null;
+      if (code != null && code >= 0 && code <= 0x10FFFF) {
+        return String.fromCharCode(code);
+      }
+    }
+    if (name.length == 1) return name;
+    const glyphNames = <String, String>{
+      'space': ' ',
+      'hyphen': '-',
+      'period': '.',
+      'comma': ',',
+      'colon': ':',
+      'semicolon': ';',
+      'exclam': '!',
+      'question': '?',
+      'parenleft': '(',
+      'parenright': ')',
+      'bracketleft': '[',
+      'bracketright': ']',
+      'braceleft': '{',
+      'braceright': '}',
+      'slash': '/',
+      'backslash': '\\',
+      'underscore': '_',
+      'quoteleft': '\u2018',
+      'quoteright': '\u2019',
+      'quotedblleft': '\u201C',
+      'quotedblright': '\u201D',
+      'emdash': '\u2014',
+      'endash': '\u2013',
+      'bullet': '\u2022',
+      'fi': 'fi',
+      'fl': 'fl',
+    };
+    return glyphNames[name] ?? '';
+  }
+
+  _ToUnicodeCMap _parseToUnicodeCMap(String text) {
+    final byLength = <int, Map<int, String>>{};
+    final lengths = <int>{};
+
+    int srcCode(String hex) =>
+        int.tryParse(hex.replaceAll(RegExp(r'\s'), ''), radix: 16) ?? 0;
+
+    int srcLength(String hex) {
+      final clean = hex.replaceAll(RegExp(r'\s'), '');
+      return (clean.length + 1) ~/ 2;
+    }
+
+    String hexFor(int code, String template) {
+      final clean = template.replaceAll(RegExp(r'\s'), '');
+      return code.toRadixString(16).padLeft(clean.length, '0');
+    }
+
+    void put(String srcHex, String unicode) {
+      final clean = srcHex.replaceAll(RegExp(r'\s'), '');
+      if (clean.isEmpty) return;
+      final code = int.tryParse(clean, radix: 16);
+      if (code == null) return;
+      final length = (clean.length + 1) ~/ 2;
+      lengths.add(length);
+      (byLength[length] ??= <int, String>{})[code] = unicode;
+    }
+
+    for (final m in RegExp(
+      r'begincodespacerange([\s\S]*?)endcodespacerange',
+    ).allMatches(text)) {
+      final tokens = _cmapSectionTokens(
+        m.group(1)!,
+      ).whereType<String>().toList();
+      for (var i = 0; i + 1 < tokens.length; i += 2) {
+        lengths.add(srcLength(tokens[i]));
+      }
+    }
+
+    for (final m in RegExp(
+      r'beginbfchar([\s\S]*?)endbfchar',
+    ).allMatches(text)) {
+      final tokens = _cmapSectionTokens(m.group(1)!);
+      var i = 0;
+      while (i + 1 < tokens.length) {
+        final src = tokens[i];
+        final dst = tokens[i + 1];
+        if (src is String) {
+          if (dst is String) {
+            put(src, _cmapDstToString(dst));
+          } else if (dst is List<String>) {
+            put(src, dst.map(_cmapDstToString).join());
+          }
+        }
+        i += 2;
+      }
+    }
+
+    for (final m in RegExp(
+      r'beginbfrange([\s\S]*?)endbfrange',
+    ).allMatches(text)) {
+      final tokens = _cmapSectionTokens(m.group(1)!);
+      var i = 0;
+      while (i + 2 < tokens.length) {
+        final src1 = tokens[i];
+        final src2 = tokens[i + 1];
+        final dst = tokens[i + 2];
+        if (src1 is String && src2 is String) {
+          final first = srcCode(src1);
+          final last = srcCode(src2);
+          if (dst is String) {
+            final units = _cmapDstUnits(dst);
+            if (units.isNotEmpty) {
+              // Cap total bfrange expansion (#2317): a malformed range
+              // such as `<00000000> <FFFFFFFF> <0041>` would otherwise
+              // iterate ~4.3B times on the main isolate. Expansion is
+              // truncated deterministically once the budget is spent;
+              // unexpanded codes simply stay unmapped and are dropped
+              // (and flagged) by the caller like any other unmapped CID.
+              final span = last - first + 1;
+              final expandCount = span <= _bfrangeBudgetRemaining
+                  ? span
+                  : _bfrangeBudgetRemaining;
+              if (expandCount < span) {
+                PdfExtractor._logger.w(
+                  'ToUnicode bfrange <$src1>..<$src2> spans $span codes; '
+                  'expanding only the first $expandCount within the '
+                  'bfrange budget (truncated)',
+                );
+              }
+              for (var k = 0; k < expandCount; k++) {
+                final code = first + k;
+                final copy = List<int>.from(units);
+                copy[copy.length - 1] = units.last + k;
+                put(hexFor(code, src1), String.fromCharCodes(copy));
+              }
+              _bfrangeBudgetRemaining -= expandCount;
+            }
+          } else if (dst is List<String>) {
+            for (var k = 0; k < dst.length && first + k <= last; k++) {
+              put(hexFor(first + k, src1), _cmapDstToString(dst[k]));
+            }
+          }
+        }
+        i += 3;
+      }
+    }
+
+    return _ToUnicodeCMap(byLength, lengths);
+  }
+
+  List<Object> _cmapSectionTokens(String section) {
+    final tokens = <Object>[];
+    for (final m in RegExp(r'<([^>]*)>|\[([^\]]*)\]').allMatches(section)) {
+      final hex = m.group(1);
+      if (hex != null) {
+        tokens.add(hex.replaceAll(RegExp(r'\s'), ''));
+      } else {
+        final inner = m.group(2)!;
+        final array = <String>[];
+        for (final hm in RegExp(r'<([^>]*)>').allMatches(inner)) {
+          array.add(hm.group(1)!.replaceAll(RegExp(r'\s'), ''));
+        }
+        tokens.add(array);
+      }
+    }
+    return tokens;
+  }
+
+  List<int> _cmapDstUnits(String hex) {
+    final bytes = _hexCleanToBytes(hex);
+    if (bytes.isEmpty) return const <int>[];
+    if (bytes.length == 1) return <int>[bytes[0]];
+    final units = <int>[];
+    for (var i = 0; i + 1 < bytes.length; i += 2) {
+      units.add((bytes[i] << 8) | bytes[i + 1]);
+    }
+    return units;
+  }
+
+  String _cmapDstToString(String hex) =>
+      String.fromCharCodes(_cmapDstUnits(hex));
+
+  static List<int> _hexCleanToBytes(String cleanHex) {
+    final clean = cleanHex.replaceAll(RegExp(r'\s'), '');
+    final bytes = <int>[];
+    for (var i = 0; i + 1 < clean.length; i += 2) {
+      final byte = int.tryParse(clean.substring(i, i + 2), radix: 16);
+      if (byte != null) bytes.add(byte);
+    }
+    return bytes;
   }
 
   // --- Dictionary / reference helpers ---
@@ -676,11 +1480,15 @@ class _PdfParser {
   /// dictionaries, arrays, names (`/Foo`), numbers, strings, booleans or
   /// `null`. Arrays of only references/numbers stay `List<int>` for the
   /// page-tree callers that rely on that shape.
-  Map<String, dynamic> _parseDict(String body) {
+  dynamic _parseTopLevelValue(String body) {
     _scanSrc = body;
     _scanPos = 0;
     _skipScanWhitespace();
-    final value = _parsePdfValue();
+    return _parsePdfValue();
+  }
+
+  Map<String, dynamic> _parseDict(String body) {
+    final value = _parseTopLevelValue(body);
     if (value is Map<String, dynamic>) return value;
     if (value is Map) return Map<String, dynamic>.from(value);
     return <String, dynamic>{};
@@ -921,7 +1729,9 @@ class _PdfParser {
     if (type == 'Pages') {
       return RegExp(r'/Type\s*/Pages(?![\w])').hasMatch(dict);
     }
-    return RegExp(r'/Type\s*/$type(?![\w])').hasMatch(dict);
+    // NOTE: a raw string would not interpolate $type (the pattern would
+    // literally contain "$type"); use a regular string here (#2315).
+    return RegExp('/Type\\s*/${RegExp.escape(type)}(?![\\w])').hasMatch(dict);
   }
 
   // --- Stream filter decoding (ordered chains) ---
@@ -1085,6 +1895,73 @@ class _PdfParser {
     return current;
   }
 
+  /// Number of colour components for a PDF colour space value, or `null`
+  /// when it cannot be determined. Handles plain names as well as array
+  /// colour spaces such as `[/ICCBased 5 0 R]`, `[/CalRGB ...]`,
+  /// `[/DeviceN [/C M Y K] ...]` and indirect references (#1977).
+  int? _colorSpaceComponents(dynamic value, [int depth = 0]) {
+    if (depth > 5) return null;
+    if (value is int) {
+      final obj = _objects[value];
+      if (obj == null) return null;
+      return _colorSpaceComponents(_parseTopLevelValue(obj.dict), depth + 1);
+    }
+    if (value is String) {
+      final name = _nameValue(value);
+      return name == null ? null : _componentsForColorSpace(name);
+    }
+    if (value is List) {
+      if (value.isEmpty) return null;
+      final name = _nameValue(value.first);
+      if (name == null) return _colorSpaceComponents(value.first, depth + 1);
+      switch (name) {
+        case 'ICCBased':
+          final profile = value.length > 1
+              ? _resolveDictValue(value[1])
+              : null;
+          return _intValue(profile?['/N']);
+        case 'DeviceN':
+          final names = value.length > 1 ? value[1] : null;
+          if (names is List) return names.length;
+          if (names is int) {
+            final obj = _objects[names];
+            if (obj != null) {
+              final resolved = _parseTopLevelValue(obj.dict);
+              if (resolved is List) return resolved.length;
+            }
+          }
+          return null;
+        default:
+          return _componentsForColorSpace(name);
+      }
+    }
+    return null;
+  }
+
+  static int? _componentsForColorSpace(String name) {
+    switch (name) {
+      case 'DeviceGray':
+      case 'G':
+      case 'CalGray':
+        return 1;
+      case 'DeviceRGB':
+      case 'RGB':
+      case 'CalRGB':
+      case 'Lab':
+        return 3;
+      case 'DeviceCMYK':
+      case 'CMYK':
+        return 4;
+      case 'Indexed':
+      case 'I':
+      case 'Separation':
+      case 'Pattern':
+        return 1;
+      default:
+        return null;
+    }
+  }
+
   /// Applies a Flate `/DecodeParms` predictor (PNG row filters and the
   /// TIFF horizontal differencing predictor), or returns the data
   /// unchanged for Predictor 1. Unsupported predictors return `null`.
@@ -1102,15 +1979,13 @@ class _PdfParser {
         _intValue(parms['/BitsPerComponent']) ??
         _intValue(parsed['/BitsPerComponent']) ??
         8;
-    var colors = _intValue(parms['/Colors']);
-    if (colors == null) {
-      final cs = _nameValue(parsed['/ColorSpace']);
-      colors = switch (cs) {
-        'DeviceRGB' || 'RGB' => 3,
-        'DeviceCMYK' || 'CMYK' => 4,
-        _ => 1,
-      };
-    }
+    final colors =
+        _intValue(parms['/Colors']) ??
+        // Array colour spaces ([/ICCBased ...], [/CalRGB ...]) have no
+        // single name to read, so resolve their component count instead
+        // of assuming 1 (#1977).
+        _colorSpaceComponents(parsed['/ColorSpace']) ??
+        1;
     if (columns <= 0 || colors <= 0 || bitsPerComponent <= 0) {
       PdfExtractor._logger.w(
         'Invalid DecodeParms (columns=$columns colors=$colors bitsPerComponent=$bitsPerComponent); skipping stream',
@@ -1372,6 +2247,33 @@ class _PdfParser {
   }
 }
 
+/// Decoding information resolved for one font: whether it is a composite
+/// (Type0/CID) font whose codes need a `/ToUnicode` CMap, the CMap itself
+/// keyed by code length in bytes, the CMap codespace lengths, and any
+/// simple-font `/Encoding /Differences` mapping (#817).
+class _FontInfo {
+  final bool isComposite;
+  final Map<int, Map<int, String>> cmapByLength;
+  final Set<int> codeLengths;
+  final Map<int, String> differences;
+
+  const _FontInfo({
+    required this.isComposite,
+    required this.cmapByLength,
+    required this.codeLengths,
+    required this.differences,
+  });
+}
+
+/// A parsed `/ToUnicode` CMap: Unicode strings by code length (bytes),
+/// plus every codespace length declared in the CMap.
+class _ToUnicodeCMap {
+  final Map<int, Map<int, String>> byLength;
+  final Set<int> lengths;
+
+  const _ToUnicodeCMap(this.byLength, this.lengths);
+}
+
 /// A single PDF object: its dictionary body and (if it is a stream) the
 /// decompressed-or-raw stream bytes.
 class _PdfObject {
@@ -1405,8 +2307,13 @@ class _PdfObject {
     }
     // A direct /Length is authoritative: it keeps trailing EOLs and
     // any 'endstream'-like bytes inside binary streams out of the data.
+    // The (?!\d) guard is load-bearing (#930): without it the look-ahead
+    // (?!\s+\d+\s+R) backtracks \d+ into a prefix of an indirect length
+    // (`/Length 10 0 R` -> `1`), truncating the stream to a few bytes.
+    // With it, indirect lengths simply do not match here and the
+    // endstream search below is used instead.
     final lengthMatch = RegExp(
-      r'/Length\s+(\d+)(?!\s+\d+\s+R)',
+      r'/Length\s+(\d+)(?!\d)(?!\s+\d+\s+R)',
     ).firstMatch(body.substring(0, idx));
     final declaredLength = lengthMatch == null
         ? null

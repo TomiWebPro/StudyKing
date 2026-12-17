@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/features/sessions/data/adapters/session_adapter.dart';
 import 'package:studyking/features/sessions/services/session_migration_service.dart';
 
@@ -19,6 +20,8 @@ Map<String, dynamic> createFocusSessionJson({
   int plannedDurationMinutes = 25,
   bool completed = true,
   String? createdAt,
+  Map<String, dynamic> topicBreakdown = const {},
+  Map<String, dynamic> masteryChanges = const {},
 }) {
   return {
     'id': id,
@@ -30,6 +33,10 @@ Map<String, dynamic> createFocusSessionJson({
     'actualDurationSeconds': actualDurationSeconds,
     'plannedDurationMinutes': plannedDurationMinutes,
     'completed': completed,
+    // FocusSession.toJson always emits both keys, even when empty;
+    // production rows therefore always carry them.
+    'topicBreakdown': topicBreakdown,
+    'masteryChanges': masteryChanges,
     if (createdAt != null) 'createdAt': createdAt,
   };
 }
@@ -280,6 +287,89 @@ void main() {
       final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
       expect(sessionsBox.length, 1);
     });
+
+    test(
+      'focus rows with empty breakdown maps are deleted after migration',
+      () async {
+        await Hive.openBox<String>(HiveBoxNames.focusSessions);
+        await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+
+        final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
+        final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
+
+        // A row exactly as FocusSession.toJson emits it in production:
+        // both per-topic keys present but empty.
+        focusBox.put(
+          'prod',
+          jsonEncode(
+            FocusSession(
+              id: 'prod-1',
+              studentId: 'stu-1',
+              startTime: DateTime(2025, 1, 15, 10),
+              endTime: DateTime(2025, 1, 15, 10, 25),
+            ).toJson(),
+          ),
+        );
+        focusBox.put(
+          'empty',
+          jsonEncode(createFocusSessionJson(id: 'empty-1')),
+        );
+
+        final result = await SessionMigrationService.migrateIfNeeded();
+
+        expect(result.isSuccess, isTrue);
+        expect(sessionsBox.containsKey('prod-1'), isTrue);
+        expect(sessionsBox.containsKey('empty-1'), isTrue);
+        expect(focusBox.containsKey('prod'), isFalse);
+        expect(focusBox.containsKey('empty'), isFalse);
+      },
+    );
+
+    test(
+      'focus rows with non-empty per-topic data are retained',
+      () async {
+        await Hive.openBox<String>(HiveBoxNames.focusSessions);
+        await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+
+        final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
+        final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
+
+        focusBox.put(
+          'keep-breakdown',
+          jsonEncode(
+            createFocusSessionJson(
+              id: 'keep-1',
+              topicBreakdown: {
+                'topic-1': {
+                  'topicId': 'topic-1',
+                  'correct': 3,
+                  'total': 4,
+                  'accuracyPercent': 75.0,
+                  'masteryDelta': 0.1,
+                },
+              },
+            ),
+          ),
+        );
+        focusBox.put(
+          'keep-mastery',
+          jsonEncode(
+            createFocusSessionJson(
+              id: 'keep-2',
+              masteryChanges: {'topic-1': 0.2},
+            ),
+          ),
+        );
+
+        final result = await SessionMigrationService.migrateIfNeeded();
+
+        expect(result.isSuccess, isTrue);
+        expect(sessionsBox.containsKey('keep-1'), isTrue);
+        expect(sessionsBox.containsKey('keep-2'), isTrue);
+        expect(focusBox.containsKey('keep-breakdown'), isTrue);
+        expect(focusBox.containsKey('keep-mastery'), isTrue);
+      },
+    );
 
     group('error-state: result return values', () {
       test('migrateIfNeeded returns success on clean migration', () async {

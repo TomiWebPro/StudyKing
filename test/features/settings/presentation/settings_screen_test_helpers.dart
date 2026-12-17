@@ -159,8 +159,17 @@ class FakeLlmUsageMeter extends LlmUsageMeter {
   @override
   Map<String, int> getTotalTokensPerTaskType() => _perTaskTypeTokens;
 
+  // Timeless fake: injected spend counts as inside any rolling window.
+  @override
+  Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) =>
+      _perTaskTypeTokens;
+
   @override
   Map<String, double> getTotalCostPerTaskType() => _perTaskTypeCost;
+
+  @override
+  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) =>
+      _perTaskTypeCost;
 }
 
 class FakeSecureApiKeyService extends SecureApiKeyService {
@@ -186,15 +195,18 @@ class FakeSecureApiKeyService extends SecureApiKeyService {
 
 class FakeDataBackupService extends DataBackupService {
   bool exportAllDataCalled = false;
+  List<String> skippedBoxes = const [];
 
   @override
-  Map<String, List<Map<String, dynamic>>> collectAllBoxData() => {};
+  Result<BackupSnapshot> collectAllBoxData() => Result.success(
+        BackupSnapshot(boxData: {}, skippedBoxes: skippedBoxes),
+      );
 
   @override
   Future<Result<String>> exportAllData({
     required Map<String, List<Map<String, dynamic>>> boxData,
     String? filename,
-    String? outputDir,
+    BackupDirectory outputDir = BackupDirectory.temporary,
     bool compress = true,
     String? encryptionPassword,
   }) async {

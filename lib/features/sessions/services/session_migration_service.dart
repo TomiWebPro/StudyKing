@@ -68,11 +68,17 @@ class SessionMigrationService {
           continue;
         }
         // The live focus store also has per-topic statistics that the
-        // unified Session cannot represent. Retain those original records.
-        keepDetails =
-            focus &&
-            (row.containsKey('topicBreakdown') ||
-                row.containsKey('masteryChanges'));
+        // unified Session cannot represent. Retain those original records
+        // only when they actually carry per-topic data: FocusSession.toJson
+        // always emits both keys, even for empty maps.
+        bool hasNonEmptyMap(String key) {
+          final value = row[key];
+          return value is Map && value.isNotEmpty;
+        }
+
+        final hasTopicBreakdown = hasNonEmptyMap('topicBreakdown');
+        final hasMasteryChanges = hasNonEmptyMap('masteryChanges');
+        keepDetails = focus && (hasTopicBreakdown || hasMasteryChanges);
         session = focus
             ? _focus(row, id, DateTime.parse(start))
             : Session.fromJson(row);
