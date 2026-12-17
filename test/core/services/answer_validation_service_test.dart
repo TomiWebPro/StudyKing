@@ -767,6 +767,19 @@ void main() {
       expect(result.explanation, contains('Invalid drawing'));
     });
 
+    test('graphDrawing question type returns incorrect for a decodable but empty drawing payload', () {
+      final markscheme = Markscheme(questionId: 'q1', correctAnswer: '');
+      // Valid base64 of an empty JSON list: decodes, but carries no drawing.
+      final result = QuestionAnswerValidator.validateStatic(
+        base64Encode(utf8.encode('[]')),
+        QuestionType.graphDrawing,
+        markscheme,
+        messages: ValidationMessages.english,
+      );
+      expect(result.isCorrect, isFalse);
+      expect(result.explanation, contains('No drawing'));
+    });
+
     test('canvas question type validates a decoded drawing payload', () {
       final markscheme = Markscheme(questionId: 'q1', correctAnswer: '');
       final payload = base64Encode(utf8.encode(jsonEncode([

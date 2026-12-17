@@ -233,6 +233,57 @@ void main() {
       expect(result.data!.isCorrect, isFalse);
       expect(llm.callCount, 0);
     });
+
+    test('grades a bare path that is not a readable file but is valid base64', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+
+      // Contains '/', so it takes the bare-path branch, but no such file
+      // exists; '//8=' is valid base64, so the bytes are forwarded as-is.
+      final result = await evaluator.evaluateFileUpload('//8=', _markscheme('answer'));
+
+      expect(result.isSuccess, isTrue);
+      expect(llm.callCount, 1);
+      expect(llm.lastMediaBase64, '//8=');
+    });
+
+    test('flags manual review for a bare path that is neither readable nor base64', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+
+      final result = await evaluator.evaluateFileUpload(
+        '/nonexistent-dir-885/missing.png',
+        _markscheme('answer'),
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.needsManualReview, isTrue);
+      expect(result.data!.isCorrect, isFalse);
+      expect(llm.callCount, 0);
+    });
+
+    test('flags manual review when the uploaded file exists but cannot be read', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+      final dir = await Directory.systemTemp.createTemp('file_upload_unreadable_');
+      addTearDown(() async {
+        await Process.run('chmod', ['644', '${dir.path}/locked.png']);
+        await dir.delete(recursive: true);
+      });
+      final file = File('${dir.path}/locked.png');
+      await file.writeAsBytes(utf8.encode('locked work'));
+      final chmod = await Process.run('chmod', ['000', file.path]);
+      expect(chmod.exitCode, 0);
+
+      final result = await evaluator.evaluateFileUpload(
+        'locked.png||${file.path}',
+        _markscheme('answer'),
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.needsManualReview, isTrue);
+      expect(llm.callCount, 0);
+    });
   });
 
   group('LlmAnswerEvaluator - audio recording', () {
@@ -561,6 +612,22 @@ void main() {
       expect(result.isFailure, isTrue);
       expect(httpClient.lastBody, isNull);
     });
+
+    test('fails when the PDF grading chat throws unexpectedly', () async {
+      final client = LlmGradingMultimodalClient(
+        llmService: _ThrowingChatLlmService(),
+        modelId: 'vision',
+      );
+
+      final result = await client.evaluate(
+        prompt: 'Grade this upload',
+        mediaBase64: base64Encode(_buildPdf('Photosynthesis answer')),
+        mediaType: 'application/pdf',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Grading LLM evaluation failed'));
+    });
   });
 
   group('parseGradingResponse', () {
@@ -732,6 +799,33 @@ class _FakeChatHttpClient extends http.BaseClient {
       Stream.value(utf8.encode(responseBody)),
       statusCode,
     );
+  }
+}
+
+/// LlmService whose [chat] throws instead of returning a failure result,
+/// so the evaluator's own catch around the chat call is exercised.
+class _ThrowingChatLlmService extends LlmService {
+  _ThrowingChatLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    throw Exception('chat exploded');
   }
 }
 
