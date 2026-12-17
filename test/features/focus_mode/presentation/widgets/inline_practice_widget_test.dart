@@ -6,9 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
-import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/inline_practice_widget.dart';
 import 'package:studyking/features/focus_mode/services/focus_practice_service.dart';
@@ -26,6 +24,8 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/core/providers/service_providers.dart' show studentIdValueProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+import '../../../../helpers/fakes.dart';
 
 class _FakeAttemptRepository extends AttemptRepository {
   final List<StudentAttempt> _attempts = [];
@@ -84,13 +84,7 @@ class _FakeMasteryRecorder extends MasteryRecorder {
 
   _FakeMasteryRecorder()
       : super(
-          masteryGraphService: MasteryGraphService(
-            masteryStateRepo: null,
-            questionMasteryRepo: null,
-            topicDependencyRepo: null,
-            questionEvaluationRepo: null,
-            calculationService: null,
-          ),
+          masteryGraphService: InMemoryMasteryGraphService(),
           srEngine: SpacedRepetitionEngine(),
           attemptRepo: _FakeAttemptRepository(),
           questionRepo: _FakeQuestionRepository([]),
@@ -119,13 +113,6 @@ class _FakeMasteryRecorder extends MasteryRecorder {
   }
 }
 
-class _FakeMasteryGraphService extends MasteryGraphService {
-  @override
-  Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
-    return Result.success([]);
-  }
-}
-
 Widget _buildTestApp(
   Widget child, {
   QuestionRepository? questionRepo,
@@ -133,7 +120,7 @@ Widget _buildTestApp(
 }) {
   final fakeQRepo = questionRepo ?? _FakeQuestionRepository([]);
   final srService = _FakeSpacedRepetitionService(questionRepo: fakeQRepo);
-  final mgService = _FakeMasteryGraphService();
+  final mgService = InMemoryMasteryGraphService();
   return ProviderScope(
     overrides: [
       questionRepositoryProvider.overrideWithValue(fakeQRepo),

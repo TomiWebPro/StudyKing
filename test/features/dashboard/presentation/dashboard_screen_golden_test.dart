@@ -68,6 +68,7 @@ import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider, sourceRepositoryProvider;
 import 'package:studyking/features/sessions/providers/session_providers.dart'
     show sessionRepositoryProvider;
+import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart'
@@ -488,6 +489,11 @@ class FakeLessonFeedbackRepository extends LessonFeedbackRepository {
       Result.success([]);
 }
 
+class _FakeGoldenSettingsRepository extends SettingsRepository {
+  @override
+  Future<Result<SettingsBox>> getSettings() async => Result.success(SettingsBox());
+}
+
 class _SettingsGoldenPage extends StatefulWidget {
   const _SettingsGoldenPage();
 
@@ -538,7 +544,7 @@ Widget _buildDashboardApp({
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith(
-        (ref) => SettingsController(SettingsRepository()),
+        (ref) => SettingsController(_FakeGoldenSettingsRepository()),
       ),
       dashboardInitProvider.overrideWith(
         (ref) => loading ? Completer<void>().future : Future.value(),

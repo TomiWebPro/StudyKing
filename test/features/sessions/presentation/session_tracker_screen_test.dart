@@ -1,24 +1,26 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_flutter/hive_flutter.dart';
+import 'package:hive/hive.dart' show Box;
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
-import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
+import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController;
 import 'package:studyking/core/providers/service_providers.dart'
-    show instrumentationServiceProvider, masteryImprovementTrackerProvider, studentIdServiceProvider;
+    show
+        instrumentationServiceProvider,
+        masteryImprovementTrackerProvider,
+        studentIdServiceProvider;
+import 'package:studyking/features/planner/providers/plan_repository_provider.dart';
 import 'package:studyking/core/services/instrumentation_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
@@ -211,6 +213,17 @@ class _FakeMasteryGraphService extends MasteryGraphService {
   }
 }
 
+/// In-memory plan storage: the tracker's end-of-session adherence block
+/// reads it, so a widget test never opens the real Hive box.
+class _FakePlanRepository extends PlanRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async =>
+      Result.success(null);
+}
+
 class _FakeSettingsRepository extends SettingsRepository {
   @override
   Future<Result<SettingsBox>> getSettings() async => Result.success(SettingsBox());
@@ -237,6 +250,7 @@ Widget _buildTestApp(
       settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
       subjectRepositoryProvider.overrideWithValue(subjectRepository ?? _FakeSubjectRepository()),
       studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
+      planRepositoryProvider.overrideWithValue(_FakePlanRepository()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -251,20 +265,6 @@ Widget _buildTestApp(
 }
 
 void main() {
-  late String hivePath;
-
-  setUpAll(() async {
-    hivePath = (await Directory.systemTemp.createTemp('tracker_test_')).path;
-    Hive.init(hivePath);
-  });
-
-  tearDownAll(() async {
-    await Hive.close();
-    if (hivePath.isNotEmpty) {
-      await Directory(hivePath).delete(recursive: true);
-    }
-  });
-
   group('SessionTrackerScreen', () {
     setUp(() {
       final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -771,14 +771,6 @@ void main() {
     testWidgets(
         'two ended sessions with changed accuracy persist one improvement metric',
         (tester) async {
-      // Pre-open the plan box so the end-of-session plan-adherence block
-      // completes inside the fake-async test zone (a real box open would
-      // wait on platform storage forever). runAsync runs it in the real zone.
-      await tester.runAsync(() async {
-        HiveInitializer.registerAdapters();
-        await Hive.openBox<PersonalLearningPlan>(HiveBoxNames.learningPlans);
-      });
-
       final repo = _FakeSessionRepository();
       final recordingBox = _RecordingBox();
       final tracker = MasteryImprovementTracker(box: recordingBox);
@@ -788,6 +780,7 @@ void main() {
           settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
           subjectRepositoryProvider.overrideWithValue(_FakeSubjectRepository()),
           studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
+          planRepositoryProvider.overrideWithValue(_FakePlanRepository()),
           masteryImprovementTrackerProvider.overrideWithValue(tracker),
           masteryGraphServiceProvider.overrideWithValue(_FakeMasteryGraphService()),
           instrumentationServiceProvider.overrideWith((ref) => InstrumentationService(

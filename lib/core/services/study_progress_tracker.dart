@@ -21,6 +21,7 @@ class StudyProgressTracker {
   final MasteryGraphService _masteryService;
   final SessionRepository? _sessionRepo;
   final QuestionLookup? _questionRepo;
+  final BadgeService? _badgeService;
   final Clock _clock;
   AppLocalizations _l10n;
 
@@ -29,12 +30,14 @@ class StudyProgressTracker {
     MasteryGraphService? masteryService,
     SessionRepository? sessionRepo,
     QuestionLookup? questionRepo,
+    BadgeService? badgeService,
     Clock? clock,
     required AppLocalizations l10n,
   })  : _attemptRepo = attemptRepo,
         _masteryService = masteryService ?? MasteryGraphService(),
         _sessionRepo = sessionRepo,
         _questionRepo = questionRepo,
+        _badgeService = badgeService,
         _clock = clock ?? SystemClock(),
         _l10n = l10n;
 
@@ -551,7 +554,7 @@ class StudyProgressTracker {
 
   Future<Result<List<Map<String, dynamic>>>> getBadges(String studentId) async {
     try {
-      final badgeService = BadgeService(
+      final badgeService = _badgeService ?? BadgeService(
         getStats: getOverallStats,
       );
       final badgesResult = await badgeService.getBadges(studentId);

@@ -58,6 +58,11 @@ class _StubLlmService extends LlmService {
   }) async* {}
 }
 
+class _FakeLessonRecapRepository extends LessonRecapRepository {
+  @override
+  Future<void> init() async {}
+}
+
 class _FakeLessonRecapService extends LessonRecapService {
   LessonRecapModel? recap;
 
@@ -65,7 +70,7 @@ class _FakeLessonRecapService extends LessonRecapService {
       : super(
           llmService: _StubLlmService(),
           modelId: 'model-1',
-          repository: LessonRecapRepository(),
+          repository: _FakeLessonRecapRepository(),
           localeName: 'en',
         );
 
