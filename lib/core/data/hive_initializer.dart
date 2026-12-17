@@ -559,12 +559,18 @@ class HiveInitializer {
     required Future<void> Function(Set<String> failedBoxes) migrate,
   }) async {
     final failed = <String>{};
+    Object? keyVaultError;
+    StackTrace? keyVaultStack;
     await Future.wait(opens.entries.map((entry) async {
       try {
         await entry.value();
       } catch (error, stack) {
         failed.add(entry.key);
         _logger.w('Failed to open box "${entry.key}"', error, stack);
+        if (error is HiveKeyUnavailableException) {
+          keyVaultError = error;
+          keyVaultStack = stack;
+        }
       }
     }));
     var migrationFailed = false;
@@ -573,6 +579,15 @@ class HiveInitializer {
     } catch (error, stack) {
       migrationFailed = true;
       _logger.w('Database migration failed', error, stack);
+    }
+    if (keyVaultError != null) {
+      // The storage key itself is unusable: keep the user-facing key-vault
+      // error (the startup error screen offers retry for it, #1698/#787)
+      // instead of burying it in the aggregated StateError.
+      Error.throwWithStackTrace(
+        keyVaultError!,
+        keyVaultStack ?? StackTrace.current,
+      );
     }
     if (failed.isNotEmpty || migrationFailed) {
       throw StateError(
