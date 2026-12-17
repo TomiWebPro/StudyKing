@@ -419,18 +419,22 @@ void main() {
 
     testWidgets('editing a roadmap pre-fills remaining days, not total lifetime', (tester) async {
       final roadmapRepo = FakeRoadmapRepository();
-      final now = DateTime.now();
-      // A 30-day plan created 10 days ago: 20 days remain. The +1h
-      // margin keeps the remaining-day count stable against the
-      // milliseconds between roadmap construction and the dialog's
-      // DateTime.now() read. The old pre-fill (target - createdAt)
-      // showed the 30-day lifetime here instead.
+      // Fixed clock: the dialog reads clockProvider, so pinning it makes
+      // the calendar-day diff independent of the wall-clock hour. With
+      // DateTime.now() this test failed whenever the local time was
+      // >= 23:00: a "+1h margin" on the target crossed midnight and the
+      // diff became 21. The target is exactly 20 days out and the anchor
+      // is deliberately late in the day, so any reintroduced sub-day
+      // margin that crosses midnight fails here too.
+      final now = DateTime(2025, 6, 15, 23, 30);
+      // A 30-day plan created 10 days ago: 20 days remain. The old
+      // pre-fill (target - createdAt) showed the 30-day lifetime here.
       final roadmap = RoadmapModel(
         id: 'rm-edit-days',
         studentId: 'test-student',
         goal: 'Learn Spanish',
         createdAt: now.subtract(const Duration(days: 10)),
-        targetCompletionDate: now.add(const Duration(days: 20, hours: 1)),
+        targetCompletionDate: now.add(const Duration(days: 20)),
         milestones: [],
         status: 'active',
       );
@@ -439,6 +443,7 @@ void main() {
       await tester.pumpWidget(buildPlannerTestApp(
         roadmapRepository: roadmapRepo,
         fixedStudentId: 'test-student',
+        clock: _FixedClock(now),
       ));
       await tester.pumpAndSettle();
 
