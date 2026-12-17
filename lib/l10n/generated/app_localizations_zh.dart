@@ -2795,6 +2795,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get personalStudyAssistantPlanner => '个人学习助手与计划';
 
   @override
+  String get quickGuidePracticeSubtitle => 'Adaptive question practice';
+
+  @override
+  String get quickGuideLessonsSubtitle => 'Guided lessons by topic';
+
+  @override
+  String get quickGuidePlannerSubtitle => 'Plan and schedule study';
+
+  @override
+  String get quickGuideFocusSubtitle => 'Timed focus sessions';
+
+  @override
   String get chooseStudyMode => '选择学习模式';
 
   @override
