@@ -862,7 +862,8 @@ void main() {
         expect(find.text('Q1'), findsOneWidget);
       });
 
-      testWidgets('exit completes session and shows results without route pop', (tester) async {
+      testWidgets('exit leaves the session in one action and saves the result', (tester) async {
+        final observer = TestNavigatorObserver();
         final questions = [
           question(id: 'q1', text: 'Q1', type: QuestionType.typedAnswer, markschemeText: 'a'),
         ];
@@ -871,6 +872,7 @@ void main() {
         await tester.pumpWidget(sessionApp(
           result: Result.success(questions),
           sessionRepo: fakeSessionRepo,
+          observer: observer,
         ));
         await tester.tap(find.text('Open Session'));
         await tester.pump();
@@ -881,11 +883,18 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
 
         await tester.tap(find.text('Exit'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpAndSettle();
 
-        expect(find.text('Practice Complete!'), findsOneWidget);
-        expect(fakeSessionRepo.sessions.length, 1);
+        // One action: the session route is gone and the student is back
+        // on the previous screen, never parked on the inline results.
+        expect(
+          observer.poppedRoutes.where((route) => route is! DialogRoute),
+          hasLength(1),
+        );
+        expect(find.byType(PracticeSessionScreen), findsNothing);
+        expect(find.text('Open Session'), findsOneWidget);
+        expect(find.text('Practice Complete!'), findsNothing);
+        expect(fakeSessionRepo.sessions, hasLength(1));
       });
     });
 
@@ -1456,7 +1465,7 @@ void main() {
         expect(find.text(_l10n.practiceComplete), findsNothing);
 
         // Second exit attempt retries the save; it succeeds this time, so
-        // the session is persisted and the results screen is shown.
+        // the session is persisted and the exit leaves in one action.
         await tester.tap(find.byType(BackButton));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
@@ -1466,7 +1475,8 @@ void main() {
         expect(sessionRepo.saveAttempts, 2);
         expect(sessionRepo.sessions.length, 1);
         expect(sessionRepo.sessions.first.subjectId, 'subject-a');
-        expect(find.text(_l10n.practiceComplete), findsOneWidget);
+        expect(find.text('Open Session'), findsOneWidget);
+        expect(find.text(_l10n.practiceComplete), findsNothing);
       });
     });
 
