@@ -103,6 +103,22 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     return ref.read(llmServiceProvider);
   }
 
+  /// Same resolution order as [_sendMessage]: an explicitly saved model
+  /// wins, then the screen's default, then the provider default. Shared so
+  /// the memory summarizer never calls the LLM with an empty model id
+  /// (#1366).
+  String _resolveModelId() {
+    final savedModel = ref.read(selectedModelProvider);
+    if (savedModel.isNotEmpty) return savedModel;
+    if (widget.defaultModelId.isNotEmpty) return widget.defaultModelId;
+    return defaultModelForProvider(ref.read(llmProviderProvider));
+  }
+
+  /// A key is only required for remote providers; keyless local providers
+  /// (Ollama) are valid without one, mirroring LlmChatService (#1365).
+  bool _requiresApiKey(LlmService llm) =>
+      llm.config.apiKey.isEmpty && llm.config.provider != LlmProvider.ollama;
+
   Future<void> _sendMessage() async {
     final text = _textController.text.trim();
     if (text.isEmpty || _isStreaming) return;
@@ -153,7 +169,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     final buffer = StringBuffer();
     try {
       final llm = _getLlmService();
-      if (llm.config.apiKey.isEmpty) {
+      if (_requiresApiKey(llm)) {
         await _showNoApiKeyMessage(l10n, tutorMessageId);
         if (mounted) {
           final idx = _indexOfMessage(tutorMessageId);
@@ -170,13 +186,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       }
 
       final effectiveSystem = widget.systemPrompt ?? '${l10n.quickGuideSystemPrompt}\n$studyVisualGuide';
-      final savedModel = ref.read(selectedModelProvider);
-      final provider = ref.read(llmProviderProvider);
-      final effectiveModelId = savedModel.isNotEmpty
-          ? savedModel
-          : (widget.defaultModelId.isNotEmpty
-              ? widget.defaultModelId
-              : defaultModelForProvider(provider));
+      final effectiveModelId = _resolveModelId();
 
       await for (final chunk in llm.chatStream(
         message: text,
@@ -249,7 +259,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     return l10n.fallbackGeneralResponse;
   }
 
-  static Future<String?> _summarizeMessages(
+  Future<String?> _summarizeMessages(
     List<ConversationMessage> messages,
     LlmService llmService,
   ) async {
@@ -264,7 +274,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       message: 'Summarise the key points from this conversation. '
           'Be concise: list topics, questions, and decisions made.\n\n'
           '$messagesStr',
-      modelId: '',
+      modelId: _resolveModelId(),
       systemPrompt: 'You compress conversation history into a short summary '
           'that preserves context for an AI tutor. Output 1-3 sentences.',
       feature: 'conversation_memory_compression',
@@ -348,7 +358,11 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       _showSuggestions = true;
       _hasInteracted = false;
     });
-    _memory?.clear();
+    // Drop the instance instead of clear()ing it: an in-flight
+    // compression from the previous answer can still insert its
+    // summary after the clear, re-priming the freshly reset
+    // conversation. The next send gets a brand-new memory (#1367).
+    _memory = null;
   }
 
   @override
@@ -395,7 +409,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
           constraints: BoxConstraints(maxWidth: ResponsiveUtils.formMaxWidth + ResponsiveUtils.screenPadding(context).horizontal),
           child: Column(
           children: [
-            if (_getLlmService().config.apiKey.isEmpty)
+            if (_requiresApiKey(_getLlmService()))
               _buildApiKeyBanner(l10n, theme),
             if (_showSuggestions && !_hasInteracted && widget.showModeNavigation)
               const ModeNavigationWidget(),

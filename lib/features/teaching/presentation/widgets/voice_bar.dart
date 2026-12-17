@@ -55,7 +55,8 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
   Future<void> _toggleListening() async {
     if (!widget.isEnabled) return;
     if (widget.controller.isListening) {
-      widget.controller.stopListening();
+      await widget.controller.stopListening();
+      if (!mounted) return;
       _waveController.stop();
       if (!widget.reduceMotion && _currentTranscription.isNotEmpty) {
         setState(() => _showReviewOverlay = true);
@@ -72,42 +73,60 @@ class _VoiceBarState extends State<VoiceBar> with SingleTickerProviderStateMixin
           widget.onTranscriptionSubmitted(_currentTranscription);
           _currentTranscription = '';
         }
+        // Rebuild so the mic icon/waveform reflect the stopped state
+        // immediately (the controller is not a Listenable here).
+        setState(() {});
       }
-    } else {
-      final granted = await widget.controller.requestPermission();
-      if (!granted) {
-        if (mounted) {
-          _showPermissionDeniedDialog();
-        }
-        return;
+      return;
+    }
+
+    final granted = await widget.controller.requestPermission();
+    if (!granted) {
+      if (mounted) {
+        _showPermissionDeniedDialog();
       }
-      if (!widget.controller.isAvailable) {
-        if (mounted) {
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            SnackBar(
-              content: Text(AppLocalizations.of(context)!.micPermissionDenied),
-              action: SnackBarAction(
-                label: AppLocalizations.of(context)!.retry,
-                onPressed: _toggleListening,
-              ),
-            ),
-          );
-        }
-        return;
-      }
-      if (!mounted) return;
-      final l10n = AppLocalizations.of(context);
-      final localeName = l10n?.localeName ?? 'en';
-      final listenResult = await widget.controller.startListening(localeName: localeName);
-      if (listenResult.isFailure && mounted) {
+      return;
+    }
+    if (!widget.controller.isAvailable) {
+      if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text(listenResult.error ?? 'Failed to start listening')),
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.micPermissionDenied),
+            action: SnackBarAction(
+              label: AppLocalizations.of(context)!.retry,
+              onPressed: _toggleListening,
+            ),
+          ),
         );
       }
-      if (!widget.reduceMotion) {
-        _waveController.repeat();
-      }
+      return;
     }
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context);
+    final localeName = l10n?.localeName ?? 'en';
+    final listenResult =
+        await widget.controller.startListening(localeName: localeName);
+    // The widget may have been disposed while the permission prompt or
+    // the platform start call was in flight; never touch the ticker or
+    // context after that.
+    if (!mounted) return;
+    if (listenResult.isFailure) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(listenResult.error ?? 'Failed to start listening'),
+        ),
+      );
+      // Refresh the icon state even on failure (the service may have
+      // already reset isListening).
+      setState(() {});
+      return;
+    }
+    if (!widget.reduceMotion) {
+      _waveController.repeat();
+    }
+    // Rebuild so the listening icon/tint/waveform appear right after
+    // the tap, without waiting for a transcription event.
+    setState(() {});
   }
 
   void _showPermissionDeniedDialog() {
