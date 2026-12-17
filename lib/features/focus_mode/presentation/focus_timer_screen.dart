@@ -63,6 +63,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   int _breakRemaining = 0;
   int _breakDuration = 300;
   Timer? _breakTimer;
+  DateTime? _breakTimerCancelledAt;
   String _selectedSubjectId = '';
   bool _studyMode = true;
   FocusSessionType _sessionType = FocusSessionType.spacedRepetition;
@@ -116,11 +117,47 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     if (state == AppLifecycleState.resumed && _service.hasActiveSession) {
       unawaited(_reconcileBackgroundTime());
     }
-    if (state == AppLifecycleState.paused && _inBreak) {
+    if (!_inBreak) return;
+    if (state == AppLifecycleState.paused) {
+      // The break timer cannot run while the app is backgrounded; remember
+      // when it stopped so the time away is consumed on resume (#1431).
       _breakTimer?.cancel();
-    } else if (state == AppLifecycleState.resumed && _inBreak && _breakRemaining > 0) {
-      _startBreakTimer();
+      _breakTimer = null;
+      _breakTimerCancelledAt ??= DateTime.now();
+    } else if (state == AppLifecycleState.resumed) {
+      _reconcileBreakTime();
     }
+  }
+
+  /// Consumes the wall-clock time the break timer spent cancelled while the
+  /// app was backgrounded, then restarts the break or ends it when the break
+  /// already expired in the background (#1431).
+  void _reconcileBreakTime() {
+    final cancelledAt = _breakTimerCancelledAt;
+    _breakTimerCancelledAt = null;
+    if (cancelledAt != null) {
+      final elapsedSeconds = DateTime.now().difference(cancelledAt).inSeconds;
+      setState(() {
+        _breakRemaining =
+            _breakRemaining > elapsedSeconds ? _breakRemaining - elapsedSeconds : 0;
+      });
+    }
+    if (_breakRemaining <= 0) {
+      _endBreak();
+      return;
+    }
+    _startBreakTimer();
+  }
+
+  /// Ends the break and returns to the regular focus view.
+  void _endBreak() {
+    _breakTimer?.cancel();
+    _breakTimer = null;
+    _breakTimerCancelledAt = null;
+    setState(() {
+      _inBreak = false;
+      _completedSession = null;
+    });
   }
 
   Future<void> _reconcileBackgroundTime() async {
@@ -168,6 +205,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
             );
           }
           _lastFocusSession = latest.data;
+        } else if (lastSessionResult.isFailure) {
+          // A failed read is not "no previous session": log it so a broken
+          // repository stays visible (#2086).
+          _logger.w(
+            'Failed to load last focus session',
+            lastSessionResult.error,
+          );
         }
       } catch (e) {
         _logger.w('Failed to load persisted focus session', e);
@@ -279,6 +323,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       _completedSession = session;
       _inBreak = true;
       _breakRemaining = _breakDuration;
+      _breakTimerCancelledAt = null;
       _startBreakTimer();
     });
     unawaited(_loadStats());
@@ -414,12 +459,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         _breakRemaining--;
       });
       if (_breakRemaining <= 0) {
-        _breakTimer?.cancel();
-        _breakTimer = null;
-        setState(() {
-          _inBreak = false;
-          _completedSession = null;
-        });
+        _endBreak();
       }
     });
   }
@@ -1134,7 +1174,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                     _loadDueCounts();
                   },
                   icon: const Icon(Icons.refresh, size: 16),
-                  label: Text(l10n.retry, style: const TextStyle(fontSize: 12)),
+                  label: Text(l10n.retry, style: theme.textTheme.labelSmall),
                 ),
               ],
             ),
@@ -1154,7 +1194,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                     ? () => _startSpacedRepetition(_subjects.firstWhere((s) => (_dueCounts[s.id] ?? 0) > 0))
                     : null,
                 icon: const Icon(Icons.replay, size: 18),
-                label: Text(l10n.spacedRepetition, style: const TextStyle(fontSize: 13)),
+                label: Text(l10n.spacedRepetition, style: theme.textTheme.labelMedium),
               ),
             ),
             const SizedBox(width: 8),
@@ -1162,7 +1202,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               child: OutlinedButton.icon(
                 onPressed: !_hubLaunching && _subjects.isNotEmpty ? _startWeakAreasPractice : null,
                 icon: const Icon(Icons.psychology_outlined, size: 18),
-                label: Text(l10n.weakAreas, style: const TextStyle(fontSize: 13)),
+                label: Text(l10n.weakAreas, style: theme.textTheme.labelMedium),
               ),
             ),
           ],
@@ -1174,7 +1214,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
             child: OutlinedButton.icon(
               onPressed: () => _startAllSubjectsInlinePractice(),
               icon: const Icon(Icons.interests, size: 18),
-              label: Text(l10n.reviewDueQuestions, style: const TextStyle(fontSize: 13)),
+              label: Text(l10n.reviewDueQuestions, style: theme.textTheme.labelMedium),
             ),
           ),
         ],
@@ -1395,18 +1435,6 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         studentId = await studentIdFuture;
       }
 
-      for (final entry in perTopic.entries) {
-        final topicId = entry.key;
-        final topicAcc = entry.value;
-        final topicPerformance = TopicPerformance(
-          topicId: topicId,
-          correct: topicAcc.correct,
-          total: topicAcc.total,
-          accuracyPercent: topicAcc.accuracyPercent,
-        );
-        topicBreakdown[topicId] = topicPerformance;
-      }
-
       final currentWeakTopics = await masteryService.getWeakTopics(studentId);
       if (currentWeakTopics.isSuccess && currentWeakTopics.data != null) {
         for (final topic in currentWeakTopics.data!) {
@@ -1415,6 +1443,22 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           final afterValue = topic.accuracy;
           masteryChanges[tid] = afterValue - beforeValue;
         }
+      }
+
+      // The breakdown is built after the mastery deltas exist so each topic
+      // row carries its delta (#1432): PracticePerformanceCard hides a 0.0
+      // delta, so a breakdown built before the deltas made the per-topic
+      // delta unreachable for every real session.
+      for (final entry in perTopic.entries) {
+        final topicId = entry.key;
+        final topicAcc = entry.value;
+        topicBreakdown[topicId] = TopicPerformance(
+          topicId: topicId,
+          correct: topicAcc.correct,
+          total: topicAcc.total,
+          accuracyPercent: topicAcc.accuracyPercent,
+          masteryDelta: masteryChanges[topicId] ?? 0.0,
+        );
       }
     } catch (e) {
       _logger.w('Failed to compute mastery changes', e);
@@ -1519,13 +1563,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: () {
-                      _breakTimer?.cancel();
-                      setState(() {
-                        _inBreak = false;
-                        _completedSession = null;
-                      });
-                    },
+                    onPressed: _endBreak,
                     icon: const Icon(Icons.skip_next, size: 18),
                     label: Text(l10n.skip),
                   ),
@@ -1731,7 +1769,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 icon: const Icon(Icons.play_arrow),
                 label: Text(
                   l10n.focusForMinutes(_selectedMinutes),
-                  style: const TextStyle(fontSize: 16),
+                  style: theme.textTheme.titleMedium,
                 ),
               ),
             ),
@@ -1856,7 +1894,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 Expanded(
                   child: Text(
                     l10n.addSubjectsForFocusHint,
-                    style: const TextStyle(fontSize: 13),
+                    style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ),
                 const SizedBox(width: 4),

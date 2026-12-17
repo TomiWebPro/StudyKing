@@ -601,6 +601,23 @@ class _FakeFocusSessionRepo extends FocusSessionRepository {
   }
 }
 
+/// A last-session read that fails as a [Result] instead of throwing, so
+/// the failure branch of `_initService` is the one exercised (#2086).
+class _FailingLatestFocusSessionRepo extends FocusSessionRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<PartialResult<FocusSession?>>> getLatest(
+    String studentId,
+  ) async =>
+      Result.failure('Hive read failed');
+
+  @override
+  Future<Result<void>> save(FocusSession session) async =>
+      Result.success(null);
+}
+
 class _FakeSettingsRepository extends SettingsRepository {
   final SettingsBox _box;
   _FakeSettingsRepository({SettingsBox? box}) : _box = box ?? SettingsBox(sessionDurationMinutes: 25);
@@ -678,6 +695,29 @@ Future<void> _scrollTap(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
   await tester.pump(const Duration(milliseconds: 100));
   await tester.tap(finder);
+}
+
+/// Dispatches an app lifecycle state through the same platform channel
+/// the engine uses, so the widget observer sees it as in production.
+void _pushLifecycleState(WidgetTester tester, AppLifecycleState state) {
+  tester.binding.channelBuffers.push(
+    SystemChannels.lifecycle.name,
+    SystemChannels.lifecycle.codec.encodeMessage(state.toString()),
+    (_) {},
+  );
+}
+
+Finder _breakTimerText() => find.byWidgetPredicate(
+      (w) =>
+          w is Text &&
+          w.data != null &&
+          w.data!.length == 5 &&
+          (w.data!.contains(':') || w.data!.contains(' ')),
+    );
+
+int _timerSeconds(String text) {
+  final parts = text.split(RegExp(r'[: ]'));
+  return int.parse(parts[0]) * 60 + int.parse(parts[1]);
 }
 
 /// Hosts [top] as a second route inside a nested [Navigator], so a pop
@@ -766,6 +806,7 @@ Widget _buildTestApp(
   SubjectRepository? subjectRepo,
   MasteryGraphService? masteryOverride,
   SettingsRepository? settingsRepo,
+  FocusSessionRepository? focusSessionRepo,
   MediaQueryData? mediaQueryData,
   Locale? locale,
 }) {
@@ -774,7 +815,7 @@ Widget _buildTestApp(
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
       studyTimerServiceProvider.overrideWithValue(FakeStudyTimerService()),
       subjectsRepositoryProvider.overrideWith(() => _TestSubjectsNotifier(subjectRepo ?? _FakeSubjectRepo())),
-      focusSessionRepositoryProvider.overrideWith((ref) async => _FakeFocusSessionRepo()),
+      focusSessionRepositoryProvider.overrideWith((ref) async => focusSessionRepo ?? _FakeFocusSessionRepo()),
       badgeServiceProvider.overrideWithValue(_FakeBadgeService()),
       settingsRepositoryProvider.overrideWithValue(settingsRepo ?? _FakeSettingsRepository()),
       masteryGraphServiceProvider.overrideWith((ref) => masteryOverride ?? _FakeMasteryGraphService()),
@@ -1936,6 +1977,101 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(observer.poppedRoutes, isEmpty);
+    });
+
+    testWidgets('break countdown consumes time spent backgrounded on resume (#1431)',
+        (tester) async {
+      await _pumpAndSwitchToTimer(tester, const FocusTimerScreen());
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Mark Complete'));
+      await tester.pump();
+
+      expect(find.text('Break Time!'), findsOneWidget);
+      final before = _timerSeconds(tester.widget<Text>(_breakTimerText()).data!);
+
+      // Background the app: the break timer stops, the timestamp is kept.
+      _pushLifecycleState(tester, AppLifecycleState.paused);
+      // Real wall-clock time passes while the app is away.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 2100)),
+      );
+      _pushLifecycleState(tester, AppLifecycleState.resumed);
+      await tester.runAsync(() async {});
+      await tester.pump();
+
+      final after = _timerSeconds(tester.widget<Text>(_breakTimerText()).data!);
+      expect(
+        before - after,
+        greaterThanOrEqualTo(1),
+        reason: 'the backgrounded time must be consumed from the break',
+      );
+      expect(
+        before - after,
+        lessThan(10),
+        reason: 'only the elapsed time, not more, may be consumed',
+      );
+    });
+
+    testWidgets('a break that expired while backgrounded ends on resume (#1431)',
+        (tester) async {
+      await _pumpAndSwitchToTimer(
+        tester,
+        const FocusTimerScreen(),
+        settingsRepo: _FakeSettingsRepository(
+          box: SettingsBox(
+            breakDurationSeconds: 2,
+            sessionDurationMinutes: 25,
+            firstFocusVisit: false,
+          ),
+        ),
+      );
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Mark Complete'));
+      await tester.pump();
+
+      expect(find.text('Break Time!'), findsOneWidget);
+
+      _pushLifecycleState(tester, AppLifecycleState.paused);
+      // Longer than the 2-second break, so it expires in the background.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 2100)),
+      );
+      _pushLifecycleState(tester, AppLifecycleState.resumed);
+      await tester.runAsync(() async {});
+      await tester.pump();
+
+      // The expired break must not restart with stale remaining time.
+      expect(find.text('Break Time!'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('failed last focus session read is logged (#2086)',
+        (tester) async {
+      _installLogCapture();
+      await tester.pumpWidget(_buildTestApp(
+        const FocusTimerScreen(),
+        focusSessionRepo: _FailingLatestFocusSessionRepo(),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      _uninstallLogCapture();
+
+      expect(
+        _capturedLogs.any((l) =>
+            l.contains('[W]') &&
+            l.contains('Failed to load last focus session') &&
+            l.contains('Hive read failed')),
+        isTrue,
+        reason: 'captured logs: $_capturedLogs',
+      );
     });
   });
 
