@@ -255,6 +255,28 @@ void main() {
       });
     });
 
+    group('warnings', () {
+      test('defaults to empty when not provided', () {
+        final result = ExtractionResult(text: 'test');
+        expect(result.warnings, isEmpty);
+      });
+
+      test('toMetaJson includes warnings when present', () {
+        final result = ExtractionResult(
+          text: 'test',
+          warnings: const ['Some PDF text could not be decoded.'],
+        );
+        final meta = result.toMetaJson();
+        expect(meta['warnings'], ['Some PDF text could not be decoded.']);
+      });
+
+      test('toMetaJson omits warnings when empty', () {
+        final result = ExtractionResult(text: 'test');
+        final meta = result.toMetaJson();
+        expect(meta.containsKey('warnings'), isFalse);
+      });
+    });
+
     group('figures', () {
       test('defaults to empty when not provided', () {
         final result = ExtractionResult(text: 'test');

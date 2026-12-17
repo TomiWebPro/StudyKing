@@ -29,6 +29,12 @@ class ExtractionResult {
   /// large). Set when [truncated] is `true`.
   final String? truncationNote;
 
+  /// User-visible, non-fatal problems detected during extraction (e.g. PDF
+  /// text dropped because it had no Unicode mapping). Recorded in
+  /// [toMetaJson] so the ingestion pipeline and UI can warn the student
+  /// instead of silently completing with missing content (#2226).
+  final List<String> warnings;
+
   ExtractionResult({
     required this.text,
     this.extractionMethod = 'direct',
@@ -42,6 +48,7 @@ class ExtractionResult {
     this.figures = const [],
     this.truncated = false,
     this.truncationNote,
+    this.warnings = const [],
   });
 
   bool get isError => errorMessage != null;
@@ -60,6 +67,7 @@ class ExtractionResult {
       meta['truncated'] = true;
       if (truncationNote != null) meta['truncationNote'] = truncationNote;
     }
+    if (warnings.isNotEmpty) meta['warnings'] = warnings;
     // Vision integrity: record how many figures survived extraction so the
     // mentor pipeline and tests can audit figure retention (agent_must_read.md
     // §24 / Vision Next-Term §4.1).

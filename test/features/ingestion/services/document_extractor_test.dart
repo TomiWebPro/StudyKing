@@ -1341,6 +1341,26 @@ void main() {
 
       expect('Alpha'.allMatches(text).length, 1, reason: text);
     });
+
+    test('tracked deletions are not emitted as body text (#2228)', () async {
+      final text = await extractOdt(
+        '<text:p>KeptParagraph</text:p>'
+        '<text:tracked-changes>'
+        '<text:changed-region text:id="c1">'
+        '<text:deletion>'
+        '<text:p>DeletedParagraph</text:p>'
+        '<text:h text:outline-level="1">DeletedHeading</text:h>'
+        '</text:deletion>'
+        '</text:changed-region>'
+        '</text:tracked-changes>'
+        '<text:p>AfterChanges</text:p>',
+      );
+
+      expect(text, contains('KeptParagraph'));
+      expect(text, contains('AfterChanges'));
+      expect(text, isNot(contains('DeletedParagraph')));
+      expect(text, isNot(contains('DeletedHeading')));
+    });
   });
 
   // --- #1083: extraction chunks are capped and never empty for non-empty
@@ -2063,6 +2083,219 @@ void main() {
       });
 
       expect(text.split('\n').first.trim(), '| A |  | B |');
+    });
+  });
+
+  // --- #2226: CID/Type0 PDF text dropped for lack of a /ToUnicode mapping
+  // must be surfaced as a warning instead of silently completing. ---
+  group('DocumentExtractor PDF CID loss warning (#2226)', () {
+    Future<ExtractionResult> extractPdf(PdfExtractionResult pdfResult) async {
+      final extractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'en',
+        ocrExtractor: FakeOcrExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        pdfExtractor: ConfigurablePdfExtractor(pdfResult),
+        transcriptionExtractor: FakeTranscriptionExtractor(),
+      );
+
+      final dir = await Directory.systemTemp.createTemp('sk_pdf_2226');
+      final filePath = '${dir.path}/doc.pdf';
+      await File(filePath).writeAsBytes([0x25, 0x50, 0x44, 0x46]);
+      try {
+        return await extractor.extractText(
+          rawContent: 'file://$filePath',
+          sourceType: SourceType.pdf,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('hasUnmappedCidText produces a visible warning', () async {
+      final result = await extractPdf(const PdfExtractionResult(
+        text: 'Mapped text only.',
+        extractionMethod: 'pdf_text_extracted',
+        pageCount: 1,
+        hasUnmappedCidText: true,
+      ));
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.warnings, isNotEmpty);
+      expect(result.warnings.join(' '), contains('could not be decoded'));
+      expect(result.toMetaJson()['warnings'], result.warnings);
+    });
+
+    test('no warning when every CID run had a mapping', () async {
+      final result = await extractPdf(const PdfExtractionResult(
+        text: 'All text decoded.',
+        extractionMethod: 'pdf_text_extracted',
+        pageCount: 1,
+      ));
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.warnings, isEmpty);
+      expect(result.toMetaJson().containsKey('warnings'), isFalse);
+    });
+
+    test('warnings survive the truncation ceiling', () async {
+      final result = await extractPdf(PdfExtractionResult(
+        text: 'a' * (DocumentExtractor.maxCharsPerSource + 100),
+        extractionMethod: 'pdf_text_extracted',
+        pageCount: 7,
+        hasUnmappedCidText: true,
+      ));
+
+      expect(result.truncated, isTrue);
+      expect(result.warnings, isNotEmpty);
+    });
+  });
+
+  // --- #2229: PPTX speaker notes are content and must not be dropped. ---
+  group('DocumentExtractor PPTX speaker notes (#2229)', () {
+    Future<ExtractionResult> extractPptx(Map<String, String> parts) async {
+      final archive = Archive();
+      parts.forEach((name, content) {
+        archive.addFile(
+          ArchiveFile(name, utf8.encode(content).length, utf8.encode(content)),
+        );
+      });
+      final dir = await Directory.systemTemp.createTemp('sk_pptx_2229');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/deck.pptx';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('speaker notes are appended after their slide text', () async {
+      final result = await extractPptx({
+        'ppt/slides/slide1.xml':
+            '<p:sld xmlns:p="p" xmlns:a="a"><a:t>SlideOneText</a:t></p:sld>',
+        'ppt/slides/_rels/slide1.xml.rels': '<Relationships>'
+            '<Relationship Id="rId1" '
+            'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" '
+            'Target="../notesSlides/notesSlide1.xml"/>'
+            '</Relationships>',
+        'ppt/notesSlides/notesSlide1.xml':
+            '<p:notes xmlns:p="p" xmlns:a="a"><a:t>SpeakerNoteText</a:t></p:notes>',
+        'ppt/slides/slide2.xml':
+            '<p:sld xmlns:p="p" xmlns:a="a"><a:t>SlideTwoText</a:t></p:sld>',
+      });
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('SpeakerNoteText'));
+      expect('SpeakerNoteText'.allMatches(result.text).length, 1,
+          reason: result.text);
+      expect(
+        result.text.indexOf('SlideOneText'),
+        lessThan(result.text.indexOf('SpeakerNoteText')),
+        reason: result.text,
+      );
+      expect(
+        result.text.indexOf('SpeakerNoteText'),
+        lessThan(result.text.indexOf('SlideTwoText')),
+        reason: result.text,
+      );
+    });
+
+    test('slide without a notes part adds no notes text', () async {
+      final result = await extractPptx({
+        'ppt/slides/slide1.xml':
+            '<p:sld xmlns:p="p" xmlns:a="a"><a:t>OnlySlideText</a:t></p:sld>',
+      });
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('OnlySlideText'));
+      expect(
+        result.text
+            .split('\n')
+            .map((l) => l.trim())
+            .where((l) => l.isNotEmpty && l != '---'),
+        ['OnlySlideText'],
+      );
+    });
+  });
+
+  // --- #2230: RTF must be parsed as groups, not regex-stripped. ---
+  group('DocumentExtractor RTF group walker (#2230)', () {
+    Future<ExtractionResult> extractRtf(String rtf) async {
+      final dir = await Directory.systemTemp.createTemp('sk_rtf_2230');
+      try {
+        final path = '${dir.path}/doc.rtf';
+        await File(path).writeAsString(rtf);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('destination groups never leak into the text', () async {
+      final result = await extractRtf(
+        r'{\rtf1\ansi\deff0'
+        r'{\fonttbl{\f0\fnil Arial;}}'
+        r'{\colortbl;\red0\green0\blue0;}'
+        r'{\info{\author Jane Doe}{\title HiddenTitle}}'
+        r'{\*\generator Riched20 10.0;}'
+        r'{\pict\pngblip 89504e470d0a1a0a}'
+        r'VisibleBodyText\par}',
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('VisibleBodyText'));
+      expect(result.text, isNot(contains('Arial')));
+      expect(result.text, isNot(contains('Jane Doe')));
+      expect(result.text, isNot(contains('HiddenTitle')));
+      expect(result.text, isNot(contains('Riched20')));
+      expect(result.text, isNot(contains('89504e47')));
+    });
+
+    test('signed \\u escape normalizes through its 16-bit value', () async {
+      final result = await extractRtf(r'{\rtf1\ansi\u-3913?SignedTail}');
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains(String.fromCharCode(0xF0B7)));
+      expect(result.text, isNot(contains('-3913')));
+      expect(result.text, isNot(contains('?')));
+      expect(result.text, contains('SignedTail'));
+    });
+
+    test('signed surrogate halves assemble an astral character', () async {
+      // U+1F600 = D83D DE00 -> signed 16-bit -10179 -8704.
+      final result = await extractRtf(r'{\rtf1\ansi\u-10179?\u-8704?}');
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, '\u{1F600}');
+    });
+
+    test('\\ucN fallback count is consumed and scoped per group', () async {
+      final result = await extractRtf(
+        r'{\rtf1\ansi\uc1{\uc2\u3913AB}CD}',
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      // Inside the group \uc2 consumes "AB"; after it, \uc1 is restored so
+      // "CD" survives intact.
+      expect(result.text, '${String.fromCharCode(3913)}CD');
     });
   });
 }
