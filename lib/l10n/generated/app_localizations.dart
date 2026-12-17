@@ -9933,6 +9933,12 @@ abstract class AppLocalizations {
   /// **'Incorrect answer'**
   String get incorrectAnswer;
 
+  /// Feedback shown when a quiz has no answer key and the answer is kept for manual review instead of being graded
+  ///
+  /// In en, this message translates to:
+  /// **'Answer submitted for review'**
+  String get answerSubmittedForReview;
+
   /// Accessible label for shimmer loading state
   ///
   /// In en, this message translates to:

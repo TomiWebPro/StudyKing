@@ -7993,6 +7993,10 @@
     "@incorrectAnswer": {
       "description": "Feedback shown when quiz answer is incorrect"
     },
+    "answerSubmittedForReview": "Answer submitted for review",
+    "@answerSubmittedForReview": {
+      "description": "Feedback shown when a quiz has no answer key and the answer is kept for manual review instead of being graded"
+    },
     "loadingWithEllipsis": "Loading...",
     "@loadingWithEllipsis": {
       "description": "Accessible label for shimmer loading state"

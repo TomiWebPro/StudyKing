@@ -6127,6 +6127,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get incorrectAnswer => 'Incorrect answer';
 
   @override
+  String get answerSubmittedForReview => 'Answer submitted for review';
+
+  @override
   String get loadingWithEllipsis => 'Loading...';
 
   @override
