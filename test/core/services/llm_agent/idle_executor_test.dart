@@ -1875,6 +1875,62 @@ void main() {
       await restored.persistenceComplete;
     });
 
+    test(
+        'dispose with queued tasks completes only after they are in the box '
+        '(#2172)', () async {
+      final executor = IdleExecutor(
+        // Always defer so the task stays queued instead of executing.
+        shouldDeferForQuietHours: (_) => true,
+      );
+      await executor.init();
+
+      await executor.enqueuePrepTool(
+        'pending at dispose',
+        () async => {'success': true},
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      // Awaiting dispose must guarantee the final save has landed: owners
+      // that can await get a real flush instead of a fire-and-forget write.
+      await executor.dispose();
+
+      final persisted = Hive.box(HiveBoxNames.idleTasks)
+          .values
+          .whereType<Map>()
+          .map((entry) => entry['description'])
+          .toList();
+      expect(persisted, contains('pending at dispose'));
+    });
+
+    test('flush persists the queue without disposing (#2172)', () async {
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      await executor.init();
+
+      await executor.enqueuePrepTool(
+        'pending at pause',
+        () async => {'success': true},
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      // Lifecycle-pause checkpoint: the write has landed when this completes,
+      // while the executor stays usable (not disposed).
+      await executor.flush();
+
+      final persisted = Hive.box(HiveBoxNames.idleTasks)
+          .values
+          .whereType<Map>()
+          .map((entry) => entry['description'])
+          .toList();
+      expect(persisted, contains('pending at pause'));
+      expect(executor.hasPendingTasks, isTrue);
+
+      await executor.dispose();
+    });
+
     test('removeTasksWhere persists removal to disk', () async {
       final executor = IdleExecutor(
         shouldDeferForQuietHours: (_) => true,

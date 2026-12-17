@@ -142,7 +142,9 @@ class LlmAgent {
     // A shared queue belongs to whoever provided it (the app-wide provider);
     // disposing it here would kill prep for every other owner.
     if (_ownsIdleExecutor) {
-      _idleExecutor.dispose();
+      // Await the final save: dispose returns the pending persistence chain
+      // so the queue is on disk before the owner goes away (issue #2172).
+      await _idleExecutor.dispose();
     }
   }
 }
@@ -178,7 +180,6 @@ class AgentFactory {
     final executor = idleExecutor ??
         IdleExecutor(
           llmTaskManager: taskManager,
-          studentId: studentId,
           systemMonitor: systemMonitor,
           shouldDeferForQuietHours: shouldDeferForQuietHours,
           isPrepEnabledForSubject: isPrepEnabledForSubject,
