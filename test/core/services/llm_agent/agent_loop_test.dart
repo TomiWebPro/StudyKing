@@ -1041,6 +1041,77 @@ void main() {
       expect(calls, ['searchQuestions']);
     });
 
+    test('inline-JSON tool call is plain text, never executed (#584)',
+        () async {
+      // #584 architect redirect (text-scraped-tool-call): the streaming path
+      // must not execute inline-JSON calls. The whole JSON is surfaced as
+      // ordinary prose instead of invoking the tool.
+      const scripted =
+          '{"tool": "searchQuestions", "arguments": {"topic": "math"}}';
+      final fakeLlm = _StreamingFakeLlmService([scripted]);
+      final registry = ToolRegistry()..register(_SearchTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final calls = <String>[];
+      final chunks = await loop.runStream(
+        userMessage: 'Find math questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          calls.add(call.toolName);
+        },
+      ).toList();
+
+      expect(calls, isEmpty,
+          reason: 'inline JSON must never invoke a tool in runStream');
+      expect(chunks.join(), scripted);
+    });
+
+    test('cancelling the subscription finalizes the agent task (#399)',
+        () async {
+      await Hive.openBox(HiveBoxNames.llmTasks);
+      await Hive.box(HiveBoxNames.llmTasks).clear();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      addTearDown(() async {
+        await taskManager.persistenceComplete;
+        Hive.box(HiveBoxNames.llmTasks).clear();
+      });
+
+      final fakeLlm = _TaskTrackingStreamingFakeLlmService(
+        ['Sure I can help with that'],
+        taskManager,
+        'mentor',
+      );
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+        taskManager: taskManager,
+      );
+
+      // Consume a single chunk, then cancel the subscription at the yield.
+      await loop
+          .runStream(
+            userMessage: 'Hello',
+            studentId: 's1',
+            systemPrompt: 'You are a tutor.',
+            feature: 'mentor',
+          )
+          .take(1)
+          .toList();
+
+      final agentTask = taskManager.tasks
+          .firstWhere((t) => t.status == LlmTaskStatus.failed);
+      expect(agentTask.endTime, isNotNull,
+          reason: 'a cancelled stream must not leave its task running');
+      expect(agentTask.error, contains('cancelled'));
+    });
+
     test('handles unknown tool in streaming mode', () async {
       final fakeLlm = _StreamingFakeLlmService([
         'TOOL_CALL: nonexistentTool\nARGUMENTS: {}',

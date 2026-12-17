@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/providers/app_providers.dart' show localeProvider, settingsRepositoryProvider;
+import 'package:studyking/core/providers/app_providers.dart' show localeProvider, settingsRepositoryProvider, apiKeyProvider, selectedModelProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
-import 'package:studyking/core/services/secure_api_key_service.dart' show SecureApiKeyService;
+import 'package:studyking/core/services/secure_api_key_service.dart' show ApiCredential, SecureApiKeyService;
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -346,25 +347,25 @@ void main() {
       expect(find.text('Cancel'), findsOneWidget);
       // Each avatar option is exposed with a distinct semantics label and is
       // centered/tappable.
-      for (final iconKey in const [
-        'Icons.person',
-        'Icons.face',
-        'Icons.school',
-        'Icons.local_hospital',
-        'Icons.leaderboard',
-        'Icons.emoji_events',
-        'Icons.sports_tennis',
-        'Icons.coffee',
-        'Icons.pets',
-        'Icons.science',
-        'Icons.music_note',
-        'Icons.book',
-        'Icons.computer',
-        'Icons.favorite',
-        'Icons.star',
-        'Icons.work',
+      for (final avatarName in const [
+        'Person',
+        'Face',
+        'School',
+        'Local hospital',
+        'Leaderboard',
+        'Emoji events',
+        'Sports tennis',
+        'Coffee',
+        'Pets',
+        'Science',
+        'Music note',
+        'Book',
+        'Computer',
+        'Favorite',
+        'Star',
+        'Work',
       ]) {
-        expect(find.bySemanticsLabel('Select avatar $iconKey'), findsOneWidget);
+        expect(find.bySemanticsLabel('Select avatar $avatarName'), findsOneWidget);
       }
     });
 
@@ -412,7 +413,7 @@ void main() {
       await tester.tap(find.byIcon(Icons.person).first);
       await tester.pumpAndSettle();
 
-      await tester.tap(find.bySemanticsLabel('Select avatar Icons.school'));
+      await tester.tap(find.bySemanticsLabel('Select avatar School'));
       await tester.pumpAndSettle();
 
       expect(find.text('Choose Avatar'), findsNothing);
@@ -824,6 +825,40 @@ void main() {
         await tester.pumpAndSettle();
       });
 
+      testWidgets('delete-account purge resets the live LLM configuration (#1375)', (tester) async {
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'purge-cred-test',
+          name: 'Purge Cred Test',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(ProfileScreen)),
+        );
+        container.read(apiKeyProvider.notifier).state =
+            const ApiCredential('sk-to-delete');
+        container.read(selectedModelProvider.notifier).state = 'model-to-delete';
+        expect(container.read(llmServiceProvider).config.apiKey, 'sk-to-delete');
+
+        await tester.dragUntilVisible(find.text('Delete').first,
+            find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pumpAndSettle();
+
+        expect(container.read(apiKeyProvider).isEmpty, isTrue);
+        expect(container.read(selectedModelProvider), isEmpty);
+        // Behavioural assertion: the service was rebuilt without the key, so
+        // it cannot keep using the deleted credential until restart.
+        expect(container.read(llmServiceProvider).config.apiKey, isEmpty);
+      });
+
       testWidgets('failed purge keeps the dialog open and shows an error (#763)', (tester) async {
         _fakeBackupService.shouldFail = true;
         await fakeRepo.saveProfileData(UserProfile(
@@ -1023,7 +1058,7 @@ void main() {
         await tester.tap(find.byIcon(Icons.person).first);
         await tester.pumpAndSettle();
 
-        await tester.tap(find.bySemanticsLabel('Select avatar Icons.school'));
+        await tester.tap(find.bySemanticsLabel('Select avatar School'));
         await tester.pumpAndSettle();
 
         expect(find.text('Choose Avatar'), findsNothing);
@@ -1033,31 +1068,31 @@ void main() {
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
-        final avatarIconKeys = [
-          'Icons.person',
-          'Icons.face',
-          'Icons.school',
-          'Icons.local_hospital',
-          'Icons.leaderboard',
-          'Icons.emoji_events',
-          'Icons.sports_tennis',
-          'Icons.coffee',
-          'Icons.pets',
-          'Icons.science',
-          'Icons.music_note',
-          'Icons.book',
-          'Icons.computer',
-          'Icons.favorite',
-          'Icons.star',
-          'Icons.work',
+        final avatarNames = [
+          'Person',
+          'Face',
+          'School',
+          'Local hospital',
+          'Leaderboard',
+          'Emoji events',
+          'Sports tennis',
+          'Coffee',
+          'Pets',
+          'Science',
+          'Music note',
+          'Book',
+          'Computer',
+          'Favorite',
+          'Star',
+          'Work',
         ];
 
-        for (final iconKey in avatarIconKeys) {
+        for (final avatarName in avatarNames) {
           // Open via the dedicated trigger key (the body avatar changes after
           // each selection, so it is not a stable finder).
           await tester.tap(find.byKey(const Key('avatarPickerTrigger')));
           await tester.pumpAndSettle();
-          await tester.tap(find.bySemanticsLabel('Select avatar $iconKey'));
+          await tester.tap(find.bySemanticsLabel('Select avatar $avatarName'));
           await tester.pumpAndSettle();
         }
       });
@@ -1067,7 +1102,7 @@ void main() {
 
         await tester.tap(find.byKey(const Key('avatarPickerTrigger')));
         await tester.pumpAndSettle();
-        await tester.tap(find.bySemanticsLabel('Select avatar Icons.school'));
+        await tester.tap(find.bySemanticsLabel('Select avatar School'));
         await tester.pumpAndSettle();
 
         // Reopen and assert the previously selected option shows a checkmark
@@ -1077,7 +1112,7 @@ void main() {
 
         expect(
           find.descendant(
-            of: find.bySemanticsLabel('Select avatar Icons.school'),
+            of: find.bySemanticsLabel('Select avatar School'),
             matching: find.byIcon(Icons.check),
           ),
           findsOneWidget,
@@ -1085,7 +1120,7 @@ void main() {
 
         expect(
           find.descendant(
-            of: find.bySemanticsLabel('Select avatar Icons.star'),
+            of: find.bySemanticsLabel('Select avatar Star'),
             matching: find.byIcon(Icons.check),
           ),
           findsNothing,
@@ -1097,7 +1132,7 @@ void main() {
 
         await tester.tap(find.byKey(const Key('avatarPickerTrigger')));
         await tester.pumpAndSettle();
-        await tester.tap(find.bySemanticsLabel('Select avatar Icons.coffee'));
+        await tester.tap(find.bySemanticsLabel('Select avatar Coffee'));
         await tester.pumpAndSettle();
 
         // Preview reflects the chosen avatar icon.

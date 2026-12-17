@@ -86,10 +86,34 @@ enum BackupDirectory {
 
 class DataBackupService {
   static final Logger _logger = const Logger('DataBackupService');
-  static const _encryptedMagic = [0x53, 0x4b, 0x42, 0x33]; // SKB3
+
+  /// Magic of the current encrypted envelope (SKB4). The header records the
+  /// KDF id and iteration count so they can evolve without breaking old
+  /// backups (#1486).
+  static const _encryptedMagic = [0x53, 0x4b, 0x42, 0x34]; // SKB4
+
+  /// Magic of the legacy encrypted envelope (SKB3), which implied the KDF
+  /// parameters instead of recording them (#1486).
+  static const _legacyEncryptedMagic = [0x53, 0x4b, 0x42, 0x33]; // SKB3
+
   static const _saltLength = 16;
   static const _nonceLength = 12;
   static const _tagLength = 16;
+
+  /// KDF id for PBKDF2-HMAC-SHA256, the only KDF written or read today.
+  /// Stored as one byte in the SKB4 header so a future KDF can be added
+  /// without breaking existing files (#1486).
+  static const kdfPbkdf2HmacSha256 = 1;
+
+  /// PBKDF2 iteration count used for new backups, and assumed when reading a
+  /// legacy SKB3 file (which never recorded its parameters) (#1486).
+  static const _kdfIterations = 600000;
+
+  /// Upper bound accepted from a header. The KDF parameters sit outside the
+  /// authenticated ciphertext, so a corrupt or tampered header could
+  /// otherwise demand an arbitrarily long key derivation before GCM gets to
+  /// reject the file (#1486).
+  static const _maxKdfIterations = 10000000;
   static const passwordRequired = 'Backup_password_required';
   static const decryptionFailed = 'Decryption_failed';
   static const newerSchema = 'Backup_from_newer_schema';
@@ -110,6 +134,23 @@ class DataBackupService {
   /// Keys always emitted by `SettingsBox.toJson`. Used to recognise untagged
   /// legacy backups, where the settings payload has no [backupRecordTypeKey].
   static const _settingsBoxSentinels = {'themeMode', 'fontSize', 'apiBaseUrl'};
+
+  /// Number of generations kept for the default backup slot by
+  /// [exportAllData]: the newest `studyking_backup.skbak` plus
+  /// `studyking_backup.1.skbak` and `studyking_backup.2.skbak`.
+  ///
+  /// The previous backup is shifted into the generation slots before the
+  /// new file replaces the slot, so a backup made from an already corrupted
+  /// database cannot destroy the last known-good copy (#1487).
+  static const int backupRetentionCount = 3;
+
+  /// Boxes whose String records are JSON documents embedding the owning
+  /// student id. A cross-student restore must rewrite the id inside the
+  /// value too, not just the storage key (#1600).
+  static const _jsonStudentIdBoxes = {
+    HiveBoxNames.focusSessions,
+    HiveBoxNames.sessions,
+  };
 
   /// Collects data from all open Hive boxes.
   ///
@@ -203,6 +244,9 @@ class DataBackupService {
   /// or `\` (see [AgentMemoryKeySchema]). Without the remap those records
   /// would restore
   /// under the old key and become invisible to the current student.
+  /// JSON-encoded String values in `focusSessions` and the legacy `sessions`
+  /// box also have their embedded `studentId` rewritten, since for those the
+  /// id lives inside the value instead of the key.
   ///
   /// The write phase is atomic: every touched box is snapshotted first, and
   /// if any write or stale-record deletion throws, all touched boxes are
@@ -278,7 +322,11 @@ class DataBackupService {
           Object? value;
           try {
             value = record.containsKey('_backupValue')
-                ? _decodeBackupValue(record)
+                ? _decodeBackupValue(
+                    record,
+                    boxName: entry.key,
+                    studentIdRemap: studentIdRemap,
+                  )
                 : deserialize(entry.key, record);
           } catch (e, stackTrace) {
             if (merge) {
@@ -571,6 +619,10 @@ class DataBackupService {
         } else {
           await stagingFile.writeAsString(json, flush: true);
         }
+        // The default slot is shared by every automatic backup: shift the
+        // existing file into a generation slot first so the new payload only
+        // ever replaces a copy that is still restorable alongside it (#1487).
+        if (filename == null) await _rotateBackupGenerations(file);
         await stagingFile.rename(file.path);
       } finally {
         try {
@@ -589,6 +641,34 @@ class DataBackupService {
       _logger.w('Failed to export backup', e);
       return Result.failure(e.toString());
     }
+  }
+
+  /// File holding generation [generation] of the backup at [newest], where
+  /// generation 1 is one backup older than the newest.
+  static File _generationFile(File newest, int generation) {
+    final extension = path.extension(newest.path);
+    final base = path.basenameWithoutExtension(newest.path);
+    return File(path.join(newest.parent.path, '$base.$generation$extension'));
+  }
+
+  /// Shifts the existing backup into the generation slots so
+  /// [backupRetentionCount] restorable copies are kept in total.
+  ///
+  /// Runs before the new backup replaces [newest]. A failure here aborts the
+  /// export rather than overwriting the last known-good copy (#1487).
+  static Future<void> _rotateBackupGenerations(File newest) async {
+    if (!await newest.exists()) return;
+    final oldest = _generationFile(newest, backupRetentionCount - 1);
+    if (await oldest.exists()) await oldest.delete();
+    for (var generation = backupRetentionCount - 2;
+        generation >= 1;
+        generation--) {
+      final source = _generationFile(newest, generation);
+      if (await source.exists()) {
+        await source.rename(_generationFile(newest, generation + 1).path);
+      }
+    }
+    await newest.rename(_generationFile(newest, 1).path);
   }
 
   /// Runs [share] for the backup at [filePath] and, only after the share
@@ -651,39 +731,135 @@ class DataBackupService {
     }
   }
 
-  static encrypt.Key _deriveKey(String password, Uint8List salt) {
+  static encrypt.Key _deriveKey(
+    String password,
+    Uint8List salt, {
+    int kdfId = kdfPbkdf2HmacSha256,
+    int iterations = _kdfIterations,
+  }) {
+    if (kdfId != kdfPbkdf2HmacSha256) {
+      throw FormatException('Unsupported KDF id: $kdfId');
+    }
     final derivation = PBKDF2KeyDerivator(HMac(SHA256Digest(), 64))
-      ..init(Pbkdf2Parameters(salt, 600000, 32));
+      ..init(Pbkdf2Parameters(salt, iterations, 32));
     return encrypt.Key(
       derivation.process(Uint8List.fromList(utf8.encode(password))),
     );
   }
 
+  static Uint8List _uint32(int value) {
+    final bytes = Uint8List(4);
+    ByteData.view(bytes.buffer).setUint32(0, value, Endian.big);
+    return bytes;
+  }
+
+  static int _readUint32(Uint8List data, int offset) =>
+      ByteData.sublistView(data, offset, offset + 4).getUint32(0, Endian.big);
+
   static Uint8List _encryptData((Uint8List, String) input) {
     final (data, password) = input;
+    return _encryptWithKdf(
+      data,
+      password,
+      kdfId: kdfPbkdf2HmacSha256,
+      iterations: _kdfIterations,
+    );
+  }
+
+  /// Encrypts [data] into the SKB4 envelope with explicit KDF parameters.
+  /// Test seam for producing files whose header declares non-default
+  /// parameters (#1486).
+  @visibleForTesting
+  static Uint8List encryptWithKdfParams(
+    Uint8List data,
+    String password, {
+    required int kdfId,
+    required int iterations,
+  }) =>
+      _encryptWithKdf(
+        data,
+        password,
+        kdfId: kdfId,
+        iterations: iterations,
+      );
+
+  /// SKB4 layout:
+  /// `magic(4) | kdfId(1) | iterations(4, big-endian) | salt(16) | nonce(12) | ciphertext+tag`.
+  static Uint8List _encryptWithKdf(
+    Uint8List data,
+    String password, {
+    required int kdfId,
+    required int iterations,
+  }) {
     final salt = encrypt.IV.fromSecureRandom(_saltLength).bytes;
     final nonce = encrypt.IV.fromSecureRandom(_nonceLength);
     final encrypter = encrypt.Encrypter(
-      encrypt.AES(_deriveKey(password, salt), mode: encrypt.AESMode.gcm),
+      encrypt.AES(
+        _deriveKey(password, salt, kdfId: kdfId, iterations: iterations),
+        mode: encrypt.AESMode.gcm,
+      ),
     );
     final encrypted = encrypter.encryptBytes(data, iv: nonce);
     final output = BytesBuilder(copy: false)
       ..add(_encryptedMagic)
+      ..addByte(kdfId)
+      ..add(_uint32(iterations))
       ..add(salt)
       ..add(nonce.bytes)
       ..add(encrypted.bytes);
     return output.takeBytes();
   }
 
-  static bool _isEncryptedV3(Uint8List data) =>
-      data.length >= _encryptedMagic.length &&
-      Iterable<int>.generate(_encryptedMagic.length)
-          .every((i) => data[i] == _encryptedMagic[i]);
+  static bool _hasMagic(Uint8List data, List<int> magic) =>
+      data.length >= magic.length &&
+      Iterable<int>.generate(magic.length)
+          .every((i) => data[i] == magic[i]);
+
+  static bool _isEncryptedBackup(Uint8List data) =>
+      _hasMagic(data, _encryptedMagic) ||
+      _hasMagic(data, _legacyEncryptedMagic);
 
   static Uint8List _decryptData((Uint8List, String) input) {
     final (data, password) = input;
-    if (!_isEncryptedV3(data)) return _decryptLegacyData(data, password);
-    final saltStart = _encryptedMagic.length;
+    if (_hasMagic(data, _encryptedMagic)) {
+      const headerLength = 4 + 1 + 4;
+      if (data.length < headerLength) {
+        throw const FormatException('Encrypted backup is incomplete');
+      }
+      final kdfId = data[4];
+      final iterations = _readUint32(data, 5);
+      return _decryptEnvelope(
+        data,
+        password,
+        saltStart: headerLength,
+        kdfId: kdfId,
+        iterations: iterations,
+      );
+    }
+    if (_hasMagic(data, _legacyEncryptedMagic)) {
+      // SKB3 never recorded its KDF parameters: they were fixed to
+      // PBKDF2-HMAC-SHA256 with 600000 iterations (#1486).
+      return _decryptEnvelope(
+        data,
+        password,
+        saltStart: _legacyEncryptedMagic.length,
+        kdfId: kdfPbkdf2HmacSha256,
+        iterations: _kdfIterations,
+      );
+    }
+    return _decryptLegacyData(data, password);
+  }
+
+  static Uint8List _decryptEnvelope(
+    Uint8List data,
+    String password, {
+    required int saltStart,
+    required int kdfId,
+    required int iterations,
+  }) {
+    if (iterations <= 0 || iterations > _maxKdfIterations) {
+      throw FormatException('Invalid KDF iteration count: $iterations');
+    }
     final nonceStart = saltStart + _saltLength;
     final ciphertextStart = nonceStart + _nonceLength;
     if (data.length < ciphertextStart + _tagLength) {
@@ -692,7 +868,10 @@ class DataBackupService {
     final salt = data.sublist(saltStart, nonceStart);
     final nonce = encrypt.IV(data.sublist(nonceStart, ciphertextStart));
     final encrypter = encrypt.Encrypter(
-      encrypt.AES(_deriveKey(password, salt), mode: encrypt.AESMode.gcm),
+      encrypt.AES(
+        _deriveKey(password, salt, kdfId: kdfId, iterations: iterations),
+        mode: encrypt.AESMode.gcm,
+      ),
     );
     return Uint8List.fromList(
       encrypter.decryptBytes(
@@ -747,7 +926,7 @@ class DataBackupService {
         var bytes = await file.readAsBytes();
         final isGzip =
             bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
-        if (_isEncryptedV3(bytes) || !isGzip) {
+        if (_isEncryptedBackup(bytes) || !isGzip) {
           final password = encryptionPassword;
           if (password == null || password.isEmpty) {
             return Result.failure(passwordRequired);
@@ -809,12 +988,79 @@ class DataBackupService {
     }
   }
 
-  static Object? _decodeBackupValue(Map<String, dynamic> record) {
+  static Object? _decodeBackupValue(
+    Map<String, dynamic> record, {
+    String? boxName,
+    ({String previousId, String currentId})? studentIdRemap,
+  }) {
     final value = record['_backupValue'];
     if (record['_backupValueType'] == 'DateTime' && value is String) {
       return DateTime.tryParse(value) ?? value;
     }
+    if (studentIdRemap != null &&
+        boxName != null &&
+        value is String &&
+        _jsonStudentIdBoxes.contains(boxName)) {
+      return _remapEmbeddedStudentId(value, studentIdRemap) ?? value;
+    }
     return value;
+  }
+
+  /// Rewrites the `studentId` embedded in a JSON-encoded box value (focus
+  /// sessions and legacy session rows are stored as JSON strings, not as
+  /// records with a top-level `studentId` field).
+  ///
+  /// Returns null when the value is not a JSON object, has no string
+  /// `studentId`, or belongs to another student, so the caller keeps the
+  /// original string untouched.
+  static String? _remapEmbeddedStudentId(
+    String jsonValue,
+    ({String previousId, String currentId}) remap,
+  ) {
+    final (:previousId, :currentId) = remap;
+    if (previousId == currentId) return null;
+    try {
+      final decoded = jsonDecode(jsonValue);
+      if (decoded is! Map<String, dynamic>) return null;
+      if (decoded['studentId'] != previousId) return null;
+      decoded['studentId'] = currentId;
+      return jsonEncode(decoded);
+    } on FormatException catch (e) {
+      _logger.w('Could not remap embedded student id in backup value', e);
+      return null;
+    }
+  }
+
+  /// Plaintext credential fields a legacy settings record may still carry.
+  ///
+  /// Older builds persisted the LLM keys inside the settings JSON; current
+  /// models keep them in secure storage only.
+  static const legacyCredentialKeys = ['apiKey', 'backupApiKey'];
+
+  /// Collects plaintext API keys embedded in legacy settings [records].
+  ///
+  /// Only records that [decodeSettingsRecord] treats as a [SettingsBox]
+  /// payload are inspected, because only those get rewritten without their
+  /// keys. The result maps each credential name (`apiKey`, `backupApiKey`)
+  /// to its value so the caller can move it into secure storage before the
+  /// restore strips it (#1371).
+  static Map<String, String> extractLegacyCredentials(
+    List<Map<String, dynamic>> records,
+  ) {
+    final credentials = <String, String>{};
+    for (final record in records) {
+      final tag = record[backupRecordTypeKey];
+      final isSettingsPayload = tag == settingsBoxRecordType ||
+          (tag == null && _isSettingsBoxPayload(record));
+      if (!isSettingsPayload) continue;
+      for (final name in legacyCredentialKeys) {
+        final value = record[name];
+        if (value is String && value.isNotEmpty) {
+          credentials[name] = value;
+        }
+      }
+    }
+    return credentials;
   }
 
   /// Decodes one settings-box backup record. Only the record tagged

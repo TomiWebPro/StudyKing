@@ -15,6 +15,7 @@ import 'package:studyking/features/dashboard/providers/dashboard_providers.dart'
 import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/csv_encoding.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -201,7 +202,7 @@ class ExportSection extends ConsumerWidget {
       await SharePlus.instance.share(
         ShareParams(
           files: [
-            XFile.fromData(Uint8List.fromList(utf8.encode(csv)), name: 'studyking_full_report_${DateTime.now().millisecondsSinceEpoch}.csv', mimeType: 'text/csv'),
+            XFile.fromData(csvBytes(csv), name: 'studyking_full_report_${DateTime.now().millisecondsSinceEpoch}.csv', mimeType: 'text/csv'),
           ],
           text: l10n.comprehensiveReportExported,
         ),
@@ -313,7 +314,7 @@ class ExportSection extends ConsumerWidget {
       await SharePlus.instance.share(
         ShareParams(
           files: [
-            XFile.fromData(Uint8List.fromList(utf8.encode(csv)), name: 'studyking_progress_${DateTime.now().millisecondsSinceEpoch}.csv', mimeType: 'text/csv'),
+            XFile.fromData(csvBytes(csv), name: 'studyking_progress_${DateTime.now().millisecondsSinceEpoch}.csv', mimeType: 'text/csv'),
           ],
           text: l10n.shareProgressReport,
         ),

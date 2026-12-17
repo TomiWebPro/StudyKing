@@ -151,64 +151,113 @@ class ChunkedContentProcessor {
     return pieces;
   }
 
+  /// Markdown structure the document proves itself: ATX headers
+  /// (#..######) and Setext headers (a text line followed by === or ---).
+  /// This is the only *syntactic* section boundary (#2155).
+  static final _markdownHeadingPattern = RegExp(
+    r'(?:^|\n)(?=#{1,6}\s|.{1,80}\n={3,}|.{1,80}\n-{3,})',
+    multiLine: true,
+  );
+
+  static final _atxHeadingRegex = RegExp(r'^#{1,6}\s+(.+)$');
+
+  /// A numbered line: ASCII digits and dots only, so the same rule applies in
+  /// every locale. Group 1 is the number marker, group 2 the remainder.
+  static final _numberedLineRegex =
+      RegExp(r'^(\d{1,8}(?:\.\d{1,8})+)\.?[ \t]+(\S.*)$');
+
+  /// Splits [text] into sections at boundaries the document itself proves.
+  ///
+  /// Only Markdown ATX/Setext structure and lines accepted by
+  /// [_classifyPlainTextHeading] start a section. Ambiguous lines (for
+  /// example decimal-led prose such as `3.14 is the value of pi.`) stay in
+  /// the current section, so prose is never split or labeled as a numbered
+  /// heading (#2155).
   List<String> _splitBySections(String text) {
-    // Lookahead alternatives that mark a section boundary at the position
-    // after a newline (or start of string):
-    //   • Markdown ATX headers (#..######)
-    //   • Markdown Setext headers (text + === / --- on the next line)
-    //   • Textbook chapter/section headings (Chapter 1, Section 2.3, Unit I…)
-    //   • Multi-level numbered headings (1.1 Title, 2.3.4 Deep Dive)
-    final headingPattern = RegExp(
-      r'(?:^|\n)(?=#{1,6}\s|.{1,80}\n={3,}|.{1,80}\n-{3,}|(?:Chapter|Section|Unit|Lesson|Appendix)[ \t]+[0-9IVXLCDMivxlcdm]+(?:[.]\d+)*(?:[.:]?[ \t]+)?|[ \t]*[1-9]\d{0,7}(?:[.]\d+){1}[.:]?[ \t]+[^\n])',
-      multiLine: true,
-      caseSensitive: false,
-    );
-    final sections = text.split(headingPattern);
-    return sections.where((s) => s.trim().isNotEmpty).toList();
+    final markdownSections = text
+        .split(_markdownHeadingPattern)
+        .where((s) => s.trim().isNotEmpty);
+
+    final sections = <String>[];
+    for (final markdownSection in markdownSections) {
+      final buffer = <String>[];
+
+      void flush() {
+        final section = buffer.join('\n').trim();
+        if (section.isNotEmpty) sections.add(section);
+        buffer.clear();
+      }
+
+      for (final line in markdownSection.split('\n')) {
+        if (buffer.isNotEmpty && _classifyPlainTextHeading(line) != null) {
+          flush();
+        }
+        buffer.add(line);
+      }
+      flush();
+    }
+    return sections;
   }
 
   String? _extractLeadingHeading(String text) {
-    final lines = text.split('\n').take(3);
-    for (final line in lines) {
-      final trimmed = line.trim();
-      if (trimmed.isEmpty) continue;
-      if (trimmed.startsWith('#')) {
-        return trimmed.replaceFirst(RegExp(r'^#{1,6}\s+'), '');
+    _HeadingCandidate? best;
+    for (final line in text.split('\n').take(3)) {
+      final candidate = _classifyPlainTextHeading(line);
+      if (candidate != null &&
+          (best == null || candidate.confidence > best.confidence)) {
+        best = candidate;
       }
-      final chapterHeading = _detectChapterHeading(trimmed);
-      if (chapterHeading != null) {
-        return chapterHeading;
-      }
-      if (trimmed.isNotEmpty && trimmed.length < 100 && trimmed == trimmed.toUpperCase()) {
-        return trimmed;
-      }
+    }
+    return best?.heading;
+  }
+
+  /// The single locale-agnostic classifier for plain-text heading candidates
+  /// (#2155).
+  ///
+  /// Accepts only structure the line itself proves:
+  /// - Markdown ATX (`#..######`) - the document's own markup;
+  /// - multi-level section numbering (`2.3.4 Deep Dive`) - digits and dots are
+  ///   script/locale independent, and prose does not start a line with two
+  ///   dotted sub-levels;
+  /// - a short ALL-CAPS line in a cased script, as a typographic style.
+  ///
+  /// A single dotted number (`3.14`, `1.1`) is ambiguous between a decimal and
+  /// a section number, so it returns null: the line stays in the chunk body
+  /// and never becomes a guessed heading. No language keyword table or
+  /// per-format shape regex is consulted.
+  _HeadingCandidate? _classifyPlainTextHeading(String line) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) return null;
+
+    final atx = _atxHeadingRegex.firstMatch(trimmed);
+    if (atx != null) {
+      final title = atx.group(1)!.trim();
+      if (title.isEmpty) return null;
+      return _HeadingCandidate(title, 1);
+    }
+
+    final numbered = _numberedLineRegex.firstMatch(trimmed);
+    if (numbered != null) {
+      final marker = numbered.group(1)!;
+      final title = numbered.group(2)!.trim();
+      final depth = '.'.allMatches(marker).length;
+      // depth 1 ("3.14", "1.1") is a decimal as easily as a section number;
+      // only two or more sub-levels are structure prose does not produce.
+      if (depth < 2 || title.isEmpty) return null;
+      return _HeadingCandidate(title, depth >= 3 ? 0.9 : 0.8);
+    }
+
+    if (trimmed.length < 100 && _isAllCapsStyle(trimmed)) {
+      return _HeadingCandidate(trimmed, 0.5);
     }
     return null;
   }
 
-  /// Detects textbook-style chapter/section headings on a single line.
-  /// Recognizes:
-  /// - "Chapter 1", "Section 2.3", "Unit I", "Lesson 3", "Appendix A"
-  /// - "Chapter 1 Introduction", "Section 2.3 The Nervous System"
-  /// - Numbered headings: "1.1 Introduction", "2.3.4 Deep Dive" (multi-level)
-  static final _chapterHeadingRegex = RegExp(
-    r'^(?:Chapter|Section|Unit|Lesson|Appendix)\s+[IVXLCDMivxlcdm\d]+(?:\.\d+)*(?:\.|\s|$)',
-    caseSensitive: false,
-  );
-
-  static final _numberedHeadingRegex = RegExp(
-    r'^[1-9]\d{0,7}(?:\.\d+){1,}\.?\s+\S',
-  );
-
-  static String? _detectChapterHeading(String line) {
-    if (_chapterHeadingRegex.hasMatch(line)) {
-      return line.trim();
-    }
-    if (_numberedHeadingRegex.hasMatch(line)) {
-      return line.trim();
-    }
-    return null;
-  }
+  /// True only when [text] contains cased letters and all of them are
+  /// uppercase. Uncased scripts (CJK, Arabic, ...) compare equal under both
+  /// cases and must not be treated as all-caps headings (#2592).
+  static bool _isAllCapsStyle(String text) =>
+      text == text.toUpperCase() && text != text.toLowerCase();
 
   Future<ClassificationResult> classifyChunks({
     required List<SourceChunk> chunks,
@@ -540,6 +589,16 @@ class ChunkedContentProcessor {
 
     return result;
   }
+}
+
+/// A plain-text heading accepted by the locale-agnostic classifier in
+/// [ChunkedContentProcessor]: the heading text plus how strongly the line's
+/// own structure supports it (0..1).
+class _HeadingCandidate {
+  const _HeadingCandidate(this.heading, this.confidence);
+
+  final String heading;
+  final double confidence;
 }
 
 class ClassificationResult {

@@ -41,7 +41,11 @@ final whisperAsrEngineProvider = Provider<AsrEngine>((ref) {
     return NoopAsrEngine();
   }
   if (whisperApiKey != null && whisperApiKey.isNotEmpty) {
-    return WhisperApiAsrEngine(apiKey: whisperApiKey);
+    final engine = WhisperApiAsrEngine(apiKey: whisperApiKey);
+    // The engine is shared by the pipeline, the standalone extractor and the
+    // document extractor; this provider is its single owner.
+    ref.onDispose(engine.dispose);
+    return engine;
   }
   return NoopAsrEngine();
 });
@@ -55,23 +59,27 @@ final transcriptionExtractorProvider = Provider<TranscriptionExtractor>((ref) {
   final modelId =
       ref.watch(modelRouterProvider).resolve(LlmTaskType.transcription);
   final asrEngine = ref.watch(whisperAsrEngineProvider);
-  return TranscriptionExtractor(
+  final extractor = TranscriptionExtractor(
     llmService: llmService,
     modelId: modelId,
     localeName: locale.languageCode,
     asrEngine: asrEngine,
   );
+  ref.onDispose(extractor.dispose);
+  return extractor;
 });
 
 final transcriptionPipelineProvider = Provider<TranscriptionPipeline>((ref) {
   final extractor = ref.watch(transcriptionExtractorProvider);
   final asrEngine = ref.watch(whisperAsrEngineProvider);
   final llmService = ref.watch(llmServiceProvider);
-  return TranscriptionPipeline(
+  final pipeline = TranscriptionPipeline(
     extractor: extractor,
     asrEngine: asrEngine,
     llmService: llmService,
   );
+  ref.onDispose(pipeline.dispose);
+  return pipeline;
 });
 
 final documentExtractorProvider = Provider<DocumentExtractor>((ref) {

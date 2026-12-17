@@ -7,11 +7,9 @@ import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/handlers.dart';
-import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/providers/service_providers.dart';
@@ -190,6 +188,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   Future<void> _retryLoadSubjects() => _loadSubjects();
 
   Future<void> _loadDueCounts() async {
+    // #2104: callers invoke this after awaiting a pushed route
+    // (_onSessionResult, _navigateToExam); the screen may already be
+    // disposed, and the first setState below has no mounted check.
+    if (!mounted) return;
     if (_subjects.isEmpty) return;
     setState(() => _isLoadingDueCounts = true);
     try {
@@ -198,6 +200,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       setState(() {
         _dueCounts = dueCounts;
         _isLoadingDueCounts = false;
+        // #1809: a successful reload must clear a stale failure flag.
+        _dueCountsLoadFailed = false;
       });
     } catch (e) {
       _logger.w('Failed to load due counts', e);
@@ -236,6 +240,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         _customQuestionCount = allQuestions
             .where((q) => q.model == null)
             .length;
+        // #1809: a successful reload must clear a stale failure flag.
+        _questionCountLoadFailed = false;
       });
     } catch (e) {
       _logger.w('Failed to load question count', e);
@@ -298,6 +304,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (!mounted) return;
       setState(() {
         _isLoadingActivity = false;
+        // #1809: a successful reload must clear a stale failure flag.
+        _activityLoadFailed = false;
         _weeklyAccuracy = weeklyAcc;
         _weeklyActivity = weeklyAct;
         _practiceStreak = streak;
@@ -580,6 +588,9 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   void _onSessionResult(PracticeSessionResult? result) {
+    // #2104: the session route may outlive this screen; never touch
+    // state or kick a reload once disposed.
+    if (!mounted) return;
     if (result != null) {
       _questionsToday += result.questionsAnswered;
     }
@@ -686,9 +697,21 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       final atRiskQuestionIds = atRiskResult.data!
           .map((s) => s.questionId)
           .toSet();
-      final allQuestionsResult = await _questionRepo.getAll().catchError(
-        (_) => Result.success(<Question>[]),
-      );
+      final allQuestionsResult = await _questionRepo.getAll();
+      if (allQuestionsResult.isFailure) {
+        // getAll() reports box errors as Result.failure (it does not
+        // throw), so without this check a failed read would be
+        // indistinguishable from "no weak-area questions" (#2788).
+        _logger.w(
+          'Failed to load questions for at-risk practice',
+          allQuestionsResult.error,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
       final allQuestions = allQuestionsResult.data ?? [];
       final atRiskQuestions = allQuestions
           .where((q) => atRiskQuestionIds.contains(q.id))

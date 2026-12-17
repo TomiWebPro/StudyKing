@@ -131,6 +131,17 @@ class NotificationService {
     }
   }
 
+  /// Resolves the device's current time zone, for callers that must include
+  /// it in the identity of a scheduled reminder: a repeating OS alarm stays
+  /// bound to the zone it was armed in, so an unchanged wall-clock time in a
+  /// new zone is a different schedule and has to be re-armed (#1576).
+  ///
+  /// Falls back to UTC (logged) when the platform lookup fails, matching the
+  /// scheduling fallback (#881).
+  Future<Result<tz.Location>> resolveLocalLocation() async {
+    return Result.success(await _resolveLocalLocation());
+  }
+
   /// Lazily initializes the embedded time zone database and resolves the
   /// device's current time zone so scheduled alarms fire at the wall-clock
   /// time the user picked (not 24 hours from "now").
@@ -232,12 +243,19 @@ class NotificationService {
     return today;
   }
 
+  /// Arms the repeating daily reminder at [remindAt].
+  ///
+  /// [location] pins the zone the alarm is armed in. Callers that already
+  /// resolved the zone for their applied-spec check must pass it so the armed
+  /// alarm and the recorded spec cannot disagree (#1576); when omitted the
+  /// device zone is resolved here.
   Future<Result<void>> showDailyReminder({
     required int id,
     required String title,
     required String body,
     required TimeOfDay remindAt,
     String? payload,
+    tz.Location? location,
   }) async {
     try {
       final l10n = _l10n;
@@ -260,7 +278,7 @@ class NotificationService {
       );
 
       try {
-        final local = await _resolveLocalLocation();
+        final local = location ?? await _resolveLocalLocation();
         final scheduledDate = nextDailyOccurrence(
           tz.TZDateTime.now(local),
           remindAt,
@@ -291,6 +309,7 @@ class NotificationService {
           RepeatInterval.daily,
           details,
           androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          payload: payload,
         );
       }
       return Result.success(null);
@@ -492,7 +511,7 @@ class NotificationService {
   ///
   /// The derived ID (see [lessonNotificationId]) is returned so the caller
   /// can track or cancel it later with [cancelLessonReminder].
-  Future<Result<void>> scheduleLessonReminder({
+  Future<Result<int>> scheduleLessonReminder({
     required String sessionId,
     required String lessonTitle,
     required DateTime startTime,
@@ -545,7 +564,7 @@ class NotificationService {
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         payload: 'lesson_reminder_$sessionId',
       );
-      return Result.success(null);
+      return Result.success(id);
     } catch (e) {
       _logger.w('Failed to schedule lesson reminder $sessionId', e);
       return Result.failure(e.toString());
@@ -656,6 +675,23 @@ class NotificationService {
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to cancel notification $id', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// IDs of the notifications the OS currently holds (pending one-shots and
+  /// repeating alarms).
+  ///
+  /// Used to reconcile persisted "armed" flags with reality: the OS silently
+  /// drops scheduled alarms on force-stop, reboot, permission revocation or
+  /// when iOS hits its 64-notification cap, and a flag that trusts the last
+  /// successful arm would then suppress the fallback forever (#476).
+  Future<Result<Set<int>>> pendingNotificationIds() async {
+    try {
+      final pending = await plugin.pendingNotificationRequests();
+      return Result.success(pending.map((p) => p.id).toSet());
+    } catch (e) {
+      _logger.w('Failed to read pending notifications', e);
       return Result.failure(e.toString());
     }
   }

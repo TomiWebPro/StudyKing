@@ -17,6 +17,8 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_improvement_adapter.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.dart';
+import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
+import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:studyking/features/planner/data/adapters/student_availability_adapter.dart';
 import 'package:studyking/features/planner/data/models/student_availability_model.dart';
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
@@ -489,6 +491,110 @@ void main() {
           encryptionPassword: 'a password',
         );
         expect(result.isFailure, isTrue);
+      });
+
+      Future<File> writeEncryptedBackup(Uint8List bytes) async {
+        final file = File(path.join(
+          Directory.systemTemp.path,
+          'kdf_params_${DateTime.now().microsecondsSinceEpoch}.skbak',
+        ));
+        addTearDown(() async {
+          if (await file.exists()) await file.delete();
+        });
+        await file.writeAsBytes(bytes);
+        return file;
+      }
+
+      Uint8List gzippedBackup(Map<String, dynamic> boxes) {
+        final json = jsonEncode({
+          'version': 3,
+          'exportedAt': DateTime.now().toIso8601String(),
+          'boxes': boxes,
+        });
+        return Uint8List.fromList(GZipEncoder().encode(utf8.encode(json))!);
+      }
+
+      test(
+        'decrypts a file whose header declares a non-default iteration count (#1486)',
+        () async {
+          const password = 'correct password';
+          // 1000 iterations is far below the 600000 default: only a reader
+          // that honours the header value can derive the key.
+          final bytes = DataBackupService.encryptWithKdfParams(
+            gzippedBackup({
+              'attempts': [
+                {'id': 'a1'},
+              ],
+            }),
+            password,
+            kdfId: DataBackupService.kdfPbkdf2HmacSha256,
+            iterations: 1000,
+          );
+          final file = await writeEncryptedBackup(bytes);
+
+          final restored = await service.restoreData(
+            file.path,
+            encryptionPassword: password,
+          );
+
+          expect(restored.error, isNull);
+          expect(restored.data!['attempts'], [
+            {'id': 'a1'},
+          ]);
+        },
+      );
+
+      test('still decrypts legacy SKB3 files that record no KDF parameters (#1486)',
+          () async {
+        const password = 'correct password';
+        final skb4 = DataBackupService.encryptWithKdfParams(
+          gzippedBackup({
+            'attempts': [
+              {'id': 'a1'},
+            ],
+          }),
+          password,
+          kdfId: DataBackupService.kdfPbkdf2HmacSha256,
+          iterations: 600000,
+        );
+        // Rebuild the pre-#1486 layout: same salt/nonce/ciphertext under the
+        // SKB3 magic without the KDF fields. SKB3 implied 600000 iterations,
+        // so the derived key matches and only the fallback path can read it.
+        const kdfHeaderLength = 4 + 1 + 4;
+        final skb3 = Uint8List.fromList([
+          0x53, 0x4b, 0x42, 0x33, // SKB3
+          ...skb4.sublist(kdfHeaderLength),
+        ]);
+        final file = await writeEncryptedBackup(skb3);
+
+        final restored = await service.restoreData(
+          file.path,
+          encryptionPassword: password,
+        );
+
+        expect(restored.error, isNull);
+        expect(restored.data!['attempts'], [
+          {'id': 'a1'},
+        ]);
+      });
+
+      test('rejects a header with an unknown KDF id (#1486)', () async {
+        const password = 'correct password';
+        final bytes = DataBackupService.encryptWithKdfParams(
+          gzippedBackup({}),
+          password,
+          kdfId: DataBackupService.kdfPbkdf2HmacSha256,
+          iterations: 600000,
+        );
+        bytes[4] = 99; // kdf id byte
+        final file = await writeEncryptedBackup(bytes);
+
+        final restored = await service.restoreData(
+          file.path,
+          encryptionPassword: password,
+        );
+
+        expect(restored.error, DataBackupService.decryptionFailed);
       });
     });
 
@@ -1444,6 +1550,61 @@ void main() {
       });
     });
 
+    group('legacy credential preservation (#1371)', () {
+      test('extractLegacyCredentials collects keys from SettingsBox records', () {
+        final credentials = DataBackupService.extractLegacyCredentials([
+          {
+            '_backupKey': 'settings',
+            'apiKey': 'sk-primary',
+            'backupApiKey': 'sk-backup',
+            'themeMode': 0,
+            'fontSize': 16.0,
+            'apiBaseUrl': 'https://openrouter.ai/api/v1',
+          },
+        ]);
+        expect(credentials, {
+          'apiKey': 'sk-primary',
+          'backupApiKey': 'sk-backup',
+        });
+      });
+
+      test('extractLegacyCredentials ignores unrelated settings-box records', () {
+        final credentials = DataBackupService.extractLegacyCredentials([
+          {'_backupKey': 'apiKey', '_backupValue': 'sk-not-a-settings-payload'},
+          {'_backupKey': 'prepBudgetCaps', 'lesson_prep': 900},
+        ]);
+        expect(credentials, isEmpty);
+      });
+
+      test('extractLegacyCredentials ignores empty values', () {
+        final credentials = DataBackupService.extractLegacyCredentials([
+          {
+            DataBackupService.backupRecordTypeKey:
+                DataBackupService.settingsBoxRecordType,
+            'apiKey': '',
+            'backupApiKey': 'sk-backup',
+          },
+        ]);
+        expect(credentials, {'backupApiKey': 'sk-backup'});
+      });
+
+      test('decodeSettingsRecord strips the plaintext keys', () {
+        final decoded = DataBackupService.decodeSettingsRecord(
+          {
+            'apiKey': 'sk-primary',
+            'backupApiKey': 'sk-backup',
+            'themeMode': 0,
+            'fontSize': 16.0,
+            'apiBaseUrl': 'https://openrouter.ai/api/v1',
+          },
+          currentSettings: const {},
+        );
+        expect(decoded.containsKey('apiKey'), isFalse);
+        expect(decoded.containsKey('backupApiKey'), isFalse);
+        expect(decoded['apiBaseUrl'], 'https://openrouter.ai/api/v1');
+      });
+    });
+
     group('restoreData', () {
       test('restores data from a valid backup file', () async {
         final exportResult = await service.exportAllData(boxData: {
@@ -1612,6 +1773,129 @@ void main() {
         final result = await service.restoreData(file.path);
 
         expect(result.error, 'Invalid_backup_format');
+      });
+    });
+
+    group('backup rotation (#1487)', () {
+      File generationOf(String newestPath, int generation) {
+        final extension = path.extension(newestPath);
+        final base = path.basenameWithoutExtension(newestPath);
+        return File(
+          path.join(File(newestPath).parent.path, '$base.$generation$extension'),
+        );
+      }
+
+      test('keeps the documented generations and the oldest still restores',
+          () async {
+        final payloads = <Map<String, List<Map<String, dynamic>>>>[
+          {'box': [{'id': 'first'}]},
+          {'box': [{'id': 'second'}]},
+          {'box': [{'id': 'third'}]},
+        ];
+        late String newestPath;
+        for (final payload in payloads) {
+          final exported = await service.exportAllData(boxData: payload);
+          expect(exported.error, isNull);
+          newestPath = exported.data!;
+        }
+
+        expect(File(newestPath).existsSync(), isTrue);
+        expect(generationOf(newestPath, 1).existsSync(), isTrue);
+        expect(generationOf(newestPath, 2).existsSync(), isTrue);
+        expect(
+          generationOf(
+            newestPath,
+            DataBackupService.backupRetentionCount,
+          ).existsSync(),
+          isFalse,
+        );
+
+        // The oldest generation is the first backup and still restores.
+        final oldest = await service.restoreData(
+          generationOf(newestPath, 2).path,
+        );
+        expect(oldest.error, isNull);
+        expect(oldest.data!['box'], payloads[0]['box']);
+      });
+
+      test('a fourth export keeps only the documented retention count',
+          () async {
+        final payloads = <Map<String, List<Map<String, dynamic>>>>[
+          for (final id in ['one', 'two', 'three', 'four'])
+            {'box': [{'id': id}]},
+        ];
+        for (final payload in payloads) {
+          expect((await service.exportAllData(boxData: payload)).error, isNull);
+        }
+
+        final newestPath = path.join(tempDir.path, 'studyking_backup.skbak');
+        expect(generationOf(newestPath, 3).existsSync(), isFalse);
+
+        // The oldest kept generation is now the second backup.
+        final oldest = await service.restoreData(
+          generationOf(newestPath, 2).path,
+        );
+        expect(oldest.data!['box'], payloads[1]['box']);
+
+        final newest = await service.restoreData(newestPath);
+        expect(newest.data!['box'], payloads[3]['box']);
+      });
+
+      test('a custom filename does not rotate', () async {
+        await service.exportAllData(boxData: {}, filename: 'custom');
+        await service.exportAllData(boxData: {}, filename: 'custom');
+
+        final custom = path.join(tempDir.path, 'custom.skbak');
+        expect(File(custom).existsSync(), isTrue);
+        expect(
+          File(path.join(tempDir.path, 'custom.1.skbak')).existsSync(),
+          isFalse,
+        );
+      });
+    });
+
+    group('embedded student id remap (#1600)', () {
+      test('restored focus sessions are readable by the current student',
+          () async {
+        final focusSessions =
+            await Hive.openBox<String>(HiveBoxNames.focusSessions);
+        final oldSession = FocusSession(
+          id: 'session-1',
+          studentId: 'old-student',
+          startTime: DateTime.utc(2026, 12, 15, 10),
+          durationMinutes: 30,
+          questionsAnswered: 4,
+          correctAnswers: 3,
+        );
+        await focusSessions.put(
+          oldSession.id,
+          jsonEncode(oldSession.toJson()),
+        );
+
+        final data = service.collectAllBoxData().data!.boxData;
+        await focusSessions.clear();
+
+        final applied = await service.applyRestore(
+          data,
+          merge: false,
+          deserialize: (_, record) => record,
+          studentIdRemap: (
+            previousId: 'old-student',
+            currentId: 'new-student',
+          ),
+        );
+        expect(applied.error, isNull);
+
+        final repository = FocusSessionRepository()
+          ..attachBox(focusSessions);
+        final latest = await repository.getLatest('new-student');
+        expect(latest.data!.data, isNotNull);
+        expect(latest.data!.data!.id, 'session-1');
+        expect(latest.data!.data!.studentId, 'new-student');
+
+        // The old identity no longer owns the session.
+        final oldLatest = await repository.getLatest('old-student');
+        expect(oldLatest.data!.data, isNull);
       });
     });
   });

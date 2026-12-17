@@ -99,6 +99,25 @@ class _GatedStreamHttpClient extends http.BaseClient {
   }
 }
 
+/// Task manager whose task prelude throws after the task was registered and
+/// marked running, reproducing the #1492 leak: without the prelude inside the
+/// try/finally, the task would stay `running` forever.
+class _ThrowingPreludeTaskManager extends LlmTaskManager {
+  int cancelCalls = 0;
+
+  @override
+  void startTask(String taskId) {
+    super.startTask(taskId);
+    throw StateError('task prelude failure');
+  }
+
+  @override
+  void cancelTask(String taskId) {
+    cancelCalls++;
+    super.cancelTask(taskId);
+  }
+}
+
 void main() {
   late String hivePath;
 
@@ -764,6 +783,52 @@ void main() {
         expect(taskManager.tasks.length, 1);
         expect(taskManager.tasks.first.status, LlmTaskStatus.failed);
       });
+
+      test('insecure base URL leaves no running task (#1492)', () async {
+        final client = _FakeHttpClient();
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          baseUrl: 'http://insecure.example',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+        );
+
+        final result = await service.chat(message: 'Hi', modelId: 'm');
+
+        expect(result.isFailure, isTrue);
+        expect(taskManager.tasks, hasLength(1));
+        expect(taskManager.tasks.single.status, isNot(LlmTaskStatus.running));
+      });
+
+      test('a throwing task prelude never leaves the task running (#1492)',
+          () async {
+        final client = _FakeHttpClient();
+        final taskManager = _ThrowingPreludeTaskManager();
+        await taskManager.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+        );
+
+        final result = await service.chat(message: 'Hi', modelId: 'm');
+
+        expect(result.isFailure, isTrue);
+        expect(taskManager.tasks, hasLength(1),
+            reason: 'the task was registered before the prelude threw');
+        expect(taskManager.tasks.single.status, LlmTaskStatus.failed,
+            reason: 'the catch must finalize a task whose prelude threw');
+      });
     });
 
     group('usage meter integration', () {
@@ -802,6 +867,130 @@ void main() {
         expect(usageMeter.getRecords().length, 1);
         expect(usageMeter.getRecords().first.inputTokens, 10);
         expect(usageMeter.getRecords().first.outputTokens, 20);
+      });
+
+      test('200 with null content meters the call and returns a failure (#1834)',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async {
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': null}
+                }
+              ],
+              'usage': {'prompt_tokens': 10, 'completion_tokens': 20},
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        // OpenRouter is the path named in #1834 (_callOpenRouter).
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          usageMeter: usageMeter,
+        );
+
+        final result = await service.chat(
+          message: 'Hi',
+          modelId: 'gpt-4',
+          feature: 'null-content',
+        );
+
+        // A refusal/content-filtered 200 is a billed call, never a
+        // successful empty answer.
+        expect(result.isFailure, isTrue);
+        expect(usageMeter.getRecords(), hasLength(1));
+        expect(usageMeter.getRecords().first.inputTokens, 10);
+        expect(usageMeter.getRecords().first.outputTokens, 20);
+        // Not transient: the call must not be retried.
+        expect(client.callCount, 1);
+      });
+
+      test('200 with an empty choices list does not throw (#1834)', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async {
+          return http.Response(
+            jsonEncode({
+              'choices': <Map<String, dynamic>>[],
+              'usage': {'prompt_tokens': 3, 'completion_tokens': 0},
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        // OpenRouter is the path named in #1834 (_callOpenRouter).
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          usageMeter: usageMeter,
+        );
+
+        final result = await service.chat(
+          message: 'Hi',
+          modelId: 'gpt-4',
+          feature: 'empty-choices',
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(usageMeter.getRecords(), hasLength(1));
+      });
+
+      test('OpenAI path meters and fails on null content too (#1834)',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async {
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': null}
+                }
+              ],
+              'usage': {'prompt_tokens': 4, 'completion_tokens': 6},
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openAI,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          usageMeter: usageMeter,
+        );
+
+        final result = await service.chat(
+          message: 'Hi',
+          modelId: 'gpt-4',
+          feature: 'openai-null-content',
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(usageMeter.getRecords(), hasLength(1));
+        expect(usageMeter.getRecords().first.outputTokens, 6);
       });
     });
 
@@ -1060,6 +1249,55 @@ void main() {
         expect(taskManager.tasks.length, 1);
         expect(taskManager.tasks.first.status, LlmTaskStatus.failed);
       });
+
+      test('insecure base URL leaves no running task on stream (#1492)',
+          () async {
+        final client = _FakeHttpClient();
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          baseUrl: 'http://insecure.example',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+        );
+
+        await expectLater(
+          service.chatStream(message: 'Hi', modelId: 'm'),
+          emitsError(isA<FormatException>()),
+        );
+        expect(taskManager.tasks, hasLength(1));
+        expect(taskManager.tasks.single.status, isNot(LlmTaskStatus.running));
+      });
+
+      test('a throwing task prelude never leaves the stream task running (#1492)',
+          () async {
+        final client = _FakeHttpClient();
+        final taskManager = _ThrowingPreludeTaskManager();
+        await taskManager.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+        );
+
+        await expectLater(
+          service.chatStream(message: 'Hi', modelId: 'm'),
+          emitsError(isA<StateError>()),
+        );
+        expect(taskManager.tasks, hasLength(1));
+        expect(taskManager.tasks.single.status, isNot(LlmTaskStatus.running));
+        expect(taskManager.cancelCalls, 1,
+            reason: 'the finally must still run for a prelude throw');
+      });
     });
 
     group('portal cancellation (#728)', () {
@@ -1302,6 +1540,75 @@ void main() {
       });
     });
 
+    group('partial usage maps (#1686)', () {
+      test('streaming usage map with only total_tokens still meters tokens',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async {
+          return http.Response(
+            'data: ${jsonEncode({"choices": [{"delta": {"content": "Hello"}}]})}\n'
+            'data: ${jsonEncode({"choices": [], "usage": {"total_tokens": 9}})}\n'
+            'data: [DONE]\n'
+            '\n',
+            200,
+          );
+        };
+
+        int? capturedInput;
+        int? capturedOutput;
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(config: config, httpClient: client);
+        service.onTokenUsage = (input, output, model) {
+          capturedInput = input;
+          capturedOutput = output;
+        };
+
+        final stream = service.chatStream(message: 'Hi there', modelId: 'm');
+        await expectLater(stream, emitsInOrder(['Hello', emitsDone]));
+
+        // The map has no prompt/completion fields, so both fall back to the
+        // estimate instead of recording 0/0.
+        expect(capturedInput, greaterThan(0));
+        expect(capturedOutput, greaterThan(0));
+      });
+
+      test('non-streaming usage map falls back per missing field', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async {
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {'message': {'content': 'Test response'}}
+              ],
+              'usage': {'prompt_tokens': 12},
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        int? capturedInput;
+        int? capturedOutput;
+        const config = LlmConfiguration(
+          provider: LlmProvider.openAI,
+          apiKey: 'key',
+        );
+        final service = LlmService(config: config, httpClient: client);
+        service.onTokenUsage = (input, output, model) {
+          capturedInput = input;
+          capturedOutput = output;
+        };
+
+        await service.chat(message: 'Hi', modelId: 'gpt-4');
+
+        expect(capturedInput, 12); // reported field is kept
+        expect(capturedOutput, 'Test response'.length ~/ 4); // missing one estimated
+      });
+    });
+
     group('chat with memory for all providers', () {
       test('Ollama chat with memory', () async {
         final client = _FakeHttpClient();
@@ -1506,6 +1813,43 @@ void main() {
         await service.chat(message: 'Hi', modelId: 'm', feature: 'ollama-test');
         expect(usageMeter.getRecords().length, 1);
         expect(usageMeter.getRecords().first.feature, 'ollama-test');
+      });
+
+      test('Ollama 200 with null content meters the call and fails (#1834)',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async {
+          return http.Response(
+            jsonEncode({
+              'message': {'content': null},
+              'prompt_eval_count': 7,
+              'eval_count': 9,
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.ollama,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          usageMeter: usageMeter,
+        );
+
+        final result =
+            await service.chat(message: 'Hi', modelId: 'm', feature: 'ollama-null');
+
+        expect(result.isFailure, isTrue);
+        expect(usageMeter.getRecords(), hasLength(1));
+        expect(usageMeter.getRecords().first.inputTokens, 7);
+        expect(usageMeter.getRecords().first.outputTokens, 9);
+        expect(client.callCount, 1);
       });
     });
 
@@ -2201,6 +2545,118 @@ void main() {
       await Future.delayed(const Duration(milliseconds: 150));
       expect(bucket.tryConsume(1), isTrue);
     });
+
+    test('repeated partial polls accrue exactly one token per interval', () {
+      var now = Duration.zero;
+      final bucket = TokenBucket(
+        capacity: 1,
+        refillInterval: const Duration(milliseconds: 100),
+        elapsed: () => now,
+      );
+      expect(bucket.tryConsume(1), isTrue); // drain the initial token
+
+      var granted = 0;
+      for (var poll = 0; poll < 5; poll++) {
+        now += const Duration(milliseconds: 60);
+        if (bucket.tryConsume(1)) granted++;
+      }
+      // 300ms at a 100ms interval is exactly 3 tokens; the old implementation
+      // restarted the clock on every grant and yielded only 2 (#1825).
+      expect(granted, 3);
+    });
+
+    test('a clock jump keeps the sub-interval remainder', () {
+      var now = Duration.zero;
+      final bucket = TokenBucket(
+        capacity: 5,
+        refillInterval: const Duration(milliseconds: 100),
+        elapsed: () => now,
+      );
+      expect(bucket.tryConsume(5), isTrue);
+
+      now += const Duration(milliseconds: 250);
+      expect(bucket.tryConsume(2), isTrue); // exactly two whole intervals
+      expect(bucket.tryConsume(1), isFalse); // 50ms remainder is not a token
+
+      now += const Duration(milliseconds: 50); // remainder completes
+      expect(bucket.tryConsume(1), isTrue);
+    });
+
+    test('a backward clock adjustment neither grants nor discards tokens', () {
+      var now = Duration.zero;
+      final bucket = TokenBucket(
+        capacity: 1,
+        refillInterval: const Duration(milliseconds: 100),
+        elapsed: () => now,
+      );
+      expect(bucket.tryConsume(1), isTrue);
+
+      now += const Duration(milliseconds: 80);
+      expect(bucket.tryConsume(1), isFalse);
+      now -= const Duration(minutes: 5); // simulated wall-clock jump backwards
+      expect(bucket.tryConsume(1), isFalse);
+      now += const Duration(minutes: 5, milliseconds: 20);
+      expect(bucket.tryConsume(1), isTrue); // the 80ms was never discarded
+    });
+
+    group('configuration validation (#1950)', () {
+      test('rejects a zero capacity', () {
+        expect(
+          () => TokenBucket(
+            capacity: 0,
+            refillInterval: const Duration(seconds: 1),
+          ),
+          throwsArgumentError,
+        );
+      });
+
+      test('rejects zero and sub-millisecond refill intervals', () {
+        expect(
+          () => TokenBucket(capacity: 1, refillInterval: Duration.zero),
+          throwsArgumentError,
+        );
+        expect(
+          () => TokenBucket(
+            capacity: 1,
+            refillInterval: const Duration(microseconds: 999),
+          ),
+          throwsArgumentError,
+        );
+      });
+
+      test('accepts the smallest valid configuration', () {
+        expect(
+          () => TokenBucket(
+            capacity: 1,
+            refillInterval: const Duration(milliseconds: 1),
+          ),
+          returnsNormally,
+        );
+      });
+
+      test('LlmService validates its rate-limit parameters eagerly', () {
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        expect(
+          () => LlmService(
+            config: config,
+            httpClient: _FakeHttpClient(),
+            rateLimitCapacity: 0,
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          () => LlmService(
+            config: config,
+            httpClient: _FakeHttpClient(),
+            rateLimitRefill: Duration.zero,
+          ),
+          throwsArgumentError,
+        );
+      });
+    });
   });
 
   group('per-user token bucket rate limiting (#386)', () {
@@ -2254,6 +2710,44 @@ void main() {
       expect(results.every((r) => r.isSuccess), isTrue);
       // Two tokens are instant; the third call must wait ~300ms for refill.
       expect(stopwatch.elapsedMilliseconds, greaterThanOrEqualTo(200));
+    });
+
+    test('a throttled call is not erased by a concurrent unthrottled call',
+        () async {
+      Future<http.Response> ok(http.Request request) async {
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {'message': {'content': 'ok'}}
+            ],
+          }),
+          200,
+          headers: {'Content-Type': 'application/json'},
+        );
+      }
+
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        ),
+        httpClient: _FakeHttpClient()..handler = ok,
+        rateLimitCapacity: 1,
+        rateLimitRefill: const Duration(milliseconds: 200),
+      );
+      service.setStudentId('throttle-flag-student');
+
+      final results = await Future.wait([
+        service.chat(message: 'One', modelId: 'm'),
+        service.chat(message: 'Two', modelId: 'm'),
+      ]);
+
+      expect(results.every((r) => r.isSuccess), isTrue);
+      // One call consumed the only token, the other had to wait: a reader
+      // after both must still observe the throttle (#1949).
+      expect(service.wasThrottleActive, isTrue);
+      // The latch is consumed so the next turn starts clean.
+      expect(service.wasThrottleActive, isFalse);
     });
   });
 

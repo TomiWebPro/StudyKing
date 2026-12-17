@@ -286,4 +286,36 @@ void main() {
       expect(result.errorKind, ResultErrorKind.timeout);
     });
   });
+
+  group('ResultReadX.resolveRead', () {
+    test('propagates a failed read with its original error and kind', () {
+      final resolved = Result<int>.failure(
+        'HiveError: box is closed',
+        errorKind: ResultErrorKind.unreadableFile,
+      ).resolveRead(onMissing: () => 'not found');
+
+      expect(resolved.isFailure, isTrue);
+      expect(resolved.error, 'HiveError: box is closed');
+      expect(resolved.errorKind, ResultErrorKind.unreadableFile);
+      // A storage failure is never reported as a domain "not found".
+      expect(resolved.error, isNot('not found'));
+    });
+
+    test('maps a successful null read to the caller missing error', () {
+      final resolved = Result<String?>.success(
+        null,
+      ).resolveRead(onMissing: () => 'Question_not_found: q1');
+
+      expect(resolved.isFailure, isTrue);
+      expect(resolved.error, 'Question_not_found: q1');
+    });
+
+    test('returns the value of a successful read', () {
+      final resolved =
+          Result<int>.success(7).resolveRead(onMissing: () => 'missing');
+
+      expect(resolved.isSuccess, isTrue);
+      expect(resolved.data, 7);
+    });
+  });
 }

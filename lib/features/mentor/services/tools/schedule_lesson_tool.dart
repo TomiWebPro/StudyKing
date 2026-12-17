@@ -34,6 +34,10 @@ class ScheduleLessonTool extends AgentTool {
   /// grow the in-memory store without limit.
   static const int _maxPendingProposals = 32;
   static const Duration _proposalTtl = Duration(minutes: 15);
+
+  /// Tolerance for a scheduledTime that is "now": the model may propose the
+  /// current minute and execution latency must not make it look past.
+  static const Duration _pastGrace = Duration(minutes: 1);
   static const int minDurationMinutes = 1;
   static const int maxDurationMinutes = 240;
 
@@ -105,7 +109,11 @@ class ScheduleLessonTool extends AgentTool {
     // failure instead of letting FormatException escape execute().
     final scheduledTimeRaw = args['scheduledTime'];
     DateTime? scheduledTime;
+    var hasTimeOfDay = false;
     if (scheduledTimeRaw is String && scheduledTimeRaw.isNotEmpty) {
+      // A date-only string ("2026-12-16") parses to 00:00 and would silently
+      // book a midnight lesson; require an explicit time of day.
+      hasTimeOfDay = scheduledTimeRaw.contains(':');
       try {
         scheduledTime = DateTime.parse(scheduledTimeRaw);
       } catch (e) {
@@ -123,6 +131,18 @@ class ScheduleLessonTool extends AgentTool {
       return {'success': false, 'message': l10n.toolScheduleLessonInvalidTime};
     }
 
+    // A past scheduledTime books an already-overdue session, arms a past
+    // reminder and shows permanently overdue in adherence (#2029). Reject it
+    // (with a small grace for "now") before any proposal or booking happens.
+    final now = _clock.now();
+    if (!hasTimeOfDay || scheduledTime.isBefore(now.subtract(_pastGrace))) {
+      _logger.w(
+        'schedule_lesson rejected scheduledTime=$scheduledTimeRaw '
+        '(now=${now.toIso8601String()}, hasTimeOfDay=$hasTimeOfDay)',
+      );
+      return {'success': false, 'message': l10n.toolScheduleLessonPastTime};
+    }
+
     final topicId = args['topicId']?.toString() ?? '';
     final topicTitle = args['topicTitle']?.toString() ?? '';
     final subjectId = args['subjectId']?.toString() ?? '';
@@ -134,6 +154,46 @@ class ScheduleLessonTool extends AgentTool {
       return {
         'success': false,
         'message': 'topicId, topicTitle and subjectId are required.',
+      };
+    }
+
+    // The ids come from the model, so they may be hallucinated. Resolve the
+    // topic before proposing: booking a session for a topic that does not
+    // exist persists a phantom session that no getBySubject/getByTopic query
+    // can ever link back to the syllabus (#2312).
+    final topicResult = await _plannerService.topicRepository.get(topicId);
+    if (topicResult.isFailure) {
+      _logger.w(
+        'schedule_lesson could not verify topicId=$topicId',
+        topicResult.error,
+      );
+      return {
+        'success': false,
+        'message': 'Could not verify topic "$topicId"; no lesson has been '
+            'booked. Retry, or ask the student to pick a topic from their '
+            'syllabus.',
+      };
+    }
+    final topic = topicResult.data;
+    if (topic == null) {
+      _logger.w('schedule_lesson rejected unknown topicId=$topicId');
+      return {
+        'success': false,
+        'message': 'Unknown topicId "$topicId": no such topic exists. Use a '
+            'topic id from the student\'s syllabus (for example via '
+            'get_syllabus_structure) instead of inventing one.',
+      };
+    }
+    if (topic.subjectId != subjectId) {
+      _logger.w(
+        'schedule_lesson rejected subject mismatch: topicId=$topicId belongs '
+        'to subject ${topic.subjectId}, got subjectId=$subjectId',
+      );
+      return {
+        'success': false,
+        'message': 'subjectId "$subjectId" does not match topic "$topicId", '
+            'which belongs to subject "${topic.subjectId}". Use the topic\'s '
+            'actual subject id.',
       };
     }
 

@@ -271,6 +271,13 @@ class AgentLoop {
     var finalContent = '';
     var iteration = 0;
 
+    // Set once the agent-turn task has been completed or failed on the
+    // normal/error path. A consumer that cancels its subscription at a
+    // yield unwinds straight into [finally] without reaching that code,
+    // so the task must be finalised there instead of staying `running`
+    // forever (#399).
+    var taskFinalized = false;
+
     try {
       while (iteration < _maxIterations) {
         iteration++;
@@ -338,7 +345,11 @@ class AgentLoop {
         }
 
         final response = buffer.toString();
-        final parsed = _parseResponse(response);
+        // #584 architect redirect (text-scraped-tool-call): inline-JSON calls
+        // are not executed in the streaming path - the fallback stays only in
+        // [run] until the native function-calling migration deletes it. Here
+        // the turn is treated as plain text.
+        final parsed = _parseResponse(response, allowInlineJson: false);
 
         if (parsed == null || parsed.toolName.isEmpty) {
           // No tool call in this turn — streaming is complete. Flush any
@@ -455,17 +466,29 @@ class AgentLoop {
         tokensUsed: totalTokens,
         estimatedCost: totalCost,
       );
+      taskFinalized = true;
     } catch (e) {
       _logger.w('Agent loop stream error', e);
       if (_taskManager != null) {
         _taskManager.failTask(taskId, e.toString());
       }
+      taskFinalized = true;
       // Propagate the failure instead of yielding it as assistant text
       // (issue #2169): callers already handle stream errors and show the
       // error in the UI, while a yielded error string would be buffered and
       // persisted as a genuine assistant reply (MentorService writes it to
       // conversation memory and the session summary).
       rethrow;
+    } finally {
+      if (!taskFinalized) {
+        // Reached only when the consumer cancelled the subscription at a
+        // yield (#399): the generator is unwound before completion, so the
+        // agent-turn task would otherwise be persisted as `running` forever.
+        _taskManager?.failTask(
+          taskId,
+          'Agent stream cancelled by the consumer before completion',
+        );
+      }
     }
   }
 
@@ -693,7 +716,10 @@ class AgentLoop {
     return '$basePrompt\n\nYou have access to the following tools. When you need to use a tool, respond with exactly:\nTOOL_CALL: tool_name\nARGUMENTS: {"key": "value"}\n\nAvailable tools:\n$toolsJson\n\nIf no tool is needed, respond normally. You can call multiple tools sequentially.';
   }
 
-  _ParsedResponse? _parseResponse(String response) {
+  _ParsedResponse? _parseResponse(
+    String response, {
+    bool allowInlineJson = true,
+  }) {
     // Strict TOOL_CALL path: code fences / inline-code quotes are blanked
     // and the marker must be line-anchored with a decodable ARGUMENTS
     // object, so an illustrative TOOL_CALL in prose or a code fence is
@@ -706,6 +732,11 @@ class AgentLoop {
       _logger.w(
         'Ignoring line-anchored TOOL_CALL without a valid ARGUMENTS object',
       );
+      return null;
+    }
+    if (!allowInlineJson) {
+      // #584: the streaming path never executes inline-JSON calls; the
+      // turn is prose until the native function-calling migration lands.
       return null;
     }
 

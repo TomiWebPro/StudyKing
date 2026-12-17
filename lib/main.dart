@@ -25,6 +25,7 @@ import 'core/data/data.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/features/settings/services/auto_backup_settings.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -218,12 +219,9 @@ Future<void> _performAutoBackupCheck({
       if (!Hive.isBoxOpen(HiveBoxNames.settings)) return;
       box = Hive.box(HiveBoxNames.settings);
     }
-    final intervalDays =
-        box.get('autoBackupIntervalDays', defaultValue: 0) as int;
+    final intervalDays = AutoBackupSettings.intervalDays(box);
     if (intervalDays <= 0) return;
-    final lastBackupStr =
-        box.get('lastAutoBackupDate', defaultValue: '') as String;
-    final lastBackup = DateTime.tryParse(lastBackupStr);
+    final lastBackup = AutoBackupSettings.lastBackupDate(box);
     final nextBackup = (lastBackup ?? DateTime.fromMillisecondsSinceEpoch(0))
         .add(Duration(days: intervalDays));
     if (DateTime.now().isAfter(nextBackup)) {
@@ -452,7 +450,19 @@ Future<Result<void>> _runAppInitialization({
         plannerService: PlannerService(l10n: defaultL10n),
         config: EngagementSchedulerConfig(studentId: schedulerStudentId),
         l10n: defaultL10n,
+        // Hand the already-loaded settings over at construction time:
+        // init() immediately evaluates lesson reminders and the weekly
+        // digest, and without the box it treats every toggle as enabled
+        // (#1602).
+        settingsBox: settings,
       );
+      // Apply the persisted settings BEFORE init(): init() delivers the
+      // weekly digest and runs the first lesson check, and with no settings
+      // box every notification toggle reads as enabled, so a user who turned
+      // them off could still be notified at launch (#474).
+      if (settings != null) {
+        await schedulerRef.updateSettings(settings);
+      }
       final schedulerInitResult = await schedulerRef.init();
       if (schedulerInitResult.isFailure) {
         _mainLogger.w(
@@ -461,9 +471,6 @@ Future<Result<void>> _runAppInitialization({
         schedulerRef.dispose();
       } else {
         _engagementScheduler = schedulerRef;
-        if (settings != null) {
-          await schedulerRef.updateSettings(settings);
-        }
       }
     } catch (e, stackTrace) {
       _mainLogger.w('Failed to init EngagementScheduler', e, stackTrace);
@@ -475,13 +482,25 @@ Future<Result<void>> _runAppInitialization({
     return Result<void>.success(null);
   } catch (e, stackTrace) {
     _mainLogger.w('Error during initialization', e, stackTrace);
-    // A key-vault failure carries a user-facing message; the startup error
-    // screen shows it with the retry action (#1698).
-    if (e is HiveKeyUnavailableException) {
-      return Result<void>.failure(e.message);
-    }
-    return Result<void>.failure(e.toString());
+    return startupFailureFor(e);
   }
+}
+
+/// Maps a startup [error] to the failure [Result] shown on the startup error
+/// screen.
+///
+/// Exceptions that already carry a user-facing message (a key-vault failure,
+/// or a database written by a newer app version) keep it verbatim; anything
+/// else falls back to its string form (#1698, #2417).
+@visibleForTesting
+Result<void> startupFailureFor(Object error) {
+  if (error is HiveKeyUnavailableException) {
+    return Result<void>.failure(error.message);
+  }
+  if (error is UnsupportedDatabaseVersionException) {
+    return Result<void>.failure(error.message);
+  }
+  return Result<void>.failure(error.toString());
 }
 
 class _CloseDialogIntent extends Intent {
@@ -773,6 +792,11 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       // Catch up the daily nudge batch when the app returns to the
       // foreground after the check time on a day it has not run yet.
       _engagementScheduler?.runDailyCheckCatchUpIfDue();
+      // Re-apply the settings so a timezone change while the app was
+      // running re-arms the daily reminder in the new zone (#1576). The
+      // applied-spec dedupe keeps this a no-op when nothing changed.
+      final settings = ref.read(settingsProvider);
+      unawaited(_engagementScheduler?.updateSettings(settings));
     }
   }
 

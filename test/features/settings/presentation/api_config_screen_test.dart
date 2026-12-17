@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
@@ -22,6 +23,12 @@ import '../../../helpers/navigator_observer_helper.dart';
 class FakeSettingsRepository implements SettingsRepository {
   SettingsBox _settings = SettingsBox();
   bool _shouldThrowOnSave = false;
+  bool failUpdateSettings = false;
+
+  SettingsBox get settings => _settings;
+
+  @override
+  void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
 
   void setThrowOnSave(bool shouldThrow) {
     _shouldThrowOnSave = shouldThrow;
@@ -35,6 +42,7 @@ class FakeSettingsRepository implements SettingsRepository {
     if (_shouldThrowOnSave) {
       throw Exception('Simulated save failure');
     }
+    if (failUpdateSettings) return Result.failure('Simulated update failure');
     _settings = SettingsBox(
       apiKey: update.apiKey ?? _settings.apiKey,
       apiBaseUrl: update.apiBaseUrl ?? _settings.apiBaseUrl,
@@ -64,6 +72,7 @@ class FakeSettingsRepository implements SettingsRepository {
       backupBaseUrl: update.backupBaseUrl ?? _settings.backupBaseUrl,
       backupModel: update.backupModel ?? _settings.backupModel,
       lastConnectionTestMs: update.lastConnectionTestMs ?? _settings.lastConnectionTestMs,
+      lastLlmError: update.lastLlmError ?? _settings.lastLlmError,
     );
     return Result.success(null);
   }
@@ -93,13 +102,19 @@ class FakeSettingsRepository implements SettingsRepository {
 final fakeApiRepo = FakeSettingsRepository();
 
 class FakeSecureApiKeyService extends SecureApiKeyService {
+  bool failSaves = false;
+
   FakeSecureApiKeyService() : super();
   @override
-  Future<Result<void>> saveApiKey(String key) async => Result.success(null);
+  Future<Result<void>> saveApiKey(String key) async => failSaves
+      ? Result.failure('Simulated secure save failure')
+      : Result.success(null);
   @override
   Future<Result<String>> getApiKey() async => Result.success('');
   @override
-  Future<Result<void>> saveBackupApiKey(String key) async => Result.success(null);
+  Future<Result<void>> saveBackupApiKey(String key) async => failSaves
+      ? Result.failure('Simulated secure backup save failure')
+      : Result.success(null);
   @override
   Future<Result<String>> getBackupApiKey() async => Result.success('');
   @override
@@ -128,6 +143,7 @@ Widget buildApiConfigScreen({
   String initialBackupModel = '',
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
+  FakeSecureApiKeyService? secureApiKeyService,
 }) {
   return ProviderScope(
     overrides: [
@@ -140,7 +156,8 @@ Widget buildApiConfigScreen({
       backupApiKeyProvider.overrideWith((ref) => ApiCredential(initialBackupApiKey)),
       backupBaseUrlProvider.overrideWith((ref) => initialBackupBaseUrl),
       backupModelProvider.overrideWith((ref) => initialBackupModel),
-      secureApiKeyServiceProvider.overrideWith((ref) => FakeSecureApiKeyService()),
+      secureApiKeyServiceProvider
+          .overrideWith((ref) => secureApiKeyService ?? FakeSecureApiKeyService()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -671,6 +688,10 @@ class _FakeNon200HttpClientRequest implements HttpClientRequest {
   @override
   bool followRedirects = true;
   @override
+  int maxRedirects = 5;
+  @override
+  bool persistentConnection = true;
+  @override
   int contentLength = 0;
 
   Encoding _encoding = utf8;
@@ -726,7 +747,14 @@ class _FakeNon200HttpClientResponse implements HttpClientResponse {
   @override
   StreamSubscription<List<int>> listen(void Function(List<int> event)? onData,
       {Function? onError, void Function()? onDone, bool? cancelOnError}) {
-    return const Stream.empty().cast<List<int>>().listen((_) {});
+    // Forward completion so package:http can finish reading the body;
+    // swallowing onDone hangs Response.fromStream until .timeout() fires.
+    return const Stream<List<int>>.empty().listen(
+      onData,
+      onError: onError,
+      onDone: onDone,
+      cancelOnError: cancelOnError,
+    );
   }
 
   @override
@@ -806,6 +834,7 @@ void main() {
   setUp(() {
     fakeApiRepo._settings = SettingsBox();
     fakeApiRepo.setThrowOnSave(false);
+    fakeApiRepo.failUpdateSettings = false;
   });
 
   group('ApiConfigScreen', () {
@@ -1540,6 +1569,118 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.widgetWithText(OutlinedButton, 'Test Connection'), findsOneWidget);
+      });
+    });
+
+    group('Persistence truthfulness (#1372, #1373)', () {
+      testWidgets(
+          'successful connection test stores the measured latency and clears the error',
+          (tester) async {
+        HttpOverrides.global = _FakeHttpSuccess();
+        addTearDown(() => HttpOverrides.global = null);
+        fakeApiRepo._settings = SettingsBox(lastLlmError: 'previous failure');
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-test-key',
+          initialSelectedModel: 'gpt-4o-mini',
+        ));
+        await tester.pumpAndSettle();
+
+        await scrollToWidget(tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pumpAndSettle();
+
+        expect(fakeApiRepo.settings.lastLlmError, isEmpty,
+            reason: 'a successful test clears the previous failure');
+        // The snackbar reports the latency that was persisted, so the health
+        // tile can render the real number instead of a hard-coded 0.
+        final snackText = tester
+            .widget<Text>(find.textContaining('Connection successful! Latency:'))
+            .data!;
+        final latency =
+            int.parse(RegExp(r'(\d+)ms').firstMatch(snackText)!.group(1)!);
+        expect(fakeApiRepo.settings.lastConnectionTestMs, equals(latency));
+      });
+
+      testWidgets('failed connection test stores the failure reason',
+          (tester) async {
+        HttpOverrides.global = _FakeNon200HttpOverride();
+        addTearDown(() => HttpOverrides.global = null);
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-test-key',
+          initialSelectedModel: 'gpt-4o-mini',
+        ));
+        await tester.pumpAndSettle();
+
+        await scrollToWidget(tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pumpAndSettle();
+
+        expect(fakeApiRepo.settings.lastLlmError, equals('HTTP 401'));
+      });
+
+      testWidgets(
+          'settings update failure keeps the screen open and shows an error',
+          (tester) async {
+        final navigatorObserver = TestNavigatorObserver();
+        fakeApiRepo.failUpdateSettings = true;
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-test-key',
+          initialSelectedModel: 'gpt-4o-mini',
+          navigatorObserver: navigatorObserver,
+        ));
+        await tester.pumpAndSettle();
+
+        await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Unable to save API configuration. Please try again.'),
+          findsOneWidget,
+        );
+        expect(navigatorObserver.poppedRoutes, isEmpty,
+            reason: 'the screen must not pop as if the save succeeded');
+        expect(find.byType(ApiConfigScreen), findsOneWidget);
+      });
+
+      testWidgets(
+          'secure key save failure keeps the screen open and shows an error',
+          (tester) async {
+        final navigatorObserver = TestNavigatorObserver();
+        final secure = FakeSecureApiKeyService()..failSaves = true;
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-test-key',
+          initialSelectedModel: 'gpt-4o-mini',
+          navigatorObserver: navigatorObserver,
+          secureApiKeyService: secure,
+        ));
+        await tester.pumpAndSettle();
+
+        await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Unable to save API configuration. Please try again.'),
+          findsOneWidget,
+        );
+        expect(navigatorObserver.poppedRoutes, isEmpty);
       });
     });
 

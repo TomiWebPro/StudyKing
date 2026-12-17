@@ -689,6 +689,19 @@ void main() {
         expect(result.isFailure, isTrue);
       });
 
+      test('bumps updatedAt on the stored question', () async {
+        await repository.create(createTestQuestion(id: 'q1'));
+
+        await repository.updateMarkscheme('q1', createTestMarkscheme());
+
+        final stored = (await repository.get('q1')).data!;
+        expect(
+          stored.updatedAt.isAfter(DateTime(2026, 5, 12)),
+          isTrue,
+          reason: 'a replaced markscheme must look modified to sync/export',
+        );
+      });
+
       test('returns failure when box.get throws', () async {
         final repo = QuestionRepository();
         repo.attachBox(_ThrowingBox());

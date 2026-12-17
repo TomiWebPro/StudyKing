@@ -700,12 +700,9 @@ class IdleExecutor {
     final subjectId = next.subjectId;
     bool? subjectBlocked;
     if (subjectId != null) {
-      PreparationGate? effectiveGate = _preparationGate;
-      // Also check the static reference — tests that install a hand-built
-      // gate via PreparationGate.current will have it picked up here.
-      effectiveGate ??= PreparationGate.current;
-      if (effectiveGate != null) {
-        subjectBlocked = !effectiveGate.currentState.isPrepEnabledForSubject(subjectId);
+      final gate = _preparationGate;
+      if (gate != null) {
+        subjectBlocked = !gate.currentState.isPrepEnabledForSubject(subjectId);
       } else {
         subjectBlocked =
             _isPrepEnabledForSubject != null && !_isPrepEnabledForSubject(subjectId);
@@ -874,22 +871,17 @@ class IdleExecutor {
       // foreground work that merely overlapped the run (issue #575).
       var totalTokens = 0;
       var totalCost = 0.0;
-      // Track whether any of THIS run's per-call LlmTasks already recorded on
-      // the meter under a PrepCategory key. If so, those tokens are already
-      // attributed on the meter and the aggregate bridge must NOT re-record
-      // them - that would double-count the same physical tokens on the shared
-      // LlmUsageMeter, inflating totalPrepTokens() and burning per-category
-      // caps at 2x the real rate (Issue: idle-executor-aggregate-double-counts-meter).
-      var perCallHasPrepCategory = false;
+      var childInputTokens = 0;
+      var childOutputTokens = 0;
+      final childTaskIds = <String>[];
       if (manager != null) {
         for (final t in manager.tasks) {
           if (t.id == taskId || t.sessionId != attributionId) continue;
           totalTokens += t.tokensUsed;
           totalCost += t.estimatedCost;
-          if (t.taskType != null &&
-              PrepCategory.values.any((c) => c.taskTypeKey == t.taskType)) {
-            perCallHasPrepCategory = true;
-          }
+          childInputTokens += t.inputTokens;
+          childOutputTokens += t.outputTokens;
+          childTaskIds.add(t.id);
         }
       }
       if (taskId.isNotEmpty) {
@@ -901,28 +893,46 @@ class IdleExecutor {
           tokensUsed: totalTokens,
           estimatedCost: totalCost,
         );
-        // Bridge the parent task's feature/taskType onto the LlmUsageMeter so
-        // PrepBudgetService can attribute the spend under the correct prep
-        // category (Vision Next-Term §4.2). This is ONLY needed when per-call
-        // recordings did NOT already cover the tokens under a PrepCategory key
-        // - e.g. pipeline internal calls using non-prep features that resolve
-        // to classification/generation/summarization. When per-call recordings
-        // already used a PrepCategory key (e.g. 'pdf_ingestion' via the
-        // taskType override in chat()), re-recording would double-count the
-        // same physical tokens. Only recorded when tokens were actually
-        // consumed AND the aggregate is not redundant.
-        if (_usageMeter != null &&
-            totalTokens > 0 &&
-            !perCallHasPrepCategory) {
-          final inputTokens = totalTokens ~/ 2;
-          _usageMeter.recordUsage(
-            id: '${taskId}_aggregate_${DateTime.now().millisecondsSinceEpoch}',
-            feature: next.feature ?? 'idle_executor',
-            modelId: 'background',
-            inputTokens: inputTokens,
-            outputTokens: totalTokens - inputTokens,
-            taskType: next.taskType ?? LlmTaskType.background.name,
+        final meter = _usageMeter;
+        if (meter != null && totalTokens > 0) {
+          final prepTaskType = next.taskType ?? LlmTaskType.background.name;
+          // Bridge the parent task's category onto the LlmUsageMeter so
+          // PrepBudgetService attributes the spend to the correct prep
+          // category (Vision Next-Term §4.2) by CORRECTING the already
+          // recorded physical entries - never by recording the same tokens a
+          // second time, which inflated totalPrepTokens() and burned
+          // per-category caps at 2x the real rate (#1289). Entries are
+          // matched by the id they share with their LlmTask (or by the run's
+          // attribution session); entries that already landed in a prep
+          // category keep their more specific attribution.
+          final meteredTokens = meter.reattributeUsageTaskType(
+            taskType: prepTaskType,
+            ids: childTaskIds,
+            sessionId: attributionId,
+            keepTaskTypes: {
+              for (final category in PrepCategory.values)
+                category.taskTypeKey,
+            },
           );
+          final unmeteredTokens = totalTokens - meteredTokens;
+          if (unmeteredTokens > 0) {
+            // Tokens that never reached the meter at all are recorded
+            // exactly once, with the real input/output split summed from
+            // this run's per-call LlmTasks when they carry one - never the
+            // fabricated 50/50 split (#1289).
+            final splitTotal = childInputTokens + childOutputTokens;
+            final inputTokens = splitTotal > 0
+                ? (childInputTokens * unmeteredTokens / splitTotal).round()
+                : unmeteredTokens;
+            meter.recordUsage(
+              id: '${taskId}_aggregate_${DateTime.now().millisecondsSinceEpoch}',
+              feature: next.feature ?? 'idle_executor',
+              modelId: 'background',
+              inputTokens: inputTokens,
+              outputTokens: unmeteredTokens - inputTokens,
+              taskType: prepTaskType,
+            );
+          }
         }
       }
       _persist();

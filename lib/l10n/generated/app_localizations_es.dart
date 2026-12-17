@@ -333,6 +333,17 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String quickPracticeUpToQuestions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Hasta $count preguntas, priorizadas para usted',
+      one: 'Hasta 1 pregunta, priorizada para usted',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get comingSoon => 'Próximamente';
 
   @override
@@ -484,6 +495,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get accuracy => 'Exactitud';
 
   @override
+  String topicAccuracySemantics(String percent) {
+    return '$percent de exactitud';
+  }
+
+  @override
   String get examConfiguration => 'Configuración del examen';
 
   @override
@@ -618,8 +634,8 @@ class AppLocalizationsEs extends AppLocalizations {
   String get cancel => 'Cancelar';
 
   @override
-  String selectAvatar(String iconKey) {
-    return 'Seleccionar avatar $iconKey';
+  String selectAvatar(String avatarName) {
+    return 'Seleccionar avatar $avatarName';
   }
 
   @override
@@ -820,6 +836,9 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get searchModels => 'Buscar modelos';
+
+  @override
+  String get noModelsMatch => 'Ningún modelo coincide con tu búsqueda';
 
   @override
   String get modelRequestTimedOut =>
@@ -2145,6 +2164,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get noSourcesAvailable => 'No hay fuentes disponibles';
 
   @override
+  String get noSourcesMatchFilters =>
+      'Ninguna fuente coincide con los filtros actuales';
+
+  @override
   String get howConfident => '¿Qué tan seguro está?';
 
   @override
@@ -3328,6 +3351,18 @@ class AppLocalizationsEs extends AppLocalizations {
   String get planAdjustmentTitle => 'Ajuste de plan sugerido';
 
   @override
+  String get createPlanActionTitle => 'Crear plan de estudio';
+
+  @override
+  String createPlanActionDetail(String course, int days) {
+    return 'Un plan de $days días para $course';
+  }
+
+  @override
+  String get planChangedSinceProposal =>
+      'El plan activo cambió desde que se hizo esta propuesta, así que no se creó nada. Pida a su mentor que proponga el plan de nuevo.';
+
+  @override
   String get actionNeeded => 'Acción necesaria';
 
   @override
@@ -3567,6 +3602,10 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get weeklyDigestDescription =>
       'Un resumen semanal de tu tiempo de estudio, precisión, áreas por mejorar e insignias.';
+
+  @override
+  String get foregroundDeliveryNotice =>
+      'Los avisos y resúmenes se ejecutan mientras StudyKing está abierto y se ponen al día la próxima vez que lo abra. Solo el recordatorio diario y las alarmas de lecciones los programa el sistema, por lo que siguen funcionando con la aplicación cerrada.';
 
   @override
   String notificationTimeToReviewBody(int days, String topic) {
@@ -4261,6 +4300,16 @@ class AppLocalizationsEs extends AppLocalizations {
   String get dismissAllMissed => 'Descartar todas las perdidas';
 
   @override
+  String get dismissSession => 'Descartar sesión';
+
+  @override
+  String get dismissStaleSessionConfirmation =>
+      '¿Está seguro de que desea descartar esta sesión? Se marcará como completada con el tiempo que ha estudiado hasta ahora.';
+
+  @override
+  String get keepSession => 'Conservar sesión';
+
+  @override
   String missedLessonsCount(int count) {
     return 'Lecciones Perdidas ($count)';
   }
@@ -4308,6 +4357,10 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get toolScheduleLessonInvalidTime =>
       'scheduledTime no válido. Proporciona una fecha y hora en formato ISO 8601 (p. ej. 2025-01-31T14:00:00Z).';
+
+  @override
+  String get toolScheduleLessonPastTime =>
+      'scheduledTime debe estar en el futuro e incluir la hora. Proporciona una fecha y hora futuras en formato ISO 8601 (p. ej. 2025-01-31T14:00:00Z).';
 
   @override
   String toolScheduleRestDayResult(String date) {
@@ -5387,6 +5440,17 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get noChunksAvailable =>
       'No hay contenido estructurado disponible para esta fuente';
+
+  @override
+  String unreadableChunks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'No se pudieron leer $count fragmentos guardados',
+      one: 'No se pudo leer 1 fragmento guardado',
+    );
+    return '$_temp0';
+  }
 
   @override
   String chunkLabel(int number) {
@@ -6552,6 +6616,27 @@ class AppLocalizationsEs extends AppLocalizations {
   String get backupEncryptionPasswordHint => 'Dejar vacío sin cifrado';
 
   @override
+  String get backupPasswordConfirm => 'Confirmar contraseña';
+
+  @override
+  String get backupPasswordMismatch => 'Las contraseñas no coinciden';
+
+  @override
+  String backupPasswordTooShort(int minLength) {
+    return 'Usa al menos $minLength caracteres';
+  }
+
+  @override
+  String get showPassword => 'Mostrar contraseña';
+
+  @override
+  String get hidePassword => 'Ocultar contraseña';
+
+  @override
+  String get backupUnavailableOnWeb =>
+      'La copia de seguridad y la restauración no están disponibles en la versión web. Usa la app móvil o de escritorio.';
+
+  @override
   String get practiceTheseTopics => 'Practicar estos temas';
 
   @override
@@ -6932,6 +7017,12 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get pipelineErrorCancelled => 'El procesamiento fue cancelado.';
+
+  @override
+  String get cancelling => 'Cancelando...';
+
+  @override
   String get pipelineStageExtracting => 'Extrayendo texto del contenido...';
 
   @override
@@ -7001,6 +7092,14 @@ class AppLocalizationsEs extends AppLocalizations {
   String prepCapPercent(int percent) {
     return '$percent%';
   }
+
+  @override
+  String prepRemainingTokens(String tokens) {
+    return '$tokens restantes';
+  }
+
+  @override
+  String get prepCategoryCost => 'Costo de la categoría';
 
   @override
   String get prepBudgetDisabled =>
