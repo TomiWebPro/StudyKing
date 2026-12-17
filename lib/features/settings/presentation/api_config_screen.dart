@@ -332,6 +332,19 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       };
       final endpoint = (baseUrl.isEmpty ? defaultUrl : baseUrl)
           .replaceFirst(RegExp(r'/+$'), '');
+      // Never send the API key to an endpoint that fails the shared guard.
+      // Mirrors the enforcement in LlmService._baseUrl and ModelListingService.
+      if (!isAllowedEndpoint(endpoint, ollama: isOllama)) {
+        _logger.w('Connection test blocked: disallowed endpoint', endpoint);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.connectionFailed(l10n.somethingWentWrong)),
+            backgroundColor: errorColor,
+          ),
+        );
+        return;
+      }
       final model = _selectedModel;
       final response = await http.post(
         Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
