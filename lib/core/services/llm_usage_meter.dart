@@ -110,6 +110,12 @@ class LlmUsageMeter extends ChangeNotifier {
   /// the encrypted Hive box, while unit tests inject a hand-written fake.
   LlmUsageMeter({@visibleForTesting Box<dynamic>? box}) : _box = box;
 
+  /// Opens the persisted usage box. Extracted as a seam so tests can
+  /// exercise the box-open failure path of [init].
+  @visibleForTesting
+  Future<Box<dynamic>> openBox() =>
+      HiveInitializer.box<dynamic>(HiveBoxNames.llmUsageRecords);
+
   /// Opens the usage box and restores persisted records.
   ///
   /// Returns a [Result] instead of throwing: a box-open failure is the
@@ -121,7 +127,7 @@ class LlmUsageMeter extends ChangeNotifier {
   /// (logged at `.w`).
   Future<Result<void>> init() async {
     try {
-      final box = _box ?? await HiveInitializer.box<dynamic>(HiveBoxNames.llmUsageRecords);
+      final box = _box ?? await openBox();
       if (!box.isOpen) {
         _logger.w('LlmUsageMeter.init could not open the usage box: box is closed');
         return Result.failure('could not open usage box: box is closed');

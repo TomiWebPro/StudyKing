@@ -215,6 +215,14 @@ void main() {
       expect(closed.getRecords(), isEmpty);
     });
 
+    test('init returns failure when opening the usage box throws', () async {
+      final throwing = _ThrowingOpenMeter();
+      final result = await throwing.init();
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('could not open usage box'));
+      expect(throwing.getRecords(), isEmpty);
+    });
+
     test('init skips a corrupt record and keeps the valid one', () async {
       final box = Hive.box(HiveBoxNames.llmUsageRecords);
       await box.put('good', {
@@ -751,4 +759,11 @@ class _ClosedBox implements Box<dynamic> {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// A meter whose box open always fails, exercising [LlmUsageMeter.init]'s
+/// catch path.
+class _ThrowingOpenMeter extends LlmUsageMeter {
+  @override
+  Future<Box<dynamic>> openBox() async => throw HiveError('box open failed');
 }

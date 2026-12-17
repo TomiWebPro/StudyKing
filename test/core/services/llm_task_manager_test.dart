@@ -314,6 +314,14 @@ void main() {
       expect(closed.tasks, isEmpty);
     });
 
+    test('init returns failure when opening the tasks box throws', () async {
+      final throwing = _ThrowingOpenTaskManager();
+      final result = await throwing.init();
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('could not open tasks box'));
+      expect(throwing.tasks, isEmpty);
+    });
+
     test('init skips a malformed task and loads the valid one', () async {
       final box = Hive.box(HiveBoxNames.llmTasks);
       await box.put('task_good', {
@@ -1129,4 +1137,11 @@ class _ClosedBox implements Box<dynamic> {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// A manager whose box open always fails, exercising [LlmTaskManager.init]'s
+/// catch path.
+class _ThrowingOpenTaskManager extends LlmTaskManager {
+  @override
+  Future<Box<dynamic>> openBox() async => throw HiveError('box open failed');
 }

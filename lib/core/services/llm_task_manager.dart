@@ -173,6 +173,12 @@ class LlmTaskManager {
   List<LlmTask> get activeTasks =>
       _tasks.where((t) => t.status == LlmTaskStatus.running || t.status == LlmTaskStatus.queued).toList();
 
+  /// Opens the persisted tasks box. Extracted as a seam so tests can
+  /// exercise the box-open failure path of [init].
+  @visibleForTesting
+  Future<Box<dynamic>> openBox() =>
+      HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
+
   /// Opens the tasks box and restores persisted tasks.
   ///
   /// Returns a [Result] instead of throwing: a box-open failure is the
@@ -184,7 +190,7 @@ class LlmTaskManager {
   /// (logged at `.w` with its box key).
   Future<Result<void>> init() async {
     try {
-      final box = _box ?? await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
+      final box = _box ?? await openBox();
       if (!box.isOpen) {
         _logger.w('LlmTaskManager.init could not open the tasks box: box is closed');
         return Result.failure('could not open tasks box: box is closed');
