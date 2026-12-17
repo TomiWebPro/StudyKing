@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import 'log_file_sink.dart';
+
 enum LogLevel { debug, info, warn, error }
 
 class Logger {
@@ -12,19 +14,33 @@ class Logger {
   void w(String message, [Object? error, StackTrace? stack]) => _log(LogLevel.warn, message, error, stack);
   void e(String message, [Object? error, StackTrace? stack]) => _log(LogLevel.error, message, error, stack);
 
+  static LogFileSink? _persistentSink;
+
+  /// Installs the persistent sink that keeps warn/error entries across app
+  /// restarts (#2285). Pass `null` to clear it (e.g. in tests).
+  static void configurePersistentSink(LogFileSink? sink) => _persistentSink = sink;
+
+  @visibleForTesting
+  static LogFileSink? get persistentSink => _persistentSink;
+
   void _log(LogLevel level, String message, [Object? error, StackTrace? stack]) {
     if (!shouldLog(level)) return;
     final prefix = _prefix(level);
     final ts = DateTime.now().toIso8601String();
-    final output = '[$ts][$prefix][$tag] $message';
+    final buffer = StringBuffer('[$ts][$prefix][$tag] $message');
     if (error != null) {
-      final errorOutput = '$output\nError: $error';
+      buffer.write('\nError: $error');
       if (stack != null) {
-        debugPrint('$errorOutput\nStack: $stack');
-      } else {
-        debugPrint(errorOutput);
+        buffer.write('\nStack: $stack');
       }
-    } else {
+    }
+    final output = buffer.toString();
+    // Warn/error survive a restart through the persistent sink; the
+    // console keeps every level in debug builds.
+    if (level == LogLevel.warn || level == LogLevel.error) {
+      _persistentSink?.write(output);
+    }
+    if (kDebugMode) {
       debugPrint(output);
     }
   }

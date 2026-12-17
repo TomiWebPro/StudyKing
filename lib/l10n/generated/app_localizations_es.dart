@@ -2333,7 +2333,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get aboutApplicationName => 'StudyKing';
 
   @override
-  String get aboutVersion => 'v1.0.0';
+  String get aboutVersion => 'Versión no disponible';
 
   @override
   String get aboutLegalese => '© 2026 StudyKing.';

@@ -352,6 +352,7 @@ Widget _buildTestApp({
   SettingsRepository? settingsRepository,
   StudentIdService? studentIdService,
   PlannerService? plannerService,
+  Locale? locale = const Locale('en'),
 }) {
   return ProviderScope(
     overrides: [
@@ -380,12 +381,14 @@ Widget _buildTestApp({
         (ref) => SettingsController(settingsRepository ?? SettingsRepository()),
       ),
     ],
-    child: MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
-      routes: {AppRoutes.settings: (_) => const SettingsScreen()},
-      home: const MainScreen(fixedStudentId: 'test-student'),
+    child: Consumer(
+      builder: (context, ref, _) => MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: locale ?? ref.watch(localeProvider),
+        routes: {AppRoutes.settings: (_) => const SettingsScreen()},
+        home: const MainScreen(fixedStudentId: 'test-student'),
+      ),
     ),
   );
 }
@@ -563,6 +566,23 @@ void main() {
 
       expect(find.byType(NavigationBar), findsOneWidget);
       expect(find.byType(NavigationDestination), findsNWidgets(5));
+    });
+
+    testWidgets('seeds l10nProvider when the locale changes (#2201)', (tester) async {
+      // No explicit MaterialApp locale, so the app's localeProvider is
+      // observed the way it is at runtime.
+      await tester.pumpWidget(_buildTestApp(locale: null));
+      await pumpAndSettleSafe(tester);
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(MainScreen)),
+      );
+      expect(container.read(l10nProvider)?.localeName, 'en');
+
+      container.read(localeProvider.notifier).state = const Locale('es');
+      await pumpAndSettleSafe(tester);
+
+      expect(container.read(l10nProvider)?.localeName, 'es');
     });
 
     testWidgets('starts with home (dashboard) tab selected', (tester) async {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Directory;
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/material.dart';
@@ -7,9 +8,11 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:path_provider/path_provider.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'core/config/locale_config.dart';
 import 'core/utils/logger.dart';
+import 'core/utils/log_file_sink.dart';
 import 'core/errors/result.dart';
 import 'core/utils/error_boundary.dart';
 import 'core/theme/app_theme.dart';
@@ -249,6 +252,19 @@ void main() async {
     _mainLogger.e('Unhandled platform error', error, stack);
     return true;
   };
+
+  // Persist warn/error logs for release builds (#2285) before anything
+  // else runs, so startup failures leave a trail too. A missing sink is
+  // not fatal: the app keeps running with console-only logging.
+  try {
+    final supportDir =
+        await getApplicationSupportDirectory().timeout(kPreRunAppTimeout);
+    Logger.configurePersistentSink(
+      LogFileSink(directory: Directory('${supportDir.path}/logs')),
+    );
+  } catch (e, stackTrace) {
+    _mainLogger.w('Persistent log sink unavailable', e, stackTrace);
+  }
 
   // Guard the pre-runApp setup (#2268): a failure here must still reach
   // runApp so the user sees the startup error state instead of a blank
@@ -1033,7 +1049,31 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   void initState() {
     super.initState();
     _tabNavigators = _buildTabNavigators();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _handleFirstLaunch());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _handleFirstLaunch();
+    });
+  }
+
+  /// Locale last seeded into [l10nProvider]. The seed is deferred to a
+  /// post-frame and only runs when the locale actually changed (#2201),
+  /// instead of registering a new callback on every build.
+  String? _seededLocaleName;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final l10n = AppLocalizations.of(context);
+    if (l10n == null) return;
+    final localeName = l10n.localeName;
+    if (_seededLocaleName == localeName) return;
+    _seededLocaleName = localeName;
+    // The engagement scheduler already listens to l10nProvider
+    // (app_providers.dart), so seeding the provider is enough.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(l10nProvider.notifier).state = l10n;
+    });
   }
 
   /// Persists an API-key banner dismissal (#2272): guards the settings
@@ -1063,6 +1103,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   }
 
   Future<void> _handleFirstLaunch() async {
+    if (!mounted) return;
     try {
       final result = await ref
           .read(onboardingServiceProvider)
@@ -1308,17 +1349,10 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-
     // Derived live from the key provider (#994): the banner disappears as
     // soon as a key is saved and reappears if it is removed again, instead
     // of staying up until manually dismissed.
     final apiKey = ref.watch(apiKeyProvider);
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _engagementScheduler?.updateLocalization(l10n);
-      ref.read(l10nProvider.notifier).state = l10n;
-    });
 
     // Keep every tab's Navigator mounted (#2635): replacing the child (the
     // old AnimatedSwitcher/KeyedSubtree) disposed the outgoing tab's stack

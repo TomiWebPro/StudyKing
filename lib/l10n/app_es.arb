@@ -2970,7 +2970,7 @@
   "@aboutApplicationName": {
     "description": "Application name for About dialog"
   },
-  "aboutVersion": "v1.0.0",
+  "aboutVersion": "Versión no disponible",
   "@aboutVersion": {
     "description": "Application version for About dialog"
   },

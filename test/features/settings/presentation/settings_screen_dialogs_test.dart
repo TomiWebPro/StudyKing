@@ -373,8 +373,19 @@ void main() {
       await tester.tap(find.widgetWithText(ListTile, 'About StudyKing'));
       await tester.pumpAndSettle();
 
-      expect(find.byType(AboutDialog), findsOneWidget);
+      final aboutDialog = find.byType(AboutDialog);
+      expect(aboutDialog, findsOneWidget);
       expect(find.text('StudyKing'), findsWidgets);
+      // #1877: package info is unavailable in tests, so the dialog must
+      // show the neutral label instead of the fabricated hardcoded version.
+      expect(
+        find.descendant(of: aboutDialog, matching: find.text('Version unavailable')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: aboutDialog, matching: find.text('v1.0.0')),
+        findsNothing,
+      );
     });
 
     testWidgets('Export Backup (full) button shows sensitive data warning dialog', (tester) async {

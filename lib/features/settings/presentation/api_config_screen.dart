@@ -235,40 +235,51 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       return;
     }
 
+    // Snapshot what this save persists *before* the first await (#1880):
+    // completion must not treat edits made while the save was in flight as
+    // saved, and must not read `ref` after the route may be gone.
+    final apiKey = _apiKeyController.text.trim();
+    final baseUrl = _baseUrlController.text.trim();
+    final backupApiKey = _backupApiKeyController.text.trim();
+    final backupBaseUrl = _backupBaseUrlController.text.trim();
+    final backupModel = _backupModelController.text.trim();
+    final provider = _selectedProvider;
+    final backupProvider = _selectedBackupProvider;
+    final settingsNotifier = ref.read(settingsProvider.notifier);
+    final secureService = ref.read(secureApiKeyServiceProvider);
+
     setState(() => _isSaving = true);
     try {
-      final apiKey = _apiKeyController.text.trim();
-      final baseUrl = _baseUrlController.text.trim();
-      final backupApiKey = _backupApiKeyController.text.trim();
-      final backupBaseUrl = _backupBaseUrlController.text.trim();
-      final backupModel = _backupModelController.text.trim();
-
       ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey);
       ref.read(apiBaseUrlProvider.notifier).state = baseUrl;
-      ref.read(llmProviderProvider.notifier).state = _selectedProvider;
+      ref.read(llmProviderProvider.notifier).state = provider;
       ref.read(selectedModelProvider.notifier).state = model;
-      ref.read(backupLlmProviderProvider.notifier).state = _selectedBackupProvider;
+      ref.read(backupLlmProviderProvider.notifier).state = backupProvider;
       ref.read(backupApiKeyProvider.notifier).state = ApiCredential(backupApiKey);
       ref.read(backupBaseUrlProvider.notifier).state = backupBaseUrl;
       ref.read(backupModelProvider.notifier).state = backupModel;
-      await ref.read(settingsProvider.notifier).updateSettings(
+      await settingsNotifier.updateSettings(
             SettingsUpdate(
               apiKey: apiKey,
               apiBaseUrl: baseUrl,
               selectedModel: model,
-              backupLlmProviderName: _selectedBackupProvider.name,
+              backupLlmProviderName: backupProvider.name,
               backupApiKey: backupApiKey,
               backupBaseUrl: backupBaseUrl,
               backupModel: backupModel,
             ),
-            llmProvider: _selectedProvider,
+            llmProvider: provider,
           );
 
-      final secureService = ref.read(secureApiKeyServiceProvider);
       await secureService.saveApiKey(apiKey);
       await secureService.saveBackupApiKey(backupApiKey);
 
-      if (!mounted) return;
+      // The save outlived its route (#1880): `mounted` stays true during
+      // the pop animation, so also require this route to still be current
+      // before any ref use, state reset or pop - otherwise the pop below
+      // closes the screen underneath.
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(l10n.apiKeysSavedSuccessfully),
@@ -276,22 +287,34 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         ),
       );
 
-      if (!mounted) return;
+      final savedSnapshotStillCurrent =
+          _apiKeyController.text.trim() == apiKey &&
+          _baseUrlController.text.trim() == baseUrl &&
+          _selectedProvider == provider &&
+          _selectedModel == model &&
+          _backupApiKeyController.text.trim() == backupApiKey &&
+          _backupBaseUrlController.text.trim() == backupBaseUrl &&
+          _backupModelController.text.trim() == backupModel &&
+          _selectedBackupProvider == backupProvider;
+
       setState(() {
         _initialApiKey = apiKey;
         _initialBaseUrl = baseUrl;
-        _initialProvider = _selectedProvider;
+        _initialProvider = provider;
         _initialSelectedModel = model;
         _initialBackupApiKey = backupApiKey;
         _initialBackupBaseUrl = backupBaseUrl;
         _initialBackupModel = backupModel;
-        _initialBackupProvider = _selectedBackupProvider;
-        _hasUnsavedChanges = false;
+        _initialBackupProvider = backupProvider;
+        // Edits typed during the save stay flagged as unsaved (#1880).
+        _hasUnsavedChanges = !savedSnapshotStillCurrent;
       });
-      Navigator.pop(context);
+      if (savedSnapshotStillCurrent) {
+        Navigator.pop(context);
+      }
     } catch (e) {
       _logger.w('Failed to save API config', e);
-      if (!mounted) return;
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(l10n.unableToSaveApiConfig),

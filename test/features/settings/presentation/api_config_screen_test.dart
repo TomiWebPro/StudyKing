@@ -23,6 +23,10 @@ class FakeSettingsRepository implements SettingsRepository {
   SettingsBox _settings = SettingsBox();
   bool _shouldThrowOnSave = false;
 
+  /// When set, [updateSettings] waits for it before completing, so tests
+  /// can keep a save in flight while the route changes (#1880).
+  Completer<void>? saveGate;
+
   void setThrowOnSave(bool shouldThrow) {
     _shouldThrowOnSave = shouldThrow;
   }
@@ -32,6 +36,8 @@ class FakeSettingsRepository implements SettingsRepository {
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    final gate = saveGate;
+    if (gate != null) await gate.future;
     if (_shouldThrowOnSave) {
       throw Exception('Simulated save failure');
     }
@@ -128,6 +134,7 @@ Widget buildApiConfigScreen({
   String initialBackupModel = '',
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
+  Widget home = const ApiConfigScreen(),
 }) {
   return ProviderScope(
     overrides: [
@@ -147,7 +154,7 @@ Widget buildApiConfigScreen({
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
-      home: const ApiConfigScreen(),
+      home: home,
     ),
   );
 }
@@ -802,6 +809,34 @@ class _FakeNon200HttpClientResponse implements HttpClientResponse {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// Host route under test: proves that a save completing after its screen
+/// was left cannot pop the screen underneath (#1880).
+class _HostScreen extends StatelessWidget {
+  const _HostScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('HOST SCREEN'),
+            ElevatedButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const ApiConfigScreen(),
+                ),
+              ),
+              child: const Text('open api config'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 void main() {
   setUp(() {
     fakeApiRepo._settings = SettingsBox();
@@ -1034,6 +1069,87 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(ApiConfigScreen), findsNothing);
+    });
+
+    testWidgets('leaving mid-save does not pop the screen below (#1880)', (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 3500);
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final gate = Completer<void>();
+      fakeApiRepo.saveGate = gate;
+      addTearDown(() {
+        fakeApiRepo.saveGate = null;
+        if (!gate.isCompleted) gate.complete();
+      });
+
+      await tester.pumpWidget(buildApiConfigScreen(
+        initialApiKey: 'sk-test',
+        home: const _HostScreen(),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('open api config'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ApiConfigScreen), findsOneWidget);
+
+      await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.pump();
+      expect(fakeApiRepo.saveGate, isNotNull);
+
+      // Leave while the save is still in flight: the route animates out but
+      // the widget stays mounted during the animation.
+      await tester.tap(find.byType(BackButton));
+      await tester.pump();
+      expect(find.byType(ApiConfigScreen), findsOneWidget);
+
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      // The completed save must not pop the host route underneath.
+      expect(find.text('HOST SCREEN'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('edits typed during a save are not marked saved (#1880)', (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 3500);
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final gate = Completer<void>();
+      fakeApiRepo.saveGate = gate;
+      addTearDown(() {
+        fakeApiRepo.saveGate = null;
+        if (!gate.isCompleted) gate.complete();
+      });
+
+      await tester.pumpWidget(buildApiConfigScreen(
+        initialApiKey: 'sk-test',
+        home: const _HostScreen(),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('open api config'));
+      await tester.pumpAndSettle();
+
+      await scrollToWidget(tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+      await tester.pump();
+
+      // Edit the key while the save is in flight.
+      await tester.enterText(find.byType(TextField).first, 'sk-edited-during-save');
+      await tester.pump();
+
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      // The save no longer matches the form: stay on the screen instead of
+      // popping and pretending the newer edit was saved.
+      expect(find.byType(ApiConfigScreen), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.text('Unsaved Changes'), findsOneWidget);
     });
 
     testWidgets('has proper padding and layout', (tester) async {
