@@ -122,6 +122,10 @@ class ChunkedContentProcessor {
       }
     }
 
+    assert(
+      chunks.every((c) => c.text.length <= maxCharsPerChunk),
+      'splitIntoChunks produced a chunk over $maxCharsPerChunk characters',
+    );
     return chunks;
   }
 
