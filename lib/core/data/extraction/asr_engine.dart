@@ -121,6 +121,7 @@ class WhisperApiAsrEngine implements AsrEngine {
 
       List<TranscriptionSegment> segments = [];
       double totalConfidence = 0.0;
+      var confidenceCount = 0;
 
       if (segmentsJson != null) {
         for (final seg in segmentsJson) {
@@ -128,8 +129,12 @@ class WhisperApiAsrEngine implements AsrEngine {
             final segText = seg['text'] as String? ?? '';
             final segStart = (seg['start'] as num?)?.toDouble() ?? 0.0;
             final segEnd = (seg['end'] as num?)?.toDouble() ?? 0.0;
-            final avgLogprob = (seg['avg_logprob'] as num?)?.toDouble() ?? 0.0;
-            final confidence = _avgLogprobToConfidence(avgLogprob);
+            // avg_logprob is a log probability (<= 0); a missing field is
+            // unknown confidence, not 0.0 (which exp() would turn into 100%).
+            final avgLogprob = (seg['avg_logprob'] as num?)?.toDouble();
+            final confidence = avgLogprob == null
+                ? null
+                : _avgLogprobToConfidence(avgLogprob);
 
             segments.add(TranscriptionSegment(
               text: segText.trim(),
@@ -137,14 +142,16 @@ class WhisperApiAsrEngine implements AsrEngine {
               endSeconds: segEnd,
               confidence: confidence,
             ));
-            totalConfidence += confidence;
+            if (confidence != null) {
+              totalConfidence += confidence;
+              confidenceCount++;
+            }
           }
         }
       }
 
-      final overallConfidence = segments.isNotEmpty
-          ? totalConfidence / segments.length
-          : null;
+      final overallConfidence =
+          confidenceCount > 0 ? totalConfidence / confidenceCount : null;
 
       return TranscriptionResult(
         text: text.trim(),

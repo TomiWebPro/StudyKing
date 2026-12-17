@@ -25,10 +25,18 @@ class _DownloadResult {
   /// True when the send or the byte stream exceeded the download timeout.
   final bool timedOut;
 
+  /// HTTP status when the server answered with a non-200 response.
+  final int? statusCode;
+
+  /// Underlying error for a network/stream failure.
+  final String? errorMessage;
+
   const _DownloadResult._({
     this.filePath,
     this.tooLargeSizeBytes,
     this.timedOut = false,
+    this.statusCode,
+    this.errorMessage,
   });
 
   const _DownloadResult.success(String path) : this._(filePath: path);
@@ -38,7 +46,8 @@ class _DownloadResult {
 
   const _DownloadResult.timeout() : this._(timedOut: true);
 
-  const _DownloadResult.failed() : this._();
+  const _DownloadResult.failed({int? statusCode, String? errorMessage})
+      : this._(statusCode: statusCode, errorMessage: errorMessage);
 
   bool get isSuccess => filePath != null;
 }
@@ -159,17 +168,13 @@ class TranscriptionPipeline {
         final chunkResult =
             await _transcribeFileChunked(filePath, fileSizeBytes);
         if (chunkResult.text.isNotEmpty) return chunkResult;
-        // Unsupported format / failed chunks are specific, actionable
-        // errors — preserve them rather than masking as a generic
-        // size-limit failure.
+        // Preserve the chunker/ASR's specific outcome (unsupported format,
+        // all-empty or all-failed ASR): the chunker succeeded, so a generic
+        // size-limit error would be false and unactionable.
         if (chunkResult.extractionMethod == 'asr_unsupported_format' ||
             chunkResult.isError) {
           return chunkResult;
         }
-        // Over-sized and chunking could not recover (all chunks empty): fail
-        // loud instead of re-sending the whole file (which would only hit the
-        // API size limit again) or base64-encoding the entire recording for
-        // an LLM that cannot hear audio.
         return _largeFileFailure(fileSizeBytes);
       }
 
@@ -243,6 +248,23 @@ class TranscriptionPipeline {
       errorMessage: 'Timed out downloading audio from the URL. The server '
           'may be slow or unavailable; try again, or download the file '
           'locally and import it instead.',
+    );
+  }
+
+  /// Explicit failure for an audio URL download that failed after the ASR
+  /// path was selected. Without this the caller would fall through to
+  /// `pipeline_no_handler`, which reads as "unsupported input" and hides a
+  /// network/HTTP cause the user can act on.
+  TranscriptionResult _downloadFailedFailure(_DownloadResult download) {
+    final detail = download.statusCode != null
+        ? 'HTTP ${download.statusCode}'
+        : download.errorMessage ?? 'network error';
+    return TranscriptionResult(
+      text: '',
+      extractionMethod: 'audio_download_failed',
+      errorMessage: 'Failed to download audio from the URL ($detail). '
+          'Check the URL or your connection, or download the file locally '
+          'and import it instead.',
     );
   }
 
@@ -341,7 +363,7 @@ class TranscriptionPipeline {
               text: asrResult.text,
               startSeconds: totalOffset,
               endSeconds: totalOffset + chunk.durationSeconds,
-              confidence: asrResult.confidence ?? 0.0,
+              confidence: asrResult.confidence,
             ));
           }
         }
@@ -366,15 +388,19 @@ class TranscriptionPipeline {
         return const TranscriptionResult(
           text: '',
           extractionMethod: 'chunked_asr_empty',
+          errorMessage: 'ASR returned no text for any audio chunk; the audio '
+              'may be silent or could not be decoded by the ASR backend.',
         );
       }
 
       final fullText = segments.map((s) => s.text).join(' ');
-      final avgConfidence = segments.fold<double>(
-            0.0,
-            (sum, s) => sum + s.confidence,
-          ) /
-          segments.length;
+      // Segments whose ASR backend reported no confidence (null) must not
+      // dilute the average as if they were 0.0 (or inflate it as 1.0).
+      final confidences =
+          segments.map((s) => s.confidence).whereType<double>().toList();
+      final avgConfidence = confidences.isEmpty
+          ? null
+          : confidences.reduce((a, b) => a + b) / confidences.length;
 
       return TranscriptionResult(
         text: fullText,
@@ -427,6 +453,7 @@ class TranscriptionPipeline {
       final downloadedPath = download.filePath;
       if (downloadedPath == null) {
         _logger.w('Pipeline: failed to download URL $url');
+        return _downloadFailedFailure(download);
       } else {
         try {
           final fileSizeBytes = await File(downloadedPath).length();
@@ -496,7 +523,7 @@ class TranscriptionPipeline {
       if (response.statusCode != 200) {
         await response.stream.listen(null).cancel();
         _logger.w('Pipeline: failed to download URL, status ${response.statusCode}');
-        return const _DownloadResult.failed();
+        return _DownloadResult.failed(statusCode: response.statusCode);
       }
       if ((response.contentLength ?? 0) > maxDownloadBytes) {
         await response.stream.listen(null).cancel();
@@ -548,7 +575,7 @@ class TranscriptionPipeline {
       if (file != null && file.existsSync()) {
         await file.delete();
       }
-      return const _DownloadResult.failed();
+      return _DownloadResult.failed(errorMessage: e.toString());
     }
   }
 

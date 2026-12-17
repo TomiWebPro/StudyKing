@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -207,6 +208,89 @@ void main() {
           isTrue,
           reason: 'expected a warning to be logged for the parse failure',
         );
+        engine.dispose();
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    });
+
+    test('segments without avg_logprob do not report 1.0 confidence', () async {
+      final dir = Directory.systemTemp.createTempSync('whisper_conf_test_');
+      try {
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        final mockClient = _MockHttpClient(
+          (_) async => http.Response('', 404),
+          onSend: (request) async {
+            return http.StreamedResponse(
+              Stream.value(utf8.encode(jsonEncode({
+                'text': 'one two',
+                'segments': [
+                  {
+                    'text': ' one',
+                    'start': 0.0,
+                    'end': 1.0,
+                    'avg_logprob': -0.5,
+                  },
+                  {'text': ' two', 'start': 1.0, 'end': 2.0},
+                ],
+              }))),
+              200,
+            );
+          },
+        );
+
+        final engine = WhisperApiAsrEngine(
+          apiKey: 'sk-test-key',
+          httpClient: mockClient,
+        );
+        final result = await engine.transcribeFile(filePath: file.path);
+
+        expect(result.segments, hasLength(2));
+        expect(result.segments![0].confidence, closeTo(math.exp(-0.5), 1e-9));
+        // A missing avg_logprob is unknown confidence, never exp(0) == 1.0.
+        expect(result.segments![1].confidence, isNull);
+        // The average only covers segments that carried a confidence.
+        expect(result.confidence, closeTo(math.exp(-0.5), 1e-9));
+        engine.dispose();
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    });
+
+    test('overall confidence is null when no segment carries avg_logprob',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('whisper_noconf_test_');
+      try {
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        final mockClient = _MockHttpClient(
+          (_) async => http.Response('', 404),
+          onSend: (request) async {
+            return http.StreamedResponse(
+              Stream.value(utf8.encode(jsonEncode({
+                'text': 'no confidence',
+                'segments': [
+                  {'text': ' no', 'start': 0.0, 'end': 1.0},
+                  {'text': ' confidence', 'start': 1.0, 'end': 2.0},
+                ],
+              }))),
+              200,
+            );
+          },
+        );
+
+        final engine = WhisperApiAsrEngine(
+          apiKey: 'sk-test-key',
+          httpClient: mockClient,
+        );
+        final result = await engine.transcribeFile(filePath: file.path);
+
+        expect(result.segments, hasLength(2));
+        expect(result.segments!.every((s) => s.confidence == null), isTrue);
+        expect(result.confidence, isNull);
         engine.dispose();
       } finally {
         dir.deleteSync(recursive: true);
