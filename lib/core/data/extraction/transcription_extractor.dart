@@ -52,6 +52,10 @@ class TranscriptionExtractor {
   final String _localeName;
   final AsrEngine? _asrEngine;
 
+  /// Whether [_httpClient] was created internally (and must be closed by
+  /// [dispose]) rather than injected by the caller.
+  final bool _ownsClient;
+
   /// Timeout applied to the YouTube transcript/page HTTP GETs, mirroring
   /// `WebScraper`'s use of [Timeouts.apiCall] for the same pattern.
   final Duration httpTimeout;
@@ -67,6 +71,7 @@ class TranscriptionExtractor {
   })  : _llmService = llmService,
         _modelId = modelId,
         _httpClient = httpClient ?? http.Client(),
+        _ownsClient = httpClient == null,
         _localeName = localeName,
         _asrEngine = asrEngine,
         httpTimeout = httpTimeout ?? Timeouts.apiCall {
@@ -433,11 +438,10 @@ class TranscriptionExtractor {
     }
   }
 
+  /// Closes the internally created HTTP client, if any. An injected client
+  /// and the [AsrEngine] are shared with other consumers (the engine is owned
+  /// by `whisperAsrEngineProvider`), so they are never disposed here.
   void dispose() {
-    _httpClient.close();
-    final asrEngine = _asrEngine;
-    if (asrEngine is WhisperApiAsrEngine) {
-      asrEngine.dispose();
-    }
+    if (_ownsClient) _httpClient.close();
   }
 }

@@ -132,8 +132,36 @@ Uint8List _buildSyntheticMp3(int numFrames) {
   return bytes;
 }
 
+/// Records whether [close] was called, so ownership tests can assert that a
+/// consumer never closes an injected client.
+class _TrackingHttpClient extends http.BaseClient {
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    return http.StreamedResponse(Stream.value(const <int>[]), 200);
+  }
+
+  @override
+  void close() {
+    closed = true;
+  }
+}
+
 void main() {
   group('TranscriptionPipeline', () {
+    test('dispose does not close an injected http client', () {
+      final client = _TrackingHttpClient();
+      final pipeline = TranscriptionPipeline(
+        extractor: TranscriptionExtractor(modelId: 'test-model', localeName: 'en'),
+        httpClient: client,
+      );
+
+      pipeline.dispose();
+
+      expect(client.closed, isFalse);
+    });
+
     test('processes YouTube URL through extractor', () async {
       final mockClient = _MockHttpClient((_) async => http.Response('', 404));
       final extractor = TranscriptionExtractor(

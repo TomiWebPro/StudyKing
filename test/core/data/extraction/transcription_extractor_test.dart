@@ -68,6 +68,37 @@ class _MockHttpClient extends http.BaseClient {
   }
 }
 
+/// Records whether [close] was called, so ownership tests can assert that a
+/// consumer never closes an injected client.
+class _TrackingHttpClient extends http.BaseClient {
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    return http.StreamedResponse(Stream.value(const <int>[]), 200);
+  }
+
+  @override
+  void close() {
+    closed = true;
+  }
+}
+
+/// Whisper engine that records whether anything disposed it: the engine is
+/// shared across consumers and owned by `whisperAsrEngineProvider`.
+class _TrackingWhisperEngine extends WhisperApiAsrEngine {
+  _TrackingWhisperEngine()
+      : super(apiKey: 'sk-test-key', httpClient: _TrackingHttpClient());
+
+  bool disposed = false;
+
+  @override
+  void dispose() {
+    disposed = true;
+    super.dispose();
+  }
+}
+
 void main() {
   group('TranscriptionResult', () {
     test('isError returns true when errorMessage is set', () {
@@ -972,6 +1003,34 @@ void main() {
       test('can be called without error', () {
         final extractor = TranscriptionExtractor(modelId: 'test-model', localeName: 'en');
         expect(() => extractor.dispose(), returnsNormally);
+      });
+
+      test('does not close an injected http client', () {
+        final client = _TrackingHttpClient();
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          httpClient: client,
+        );
+
+        extractor.dispose();
+
+        expect(client.closed, isFalse);
+      });
+
+      test('does not dispose the shared ASR engine', () {
+        final engine = _TrackingWhisperEngine();
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          asrEngine: engine,
+        );
+
+        extractor.dispose();
+
+        // The engine is owned by whisperAsrEngineProvider and shared with
+        // the pipeline and the document extractor.
+        expect(engine.disposed, isFalse);
       });
     });
 
