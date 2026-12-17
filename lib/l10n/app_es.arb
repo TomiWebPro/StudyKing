@@ -1005,6 +1005,10 @@
   "@mentorInitFailedHint": {
     "description": "Hint text in the input field when mentor init failed"
   },
+  "mentorNudgesUnavailable": "Avisos no disponibles",
+  "@mentorNudgesUnavailable": {
+    "description": "Banner shown when the nudge subsystem failed to initialize; the mentor chat stays usable"
+  },
   "tutorInitFailed": "Inicialización del tutor falló: {error}. Ve a Ajustes para configurar tu proveedor de IA, o reintenta.",
   "@tutorInitFailed": {
     "description": "Error message when tutor initialisation fails",
