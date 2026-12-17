@@ -842,6 +842,68 @@ void main() {
 
         expect(find.text('Fetch & Scrape'), findsOneWidget);
       });
+
+      // #2344: picking a file must leave URL mode, otherwise the hidden
+      // URL is still submitted as content and sourceUrl.
+      testWidgets('picking a file clears URL mode (#2344)', (tester) async {
+        final pipeline = _FakeContentPipeline();
+        final previousPlatform = FilePickerPlatform.instance;
+        FilePickerPlatform.instance = _FakeMultiFilePicker(1);
+        try {
+          await tester.pumpWidget(ProviderScope(
+            overrides: [
+              whisperAsrEngineProvider.overrideWithValue(NoopAsrEngine()),
+              ocrModeProvider.overrideWith((ref) => OcrMode.hybrid),
+              // Force the legacy single-file path: no bulk service.
+              bulkIngestionServiceProvider
+                  .overrideWith((ref) => throw StateError('no bulk service')),
+            ],
+            child: MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              locale: const Locale('en'),
+              home: UploadScreen(
+                pipeline: pipeline,
+                fixedModelId: 'test-model',
+                fixedStudentId: 'test-student',
+              ),
+            ),
+          ));
+          await tester.pump();
+
+          await tester.tap(find.text('URL / Link'));
+          await tester.pump();
+          await enterTextInLastField(tester, 'https://example.com/hidden');
+          expect(find.text('URL *'), findsOneWidget);
+
+          await tester.ensureVisible(find.text('File'));
+          await tester.pump();
+          await tester.tap(find.text('File'));
+          await tester.pump();
+
+          // URL mode is cleared: chip deselected and URL field hidden.
+          final urlChip = tester.widget<ChoiceChip>(
+            find.widgetWithText(ChoiceChip, 'URL / Link'),
+          );
+          expect(urlChip.selected, isFalse);
+          expect(find.text('URL *'), findsNothing);
+
+          await tester.enterText(find.byType(TextField).first, 'Title');
+          await tester.pump();
+          final uploadButton =
+              find.widgetWithText(FilledButton, 'Upload & Analyze');
+          await tester.ensureVisible(uploadButton);
+          await tester.pump();
+          await tester.tap(uploadButton);
+          await tester.pump();
+
+          expect(pipeline.processUploadCalled, isTrue);
+          expect(pipeline.lastContent, 'file:///test/file_0.pdf');
+          expect(pipeline.lastSourceUrl, '');
+        } finally {
+          FilePickerPlatform.instance = previousPlatform;
+        }
+      });
     });
 
     group('pipeline upload', () {
@@ -900,7 +962,37 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
 
-        expect(find.text('Content uploaded successfully!'), findsOneWidget);
+        expect(find.text('Content uploaded successfully!'), findsWidgets);
+      });
+
+      // #2341: the success banner was reset in the same synchronous
+      // continuation that set it, so no frame ever rendered it.
+      testWidgets('success banner survives the snackbar after upload (#2341)',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await enterTextAndSubmit(tester, title: 'Title', content: 'Content');
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        // Both the transient snackbar and the persistent banner show it.
+        expect(find.text('Content uploaded successfully!'), findsWidgets);
+
+        // Dismiss the transient snackbars: only the banner may remain.
+        tester
+            .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+            .clearSnackBars();
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Content uploaded successfully!'),
+          findsOneWidget,
+          reason: 'the success banner must stay after the snackbar expires',
+        );
+        expect(find.byIcon(Icons.check_circle), findsOneWidget);
       });
 
       testWidgets('shows error display container when pipeline fails',
@@ -1028,7 +1120,7 @@ void main() {
         pipeline.completer.complete();
         await tester.pump();
 
-        expect(find.text('Content uploaded successfully!'), findsOneWidget);
+        expect(find.text('Content uploaded successfully!'), findsWidgets);
       });
 
       testWidgets(
@@ -1083,7 +1175,7 @@ void main() {
         pipeline.gates.last.complete();
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
-        expect(find.text('Content uploaded successfully!'), findsOneWidget);
+        expect(find.text('Content uploaded successfully!'), findsWidgets);
       });
     });
 
@@ -1127,6 +1219,47 @@ void main() {
 
         expect(
             find.text('URL content fetched successfully'), findsOneWidget);
+      });
+
+      // #2343: fetched text used to land in the paste controller while URL
+      // mode was active, so it was invisible and the URL was submitted.
+      testWidgets('fetched URL text is visible and used for the upload (#2343)',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+        pipeline.fetchAndScrapeContent = 'Scraped article body';
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+        await enterTextInLastField(tester, 'https://example.com/notes');
+
+        await tester.tap(find.text('Fetch & Scrape'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        // The paste field is now in the tree holding the fetched text and
+        // the URL field is gone.
+        expect(find.text('Content *'), findsOneWidget);
+        expect(find.text('URL *'), findsNothing);
+        final contentField = tester.widget<TextField>(
+          find.byType(TextField).last,
+        );
+        expect(contentField.controller?.text, 'Scraped article body');
+
+        await tester.enterText(find.byType(TextField).first, 'Fetched notes');
+        await tester.pump();
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+
+        expect(pipeline.processUploadCalled, isTrue);
+        expect(pipeline.lastContent, 'Scraped article body');
+        expect(pipeline.lastSourceUrl, '');
       });
 
       testWidgets('shows error snackbar when URL fetch returns failure',
@@ -1553,6 +1686,55 @@ void main() {
           // Form should be cleared — title field empty.
           expect(find.text('Bulk Notes'), findsNothing);
           expect(bulkService.totalCount, 3);
+        } finally {
+          FilePickerPlatform.instance = previousPlatform;
+        }
+      });
+
+      // #2342: a validation error used to survive a successful bulk enqueue.
+      testWidgets('successful bulk enqueue clears a stale error (#2342)',
+          (tester) async {
+        final bulkService = BulkIngestionService(
+          pipeline: _FakeContentPipeline(),
+          idleExecutor: _SyncIdleExecutor(),
+        );
+        final previousPlatform = FilePickerPlatform.instance;
+        FilePickerPlatform.instance = _FakeMultiFilePicker(2);
+        try {
+          await tester.pumpWidget(_buildWidgetWithBulkService(
+            bulkService: bulkService,
+          ));
+          await tester.pump();
+
+          // First submit without a title raises the required-fields error.
+          final uploadButton =
+              find.widgetWithText(FilledButton, 'Upload & Analyze');
+          await tester.ensureVisible(uploadButton);
+          await tester.pump();
+          await tester.tap(uploadButton);
+          await tester.pump();
+          expect(
+              find.text('Please fill in all required fields.'), findsOneWidget);
+
+          // Pick files, provide the title, and submit successfully.
+          await tester.ensureVisible(find.text('File'));
+          await tester.pump();
+          await tester.tap(find.text('File'));
+          await tester.pump();
+          await tester.enterText(find.byType(TextField).first, 'Bulk Notes');
+          await tester.pump();
+          await tester.ensureVisible(uploadButton);
+          await tester.pump();
+          await tester.tap(uploadButton);
+          await tester.pump();
+          await tester.pumpAndSettle();
+
+          expect(bulkService.totalCount, 2);
+          expect(
+            find.text('Please fill in all required fields.'),
+            findsNothing,
+            reason: 'the error banner must be cleared by a successful enqueue',
+          );
         } finally {
           FilePickerPlatform.instance = previousPlatform;
         }

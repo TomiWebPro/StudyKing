@@ -190,6 +190,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               .map((pf) => XFile(pf.path ?? '', name: pf.name))
               .toList();
           _useFilePicker = true;
+          // A selected file is the content source: leaving URL mode on
+          // would keep submitting the (now hidden) URL as content/sourceUrl.
+          _useUrlInput = false;
         });
       }
     } catch (e) {
@@ -218,6 +221,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         setState(() {
           _selectedFiles = [photo];
           _useFilePicker = true;
+          _useUrlInput = false;
         });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.imageCaptured)),
@@ -386,7 +390,11 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       final l10n = AppLocalizations.of(context)!;
       if (result.isSuccess && result.data != null) {
         setState(() {
+          // The content field is not in the tree while URL mode is active,
+          // and URL mode submits the URL itself as content. Switch to paste
+          // mode so the fetched text is visible and actually used.
           _contentController.text = result.data!;
+          _useUrlInput = false;
         });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.urlFetchSuccess)),
@@ -415,6 +423,16 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
   Future<void> _submitContent({bool fullPipeline = false}) async {
     if (_isUploading) return;
+    // A new submit supersedes the previous outcome: clear the stale error
+    // and success banners up front so every path (bulk included) starts
+    // from a clean state.
+    if (_error != null || _uploadSucceeded) {
+      setState(() {
+        _error = null;
+        _errorDetail = '';
+        _uploadSucceeded = false;
+      });
+    }
     final title = _titleController.text.trim();
     final content = _useUrlInput
         ? _urlController.text.trim()
@@ -702,7 +720,6 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             ),
           );
         }
-        setState(() => _uploadSucceeded = false);
       }
     } catch (e) {
       _logger.w('Upload failed', e);
