@@ -192,16 +192,20 @@ class _FakeStudyProgressTracker implements StudyProgressTracker {
   Map<String, dynamic> overallStats = {};
   List<Map<String, dynamic>> badges = [];
   List<Map<String, dynamic>> trend = [];
+  bool failStats = false;
+  bool failTrend = false;
 
   @override
-  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId, {DateTime? weekStart}) async => Result.success(overallStats);
+  Future<Result<Map<String, dynamic>>> getOverallStats(String studentId, {DateTime? weekStart}) async =>
+      failStats ? Result.failure('stats unavailable') : Result.success(overallStats);
 
   @override
   Future<Result<List<Map<String, dynamic>>>> getBadges(String studentId) async => Result.success(badges);
 
   @override
   Future<Result<List<Map<String, dynamic>>>> getWeeklyTrend(int weeks,
-      {String? studentId, DateTime? now}) async => Result.success(trend);
+      {String? studentId, DateTime? now}) async =>
+      failTrend ? Result.failure('trend unavailable') : Result.success(trend);
 
   @override
   Future<Result<List<Map<String, dynamic>>>> getDailyTrend(int days,
@@ -590,6 +594,7 @@ void main() {
         expect(csv.isSuccess, isTrue);
         expect(csv.data, contains('Overall Statistics'));
         expect(csv.data, contains('10'));
+        expect(csv.data, isNot(contains('Data Availability')));
       });
 
       test('partial overall stats map still produces a CSV with zeros',
@@ -1031,7 +1036,9 @@ void main() {
         expect(rendered, contains('0'));
       });
 
-      test('all-failing PDF export returns a failure, not an empty report',
+      // #2541: a fully failed export must not masquerade as a zeroed
+      // success - it returns a failure naming the unreadable sections.
+      test('returns failure when every source fails instead of zeroed success',
           () async {
         final bytes = await ProgressExportService(
           tracker: _FailingStudyProgressTracker(),
@@ -1040,8 +1047,31 @@ void main() {
         ).exportComprehensivePDF('student1', l10n);
 
         expect(bytes.isFailure, isTrue);
-        expect(bytes.error, contains('Export incomplete'));
+        expect(bytes.error, contains('overall statistics'));
       });
+
+      test('renders a data-unavailable note when only some sources fail',
+          () async {
+        final tracker = _FakeStudyProgressTracker()
+          ..overallStats = {
+            'totalAttempts': 10, 'correctAttempts': 7, 'accuracy': 0.7,
+            'avgTimePerQuestion': 30.0, 'totalStudyTimeHours': 5.0,
+            'weeklyActivity': 3, 'dailyActivity': 1, 'topicsStudied': 2,
+          };
+        final bytes = await ProgressExportService(
+          tracker: tracker,
+          masteryService: _FakeMasteryGraphService(),
+          attemptRepo: _FailingAttemptRepository(),
+        ).exportComprehensivePDF('student1', l10n);
+
+        expect(bytes.isSuccess, isTrue);
+        final rendered = _extractPdfStrings(bytes.data!);
+        expect(rendered.where((s) => s.contains('null')), isEmpty);
+        final joined = rendered.join(' ');
+        expect(joined, contains('could not be loaded'));
+        expect(joined, contains('attempts'));
+      });
+
     });
 
     group('PDF topic names and locale badge dates', () {
@@ -1439,7 +1469,10 @@ void main() {
         expect(sharePlatform.calls, isEmpty);
       });
 
-      test('one unreadable source aborts and names only that section',
+      // #2541: one unreadable source no longer aborts the export; the
+      // section is named in `failedSections` so its zeros/empties are
+      // distinguishable from real ones, and the other sections render.
+      test('one unreadable source exports with only that section named (#2541)',
           () async {
         final result = await ProgressExportService(
           tracker: mockTracker,
@@ -1447,10 +1480,10 @@ void main() {
           attemptRepo: mockAttemptRepo,
         ).exportComprehensiveJSON('student1', l10n);
 
-        expect(result.isFailure, isTrue);
-        expect(result.error, contains('topic mastery'));
-        expect(result.error, isNot(contains('badges')));
-        expect(result.error, isNot(contains('overall statistics')));
+        expect(result.isSuccess, isTrue);
+        final payload = jsonDecode(result.data!) as Map<String, dynamic>;
+        expect(payload['failedSections'], ['topicMastery']);
+        expect(payload['topicMastery'], isEmpty);
       });
 
       test('shareComprehensiveJSON hands a successful export to the share sheet',
@@ -1472,6 +1505,47 @@ void main() {
             'application/json');
         final warnings = _capturedLogs.where((l) => l.contains('[W]')).toList();
         expect(warnings, isEmpty);
+      });
+    });
+
+    group('partial failures stay exportable with failedSections (#2541)', () {
+      test('JSON payload names the failed section', () async {
+        service = ProgressExportService(
+          tracker: mockTracker,
+          masteryService: mockMastery,
+          attemptRepo: _FailingAttemptRepository(),
+        );
+
+        final result = await service.exportComprehensiveJSON("student1", l10n);
+
+        expect(result.isSuccess, isTrue);
+        final payload = jsonDecode(result.data!) as Map<String, dynamic>;
+        expect(payload['failedSections'], ['attempts']);
+        expect(payload['attempts'], isEmpty);
+        expect(payload['overallStats'], isNotNull);
+      });
+
+      test('CSV carries a data-availability section naming the failed source',
+          () async {
+        mockTracker.failTrend = true;
+
+        final result = await service.exportComprehensiveCSV("student1", l10n: l10n);
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, contains('=== Data Availability ==='));
+        expect(result.data, contains('weeklyTrend'));
+      });
+
+      test('failed overall stats fall back to named zeroed defaults', () async {
+        mockTracker.failStats = true;
+
+        final result = await service.exportComprehensiveJSON("student1", l10n);
+
+        expect(result.isSuccess, isTrue);
+        final payload = jsonDecode(result.data!) as Map<String, dynamic>;
+        expect(payload['failedSections'], ['overallStats']);
+        final stats = payload['overallStats'] as Map<String, dynamic>;
+        expect(stats['totalAttempts'], 0);
       });
     });
   });

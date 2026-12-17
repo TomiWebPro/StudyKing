@@ -51,18 +51,36 @@ class ProgressExportService {
         _attemptRepo = attemptRepo,
         _topicRepository = topicRepository;
 
+  /// Zeroed stats used only when that one source failed but others
+  /// succeeded (#2541): the section is named in `failedSections`, so the
+  /// zeros are never mistaken for a real empty account.
+  static const Map<String, dynamic> _defaultOverallStats = {
+    'totalAttempts': 0,
+    'correctAttempts': 0,
+    'accuracy': 0.0,
+    'avgTimePerQuestion': 0.0,
+    'totalStudyTimeHours': 0.0,
+    'weeklyActivity': 0,
+    'dailyActivity': 0,
+    'topicsStudied': 0,
+  };
+
   /// Gathers every source a comprehensive export renders, once.
   ///
-  /// A failed read is no longer masked with a default: the export aborts
-  /// with a [Result.failure] naming the failed sections (and the raw error
-  /// context), so the caller can never share a report that is silently
-  /// missing mastery, attempts or badges. Only [_ExportData] fields backed
-  /// by successful reads are ever rendered.
+  /// When *every* source failed the export aborts with a
+  /// [Result.failure] naming the failed sections (and the raw error
+  /// context) — a fully failed export must never masquerade as a zeroed
+  /// success (#2541). A partial failure stays a success so the sections
+  /// that did load are still exported, with the failed source names
+  /// carried in [_ExportData.failedSections] for the JSON/CSV payloads
+  /// and the PDF note, distinguishing a real zero from a failed read.
   Future<Result<_ExportData>> _collectExportData(
     String studentId, {
     bool includeWeeklyTrend = false,
   }) async {
     final failures = <String>[];
+    final failedSections = <String>[];
+    final sourceCount = includeWeeklyTrend ? 5 : 4;
 
     var overallStats = <String, dynamic>{};
     final overallStatsResult = await _tracker.getOverallStats(studentId);
@@ -72,6 +90,8 @@ class ProgressExportService {
       },
       failure: (error) {
         failures.add('overall statistics ($error)');
+        failedSections.add('overallStats');
+        overallStats = Map<String, dynamic>.of(_defaultOverallStats);
       },
     );
 
@@ -83,6 +103,7 @@ class ProgressExportService {
       },
       failure: (error) {
         failures.add('topic mastery ($error)');
+        failedSections.add('topicMastery');
       },
     );
 
@@ -94,6 +115,7 @@ class ProgressExportService {
       },
       failure: (error) {
         failures.add('attempts ($error)');
+        failedSections.add('attempts');
       },
     );
 
@@ -105,6 +127,7 @@ class ProgressExportService {
       },
       failure: (error) {
         failures.add('badges ($error)');
+        failedSections.add('badges');
       },
     );
 
@@ -118,6 +141,7 @@ class ProgressExportService {
         },
         failure: (error) {
           failures.add('weekly trend ($error)');
+          failedSections.add('weeklyTrend');
         },
       );
     }
@@ -125,7 +149,9 @@ class ProgressExportService {
     if (failures.isNotEmpty) {
       final message = 'Export incomplete: ${failures.join('; ')}';
       _logger.w('$message for ${redactIdentifier(studentId)}');
-      return Result.failure(message);
+      if (failedSections.length == sourceCount) {
+        return Result.failure(message);
+      }
     }
 
     return Result.success(_ExportData(
@@ -134,6 +160,7 @@ class ProgressExportService {
       attempts: attempts,
       badges: badges,
       weeklyTrend: weeklyTrend,
+      failedSections: failedSections,
     ));
   }
 
@@ -146,6 +173,7 @@ class ProgressExportService {
     return Result.capture(() async {
       return jsonEncode({
         'exportDate': formatExportTimestamp(DateTime.now()),
+        'failedSections': data.failedSections,
         'overallStats': data.overallStats,
         'topicMastery': data.masteryStates.map((ms) => ms.toJson()).toList(),
         'attempts': data.attempts.map((a) => {
@@ -171,9 +199,6 @@ class ProgressExportService {
     }
     final data = dataResult.data!;
     final overallStats = data.overallStats;
-    final masteryStates = data.masteryStates;
-    final attempts = data.attempts;
-    final badges = data.badges;
     final trend = data.weeklyTrend;
     return Result.capture(() async {
       final buffer = StringBuffer();
@@ -188,7 +213,7 @@ class ProgressExportService {
       buffer.writeln('=== Topic Mastery ===');
       buffer.writeln(
           'Topic ID,Total Attempts,Correct,Accuracy (%),Mastery Level,Last Practiced,Review Urgency (%)');
-      for (final ms in masteryStates) {
+      for (final ms in data.masteryStates) {
         final level = _masteryLevelLabelEn(ms.masteryLevel);
         buffer.writeln(
             '${csvCell(ms.topicId)},${ms.totalAttempts},${ms.correctAttempts},${(ms.accuracy * 100).toStringAsFixed(1)}%,$level,${formatExportTimestamp(ms.lastAttempt)},${(ms.reviewUrgency * 100).toStringAsFixed(0)}%');
@@ -198,7 +223,7 @@ class ProgressExportService {
       buffer.writeln('=== All Attempts ===');
       buffer.writeln(
           'Question ID,Subject ID,Correct,Time (s),Timestamp');
-      for (final a in attempts) {
+      for (final a in data.attempts) {
         buffer.writeln(
             '${csvCell(a.questionId)},${csvCell(a.subjectId)},${a.isCorrect},${a.timeSpentMs ~/ msPerSecond},${formatExportTimestamp(a.timestamp)}');
       }
@@ -220,9 +245,16 @@ class ProgressExportService {
       buffer.writeln('=== Badges ===');
       buffer.writeln(
           'Badge Name,Description,Date Unlocked');
-      for (final b in badges) {
+      for (final b in data.badges) {
         buffer.writeln(
             '${_quotedCsvCell(b['name'])},${_quotedCsvCell(b['description'])},${_quotedCsvCell(_utcIsoString(b['unlockedAt']))}');
+      }
+
+      if (data.failedSections.isNotEmpty) {
+        buffer.writeln();
+        buffer.writeln('=== Data Availability ===');
+        buffer.writeln('Failed Sections');
+        buffer.writeln(data.failedSections.join('|'));
       }
 
       return buffer.toString();
@@ -402,6 +434,13 @@ class ProgressExportService {
             l10n.pdfStudentId(studentId),
             style: pw.TextStyle(fontSize: 11, color: PdfColors.grey600),
           ),
+          if (data.failedSections.isNotEmpty) ...[
+            pw.SizedBox(height: 8),
+            pw.Text(
+              l10n.pdfSomeDataUnavailable(data.failedSections.join(', ')),
+              style: pw.TextStyle(fontSize: 11, color: PdfColors.orange700),
+            ),
+          ],
           pw.SizedBox(height: 24),
 
           pw.Header(
@@ -619,6 +658,7 @@ class _ExportData {
     required this.attempts,
     required this.badges,
     required this.weeklyTrend,
+    required this.failedSections,
   });
 
   final Map<String, dynamic> overallStats;
@@ -628,4 +668,9 @@ class _ExportData {
 
   /// Only populated for exports that render the weekly trend (CSV).
   final List<Map<String, dynamic>> weeklyTrend;
+
+  /// Machine names of sources whose read failed (#2541); empty on a
+  /// fully successful export. Only reachable non-empty on a partial
+  /// failure — an all-sources failure returns `Result.failure` instead.
+  final List<String> failedSections;
 }
