@@ -106,6 +106,10 @@ class _SubjectSelectionScreenState
         color: _selectedColor,
         topicIds: widget.isEditing ? widget.editingSubject!.topicIds : null,
         createdAt: widget.isEditing ? widget.editingSubject!.createdAt : null,
+        // The form does not expose these fields, so carry them over from the
+        // edited subject instead of letting the full-put overwrite null them.
+        examDate: widget.isEditing ? widget.editingSubject!.examDate : null,
+        iconName: widget.isEditing ? widget.editingSubject!.iconName : null,
       );
 
       final repo = await ref.read(subjectsRepositoryProvider.future);

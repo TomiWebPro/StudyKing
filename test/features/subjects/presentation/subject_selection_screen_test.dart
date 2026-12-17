@@ -627,6 +627,47 @@ void main() {
       expect(updated.data!.name, 'New Name');
     });
 
+    testWidgets('editing a subject preserves examDate and iconName', (
+      tester,
+    ) async {
+      final box = _FakeSubjectBox();
+      final repo = _FakeSubjectRepository(box);
+      final examDate = DateTime(2025, 6, 1);
+      final existingSubject = Subject(
+        id: 'edit-id-4',
+        name: 'Restored Subject',
+        color: '#2196F3',
+        topicIds: [],
+        createdAt: DateTime(2024, 1, 1),
+        examDate: examDate,
+        iconName: 'Icons.science',
+      );
+      box.addSubject('edit-id-4', existingSubject);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            subjectsRepositoryProvider.overrideWith(() => _TestNotifier(repo)),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: SubjectSelectionScreen(editingSubject: existingSubject),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final saved = await repo.get('edit-id-4');
+      expect(saved.data, isNotNull);
+      expect(saved.data!.examDate, examDate);
+      expect(saved.data!.iconName, 'Icons.science');
+    });
+
     testWidgets('navigator pushes upload route on Upload Study Material tap', (tester) async {
       final observer = TestNavigatorObserver();
       final box = _FakeSubjectBox();

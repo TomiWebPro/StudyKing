@@ -11,9 +11,7 @@ import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-final _logger = const Logger('SubjectLessonsTab');
-
-class SubjectLessonsTab extends ConsumerWidget {
+class SubjectLessonsTab extends ConsumerStatefulWidget {
   final String subjectId;
   final LessonRepository? lessonRepository;
 
@@ -24,27 +22,64 @@ class SubjectLessonsTab extends ConsumerWidget {
   });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final l10n = AppLocalizations.of(context)!;
-    final lessonRepo =
-        (lessonRepository ?? ref.read(lessonRepositoryProvider))!;
+  ConsumerState<SubjectLessonsTab> createState() => _SubjectLessonsTabState();
+}
 
-    Future<List<Lesson>> loadLessons() async {
-      try {
-        final lessonsResult = await lessonRepo.getAll();
-        final lessons = lessonsResult.data ?? [];
-        return lessons.where((l) => l.subjectId == subjectId).toList();
-      } catch (e) {
-        _logger.w('Failed to load subject lessons', e);
-        return [];
-      }
+class _SubjectLessonsTabState extends ConsumerState<SubjectLessonsTab> {
+  static final Logger _logger = const Logger('SubjectLessonsTab');
+
+  late Future<List<Lesson>> _lessonsFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _lessonsFuture = _loadLessons();
+  }
+
+  @override
+  void didUpdateWidget(covariant SubjectLessonsTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.subjectId != widget.subjectId ||
+        oldWidget.lessonRepository != widget.lessonRepository) {
+      _lessonsFuture = _loadLessons();
     }
+  }
+
+  Future<List<Lesson>> _loadLessons() async {
+    try {
+      final LessonRepository lessonRepo =
+          widget.lessonRepository ?? ref.read(lessonRepositoryProvider);
+      final lessonsResult = await lessonRepo.getAll();
+      if (lessonsResult.isFailure) {
+        throw Exception(lessonsResult.error ?? 'Failed to load lessons');
+      }
+      final lessons = lessonsResult.data ?? [];
+      return lessons.where((l) => l.subjectId == widget.subjectId).toList();
+    } catch (e) {
+      _logger.w('Failed to load subject lessons', e);
+      rethrow;
+    }
+  }
+
+  void _retry() {
+    setState(() {
+      _lessonsFuture = _loadLessons();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
 
     return FutureBuilder<List<Lesson>>(
-      future: loadLessons(),
+      future: _lessonsFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const LoadingIndicator();
+        }
+
+        if (snapshot.hasError) {
+          return ErrorRetryWidget(onRetry: _retry);
         }
 
         final subjectLessons = snapshot.data ?? [];
@@ -112,7 +147,7 @@ class SubjectLessonsTab extends ConsumerWidget {
                     lessonId: lesson.id,
                     topicId: lesson.topicId,
                     topicTitle: lesson.title,
-                    subjectId: subjectId,
+                    subjectId: widget.subjectId,
                   ),
                 ),
               ),

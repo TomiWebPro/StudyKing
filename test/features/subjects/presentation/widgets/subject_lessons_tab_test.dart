@@ -15,12 +15,23 @@ import '../../../../helpers/navigator_observer_helper.dart';
 class _FakeLessonRepository extends LessonRepository {
   final List<Lesson> _lessons;
   final bool shouldThrow;
+  int failuresRemaining;
+  int getAllCalls = 0;
 
-  _FakeLessonRepository(this._lessons, {this.shouldThrow = false});
+  _FakeLessonRepository(
+    this._lessons, {
+    this.shouldThrow = false,
+    this.failuresRemaining = 0,
+  });
 
   @override
   Future<Result<List<Lesson>>> getAll() async {
+    getAllCalls++;
     if (shouldThrow) throw Exception('test error');
+    if (failuresRemaining > 0) {
+      failuresRemaining--;
+      return Result.failure('Hive read failed');
+    }
     return Result.success(_lessons);
   }
 }
@@ -92,7 +103,9 @@ void main() {
       expect(find.byIcon(Icons.book_outlined), findsOneWidget);
     });
 
-    testWidgets('shows empty state when repository throws', (tester) async {
+    testWidgets('shows error with retry when repository throws', (
+      tester,
+    ) async {
       final repo = _FakeLessonRepository([], shouldThrow: true);
       await tester.pumpWidget(
         _buildTestApp(
@@ -101,7 +114,49 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('No lessons yet'), findsOneWidget);
+      expect(find.text('No lessons yet'), findsNothing);
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets('shows error with retry, not empty state, on failed read', (
+      tester,
+    ) async {
+      final repo = _FakeLessonRepository([], failuresRemaining: 1);
+      await tester.pumpWidget(
+        _buildTestApp(
+          SubjectLessonsTab(subjectId: testSubjectId, lessonRepository: repo),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('No lessons yet'), findsNothing);
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets('retry re-reads lessons and replaces the error state', (
+      tester,
+    ) async {
+      final repo = _FakeLessonRepository(
+        [_lesson(id: 'l1', subjectId: testSubjectId, title: 'Recovered Lesson')],
+        failuresRemaining: 1,
+      );
+      await tester.pumpWidget(
+        _buildTestApp(
+          SubjectLessonsTab(subjectId: testSubjectId, lessonRepository: repo),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Retry'), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Recovered Lesson'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      expect(repo.getAllCalls, 2);
     });
 
     testWidgets('shows lesson card with title', (tester) async {
