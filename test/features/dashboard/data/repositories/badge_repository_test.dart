@@ -168,7 +168,18 @@ BadgeModel createTestBadge({
   );
 }
 
+class _UnavailableBadges extends BadgeRepository {
+  @override
+  Future<void> openBox(String boxName) async => throw HiveError('unavailable');
+}
+
 void main() {
+  test('init converts open failure to Result.failure (#529)', () async {
+    final result = await _UnavailableBadges().init();
+    expect(result.isFailure, isTrue);
+    expect(result.error, contains('unavailable'));
+  });
+
   group('BadgeRepository (attached to fake box)', () {
     late BadgeRepository repository;
     late _FakeBadgeBox fakeBox;
