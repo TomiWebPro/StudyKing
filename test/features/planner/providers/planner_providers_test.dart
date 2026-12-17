@@ -1015,6 +1015,13 @@ void main() {
 
       test('creates roadmap with subject id', () async {
         final l10n = AppLocalizationsEn();
+        topicRepo.addTopic(Topic(
+          id: 'topic-physics-1',
+          subjectId: 'sub_physics',
+          title: 'Kinematics',
+          description: 'Motion',
+          syllabusText: 'IB Physics topic',
+        ));
 
         await notifier.createRoadmap(
           goal: 'Learn Physics',
@@ -1024,6 +1031,22 @@ void main() {
         );
 
         expect(notifier.currentState.roadmaps.first.subjectId, 'sub_physics');
+      });
+
+      test('returns failure and sets error when syllabus resolution fails',
+          () async {
+        // Subject without any topics: the roadmap would have topic-less
+        // milestones, so creation must fail instead (#1262).
+        final result = await notifier.createRoadmap(
+          goal: 'Learn Physics',
+          days: 14,
+          l10n: AppLocalizationsEn(),
+          subjectId: 'sub_without_topics',
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(notifier.currentState.error, 'Failed to create roadmap');
+        expect(notifier.currentState.roadmaps, isEmpty);
       });
 
       test('sets error when service throws', () async {

@@ -269,6 +269,23 @@ void main() {
       expect(roadmap.data!.milestones.first.topicsCovered, isNotEmpty);
     });
 
+    test('fails without saving a roadmap when syllabus resolution fails',
+        () async {
+      // Unknown subject: the resolver finds no topics, so no milestone could
+      // ever cover one (#1262).
+      final roadmap = await service.createRoadmap(
+        goal: 'Learn IB Physics',
+        days: 7,
+        l10n: l10n,
+        subjectId: 'sub_unknown',
+      );
+
+      expect(roadmap.isFailure, isTrue);
+      expect(roadmap.data, isNull);
+      final saved = await roadmapRepo.getRoadmapsByStudent('test-student');
+      expect(saved.data, isEmpty);
+    });
+
     test('creates roadmap with milestones (second group)', () async {
       final roadmap = await service.createRoadmap(
         goal: 'Learn Physics',
