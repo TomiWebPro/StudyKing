@@ -588,27 +588,44 @@ class PersonalLearningPlanService {
     try {
       await _questionRepository.init();
       final allQuestions = await _questionRepository.getAll();
-      final now = DateTime.now();
+      final allQuestionsList = allQuestions.data ?? [];
+      final now = _clock.now();
+      // Each due question belongs to at most one day: the first study day
+      // whose window end passes its due date. Due dates in the future land
+      // on their own day instead of no day, a question due today no longer
+      // repeats on every later day, and already-overdue questions land on
+      // the first study day that schedules their topic.
+      final attachedQuestionIds = <String>{};
 
       return dailyPlans.map((plan) {
         if (plan.isRestDay) return plan;
+
+        final dayStart = plan.date.dateOnly;
+        final dayEnd = addCalendarDays(dayStart, 1);
 
         final reviewIds = <String>[];
         final stretchIds = <String>[];
 
         for (final topic in plan.priorityTopics) {
-          final allQuestionsList = allQuestions.data ?? [];
-        final topicQuestions = allQuestionsList
+          final topicQuestions = allQuestionsList
               .where((q) => q.topicId == topic.topicId)
               .toList();
 
           if (topic.reviewUrgency > 0.6) {
             final dueQuestions = topicQuestions
-                .where((q) =>
-                    q.nextReview != null && q.nextReview!.isBefore(now))
+                .where((q) {
+                  final due = q.nextReview;
+                  if (due == null) return false;
+                  if (attachedQuestionIds.contains(q.id)) return false;
+                  final inDayWindow =
+                      !due.isBefore(dayStart) && due.isBefore(dayEnd);
+                  final overdue = due.isBefore(now);
+                  return inDayWindow || overdue;
+                })
                 .take(3)
                 .map((q) => q.id)
                 .toList();
+            attachedQuestionIds.addAll(dueQuestions);
             reviewIds.addAll(dueQuestions);
           }
 
@@ -665,6 +682,14 @@ class PersonalLearningPlanService {
   }) async {
     try {
       await _adherenceRepository.init();
+      final planInitResult = await _planRepository.init();
+      if (planInitResult.isFailure) {
+        _logger.w(
+            'Failed to init plan repository for adherence record for $studentId',
+            planInitResult.error);
+        return Result.failure(
+            planInitResult.error ?? 'Failed to init plan repository');
+      }
       final planResult = await _planRepository.loadPlan(studentId);
       if (planResult.isFailure) {
         _logger.w('Failed to load plan for adherence record for $studentId',
@@ -839,7 +864,11 @@ class PersonalLearningPlanService {
         }
       }
 
-      if (adherenceScore >= lowAdherenceThreshold && todayPlan != null) {
+      // Milestone topics count as studied only when the whole day's target
+      // was met. A partial day (>= 50% used to take this branch) cannot tell
+      // which of the planned topics were actually studied, yet it marked all
+      // of them completed; requiring full adherence never over-credits.
+      if (adherenceScore >= 1.0 && todayPlan != null) {
         final completedTopicIds = todayPlan.priorityTopics
             .map((t) => t.topicId)
             .toList();
@@ -870,21 +899,32 @@ class PersonalLearningPlanService {
         bool changed = false;
         final updatedMilestones = roadmap.milestones.map((m) {
           if (m.isCompleted) return m;
-          final hasAny = completedTopicIds.any((id) => m.topicsCovered.contains(id));
-          if (hasAny) {
-            changed = true;
-            return m.copyWith(isCompleted: true);
-          }
-          return m;
+          final covered = m.topicsCovered.where(completedTopicIds.contains).length;
+          if (covered == 0) return m;
+          final progress = covered / m.topicsCovered.length;
+          final isCompleted = covered == m.topicsCovered.length;
+          // One covered topic used to complete the whole milestone; only
+          // record forward progress, and complete it when every covered
+          // topic is done.
+          if (!isCompleted && progress <= m.progress) return m;
+          changed = true;
+          return m.copyWith(progress: progress, isCompleted: isCompleted);
         }).toList();
         if (changed) {
           final completedCount = updatedMilestones.where((m) => m.isCompleted).length;
           final newPercentage = (completedCount / updatedMilestones.length * 100);
-          await _roadmapRepository.saveRoadmap(roadmap.copyWith(
+          final saveResult = await _roadmapRepository.saveRoadmap(roadmap.copyWith(
             milestones: updatedMilestones,
             completionPercentage: newPercentage,
             status: newPercentage >= 100 ? 'completed' : roadmap.status,
           ));
+          if (saveResult.isFailure) {
+            _logger.w(
+                'Failed to save roadmap ${roadmap.id} after milestone update',
+                saveResult.error);
+            return Result.failure(
+                saveResult.error ?? 'Failed to save roadmap');
+          }
         }
       }
       return Result.success(null);

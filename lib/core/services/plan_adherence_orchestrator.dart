@@ -97,6 +97,20 @@ class PlanAdherenceOrchestrator {
 
       final lowDaysResult = await _adherenceRepository.getConsecutiveLowAdherenceDays(studentId);
       final avgAdherenceResult = await _adherenceRepository.getAverageAdherence(studentId);
+      // A failed read is not "zero low days / zero percent": that maps to
+      // requiresRegeneration: false and silently turns the safety net off.
+      if (lowDaysResult.isFailure) {
+        _logger.w('checkAdherence failed to read consecutive low adherence days',
+            lowDaysResult.error);
+        return Result.failure(
+            lowDaysResult.error ?? 'Failed to read consecutive low adherence days');
+      }
+      if (avgAdherenceResult.isFailure) {
+        _logger.w('checkAdherence failed to read average adherence',
+            avgAdherenceResult.error);
+        return Result.failure(
+            avgAdherenceResult.error ?? 'Failed to read average adherence');
+      }
       final lowDays = lowDaysResult.data ?? 0;
       final avgAdherence = avgAdherenceResult.data ?? 0.0;
       final missedMinutes =

@@ -20,6 +20,7 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
   final List<PlanAdherenceModel> _storage = [];
   bool failOnInit = false;
   bool failOnGetAverage = false;
+  bool failOnConsecutiveLowDays = false;
 
   @override
   Future<Result<void>> init() async {
@@ -48,6 +49,9 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
 
   @override
   Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = lowAdherenceThreshold}) async {
+    if (failOnConsecutiveLowDays) {
+      return Result.failure('low days read failed');
+    }
     final metrics = _storage.where((m) => m.studentId == studentId).toList();
     if (metrics.isEmpty) return Result.success(0);
     // Mirror of the real implementation: one mean score per calendar
@@ -335,6 +339,28 @@ void main() {
         final result = await adapter.checkAdherence('student-1');
 
         expect(result.isFailure, true);
+      });
+
+      test('returns failure instead of on-track when low-days read fails',
+          () async {
+        // A failed read used to become lowDays = 0, i.e. "no deviation":
+        // indistinguishable from genuinely good adherence.
+        adherenceRepo.failOnConsecutiveLowDays = true;
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isFailure, true);
+        expect(result.error, 'low days read failed');
+      });
+
+      test('returns failure instead of 0% when average adherence read fails',
+          () async {
+        adherenceRepo.failOnGetAverage = true;
+
+        final result = await adapter.checkAdherence('student-1');
+
+        expect(result.isFailure, true);
+        expect(result.error, 'adherence avg read failed');
       });
 
       test('succeeds when unused plan repository cannot open (#964)', () async {
