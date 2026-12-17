@@ -590,8 +590,9 @@ void main() {
       await Hive.close();
       try {
         await Directory(hivePath).delete(recursive: true);
-      } catch (_) {
+      } catch (e, stack) {
         // Best-effort temp cleanup.
+        printOnFailure('Failed to delete temp Hive directory: $e\n$stack');
       }
     });
 
