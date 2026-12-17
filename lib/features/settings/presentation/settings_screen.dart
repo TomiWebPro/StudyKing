@@ -1449,6 +1449,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       if (pickResult == null || pickResult.files.isEmpty) return;
       final filePath = pickResult.files.single.path;
       if (filePath == null) return;
+      // The picker can stay pending arbitrarily long; the screen may have
+      // been popped while it was open, so `ref` is no longer usable here.
+      if (!mounted) return;
 
       final backupService = ref.read(dataBackupServiceProvider);
       var result = await backupService.restoreData(filePath);

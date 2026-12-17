@@ -7632,6 +7632,12 @@ abstract class AppLocalizations {
   /// **'{topicId}, {time}{completedSuffix}'**
   String lessonTimeStatus(String topicId, String time, String completedSuffix);
 
+  /// Date and time of a lesson row, shared by upcoming and missed lessons
+  ///
+  /// In en, this message translates to:
+  /// **'{date}, {time}'**
+  String lessonDateTime(String date, String time);
+
   /// AppBar title combining practice mode and subject name
   ///
   /// In en, this message translates to:
