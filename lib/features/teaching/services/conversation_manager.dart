@@ -924,6 +924,24 @@ class ConversationManager {
       );
     }
 
+    // #2110: a score outside 0..1 must never decide correctness, mastery or
+    // SM-2. fromJson normalizes/rejects the LLM boundary, but a result
+    // constructed directly (future evaluator, fake, cached value) could
+    // still arrive out of range: record it as unevaluable with the neutral
+    // placeholder instead of grading it.
+    if (!result.score.isFinite || result.score < 0 || result.score > 1) {
+      _logger.w(
+        'Exercise evaluator returned out-of-range score ${result.score}; '
+        'treating the answer as unevaluable',
+      );
+      evaluable = false;
+      final l10n = lookupAppLocalizations(Locale(localeName));
+      result = EvaluationResult(
+        score: 0.5,
+        explanation: l10n.couldNotEvaluateAnswer,
+      );
+    }
+
     lastEvaluationResult = result;
     _recordEvaluatedExercise(content, result, evaluable: evaluable);
 

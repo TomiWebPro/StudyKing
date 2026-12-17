@@ -176,6 +176,7 @@ class ControllableStreamLlmService extends LlmService {
 class FakeExerciseEvaluator extends ExerciseEvaluator {
   bool shouldThrow = false;
   bool shouldReturnFailure = false;
+  double? forcedScore;
   final List<String> recordedQuestions = [];
 
   FakeExerciseEvaluator()
@@ -197,6 +198,11 @@ class FakeExerciseEvaluator extends ExerciseEvaluator {
     recordedQuestions.add(question);
     if (shouldThrow) throw Exception('Simulated evaluator error');
     if (shouldReturnFailure) return Result.failure('Simulated evaluator failure');
+    if (forcedScore != null) {
+      return Result.success(
+        EvaluationResult(score: forcedScore!, explanation: 'Forced score.'),
+      );
+    }
     final lower = studentAnswer.toLowerCase();
     if (lower.contains('correct') || lower.contains('right') || lower.contains('yes')) {
       return Result.success(EvaluationResult(score: 0.9, explanation: 'Correct answer.'));
@@ -701,6 +707,20 @@ void main() {
 
         expect(manager.evaluatedExercises, hasLength(1));
         expect(manager.evaluatedExercises.last.evaluable, isFalse);
+      });
+
+      test('marks an out-of-range evaluator score as unevaluable (#2110)',
+          () async {
+        await manager.sendMessage('Hello').toList();
+        manager.phase = ConversationPhase.exercise;
+        exerciseEvaluator.forcedScore = 85;
+
+        await manager.sendMessage('answer').toList();
+
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.evaluatedExercises.last.evaluable, isFalse);
+        expect(manager.evaluatedExercises.last.result.score, equals(0.5));
+        expect(manager.lastEvaluationResult!.score, equals(0.5));
       });
 
       test('marks graded exercises evaluable', () async {

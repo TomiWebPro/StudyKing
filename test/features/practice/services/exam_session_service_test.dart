@@ -818,7 +818,8 @@ void main() {
     test('returns success with list (empty when no data)', () async {
       final box = await Hive.openBox('exam_results');
       await box.clear();
-      final result = await ExamSessionService.getSavedExamResults();
+      final result =
+          await ExamSessionService.getSavedExamResults(studentId: 'student-a');
       expect(result.isSuccess, isTrue);
       expect(result.data, isA<List<Map<String, dynamic>>>());
       expect(result.data, isEmpty);
@@ -829,7 +830,8 @@ void main() {
       final box = await Hive.openBox('exam_results');
       await box.clear();
       await box.put('corrupt', 'not_a_map');
-      final result = await ExamSessionService.getSavedExamResults();
+      final result =
+          await ExamSessionService.getSavedExamResults(studentId: 'student-a');
       expect(result.isFailure, isTrue);
       expect(result.error, isNotNull);
       expect(result.data, isNull);
@@ -840,12 +842,63 @@ void main() {
       final box = await Hive.openBox('exam_results');
       await box.clear();
       await box.put('bad', 12345);
-      final failureResult = await ExamSessionService.getSavedExamResults();
+      final failureResult =
+          await ExamSessionService.getSavedExamResults(studentId: 'student-a');
       expect(failureResult.isFailure, isTrue);
       final successEmpty = Result.success(<Map<String, dynamic>>[]);
       expect(successEmpty.isSuccess, isTrue);
       expect(failureResult.isSuccess, isFalse);
       expect(successEmpty.isFailure, isFalse);
+      await box.clear();
+    });
+
+    test('lists only the current student exams (#2111)', () async {
+      final box = await Hive.openBox('exam_results');
+      await box.clear();
+      await box.put('exam_a1', {
+        'id': 'exam_a1',
+        'studentId': 'student-a',
+        'result': {'startTime': '2026-06-01T10:00:00.000'},
+      });
+      await box.put('exam_b1', {
+        'id': 'exam_b1',
+        'studentId': 'student-b',
+        'result': {'startTime': '2026-06-02T10:00:00.000'},
+      });
+      await box.put('exam_a2', {
+        'id': 'exam_a2',
+        'studentId': 'student-a',
+        'result': {'startTime': '2026-06-03T10:00:00.000'},
+      });
+
+      final resultA =
+          await ExamSessionService.getSavedExamResults(studentId: 'student-a');
+      final resultB =
+          await ExamSessionService.getSavedExamResults(studentId: 'student-b');
+
+      expect(resultA.data!.map((e) => e['id']), ['exam_a2', 'exam_a1']);
+      expect(resultB.data!.map((e) => e['id']), ['exam_b1']);
+      await box.clear();
+    });
+
+    test('legacy entries without a studentId are not attributed to anyone (#2111)',
+        () async {
+      final box = await Hive.openBox('exam_results');
+      await box.clear();
+      await box.put('exam_legacy', {
+        'id': 'exam_legacy',
+        'result': {'startTime': '2026-06-01T10:00:00.000'},
+      });
+
+      final result =
+          await ExamSessionService.getSavedExamResults(studentId: 'student-a');
+
+      expect(result.isSuccess, isTrue);
+      expect(
+        result.data,
+        isEmpty,
+        reason: 'an entry with no recorded owner cannot be shown to every student',
+      );
       await box.clear();
     });
 
@@ -860,10 +913,12 @@ void main() {
       var box = await Hive.openBox('exam_results');
       await box.put('exam_old', {
         'id': 'exam_old',
+        'studentId': 'student-a',
         'result': {'startTime': '2026-06-01T10:00:00.000', 'accuracy': 50.0},
       });
       await box.put('exam_new', {
         'id': 'exam_new',
+        'studentId': 'student-a',
         'result': {'startTime': '2026-07-01T10:00:00.000', 'accuracy': 80.0},
       });
       // Close and reopen so Hive deserialises the values from disk as
@@ -872,7 +927,8 @@ void main() {
       await box.close();
       box = await Hive.openBox('exam_results');
 
-      final result = await ExamSessionService.getSavedExamResults();
+      final result =
+          await ExamSessionService.getSavedExamResults(studentId: 'student-a');
 
       expect(result.isSuccess, isTrue);
       expect(result.data, hasLength(2));
@@ -884,6 +940,48 @@ void main() {
         ['exam_new', 'exam_old'],
         reason: 'newest exam first',
       );
+      await box.clear();
+    });
+
+    test('finishExam persists the owning studentId with the result (#2111)',
+        () async {
+      final box = await Hive.openBox('exam_results');
+      await box.clear();
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      service.startExam(
+        const ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1'),
+      );
+      final finish = await service.finishExam(
+        config: const ExamConfig(
+          durationMinutes: 30,
+          questionCount: 1,
+          subjectId: 'sub1',
+        ),
+        questionResults: [
+          ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100,
+          ),
+        ],
+      );
+      expect(finish.isSuccess, isTrue);
+
+      final mine = await ExamSessionService.getSavedExamResults(
+        studentId: 'test-student',
+      );
+      final other = await ExamSessionService.getSavedExamResults(
+        studentId: 'another-student',
+      );
+
+      expect(mine.data, hasLength(1));
+      expect(mine.data!.single['studentId'], 'test-student');
+      expect(other.data, isEmpty);
+      service.dispose();
       await box.clear();
     });
 

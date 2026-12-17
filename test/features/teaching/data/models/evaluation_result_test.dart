@@ -80,12 +80,46 @@ void main() {
 
     test('fromJson handles int values for score and partialCredit', () {
       final result = EvaluationResult.fromJson({
-        'score': 8,
+        'score': 1,
         'explanation': 'Int score',
         'partialCredit': 2,
       });
-      expect(result.score, 8.0);
+      expect(result.score, 1.0);
       expect(result.partialCredit, 2.0);
+    });
+
+    test('fromJson normalizes a 0-100 percentage score to 0..1 (#2110)', () {
+      final result = EvaluationResult.fromJson({
+        'score': 85,
+        'explanation': 'Model answered on a percentage scale.',
+      });
+      expect(result.score, 0.85);
+    });
+
+    test('fromJson normalizes 100 to 1.0 (#2110)', () {
+      final result = EvaluationResult.fromJson({'score': 100});
+      expect(result.score, 1.0);
+    });
+
+    test('fromJson rejects a negative score (#2110)', () {
+      expect(
+        () => EvaluationResult.fromJson({'score': -1}),
+        throwsFormatException,
+      );
+    });
+
+    test('fromJson rejects a score above 100 (#2110)', () {
+      expect(
+        () => EvaluationResult.fromJson({'score': 150}),
+        throwsFormatException,
+      );
+    });
+
+    test('fromJson keeps valid 0..1 scores unchanged (#2110)', () {
+      for (final value in <num>[0, 0.0, 0.25, 0.5, 1, 1.0]) {
+        final result = EvaluationResult.fromJson({'score': value});
+        expect(result.score, value.toDouble(), reason: 'score $value');
+      }
     });
 
     test('fromJson handles int values in conceptBreakdown', () {

@@ -398,7 +398,7 @@ class ExamSessionService {
         return Result.failure(saveResult.error ?? 'Failed to save exam session');
       }
 
-      final examSaveResult = await _saveExamResult(result);
+      final examSaveResult = await _saveExamResult(result, studentId);
       if (examSaveResult.isFailure) {
         _logger.w('Failed to save exam result', examSaveResult.error);
         return Result.failure(examSaveResult.error ?? 'Failed to save exam result');
@@ -411,7 +411,17 @@ class ExamSessionService {
     }
   }
 
-  static Future<Result<List<Map<String, dynamic>>>> getSavedExamResults() async {
+  /// One student's saved exam results, newest first.
+  ///
+  /// The box is shared by every profile (#2111): the student id can change
+  /// or be restored/remapped, so an unfiltered read mixes another student's
+  /// exams into the history dialog. Entries saved before the owner was
+  /// persisted carry no `studentId`; they cannot be attributed and are
+  /// omitted rather than shown to every student (same boundary as the
+  /// per-student session reads in [SessionRepository]).
+  static Future<Result<List<Map<String, dynamic>>>> getSavedExamResults({
+    required String studentId,
+  }) async {
     try {
       final box = await HiveInitializer.box<dynamic>(HiveBoxNames.examResults);
       // Hive rebuilds stored maps as Map<dynamic, dynamic> after an app
@@ -427,6 +437,8 @@ class ExamSessionService {
           return Result.failure('Corrupted exam result entry');
         }
         final entry = Map<String, dynamic>.from(value);
+        final ownerId = entry['studentId'];
+        if (ownerId is! String || ownerId != studentId) continue;
         final result = entry['result'];
         if (result is Map) {
           entry['result'] = Map<String, dynamic>.from(result);
@@ -453,12 +465,19 @@ class ExamSessionService {
     }
   }
 
-  Future<Result<void>> _saveExamResult(ExamResult result) async {
+  Future<Result<void>> _saveExamResult(
+    ExamResult result,
+    String studentId,
+  ) async {
     try {
       final box = await HiveInitializer.box<dynamic>(HiveBoxNames.examResults);
       final id = 'exam_${result.startTime.millisecondsSinceEpoch}';
       final data = <String, dynamic>{
         'id': id,
+        // Persist the owner so a student-id change/restore cannot leak this
+        // exam into another student's history (#2111). The backup restore
+        // remaps a top-level studentId to the current id.
+        'studentId': studentId,
         'result': result.toJson(),
         'questionResults': result.questionResults.map((qr) => qr.toJson()).toList(),
         'questionIds': result.questionResults.map((qr) => qr.question.id).toList(),
