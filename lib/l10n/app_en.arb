@@ -4307,6 +4307,22 @@
   "@planAdjustmentTitle": {
     "description": "Action title for plan adjustment suggestion"
   },
+  "createPlanActionTitle": "Create study plan",
+  "@createPlanActionTitle": {
+    "description": "Action title for a mentor-proposed study plan awaiting UI confirmation"
+  },
+  "createPlanActionDetail": "A {days}-day plan for {course}",
+  "@createPlanActionDetail": {
+    "description": "Details of a mentor-proposed study plan in the pending actions list",
+    "placeholders": {
+      "course": { "type": "String" },
+      "days": { "type": "int" }
+    }
+  },
+  "planChangedSinceProposal": "The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.",
+  "@planChangedSinceProposal": {
+    "description": "Rejection shown when the active plan differs from the one a pending action was proposed against"
+  },
   "actionNeeded": "Action needed",
   "@actionNeeded": {
     "description": "Fallback action title"

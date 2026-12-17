@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
@@ -1502,6 +1503,51 @@ class PlannerService {
         );
         return Result.failure(claimResult.error);
       }
+
+      // This method is the student's explicit UI confirmation event (the
+      // Planner's Pending Actions accept button), so this is where a
+      // create-plan proposal reconciles the plan it was bound to (#2781/#166):
+      // re-read the active plan and reject the action when it changed. Tool
+      // results never carry a consumable token, so nothing else can commit
+      // the proposal.
+      if (action.actionType == PendingActionType.createPlan.name) {
+        final l10n = lookupAppLocalizations(Locale(_localeName));
+        final expected =
+            action.payload['expectedActivePlanId']?.toString().trim() ?? '';
+        await planContextRepo.init();
+        final activeResult = await planContextRepo.getActivePlanId(studentId);
+        if (activeResult.isFailure) {
+          _logger.w(
+            'Failed to re-read the active plan for pending action $actionId',
+            activeResult.error,
+          );
+          // Nothing was created: allow a retry once the plan store is readable.
+          final revertResult = await pendingActionRepo.markPending(actionId);
+          if (revertResult.isFailure) {
+            _logger.w(
+              'Failed to revert pending action $actionId to pending after unreadable active plan',
+              revertResult.error,
+            );
+          }
+          return Result.failure(activeResult.error);
+        }
+        final current = activeResult.data?.trim() ?? '';
+        if (current != expected) {
+          _logger.w(
+            'Active plan changed since the proposal '
+            '("$expected" -> "$current"); rejecting pending action $actionId',
+          );
+          final rejectResult = await pendingActionRepo.markRejected(actionId);
+          if (rejectResult.isFailure) {
+            _logger.w(
+              'Failed to mark pending action $actionId rejected after plan change',
+              rejectResult.error,
+            );
+          }
+          return Result.failure(l10n.planChangedSinceProposal);
+        }
+      }
+
       final executedResult = await actionExecutor.execute(
           action.copyWith(status: 'executing'));
       if (executedResult.isFailure) {

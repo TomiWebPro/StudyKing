@@ -3317,6 +3317,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get planAdjustmentTitle => 'Plan adjustment suggested';
 
   @override
+  String get createPlanActionTitle => 'Create study plan';
+
+  @override
+  String createPlanActionDetail(String course, int days) {
+    return 'A $days-day plan for $course';
+  }
+
+  @override
+  String get planChangedSinceProposal =>
+      'The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.';
+
+  @override
   String get actionNeeded => 'Action needed';
 
   @override
