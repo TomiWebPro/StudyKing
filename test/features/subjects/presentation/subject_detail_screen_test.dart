@@ -15,6 +15,7 @@ import 'package:studyking/features/subjects/data/repositories/subject_repository
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/subjects/presentation/subject_detail_screen.dart';
+import 'package:studyking/features/subjects/services/subject_deletion_service.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_stats_tab.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/locale_switch_harness.dart';
@@ -55,6 +56,18 @@ class _FakeSubjectsNotifier extends SubjectsRepositoryNotifier {
   Future<SubjectRepository> build() async {
     buildCount++;
     return _repo;
+  }
+}
+
+class _FakeSubjectDeletionService implements SubjectDeletionService {
+  int calls = 0;
+  bool shouldFail = false;
+
+  @override
+  Future<Result<void>> deleteDependents(Subject subject) async {
+    calls++;
+    if (shouldFail) return Result.failure('Hive write failed');
+    return Result.success(null);
   }
 }
 
@@ -256,7 +269,13 @@ Widget _buildTestAppWithSubjectRepo(SubjectRepository subjectRepo) {
   );
 }
 
+final _deletionService = _FakeSubjectDeletionService();
+
 void main() {
+  setUp(() {
+    _deletionService.calls = 0;
+    _deletionService.shouldFail = false;
+  });
   group('SubjectDetailScreen', () {
     testWidgets('renders subject name in sliver header', (tester) async {
       await tester.pumpWidget(_buildTestApp());
@@ -544,6 +563,7 @@ void main() {
             navigatorObservers: [observer],
             onGenerateRoute: _testRoute,
             home: SubjectDetailScreen(
+              deletionService: _deletionService,
               subject: Subject(
                 id: 'test-id', name: 'Mathematics',
                 color: '#2196F3', topicIds: [],
@@ -579,6 +599,71 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
 
       expect((await subjectRepo.get('test-id')).data, isNull);
+      expect(_deletionService.calls, 1);
+    });
+
+    testWidgets('delete keeps the subject when dependent cleanup fails',
+        (tester) async {
+      _deletionService.shouldFail = true;
+      final subjectRepo = _FakeSubjectRepository();
+      subjectRepo.addSubject(Subject(
+        id: 'test-id',
+        name: 'Mathematics',
+        color: '#2196F3',
+      ));
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            subjectsRepositoryProvider.overrideWith(() => _FakeSubjectsNotifier(subjectRepo)),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            navigatorObservers: [observer],
+            onGenerateRoute: _testRoute,
+            home: SubjectDetailScreen(
+              deletionService: _deletionService,
+              subject: Subject(
+                id: 'test-id', name: 'Mathematics',
+                color: '#2196F3', topicIds: [],
+                createdAt: DateTime(2024, 1, 1),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final iconButtons = find.byType(IconButton);
+      IconButton? moreVert;
+      for (final el in iconButtons.evaluate()) {
+        final btn = el.widget as IconButton;
+        if (btn.icon is Icon && (btn.icon as Icon).icon == Icons.more_vert) {
+          moreVert = btn;
+          break;
+        }
+      }
+
+      moreVert!.onPressed!.call();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.tap(find.text('Delete Subject'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.tap(find.text('Delete'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // The cleanup failure must surface as an error and leave the subject
+      // in place instead of deleting it with its data still behind (#1322).
+      expect(_deletionService.calls, 1);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(observer.poppedRoutes.whereType<PageRoute>(), isEmpty);
+      expect((await subjectRepo.get('test-id')).data, isNotNull);
     });
 
     testWidgets('upload content in bottom sheet navigates to upload', (tester) async {
@@ -898,6 +983,7 @@ void main() {
             supportedLocales: AppLocalizations.supportedLocales,
             onGenerateRoute: _testRoute,
             home: SubjectDetailScreen(
+              deletionService: _deletionService,
               subject: Subject(
                 id: 'test-id', name: 'Mathematics',
                 color: '#2196F3', topicIds: [],
@@ -952,6 +1038,7 @@ void main() {
             navigatorObservers: [observer],
             onGenerateRoute: _testRoute,
             home: SubjectDetailScreen(
+              deletionService: _deletionService,
               subject: Subject(
                 id: 'test-id', name: 'Mathematics',
                 color: '#2196F3', topicIds: [],

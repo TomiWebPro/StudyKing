@@ -73,15 +73,22 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
     try {
       final repo = ref.read(lessonRepositoryProvider);
       final lessonResult = await repo.get(widget.args.lessonId);
-      if (mounted) {
-        setState(() {
-          _lesson = lessonResult.data;
-          _recap = null;
-          _loadError = false;
-        });
-        _loadRecap(lessonResult.data?.id);
-        _startTimer();
+      if (!mounted) return;
+      // Repository.get reports Hive failures as Result.failure (it does not
+      // throw), so discarding the Result left the screen on a skeleton
+      // forever with no retry (#1321).
+      if (lessonResult.isFailure) {
+        _logger.w('Failed to load lesson ${widget.args.lessonId}', lessonResult.error);
+        setState(() => _loadError = true);
+        return;
       }
+      setState(() {
+        _lesson = lessonResult.data;
+        _recap = null;
+        _loadError = false;
+      });
+      _loadRecap(lessonResult.data?.id);
+      _startTimer();
     } catch (e) {
       if (mounted) {
         setState(() => _loadError = true);

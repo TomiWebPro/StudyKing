@@ -77,12 +77,14 @@ class _FakeLessonRecapService extends LessonRecapService {
 class _FakeLessonRepository extends LessonRepository {
   final List<Lesson> _lessons;
   bool shouldThrow = false;
+  bool shouldFail = false;
 
   _FakeLessonRepository({List<Lesson>? lessons}) : _lessons = lessons ?? [];
 
   @override
   Future<Result<Lesson?>> get(String id) async {
     if (shouldThrow) throw Exception('Simulated DB error');
+    if (shouldFail) return Result.failure('Hive read failed');
     return Result.success(_lessons.where((l) => l.id == id).firstOrNull);
   }
 
@@ -598,6 +600,38 @@ void main() {
       expect(find.text('Retry'), findsAtLeastNWidgets(1));
       expect(find.byType(OutlinedButton), findsOneWidget);
       expect(find.byType(FilledButton), findsOneWidget);
+    });
+
+    testWidgets(
+        'shows error with retry when the lesson read returns Result.failure (#1321)',
+        (tester) async {
+      final repo = _FakeLessonRepository(lessons: [_createLesson(title: 'Recovered')])
+        ..shouldFail = true;
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        repo: repo,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // A failed read must not masquerade as "still loading".
+      expect(find.byType(CardListSkeleton), findsNothing);
+      expect(
+        find.text(
+            'Failed to load lesson. Please check your connection and try again.'),
+        findsOneWidget,
+      );
+      expect(find.text('Retry'), findsAtLeastNWidgets(1));
+
+      repo.shouldFail = false;
+      await tester.tap(find.text('Retry').first);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Recovered'), findsOneWidget);
     });
 
     testWidgets('Go Back on error screen navigates back', (tester) async {
