@@ -685,7 +685,9 @@ void main() {
 
         final job = service.jobs.first;
         // Job failed and was retried (is pending for retry).
+        expect(job.retryAt, isNotNull);
         service.cancelJob(job.id);
+        expect(job.retryAt, isNull);
 
         expect(job.isCancelled, isTrue);
         // The job does not own an in-flight pipeline run, so the shared
@@ -1178,6 +1180,33 @@ void main() {
           printOnFailure('Failed to delete temp Hive directory: $e\n$stack');
         }
       }
+    });
+
+    test('cancel removes only the matching deferred task (#354)', () async {
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      await executor.init();
+      final pipeline = FakeContentPipeline();
+      final service = BulkIngestionService(pipeline: pipeline, idleExecutor: executor);
+      await service.init();
+      final jobs = await service.enqueueBulk(
+        files: [
+          for (final name in ['a', 'b'])
+            BulkUploadFile(filePath: '/test/$name.pdf', fileName: '$name.pdf',
+                title: name, sourceType: SourceType.pdf),
+        ],
+        studentId: 's', classificationModelId: 'c',
+        summarizationModelId: 'm', generationModelId: 'g',
+      );
+      expect(executor.queuedTasks, hasLength(2));
+      expect(service.cancelJob(jobs.first.id).isSuccess, isTrue);
+      expect(executor.queuedTasks.single.jobId, jobs.last.id);
+      expect(pipeline.callCount, 0);
+      service.dispose();
+      await service.persistenceComplete;
+      final saved = Hive.box(HiveBoxNames.bulkIngestionJobs).get(jobs.first.id);
+      expect(saved['status'], 'cancelled');
+      executor.dispose();
+      await executor.persistenceComplete;
     });
 
     for (final reject in [false, true]) {

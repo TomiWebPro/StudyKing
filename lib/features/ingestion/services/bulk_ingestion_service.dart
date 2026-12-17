@@ -289,6 +289,7 @@ class BulkIngestionService extends ChangeNotifier {
   /// the job (#484): cancelling one job never aborts another job's run or a
   /// foreground upload sharing the same [ContentPipeline] singleton.
   final Map<String, PipelineCancelToken> _runningRunTokens = {};
+  final _retryTimers = <String, Timer>{};
 
   /// Completes once every box save scheduled so far has finished.
   @visibleForTesting
@@ -346,7 +347,7 @@ class BulkIngestionService extends ChangeNotifier {
           _jobs.add(job);
           // A crash during backoff can leave no idle task to reconstruct (#485).
           if (job.isPending && job.retryAt != null) {
-            unawaited(_resumeRetry(job));
+            _scheduleRetry(job);
           }
           knownIds.add(job.id);
           restoredCount++;
@@ -601,7 +602,7 @@ class BulkIngestionService extends ChangeNotifier {
         '(attempt ${job.retryCount}/$maxRetries)',
       );
       job.retryAt = DateTime.now().add(Duration(seconds: delaySeconds));
-      unawaited(_resumeRetry(job));
+      _scheduleRetry(job);
     } else {
       job.status = BulkJobStatus.failed;
       job.completedAt = DateTime.now();
@@ -610,10 +611,17 @@ class BulkIngestionService extends ChangeNotifier {
     }
   }
 
+  void _scheduleRetry(BulkIngestionJob job) {
+    if (_disposed) return;
+    _retryTimers.remove(job.id)?.cancel();
+    _retryTimers[job.id] = Timer(job.retryAt!.difference(DateTime.now()), () {
+      _retryTimers.remove(job.id);
+      unawaited(_resumeRetry(job));
+    });
+  }
+
   Future<void> _resumeRetry(BulkIngestionJob job) async {
     try {
-      final delay = job.retryAt!.difference(DateTime.now());
-      if (delay > Duration.zero) await Future<void>.delayed(delay);
       await _idleExecutor.ready;
       if (_disposed || !job.isPending || job.retryAt == null) return;
       // The executor may have persisted the retry just before shutdown.
@@ -680,6 +688,14 @@ class BulkIngestionService extends ChangeNotifier {
     if (job.isCancelled || job.isCompleted) return Result.success(null);
 
     job.status = BulkJobStatus.cancelled;
+    // Remove this job's deferred work as well as its durable retry marker (#354).
+    job.retryAt = null;
+    _retryTimers.remove(job.id)?.cancel();
+    for (final task in _idleExecutor.queuedTasks) {
+      if (task.jobId == job.id && task.feature == PrepCategory.pdfIngestion.taskTypeKey) {
+        _idleExecutor.cancelQueuedTask(task.id);
+      }
+    }
     job.completedAt = DateTime.now();
     job.description = 'Cancelled';
     // Only signal the run that owns this job; its token aborts exactly that
@@ -725,6 +741,10 @@ class BulkIngestionService extends ChangeNotifier {
     // made just before dispose are captured.
     _saveChain = _saveChain.then((_) => _saveJobsToBox());
     _disposed = true;
+    for (final timer in _retryTimers.values) {
+      timer.cancel();
+    }
+    _retryTimers.clear();
     // NOTE (#840): `_idleExecutor` is the shared executor owned by
     // `idleExecutorProvider`, which creates and disposes it. This service
     // is rebuilt whenever the pipeline it watches is rebuilt (e.g. on a
