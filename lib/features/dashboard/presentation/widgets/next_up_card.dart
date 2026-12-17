@@ -17,7 +17,7 @@ final dashboardUpcomingLessonsProvider =
     FutureProvider.family<List<Session>, String>((ref, studentId) async {
   final plannerService = ref.watch(plannerServiceProvider);
   final result = await plannerService.getScheduledLessons();
-  return result.data ?? [];
+  return (result.data ?? <Session>[]).where((s) => s.studentId == studentId).toList();
 });
 
 final dashboardWeakTopicsProvider =
