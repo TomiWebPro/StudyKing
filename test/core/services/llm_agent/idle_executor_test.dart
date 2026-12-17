@@ -1766,8 +1766,9 @@ void main() {
       if (hivePath.isNotEmpty) {
         try {
           await Directory(hivePath).delete(recursive: true);
-        } catch (_) {
+        } catch (e, stack) {
           // Best-effort cleanup.
+          printOnFailure('Failed to delete temp Hive directory: $e\n$stack');
         }
       }
     });

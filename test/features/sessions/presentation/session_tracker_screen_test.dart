@@ -271,6 +271,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows loading indicator initially', (tester) async {
@@ -566,6 +567,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('calculates streak for consecutive days', (tester) async {
@@ -731,6 +733,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('skip creates session with zero stats', (tester) async {
@@ -766,6 +769,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets(
@@ -839,6 +843,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows subject names for the per-subject study time',
@@ -894,6 +899,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows current session after start', (tester) async {
@@ -915,6 +921,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('disposes without error', (tester) async {
@@ -949,6 +956,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('end session does not crash when plan/mastery services unavailable', (tester) async {
@@ -977,6 +985,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows validation error for non-numeric input', (tester) async {
@@ -1078,6 +1087,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('double tap on End persists exactly one session', (tester) async {
