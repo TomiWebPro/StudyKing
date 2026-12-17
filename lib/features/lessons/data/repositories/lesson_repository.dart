@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
@@ -9,6 +11,11 @@ import 'package:studyking/core/utils/logger.dart';
 class LessonRepository extends Repository<Lesson> {
   LessonRepository() : super(boxName: HiveBoxNames.lessons);
   static final Logger _logger = const Logger('LessonRepository');
+
+  /// Per-lesson write chains: `addBlock` is a read-modify-write of the whole
+  /// [Lesson], so overlapping appends must be serialized or the later save
+  /// overwrites the earlier block list with a stale copy (lost update).
+  static final Map<String, Future<void>> _writeChains = {};
 
   Future<void> init() async {
     await openBox(HiveBoxNames.lessons);
@@ -79,21 +86,32 @@ class LessonRepository extends Repository<Lesson> {
   }
 
   Future<Result<void>> addBlock(LessonBlock block) async {
+    final lessonId = block.lessonId;
+    final previous = _writeChains[lessonId];
+    final completer = Completer<void>();
+    _writeChains[lessonId] = completer.future;
     try {
-      final lessonResult = await get(block.lessonId);
+      if (previous != null) await previous;
+      final lessonResult = await get(lessonId);
       if (lessonResult.isFailure) {
         return Result.failure(lessonResult.error);
       }
       final lesson = lessonResult.data;
       if (lesson == null) {
-        return Result.failure('Lesson_not_found: ${block.lessonId}');
+        return Result.failure('Lesson_not_found: $lessonId');
       }
       final updated = lesson.copyWith(blocks: [...lesson.blocks, block]);
-      final saved = await save(lesson.id, updated);
-      return saved;
+      return await save(lesson.id, updated);
     } catch (e) {
       _logger.w('Error adding block to lesson', e);
       return Result.failure(e.toString());
+    } finally {
+      // Always release the next append in the chain, even on failure, and
+      // drop the entry once no one is queued behind this write.
+      completer.complete();
+      if (identical(_writeChains[lessonId], completer.future)) {
+        _writeChains.remove(lessonId);
+      }
     }
   }
 

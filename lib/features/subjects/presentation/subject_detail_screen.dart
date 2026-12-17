@@ -14,6 +14,7 @@ import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart';
 import 'package:studyking/core/utils/label_helpers.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -471,7 +472,11 @@ class _SubjectSourcesTab extends ConsumerStatefulWidget {
 
 class _SubjectSourcesTabState extends ConsumerState<_SubjectSourcesTab> {
   static final Logger _logger = const Logger('SubjectDetailScreen.SubjectSourcesTab');
-  SourceRepository get _sourceRepo => widget.sourceRepository ?? SourceRepository();
+  // One repository instance for the whole tab lifetime; falls back to the
+  // shared ingestion provider instead of constructing a new repository on
+  // every access.
+  late final SourceRepository _sourceRepo =
+      widget.sourceRepository ?? ref.read(ingestionSourceRepositoryProvider);
   List<_SourceItem> _items = [];
   bool _isLoading = true;
   bool _loadFailed = false;
