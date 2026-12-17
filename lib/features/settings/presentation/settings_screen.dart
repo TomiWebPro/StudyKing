@@ -1,4 +1,3 @@
-import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -68,7 +67,8 @@ import 'package:studyking/core/providers/study_progress_provider.dart' show stud
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
 import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
 import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorServiceProvider;
-import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, llmUsageRevisionProvider, backupApiKeyProvider, backupModelProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, llmUsageRevisionProvider;
+import 'package:studyking/features/settings/presentation/llm_config_reset.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
@@ -621,20 +621,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   Widget _buildHealthTile(AppLocalizations l10n, SettingsBox settings) {
+    // lastConnectionTestMs now stores the measured latency of the last
+    // successful test, so it can be rendered directly (#1372).
     final hasBeenTested = settings.lastConnectionTestMs > 0;
     final hasError = settings.lastLlmError.isNotEmpty;
     final cs = Theme.of(context).colorScheme;
-    final healthColor = hasBeenTested
-        ? (hasError ? cs.error : cs.primary)
-        : cs.onSurfaceVariant;
-    final healthIcon = hasBeenTested
-        ? (hasError ? Icons.error_outline : Icons.check_circle)
-        : Icons.help_outline;
-    final healthLabel = hasBeenTested
-        ? (hasError
-            ? l10n.errorOccurred
-            : l10n.connectionSuccessful(0))
-        : l10n.notTested;
+    final healthColor = hasError
+        ? cs.error
+        : hasBeenTested
+            ? cs.primary
+            : cs.onSurfaceVariant;
+    final healthIcon = hasError
+        ? Icons.error_outline
+        : hasBeenTested
+            ? Icons.check_circle
+            : Icons.help_outline;
+    final healthLabel = hasError
+        ? l10n.errorOccurred
+        : hasBeenTested
+            ? l10n.connectionSuccessful(settings.lastConnectionTestMs)
+            : l10n.notTested;
 
     return ListTile(
       leading: Icon(healthIcon, color: healthColor),
@@ -1745,6 +1751,36 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
       }
 
+      // A legacy settings record may still carry plaintext API keys: older
+      // builds persisted them in the settings JSON. Move them into secure
+      // storage before the restore rewrites the record without them, so a
+      // backup restore cannot silently discard the keys (#1371).
+      final legacyCredentials = DataBackupService.extractLegacyCredentials(
+        filteredData[HiveBoxNames.settings] ?? const [],
+      );
+      if (legacyCredentials.isNotEmpty) {
+        final secure = ref.read(secureApiKeyServiceProvider);
+        for (final entry in legacyCredentials.entries) {
+          final saved = entry.key == 'apiKey'
+              ? await secure.saveApiKey(entry.value)
+              : await secure.saveBackupApiKey(entry.value);
+          if (saved.isFailure) {
+            _logger.w(
+              'Failed to preserve legacy ${entry.key} during restore',
+              saved.error,
+            );
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                content: Text(l10n.importFailedWithError(
+                  saved.error ?? l10n.somethingWentWrong,
+                )),
+              ));
+            }
+            return;
+          }
+        }
+      }
+
       final restore = await backupService.applyRestore(
         filteredData,
         merge: restoreMethod == 'merge',
@@ -2172,10 +2208,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       );
       return;
     }
-    ref.read(apiKeyProvider.notifier).state = const ApiCredential('');
-    ref.read(selectedModelProvider.notifier).state = '';
-    ref.read(backupApiKeyProvider.notifier).state = const ApiCredential('');
-    ref.read(backupModelProvider.notifier).state = '';
+    resetLlmConfig(ref);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.signOutComplete)));
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
