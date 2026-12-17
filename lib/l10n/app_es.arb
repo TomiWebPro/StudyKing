@@ -6920,6 +6920,15 @@
   "@noChunksAvailable": {
     "description": "Placeholder when source has no structured chunks"
   },
+  "unreadableChunks": "{count, plural, =1{No se pudo leer 1 fragmento guardado} other{No se pudieron leer {count} fragmentos guardados}}",
+  "@unreadableChunks": {
+    "description": "Advertencia cuando parte del índice de fragmentos guardados de una fuente está dañado",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "chunkLabel": "Fragmento {number}",
   "@chunkLabel": {
     "description": "Label for a chunk without a heading, showing its 1-based number",

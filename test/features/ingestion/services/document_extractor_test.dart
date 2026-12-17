@@ -304,7 +304,7 @@ void main() {
       expect(total,
           lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
       // The persisted JSON payload respects the same ceiling.
-      final persisted = SourceChunk.parse(result.chunksToJson());
+      final persisted = SourceChunk.parse(result.chunksToJson()).chunks;
       expect(
           persisted.fold<int>(0, (sum, c) => sum + c.text.length),
           lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));

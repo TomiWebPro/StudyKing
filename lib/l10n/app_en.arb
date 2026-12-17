@@ -6965,6 +6965,15 @@
   "@noChunksAvailable": {
     "description": "Placeholder when source has no structured chunks"
   },
+  "unreadableChunks": "{count, plural, =1{1 stored chunk could not be read} other{{count} stored chunks could not be read}}",
+  "@unreadableChunks": {
+    "description": "Warning when part of a source's stored chunk index is corrupt",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "chunkLabel": "Chunk {number}",
   "@chunkLabel": {
     "description": "Label for a chunk without a heading, showing its 1-based number",

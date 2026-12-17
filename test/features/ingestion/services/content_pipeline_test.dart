@@ -1015,7 +1015,7 @@ void main() {
       final stored = sourceRepo.getStored(result.data!.id)!;
       expect(stored.extractedText.length,
           lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
-      final persisted = SourceChunk.parse(stored.chunks);
+      final persisted = SourceChunk.parse(stored.chunks).chunks;
       expect(persisted, isNotEmpty);
       expect(
           persisted.fold<int>(0, (sum, c) => sum + c.text.length),
@@ -1878,7 +1878,7 @@ void main() {
       final seen = recording.seenChunks!;
       expect(seen.length, greaterThan(1));
       final stored = sourceRepo.getStored(result.data!.id)!;
-      final persisted = SourceChunk.parse(stored.chunks);
+      final persisted = SourceChunk.parse(stored.chunks).chunks;
       expect(persisted.length, seen.length);
       expect(
         persisted.map((c) => c.text).toList(),
@@ -1918,7 +1918,7 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       final stored = sourceRepo.getStored(result.data!.id)!;
-      final persisted = SourceChunk.parse(stored.chunks);
+      final persisted = SourceChunk.parse(stored.chunks).chunks;
       expect(persisted.length, 1);
       expect(persisted.single.text, contains('photosynthesis'));
     });

@@ -5340,6 +5340,17 @@ class AppLocalizationsEn extends AppLocalizations {
       'No structured content available for this source';
 
   @override
+  String unreadableChunks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count stored chunks could not be read',
+      one: '1 stored chunk could not be read',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String chunkLabel(int number) {
     return 'Chunk $number';
   }

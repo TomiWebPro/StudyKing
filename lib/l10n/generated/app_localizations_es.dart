@@ -5396,6 +5396,17 @@ class AppLocalizationsEs extends AppLocalizations {
       'No hay contenido estructurado disponible para esta fuente';
 
   @override
+  String unreadableChunks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'No se pudieron leer $count fragmentos guardados',
+      one: 'No se pudo leer 1 fragmento guardado',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String chunkLabel(int number) {
     return 'Fragmento $number';
   }
