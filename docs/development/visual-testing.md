@@ -601,6 +601,19 @@ flutter test test/features/lessons/presentation/lesson_list_screen_golden_test.d
 flutter test test/features/mentor/presentation/mentor_screen_golden_test.dart --update-goldens
 ```
 
+### Pruning orphaned goldens
+
+Renamed or removed golden tests leave their old PNGs behind, where they rot
+unverified. Check for orphans with:
+
+```bash
+./scripts/check_orphan_goldens.sh
+```
+
+It re-renders every golden variant in export mode and lists (never deletes)
+PNGs that no test produces. Pass another checkout's directory to audit it
+without touching it: `./scripts/check_orphan_goldens.sh /path/to/test/goldens`.
+
 ### Running golden tests
 
 ```bash
