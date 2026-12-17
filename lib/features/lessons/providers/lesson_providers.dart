@@ -1,5 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../../core/providers/app_providers.dart' show databaseProvider, settingsProvider;
+import '../../../core/providers/app_providers.dart' show databaseProvider;
 import '../../../core/providers/llm_providers.dart' show llmServiceProvider, llmTaskManagerProvider, modelRouterProvider;
 import '../../../core/services/llm/model_router.dart' show LlmTaskType;
 import '../../../features/teaching/data/repositories/tutor_session_repository.dart';
@@ -37,7 +37,11 @@ final lessonAgentServiceProvider = Provider<LessonAgentService>((ref) {
   final llmService = ref.watch(llmServiceProvider);
   return LessonAgentService(
     llmService: llmService,
-    modelId: ref.watch(settingsProvider).selectedModel,
+    // #2360: resolve the model from the live router (which follows
+    // selectedModelProvider and per-task overrides) instead of the persisted
+    // settings box, so a runtime provider/model switch never sends the old
+    // provider's model id to the new endpoint.
+    modelId: ref.watch(modelRouterProvider).resolve(LlmTaskType.generation),
     lessonRepository: ref.watch(lessonRepositoryProvider),
     database: ref.watch(databaseProvider),
     taskManager: ref.watch(llmTaskManagerProvider),

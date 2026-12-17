@@ -1,3 +1,4 @@
+import 'dart:async' show Completer;
 import 'dart:convert';
 import 'package:crypto/crypto.dart' show sha256;
 
@@ -109,6 +110,30 @@ class ContentPipeline {
         _feature = feature;
 
   bool _cancelled = false;
+
+  /// Tail of the run queue: completes when the currently executing
+  /// [processFullPipeline] run has finished. New runs chain onto it, so at
+  /// most one run executes at a time (#2334).
+  Future<void> _runTail = Future<void>.value();
+
+  /// Runs [action] after every previously queued run has finished.
+  ///
+  /// This pipeline holds mutable per-run state - the cooperative cancel flag
+  /// ([_cancelled]), the chunked processor's cancel flag and
+  /// `failedChunkCount`, and [_failedQuestionSaveCount]. Two concurrent runs
+  /// (e.g. a bulk-queue job and a foreground upload sharing the singleton)
+  /// would clobber each other: a second run's `reset()` zeroes the first
+  /// run's counters so it can complete as success while its chunks failed,
+  /// and its `_cancelled = false` resurrects a run its owner just cancelled
+  /// (#2334). Serialising the users removes the whole class of races.
+  Future<T> _serialised<T>(Future<T> Function() action) {
+    final released = Completer<void>();
+    final previous = _runTail;
+    _runTail = released.future;
+    return previous
+        .then((_) => action())
+        .whenComplete(released.complete);
+  }
 
   /// Generated questions whose repository create failed during the current
   /// run (#826). Reset at the start of each question-generation stage and
@@ -222,7 +247,64 @@ class ContentPipeline {
     return msg;
   }
 
+  /// Processes [content] through the full ingestion pipeline.
+  ///
+  /// Runs are serialised onto this shared instance (#2334): the second
+  /// caller waits until the first run finishes, so per-run cancellation and
+  /// failure counters can never leak between runs.
   Future<Result<Source>> processFullPipeline({
+    required String title,
+    required String content,
+    required SourceType type,
+    required String studentId,
+    required String classificationModelId,
+    required String summarizationModelId,
+    required String generationModelId,
+    String subjectId = '',
+    String topicId = '',
+    String syllabusId = '',
+    String sourceUrl = '',
+    String language = '',
+    List<String> possibleTopics = const [],
+    bool generateQuestions = false,
+    bool generateLessons = false,
+    bool generateSlideDecks = false,
+    bool generateFlashcards = false,
+    QuestionDataValidator? validator,
+    List<String> allowedQuestionTypes = _defaultAllowedTypes,
+    ProcessingProgressCallback? onProgress,
+    String? existingSourceId,
+    List<String> oldQuestionIds = const [],
+  }) {
+    return _serialised(
+      () => _processFullPipeline(
+        title: title,
+        content: content,
+        type: type,
+        studentId: studentId,
+        classificationModelId: classificationModelId,
+        summarizationModelId: summarizationModelId,
+        generationModelId: generationModelId,
+        subjectId: subjectId,
+        topicId: topicId,
+        syllabusId: syllabusId,
+        sourceUrl: sourceUrl,
+        language: language,
+        possibleTopics: possibleTopics,
+        generateQuestions: generateQuestions,
+        generateLessons: generateLessons,
+        generateSlideDecks: generateSlideDecks,
+        generateFlashcards: generateFlashcards,
+        validator: validator,
+        allowedQuestionTypes: allowedQuestionTypes,
+        onProgress: onProgress,
+        existingSourceId: existingSourceId,
+        oldQuestionIds: oldQuestionIds,
+      ),
+    );
+  }
+
+  Future<Result<Source>> _processFullPipeline({
     required String title,
     required String content,
     required SourceType type,
