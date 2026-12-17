@@ -1891,6 +1891,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String queuedAtLabel(String time) {
+    return 'Queued at $time';
+  }
+
+  @override
   String endedLabel(String time) {
     return 'Ended: $time';
   }
@@ -6902,6 +6907,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get prepBudgetDisabled =>
       'Preparation budget is off — prep tasks are paused';
+
+  @override
+  String prepBudgetLoadError(String error) {
+    return 'Couldn\'t load your preparation budget: $error';
+  }
 
   @override
   String get prepQueuedSectionTitle => 'Queued preparation';

@@ -2396,6 +2396,15 @@
       }
     }
   },
+  "queuedAtLabel": "En cola desde {time}",
+  "@queuedAtLabel": {
+    "description": "Label showing when a queued task was created (it has not started yet)",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "endedLabel": "Finalizado: {time}",
   "@endedLabel": {
     "description": "Label showing end time",
@@ -8937,6 +8946,15 @@
   "prepBudgetDisabled": "El presupuesto de preparación está desactivado; las tareas de preparación están pausadas",
   "@prepBudgetDisabled": {
     "description": "Caption shown when the preparation budget master switch is off"
+  },
+  "prepBudgetLoadError": "No se pudo cargar tu presupuesto de preparación: {error}",
+  "@prepBudgetLoadError": {
+    "description": "Error shown when the persisted preparation budget failed to load; preparation stays paused until retry succeeds",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
   },
   "prepQueuedSectionTitle": "Preparación en cola",
   "@prepQueuedSectionTitle": {

@@ -67,12 +67,12 @@ class LlmTaskService {
   }
 
   /// Heuristic for parents persisted before the [LlmTask.isAggregatedParent]
-  /// flag existed: an idle parent's children carry `sessionId == parent.id`
-  /// (the prep attribution stamp), and an agent parent's children were
-  /// created inside its start..end window. Both are recognised only when
-  /// the children's tokens and cost sum exactly to the parent's, so
-  /// genuine leaf tasks (completed sequentially, empty window) are never
-  /// excluded.
+  /// flag existed: an idle parent's children carry `attributionId == parent.id`
+  /// (the prep attribution stamp; pre-#2171 records still store it in
+  /// `sessionId`), and an agent parent's children were created inside its
+  /// start..end window. Both are recognised only when the children's tokens
+  /// and cost sum exactly to the parent's, so genuine leaf tasks (completed
+  /// sequentially, empty window) are never excluded.
   static bool _isLegacyAggregatedParent(LlmTask task, List<LlmTask> tasks) {
     if (task.tokensUsed <= 0 && task.estimatedCost <= 0) return false;
     final end = task.endTime;
@@ -91,7 +91,9 @@ class LlmTaskService {
     }
 
     final attributed = tasks.where(
-      (t) => t.id != task.id && t.sessionId == task.id,
+      (t) =>
+          t.id != task.id &&
+          (t.attributionId == task.id || t.sessionId == task.id),
     );
     if (attributed.isNotEmpty && sumsMatch(attributed)) return true;
 
