@@ -3,6 +3,8 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/llm_json.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/text_chunker.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
 
@@ -25,35 +27,62 @@ class FlashcardGenerator {
     required String modelId,
     String localeName = 'en',
     int maxCards = 20,
+    int maxContentChars = 8000,
   }) async {
     try {
-      final prompt = _buildFlashcardPrompt(content, maxCards);
+      final chunks = chunkText(content, maxChars: maxContentChars);
+      final windows = chunks.isEmpty ? const [''] : chunks;
       final systemPrompt = _buildSystemPrompt(localeName);
 
-      final result = await _llmService.chat(
-        message: prompt,
-        modelId: modelId,
-        systemPrompt: systemPrompt,
-        feature: 'flashcard_generation',
-      );
+      // One LLM call per window so a long source is fully covered instead of
+      // being truncated at its first [maxContentChars] characters.
+      final flashcards = <Flashcard>[];
+      final seenFronts = <String>{};
+      for (var i = 0; i < windows.length; i++) {
+        final prompt = _buildFlashcardPrompt(
+          windows[i],
+          maxCards,
+          part: windows.length > 1 ? i + 1 : null,
+          totalParts: windows.length,
+        );
 
-      if (result.isFailure) {
-        _logger.w('Flashcard generation LLM call failed: ${result.error}');
-        return Result.failure(result.error!);
+        final result = await _llmService.chat(
+          message: prompt,
+          modelId: modelId,
+          systemPrompt: systemPrompt,
+          feature: 'flashcard_generation',
+        );
+
+        if (result.isFailure) {
+          _logger.w(
+            'Flashcard generation LLM call failed '
+            '(part ${i + 1}/${windows.length}): ${result.error}',
+          );
+          return Result.failure(result.error!);
+        }
+
+        final parseResult = _parseFlashcards(
+          result.data!,
+          sourceId: sourceId,
+          topicId: topicId,
+          subjectId: subjectId,
+        );
+        if (parseResult.isFailure) {
+          _logger.w(
+            'Flashcard response could not be parsed '
+            '(part ${i + 1}/${windows.length}): ${parseResult.error}',
+          );
+          return Result.failure(parseResult.error);
+        }
+
+        for (final card in parseResult.data!) {
+          // Overlapping windows can yield the same card twice; keep the first.
+          if (seenFronts.add(card.front.normalized)) {
+            flashcards.add(card);
+          }
+        }
       }
 
-      final parseResult = _parseFlashcards(
-        result.data!,
-        sourceId: sourceId,
-        topicId: topicId,
-        subjectId: subjectId,
-      );
-      if (parseResult.isFailure) {
-        _logger.w('Flashcard response could not be parsed: ${parseResult.error}');
-        return Result.failure(parseResult.error);
-      }
-
-      final flashcards = parseResult.data!;
       if (flashcards.isEmpty) {
         return Result.failure('No valid flashcards could be generated');
       }
@@ -130,12 +159,19 @@ class FlashcardGenerator {
     );
   }
 
-  String _buildFlashcardPrompt(String content, int maxCards) {
-    final truncated =
-        content.length > 8000 ? '${content.substring(0, 8000)}\n...[truncated]' : content;
+  String _buildFlashcardPrompt(
+    String content,
+    int maxCards, {
+    int? part,
+    int totalParts = 1,
+  }) {
+    final partLabel = part == null
+        ? ''
+        : '\nThis is part $part of $totalParts of a longer document; cover only this part.\n';
 
-    return 'Generate flashcard pairs from the following educational content.\n\n'
-        'Content:\n$truncated\n\n'
+    return 'Generate flashcard pairs from the following educational content.\n'
+        '$partLabel\n'
+        'Content:\n$content\n\n'
         'Create up to $maxCards flashcards as a JSON array. Each flashcard must have:\n'
         '- "front": a concise term, question, or concept to recall\n'
         '- "back": a clear, complete definition or answer\n'

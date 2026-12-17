@@ -2,6 +2,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/text_chunker.dart';
 import 'package:studyking/features/flashcards/data/models/study_guide_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/study_guide_repository.dart';
 
@@ -24,27 +25,47 @@ class StudyGuideGenerator {
     required String topicTitle,
     required String modelId,
     String localeName = 'en',
+    int maxContentChars = 8000,
   }) async {
     try {
-      final prompt = _buildPrompt(content, topicTitle);
+      final chunks = chunkText(content, maxChars: maxContentChars);
+      final windows = chunks.isEmpty ? const [''] : chunks;
       final systemPrompt = _buildSystemPrompt(localeName);
 
-      final result = await _llmService.chat(
-        message: prompt,
-        modelId: modelId,
-        systemPrompt: systemPrompt,
-        feature: 'study_guide_generation',
-      );
+      // One LLM call per window so a long source is fully covered instead of
+      // being truncated at its first [maxContentChars] characters.
+      final parts = <String>[];
+      for (var i = 0; i < windows.length; i++) {
+        final prompt = _buildPrompt(
+          windows[i],
+          topicTitle,
+          part: windows.length > 1 ? i + 1 : null,
+          totalParts: windows.length,
+        );
 
-      if (result.isFailure) {
-        _logger.w('Study guide generation failed: ${result.error}');
-        return Result.failure(result.error!);
+        final result = await _llmService.chat(
+          message: prompt,
+          modelId: modelId,
+          systemPrompt: systemPrompt,
+          feature: 'study_guide_generation',
+        );
+
+        if (result.isFailure) {
+          _logger.w(
+            'Study guide generation failed '
+            '(part ${i + 1}/${windows.length}): ${result.error}',
+          );
+          return Result.failure(result.error!);
+        }
+
+        final partContent = result.data!.trim();
+        if (partContent.isEmpty) {
+          return Result.failure('Empty study guide response');
+        }
+        parts.add(partContent);
       }
 
-      final guideContent = result.data!.trim();
-      if (guideContent.isEmpty) {
-        return Result.failure('Empty study guide response');
-      }
+      final guideContent = parts.join('\n\n---\n\n');
 
       final guide = StudyGuide(
         id: IdGenerator.generate('sg'),
@@ -70,12 +91,19 @@ class StudyGuideGenerator {
     }
   }
 
-  String _buildPrompt(String content, String topicTitle) {
-    final truncated =
-        content.length > 8000 ? '${content.substring(0, 8000)}\n...[truncated]' : content;
+  String _buildPrompt(
+    String content,
+    String topicTitle, {
+    int? part,
+    int totalParts = 1,
+  }) {
+    final partLabel = part == null
+        ? ''
+        : '\nThis is part $part of $totalParts of a longer document; cover only this part.\n';
 
-    return 'Create a condensed study guide for the following content on "$topicTitle".\n\n'
-        'Content:\n$truncated\n\n'
+    return 'Create a condensed study guide for the following content on "$topicTitle".\n'
+        '$partLabel\n'
+        'Content:\n$content\n\n'
         'The study guide should include:\n'
         '1. Key Concepts - bullet-point summary of the most important ideas\n'
         '2. Key Formulas/Equations - if applicable, list important formulas\n'

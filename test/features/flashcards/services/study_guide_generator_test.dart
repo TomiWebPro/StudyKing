@@ -17,6 +17,8 @@ class _FakeLlmService extends LlmService {
   Result<String>? forcedResult;
   String? response;
   String? lastFeature;
+  final List<String> messages = [];
+  String Function(String message)? responder;
 
   @override
   Future<Result<String>> chat({
@@ -31,7 +33,9 @@ class _FakeLlmService extends LlmService {
     String? sessionId,
   }) async {
     lastFeature = feature;
+    messages.add(message);
     if (forcedResult != null) return forcedResult!;
+    if (responder != null) return Result.success(responder!(message));
     return Result.success(response ?? '');
   }
 }
@@ -88,6 +92,28 @@ void main() {
       );
       expect(result.isFailure, isTrue);
       expect(repo.stored, isEmpty);
+    });
+
+    test('long content is fully covered and all parts are merged', () async {
+      llm.responder = (message) => message.contains('TAIL_MARKER')
+          ? '# Tail\n- tail concept'
+          : '# Head\n- head concept';
+
+      final result = await generator.generateStudyGuide(
+        content: '${'A' * 9000}\nTAIL_MARKER',
+        sourceId: 's1',
+        topicId: 't1',
+        subjectId: 'sub1',
+        topicTitle: 'Biology',
+        modelId: 'model-x',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(llm.messages.length, greaterThan(1),
+          reason: 'content longer than the cap must be split into windows');
+      expect(result.data!.content, contains('head concept'));
+      expect(result.data!.content, contains('tail concept'),
+          reason: 'the end of the document must reach the model and the guide');
     });
 
     test('returns failure for empty response', () async {
