@@ -245,4 +245,37 @@ void main() {
       expect(date1.isSameDay(date2), isTrue);
     });
   });
+
+  group('startOfWeek', () {
+    test('returns Monday midnight for a mid-week date', () {
+      expect(
+        startOfWeek(DateTime(2024, 6, 19, 12, 30)),
+        DateTime(2024, 6, 17),
+      );
+    });
+
+    test('returns the same Monday for Monday itself', () {
+      expect(
+        startOfWeek(DateTime(2024, 6, 17, 0, 0)),
+        DateTime(2024, 6, 17),
+      );
+    });
+
+    test('keeps Sunday in the week that started the previous Monday', () {
+      expect(
+        startOfWeek(DateTime(2024, 6, 23, 23, 59)),
+        DateTime(2024, 6, 17),
+      );
+    });
+
+    test('uses calendar days across a DST spring-forward', () {
+      // 2026-03-29 is 23h long in DST-observing zones; subtracting six
+      // 24h spans from Sunday noon would land at 11:00 Monday instead of
+      // midnight.
+      expect(
+        startOfWeek(DateTime(2026, 3, 29, 12)),
+        DateTime(2026, 3, 23),
+      );
+    });
+  });
 }
