@@ -394,7 +394,8 @@ Future<Result<void>> _runAppInitialization({
 
     // Initialize student ID service
     final studentIdService = StudentIdService.shared;
-    await studentIdService.init();
+    final identity = await studentIdService.init();
+    if (identity.isFailure) return identity;
     await studentIdService.updateLastActivity();
 
     // Load initial settings, reading API keys from secure storage if available

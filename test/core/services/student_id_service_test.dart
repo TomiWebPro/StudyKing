@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -49,17 +50,18 @@ void main() {
       expect(first, second);
     });
 
-    test('getStudentId returns cached value without Hive box', () async {
+    test('closing the box invalidates an existing identity (#588)', () async {
       final service = StudentIdService();
-      final first = service.getStudentId().data ?? '';
-      final second = service.getStudentId().data ?? '';
-      expect(first, second);
+      expect((await service.init()).isSuccess, isTrue);
+      await Hive.box(HiveBoxNames.studentId).close();
+      expect(service.getStudentId().isFailure, isTrue);
+      expect((await service.setStudentId('lost')).isFailure, isTrue);
     });
 
     test('setStudentId persists the value', () async {
       final service = StudentIdService();
       await service.init();
-      service.setStudentId('custom-id-123');
+      await service.setStudentId('custom-id-123');
       expect(service.getStudentId().data ?? '', 'custom-id-123');
     });
 
@@ -67,7 +69,7 @@ void main() {
       final service = StudentIdService();
       await service.init();
       final generated = service.getStudentId().data ?? '';
-      service.setStudentId('overridden-id');
+      await service.setStudentId('overridden-id');
       expect(service.getStudentId().data ?? '', 'overridden-id');
       expect(service.getStudentId().data ?? '', isNot(generated));
     });
@@ -75,7 +77,7 @@ void main() {
     test('value persists across instances via Hive', () async {
       final service1 = StudentIdService();
       await service1.init();
-      service1.setStudentId('persistent-id');
+      await service1.setStudentId('persistent-id');
 
       final service2 = StudentIdService();
       await service2.init();
@@ -85,10 +87,10 @@ void main() {
     test('reads the persisted identity from a service that did not open the box', () async {
       final first = StudentIdService();
       await first.init();
-      first.setStudentId('persisted-student');
+      await first.setStudentId('persisted-student');
       final second = StudentIdService();
       expect(second.getStudentId().data, 'persisted-student');
-      first.setStudentId('updated-student');
+      await first.setStudentId('updated-student');
       expect(second.getStudentId().data, 'updated-student');
     });
 
@@ -201,17 +203,24 @@ void main() {
   });
 
   group('StudentIdService without init (no Hive)', () {
-    test('getStudentId generates UUID without prior init', () {
+    test('unavailable storage cannot issue a volatile id (#588)', () async {
       final service = StudentIdService();
-      final id = service.getStudentId().data ?? '';
-      expect(id, isA<String>());
-      expect(id.length, greaterThan(0));
+      expect(service.getStudentId().isFailure, isTrue);
+      expect((await service.setStudentId('lost')).isFailure, isTrue);
     });
 
-    test('setStudentId works without prior init', () {
-      final service = StudentIdService();
-      service.setStudentId('no-init-id');
-      expect(service.getStudentId().data ?? '', 'no-init-id');
+    test('a pending or failed write never publishes the new ID (#588)', () async {
+      final box = _DelayedBox();
+      final service = StudentIdService.withBox(box);
+      final observer = StudentIdService.withBox(box);
+      final init = service.init();
+      await box.started.future;
+      expect(observer.getStudentId().isFailure, isTrue);
+      box.write.completeError(StateError('disk full'));
+      expect((await init).isFailure, isTrue);
+      expect(service.getStudentId().isFailure, isTrue);
+      expect((await service.setStudentId('retry')).isFailure, isTrue);
+      expect(observer.getStudentId().isFailure, isTrue);
     });
   });
 
@@ -231,6 +240,29 @@ void main() {
       expect(provider, isNotNull);
     });
   });
+}
+
+class _DelayedBox extends Fake implements Box<dynamic> {
+  final started = Completer<void>();
+  final write = Completer<void>();
+  String? value;
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) => value;
+
+  @override
+  Future<void> put(dynamic key, dynamic next) async {
+    value = next as String;
+    if (!started.isCompleted) started.complete();
+    try {
+      await write.future;
+    } finally {
+      value = null;
+    }
+  }
 }
 
 class _FixedClock implements Clock {

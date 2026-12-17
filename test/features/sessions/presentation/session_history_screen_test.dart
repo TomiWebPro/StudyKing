@@ -105,7 +105,7 @@ class _FakeStudentIdService extends StudentIdService {
   Result<String>? result;
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Result<String> getStudentId() => result ?? Result.success('u1');

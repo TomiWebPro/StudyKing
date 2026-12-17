@@ -654,7 +654,15 @@ void main() {
     });
 
     testWidgets('dashboard in bottom sheet navigates to dashboard', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
+      // This route needs an initialized, persisted identity (#588).
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          studentIdServiceProvider.overrideWithValue(
+            _FakeStudentIdService(Result.success('test-student')),
+          ),
+        ],
+        child: _buildTestApp(),
+      ));
       await tester.pump();
 
       final iconButtons = find.byType(IconButton);
