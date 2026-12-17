@@ -990,10 +990,72 @@ void main() {
 
         final csv = await tracker.exportProgressCSV('student1');
 
-        expect(csv.data!, contains('Date'));
-        expect(csv.data!, contains('Metric'));
-        expect(csv.data!, contains('Value'));
+        expect(csv.data!, contains('"Student ID","Metric","Value"'));
         expect(csv.data!, contains('student1'));
+      });
+
+      // #2207: the stats header said "Date" over the student id column,
+      // and the trend/badge headers named section labels while their rows
+      // carried the student id - every section mismatched its rows.
+      test('every section header matches its rows in count and semantics',
+          () async {
+        const student = 'csv_sections_student';
+        final now = DateTime.now();
+        mockRepo.setAttempts(List.generate(
+          100,
+          (i) => StudentAttempt(
+            id: 'sec$i',
+            studentId: student,
+            questionId: 'q$i',
+            isCorrect: true,
+            timeSpentMs: 5000,
+            timestamp: now,
+            subjectId: 'math',
+          ),
+        ));
+        final badgeService = BadgeService(
+          getStats: tracker.getOverallStats,
+          notificationService: null,
+        );
+        await badgeService.checkAndUnlockBadges(student);
+
+        final csv = await tracker.exportProgressCSV(student);
+        expect(csv.isSuccess, isTrue);
+
+        const expectedHeaders = [
+          ['Student ID', 'Metric', 'Value'],
+          ['Student ID', 'Week', 'Attempts', 'Accuracy'],
+          ['Student ID', 'Badge Name', 'Date Unlocked'],
+        ];
+        final seenHeaders = <List<String>>[];
+        final rowsPerSection = <int, int>{};
+        List<String>? currentHeader;
+        for (final line in csv.data!.split('\n')) {
+          final fields = _parseCsvRow(line);
+          if (fields.first != student) {
+            currentHeader = fields;
+            seenHeaders.add(fields);
+            continue;
+          }
+          expect(currentHeader, isNotNull);
+          expect(fields.length, currentHeader!.length,
+              reason: 'row "$line" does not match header $currentHeader');
+          final section = seenHeaders.length - 1;
+          rowsPerSection[section] = (rowsPerSection[section] ?? 0) + 1;
+          if (section == 1) {
+            // Weekly trend: week label, numeric attempts and accuracy.
+            expect(fields[1], matches(RegExp(r'^\d{4}-W\d{1,2}$')));
+            expect(int.tryParse(fields[2]), isNotNull);
+            expect(num.tryParse(fields[3]), isNotNull);
+          } else if (section == 2) {
+            // Badges: the third column really is the unlock date.
+            expect(DateTime.tryParse(fields[2]), isNotNull);
+          }
+        }
+        expect(seenHeaders, expectedHeaders);
+        expect(rowsPerSection[0], 7);
+        expect(rowsPerSection[1], greaterThanOrEqualTo(1));
+        expect(rowsPerSection[2], greaterThanOrEqualTo(1));
       });
 
       test('weekly trend rows use the ISO week number in the Week column', () async {
