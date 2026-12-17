@@ -517,8 +517,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     _modelsHttpClient?.close();
     final client = ref.read(llmHttpClientFactoryProvider)();
     _modelsHttpClient = client;
+    ModelListingService? service;
     try {
-      final service = ModelListingService(
+      service = ModelListingService(
         apiKey: requestApiKey,
         baseUrl: requestBaseUrl,
         httpClient: client,
@@ -558,6 +559,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             _modelLoadError = AppLocalizations.of(context)!.somethingWentWrong);
       }
     } finally {
+      // Also runs on the timeout path, where the request was abandoned while
+      // still in flight: closing the client aborts it (#1421).
+      service?.dispose();
       if (identical(_modelsHttpClient, client)) {
         _modelsHttpClient = null;
       }
