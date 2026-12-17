@@ -7668,6 +7668,12 @@ abstract class AppLocalizations {
   /// **'Failed to export backup: {error}'**
   String backupExportFailedWithError(String error);
 
+  /// Warning shown before exporting a backup that skipped unopened data boxes
+  ///
+  /// In en, this message translates to:
+  /// **'These data sections could not be opened and will be missing from this backup: {boxes}. Export anyway?'**
+  String backupPartialWarning(String boxes);
+
   /// Error message when backup file format is invalid with details
   ///
   /// In en, this message translates to:

@@ -405,11 +405,46 @@ class ExportSection extends ConsumerWidget {
 
     try {
       final backupService = ref.read(dataBackupServiceProvider);
-      var boxData = backupService.collectAllBoxData();
+      final snapshot = backupService.collectAllBoxData();
+      if (snapshot.isFailure) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.backupExportFailedWithError(snapshot.error!)),
+            ),
+          );
+        }
+        return;
+      }
+      final boxData = snapshot.data!.boxData;
 
       // Exclude sensitive data if user chose so
       if (includeSensitive == true) {
         boxData.remove(HiveBoxNames.settings);
+      }
+
+      // Warn before sharing an incomplete backup instead of proceeding
+      // silently (#2210).
+      final skippedBoxes = snapshot.data!.skippedBoxes;
+      if (skippedBoxes.isNotEmpty) {
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(l10n.exportBackup),
+            content: Text(l10n.backupPartialWarning(skippedBoxes.join(', '))),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.exportBackup),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true || !context.mounted) return;
       }
 
       final result = await backupService.exportAllData(boxData: boxData);
