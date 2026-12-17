@@ -24,7 +24,8 @@ Handles export and import of all app data:
 - `exportAllData({boxData, filename, compress, encryptionPassword})` — Export to `.skbak` (gzip + optional AES encryption) or `.json`
 - `exportSingleBox(boxName, records)` — Export a single Hive box
 - `restoreData(filePath, {encryptionPassword})` — Restore from backup file, decrypting if needed
-- Uses `sha256`-derived AES-256-CBC encryption when a password is provided
+- `deleteAutoBackupFiles()` — Delete the automatic backup files (including generation slots) from the documents directory, run by Delete Account
+- Current encrypted exports use PBKDF2 + AES-GCM (authenticated, `SKB3` magic). The old `sha256`-derived AES-256-CBC format is accepted only as a migration path: the restored payload must match the documented version 1/2 envelope with a `boxes` map, and the app logs that the backup should be re-exported. Removal plan: drop the CBC path once pre-SKB3 backups are no longer expected.
 
 ### SettingsRepository
 

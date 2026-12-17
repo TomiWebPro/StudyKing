@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:convert';
 
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:encrypt/encrypt.dart' as encrypt;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -132,6 +134,75 @@ class _FailingClearService extends DataBackupService {
     return unrecoverable
         ? _UnrecoverableClearTarget(target)
         : _ThrowingClearTarget(target);
+  }
+}
+
+/// Wraps a real [RestoreTarget] and simulates a concurrent async writer: once
+/// the restore has written, an extra key exists in the box that is not part
+/// of the backup. Later writes (rollback) do not re-add it.
+class _ConcurrentWriterRestoreTarget implements RestoreTarget {
+  _ConcurrentWriterRestoreTarget(this.inner);
+
+  final RestoreTarget inner;
+  bool _injected = false;
+
+  static const concurrentKey = 'concurrent-write';
+  static const concurrentValue = 'written-while-restoring';
+
+  @override
+  bool accepts(Object? value) => inner.accepts(value);
+
+  @override
+  bool containsKey(Object? key) => inner.containsKey(key);
+
+  @override
+  Map<dynamic, dynamic> readAll() => inner.readAll();
+
+  @override
+  Future<void> writeAll(Map<dynamic, dynamic> records) async {
+    await inner.writeAll(records);
+    if (_injected) return;
+    _injected = true;
+    // Another async writer (auto-backup, usage meter, ...) lands mid-restore.
+    await inner.writeAll({concurrentKey: concurrentValue});
+  }
+
+  @override
+  Future<void> deleteKeys(Iterable<dynamic> keys) => inner.deleteKeys(keys);
+}
+
+/// Restore service whose [concurrentBox] receives a concurrent write while the
+/// restore is in flight and whose [failBox] (when set) fails its write.
+class _ConcurrentAndFailingRestoreService extends DataBackupService {
+  _ConcurrentAndFailingRestoreService({
+    required this.concurrentBox,
+    this.failBox,
+  });
+
+  final String concurrentBox;
+  final String? failBox;
+
+  @override
+  RestoreTarget openRestoreTarget(String name) {
+    final target = super.openRestoreTarget(name);
+    if (name == failBox) return _ThrowingRestoreTarget(target);
+    if (name == concurrentBox) return _ConcurrentWriterRestoreTarget(target);
+    return target;
+  }
+}
+
+/// Backup service whose auto-backup file deletion fails for one file name.
+class _FailingAutoBackupDeleteService extends DataBackupService {
+  _FailingAutoBackupDeleteService(this.failForFileName);
+
+  final String failForFileName;
+
+  @override
+  Future<void> deleteAutoBackupFile(File file) async {
+    if (path.basename(file.path) == failForFileName) {
+      throw const FileSystemException('injected delete failure');
+    }
+    await super.deleteAutoBackupFile(file);
   }
 }
 
@@ -1008,6 +1079,112 @@ void main() {
         expect(legacy.containsKey('legacy-1'), isFalse);
         expect(versions.get(SessionMigrationService.flag), 1);
       });
+
+      test(
+        'keeps a record written concurrently during a successful overwrite '
+        'restore (#1483)',
+        () async {
+          final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+          await sessions.put('existing', 'old');
+
+          final concurrent = _ConcurrentAndFailingRestoreService(
+            concurrentBox: HiveBoxNames.sessions,
+          );
+          final result = await concurrent.applyRestore({
+            HiveBoxNames.sessions: [
+              {'_backupKey': 'existing', '_backupValue': 'restored'},
+              {'_backupKey': 'fresh', '_backupValue': 'fresh-value'},
+            ],
+          }, merge: false, deserialize: (_, record) => record);
+
+          expect(result.error, isNull);
+          expect(sessions.get('existing'), 'restored');
+          expect(sessions.get('fresh'), 'fresh-value');
+          expect(
+            sessions.get(_ConcurrentWriterRestoreTarget.concurrentKey),
+            _ConcurrentWriterRestoreTarget.concurrentValue,
+            reason: 'a concurrent write must not be treated as stale',
+          );
+        },
+      );
+
+      test(
+        'keeps a record written concurrently when a restore fails and '
+        'rolls back (#1483)',
+        () async {
+          final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+          final attempts = await Hive.openBox(HiveBoxNames.attempts);
+          await sessions.put('existing', 'original-session');
+          await attempts.put('keep', 'original-attempt');
+
+          final failing = _ConcurrentAndFailingRestoreService(
+            concurrentBox: HiveBoxNames.sessions,
+            failBox: HiveBoxNames.attempts,
+          );
+          final result = await failing.applyRestore({
+            HiveBoxNames.sessions: [
+              {'_backupKey': 'existing', '_backupValue': 'new-session'},
+              {'_backupKey': 'added', '_backupValue': 'added-session'},
+            ],
+            HiveBoxNames.attempts: [
+              {'_backupKey': 'keep', '_backupValue': 'new-attempt'},
+            ],
+          }, merge: false, deserialize: (_, record) => record);
+
+          expect(result.isFailure, isTrue);
+          expect(sessions.get('existing'), 'original-session');
+          expect(sessions.containsKey('added'), isFalse);
+          expect(
+            sessions.get(_ConcurrentWriterRestoreTarget.concurrentKey),
+            _ConcurrentWriterRestoreTarget.concurrentValue,
+            reason: 'rollback must not delete a concurrent write',
+          );
+          expect(attempts.get('keep'), 'original-attempt');
+        },
+      );
+
+      test('merge restore skips a duplicate derived key (#1485)', () async {
+        final planContext = await Hive.openBox<String>(
+          HiveBoxNames.planContext,
+        );
+
+        final result = await service.applyRestore({
+          HiveBoxNames.planContext: [
+            {'_backupKey': 'old-1', '_backupValue': 'plan-first'},
+            {'_backupKey': 'old-2', '_backupValue': 'plan-second'},
+          ],
+        }, merge: true, deserialize: (_, record) => record, studentIdRemap: (
+          previousId: 'old-student',
+          currentId: 'current-student',
+        ));
+
+        expect(result.error, isNull);
+        expect(result.data!.appliedRecords, 1);
+        expect(result.data!.skippedRecords, 1);
+        expect(planContext.get('current-student'), 'plan-first');
+        expect(planContext.length, 1);
+      });
+
+      test('overwrite restore still reports a duplicate derived key (#1485)',
+          () async {
+        final planContext = await Hive.openBox<String>(
+          HiveBoxNames.planContext,
+        );
+
+        final result = await service.applyRestore({
+          HiveBoxNames.planContext: [
+            {'_backupKey': 'old-1', '_backupValue': 'plan-first'},
+            {'_backupKey': 'old-2', '_backupValue': 'plan-second'},
+          ],
+        }, merge: false, deserialize: (_, record) => record, studentIdRemap: (
+          previousId: 'old-student',
+          currentId: 'current-student',
+        ));
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Duplicate backup key'));
+        expect(planContext.isEmpty, isTrue);
+      });
     });
 
     group('clearStudyData', () {
@@ -1503,6 +1680,158 @@ void main() {
         final result = await service.restoreData(file.path);
 
         expect(result.error, 'Invalid_backup_format');
+      });
+    });
+
+    group('legacy CBC restore (#1428)', () {
+      const password = 'legacy password';
+
+      /// Encrypts [plain] in the pre-SKB3 format: AES-256-CBC with a key
+      /// derived from the first 32 hex chars of sha256(password), IV
+      /// prepended. The IV is fixed so it can never start with the gzip
+      /// magic and take the plaintext branch.
+      Uint8List legacyEncrypt(List<int> plain) {
+        final key = encrypt.Key.fromUtf8(
+          sha256.convert(utf8.encode(password)).toString().substring(0, 32),
+        );
+        final iv = encrypt.IV.fromUtf8('legacy-iv-16byte');
+        final encrypter = encrypt.Encrypter(
+          encrypt.AES(key, mode: encrypt.AESMode.cbc),
+        );
+        final encrypted = encrypter.encryptBytes(plain, iv: iv);
+        return Uint8List.fromList([...iv.bytes, ...encrypted.bytes]);
+      }
+
+      Future<File> writeLegacyBackup(Map<String, dynamic> payload) async {
+        final gzipped =
+            GZipEncoder().encode(utf8.encode(jsonEncode(payload)))!;
+        final file = File(path.join(tempDir.path, 'legacy.skbak'));
+        await file.writeAsBytes(legacyEncrypt(gzipped));
+        return file;
+      }
+
+      test('a valid legacy backup still restores', () async {
+        final file = await writeLegacyBackup({
+          'version': 1,
+          'exportedAt': '2025-01-01T00:00:00.000Z',
+          'boxes': {
+            'sessions': [
+              {'_backupKey': 's1', '_backupValue': 'legacy-value'},
+            ],
+          },
+        });
+
+        final result = await service.restoreData(
+          file.path,
+          encryptionPassword: password,
+        );
+
+        expect(result.error, isNull);
+        expect(result.data!['sessions'], hasLength(1));
+        expect(
+          result.data!['sessions']!.single['_backupValue'],
+          'legacy-value',
+        );
+      });
+
+      test('refuses a legacy payload with a version CBC never wrote',
+          () async {
+        final file = await writeLegacyBackup({
+          'version': 3,
+          'exportedAt': '2025-01-01T00:00:00.000Z',
+          'boxes': <String, dynamic>{},
+        });
+
+        final result = await service.restoreData(
+          file.path,
+          encryptionPassword: password,
+        );
+
+        expect(result.error, 'Invalid_backup_format');
+      });
+
+      test('refuses a legacy payload whose boxes are not record lists',
+          () async {
+        final file = await writeLegacyBackup({
+          'version': 2,
+          'exportedAt': '2025-01-01T00:00:00.000Z',
+          'boxes': {'sessions': 'not-a-record-list'},
+        });
+
+        final result = await service.restoreData(
+          file.path,
+          encryptionPassword: password,
+        );
+
+        expect(result.error, 'Invalid_backup_format');
+      });
+
+      test('refuses a legacy payload without the documented envelope',
+          () async {
+        final file = await writeLegacyBackup({'hello': 'world'});
+
+        final result = await service.restoreData(
+          file.path,
+          encryptionPassword: password,
+        );
+
+        expect(result.isFailure, isTrue);
+      });
+    });
+
+    group('deleteAutoBackupFiles (#1482)', () {
+      Directory documentsDir() =>
+          Directory(path.join(tempDir.path, 'documents'));
+
+      Future<File> writeFile(Directory dir, String name) async {
+        final file = File(path.join(dir.path, name));
+        await file.writeAsString('backup');
+        return file;
+      }
+
+      test('removes auto-backup files and generations but nothing else',
+          () async {
+        final docs = documentsDir();
+        await docs.create(recursive: true);
+        final backups = [
+          await writeFile(docs, 'studyking_backup.skbak'),
+          await writeFile(docs, 'studyking_backup.1.skbak'),
+          await writeFile(docs, 'studyking_backup.2.skbak'),
+        ];
+        final unrelated = [
+          await writeFile(docs, 'notes.txt'),
+          await writeFile(docs, 'other_backup.skbak'),
+        ];
+
+        final result = await service.deleteAutoBackupFiles();
+
+        expect(result.error, isNull);
+        for (final file in backups) {
+          expect(await file.exists(), isFalse, reason: file.path);
+        }
+        for (final file in unrelated) {
+          expect(await file.exists(), isTrue, reason: file.path);
+        }
+      });
+
+      test('succeeds when there is nothing to delete', () async {
+        final result = await service.deleteAutoBackupFiles();
+
+        expect(result.error, isNull);
+      });
+
+      test('reports a file that could not be deleted instead of success',
+          () async {
+        final docs = documentsDir();
+        await docs.create(recursive: true);
+        await writeFile(docs, 'studyking_backup.skbak');
+
+        final failing =
+            _FailingAutoBackupDeleteService('studyking_backup.skbak');
+        final result = await failing.deleteAutoBackupFiles();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('studyking_backup.skbak'));
       });
     });
 
