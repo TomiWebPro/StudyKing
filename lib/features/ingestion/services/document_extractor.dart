@@ -16,6 +16,7 @@ import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
+import 'package:studyking/core/data/extraction/youtube_url.dart';
 import 'package:studyking/core/data/models/source_figure.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
@@ -671,7 +672,7 @@ class DocumentExtractor {
       );
     }
     final effectiveUrl = sourceUrl ?? rawContent;
-    if (effectiveUrl.contains('youtube.com') || effectiveUrl.contains('youtu.be')) {
+    if (isYoutubeUrl(effectiveUrl)) {
       return ExtractionResult(
         text: '',
         extractionMethod: 'youtube_transcript_missing',

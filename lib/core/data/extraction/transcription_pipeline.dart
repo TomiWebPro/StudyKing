@@ -8,6 +8,7 @@ import 'package:studyking/core/data/extraction/audio_chunker.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'youtube_url.dart';
 
 /// Outcome of `TranscriptionPipeline._downloadToTempFile`.
 ///
@@ -96,7 +97,7 @@ class TranscriptionPipeline {
   }) async {
     final effectiveUrl = sourceUrl ?? rawContent;
 
-    if (effectiveUrl.contains('youtube.com') || effectiveUrl.contains('youtu.be')) {
+    if (isYoutubeUrl(effectiveUrl)) {
       return _transcribeYouTube(effectiveUrl);
     }
 
@@ -468,13 +469,23 @@ class TranscriptionPipeline {
       }
     }
 
-    if (_llmService != null) {
-      return _extractor.transcribeAudio(rawContent: url, sourceUrl: null);
-    }
-
-    return const TranscriptionResult(
+    // A text LLM can neither fetch nor hear a URL, so it is never used as a
+    // URL handler (#1633, #2324): without a successful ASR download there is
+    // no transcript to obtain here.
+    final hasAsr = _asrEngine != null && _asrEngine.isAvailable;
+    _logger.w(
+      'Pipeline: no transcript for URL (ASR ${hasAsr ? 'failed' : 'not configured'})',
+    );
+    return TranscriptionResult(
       text: '',
       extractionMethod: 'pipeline_no_handler',
+      errorMessage: hasAsr
+          ? 'No transcript could be obtained from this URL: the download or '
+              'ASR transcription failed. Download the file and import it '
+              'instead.'
+          : 'No transcript could be obtained from this URL. A text model '
+              'cannot transcribe audio or video from a link; configure an ASR '
+              'engine or download the file and import it.',
     );
   }
 

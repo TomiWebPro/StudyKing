@@ -11,6 +11,7 @@ import 'package:studyking/core/providers/llm_providers.dart' show modelRouterPro
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
+import 'package:studyking/core/data/extraction/youtube_url.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/features/ingestion/providers/ingestion_providers.dart';
@@ -711,8 +712,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }
 
   SourceType _inferSourceType(String name) {
-    final lower = name.normalized;
-    if (lower.contains('youtube.com') || lower.contains('youtu.be')) {
+    if (isYoutubeUrl(name)) {
       return SourceType.video;
     }
     final ext = name.split('.').last.normalized;

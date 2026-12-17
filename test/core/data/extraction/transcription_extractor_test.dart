@@ -11,6 +11,10 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 class _FakeLlmService extends LlmService {
   final Future<Result<String>> Function()? _onChat;
 
+  /// Number of times [chat] was invoked; lets a test assert that a URL is
+  /// never handed to the text LLM.
+  int chatCalls = 0;
+
   _FakeLlmService({Future<Result<String>> Function()? onChat})
       : _onChat = onChat,
         super(
@@ -32,6 +36,7 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
   }) async {
+    chatCalls++;
     if (_onChat != null) return _onChat();
     return Result.success('transcribed text');
   }
@@ -273,7 +278,7 @@ void main() {
         extractor.dispose();
       });
 
-      test('transcribes audio URL via LLM', () async {
+      test('never hands an audio URL to the text LLM (#1633, #2324)', () async {
         final llm = _FakeLlmService(
           onChat: () async => Result.success('url transcription'),
         );
@@ -288,8 +293,12 @@ void main() {
           sourceUrl: null,
         );
 
-        expect(result.text, 'url transcription');
-        expect(result.extractionMethod, 'transcribed_llm');
+        // A text LLM cannot fetch or hear the URL, so no LLM call is made and
+        // no fabricated transcript is returned.
+        expect(result.text, '');
+        expect(result.extractionMethod, 'audio_url_no_asr');
+        expect(result.isError, isTrue);
+        expect(llm.chatCalls, 0);
         extractor.dispose();
       });
     });
@@ -484,6 +493,89 @@ void main() {
         );
 
         expect(result.text, 'Hello world');
+        expect(result.extractionMethod, 'youtube_transcript_fetched');
+        extractor.dispose();
+      });
+
+      test('fetches the same transcript for shorts/embed/live/nocookie forms',
+          () async {
+        const urls = [
+          'https://www.youtube.com/watch?v=abc123',
+          'https://www.youtube.com/shorts/abc123',
+          'https://www.youtube.com/embed/abc123',
+          'https://www.youtube.com/live/abc123',
+          'https://www.youtube-nocookie.com/embed/abc123',
+          'https://music.youtube.com/watch?v=abc123',
+        ];
+
+        for (final url in urls) {
+          final requestedUrls = <Uri>[];
+          final mockClient = _MockHttpClient((Uri uri) async {
+            requestedUrls.add(uri);
+            if (uri.toString().contains('youtubetranscript.com')) {
+              return http.Response(
+                jsonEncode([
+                  {'text': 'Hello', 'start': 0.0, 'duration': 1.0},
+                ]),
+                200,
+              );
+            }
+            return http.Response('', 404);
+          });
+
+          final extractor = TranscriptionExtractor(
+            modelId: 'test-model',
+            httpClient: mockClient,
+            localeName: 'en',
+          );
+          final result = await extractor.transcribeVideo(
+            rawContent: url,
+            sourceUrl: null,
+          );
+
+          expect(result.text, 'Hello', reason: url);
+          expect(
+            result.extractionMethod,
+            'youtube_transcript_fetched',
+            reason: url,
+          );
+          expect(
+            requestedUrls.any((uri) => uri.toString().contains('abc123')),
+            isTrue,
+            reason: 'video id must be resolved for $url',
+          );
+          extractor.dispose();
+        }
+      });
+
+      test(
+          'decodes a UTF-8 transcript served as text/plain without a charset '
+          '(#2149)', () async {
+        const transcript = 'transcripción de la clase de matemáticas';
+        final mockClient = _MockHttpClient((Uri url) async {
+          if (url.toString().contains('youtubetranscript.com')) {
+            return http.Response.bytes(
+              utf8.encode(jsonEncode([
+                {'text': transcript, 'start': 0.0},
+              ])),
+              200,
+              headers: {'content-type': 'text/plain'},
+            );
+          }
+          return http.Response('', 404);
+        });
+
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          httpClient: mockClient,
+          localeName: 'en',
+        );
+        final result = await extractor.transcribeVideo(
+          rawContent: 'https://youtube.com/watch?v=abc123',
+          sourceUrl: null,
+        );
+
+        expect(result.text, transcript);
         expect(result.extractionMethod, 'youtube_transcript_fetched');
         extractor.dispose();
       });
@@ -777,7 +869,7 @@ void main() {
     });
 
     group('transcribeVideo with http URL and LLM', () {
-      test('transcribes via LLM for non-YouTube URL', () async {
+      test('never hands a non-YouTube video URL to the text LLM', () async {
         final llm = _FakeLlmService(
           onChat: () async => Result.success('video transcript'),
         );
@@ -792,8 +884,10 @@ void main() {
           sourceUrl: null,
         );
 
-        expect(result.text, 'video transcript');
-        expect(result.extractionMethod, 'transcribed_llm');
+        expect(result.text, '');
+        expect(result.extractionMethod, 'video_url_no_asr');
+        expect(result.isError, isTrue);
+        expect(llm.chatCalls, 0);
         extractor.dispose();
       });
     });
