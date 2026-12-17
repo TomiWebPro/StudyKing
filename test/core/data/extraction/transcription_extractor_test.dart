@@ -560,6 +560,94 @@ void main() {
         extractor.dispose();
       });
 
+      test('JSON error body is not returned as a transcript (#2323)',
+          () async {
+        final mockClient = _MockHttpClient((Uri url) async {
+          if (url.toString().contains('youtubetranscript.com')) {
+            return http.Response(
+              jsonEncode({
+                'error': 'No transcript available for this video',
+              }),
+              200,
+            );
+          }
+          return http.Response('', 404);
+        });
+
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          httpClient: mockClient,
+          localeName: 'en',
+        );
+        final result = await extractor.transcribeVideo(
+          rawContent: 'https://youtube.com/watch?v=abc123',
+          sourceUrl: null,
+        );
+
+        expect(result.text, '');
+        expect(result.extractionMethod, 'youtube_no_transcript');
+        extractor.dispose();
+      });
+
+      test('JSON segments without text are not returned as a transcript (#2323)',
+          () async {
+        final mockClient = _MockHttpClient((Uri url) async {
+          if (url.toString().contains('youtubetranscript.com')) {
+            return http.Response(
+              jsonEncode({
+                'segments': [
+                  {'start': 0.0, 'duration': 1.0},
+                  {'start': 1.0, 'duration': 1.0},
+                ],
+              }),
+              200,
+            );
+          }
+          return http.Response('', 404);
+        });
+
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          httpClient: mockClient,
+          localeName: 'en',
+        );
+        final result = await extractor.transcribeVideo(
+          rawContent: 'https://youtube.com/watch?v=abc123',
+          sourceUrl: null,
+        );
+
+        expect(result.text, '');
+        expect(result.extractionMethod, 'youtube_no_transcript');
+        extractor.dispose();
+      });
+
+      test('reads the top-level text field of a JSON body (#2323)',
+          () async {
+        final mockClient = _MockHttpClient((Uri url) async {
+          if (url.toString().contains('youtubetranscript.com')) {
+            return http.Response(
+              jsonEncode({'text': 'Transcript from the text field'}),
+              200,
+            );
+          }
+          return http.Response('', 404);
+        });
+
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          httpClient: mockClient,
+          localeName: 'en',
+        );
+        final result = await extractor.transcribeVideo(
+          rawContent: 'https://youtube.com/watch?v=abc123',
+          sourceUrl: null,
+        );
+
+        expect(result.text, 'Transcript from the text field');
+        expect(result.extractionMethod, 'youtube_transcript_fetched');
+        extractor.dispose();
+      });
+
       test('returns no transcript when API returns 404', () async {
         final mockClient = _MockHttpClient((_) async => http.Response('', 404));
 

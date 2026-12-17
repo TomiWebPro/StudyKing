@@ -39,7 +39,15 @@ class _TopicEditDialogState extends State<TopicEditDialog> {
     _titleController = TextEditingController(text: widget.topic?.title ?? '');
     _descriptionController = TextEditingController(text: widget.topic?.description ?? '');
     _syllabusController = TextEditingController(text: widget.topic?.syllabusText ?? '');
-    _parentId = widget.topic?.parentId ?? '';
+    // #2249: a dangling parentId (the parent topic was deleted) must never be
+    // passed as the dropdown's value - no item would match it. Fall back to
+    // the root so the dialog renders and saving drops the stale parent.
+    final validParentIds = widget.existingTopics
+        .where((t) => t.id != widget.topic?.id)
+        .map((t) => t.id)
+        .toSet();
+    final initialParentId = widget.topic?.parentId ?? '';
+    _parentId = validParentIds.contains(initialParentId) ? initialParentId : '';
     _sortOrder = widget.topic?.sortOrder ?? widget.existingTopics.length;
   }
 

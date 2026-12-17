@@ -1646,6 +1646,106 @@ void main() {
     });
   });
 
+  // --- #2227: DRM/encrypted EPUBs must fail explicitly instead of having
+  // their ciphertext decoded as (malformed) text and persisted as a source. ---
+  group('DocumentExtractor EPUB encryption (#2227)', () {
+    Future<ExtractionResult> extractEpubResult(Archive archive) async {
+      final dir = await Directory.systemTemp.createTemp('sk_epub_2227');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/book.epub';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    void addTextFile(Archive archive, String name, String content) {
+      archive.addFile(
+        ArchiveFile(name, utf8.encode(content).length, utf8.encode(content)),
+      );
+    }
+
+    void addBook(Archive archive, {required String encryptionXml}) {
+      addTextFile(
+        archive,
+        'META-INF/container.xml',
+        '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" '
+            'version="1.0"><rootfiles>'
+            '<rootfile full-path="OEBPS/content.opf" '
+            'media-type="application/oebps-package+xml"/>'
+            '</rootfiles></container>',
+      );
+      addTextFile(
+        archive,
+        'OEBPS/content.opf',
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+            '<manifest>'
+            '<item id="c1" href="chapter1.xhtml" '
+            'media-type="application/xhtml+xml"/>'
+            '</manifest>'
+            '<spine><itemref idref="c1"/></spine></package>',
+      );
+      addTextFile(
+        archive,
+        'OEBPS/chapter1.xhtml',
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+            '<p>Readable chapter text</p></body></html>',
+      );
+      addTextFile(archive, 'META-INF/encryption.xml', encryptionXml);
+    }
+
+    test('encrypted spine item returns an explicit error, not garbage text',
+        () async {
+      final archive = Archive();
+      addBook(
+        archive,
+        encryptionXml:
+            '<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" '
+                'xmlns:enc="http://www.w3.org/2001/04/xmlenc#">'
+                '<enc:EncryptedData><enc:CipherData>'
+                '<enc:CipherReference URI="OEBPS/chapter1.xhtml"/>'
+                '</enc:CipherData></enc:EncryptedData></encryption>',
+      );
+
+      final result = await extractEpubResult(archive);
+
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'epub_encrypted');
+      expect(result.text, isEmpty);
+      expect(result.errorMessage, contains('encrypted'));
+    });
+
+    test('encrypted non-spine resource (font obfuscation) does not block',
+        () async {
+      final archive = Archive();
+      addBook(
+        archive,
+        encryptionXml:
+            '<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" '
+                'xmlns:enc="http://www.w3.org/2001/04/xmlenc#">'
+                '<enc:EncryptedData><enc:CipherData>'
+                '<enc:CipherReference URI="OEBPS/fonts/font.ttf"/>'
+                '</enc:CipherData></enc:EncryptedData></encryption>',
+      );
+
+      final result = await extractEpubResult(archive);
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.extractionMethod, 'epub_parsed');
+      expect(result.text, contains('Readable chapter text'));
+    });
+  });
+
   // --- #2327: a .txt upload must extract the file's text, never persist
   // its `file://` URI path as the content. ---
   group('DocumentExtractor txt file URI (#2327)', () {
