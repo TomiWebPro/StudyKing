@@ -564,6 +564,66 @@ void main() {
         extractor.dispose();
       });
 
+      test('does not persist a JSON error body as the transcript', () async {
+        // Longer than 50 chars: the old plain-text fallback would have
+        // returned this error object verbatim as the transcript.
+        final errorBody = jsonEncode({
+          'error': 'Video unavailable',
+          'detail':
+              'This video is private or has been removed by the uploader',
+        });
+        expect(errorBody.length, greaterThan(50));
+
+        final mockClient = _MockHttpClient((Uri url) async {
+          if (url.toString().contains('youtubetranscript.com')) {
+            return http.Response(errorBody, 200);
+          }
+          return http.Response('', 404);
+        });
+
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          httpClient: mockClient,
+          localeName: 'en',
+        );
+        final result = await extractor.transcribeVideo(
+          rawContent: 'https://youtube.com/watch?v=abc123',
+          sourceUrl: null,
+        );
+
+        expect(result.text, '');
+        expect(result.extractionMethod, 'youtube_no_transcript');
+        extractor.dispose();
+      });
+
+      test('does not persist a JSON segment list without text', () async {
+        final segmentBody = jsonEncode([
+          {'start': 0.0, 'duration': 1.5, 'transcript': 'not a text field'},
+        ]);
+        expect(segmentBody.length, greaterThan(50));
+
+        final mockClient = _MockHttpClient((Uri url) async {
+          if (url.toString().contains('youtubetranscript.com')) {
+            return http.Response(segmentBody, 200);
+          }
+          return http.Response('', 404);
+        });
+
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          httpClient: mockClient,
+          localeName: 'en',
+        );
+        final result = await extractor.transcribeVideo(
+          rawContent: 'https://youtube.com/watch?v=abc123',
+          sourceUrl: null,
+        );
+
+        expect(result.text, '');
+        expect(result.extractionMethod, 'youtube_no_transcript');
+        extractor.dispose();
+      });
+
       test('handles invalid JSON in transcript response', () async {
         final mockClient = _MockHttpClient((Uri url) async {
           if (url.toString().contains('youtubetranscript.com')) {

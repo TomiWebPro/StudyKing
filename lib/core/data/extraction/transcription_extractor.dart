@@ -15,13 +15,16 @@ class TranscriptionSegment {
   final String text;
   final double startSeconds;
   final double endSeconds;
-  final double confidence;
+
+  /// Model confidence in [0, 1], or null when the ASR backend did not
+  /// report one (e.g. a Whisper-compatible server omitting `avg_logprob`).
+  final double? confidence;
 
   const TranscriptionSegment({
     required this.text,
     required this.startSeconds,
     required this.endSeconds,
-    required this.confidence,
+    this.confidence,
   });
 }
 
@@ -301,8 +304,13 @@ class TranscriptionExtractor {
 
         if (response.statusCode == 200 && response.body.isNotEmpty) {
           final body = response.body;
+          final trimmed = body.trim();
 
-          if (body.trim().startsWith('{') || body.trim().startsWith('[')) {
+          if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+            // The body is JSON: either a transcript payload or an error
+            // object/segment list without text. Never fall through to the
+            // plain-text path below for it - a JSON error body must not be
+            // ingested as lecture material.
             try {
               final decoded = jsonDecode(body);
               if (decoded is List && decoded.isNotEmpty) {
@@ -316,9 +324,14 @@ class TranscriptionExtractor {
             } catch (e) {
               _logger.w('Failed to parse YouTube transcript JSON', e);
             }
+            _logger.w(
+              'YouTube transcript API returned JSON without transcript text; '
+              'ignoring it as a transcript',
+            );
+            continue;
           }
 
-          if (!body.trim().startsWith('<') && body.length > 50) {
+          if (!trimmed.startsWith('<') && body.length > 50) {
             return body;
           }
         }
