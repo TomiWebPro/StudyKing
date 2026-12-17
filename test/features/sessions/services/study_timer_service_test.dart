@@ -423,6 +423,53 @@ void main() {
         expect(storedResult.data!.completed, isTrue);
       });
 
+      test('records the full 30 s stall instead of clamping it to 5 s', () {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        fakeAsync((async) {
+          svc.startSession(plannedDurationMinutes: 25);
+          async.flushMicrotasks();
+          expect(svc.hasActiveSession, isTrue);
+
+          // The event loop was blocked for 30 s: the periodic timer
+          // delivers one late tick, not a burst of missed ones, and the
+          // whole gap must be accounted (#1450).
+          clock.advance(const Duration(seconds: 30));
+          async.elapse(const Duration(seconds: 1));
+          expect(svc.elapsedMs, 30000);
+
+          svc.dispose();
+        });
+      });
+
+      test('a tick after a backwards clock jump never increases elapsed time',
+          () {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final svc = StudyTimerService(repository: repository, clock: clock);
+        fakeAsync((async) {
+          svc.startSession(plannedDurationMinutes: 25);
+          async.flushMicrotasks();
+
+          clock.advance(const Duration(seconds: 2));
+          async.elapse(const Duration(seconds: 2));
+          expect(svc.elapsedMs, 2000);
+
+          // NTP/manual correction jumps the wall clock 10 s backwards.
+          clock.advance(const Duration(seconds: -10));
+          async.elapse(const Duration(seconds: 1));
+          expect(svc.elapsedMs, 2000);
+
+          svc.dispose();
+        });
+      });
+
+      test('a negative reconcile gap never reduces elapsed time', () async {
+        await service.startSession(plannedDurationMinutes: 25);
+        service.reconcileElapsedMs(5000);
+        service.reconcileElapsedMs(-3000);
+        expect(service.elapsedMs, 5000);
+      });
+
       test('does not double-count a background gap on the next tick', () {
         final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
         final svc = StudyTimerService(repository: repository, clock: clock);
@@ -531,8 +578,26 @@ void main() {
     });
 
     group('getRemainingDailyCapMinutes', () {
-      test('returns -1 when cap is 0', () async {
-        expect((await service.getRemainingDailyCapMinutes()).data, -1);
+      test('returns null when cap is 0 (cap disabled)', () async {
+        expect((await service.getRemainingDailyCapMinutes()).data, isNull);
+      });
+
+      test('returns a negative remaining when already over the cap', () async {
+        service.setDailyCapMinutes(60);
+        final existing = Session(
+          id: 'existing',
+          studentId: 'student-1',
+          startTime: _todayAgo(const Duration(minutes: 5)),
+          actualDurationMs: 4200000, // 70 minutes already studied
+          completed: true,
+          type: SessionType.focus,
+        );
+        await repository.save(existing.id, existing);
+        final remaining = (await service.getRemainingDailyCapMinutes()).data;
+        // Not null: the cap is configured, so the caller must warn -
+        // even though the student is already over it (#1457).
+        expect(remaining, isNotNull);
+        expect(remaining, -10);
       });
 
       test('returns cap value when no sessions', () async {
@@ -1146,10 +1211,63 @@ void main() {
 
       test('cancelSession returns failure when save fails', () async {
         await failingSaveService.startSession(plannedDurationMinutes: 25);
+        failingSaveService.reconcileElapsedMs(1000);
+        final statusBefore = failingSaveService.currentSession!.status;
         failingSaveRepo.failOnSave = true;
         final result = await failingSaveService.cancelSession();
         expect(result.isFailure, isTrue);
         expect(result.error, 'save failed');
+        // The pre-cancel session is restored (not the cancelled copy),
+        // so the UI keeps showing a live, retryable session (#1456).
+        expect(failingSaveService.hasActiveSession, isTrue);
+        expect(failingSaveService.currentSession!.endTime, isNull);
+        expect(failingSaveService.currentSession!.status, statusBefore);
+        expect(failingSaveService.elapsedMs, 1000);
+      });
+
+      test('failed cancel restores state and ticks resume', () {
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
+        final repo = _SaveFailingRepository();
+        final svc = StudyTimerService(repository: repo, clock: clock);
+        fakeAsync((async) {
+          svc.startSession(plannedDurationMinutes: 25);
+          async.flushMicrotasks();
+          expect(svc.hasActiveSession, isTrue);
+
+          clock.advance(const Duration(seconds: 2));
+          async.elapse(const Duration(seconds: 2));
+          expect(svc.elapsedMs, 2000);
+
+          repo.failOnSave = true;
+          svc.cancelSession();
+          async.flushMicrotasks();
+          expect(svc.hasActiveSession, isTrue);
+          expect(svc.currentSession!.endTime, isNull);
+
+          // The tick timer was restarted by the restore path.
+          clock.advance(const Duration(seconds: 1));
+          async.elapse(const Duration(seconds: 1));
+          expect(svc.elapsedMs, 3000);
+
+          svc.dispose();
+        });
+      });
+
+      test('a completion after a failed cancel succeeds without a second cancel write',
+          () async {
+        await failingSaveService.startSession(plannedDurationMinutes: 25);
+        failingSaveService.reconcileElapsedMs(1000);
+        failingSaveRepo.failOnSave = true;
+        expect((await failingSaveService.cancelSession()).isFailure, isTrue);
+
+        failingSaveRepo.failOnSave = false;
+        failingSaveRepo.saveCalls = 0;
+        final result = await failingSaveService.completeSession();
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.completed, isTrue);
+        // Exactly one write: the completion, no re-cancel of the session.
+        expect(failingSaveRepo.saveCalls, 1);
+        expect(failingSaveService.hasActiveSession, isFalse);
       });
 
       test('startSession aborts when cancelling the previous session fails',

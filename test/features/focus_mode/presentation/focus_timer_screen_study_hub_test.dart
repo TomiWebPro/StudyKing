@@ -318,7 +318,7 @@ class _FakeStudyTimerService extends StudyTimerService {
   Future<Result<int>> getDailyCapMinutes() async => Result.success(_dailyCapMin);
 
   @override
-  Future<Result<int>> getRemainingDailyCapMinutes() async => Result.success(_remainingCap);
+  Future<Result<int?>> getRemainingDailyCapMinutes() async => Result.success(_remainingCap);
 
   @override
   Future<Result<Map<String, dynamic>>> getTodayStats({required SessionType? type}) async => Result.success({
@@ -1051,6 +1051,55 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       expect(find.byType(FocusTimerWidget), findsOneWidget);
+      expect(timerService.hasActiveSession, isTrue);
+    });
+
+    testWidgets('warns when the student is already over the cap', (tester) async {
+      // Cap 60 with 70 min already studied/planned: remaining is
+      // negative, and the warning must still show (#1457).
+      final timerService = _FakeStudyTimerService(
+        dailyCapMinutes: 60,
+        remainingCapMinutes: -10,
+      );
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([]),
+        timerService: timerService,
+      ));
+
+      await tester.tap(find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Daily Cap Warning'), findsOneWidget);
+      expect(timerService.hasActiveSession, isFalse);
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+    });
+
+    testWidgets('shows no warning when no cap is configured', (tester) async {
+      final timerService = _FakeStudyTimerService(dailyCapMinutes: 0);
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([]),
+        timerService: timerService,
+      ));
+
+      await tester.tap(find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Daily Cap Warning'), findsNothing);
       expect(timerService.hasActiveSession, isTrue);
     });
   });

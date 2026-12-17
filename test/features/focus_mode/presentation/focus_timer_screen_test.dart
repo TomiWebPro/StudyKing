@@ -278,7 +278,7 @@ class _FakeCapReachedService extends FakeStudyTimerService {
   Future<Result<int>> getDailyCapMinutes() async => Result.success(30);
 
   @override
-  Future<Result<int>> getRemainingDailyCapMinutes() async => Result.success(10);
+  Future<Result<int?>> getRemainingDailyCapMinutes() async => Result.success(10);
 
   @override
   Future<Result<bool>> isDailyCapReached(int additionalMinutes) async => Result.success(true);
