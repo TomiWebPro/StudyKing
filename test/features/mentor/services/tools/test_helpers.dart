@@ -150,7 +150,11 @@ class FakeMasteryGraphService extends MasteryGraphService {
 
 class FakeQuestionRepository extends QuestionRepository {
   List<Question> _all;
-  FakeQuestionRepository([this._all = const []]);
+
+  /// When non-null, every question read returns this failure.
+  String? failure;
+
+  FakeQuestionRepository([this._all = const [], this.failure]);
 
   void setQuestions(List<Question> questions) => _all = questions;
 
@@ -158,11 +162,18 @@ class FakeQuestionRepository extends QuestionRepository {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<List<Question>>> getBySubject(String subjectId) async =>
-      Result.success(_all.where((q) => q.subjectId == subjectId).toList());
+  Future<Result<List<Question>>> getBySubject(String subjectId) async {
+    final failure = this.failure;
+    if (failure != null) return Result.failure(failure);
+    return Result.success(_all.where((q) => q.subjectId == subjectId).toList());
+  }
 
   @override
-  Future<Result<List<Question>>> getAll() async => Result.success(_all);
+  Future<Result<List<Question>>> getAll() async {
+    final failure = this.failure;
+    if (failure != null) return Result.failure(failure);
+    return Result.success(_all);
+  }
 }
 
 class FakeAttemptRepository extends AttemptRepository {

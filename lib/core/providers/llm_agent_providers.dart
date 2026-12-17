@@ -304,6 +304,7 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     GetWeakTopicsTool(
       masteryService: masteryService,
       studentIdService: studentIdService,
+      questionRepo: questionRepo,
     ),
     GetAdherenceTrendsTool(
       orchestrator: planOrchestrator,
