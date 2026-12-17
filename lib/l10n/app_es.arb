@@ -5517,6 +5517,10 @@
   "@dismissAllMissed": {
     "description": "Botón para descartar todas las lecciones perdidas"
   },
+  "dismissAllMissedConfirm": "¿Descartar todas las lecciones perdidas? Se marcarán como canceladas y no se puede deshacer.",
+  "@dismissAllMissedConfirm": {
+    "description": "Mensaje de confirmación antes de descartar todas las lecciones perdidas"
+  },
   "missedLessonsCount": "Lecciones Perdidas ({count})",
   "@missedLessonsCount": {
     "description": "Section header for missed lessons with count",

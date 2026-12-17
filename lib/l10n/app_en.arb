@@ -5544,6 +5544,10 @@
   "@dismissAllMissed": {
     "description": "Button to dismiss all missed lessons"
   },
+  "dismissAllMissedConfirm": "Dismiss all missed lessons? They will be marked as cancelled and this cannot be undone.",
+  "@dismissAllMissedConfirm": {
+    "description": "Confirmation message before dismissing all missed lessons"
+  },
   "missedLessonsCount": "Missed Lessons ({count})",
   "@missedLessonsCount": {
     "description": "Section header for missed lessons with count",

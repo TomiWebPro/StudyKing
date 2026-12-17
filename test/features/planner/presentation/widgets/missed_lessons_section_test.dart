@@ -16,6 +16,14 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class _FakePlannerService extends PlannerService {
   _FakePlannerService() : super(lessonAgentService: null, localeName: 'en');
 
+  int dismissAllMissedCalls = 0;
+
+  @override
+  Future<Result<void>> dismissAllMissed() async {
+    dismissAllMissedCalls++;
+    return Result.success(null);
+  }
+
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
     return Result.success(null);
@@ -52,13 +60,16 @@ class _FakePlannerService extends PlannerService {
   }
 }
 
-Widget buildApp(Widget widget, {PlannerState? state}) {
+Widget buildApp(Widget widget,
+    {PlannerState? state, PlannerService? service}) {
+  final plannerService = service ?? _FakePlannerService();
   return ProviderScope(
     overrides: [
       if (state == null)
-        plannerServiceProvider.overrideWithValue(_FakePlannerService())
+        plannerServiceProvider.overrideWithValue(plannerService)
       else
-        plannerProvider.overrideWith((ref) => _SeededPlannerNotifier(state)),
+        plannerProvider.overrideWith(
+            (ref) => _SeededPlannerNotifier(state, plannerService)),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -70,7 +81,8 @@ Widget buildApp(Widget widget, {PlannerState? state}) {
 }
 
 class _SeededPlannerNotifier extends PlannerNotifier {
-  _SeededPlannerNotifier(PlannerState initial) : super(_FakePlannerService()) {
+  _SeededPlannerNotifier(PlannerState initial, PlannerService service)
+      : super(service) {
     state = initial;
   }
 }
@@ -117,6 +129,48 @@ void main() {
       expect(find.textContaining(firstDate), findsOneWidget);
       expect(find.textContaining(secondDate), findsOneWidget);
       expect(find.textContaining(time), findsNWidgets(2));
+    });
+
+    testWidgets(
+        'dismiss all asks first: cancel keeps the lessons, confirm dismisses',
+        (tester) async {
+      final service = _FakePlannerService();
+      final lessons = List.generate(
+        4,
+        (i) => Session(
+          id: 'missed-$i',
+          studentId: 'student-1',
+          topicId: 'topic-$i',
+          startTime: DateTime(2026, 12, 10, 9),
+        ),
+      );
+      await tester.pumpWidget(buildApp(
+        const MissedLessonsSection(),
+        state: PlannerState(missedLessons: lessons),
+        service: service,
+      ));
+
+      await tester.tap(find.widgetWithText(TextButton, 'Dismiss All Missed'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(
+          find.textContaining('Dismiss all missed lessons?'), findsOneWidget);
+      expect(service.dismissAllMissedCalls, 0);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(service.dismissAllMissedCalls, 0);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Dismiss All Missed'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(service.dismissAllMissedCalls, 1);
     });
   });
 }

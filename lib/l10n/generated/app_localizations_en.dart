@@ -4222,6 +4222,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get dismissAllMissed => 'Dismiss All Missed';
 
   @override
+  String get dismissAllMissedConfirm =>
+      'Dismiss all missed lessons? They will be marked as cancelled and this cannot be undone.';
+
+  @override
   String missedLessonsCount(int count) {
     return 'Missed Lessons ($count)';
   }

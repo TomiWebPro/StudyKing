@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
+import 'package:studyking/core/widgets/dialog_utils.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
@@ -73,8 +74,21 @@ class MissedLessonsSection extends ConsumerWidget {
           }),
           if (missedLessons.length > 3)
             TextButton(
-              onPressed: () {
-                ref.read(plannerProvider.notifier).dismissAllMissed(l10n);
+              // Dismissing cancels every missed lesson and cannot be undone,
+              // so ask first like the other destructive planner actions.
+              onPressed: () async {
+                final confirmed = await showConfirmationDialog(
+                  context,
+                  title: l10n.dismissAllMissed,
+                  message: l10n.dismissAllMissedConfirm,
+                  confirmLabel: l10n.confirm,
+                  destructive: true,
+                );
+                if (confirmed && context.mounted) {
+                  await ref
+                      .read(plannerProvider.notifier)
+                      .dismissAllMissed(l10n);
+                }
               },
               child: Text(l10n.dismissAllMissed),
             ),
