@@ -40,12 +40,12 @@ void main() {
       expect(QuestionType.graphDrawing.localizedLabel(l10n), 'Graph');
     });
 
-    test('fileUpload returns default label', () {
-      expect(QuestionType.fileUpload.localizedLabel(l10n), 'Question');
+    test('fileUpload returns File Upload', () {
+      expect(QuestionType.fileUpload.localizedLabel(l10n), 'File Upload');
     });
 
-    test('audioRecording returns default label', () {
-      expect(QuestionType.audioRecording.localizedLabel(l10n), 'Question');
+    test('audioRecording returns Audio Recording', () {
+      expect(QuestionType.audioRecording.localizedLabel(l10n), 'Audio Recording');
     });
 
     test('all QuestionType values have a label (exhaustive coverage)', () {
@@ -54,10 +54,18 @@ void main() {
       }
     });
 
-    test('fileUpload and audioRecording share the same default label', () {
+    test('fileUpload and audioRecording have distinct specific labels', () {
       expect(
         QuestionType.fileUpload.localizedLabel(l10n),
-        equals(QuestionType.audioRecording.localizedLabel(l10n)),
+        isNot(equals(QuestionType.audioRecording.localizedLabel(l10n))),
+      );
+      expect(
+        QuestionType.fileUpload.localizedLabel(l10n),
+        isNot(equals(l10n.questionTypeDefault)),
+      );
+      expect(
+        QuestionType.audioRecording.localizedLabel(l10n),
+        isNot(equals(l10n.questionTypeDefault)),
       );
     });
 

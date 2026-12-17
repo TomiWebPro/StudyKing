@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' show Rect;
 
 import 'package:intl/intl.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
@@ -7,9 +8,13 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 import 'package:studyking/core/utils/date_utils.dart';
+import 'package:studyking/core/utils/csv_encoding.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/pdf_fonts.dart';
+import 'package:studyking/core/utils/share_origin.dart';
 import 'package:studyking/core/utils/study_utils.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
@@ -131,7 +136,7 @@ class ProgressExportService {
       buffer.writeln(
           'Total Attempts,Correct,Accuracy (%),Avg Time (s),Total Hours,Weekly Activity,Daily Activity,Topics Studied');
       buffer.writeln(
-          '${overallStats['totalAttempts']},${overallStats['correctAttempts']},${overallStats['accuracy']},${overallStats['avgTimePerQuestion']},${(overallStats['totalStudyTimeHours'] as num).toStringAsFixed(1)},${overallStats['weeklyActivity']},${overallStats['dailyActivity']},${overallStats['topicsStudied']}');
+          '${overallStats['totalAttempts']},${overallStats['correctAttempts']},${overallStats['accuracy']},${_toDouble(overallStats['avgTimePerQuestion'])},${_toDouble(overallStats['totalStudyTimeHours']).toStringAsFixed(1)},${overallStats['weeklyActivity']},${overallStats['dailyActivity']},${overallStats['topicsStudied']}');
 
       buffer.writeln();
       buffer.writeln('=== Topic Mastery ===');
@@ -157,8 +162,12 @@ class ProgressExportService {
       buffer.writeln(
           'Week,Attempts,Accuracy (%),Improvement (%)');
       for (final t in trend) {
+        // Week label from the canonical ISO computation on the
+        // week's start date, so the CSV can never disagree with the
+        // tracker's own week-year/week-number fields.
+        final isoWeek = isoWeekYearAndNumber(t['weekStart'] as DateTime);
         buffer.writeln(
-            '${t['week']}-W${'${t['weekNumber']}'.padLeft(2, '0')},${t['attempts']},${t['accuracy']},${t['improvement']}');
+            '${isoWeek.year}-W${isoWeek.week.toString().padLeft(2, '0')},${t['attempts']},${t['accuracy']},${t['improvement']}');
       }
 
       buffer.writeln();
@@ -322,7 +331,7 @@ class ProgressExportService {
     final badges = badgesResult.data ?? [];
     final topicTitles = await _resolveTopicTitles(masteryStates);
 
-    final pdf = pw.Document();
+    final pdf = pw.Document(theme: await PdfFonts.theme());
 
     pdf.addPage(
       pw.MultiPage(
@@ -487,8 +496,9 @@ class ProgressExportService {
   Future<Result<void>> shareComprehensiveCSV(
     String studentId,
     String filename,
-    AppLocalizations l10n,
-  ) async {
+    AppLocalizations l10n, {
+    Rect? sharePositionOrigin,
+  }) async {
     final csvResult = await exportComprehensiveCSV(studentId, l10n: l10n);
     if (csvResult.isFailure) {
       _logger.w(
@@ -499,9 +509,11 @@ class ProgressExportService {
       await SharePlus.instance.share(
         ShareParams(
           files: [
-            XFile.fromData(Uint8List.fromList(utf8.encode(csvResult.data!)), name: '$filename.csv', mimeType: 'text/csv'),
+            XFile.fromData(csvBytes(csvResult.data!), name: '$filename.csv', mimeType: 'text/csv'),
           ],
           text: l10n.pdfProgressReport,
+          sharePositionOrigin:
+              sharePositionOrigin ?? defaultSharePositionOrigin(),
         ),
       );
       return Result.success(null);
@@ -514,8 +526,9 @@ class ProgressExportService {
   Future<Result<void>> shareComprehensiveJSON(
     String studentId,
     String filename,
-    AppLocalizations l10n,
-  ) async {
+    AppLocalizations l10n, {
+    Rect? sharePositionOrigin,
+  }) async {
     return Result.capture(() async {
       final overallStatsResult = await _tracker.getOverallStats(studentId);
       if (overallStatsResult.isFailure) {
@@ -559,6 +572,8 @@ class ProgressExportService {
             XFile.fromData(Uint8List.fromList(utf8.encode(json)), name: '$filename.json', mimeType: 'application/json'),
           ],
           text: l10n.pdfProgressReport,
+          sharePositionOrigin:
+              sharePositionOrigin ?? defaultSharePositionOrigin(),
         ),
       );
     }, context: 'shareComprehensiveJSON');
@@ -567,8 +582,9 @@ class ProgressExportService {
   Future<Result<void>> shareComprehensivePDF(
     String studentId,
     String filename,
-    AppLocalizations l10n,
-  ) async {
+    AppLocalizations l10n, {
+    Rect? sharePositionOrigin,
+  }) async {
     final pdfResult = await exportComprehensivePDF(studentId, l10n);
     if (pdfResult.isFailure) {
       _logger.w(
@@ -582,6 +598,8 @@ class ProgressExportService {
             XFile.fromData(Uint8List.fromList(pdfResult.data!), name: '$filename.pdf', mimeType: 'application/pdf'),
           ],
           text: l10n.pdfProgressReport,
+          sharePositionOrigin:
+              sharePositionOrigin ?? defaultSharePositionOrigin(),
         ),
       );
       return Result.success(null);

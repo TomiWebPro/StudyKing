@@ -441,6 +441,47 @@ void main() {
       expect(find.text('30 min'), findsOneWidget);
     });
 
+    testWidgets('milestone and daily-plan dates match by calendar day, '
+        'ignoring time of day', (tester) async {
+      _setLargeViewport(tester);
+      final date = DateTime(2026, 1, 14);
+      final roadmap = RoadmapModel(
+        id: 'roadmap',
+        studentId: 'student-1',
+        subjectId: 'subj-1',
+        goal: 'Algebra',
+        createdAt: date,
+        targetCompletionDate: date,
+        milestones: [
+          MilestoneModel(
+            id: 'step',
+            order: 1,
+            title: 'Review',
+            deadline: DateTime(2026, 1, 14, 18, 45),
+          ),
+        ],
+      );
+      await tester.pumpWidget(buildApp(
+        CalendarViewWidget(
+          plan: createPlan(start: DateTime(2026, 1, 14, 9, 30)),
+          asOf: date,
+          roadmaps: [roadmap],
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // The 09:30 daily plan still renders its minutes on the 14th...
+      expect(find.text('30 min'), findsOneWidget);
+      // ...and the 18:45 milestone deadline still draws its dot on the 14th.
+      final milestoneDot = find.byWidgetPredicate(
+        (w) =>
+            w is Container &&
+            w.decoration is BoxDecoration &&
+            (w.decoration! as BoxDecoration).shape == BoxShape.circle,
+      );
+      expect(milestoneDot, findsOneWidget);
+    });
+
     testWidgets('onDayTap is null prevents tapping', (tester) async {
       _setLargeViewport(tester);
       bool wasCalled = false;

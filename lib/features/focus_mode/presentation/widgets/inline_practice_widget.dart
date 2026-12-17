@@ -62,6 +62,8 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   bool _isCorrect = false;
   bool _isLoading = true;
   bool _isComplete = false;
+  bool _isCompleting = false;
+  bool _advancing = false;
   int _correctCount = 0;
   final _perTopicCorrect = <String, int>{};
   final _perTopicTotal = <String, int>{};
@@ -91,17 +93,18 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
           ? [widget.subjectId!]
           : null;
 
+      // Topic filtering happens inside the service, before its limit is
+      // applied (#2671) — filtering the returned sample here would keep
+      // only the arbitrary intersection with the truncated sample.
       final questionsResult = await focusPracticeService.getQuestionsForSessionType(
         sessionType: widget.sessionType,
         studentId: studentId,
         subjectIds: subjectIds,
+        topicId: widget.topicId != null && widget.topicId!.isNotEmpty ? widget.topicId : null,
         limit: widget.questionCount,
       );
       final questions = questionsResult.data ?? [];
       var selected = questions.toList();
-      if (widget.topicId != null && widget.topicId!.isNotEmpty) {
-        selected = selected.where((q) => q.topicId == widget.topicId).toList();
-      }
 
       if (selected.isEmpty && widget.sessionType == FocusSessionType.weakAreaAttack) {
         final srService = ref.read(spacedRepetitionServiceProvider);
@@ -109,6 +112,9 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
         var fallback = dueResult.data ?? [];
         if (widget.subjectId != null && widget.subjectId!.isNotEmpty) {
           fallback = fallback.where((q) => q.subjectId == widget.subjectId).toList();
+        }
+        if (widget.topicId != null && widget.topicId!.isNotEmpty) {
+          fallback = fallback.where((q) => q.topicId == widget.topicId).toList();
         }
         fallback.shuffle();
         selected = fallback.take(widget.questionCount).toList();
@@ -164,8 +170,16 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   }
 
   Future<void> _nextQuestion() async {
+    // Synchronous latch, set before any await: a second Next tap while the
+    // mastery write is in flight must not record the same attempt twice or
+    // advance two questions (#2013).
+    if (_advancing) return;
+    _advancing = true;
+    if (mounted) setState(() {});
+
+    final index = _currentIndex;
+    final question = _questions[index];
     try {
-      final question = _questions[_currentIndex];
       var studentId = ref.read(studentIdValueProvider);
       if (studentId.isEmpty) {
         studentId = await ref.read(studentIdProvider.future);
@@ -182,25 +196,41 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
       );
     } catch (e) {
       _logger.w('Failed to record attempt in inline practice', e);
+    } finally {
+      _advancing = false;
+      if (mounted) setState(() {});
     }
 
     if (!mounted) return;
 
-    if (_currentIndex + 1 >= _questions.length) {
+    // Advance from the captured index: exactly one step, whatever the
+    // record write did meanwhile.
+    if (index + 1 >= _questions.length) {
       _finish();
       return;
     }
 
     setState(() {
-      _currentIndex++;
+      _currentIndex = index + 1;
       _currentAnswer = null;
       _isSubmitted = false;
       _isCorrect = false;
+      _selectedConfidence = 3;
     });
   }
 
   void _finish() {
     setState(() => _isComplete = true);
+  }
+
+  void _handleClose() {
+    // Synchronous latch, set before onComplete runs any async save in the
+    // parent: a second tap cannot invoke onComplete (and so cannot
+    // double-persist the focus session) (#2700).
+    if (_isCompleting) return;
+    _isCompleting = true;
+    if (mounted) setState(() {});
+    widget.onComplete(_correctCount, _questions.length, _perTopicAccuracies);
   }
 
   @override
@@ -259,7 +289,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
               ],
               const SizedBox(height: 16),
               FilledButton(
-                onPressed: () => widget.onComplete(_correctCount, _questions.length, _perTopicAccuracies),
+                onPressed: _isCompleting ? null : _handleClose,
                 child: Text(l10n.close),
               ),
             ],
@@ -305,6 +335,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
           ),
           const SizedBox(height: 12),
           ConfidenceSelector(
+            key: ValueKey('confidence_q$_currentIndex'),
             value: _selectedConfidence,
             onChanged: (v) => setState(() => _selectedConfidence = v),
           ),
@@ -312,7 +343,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
-              onPressed: _nextQuestion,
+              onPressed: _advancing ? null : _nextQuestion,
               icon: Icon(_currentIndex + 1 >= _questions.length ? Icons.check : Icons.arrow_forward),
               label: Text(_currentIndex + 1 >= _questions.length ? l10n.done : l10n.next),
             ),

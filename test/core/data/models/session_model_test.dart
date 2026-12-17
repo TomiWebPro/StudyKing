@@ -303,6 +303,32 @@ void main() {
         expect(a == b, isFalse);
       });
 
+      test('== deep-compares topicsCovered across distinct list instances', () {
+        final a = TutorMetadata(topicsCovered: ['A', 'B']);
+        final b = TutorMetadata(topicsCovered: ['A', 'B']);
+        expect(identical(a.topicsCovered, b.topicsCovered), isFalse);
+        expect(a == b, isTrue);
+        expect(a.hashCode, b.hashCode);
+      });
+
+      test('== detects differing topicsCovered element with same length', () {
+        final a = TutorMetadata(topicsCovered: ['A', 'B']);
+        final b = TutorMetadata(topicsCovered: ['A', 'C']);
+        expect(a == b, isFalse);
+      });
+
+      test('equals its serialization round-trip with non-empty topicsCovered', () {
+        final original = TutorMetadata(
+          topicTitle: 'Algebra',
+          topicsCovered: ['T1', 'T2'],
+          totalMessages: 10,
+        );
+        final restored = TutorMetadata.fromJson(original.toJson());
+        expect(identical(original.topicsCovered, restored.topicsCovered), isFalse);
+        expect(restored, original);
+        expect(restored.hashCode, original.hashCode);
+      });
+
       test('== detects differing totalMessages', () {
         final a = TutorMetadata(totalMessages: 1);
         final b = TutorMetadata(totalMessages: 2);
@@ -707,13 +733,25 @@ void main() {
         }
       });
 
-      test('throws on malformed startTime', () {
+      test('falls back when startTime is malformed instead of throwing', () {
         final json = {
           'id': 's1',
           'studentId': 's1',
           'startTime': 'not-a-date',
         };
-        expect(() => Session.fromJson(json), throwsA(isA<FormatException>()));
+        final session = Session.fromJson(json);
+        expect(session.startTime.millisecondsSinceEpoch, 0);
+      });
+
+      test('falls back to an empty id when id is missing or mistyped', () {
+        final missing = Session.fromJson({'startTime': now.toIso8601String()});
+        expect(missing.id, '');
+
+        final mistyped = Session.fromJson({
+          'id': 42,
+          'startTime': now.toIso8601String(),
+        });
+        expect(mistyped.id, '');
       });
 
       test('handles null createdAt defaults to now', () {

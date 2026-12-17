@@ -176,7 +176,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
   /// (`model`), so the pending flag keeps them out of the "Manual" bucket
   /// (agent_must_read.md §9; vision_next_term.md §4.3).
   bool _isAiGenerated(Question q) =>
-      q.model != null || q.validationStatus == ValidationStatus.pending;
+      q.model != null ||
+      q.validationStatus == ValidationStatus.pending ||
+      q.validationStatus == ValidationStatus.needsReview;
 
   bool _isChoiceType(String typeName) =>
       typeName == QuestionType.singleChoice.name ||
@@ -187,6 +189,61 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       .map((s) => s.trim())
       .where((s) => s.isNotEmpty)
       .toList();
+
+  /// Finds [text] in [options] ignoring case/outer whitespace, so a stored
+  /// markscheme answer still preloads its option after minor formatting drift.
+  int _indexOfOption(List<String> options, String text) {
+    final target = text.normalized;
+    return options.indexWhere((o) => o.normalized == target);
+  }
+
+  /// Filters empty [rawOptions] out and remaps correct-option indices that
+  /// were computed against the unfiltered fields onto the filtered list
+  /// (#1004). An index pointing at an emptied field maps to nothing (null /
+  /// dropped) instead of silently shifting onto the next option.
+  ({List<String> options, int? correctOption, List<int> correctOptions})
+      _remapFilteredOptions({
+    required List<String> rawOptions,
+    int? correctOption,
+    Iterable<int> correctOptions = const [],
+  }) {
+    final options = <String>[];
+    final oldToNew = <int, int>{};
+    for (var i = 0; i < rawOptions.length; i++) {
+      final text = rawOptions[i].trim();
+      if (text.isEmpty) continue;
+      oldToNew[i] = options.length;
+      options.add(text);
+    }
+    final remappedOptions = correctOptions
+        .map((i) => oldToNew[i])
+        .whereType<int>()
+        .toList()
+      ..sort();
+    return (
+      options: options,
+      correctOption: correctOption == null ? null : oldToNew[correctOption],
+      correctOptions: remappedOptions,
+    );
+  }
+
+  /// Shifts a single-choice correct index after the field at [removedIndex]
+  /// is deleted (#1003/#1004).
+  int? _shiftedCorrectOption(int? selected, int removedIndex) {
+    if (selected == null || selected == removedIndex) return null;
+    return selected > removedIndex ? selected - 1 : selected;
+  }
+
+  /// Shifts a multi-choice correct set after the field at [removedIndex] is
+  /// deleted: the removed index drops out, later indices move down (#1003).
+  Set<int> _shiftedCorrectOptions(Set<int> selected, int removedIndex) {
+    final shifted = <int>{};
+    for (final idx in selected) {
+      if (idx == removedIndex) continue;
+      shifted.add(idx > removedIndex ? idx - 1 : idx);
+    }
+    return shifted;
+  }
 
   String? _sourceName(String sourceId) {
     return _allSources.where((s) => s.id == sourceId).firstOrNull?.title;
@@ -342,8 +399,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
 
   Future<void> _exportQuestions() async {
     final l10n = AppLocalizations.of(context)!;
-    final filtered = _filteredQuestions;
-    if (filtered.isEmpty) {
+    // The backup action must contain the whole bank: exporting the filtered
+    // view silently dropped questions whenever a filter was active (#2458).
+    final questions = _allQuestions;
+    if (questions.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.noQuestionsAvailable)),
       );
@@ -354,7 +413,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.exportBackup),
-        content: Text(l10n.questionsCount(filtered.length)),
+        content: Text(l10n.questionsCount(questions.length)),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.cancel)),
           TextButton(onPressed: () => Navigator.pop(ctx, 'csv'), child: Text(l10n.exportCsv)),
@@ -365,16 +424,35 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     if (format == null || !mounted) return;
 
     final result = format == 'csv'
-        ? await QuestionExportUtils.exportAsCsv(filtered)
-        : await QuestionExportUtils.exportAsJson(filtered);
+        ? await QuestionExportUtils.exportAsCsv(questions)
+        : await QuestionExportUtils.exportAsJson(questions);
 
-    if (result.isSuccess && mounted) {
-      await QuestionExportUtils.shareFile(result.data!);
-    } else if (mounted) {
+    if (!mounted) return;
+    if (result.isFailure) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.exportFailed(result.error ?? ''))),
       );
+      return;
     }
+    final shareResult = await QuestionExportUtils.shareFile(
+      result.data!,
+      sharePositionOrigin: _sharePositionOrigin(),
+    );
+    if (shareResult.isFailure && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+      );
+    }
+  }
+
+  /// Anchor for the iPad share popover: the screen's global rect, or null
+  /// (the share utility then falls back to the screen center, #2205).
+  Rect? _sharePositionOrigin() {
+    final box = context.findRenderObject();
+    if (box is RenderBox && box.hasSize) {
+      return box.localToGlobal(Offset.zero) & box.size;
+    }
+    return null;
   }
 
   Future<void> _batchImportQuestions() async {
@@ -580,10 +658,11 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     final correctAnswerController = TextEditingController();
     final acceptableAnswersController = TextEditingController();
     var answerKeyError = false;
+    var textError = false;
 
     if (question.markscheme != null) {
       final correct = question.markscheme!.correctAnswer;
-      final optIdx = question.options.indexOf(correct);
+      final optIdx = _indexOfOption(question.options, correct);
       if (optIdx >= 0) {
         selectedCorrectOption = optIdx;
       }
@@ -592,7 +671,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
           correct,
           ...question.markscheme!.acceptableAnswers,
         ]) {
-          final idx = question.options.indexOf(text);
+          final idx = _indexOfOption(question.options, text);
           if (idx >= 0) selectedCorrectOptions.add(idx);
         }
       } else if (!_isChoiceType(question.type.name)) {
@@ -615,7 +694,16 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                 children: [
                   TextField(
                     controller: textController,
-                    decoration: InputDecoration(labelText: l10n.questionText, border: const OutlineInputBorder()),
+                    onChanged: (v) {
+                      if (v.trim().isNotEmpty && textError) {
+                        setInnerState(() => textError = false);
+                      }
+                    },
+                    decoration: InputDecoration(
+                      labelText: l10n.questionText,
+                      errorText: textError ? l10n.fillRequiredFields : null,
+                      border: const OutlineInputBorder(),
+                    ),
                     maxLines: 3,
                   ),
                   const SizedBox(height: 12),
@@ -729,7 +817,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                       if (selectedType == QuestionType.singleChoice.name)
                         RadioGroup<int?>(
                           groupValue: selectedCorrectOption,
-                          onChanged: (v) => setInnerState(() => selectedCorrectOption = v),
+                          onChanged: (v) => setInnerState(() {
+                            selectedCorrectOption = v;
+                            answerKeyError = false;
+                          }),
                           child: Column(
                             children: List.generate(optionControllers.length, (i) {
                               final controller = optionControllers[i];
@@ -756,11 +847,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                           setInnerState(() {
                                             controller.dispose();
                                             optionControllers.removeAt(i);
-                                            if (selectedCorrectOption == i) {
-                                              selectedCorrectOption = null;
-                                            } else if (selectedCorrectOption != null && selectedCorrectOption! > i) {
-                                              selectedCorrectOption = selectedCorrectOption! - 1;
-                                            }
+                                            selectedCorrectOption =
+                                                _shiftedCorrectOption(selectedCorrectOption, i);
                                           });
                                         },
                                       ),
@@ -783,6 +871,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                     setInnerState(() {
                                       if (v == true) {
                                         selectedCorrectOptions.add(i);
+                                        answerKeyError = false;
                                       } else {
                                         selectedCorrectOptions.remove(i);
                                       }
@@ -807,11 +896,13 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                       setInnerState(() {
                                         controller.dispose();
                                         optionControllers.removeAt(i);
-                                        if (selectedCorrectOption == i) {
-                                          selectedCorrectOption = null;
-                                        } else if (selectedCorrectOption != null && selectedCorrectOption! > i) {
-                                          selectedCorrectOption = selectedCorrectOption! - 1;
-                                        }
+                                        selectedCorrectOption =
+                                            _shiftedCorrectOption(selectedCorrectOption, i);
+                                        final shiftedCorrectOptions =
+                                            _shiftedCorrectOptions(selectedCorrectOptions, i);
+                                        selectedCorrectOptions
+                                          ..clear()
+                                          ..addAll(shiftedCorrectOptions);
                                       });
                                     },
                                   ),
@@ -874,12 +965,24 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
               FilledButton(
                 onPressed: () {
                   final isMulti = selectedType == QuestionType.multiChoice.name;
+                  if (textController.text.trim().isEmpty) {
+                    setInnerState(() => textError = true);
+                    return;
+                  }
                   if (!_isChoiceType(selectedType) &&
                       correctAnswerController.text.trim().isEmpty) {
                     setInnerState(() => answerKeyError = true);
                     return;
                   }
                   FocusScope.of(ctx).unfocus();
+                  // Remap correct indices onto the filtered option list so
+                  // clearing a field before the correct one cannot shift the
+                  // saved answer onto a different option (#1004).
+                  final remapped = _remapFilteredOptions(
+                    rawOptions: optionControllers.map((c) => c.text.trim()).toList(),
+                    correctOption: isMulti ? null : selectedCorrectOption,
+                    correctOptions: isMulti ? selectedCorrectOptions : const [],
+                  );
                   Navigator.pop(ctx, {
                     'text': textController.text.trim(),
                     'subjectId': selectedSubjectId,
@@ -887,9 +990,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                     'type': selectedType,
                     'difficulty': selectedDifficulty,
                     'explanation': explanationController.text.trim(),
-                    'options': optionControllers.map((c) => c.text.trim()).where((s) => s.isNotEmpty).toList(),
-                    'correctOption': isMulti ? null : selectedCorrectOption,
-                    'correctOptions': isMulti ? selectedCorrectOptions.toList() : null,
+                    'options': remapped.options,
+                    'correctOption': isMulti ? null : remapped.correctOption,
+                    'correctOptions': isMulti ? remapped.correctOptions : null,
                     'correctAnswerText': _isChoiceType(selectedType)
                         ? null
                         : correctAnswerController.text.trim(),
@@ -925,16 +1028,26 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       final correctOptions = (result['correctOptions'] as List<dynamic>?)?.cast<int>();
       final sourceIds = (result['sourceIds'] as List<dynamic>?)?.cast<String>() ?? selectedSourceIds.toList();
 
+      // Edit only the fields the dialog exposes on top of the stored
+      // markscheme: rebuilding it from scratch dropped steps, points,
+      // explanation and questionId, silently degrading step-based grading
+      // (#2178). The base also carries the question id when the stored scheme
+      // is missing or was itself persisted without one.
+      final storedMarkscheme = question.markscheme ??
+          Markscheme(questionId: question.id, correctAnswer: '');
       Markscheme? markscheme;
       if (correctOption != null && correctOption < options.length) {
-        markscheme = Markscheme(correctAnswer: options[correctOption]);
+        markscheme = storedMarkscheme.copyWith(
+          correctAnswer: options[correctOption],
+          acceptableAnswers: const [],
+        );
       } else if (correctOptions != null && correctOptions.isNotEmpty) {
         final correctTexts = correctOptions
             .where((i) => i < options.length)
             .map((i) => options[i])
             .toList();
         if (correctTexts.isNotEmpty) {
-          markscheme = Markscheme(
+          markscheme = storedMarkscheme.copyWith(
             correctAnswer: correctTexts.first,
             acceptableAnswers: correctTexts.skip(1).toList(),
           );
@@ -942,7 +1055,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       } else {
         final correctText = (result['correctAnswerText'] as String?)?.trim() ?? '';
         if (correctText.isNotEmpty) {
-          markscheme = Markscheme(
+          markscheme = storedMarkscheme.copyWith(
             correctAnswer: correctText,
             acceptableAnswers: _parseAcceptableAnswers(
               result['acceptableAnswersText'] as String?,
@@ -951,6 +1064,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         }
       }
 
+      final explanationText = (result['explanation'] as String?)?.trim() ?? '';
       final updated = question.copyWith(
         text: result['text'] as String? ?? question.text,
         subjectId: result['subjectId'] as String? ?? question.subjectId,
@@ -960,12 +1074,19 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
           orElse: () => question.type,
         ),
         difficulty: difficultyValue,
+        // The stored difficulty label belongs to the old difficulty; clear
+        // it when the difficulty changed so the display falls back to the
+        // numeric difficulty (#2571).
+        clearDifficultyText: difficultyValue != question.difficulty,
         options: options,
         sourceIds: sourceIds,
         markscheme: markscheme,
-        explanation: (result['explanation'] as String?)?.isNotEmpty == true
-            ? result['explanation'] as String
-            : null,
+        // The dialog is the complete markscheme/explanation state: an empty
+        // explanation (or no valid correct option) must clear the stored
+        // value instead of silently resurrecting the old one (#872, #1004).
+        clearMarkscheme: markscheme == null,
+        explanation: explanationText.isEmpty ? null : explanationText,
+        clearExplanation: explanationText.isEmpty,
         updatedAt: DateTime.now(),
       );
       final saveResult = await _questionRepo.save(question.id, updated);
@@ -1029,7 +1150,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       return _allSources.where((s) => s.subjectId == selectedSubjectId).toList();
     }
 
-    Future<void> continueCreate() async {
+    // Returns whether the question was actually persisted. Callers must not
+    // clear the dialog fields when this is false (#1960): the draft would be
+    // lost even though the save failed.
+    Future<bool> continueCreate() async {
       int difficultyValue;
       switch (selectedDifficulty) {
         case 'easy':
@@ -1042,18 +1166,33 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
           difficultyValue = 1;
       }
 
-      final options = optionControllers.map((c) => c.text.trim()).where((s) => s.isNotEmpty).toList();
+      // Same filtered-list remap as the edit dialog (#1004): indices must
+      // address the filtered options, not the raw option fields.
+      final remapped = _remapFilteredOptions(
+        rawOptions: optionControllers.map((c) => c.text.trim()).toList(),
+        correctOption: selectedCorrectOption,
+        correctOptions: selectedCorrectOptions,
+      );
+      final options = remapped.options;
+
+      // Generate the id first so the markscheme carries the same questionId
+      // as the question it belongs to (the edit path preserves it, #2178).
+      final questionId = IdGenerator.generate('question');
 
       Markscheme? markscheme;
-      if (selectedCorrectOption != null && selectedCorrectOption! < options.length) {
-        markscheme = Markscheme(correctAnswer: options[selectedCorrectOption!]);
-      } else if (selectedCorrectOptions.isNotEmpty) {
-        final correctTexts = selectedCorrectOptions
+      if (remapped.correctOption != null && remapped.correctOption! < options.length) {
+        markscheme = Markscheme(
+          questionId: questionId,
+          correctAnswer: options[remapped.correctOption!],
+        );
+      } else if (remapped.correctOptions.isNotEmpty) {
+        final correctTexts = remapped.correctOptions
             .where((i) => i < options.length)
             .map((i) => options[i])
             .toList();
         if (correctTexts.isNotEmpty) {
           markscheme = Markscheme(
+            questionId: questionId,
             correctAnswer: correctTexts.first,
             acceptableAnswers: correctTexts.skip(1).toList(),
           );
@@ -1069,9 +1208,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
               SnackBar(content: Text(l10n.correctAnswerRequired)),
             );
           }
-          return;
+          return false;
         }
         markscheme = Markscheme(
+          questionId: questionId,
           correctAnswer: correctText,
           acceptableAnswers: _parseAcceptableAnswers(
             acceptableAnswersController.text,
@@ -1079,8 +1219,21 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         );
       }
 
+      // Defense in depth (#1464): never persist a choice question without a
+      // key, no matter which UI path produced it - practice refuses such a
+      // question and MCQ validation always fails.
+      if (_isChoiceType(selectedType) && markscheme == null) {
+        _logger.w('Refusing to create choice question without a correct option');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.correctAnswerRequired)),
+          );
+        }
+        return false;
+      }
+
       final question = Question(
-        id: IdGenerator.generate('question'),
+        id: questionId,
         text: textController.text.trim(),
         subjectId: selectedSubjectId,
         topicId: TopicDropdown.validId(_allTopics, selectedSubjectId, selectedTopicId),
@@ -1102,23 +1255,27 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       );
 
       final saveResult = await _questionRepo.create(question);
-      if (saveResult.isSuccess && mounted) {
-        // Defer setState to next frame to avoid building dirty widget
-        // while dialog route is still deactivating (focus scope error).
-        await Future<void>.delayed(Duration.zero);
-        if (!mounted) return;
-        setState(() => _allQuestions.add(question));
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.questionCreated)),
-        );
-      } else if (saveResult.isFailure) {
-        _logger.w('Failed to create question ${question.id}', saveResult.error);
+      if (saveResult.isSuccess) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.somethingWentWrong)),
-          );
+          // Defer setState to next frame to avoid building dirty widget
+          // while dialog route is still deactivating (focus scope error).
+          await Future<void>.delayed(Duration.zero);
+          if (mounted) {
+            setState(() => _allQuestions.add(question));
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(l10n.questionCreated)),
+            );
+          }
         }
+        return true;
       }
+      _logger.w('Failed to create question ${question.id}', saveResult.error);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
+      }
+      return false;
     }
 
     try {
@@ -1183,7 +1340,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                       )).toList(),
                       onChanged: (v) {
                         selectedType = v ?? QuestionType.singleChoice.name;
-                        setInnerState(() {});
+                        setInnerState(() => answerKeyError = false);
                       },
                     ),
                     const SizedBox(height: 12),
@@ -1253,7 +1410,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                       if (selectedType == QuestionType.singleChoice.name)
                         RadioGroup<int?>(
                           groupValue: selectedCorrectOption,
-                          onChanged: (v) => setInnerState(() => selectedCorrectOption = v),
+                          onChanged: (v) => setInnerState(() {
+                            selectedCorrectOption = v;
+                            answerKeyError = false;
+                          }),
                           child: Column(
                             children: List.generate(optionControllers.length, (i) {
                               final controller = optionControllers[i];
@@ -1280,11 +1440,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                           setInnerState(() {
                                             controller.dispose();
                                             optionControllers.removeAt(i);
-                                            if (selectedCorrectOption == i) {
-                                              selectedCorrectOption = null;
-                                            } else if (selectedCorrectOption != null && selectedCorrectOption! > i) {
-                                              selectedCorrectOption = selectedCorrectOption! - 1;
-                                            }
+                                            selectedCorrectOption =
+                                                _shiftedCorrectOption(selectedCorrectOption, i);
                                           });
                                         },
                                       ),
@@ -1307,6 +1464,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                     setInnerState(() {
                                       if (v == true) {
                                         selectedCorrectOptions.add(i);
+                                        answerKeyError = false;
                                       } else {
                                         selectedCorrectOptions.remove(i);
                                       }
@@ -1331,11 +1489,13 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                       setInnerState(() {
                                         controller.dispose();
                                         optionControllers.removeAt(i);
-                                        if (selectedCorrectOption == i) {
-                                          selectedCorrectOption = null;
-                                        } else if (selectedCorrectOption != null && selectedCorrectOption! > i) {
-                                          selectedCorrectOption = selectedCorrectOption! - 1;
-                                        }
+                                        selectedCorrectOption =
+                                            _shiftedCorrectOption(selectedCorrectOption, i);
+                                        final shiftedCorrectOptions =
+                                            _shiftedCorrectOptions(selectedCorrectOptions, i);
+                                        selectedCorrectOptions
+                                          ..clear()
+                                          ..addAll(shiftedCorrectOptions);
                                       });
                                     },
                                   ),
@@ -1350,6 +1510,17 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                         icon: const Icon(Icons.add, size: 18),
                         label: Text(l10n.addOption),
                       ),
+                      if (answerKeyError)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            l10n.correctAnswerRequired,
+                            style: TextStyle(
+                              color: Theme.of(ctx).colorScheme.error,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
                       const Divider(),
                     ],
                     if (!_isChoiceType(selectedType)) ...[
@@ -1395,7 +1566,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                     CheckboxListTile(
                       value: saveAndAddAnother,
                       onChanged: (v) => setInnerState(() => saveAndAddAnother = v ?? false),
-                      title: Text(l10n.saveOnly, style: const TextStyle(fontSize: 13)),
+                      title: Text(l10n.saveAndAddAnother, style: const TextStyle(fontSize: 13)),
                       controlAffinity: ListTileControlAffinity.leading,
                       dense: true,
                       contentPadding: EdgeInsets.zero,
@@ -1410,10 +1581,21 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                 ),
                 FilledButton(
                   onPressed: () {
+                    final isSingle =
+                        selectedType == QuestionType.singleChoice.name;
+                    final isMulti =
+                        selectedType == QuestionType.multiChoice.name;
                     if (textController.text.trim().isEmpty) return;
-                    if ((selectedType == QuestionType.singleChoice.name ||
-                        selectedType == QuestionType.multiChoice.name) &&
+                    if ((isSingle || isMulti) &&
                         optionControllers.any((c) => c.text.trim().isEmpty)) {
+                      return;
+                    }
+                    // A choice question without a correct option can never be
+                    // answered: practice refuses it and MCQ validation always
+                    // fails (#1464). Block the save instead of persisting it.
+                    if ((isSingle && selectedCorrectOption == null) ||
+                        (isMulti && selectedCorrectOptions.isEmpty)) {
+                      setInnerState(() => answerKeyError = true);
                       return;
                     }
                     if (!_isChoiceType(selectedType) &&
@@ -1434,9 +1616,15 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         if (result == null || !mounted) return;
         saveAndAddAnother = result['saveAndAddAnother'] as bool? ?? false;
 
-        await continueCreate();
+        final saved = await continueCreate();
 
         if (!saveAndAddAnother || !mounted) break;
+        if (!saved) {
+          // The save failed: keep the draft and reopen the dialog with it
+          // so the student can retry instead of losing the typed question,
+          // options and answer key (#1960).
+          continue;
+        }
 
         textController.clear();
         explanationController.clear();
@@ -1602,7 +1790,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                                           _isAiGenerated(q) ? l10n.aiGenerated : l10n.manual,
                                                           theme,
                                                         ),
-                                                        if (q.validationStatus == ValidationStatus.pending)
+                                                        if (q.validationStatus == ValidationStatus.pending ||
+                                                            q.validationStatus == ValidationStatus.needsReview)
                                                           _smallChip(l10n.needsReview, theme, warning: true),
                                                       ],
                                                     ),
@@ -1623,7 +1812,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                                     value: 'variants',
                                                     child: Text(l10n.generateVariants),
                                                   ),
-                                                  if (q.validationStatus == ValidationStatus.pending)
+                                                  if (q.validationStatus == ValidationStatus.pending ||
+                                                      q.validationStatus == ValidationStatus.needsReview)
                                                     PopupMenuItem(
                                                       value: 'approve',
                                                       child: Text(l10n.approve),

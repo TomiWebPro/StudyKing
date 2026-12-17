@@ -37,6 +37,17 @@ class LlmConfiguration {
   final String? backupBaseUrl;
   final String? backupModel;
 
+  /// Empty backup values (the defaults from settings/providers) mean
+  /// "not configured" (#1135): `??` alone would resolve `''` verbatim and
+  /// failover would call the backup provider with an empty model id.
+  String? get normalizedBackupBaseUrl =>
+      backupBaseUrl != null && backupBaseUrl!.isNotEmpty
+          ? backupBaseUrl
+          : null;
+
+  String? get normalizedBackupModel =>
+      backupModel != null && backupModel!.isNotEmpty ? backupModel : null;
+
   final void Function(int inputTokens, int outputTokens, String model)? onTokenUsage;
 
   const LlmConfiguration({
@@ -75,8 +86,12 @@ class LlmConfiguration {
       backupProvider: backupProvider ?? this.backupProvider,
       backupApiKey: backupApiKey ?? _inlineBackup,
       backupCredential:backupApiKey==null?backupCredential:null,
-      backupBaseUrl: backupBaseUrl ?? this.backupBaseUrl,
-      backupModel: backupModel ?? this.backupModel,
+      backupBaseUrl: backupBaseUrl == null
+          ? this.backupBaseUrl
+          : (backupBaseUrl.isEmpty ? null : backupBaseUrl),
+      backupModel: backupModel == null
+          ? this.backupModel
+          : (backupModel.isEmpty ? null : backupModel),
       onTokenUsage: onTokenUsage,
     );
   }
@@ -123,16 +138,55 @@ class LlmRetryConfig {
 class TokenBucket {
   final int _capacity;
   final Duration _refillInterval;
+
+  /// Monotonic time source: elapsed durations never go backwards, so a
+  /// wall-clock adjustment can neither stall nor burst the refill (#1825).
+  final Stopwatch _stopwatch;
+
+  /// Test hook (#1825): overrides [_stopwatch] so unit tests can drive time
+  /// deterministically. Must itself be monotonic.
+  final Duration Function()? _elapsedOverride;
+
   int _tokens;
-  DateTime _lastRefill;
+
+  /// The monotonic instant up to which refills have already been granted.
+  /// Advanced by whole intervals only, so the sub-interval remainder is
+  /// never discarded.
+  Duration _lastRefill;
 
   TokenBucket({
     required int capacity,
     required Duration refillInterval,
-  })  : _capacity = capacity,
-        _refillInterval = refillInterval,
+    @visibleForTesting Duration Function()? elapsed,
+  })  : _capacity = _validateCapacity(capacity),
+        _refillInterval = _validateRefillInterval(refillInterval),
         _tokens = capacity,
-        _lastRefill = DateTime.now();
+        _stopwatch = Stopwatch()..start(),
+        _elapsedOverride = elapsed,
+        _lastRefill = Duration.zero;
+
+  /// Configuration validation (#1950): a zero capacity can never grant a
+  /// token and a sub-millisecond interval used to divide by zero, so both
+  /// fail at construction instead of at the first throttled call.
+  static int _validateCapacity(int capacity) {
+    if (capacity < 1) {
+      throw ArgumentError.value(capacity, 'capacity', 'must be at least 1');
+    }
+    return capacity;
+  }
+
+  static Duration _validateRefillInterval(Duration refillInterval) {
+    if (refillInterval < const Duration(milliseconds: 1)) {
+      throw ArgumentError.value(
+        refillInterval,
+        'refillInterval',
+        'must be at least 1ms',
+      );
+    }
+    return refillInterval;
+  }
+
+  Duration get _elapsed => _elapsedOverride?.call() ?? _stopwatch.elapsed;
 
   bool tryConsume(int count) {
     _refill();
@@ -144,11 +198,15 @@ class TokenBucket {
   }
 
   void _refill() {
-    final elapsed = DateTime.now().difference(_lastRefill);
-    final tokensToAdd = elapsed.inMilliseconds ~/ _refillInterval.inMilliseconds;
+    final elapsed = _elapsed - _lastRefill;
+    final tokensToAdd =
+        elapsed.inMicroseconds ~/ _refillInterval.inMicroseconds;
     if (tokensToAdd > 0) {
       _tokens = (_tokens + tokensToAdd).clamp(0, _capacity);
-      _lastRefill = DateTime.now();
+      // Keep the remainder: advance by exactly the granted intervals rather
+      // than to "now", so polling more often than the interval never lowers
+      // the sustained rate (#1825).
+      _lastRefill += _refillInterval * tokensToAdd;
     }
   }
 }
@@ -251,10 +309,24 @@ class LlmService {
   @visibleForTesting
   static TokenBucket? debugBucketFor(String id) => _userBuckets[id];
 
-  /// Returns true if the last throttle call had to wait (i.e., it was active)
-  bool _lastThrottleWasActive = false;
+  /// Latched "a throttle call had to wait" indicator (#1949).
+  ///
+  /// [LlmService] is shared by concurrent callers (tutor, mentor,
+  /// background), so a single mutable "last call" flag was overwritten by
+  /// whichever call finished last: a concurrent unthrottled call could erase
+  /// the evidence that a sibling call waited on the bucket. The latch is only
+  /// ever raised by [_throttle] and is consumed by [wasThrottleActive], so a
+  /// reader after the turn still observes a throttle that happened anywhere
+  /// in it, while later turns start clean.
+  bool _throttleObserved = false;
 
-  bool get wasThrottleActive => _lastThrottleWasActive;
+  /// Returns true if any throttle call since the last read had to wait, then
+  /// clears the latch.
+  bool get wasThrottleActive {
+    final observed = _throttleObserved;
+    _throttleObserved = false;
+    return observed;
+  }
 
   LlmService({
     required this.config,
@@ -270,8 +342,11 @@ class LlmService {
        _usageMeter = usageMeter,
        _cache = cache,
        _retryConfig = retryConfig ?? const LlmRetryConfig(),
-       _bucketCapacity = rateLimitCapacity,
-       _bucketRefillInterval = rateLimitRefill;
+       // Validate eagerly (#1950): impossible bucket sizing must fail at
+       // construction, not on the first throttled call.
+       _bucketCapacity = TokenBucket._validateCapacity(rateLimitCapacity),
+       _bucketRefillInterval =
+           TokenBucket._validateRefillInterval(rateLimitRefill);
 
   bool _disposed = false;
 
@@ -330,18 +405,20 @@ class LlmService {
   }
 
   /// Enforce minimum interval between calls (B3) using token-bucket per-user
-  Future<void> _throttle() async {
+  /// Returns whether this call had to wait (#1949).
+  Future<bool> _throttle() async {
     final now = _callClock.elapsed;
     final startAt = now >= _nextCallAt ? now : _nextCallAt;
     _nextCallAt = startAt + _minCallInterval;
-    _lastThrottleWasActive = startAt > now;
-    if (_lastThrottleWasActive) {
+    var throttled = startAt > now;
+    if (throttled) {
+      _throttleObserved = true;
       await Future<void>.delayed(startAt - now);
     }
     // Per-user token bucket: wait until a token is available instead of
     // proceeding unthrottled after a fixed delay. Fails loudly after
     // [_bucketMaxWait] rather than silently ignoring the limit (#386).
-    if (_studentId.isEmpty) return;
+    if (_studentId.isEmpty) return throttled;
     final bucket = _ensureBucket(_studentId);
     final waitStart = DateTime.now();
     while (!bucket.tryConsume(1)) {
@@ -352,9 +429,11 @@ class LlmService {
           'please wait a moment and try again.',
         );
       }
-      _lastThrottleWasActive = true;
+      throttled = true;
+      _throttleObserved = true;
       await Future.delayed(_bucketPollInterval);
     }
+    return throttled;
   }
 
   /// Classifies whether an error string represents a transient error that is
@@ -379,6 +458,15 @@ class LlmService {
       ms = (ms * _retryConfig.multiplier).round();
     }
     return Duration(milliseconds: ms);
+  }
+
+  /// Resolves the model id for a backup call (#1135): an empty/missing
+  /// backup model falls back to the primary model id, never `''`.
+  String _resolvedBackupModelId(String primaryModelId) {
+    final backupModel = config.normalizedBackupModel;
+    if (backupModel != null) return backupModel;
+    if (primaryModelId.isNotEmpty) return primaryModelId;
+    return config.model;
   }
 
   /// Attempt streaming with a backup provider if primary fails (B4)
@@ -464,7 +552,7 @@ class LlmService {
             yield '\n\n[Primary provider failed after retries. Trying backup provider...]\n\n';
             yield* _streamBackup(
               message: message,
-              modelId: config.backupModel ?? modelId,
+              modelId: _resolvedBackupModelId(modelId),
               systemPrompt: systemPrompt,
               memory: memory,
               history: history,
@@ -499,11 +587,20 @@ class LlmService {
     String? taskType,
     String? sessionId,
   }) async* {
+    final resolvedModelId = _resolvedBackupModelId(modelId);
+    if (resolvedModelId.isEmpty) {
+      // Real failure (#1135), never a settings prompt streamed as content
+      // and never a provider call with `modelId: ''`.
+      throw const _ProviderHttpError(
+        0,
+        'No model selected. Please go to Settings and select an AI model.',
+      );
+    }
     final backupConfig = LlmConfiguration(
       provider: config.backupProvider!,
       apiKey: config.backupApiKey ?? '',
-      baseUrl: config.backupBaseUrl ?? '',
-      model: config.backupModel ?? modelId,
+      baseUrl: config.normalizedBackupBaseUrl ?? '',
+      model: resolvedModelId,
       requestTimeout: config.requestTimeout,
       onTokenUsage: config.onTokenUsage,
     );
@@ -521,7 +618,7 @@ class LlmService {
     backupService.setStudentId(_studentId);
     yield* backupService.chatStream(
       message: message,
-      modelId: modelId,
+      modelId: resolvedModelId,
       systemPrompt: systemPrompt,
       memory: memory,
       history: history,
@@ -611,11 +708,24 @@ class LlmService {
         );
         if (config.hasBackup) {
           onFallback?.call();
+          final backupModelId = _resolvedBackupModelId(modelId);
+          if (backupModelId.isEmpty) {
+            // Real failure (#1135), never a provider call with
+            // `modelId: ''` whose settings prompt would be returned
+            // as if it were a model answer.
+            _logger.w(
+              'Backup provider has no model selected; '
+              'not failing over with an empty model id.',
+            );
+            return Result.failure(
+              'No model selected. Please go to Settings and select an AI model.',
+            );
+          }
           final backupConfig = LlmConfiguration(
             provider: config.backupProvider!,
             apiKey: config.backupApiKey ?? '',
-            baseUrl: config.backupBaseUrl ?? '',
-            model: config.backupModel ?? modelId,
+            baseUrl: config.normalizedBackupBaseUrl ?? '',
+            model: backupModelId,
             requestTimeout: config.requestTimeout,
             onTokenUsage: config.onTokenUsage,
           );
@@ -633,7 +743,7 @@ class LlmService {
           if (imageDataUrl != null && imageDataUrl.isNotEmpty) {
             return await backupService.chatWithImage(
               message: message,
-              modelId: config.backupModel ?? modelId,
+              modelId: backupModelId,
               imageDataUrl: imageDataUrl,
               systemPrompt: systemPrompt,
               memory: memory,
@@ -645,7 +755,7 @@ class LlmService {
           }
           return await backupService.chat(
             message: message,
-            modelId: config.backupModel ?? modelId,
+            modelId: backupModelId,
             systemPrompt: systemPrompt,
             memory: memory,
             history: history,
@@ -1255,8 +1365,10 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
     try {
+      // The task prelude runs inside the try (#1492): if _beginTask throws
+      // the persisted task must be failed/cancelled, never left `running`.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final url = _openRouterUrl;
@@ -1285,7 +1397,20 @@ class LlmService {
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
-        final content = data['choices'][0]['message']['content'] as String;
+        // A billed 200 can still carry no completion: providers return
+        // `content: null` for refusals/content-filtered replies and may send
+        // an empty `choices` list. Meter the call first, then report the
+        // failure - never a successful empty answer (#1834).
+        Object? rawContent;
+        final choices = data['choices'];
+        if (choices is List && choices.isNotEmpty) {
+          final choice = choices.first;
+          if (choice is Map) {
+            final choiceMessage = choice['message'];
+            if (choiceMessage is Map) rawContent = choiceMessage['content'];
+          }
+        }
+        final content = rawContent is String ? rawContent : null;
         _trackUsage(
           data,
           modelId,
@@ -1295,8 +1420,13 @@ class LlmService {
           sessionId: sessionId,
           message: message,
           systemPrompt: systemPrompt,
-          content: content,
+          content: content ?? '',
         );
+        if (content == null) {
+          const errorMsg = 'Provider returned no completion content';
+          _failTask(taskId, errorMsg);
+          return Result.failure(errorMsg);
+        }
         return Result.success(content);
       }
       final errorMsg = _errorForStatusCode(response.statusCode, 'OpenRouter');
@@ -1331,35 +1461,39 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
-    await _throttle();
-    final url = _openRouterUrl;
-    final messages = _buildMessages(
-      message: message,
-      systemPrompt: systemPrompt,
-      memory: memory,
-      history: history,
-    );
-
-    final request = http.Request('POST', Uri.parse('$url/chat/completions'));
-    request.headers.addAll({
-      'Content-Type': 'application/json',
-      'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
-      'HTTP-Referer': BuildConfig.appName,
-    });
-    request.body = jsonEncode({
-      'model': modelId,
-      'messages': messages,
-      'stream': true,
-      'stream_options': {'include_usage': true},
-    });
-
     // Hoisted above try so the catch block can meter partial output when
     // the stream fails mid-way (#389).
     String fullContent = '';
     Map<String, dynamic>? lastUsage;
+    var sawTerminator = false;
     try {
+      // Setup inside the try (#887): a throttle/URL/message failure must
+      // fail the persisted task instead of leaving it `running` forever.
+      // The task prelude is part of that setup (#1492): a _beginTask throw
+      // must not escape before the finally that cancels the task.
+      final cancelCompleter = _beginTask(taskId);
+      await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
+      final url = _openRouterUrl;
+      final messages = _buildMessages(
+        message: message,
+        systemPrompt: systemPrompt,
+        memory: memory,
+        history: history,
+      );
+
+      final request = http.Request('POST', Uri.parse('$url/chat/completions'));
+      request.headers.addAll({
+        'Content-Type': 'application/json',
+        'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
+        'HTTP-Referer': BuildConfig.appName,
+      });
+      request.body = jsonEncode({
+        'model': modelId,
+        'messages': messages,
+        'stream': true,
+        'stream_options': {'include_usage': true},
+      });
       final streamedResponse = await _sendWithCancellation(
         request,
         cancelCompleter,
@@ -1394,7 +1528,10 @@ class LlmService {
           final line = lineIterator.current;
           if (line.startsWith('data: ')) {
             final dataStr = line.substring(6);
-            if (dataStr == '[DONE]') break;
+            if (dataStr == '[DONE]') {
+              sawTerminator = true;
+              break;
+            }
             try {
               final data = jsonDecode(dataStr) as Map<String, dynamic>;
               _throwIfStreamError(data, 'OpenRouter');
@@ -1426,15 +1563,16 @@ class LlmService {
           _logger.w('Failed to cancel OpenRouter stream subscription', e);
         }
       }
-      int inputTokens;
-      int outputTokens;
-      if (lastUsage != null) {
-        inputTokens = lastUsage['prompt_tokens'] as int? ?? 0;
-        outputTokens = lastUsage['completion_tokens'] as int? ?? 0;
-      } else {
-        inputTokens = _estimateInputTokens(message, systemPrompt);
-        outputTokens = fullContent.length ~/ 4;
+      if (!sawTerminator) {
+        // Truncated stream (#1136): fail (retryable) instead of recording
+        // success, so the partial text is never cached as the answer.
+        throw const _ProviderHttpError(502, 'Stream ended before completion');
       }
+      final (inputTokens, outputTokens) = _usageTokens(
+        lastUsage,
+        estimatedInput: _estimateInputTokens(message, systemPrompt),
+        estimatedOutput: fullContent.length ~/ 4,
+      );
       _recordCompletion(
         taskId: taskId,
         feature: feature,
@@ -1503,8 +1641,10 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
     try {
+      // The task prelude runs inside the try (#1492): if _beginTask throws
+      // the persisted task must be failed/cancelled, never left `running`.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
@@ -1545,11 +1685,17 @@ class LlmService {
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
-        final content = data['message']['content'] as String;
+        // Same metering-first contract as _callOpenRouter (#1834): a 200
+        // with null content is a billed call, not a successful answer.
+        final responseMessage = data['message'];
+        final rawContent =
+            responseMessage is Map ? responseMessage['content'] : null;
+        final content = rawContent is String ? rawContent : null;
         final inputTokens =
             data['prompt_eval_count'] as int? ??
             _estimateInputTokens(message, systemPrompt);
-        final outputTokens = data['eval_count'] as int? ?? content.length ~/ 4;
+        final outputTokens =
+            data['eval_count'] as int? ?? (content?.length ?? 0) ~/ 4;
         _recordCompletion(
           taskId: taskId,
           feature: feature,
@@ -1559,6 +1705,11 @@ class LlmService {
           taskType: taskType,
           sessionId: sessionId,
         );
+        if (content == null) {
+          const errorMsg = 'Ollama returned no completion content';
+          _failTask(taskId, errorMsg);
+          return Result.failure(errorMsg);
+        }
         return Result.success(content);
       }
       final errorMsg = _errorForStatusCode(response.statusCode, 'Ollama');
@@ -1593,37 +1744,41 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
-    await _throttle();
-    final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
-    final ollamaMessages = <Map<String, String>>[
-      {'role': 'system', 'content': systemPrompt},
-    ];
-    if (memory != null) {
-      ollamaMessages.addAll(
-        ConversationMemory.fromConversationMessages(memory.getHistory()),
-      );
-    } else if (history != null) {
-      ollamaMessages.addAll(history);
-    }
-    ollamaMessages.add({'role': 'user', 'content': message});
-
-    final request = http.Request('POST', Uri.parse('$baseUrl/api/chat'));
-    request.headers['Content-Type'] = 'application/json';
-    request.body = jsonEncode({
-      'model': modelId,
-      'messages': ollamaMessages,
-      'stream': true,
-    });
-
     // Hoisted above try so the catch block can meter partial output when
     // the stream fails mid-way (#389).
     String fullContent = '';
     Map<String, dynamic>? lastUsage;
     int? promptEvalCount;
     int? evalCount;
+    var sawTerminator = false;
     try {
+      // Setup inside the try (#887): a throttle/URL/message failure must
+      // fail the persisted task instead of leaving it `running` forever.
+      // The task prelude is part of that setup (#1492): a _beginTask throw
+      // must not escape before the finally that cancels the task.
+      final cancelCompleter = _beginTask(taskId);
+      await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
+      final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
+      final ollamaMessages = <Map<String, String>>[
+        {'role': 'system', 'content': systemPrompt},
+      ];
+      if (memory != null) {
+        ollamaMessages.addAll(
+          ConversationMemory.fromConversationMessages(memory.getHistory()),
+        );
+      } else if (history != null) {
+        ollamaMessages.addAll(history);
+      }
+      ollamaMessages.add({'role': 'user', 'content': message});
+
+      final request = http.Request('POST', Uri.parse('$baseUrl/api/chat'));
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode({
+        'model': modelId,
+        'messages': ollamaMessages,
+        'stream': true,
+      });
       final streamedResponse = await _sendWithCancellation(
         request,
         cancelCompleter,
@@ -1657,12 +1812,17 @@ class LlmService {
           if (line.trim().isEmpty) continue;
           try {
             final data = jsonDecode(line) as Map<String, dynamic>;
+            // Ollama reports generation failures in-band after the 200
+            // headers (#1137): fail the call instead of recording the
+            // partial/empty generation as success.
+            _throwIfStreamError(data, 'Ollama');
             final usage = data['usage'] as Map<String, dynamic>?;
             if (usage != null) {
               lastUsage = usage;
             }
             final done = data['done'] as bool? ?? false;
             if (done) {
+              sawTerminator = true;
               promptEvalCount = data['prompt_eval_count'] as int?;
               evalCount = data['eval_count'] as int?;
             }
@@ -1673,6 +1833,7 @@ class LlmService {
             }
             if (done) break;
           } catch (e) {
+            if (e is _ProviderHttpError) rethrow;
             _logger.w('Failed to parse Ollama response: $e');
           }
         }
@@ -1683,16 +1844,18 @@ class LlmService {
           _logger.w('Failed to cancel Ollama stream subscription', e);
         }
       }
-      int inputTokens;
-      int outputTokens;
-      if (lastUsage != null) {
-        inputTokens = lastUsage['prompt_tokens'] as int? ?? 0;
-        outputTokens = lastUsage['completion_tokens'] as int? ?? 0;
-      } else {
-        inputTokens =
-            promptEvalCount ?? _estimateInputTokens(message, systemPrompt);
-        outputTokens = evalCount ?? fullContent.length ~/ 4;
+      if (!sawTerminator) {
+        // Truncated stream (#1136): fail (retryable) instead of recording
+        // success, so the partial text is never cached as the answer.
+        throw const _ProviderHttpError(502, 'Stream ended before completion');
       }
+      final (inputTokens, outputTokens) = _usageTokens(
+        lastUsage,
+        estimatedInput: _estimateInputTokens(message, systemPrompt),
+        estimatedOutput: fullContent.length ~/ 4,
+        promptEvalCount: promptEvalCount,
+        evalCount: evalCount,
+      );
       _recordCompletion(
         taskId: taskId,
         feature: feature,
@@ -1765,8 +1928,10 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
     try {
+      // The task prelude runs inside the try (#1492): if _beginTask throws
+      // the persisted task must be failed/cancelled, never left `running`.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
@@ -1794,7 +1959,17 @@ class LlmService {
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
-        final content = data['choices'][0]['message']['content'] as String;
+        // Same metering-first contract as the OpenRouter path (#1834).
+        Object? rawContent;
+        final choices = data['choices'];
+        if (choices is List && choices.isNotEmpty) {
+          final choice = choices.first;
+          if (choice is Map) {
+            final choiceMessage = choice['message'];
+            if (choiceMessage is Map) rawContent = choiceMessage['content'];
+          }
+        }
+        final content = rawContent is String ? rawContent : null;
         _trackUsage(
           data,
           modelId,
@@ -1804,8 +1979,13 @@ class LlmService {
           sessionId: sessionId,
           message: message,
           systemPrompt: systemPrompt,
-          content: content,
+          content: content ?? '',
         );
+        if (content == null) {
+          const errorMsg = 'Provider returned no completion content';
+          _failTask(taskId, errorMsg);
+          return Result.failure(errorMsg);
+        }
         return Result.success(content);
       }
       final errorMsg = _errorForStatusCode(response.statusCode, 'OpenAI');
@@ -1840,37 +2020,41 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
-    await _throttle();
-    final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
-    final messages = _buildMessages(
-      message: message,
-      systemPrompt: systemPrompt,
-      memory: memory,
-      history: history,
-    );
-
-    final request = http.Request(
-      'POST',
-      Uri.parse('$baseUrl/chat/completions'),
-    );
-    request.headers.addAll({
-      'Content-Type': 'application/json',
-      'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
-    });
-    request.body = jsonEncode({
-      'model': modelId,
-      'messages': messages,
-      'stream': true,
-      'stream_options': {'include_usage': true},
-    });
-
     // Hoisted above try so the catch block can meter partial output when
     // the stream fails mid-way (#389).
     String fullContent = '';
     Map<String, dynamic>? lastUsage;
+    var sawTerminator = false;
     try {
+      // Setup inside the try (#887): a throttle/URL/message failure must
+      // fail the persisted task instead of leaving it `running` forever.
+      // The task prelude is part of that setup (#1492): a _beginTask throw
+      // must not escape before the finally that cancels the task.
+      final cancelCompleter = _beginTask(taskId);
+      await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
+      final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
+      final messages = _buildMessages(
+        message: message,
+        systemPrompt: systemPrompt,
+        memory: memory,
+        history: history,
+      );
+
+      final request = http.Request(
+        'POST',
+        Uri.parse('$baseUrl/chat/completions'),
+      );
+      request.headers.addAll({
+        'Content-Type': 'application/json',
+        'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
+      });
+      request.body = jsonEncode({
+        'model': modelId,
+        'messages': messages,
+        'stream': true,
+        'stream_options': {'include_usage': true},
+      });
       final streamedResponse = await _sendWithCancellation(
         request,
         cancelCompleter,
@@ -1903,7 +2087,10 @@ class LlmService {
           final line = lineIterator.current;
           if (line.startsWith('data: ')) {
             final dataStr = line.substring(6);
-            if (dataStr == '[DONE]') break;
+            if (dataStr == '[DONE]') {
+              sawTerminator = true;
+              break;
+            }
             try {
               final data = jsonDecode(dataStr) as Map<String, dynamic>;
               _throwIfStreamError(data, 'OpenAI');
@@ -1935,15 +2122,16 @@ class LlmService {
           _logger.w('Failed to cancel OpenAI stream subscription', e);
         }
       }
-      int inputTokens;
-      int outputTokens;
-      if (lastUsage != null) {
-        inputTokens = lastUsage['prompt_tokens'] as int? ?? 0;
-        outputTokens = lastUsage['completion_tokens'] as int? ?? 0;
-      } else {
-        inputTokens = _estimateInputTokens(message, systemPrompt);
-        outputTokens = fullContent.length ~/ 4;
+      if (!sawTerminator) {
+        // Truncated stream (#1136): fail (retryable) instead of recording
+        // success, so the partial text is never cached as the answer.
+        throw const _ProviderHttpError(502, 'Stream ended before completion');
       }
+      final (inputTokens, outputTokens) = _usageTokens(
+        lastUsage,
+        estimatedInput: _estimateInputTokens(message, systemPrompt),
+        estimatedOutput: fullContent.length ~/ 4,
+      );
       _recordCompletion(
         taskId: taskId,
         feature: feature,
@@ -1997,6 +2185,29 @@ class LlmService {
     return (systemPrompt.length + message.length) ~/ 4;
   }
 
+  /// Resolves input/output token counts from an optional provider usage map
+  /// (#1686).
+  ///
+  /// A usage map that carries only some fields (e.g. just `total_tokens`) must
+  /// not zero the missing ones: each field falls back independently to the
+  /// provider-specific count or the local estimate, the same way the failure
+  /// path in [_recordStreamFailure] already does. A `null` map behaves like
+  /// an absent one.
+  (int, int) _usageTokens(
+    Map<String, dynamic>? usage, {
+    required int estimatedInput,
+    required int estimatedOutput,
+    int? promptEvalCount,
+    int? evalCount,
+  }) {
+    final inputTokens =
+        (usage?['prompt_tokens'] as int?) ?? promptEvalCount ?? estimatedInput;
+    final outputTokens = (usage?['completion_tokens'] as int?) ??
+        evalCount ??
+        estimatedOutput;
+    return (inputTokens, outputTokens);
+  }
+
   void _trackUsage(
     Map<String, dynamic> responseData,
     String modelId,
@@ -2009,33 +2220,25 @@ class LlmService {
     required String content,
   }) {
     final usage = responseData['usage'] as Map<String, dynamic>?;
-    if (usage != null) {
-      final inputTokens = usage['prompt_tokens'] as int? ?? 0;
-      final outputTokens = usage['completion_tokens'] as int? ?? 0;
-      // _recordCompletion now invokes onTokenUsage internally, so we no
-      // longer call config.onTokenUsage here — that would double-count on the
-      // non-streaming OpenRouter/OpenAI paths.
-      _recordCompletion(
-        taskId: taskId,
-        feature: feature,
-        modelId: modelId,
-        inputTokens: inputTokens,
-        outputTokens: outputTokens,
-        taskType: taskType,
-        sessionId: sessionId,
-      );
-    } else {
-      // No usage block: estimate instead of completing the task with 0/0
-      // tokens so usage-less replies are still metered (#389).
-      _recordCompletion(
-        taskId: taskId,
-        feature: feature,
-        modelId: modelId,
-        inputTokens: _estimateInputTokens(message, systemPrompt),
-        outputTokens: content.length ~/ 4,
-        taskType: taskType,
-        sessionId: sessionId,
-      );
-    }
+    final (inputTokens, outputTokens) = _usageTokens(
+      usage,
+      estimatedInput: _estimateInputTokens(message, systemPrompt),
+      // No usage block (or missing completion_tokens): estimate instead of
+      // completing the task with 0/0 tokens so usage-less replies are still
+      // metered (#389, #1686).
+      estimatedOutput: content.length ~/ 4,
+    );
+    // _recordCompletion now invokes onTokenUsage internally, so we no
+    // longer call config.onTokenUsage here — that would double-count on the
+    // non-streaming OpenRouter/OpenAI paths.
+    _recordCompletion(
+      taskId: taskId,
+      feature: feature,
+      modelId: modelId,
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
+      taskType: taskType,
+      sessionId: sessionId,
+    );
   }
 }

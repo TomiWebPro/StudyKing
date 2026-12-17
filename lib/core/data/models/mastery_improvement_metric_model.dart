@@ -44,6 +44,10 @@ class MasteryImprovementMetric {
     'metadata': metadata,
   };
 
+  /// Rebuilds a metric from its [toJson] map (used by backup restore).
+  /// Unknown keys (e.g. the computed `leveledUp` flag and backup envelope
+  /// markers) are ignored; missing or malformed values fall back to
+  /// neutral defaults instead of throwing.
   factory MasteryImprovementMetric.fromJson(Map<String, dynamic> json) {
     double asDouble(Object? value) => value is num ? value.toDouble() : 0.0;
 
@@ -55,11 +59,17 @@ class MasteryImprovementMetric {
       )];
     }
 
+    String asString(Object? value) => value is String ? value : '';
+
     final rawDate = json['date'];
+    final date = rawDate is DateTime
+        ? rawDate
+        : (rawDate is String ? DateTime.tryParse(rawDate) : null) ??
+              DateTime.fromMillisecondsSinceEpoch(0);
     return MasteryImprovementMetric(
-      date: rawDate is DateTime ? rawDate : DateTime.parse(rawDate as String),
-      studentId: json['studentId'] as String? ?? '',
-      topicId: json['topicId'] as String? ?? '',
+      date: date,
+      studentId: asString(json['studentId']),
+      topicId: asString(json['topicId']),
       previousAccuracy: asDouble(json['previousAccuracy']),
       currentAccuracy: asDouble(json['currentAccuracy']),
       accuracyDelta: asDouble(json['accuracyDelta']),

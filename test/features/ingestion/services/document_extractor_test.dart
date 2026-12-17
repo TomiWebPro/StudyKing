@@ -304,7 +304,7 @@ void main() {
       expect(total,
           lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
       // The persisted JSON payload respects the same ceiling.
-      final persisted = SourceChunk.parse(result.chunksToJson());
+      final persisted = SourceChunk.parse(result.chunksToJson()).chunks;
       expect(
           persisted.fold<int>(0, (sum, c) => sum + c.text.length),
           lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
@@ -1201,43 +1201,12 @@ void main() {
       }
     });
 
-    test('extracts PPTX embedded image with page number from slide', () async {
-      final jpegBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]);
-      final archive = Archive()
-        ..addFile(ArchiveFile(
-          'ppt/slides/slide1.xml',
-          utf8.encode(
-            '<p:sld xmlns:p="p" xmlns:a="a">'
-            '<p:sp><a:t>Slide 1 text</a:t></p:sp>'
-            '<p:pic><a:blip r:embed="rId2"/></p:pic>'
-            '</p:sld>',
-          ).length,
-          utf8.encode(
-            '<p:sld xmlns:p="p" xmlns:a="a">'
-            '<p:sp><a:t>Slide 1 text</a:t></p:sp>'
-            '<p:pic><a:blip r:embed="rId2"/></p:pic>'
-            '</p:sld>',
-          ),
-        ))
-        ..addFile(ArchiveFile(
-          'ppt/_rels/presentation.xml.rels',
-          utf8.encode(
-            '<Relationships xmlns="r">'
-            '<Relationship Id="rId2" Type="image" Target="media/image1.png"/>'
-            '</Relationships>',
-          ).length,
-          utf8.encode(
-            '<Relationships xmlns="r">'
-            '<Relationship Id="rId2" Type="image" Target="media/image1.png"/>'
-            '</Relationships>',
-          ),
-        ))
-        ..addFile(ArchiveFile(
-          'ppt/media/image1.png',
-          jpegBytes.length,
-          jpegBytes,
-        ));
+    void addTextFile(Archive archive, String name, String content) {
+      final bytes = utf8.encode(content);
+      archive.addFile(ArchiveFile(name, bytes.length, bytes));
+    }
 
+    Future<ExtractionResult> extractPptx(Archive archive) async {
       final dir = await Directory.systemTemp.createTemp('sk_pptx_figure');
       try {
         final zipBytes = ZipEncoder().encode(archive);
@@ -1248,19 +1217,115 @@ void main() {
         final extractor = buildExtractor(
           const OcrExtractionResult(text: '', extractionMethod: 'x'),
         );
-
-        final result = await extractor.extractText(
+        return await extractor.extractText(
           rawContent: 'file://$path',
           sourceType: SourceType.document,
         );
-
-        expect(result.isError, isFalse);
-        expect(result.figures.length, 1);
-        expect(result.figures[0].pageNumber, 1);
-        expect(result.figures[0].source, 'office');
       } finally {
         await dir.delete(recursive: true);
       }
+    }
+
+    test('extracts PPTX embedded image with page number from slide', () async {
+      final jpegBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]);
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'ppt/slides/slide1.xml',
+        '<p:sld xmlns:p="p" xmlns:a="a">'
+        '<p:sp><a:t>Slide 1 text</a:t></p:sp>'
+        '<p:pic><a:blip r:embed="rId2"/></p:pic>'
+        '</p:sld>',
+      );
+      // Decoy: relationship ids in presentation.xml.rels are scoped to the
+      // presentation part and must never resolve a slide's rId (#1905).
+      addTextFile(
+        archive,
+        'ppt/_rels/presentation.xml.rels',
+        '<Relationships xmlns="r">'
+        '<Relationship Id="rId2" Type="theme" Target="theme/theme1.xml"/>'
+        '</Relationships>',
+      );
+      // Spec-conformant: the slide's own relationship part, with a target
+      // relative to ppt/slides/ (../media/...).
+      addTextFile(
+        archive,
+        'ppt/slides/_rels/slide1.xml.rels',
+        '<Relationships xmlns="r">'
+        '<Relationship Id="rId2" Type="image" Target="../media/image1.jpeg"/>'
+        '</Relationships>',
+      );
+      addTextFile(archive, 'ppt/theme/theme1.xml', '<theme/>');
+      archive.addFile(
+        ArchiveFile('ppt/media/image1.jpeg', jpegBytes.length, jpegBytes),
+      );
+
+      final result = await extractPptx(archive);
+
+      expect(result.isError, isFalse);
+      expect(result.figures.length, 1);
+      expect(result.figures[0].pageNumber, 1);
+      expect(result.figures[0].source, 'office');
+      expect(result.figures[0].bytes, jpegBytes);
+      expect(result.figures[0].mimeType, 'image/jpeg');
+    });
+
+    test('PPTX slide rel targeting a non-image part yields no figure',
+        () async {
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'ppt/slides/slide1.xml',
+        '<p:sld xmlns:p="p" xmlns:a="a">'
+        '<p:sp><a:t>Slide with a theme rel</a:t></p:sp>'
+        '<p:pic><a:blip r:embed="rId3"/></p:pic>'
+        '</p:sld>',
+      );
+      addTextFile(
+        archive,
+        'ppt/slides/_rels/slide1.xml.rels',
+        '<Relationships xmlns="r">'
+        '<Relationship Id="rId3" Type="theme" Target="../theme/theme1.xml"/>'
+        '</Relationships>',
+      );
+      addTextFile(archive, 'ppt/theme/theme1.xml', '<theme>not an image</theme>');
+
+      final result = await extractPptx(archive);
+
+      expect(result.isError, isFalse);
+      expect(result.figures, isEmpty);
+      expect(result.text, contains('Slide with a theme rel'));
+    });
+
+    test('PPTX slide rel with an absolute target resolves to a figure',
+        () async {
+      final jpegBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]);
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'ppt/slides/slide1.xml',
+        '<p:sld xmlns:p="p" xmlns:a="a">'
+        '<p:sp><a:t>Slide with absolute image target</a:t></p:sp>'
+        '<p:pic><a:blip r:embed="rId4"/></p:pic>'
+        '</p:sld>',
+      );
+      addTextFile(
+        archive,
+        'ppt/slides/_rels/slide1.xml.rels',
+        '<Relationships xmlns="r">'
+        '<Relationship Id="rId4" Type="image" Target="/ppt/media/image2.jpeg"/>'
+        '</Relationships>',
+      );
+      archive.addFile(
+        ArchiveFile('ppt/media/image2.jpeg', jpegBytes.length, jpegBytes),
+      );
+
+      final result = await extractPptx(archive);
+
+      expect(result.isError, isFalse);
+      expect(result.figures.length, 1);
+      expect(result.figures[0].bytes, jpegBytes);
+      expect(result.text, contains('Slide with absolute image target'));
     });
   });
 
@@ -1643,6 +1708,826 @@ void main() {
           lessThanOrEqualTo(DocumentExtractor.maxCharsPerChunk),
         );
       }
+    });
+  });
+
+  // --- #2327: a .txt upload must extract the file's text, never persist
+  // its `file://` URI path as the content. ---
+  group('DocumentExtractor txt file URI (#2327)', () {
+    Future<ExtractionResult> extractFromTextFile(
+      String fileName,
+      String content,
+      SourceType sourceType,
+    ) async {
+      final dir = await Directory.systemTemp.createTemp('sk_txt_2327');
+      try {
+        final path = '${dir.path}/$fileName';
+        await File(path).writeAsString(content);
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: sourceType,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('externalResource txt upload extracts file text, not its path',
+        () async {
+      const content =
+          'Photosynthesis converts light energy into chemical energy in plants.';
+      final result = await extractFromTextFile(
+        'notes.txt',
+        content,
+        SourceType.externalResource,
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, content);
+      expect(result.text, isNot(contains('file://')));
+      expect(result.extractionMethod, 'file_read');
+    });
+
+    test('short txt via document type extracts text below 50 chars', () async {
+      final result = await extractFromTextFile(
+        'short.txt',
+        'Short note.',
+        SourceType.document,
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, 'Short note.');
+      expect(result.text, isNot(contains('file://')));
+    });
+
+    test('lectureNotes file URI extracts file text, not its path', () async {
+      const content =
+          'Lecture notes about gravity and orbits around central masses.';
+      final result = await extractFromTextFile(
+        'lecture.txt',
+        content,
+        SourceType.lectureNotes,
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, content);
+      expect(result.text, isNot(contains('file://')));
+    });
+
+    test('unknown text extension above 50 chars is read as plain text',
+        () async {
+      const content = 'Log line one with enough characters to exceed the '
+          'fifty character threshold of the generic decode path.';
+      final result = await extractFromTextFile(
+        'trace.log',
+        content,
+        SourceType.document,
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, content);
+      expect(result.extractionMethod, 'file_read');
+    });
+
+    test('missing txt file returns error instead of persisting URI', () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: 'file:///definitely/missing/sk-notes-2327.txt',
+        sourceType: SourceType.externalResource,
+      );
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.text, isNot(contains('file://')));
+    });
+
+    test('missing file via document type fails instead of rawContent fallback',
+        () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: 'file:///definitely/missing/sk-notes-2327.txt',
+        sourceType: SourceType.document,
+      );
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.text, isNot(contains('file://')));
+    });
+
+    test('empty txt file returns error with empty text', () async {
+      final result = await extractFromTextFile(
+        'empty.txt',
+        '',
+        SourceType.externalResource,
+      );
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'file_empty');
+    });
+  });
+
+  // --- #2328: HTML extraction must keep sibling headings/paragraphs, not
+  // only the single top-scoring element's subtree. ---
+  group('DocumentExtractor HTML sibling content (#2328)', () {
+    test('keeps heading and both sibling paragraphs (issue example)', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><h1>Kinematics</h1>'
+        '<p>Velocity is the distance traveled per unit time by a moving object.</p>'
+        '<p>Acceleration is the rate of change of velocity.</p>'
+        '</body></html>',
+      );
+
+      expect(text, contains('Kinematics'));
+      expect(text, contains('Velocity is the distance'));
+      expect(text, contains('Acceleration is the rate'));
+      expect(
+        text.indexOf('Kinematics'),
+        lessThan(text.indexOf('Velocity is the distance')),
+        reason: text,
+      );
+      expect(
+        text.indexOf('Velocity is the distance'),
+        lessThan(text.indexOf('Acceleration is the rate')),
+        reason: text,
+      );
+    });
+
+    test('keeps heading outside a dominant article', () {
+      const longPara = 'Photosynthesis is the process by which green plants '
+          'convert sunlight, water, and carbon dioxide into oxygen and '
+          'glucose energy for growth.';
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><h1>Plant Biology</h1>'
+        '<article><p>$longPara</p></article>'
+        '</body></html>',
+      );
+
+      expect(text, contains('Plant Biology'));
+      expect(text, contains('Photosynthesis is the process'));
+    });
+
+    test('flat page with no dominant block keeps every paragraph', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body>'
+        '<p>First paragraph with enough text to be scored as a candidate.</p>'
+        '<p>Second paragraph with enough text to be scored as a candidate.</p>'
+        '<p>Third paragraph with enough text to be scored as a candidate.</p>'
+        '</body></html>',
+      );
+
+      expect(text, contains('First paragraph'));
+      expect(text, contains('Second paragraph'));
+      expect(text, contains('Third paragraph'));
+    });
+
+    test('still excludes script and nav when siblings are kept', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body>'
+        '<nav><p>Home navigation menu items for site browsing only.</p></nav>'
+        '<h1>Kinematics</h1>'
+        '<p>Velocity is the distance traveled per unit time by a moving object.</p>'
+        '<p>Acceleration is the rate of change of velocity over time.</p>'
+        '<script>window.tracker = true;</script>'
+        '</body></html>',
+      );
+
+      expect(text, contains('Kinematics'));
+      expect(text, contains('Velocity is the distance'));
+      expect(text, contains('Acceleration is the rate'));
+      expect(text, isNot(contains('navigation menu')));
+      expect(text, isNot(contains('window.tracker')));
+    });
+  });
+
+  // --- #2329: sparse XLSX rows must keep values under the correct headers
+  // (column index from the cell reference, gaps padded with empties). ---
+  group('DocumentExtractor XLSX sparse rows (#2329)', () {
+    Future<String> extractXlsx(
+      String sheetXml, {
+      String? sharedStringsXml,
+    }) async {
+      final archive = Archive();
+      final sheetBytes = utf8.encode(sheetXml);
+      archive.addFile(
+        ArchiveFile('xl/worksheets/sheet1.xml', sheetBytes.length, sheetBytes),
+      );
+      if (sharedStringsXml != null) {
+        final ssBytes = utf8.encode(sharedStringsXml);
+        archive.addFile(
+          ArchiveFile('xl/sharedStrings.xml', ssBytes.length, ssBytes),
+        );
+      }
+      final dir = await Directory.systemTemp.createTemp('sk_xlsx_2329');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/book.xlsx';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        return result.text;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('value after a missing cell stays under its header column', () async {
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="A1"><v>Name</v></c><c r="B1"><v>Age</v></c>'
+        '<c r="C1"><v>Score</v></c></row>'
+        '<row><c r="A2"><v>Ann</v></c><c r="C2"><v>90</v></c></row>'
+        '</sheetData></worksheet>',
+      );
+
+      final lines = text.split('\n');
+      expect(lines, contains('Name\tAge\tScore'), reason: text);
+      expect(lines, contains('Ann\t\t90'), reason: text);
+    });
+
+    test('explicit empty cell preserves following column positions', () async {
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="A1"><v>Name</v></c><c r="B1"/><c r="C1"><v>90</v></c></row>'
+        '</sheetData></worksheet>',
+      );
+
+      expect(text.split('\n'), contains('Name\t\t90'), reason: text);
+      expect(text.split('\t'), ['Name', '', '90'], reason: text);
+    });
+
+    test('shared string values keep column positions in sparse rows',
+        () async {
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>2</v></c></row>'
+        '<row><c r="A2" t="s"><v>1</v></c><c r="C2" t="s"><v>3</v></c></row>'
+        '</sheetData></worksheet>',
+        sharedStringsXml: '<sst>'
+            '<si><t>Name</t></si><si><t>Ann</t></si>'
+            '<si><t>Score</t></si><si><t>90</t></si>'
+            '</sst>',
+      );
+
+      final lines = text.split('\n');
+      expect(lines, contains('Name\tScore'), reason: text);
+      expect(lines, contains('Ann\t\t90'), reason: text);
+    });
+
+    test('columns beyond Z keep their index (AA)', () async {
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="A1"><v>first</v></c><c r="AA1"><v>lastcol</v></c></row>'
+        '</sheetData></worksheet>',
+      );
+
+      final cells = text.split('\n').single.split('\t');
+      expect(cells.length, 27, reason: text);
+      expect(cells[0], 'first');
+      expect(cells[1], isEmpty);
+      expect(cells[26], 'lastcol');
+    });
+
+    test('entirely empty rows are skipped', () async {
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="A1"><v>x</v></c></row>'
+        '<row><c r="B2"/></row>'
+        '<row><c r="A3"><v>y</v></c></row>'
+        '</sheetData></worksheet>',
+      );
+
+      expect(text.split('\n'), ['x', 'y'], reason: text);
+    });
+  });
+
+  // --- #1906: EPUB chapters go through the DOM stripper: entities decoded,
+  // script/style excluded, adjacent blocks keep word boundaries. ---
+  group('DocumentExtractor EPUB chapter text (#1906)', () {
+    Future<ExtractionResult> extractEpub(Archive archive) async {
+      final dir = await Directory.systemTemp.createTemp('sk_epub_1906');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/book.epub';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    void addTextFile(Archive archive, String name, String content) {
+      final bytes = utf8.encode(content);
+      archive.addFile(ArchiveFile(name, bytes.length, bytes));
+    }
+
+    Archive buildEpub(String chapterXhtml) {
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'META-INF/container.xml',
+        '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" '
+        'version="1.0"><rootfiles>'
+        '<rootfile full-path="OEBPS/content.opf" '
+        'media-type="application/oebps-package+xml"/>'
+        '</rootfiles></container>',
+      );
+      addTextFile(
+        archive,
+        'OEBPS/content.opf',
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+        '<manifest>'
+        '<item id="c1" href="chapter1.xhtml" '
+        'media-type="application/xhtml+xml"/>'
+        '</manifest>'
+        '<spine><itemref idref="c1"/></spine></package>',
+      );
+      addTextFile(archive, 'OEBPS/chapter1.xhtml', chapterXhtml);
+      return archive;
+    }
+
+    test('decodes entities, drops script/style and keeps block boundaries',
+        () async {
+      final result = await extractEpub(buildEpub(
+        '<html><head><title>HiddenTitle</title>'
+        '<style>.x{color:red}</style></head><body>'
+        '<p>First paragraph</p><p>Second &amp; third</p>'
+        '<script>window.tracker = true;</script>'
+        '<p>Caf&#233; done</p>'
+        '</body></html>',
+      ));
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.extractionMethod, 'epub_parsed');
+      expect(result.text, contains('First paragraph'));
+      expect(result.text, contains('Second & third'));
+      expect(result.text, contains('Café'));
+      expect(result.text, isNot(contains('paragraphSecond')));
+      expect(result.text, isNot(contains('window.tracker')));
+      expect(result.text, isNot(contains('color:red')));
+      expect(result.text, isNot(contains('HiddenTitle')));
+    });
+
+    test('spine fragment without markup keeps its raw text', () async {
+      final result = await extractEpub(buildEpub('Plain chapter text & more'));
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('Plain chapter text & more'));
+    });
+  });
+
+  // --- #1907: inline-string cells (t="inlineStr") carry text in <is><t>.
+  group('DocumentExtractor XLSX inline strings (#1907)', () {
+    Future<String> extractXlsx(
+      String sheetXml, {
+      String? sharedStringsXml,
+    }) async {
+      final archive = Archive();
+      final sheetBytes = utf8.encode(sheetXml);
+      archive.addFile(
+        ArchiveFile('xl/worksheets/sheet1.xml', sheetBytes.length, sheetBytes),
+      );
+      if (sharedStringsXml != null) {
+        final ssBytes = utf8.encode(sharedStringsXml);
+        archive.addFile(
+          ArchiveFile('xl/sharedStrings.xml', ssBytes.length, ssBytes),
+        );
+      }
+      final dir = await Directory.systemTemp.createTemp('sk_xlsx_1907');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/book.xlsx';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        return result.text;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('extracts inline strings (rich-text runs), shared strings and numbers',
+        () async {
+      final text = await extractXlsx(
+        '<worksheet><sheetData><row>'
+        '<c r="A1" t="inlineStr"><is><t>Inline</t></is></c>'
+        '<c r="B1" t="inlineStr"><is><r><t>Rich</t></r><r><t> Text</t></r></is></c>'
+        '<c r="C1" t="s"><v>0</v></c>'
+        '<c r="D1"><v>42</v></c>'
+        '</row></sheetData></worksheet>',
+        sharedStringsXml: '<sst><si><t>Shared</t></si></sst>',
+      );
+
+      expect(text.split('\t'), ['Inline', 'Rich Text', 'Shared', '42']);
+    });
+  });
+
+  // --- #2584/#2585/#2586/#2588/#2589: office/HTML format edge cases. ---
+  group('DocumentExtractor format edge cases', () {
+    Future<String> extractOffice(
+      String fileName,
+      Map<String, String> parts,
+    ) async {
+      final archive = Archive();
+      parts.forEach((name, content) {
+        archive.addFile(
+          ArchiveFile(name, utf8.encode(content).length, utf8.encode(content)),
+        );
+      });
+      final dir = await Directory.systemTemp.createTemp('sk_formats');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/$fileName';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        return result.text;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+  // --- #1908: text nodes inside div/span/section must not be dropped when
+  // terminal block elements exist elsewhere on the page. ---
+  group('DocumentExtractor HTML mixed text nodes (#1908)', () {
+    test('keeps bare div/span text next to terminal blocks', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><div>'
+        '<p>First paragraph with enough text to be scored as a candidate block.</p>'
+        '<span>Inline span text directly inside the div without a paragraph.</span>'
+        'Bare div note that has no paragraph wrapper at all.'
+        '</div></body></html>',
+      );
+
+      expect(text, contains('First paragraph'));
+      expect(text, contains('Inline span text'));
+      expect(text, contains('Bare div note'));
+    });
+
+    test('issue example: mixed <p> and bare div text returns both', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><div><p>Para</p>Important note without p</div></body></html>',
+      );
+
+      expect(text, contains('Para'));
+      expect(text, contains('Important note without p'));
+    });
+
+    test('nested terminal tags are not duplicated', () {
+      const para = 'Nested terminal paragraph text that is long enough to score.';
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><div><p>$para</p><div><p>$para</p></div></div></body></html>',
+      );
+
+      expect(para.allMatches(text).length, 2, reason: text);
+    });
+  });
+
+  // --- #1909: ZIP bytes must never be UTF-8 decoded and persisted as text. ---
+  group('DocumentExtractor ZIP fallback (#1909)', () {
+    Future<ExtractionResult> extractZip(
+      Archive archive,
+      String extension,
+    ) async {
+      final dir = await Directory.systemTemp.createTemp('sk_zip_1909');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/upload.$extension';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('unhandled ZIP extension returns an error result, not binary text',
+        () async {
+      final archive = Archive()
+        ..addFile(ArchiveFile('word/document.xml', 4, utf8.encode('text')));
+      final result = await extractZip(archive, 'docm');
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'docm_no_text');
+    });
+
+    test('DOCX archive without document.xml returns an error result',
+        () async {
+      final archive = Archive()
+        ..addFile(ArchiveFile('[Content_Types].xml', 4, utf8.encode('<x/>')));
+      final result = await extractZip(archive, 'docx');
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.errorMessage, isNotNull);
+    });
+  });
+
+  // --- #1910: RTF is byte-oriented; non-ASCII text must survive. ---
+  group('DocumentExtractor RTF text (#1910)', () {
+    Future<ExtractionResult> extractRtfBytes(List<int> bytes) async {
+      final dir = await Directory.systemTemp.createTemp('sk_rtf_1910');
+      try {
+        final path = '${dir.path}/notes.rtf';
+        await File(path).writeAsBytes(bytes);
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('cp1252 hex escapes and unicode escapes keep accented characters',
+        () async {
+      final bytes = latin1.encode(
+        r"{\rtf1\ansi\ansicpg1252 caf\'e9 na\'efve \'93quoted\'94 \u233?}",
+      );
+      final result = await extractRtfBytes(bytes);
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('café'));
+      expect(result.text, contains('naïve'));
+      expect(result.text, contains('“quoted”'));
+      expect(result.text, contains('é'));
+    });
+
+    test('raw cp1252 bytes outside escapes survive decoding', () async {
+      final bytes = <int>[
+        ...latin1.encode(r'{\rtf1\ansi\ansicpg1252 R'),
+        0xE9, // 'é' in cp1252/latin-1, invalid as standalone UTF-8
+        ...latin1.encode(r"sum\'e9 done\par}"),
+      ];
+      final result = await extractRtfBytes(bytes);
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('Résumé done'));
+      expect(result.text, isNot(contains('\uFFFD')));
+    });
+  });
+
+  // --- #1693: plain-text files fall back to latin-1 instead of U+FFFD. ---
+  group('DocumentExtractor text charset fallback (#1693)', () {
+    Future<ExtractionResult> extractTxtBytes(List<int> bytes) async {
+      final dir = await Directory.systemTemp.createTemp('sk_txt_1693');
+      try {
+        final path = '${dir.path}/notes.txt';
+        await File(path).writeAsBytes(bytes);
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.externalResource,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('latin-1 file keeps its accented characters', () async {
+      final result = await extractTxtBytes(latin1.encode('Café résumé naïve'));
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, 'Café résumé naïve');
+      expect(result.text, isNot(contains('\uFFFD')));
+    });
+
+    test('UTF-8 file is unchanged', () async {
+      final result = await extractTxtBytes(utf8.encode('Café résumé'));
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, 'Café résumé');
+    });
+
+    test('UTF-8 BOM is stripped', () async {
+      final result = await extractTxtBytes(
+        [0xEF, 0xBB, 0xBF, ...utf8.encode('Bom-prefixed text')],
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, 'Bom-prefixed text');
+    });
+  });
+
+    String docxDocument(String bodyXml) =>
+        '<w:document xmlns:w="w" xmlns:r="r">'
+        '<w:body>$bodyXml</w:body></w:document>';
+
+    test('ignores tab-stop definitions in w:pPr (#2584)', () async {
+      final text = await extractOffice('tabs.docx', {
+        'word/document.xml': docxDocument(
+          '<w:p><w:r><w:t>Intro</w:t></w:r></w:p>'
+          '<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr>'
+          '<w:r><w:t>Hello</w:t></w:r></w:p>',
+        ),
+      });
+
+      expect(text, 'Intro\nHello');
+    });
+
+    test('renders w:altChunk HTML parts (#2585)', () async {
+      final text = await extractOffice('altchunk.docx', {
+        'word/document.xml': docxDocument('<w:altChunk r:id="htmlChunk"/>'),
+        'word/_rels/document.xml.rels':
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="htmlChunk" Type="aFChunk" '
+                'Target="afchunk1.html"/>'
+                '</Relationships>',
+        'word/afchunk1.html': '<html><body><p>ChunkText</p></body></html>',
+      });
+
+      expect(text, contains('ChunkText'));
+      expect('ChunkText'.allMatches(text).length, 1, reason: text);
+    });
+
+    test('renders w:altChunk RTF parts (#2585)', () async {
+      final text = await extractOffice('altchunk-rtf.docx', {
+        'word/document.xml': docxDocument('<w:altChunk r:id="rtfChunk"/>'),
+        'word/_rels/document.xml.rels':
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rtfChunk" Type="aFChunk" '
+                'Target="afchunk2.rtf"/>'
+                '</Relationships>',
+        'word/afchunk2.rtf': r'{\rtf1\ansi RtfChunkText\par}',
+      });
+
+      expect(text, contains('RtfChunkText'));
+    });
+
+    test('altChunk without document relationships is skipped (#2585)',
+        () async {
+      final text = await extractOffice('altchunk-norels.docx', {
+        'word/document.xml': docxDocument(
+          '<w:p><w:r><w:t>Body text</w:t></w:r></w:p>'
+          '<w:altChunk r:id="missingRels"/>',
+        ),
+      });
+
+      expect(text, contains('Body text'));
+    });
+
+    test('altChunk with an unknown relationship id is skipped (#2585)',
+        () async {
+      final text = await extractOffice('altchunk-unknown-id.docx', {
+        'word/document.xml': docxDocument(
+          '<w:p><w:r><w:t>Body text</w:t></w:r></w:p>'
+          '<w:altChunk r:id="ghost"/>',
+        ),
+        'word/_rels/document.xml.rels':
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="other" Type="aFChunk" '
+                'Target="afchunk1.html"/>'
+                '</Relationships>',
+      });
+
+      expect(text, contains('Body text'));
+    });
+
+    test('altChunk whose target part is missing is skipped (#2585)',
+        () async {
+      final text = await extractOffice('altchunk-missing-part.docx', {
+        'word/document.xml': docxDocument(
+          '<w:p><w:r><w:t>Body text</w:t></w:r></w:p>'
+          '<w:altChunk r:id="gonePart"/>',
+        ),
+        'word/_rels/document.xml.rels':
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="gonePart" Type="aFChunk" '
+                'Target="nope.html"/>'
+                '</Relationships>',
+      });
+
+      expect(text, contains('Body text'));
+    });
+
+    test('altChunk plain-text part is kept as text (#2585)', () async {
+      final text = await extractOffice('altchunk-text.docx', {
+        'word/document.xml': docxDocument('<w:altChunk r:id="txtChunk"/>'),
+        'word/_rels/document.xml.rels':
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="txtChunk" Type="aFChunk" '
+                'Target="afchunk1.txt"/>'
+                '</Relationships>',
+        'word/afchunk1.txt': 'Plain chunk text',
+      });
+
+      expect(text, contains('Plain chunk text'));
+    });
+
+    test('altChunk with malformed relationships XML does not fail (#2585)',
+        () async {
+      final text = await extractOffice('altchunk-bad-rels.docx', {
+        'word/document.xml': docxDocument(
+          '<w:p><w:r><w:t>Body text</w:t></w:r></w:p>'
+          '<w:altChunk r:id="broken"/>',
+        ),
+        'word/_rels/document.xml.rels': '<Relationships><unclosed>',
+      });
+
+      expect(text, contains('Body text'));
+    });
+
+    test('keeps figcaption text (#2586)', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><figure><img src="x">'
+        '<figcaption>Growth curve</figcaption></figure></body></html>',
+      );
+
+      expect(text, 'Growth curve');
+    });
+
+    test('keeps ODT columns aligned after a covered cell (#2588)', () async {
+      final text = await extractOffice('covered.odt', {
+        'content.xml':
+            '<office:document-content xmlns:office="urn:o" '
+                'xmlns:text="urn:t" xmlns:table="urn:tbl">'
+                '<office:text><table:table>'
+                '<table:table-row>'
+                '<table:table-cell><text:p>Name</text:p></table:table-cell>'
+                '<table:table-cell table:number-columns-spanned="2">'
+                '<text:p>Score</text:p></table:table-cell>'
+                '<table:covered-table-cell/>'
+                '</table:table-row>'
+                '<table:table-row>'
+                '<table:table-cell><text:p>Ann</text:p></table:table-cell>'
+                '<table:table-cell><text:p>Math</text:p></table:table-cell>'
+                '<table:table-cell><text:p>90</text:p></table:table-cell>'
+                '</table:table-row>'
+                '</table:table></office:text></office:document-content>',
+      });
+
+      final rows = text.split('\n').where((l) => l.startsWith('|')).toList();
+      expect(rows.length, 3, reason: text);
+      expect(rows[0].split('|').length, rows[2].split('|').length,
+          reason: text);
+      expect(rows[2], contains('Math'));
+      expect(rows[2], contains('90'));
+    });
+
+    test('pads DOCX cells by w:gridSpan (#2589)', () async {
+      final text = await extractOffice('span.docx', {
+        'word/document.xml': docxDocument(
+          '<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr>'
+          '<w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc>'
+          '<w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
+        ),
+      });
+
+      expect(text.split('\n').first.trim(), '| A |  | B |');
     });
   });
 }

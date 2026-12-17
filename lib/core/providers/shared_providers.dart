@@ -49,15 +49,6 @@ void initSettingsRepository(SettingsRepository repo) {
   _settingsRepo = repo;
 }
 
-SettingsBox? _preloadedSettings;
-
-/// Eagerly pre-load settings before the [SettingsController] is created.
-/// This eliminates the async race where the widget tree renders with default
-/// settings while [SettingsController._loadSettings] is still in flight.
-void preloadSettings(SettingsBox settings) {
-  _preloadedSettings = settings;
-}
-
 class SettingsController extends StateNotifier<SettingsBox> {
   static final Logger _logger = const Logger('SettingsController');
   final SettingsRepository _repository;
@@ -65,34 +56,63 @@ class SettingsController extends StateNotifier<SettingsBox> {
 
   Future<void>? _loadFuture;
 
-  SettingsController(this._repository)
-      : super(_preloadedSettings ?? SettingsBox()) {
-    final hadPreloadedData = _preloadedSettings != null;
-    _preloadedSettings = null; // consume the preloaded value
-    if (hadPreloadedData) {
+  /// Incremented when settings are supplied explicitly, so a load that was
+  /// already in flight cannot overwrite them when it eventually returns.
+  int _loadGeneration = 0;
+
+  /// Creates a controller, optionally starting from [initialSettings].
+  ///
+  /// Startup passes its already-loaded settings explicitly (via
+  /// [initialSettings] or [applyPreloadedSettings]) instead of relying on
+  /// a mutable file-global, so the preloaded values are applied
+  /// deterministically regardless of whether this controller is created
+  /// before or after they are loaded.
+  SettingsController(this._repository, {SettingsBox? initialSettings})
+      : super(initialSettings ?? SettingsBox()) {
+    if (initialSettings != null) {
+      _hasLoadedOnce = true;
       _loadFuture = Future.value();
     } else {
-      // No preloaded data — load settings asynchronously
+      // No explicit settings — load settings asynchronously
       loadSettings();
     }
   }
 
+  /// Applies settings loaded during startup to this controller.
+  ///
+  /// Works whether the controller already exists (possibly with a load
+  /// still in flight, whose result is discarded via [_loadGeneration]) or
+  /// is created on demand by the caller. Later [loadSettings] calls are
+  /// no-ops, matching the load-exactly-once contract.
+  void applyPreloadedSettings(SettingsBox settings) {
+    _loadGeneration++;
+    _hasLoadedOnce = true;
+    _loadFuture = Future.value();
+    state = settings;
+  }
+
   SettingsBox get currentState => state;
 
-  /// Loads persisted settings exactly once; concurrent and later callers
-  /// await the same load instead of reading pre-load defaults.
+  /// Loads persisted settings once; concurrent and later callers await the
+  /// same load instead of reading pre-load defaults. A failed load is not
+  /// memoized: the next call retries it (#2017).
   Future<void> loadSettings() {
     return _loadFuture ??= _loadSettings();
   }
 
   Future<void> _loadSettings() async {
     if (_hasLoadedOnce) return;
-    _hasLoadedOnce = true;
+    final generation = _loadGeneration;
     final result = await _repository.getSettings();
+    if (generation != _loadGeneration) return;
     if (result.isSuccess && result.data != null) {
+      _hasLoadedOnce = true;
       state = result.data!;
     } else {
       _logger.w('Error loading settings: ${result.error}');
+      // Drop the completed future so the next loadSettings() retries instead
+      // of returning the cached failure forever (#2017).
+      _loadFuture = null;
     }
   }
 

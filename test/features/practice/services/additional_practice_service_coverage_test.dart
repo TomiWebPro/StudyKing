@@ -13,7 +13,6 @@ import 'package:studyking/features/practice/services/readiness_scorer.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
-import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -741,7 +740,6 @@ void main() {
         masteryGraphService: _FakeMasteryGraphSvc3(),
         srEngine: SpacedRepetitionEngine(),
         attemptRepo: _FakeAttemptRepo3(),
-        questionMasteryRepo: _FakeQMasteryRepo3(),
         questionRepo: qRepo,
       );
 
@@ -781,7 +779,6 @@ void main() {
         masteryGraphService: _FakeMasteryGraphSvc3(),
         srEngine: SpacedRepetitionEngine(),
         attemptRepo: _FakeAttemptRepo3(),
-        questionMasteryRepo: _FakeQMasteryRepo3(),
         questionRepo: qRepo,
       );
 
@@ -817,7 +814,6 @@ void main() {
         masteryGraphService: _FakeMasteryGraphSvc3(),
         srEngine: SpacedRepetitionEngine(),
         attemptRepo: _FakeAttemptRepo3(),
-        questionMasteryRepo: _FakeQMasteryRepo3(),
         questionRepo: qRepo,
       );
 
@@ -1013,6 +1009,8 @@ class _FakeMasteryGraphSvc3 extends MasteryGraphService {
     required int timeSpentMs,
     String? subjectId,
     String? subtopicId,
+    DateTime? sm2NextReview,
+    DateTime? now,
   }) async {
     return Result.success(null);
   }
@@ -1024,33 +1022,6 @@ class _FakeAttemptRepo3 extends AttemptRepository {
 
   @override
   Future<Result<void>> create(StudentAttempt attempt) async {
-    return Result.success(null);
-  }
-}
-
-class _FakeQMasteryRepo3 extends QuestionMasteryStateRepository {
-  bool shouldFail = false;
-
-  @override
-  Future<Result<void>> init() async => Result.success(null);
-
-  @override
-  Future<Result<QuestionMasteryState>> getQuestionMasteryState(
-    String studentId,
-    String questionId,
-  ) async {
-    if (shouldFail) return Result.failure('QM state failure');
-    return Result.success(QuestionMasteryState(
-      studentId: studentId,
-      questionId: questionId,
-      lastAttempt: DateTime.now(),
-    ));
-  }
-
-  @override
-  Future<Result<void>> updateQuestionMasteryState(
-    QuestionMasteryState state,
-  ) async {
     return Result.success(null);
   }
 }

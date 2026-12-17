@@ -266,15 +266,19 @@ class StudyProgressTracker {
 
         final isGap = weekAttempts.isEmpty && hasPriorData;
 
+        // ISO week-year, not the calendar year of weekStart:
+        // ISO week 1 can start in December of the previous
+        // calendar year (e.g. Monday 2025-12-29 is ISO
+        // 2026-W01), so pairing weekStart.year with the ISO
+        // week number mislabels the week at every year boundary.
+        // The single canonical computation lives in time_utils.
+        final isoWeek = isoWeekYearAndNumber(weekStart);
+
         trend.add({
-          // ISO week-year, not the calendar year of weekStart:
-          // ISO week 1 can start in December of the previous
-          // calendar year (e.g. Monday 2025-12-29 is ISO
-          // 2026-W01), so pairing weekStart.year with the ISO
-          // week number mislabels the week at every year boundary.
-          'week': _isoWeekYear(weekStart),
+          'week': isoWeek.year,
+          'weekStart': weekStart,
           'month': weekStart.month,
-          'weekNumber': _isoWeekNumber(weekStart),
+          'weekNumber': isoWeek.week,
           'attempts': weekAttempts.length,
           'accuracy': (accuracy * 100).round(),
           'improvement': 0.0,
@@ -429,42 +433,6 @@ class StudyProgressTracker {
       _logger.w('getDailyTrend failed: $e');
       return Result.failure('StudyProgressTracker.getDailyTrend: $e');
     }
-  }
-
-  /// ISO 8601 week number (1-53) of the week containing [date].
-  ///
-  /// Weeks run Monday-Sunday and week 1 contains the year's first
-  /// Thursday, so the week number is unambiguous across years and
-  /// never confused with the calendar month (1-12).
-  int _isoWeekNumber(DateTime date) {
-    // Do the arithmetic on UTC midnights: DateTime.difference
-    // measures elapsed time, which is one hour short of a whole
-    // number of days between the year's first Thursday and any
-    // later Thursday after a spring-forward transition. inDays
-    // then truncates the 7k-day span to 7k-1 and the week number
-    // comes out one too few for every week between the DST
-    // transitions. UTC has no DST, so the day count is exact
-    // calendar days in every timezone.
-    final utcDate = DateTime.utc(date.year, date.month, date.day);
-    final thursday =
-        utcDate.add(Duration(days: DateTime.thursday - utcDate.weekday));
-    final firstJan = DateTime.utc(thursday.year, 1, 1);
-    final firstThursday =
-        firstJan.add(Duration(days: DateTime.thursday - firstJan.weekday));
-    return 1 + thursday.difference(firstThursday).inDays ~/ 7;
-  }
-
-  /// ISO 8601 week-year (the year of the Thursday of the week
-  /// containing [date]).
-  ///
-  /// The ISO year of a week is the calendar year of its Thursday,
-  /// so a week starting Monday 2025-12-29 belongs to ISO year
-  /// 2026 even though its Monday is in calendar year 2025.
-  int _isoWeekYear(DateTime date) {
-    final utcDate = DateTime.utc(date.year, date.month, date.day);
-    final thursday =
-        utcDate.add(Duration(days: DateTime.thursday - utcDate.weekday));
-    return thursday.year;
   }
 
   Future<Result<List<Map<String, dynamic>>>> getRecommendations(String studentId) async {
@@ -648,7 +616,7 @@ class StudyProgressTracker {
 
       csvLines.add('"$studentId","totalAttempts","${stats['totalAttempts']}"');
       csvLines.add('"$studentId","correctAttempts","${stats['correctAttempts']}"');
-      csvLines.add('"$studentId","accuracy","${stats['accuracy']}%"');
+      csvLines.add('"$studentId","accuracy","${stats['accuracy']}"');
       csvLines.add('"$studentId","avgTimePerQuestion","${stats['avgTimePerQuestion']}"');
       csvLines.add('"$studentId","totalStudyTimeHours","${(stats['totalStudyTimeHours'] as num).toStringAsFixed(1)}"');
       csvLines.add('"$studentId","weeklyActivity","${stats['weeklyActivity']}"');
@@ -656,7 +624,7 @@ class StudyProgressTracker {
 
       csvLines.add('"Weekly Trend","Week","Attempts","Accuracy"');
       for (var item in trend) {
-        csvLines.add('"$studentId",${item['week']}-W${'${item['weekNumber']}'.padLeft(2, '0')},"${item['attempts']}" ,"${item['accuracy']}%"');
+        csvLines.add('"$studentId",${item['week']}-W${'${item['weekNumber']}'.padLeft(2, '0')},"${item['attempts']}","${item['accuracy']}"');
       }
 
       csvLines.add('"Badges","Badge Name","Date Unlocked"');

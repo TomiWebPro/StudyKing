@@ -204,6 +204,44 @@ void main() {
       expect(find.text('GPT-4'), findsNothing);
     });
 
+    testWidgets('search finds models beyond the first 100 and selecting passes its id (#1067)', (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 200,
+        responseBody: jsonEncode({
+          'data': [
+            for (var i = 1; i <= 150; i++)
+              {
+                'id': 'provider/model-$i',
+                'name': 'Model $i',
+                'providers': {'provider': {'id': 'provider'}},
+              },
+          ],
+        }),
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      final searchField = find.byType(TextField).first;
+      await tester.enterText(searchField, 'Model 150');
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(ListTile, 'Model 150'), findsOneWidget);
+      expect(find.text('Model 1'), findsNothing);
+
+      await tester.tap(find.widgetWithText(ListTile, 'Model 150'));
+      await tester.pumpAndSettle();
+
+      expect(fakeRepo.settings.selectedModel, 'provider/model-150');
+    });
+
     testWidgets('selecting model calls onModelSelected and closes sheet', (tester) async {
       HttpOverrides.global = FakeSettingsHttpOverride(
         responseStatusCode: 200,
@@ -228,6 +266,78 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Claude 3'), findsOneWidget);
+    });
+
+    testWidgets('reopening the sheet starts from an empty search (#2388)',
+        (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 200,
+        responseBody: jsonEncode({
+          'data': [
+            {'id': 'openai/gpt-4', 'name': 'GPT-4', 'providers': {'openai': {'id': 'openai'}}},
+            {'id': 'anthropic/claude-3', 'name': 'Claude 3', 'providers': {'anthropic': {'id': 'anthropic'}}},
+          ]
+        }),
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      // Filter the list down to a single model.
+      final searchField = find.byType(TextField).first;
+      await tester.enterText(searchField, 'gpt');
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(ListTile, 'GPT-4'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'Claude 3'), findsNothing);
+
+      // Close the sheet through the navigator (simulates back/close).
+      Navigator.of(tester.element(searchField)).pop();
+      await tester.pumpAndSettle();
+
+      // Reopening must not keep the previous filter.
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField).first).controller!.text,
+        isEmpty,
+      );
+      expect(find.widgetWithText(ListTile, 'GPT-4'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'Claude 3'), findsOneWidget);
+    });
+
+    testWidgets('no-match search shows an empty state (#2388)', (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 200,
+        responseBody: jsonEncode({
+          'data': [
+            {'id': 'openai/gpt-4', 'name': 'GPT-4', 'providers': {'openai': {'id': 'openai'}}},
+          ]
+        }),
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField).first, 'no-such-model');
+      await tester.pumpAndSettle();
+
+      expect(find.text('No models match your search'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'GPT-4'), findsNothing);
     });
   });
 }
