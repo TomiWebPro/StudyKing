@@ -436,6 +436,30 @@ void main() {
         expect(lesson.data!.subjectId, 'original-sub');
         expect(lesson.data!.topicId, 'original-topic');
       });
+
+      test('two concurrent addBlock calls keep both blocks', () async {
+        await repo.create(createTestLesson(id: 'concurrent-lesson'));
+        final first = repo.addBlock(LessonBlock(
+          id: 'cb1',
+          subjectId: 'math',
+          lessonId: 'concurrent-lesson',
+          type: LessonBlockType.text,
+          content: 'First',
+        ));
+        final second = repo.addBlock(LessonBlock(
+          id: 'cb2',
+          subjectId: 'math',
+          lessonId: 'concurrent-lesson',
+          type: LessonBlockType.example,
+          content: 'Second',
+        ));
+
+        final results = await Future.wait([first, second]);
+
+        expect(results.every((r) => r.isSuccess), isTrue);
+        final blocksResult = await repo.getBlocksForLesson('concurrent-lesson');
+        expect(blocksResult.data!.map((b) => b.id).toSet(), {'cb1', 'cb2'});
+      });
     });
 
     group('getBlocksForLesson', () {

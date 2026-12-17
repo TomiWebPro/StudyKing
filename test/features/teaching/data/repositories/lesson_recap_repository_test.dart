@@ -56,6 +56,22 @@ class FakeLessonRecapRepository extends LessonRecapRepository {
   }
 }
 
+class _FailingGetBySessionRecapRepository extends LessonRecapRepository {
+  @override
+  Future<Result<LessonRecapModel?>> getBySession(String sessionId) async =>
+      Result.failure('recap read failed');
+}
+
+class _FailingDeleteRecapRepository extends LessonRecapRepository {
+  @override
+  Future<Result<LessonRecapModel?>> getBySession(String sessionId) async =>
+      Result.success(makeRecap(id: 'r-$sessionId', sessionId: sessionId));
+
+  @override
+  Future<Result<void>> delete(String key) async =>
+      Result.failure('recap delete failed');
+}
+
 LessonRecapModel makeRecap({
   String id = 'r1',
   String sessionId = 's1',
@@ -127,6 +143,26 @@ void main() {
       expect(deleted.isSuccess, isTrue);
       final after = await repo.getBySession('sess-X');
       expect(after.data, isNull);
+    });
+  });
+
+  group('LessonRecapRepository deleteForSession error propagation', () {
+    test('returns failure when the getBySession lookup fails', () async {
+      final repo = _FailingGetBySessionRecapRepository();
+
+      final result = await repo.deleteForSession('sess-1');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'recap read failed');
+    });
+
+    test('returns failure when the delete fails', () async {
+      final repo = _FailingDeleteRecapRepository();
+
+      final result = await repo.deleteForSession('sess-1');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'recap delete failed');
     });
   });
 

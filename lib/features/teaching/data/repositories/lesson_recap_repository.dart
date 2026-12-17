@@ -56,12 +56,11 @@ class LessonRecapRepository extends Repository<LessonRecapModel> {
   }
 
   Future<Result<void>> deleteForSession(String sessionId) async {
-    return Result.capture(() async {
-      final existing = await getBySession(sessionId);
-      if (existing.data != null) {
-        await delete(existing.data!.id);
-      }
-    }, context: 'deleteForSession');
+    final existing = await getBySession(sessionId);
+    if (existing.isFailure) return Result.failure(existing.error);
+    final recap = existing.data;
+    if (recap == null) return Result.success(null);
+    return delete(recap.id);
   }
 
   Future<Result<void>> clearAll() async {
