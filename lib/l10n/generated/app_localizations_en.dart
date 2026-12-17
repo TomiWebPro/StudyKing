@@ -4660,6 +4660,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String backupCreatedShareFailed(String path) {
+    return 'Backup saved, but it could not be shared. File: $path';
+  }
+
+  @override
   String invalidBackupFileWithError(String error) {
     return 'Invalid backup file: $error';
   }

@@ -7668,6 +7668,12 @@ abstract class AppLocalizations {
   /// **'Failed to export backup: {error}'**
   String backupExportFailedWithError(String error);
 
+  /// Snackbar shown when the backup file was created successfully but sharing it failed
+  ///
+  /// In en, this message translates to:
+  /// **'Backup saved, but it could not be shared. File: {path}'**
+  String backupCreatedShareFailed(String path);
+
   /// Error message when backup file format is invalid with details
   ///
   /// In en, this message translates to:

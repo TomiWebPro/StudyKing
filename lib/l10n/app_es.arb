@@ -6100,6 +6100,15 @@
       }
     }
   },
+  "backupCreatedShareFailed": "Copia de seguridad guardada, pero no se pudo compartir. Archivo: {path}",
+  "@backupCreatedShareFailed": {
+    "description": "Snackbar shown when the backup file was created successfully but sharing it failed",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
   "invalidBackupFileWithError": "Archivo de copia no válido: {error}",
   "@invalidBackupFileWithError": {
     "description": "Error message when backup file format is invalid with details",
