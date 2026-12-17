@@ -51,6 +51,10 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   List<Subject> _subjects = [];
   bool _subjectsLoadFailed = false;
   bool _isUploading = false;
+  /// Set when the student taps Cancel: the cooperative pipeline keeps
+  /// running to its next checkpoint, so the buttons stay disabled and the
+  /// eventual `Pipeline cancelled` result is treated as neutral (#1990).
+  bool _cancelRequested = false;
   _UploadError? _error;
   String _errorDetail = '';
   bool _uploadSucceeded = false;
@@ -146,14 +150,40 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
   /// Maps a raw pipeline failure to its user-friendly localized message
   /// (#944) so codes such as `DUPLICATE:<id>:<title>` never reach the UI.
-  /// Falls back to the raw message if the pipeline cannot be resolved.
-  String _friendlyUploadError(Object? error) {
+  /// Returns null when the pipeline has no known mapping (#1991) so the
+  /// banner can show a generic localized message instead of raw exception
+  /// text or internal ids.
+  String? _friendlyUploadError(Object? error) {
     try {
-      return _getPipeline().userFriendlyError(error ?? '');
+      return _getPipeline().userFriendlyErrorOrNull(error ?? '');
     } catch (e) {
       _logger.w('Failed to map upload error to a friendly message', e);
-      return '$error';
+      return null;
     }
+  }
+
+  /// Reads the student id for the current upload. Returns null (and shows a
+  /// real error) when the id cannot be read, instead of ingesting under
+  /// `studentId: ''` and hiding the failure (#2238).
+  String? _resolveStudentId() {
+    String id;
+    final fixed = widget.fixedStudentId;
+    if (fixed != null) {
+      id = fixed;
+    } else {
+      final result = ref.read(studentIdServiceProvider).getStudentId();
+      if (result.isFailure) {
+        _logger.w('Failed to read student id: ${result.error}');
+        setState(() => _error = _UploadError.studentIdUnavailable);
+        return null;
+      }
+      id = result.data ?? '';
+    }
+    if (id.isEmpty) {
+      setState(() => _error = _UploadError.fillRequiredFields);
+      return null;
+    }
+    return id;
   }
 
   /// Resolves the current upload error against [l10n] at build time so the
@@ -165,7 +195,11 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       case _UploadError.modelNotConfigured:
         return l10n.modelNotConfigured;
       case _UploadError.uploadFailed:
-        return l10n.uploadFailed(_errorDetail);
+        return l10n.uploadFailed(
+          _errorDetail.isEmpty ? l10n.pipelineErrorUnexpected : _errorDetail,
+        );
+      case _UploadError.studentIdUnavailable:
+        return l10n.studentIdUnavailable;
       case null:
         return '';
     }
@@ -434,12 +468,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     if (_useFilePicker && _selectedFiles.isNotEmpty) {
       final service = _getBulkIngestionService();
       if (service != null) {
-        final studentId = widget.fixedStudentId ??
-            (ref.read(studentIdServiceProvider).getStudentId().data ?? '');
-        if (studentId.isEmpty) {
-          setState(() => _error = _UploadError.fillRequiredFields);
-          return;
-        }
+        final studentId = _resolveStudentId();
+        if (studentId == null) return;
         setState(() => _isUploading = true);
         try {
           await _enqueueBulkFiles(studentId, fullPipeline: fullPipeline);
@@ -459,6 +489,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
     setState(() {
       _isUploading = true;
+      _cancelRequested = false;
       _processingStage = null;
       _processingStageDescription = '';
       _processingStageIndex = 0;
@@ -570,6 +601,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             ? 'file://${_selectedFiles.first.path}'
             : content;
 
+        final studentId = _resolveStudentId();
+        if (studentId == null) return;
+
         final stageOrder = ProcessingStatus.values
             .where((s) => s != ProcessingStatus.pending && s != ProcessingStatus.failed)
             .map((s) => s.name)
@@ -578,7 +612,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           title: title,
           content: actualContent,
           type: sourceType,
-          studentId: widget.fixedStudentId ?? (ref.read(studentIdServiceProvider).getStudentId().data ?? ''),
+          studentId: studentId,
           classificationModelId: classificationModelId,
           summarizationModelId: summarizationModelId,
           generationModelId: generationModelId,
@@ -610,12 +644,24 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         );
         if (!mounted) return;
         if (result.isFailure) {
-          setState(() {
-            _error = _UploadError.uploadFailed;
-            _errorDetail = _friendlyUploadError(result.error);
-            _isUploading = false;
-          });
           _processingStopwatch.stop();
+          if (_cancelRequested) {
+            // A deliberate cancel is a neutral outcome, not an upload
+            // failure (#1990): no error banner, and the submit buttons stay
+            // disabled until this run has actually returned (the `finally`
+            // below re-enables them).
+            setState(() {
+              _processingStage = null;
+              _processingStageDescription = '';
+            });
+          } else {
+            setState(() {
+              _error = _UploadError.uploadFailed;
+              _errorDetail = _friendlyUploadError(result.error) ?? '';
+              _processingStage = null;
+              _processingStageDescription = '';
+            });
+          }
           return;
         }
         if (result.isSuccess && result.data != null) {
@@ -626,11 +672,14 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             ? 'file://${_selectedFiles.first.path}'
             : content;
 
+        final studentId = _resolveStudentId();
+        if (studentId == null) return;
+
         final result = await pipeline.processUpload(
           title: title,
           content: actualContent,
           type: sourceType,
-          studentId: widget.fixedStudentId ?? (ref.read(studentIdServiceProvider).getStudentId().data ?? ''),
+          studentId: studentId,
           subjectId: _selectedSubjectId ?? '',
           sourceUrl: _useUrlInput ? content : '',
         );
@@ -638,7 +687,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         if (result.isFailure) {
           setState(() {
             _error = _UploadError.uploadFailed;
-            _errorDetail = _friendlyUploadError(result.error);
+            _errorDetail = _friendlyUploadError(result.error) ?? '';
             _isUploading = false;
           });
           _processingStopwatch.stop();
@@ -710,11 +759,19 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       if (!mounted) return;
       setState(() {
         _error = _UploadError.uploadFailed;
-        _errorDetail = _friendlyUploadError(e);
+        _errorDetail = _friendlyUploadError(e) ?? '';
         _isUploading = false;
         _processingStage = null;
         _processingStageDescription = '';
       });
+    } finally {
+      _cancelRequested = false;
+      _processingStopwatch.stop();
+      // Re-enable the buttons only once the run has actually returned
+      // (#1990) - notably after a cooperative cancel resolves.
+      if (mounted && _isUploading) {
+        setState(() => _isUploading = false);
+      }
     }
   }
 
@@ -797,6 +854,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             final pipeline = _getPipeline();
             pipeline.cancel();
             setState(() {
+              _cancelRequested = true;
               _isUploading = false;
               _processingStage = null;
               _processingStageDescription = '';
@@ -1209,14 +1267,16 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                               TextButton.icon(
                                 icon: const Icon(Icons.close, size: 18),
                                 label: Text(l10n.cancel),
-                                  onPressed: () {
-                                    _getPipeline().cancel();
-                                    setState(() {
-                                      _isUploading = false;
-                                      _processingStage = null;
-                                      _processingStageDescription = '';
-                                    });
-                                  },
+                                onPressed: _cancelRequested
+                                    ? null
+                                    : () {
+                                        // Cooperative cancel: the awaited
+                                        // run keeps going to its next
+                                        // checkpoint, so keep the buttons
+                                        // disabled until it returns (#1990).
+                                        _getPipeline().cancel();
+                                        setState(() => _cancelRequested = true);
+                                      },
                               ),
                             ],
                           ),
@@ -1382,4 +1442,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }
 }
 
-enum _UploadError { fillRequiredFields, modelNotConfigured, uploadFailed }
+enum _UploadError {
+  fillRequiredFields,
+  modelNotConfigured,
+  uploadFailed,
+  studentIdUnavailable,
+}

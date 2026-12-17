@@ -1822,6 +1822,10 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get studentIdUnavailable =>
+      'Could not load your student profile. Please try again.';
+
+  @override
   String get planSummary => 'Plan Summary';
 
   @override
@@ -6828,6 +6832,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String pipelineErrorDuplicateTitle(String title) {
     return 'This content was already uploaded as \"$title\". It was not uploaded again.';
   }
+
+  @override
+  String get pipelineErrorUnexpected =>
+      'Something went wrong while processing this upload. Please try again.';
 
   @override
   String get pipelineStageExtracting => 'Extracting text from content...';
