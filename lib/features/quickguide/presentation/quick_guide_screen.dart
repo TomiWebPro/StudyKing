@@ -21,6 +21,10 @@ import 'package:studyking/features/quickguide/presentation/widgets/help_dialog.d
 
 class QuickGuideScreen extends ConsumerStatefulWidget {
   final LlmService? llmService;
+
+  /// Optional conversation memory (tests and embedders). When omitted a
+  /// summarizer-backed memory is created lazily from [llmService].
+  final ConversationMemory? memory;
   final String defaultModelId;
   final String? systemPrompt;
   final bool showModeNavigation;
@@ -28,6 +32,7 @@ class QuickGuideScreen extends ConsumerStatefulWidget {
   const QuickGuideScreen({
     super.key,
     this.llmService,
+    this.memory,
     this.defaultModelId = '',
     this.systemPrompt,
     this.showModeNavigation = true,
@@ -46,6 +51,8 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
   ConversationMemory? _memory;
 
   ConversationMemory _getMemory() {
+    final injected = widget.memory;
+    if (injected != null) return injected;
     if (_memory != null) return _memory!;
     final llm = _getLlmService();
     _memory = ConversationMemory(
@@ -75,23 +82,31 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
         _initializedLocaleName != null &&
         _initializedLocaleName != l10n.localeName;
     if (_messages.isEmpty || (localeChanged && !_hasInteracted)) {
-      _initializedLocaleName = l10n.localeName;
-      _messages = [
-        ConversationMessage(
-          id: _uuid.v4(),
-          sessionId: 'quickguide',
-          role: MessageRole.tutor,
-          type: MessageType.text,
-          content: l10n.quickGuideWelcomeMessage,
-          timestamp: DateTime.now(),
-        ),
-      ];
-      _suggestedPrompts = [
-        l10n.suggestedPromptExplain,
-        l10n.suggestedPromptQuiz,
-        l10n.suggestedPromptMath,
-      ];
+      _resetPristineContent(l10n);
     }
+  }
+
+  /// Rebuilds the pristine greeting and suggested prompts together with
+  /// the locale they were resolved for. Every regeneration site (locale
+  /// change and Clear) must go through this so no cached l10n content is
+  /// left behind in the previous locale (i18n Locale Switching Gotcha).
+  void _resetPristineContent(AppLocalizations l10n) {
+    _initializedLocaleName = l10n.localeName;
+    _messages = [
+      ConversationMessage(
+        id: _uuid.v4(),
+        sessionId: 'quickguide',
+        role: MessageRole.tutor,
+        type: MessageType.text,
+        content: l10n.quickGuideWelcomeMessage,
+        timestamp: DateTime.now(),
+      ),
+    ];
+    _suggestedPrompts = [
+      l10n.suggestedPromptExplain,
+      l10n.suggestedPromptQuiz,
+      l10n.suggestedPromptMath,
+    ];
   }
 
   LlmService _getLlmService() {
@@ -232,9 +247,29 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       }
     }
     if (persisted) {
-      await _getMemory().addAssistantMessage(buffer.toString());
+      await _persistAssistantReply(buffer.toString(), l10n);
     }
     _scrollToBottom();
+  }
+
+  /// Persists the assistant reply and surfaces a failed write. A log line
+  /// alone would leave the user reading a reply the assistant never
+  /// remembers, so a failure also shows a visible degraded-state notice
+  /// (#1615, architect Direction). The add is not retried as a whole:
+  /// [ConversationMemory.addMessage] records the turn in memory before
+  /// persisting it, so a retry would duplicate the turn in the session.
+  Future<void> _persistAssistantReply(
+    String reply,
+    AppLocalizations l10n,
+  ) async {
+    final result = await _getMemory().addAssistantMessage(reply);
+    if (result.isFailure) {
+      _logger.w('Failed to persist assistant reply: ${result.error}');
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(l10n.quickGuideReplyNotSaved)),
+      );
+    }
   }
 
   String _fallbackResponse(String text, AppLocalizations l10n) {
@@ -329,18 +364,9 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     // message and re-prime the just-cleared memory.
     if (_isStreaming) return;
     setState(() {
-      final l10n = AppLocalizations.of(context)!;
-      _initializedLocaleName = l10n.localeName;
-      _messages = [
-        ConversationMessage(
-          id: _uuid.v4(),
-          sessionId: 'quickguide',
-          role: MessageRole.tutor,
-          type: MessageType.text,
-          content: l10n.quickGuideWelcomeMessage,
-          timestamp: DateTime.now(),
-        ),
-      ];
+      // Same shared reset as the locale-change path: rebuild the
+      // greeting AND the prompts in the current locale (#1614).
+      _resetPristineContent(AppLocalizations.of(context)!);
       _showSuggestions = true;
       _hasInteracted = false;
     });
