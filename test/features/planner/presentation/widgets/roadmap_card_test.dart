@@ -1,18 +1,62 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/presentation/widgets/milestone_timeline.dart';
 import 'package:studyking/features/planner/presentation/widgets/roadmap_card.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+class _TopicTitles extends TopicRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getAll() async => Result.success([
+    for (final (id, title) in [
+      ('topic-1', 'Kinematics'),
+      ('topic-2', 'Dynamics'),
+      ('topic-3', 'Optics'),
+      ('topic-4', 'Thermodynamics'),
+    ])
+      Topic(
+        id: id,
+        subjectId: 'subject-1',
+        title: title,
+        description: '',
+        syllabusText: '',
+      ),
+  ]);
+}
+
+class _FailingTopics extends TopicRepository {
+  @override
+  Future<Result<void>> init() async => Result.failure('box unavailable');
+
+  @override
+  Future<Result<List<Topic>>> getAll() async => Result.failure('box unavailable');
+}
 
 void main() {
 
-  Widget buildApp(Widget widget, {Locale locale = const Locale('en')}) {
-    return MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      locale: locale,
-      home: Scaffold(body: SingleChildScrollView(child: widget)),
+  Widget buildApp(
+    Widget widget, {
+    Locale locale = const Locale('en'),
+    TopicRepository? topics,
+  }) {
+    return ProviderScope(
+      overrides: [
+        topicRepositoryProvider.overrideWithValue(topics ?? _TopicTitles()),
+      ],
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: locale,
+        home: Scaffold(body: SingleChildScrollView(child: widget)),
+      ),
     );
   }
 
@@ -110,8 +154,59 @@ void main() {
         ),
         locale: const Locale('es'),
       ));
+      await tester.pumpAndSettle();
 
-      expect(find.text('topic-1, topic-2... y 2 más'), findsOneWidget);
+      expect(
+        find.text('Kinematics, Dynamics... y 2 más'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('resolves topic ids to topic titles in the milestone subtitle',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        RoadmapCard(
+          roadmap: roadmap(milestones: [
+            milestone(topicsCovered: ['topic-1']),
+          ]),
+          onToggleMilestone: (_, __, ___) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Kinematics'), findsOneWidget);
+      expect(find.text('topic-1'), findsNothing);
+    });
+
+    testWidgets('unknown topic ids fall back to the raw id', (tester) async {
+      await tester.pumpWidget(buildApp(
+        RoadmapCard(
+          roadmap: roadmap(milestones: [
+            milestone(topicsCovered: ['topic-1', 'deleted-topic']),
+          ]),
+          onToggleMilestone: (_, __, ___) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Kinematics, deleted-topic'), findsOneWidget);
+    });
+
+    testWidgets('topic lookup failure keeps raw ids and does not throw',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        RoadmapCard(
+          roadmap: roadmap(milestones: [
+            milestone(topicsCovered: ['topic-1']),
+          ]),
+          onToggleMilestone: (_, __, ___) {},
+        ),
+        topics: _FailingTopics(),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('topic-1'), findsOneWidget);
     });
 
     testWidgets('target completion date is shown', (tester) async {

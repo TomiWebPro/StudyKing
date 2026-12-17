@@ -213,7 +213,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String planHoursExceedsDailyCap(int totalHours, int cap) {
-    return 'Las horas diarias totales ($totalHours) exceden la recomendación de $cap horas. Considere reducir la carga de estudio; el plan se generará igual con el horario completo.';
+    return 'Las horas diarias totales ($totalHours) exceden el límite de $cap horas. Reduzca las horas por día para generar un plan.';
   }
 
   @override

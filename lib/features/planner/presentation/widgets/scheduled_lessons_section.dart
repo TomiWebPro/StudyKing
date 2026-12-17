@@ -26,108 +26,137 @@ class ScheduledLessonsSection extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SectionHeader(icon: Icons.schedule, title: l10n.scheduledLessons),
-          ...lessons.take(3).map((lesson) {
-            final date = DateFormat.MMMd(
-              l10n.localeName,
-            ).format(lesson.startTime);
-            final time = DateFormat.jm(
-              l10n.localeName,
-            ).format(lesson.startTime);
-            final title =
-                lesson.tutorMetadata?.topicTitle ?? lesson.topicId ?? '';
-            final isCompleted =
-                lesson.status == SessionStatus.completed || lesson.completed;
-            return Card(
-              margin: const EdgeInsets.only(bottom: 4),
-              child: ListTile(
-                dense: true,
-                leading: Icon(
-                  isCompleted ? Icons.check_circle : Icons.menu_book,
-                  size: AppIconSize.action,
-                  color: isCompleted
-                      ? Theme.of(context).colorScheme.primary
-                      : null,
-                ),
-                title: Text(
-                  title,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    decoration: isCompleted ? TextDecoration.lineThrough : null,
-                  ),
-                ),
-                subtitle: Text(
-                  l10n.lessonTimeStatus(
-                    lesson.topicId ?? '',
-                    l10n.lessonDateTime(date, time),
-                    isCompleted ? ', ${l10n.completed}' : '',
-                  ),
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                trailing: isCompleted
-                    ? null
-                    : PopupMenuButton<String>(
-                        tooltip: l10n.moreOptions,
-                        itemBuilder: (context) => [
-                          PopupMenuItem(
-                            value: 'start',
-                            child: Text(l10n.startTutoring),
-                          ),
-                          PopupMenuItem(
-                            value: 'reschedule',
-                            child: Text(l10n.rescheduleLesson),
-                          ),
-                          PopupMenuItem(
-                            value: 'cancel',
-                            child: Text(l10n.cancel),
-                          ),
-                        ],
-                        onSelected: (action) {
-                          switch (action) {
-                            case 'start':
-                              Navigator.pushNamed(
-                                context,
-                                AppRoutes.tutor,
-                                arguments: TutorArgs(
-                                  topicId: lesson.topicId ?? '',
-                                  topicTitle: title,
-                                  subjectId: lesson.subjectId ?? '',
-                                  durationMinutes:
-                                      lesson.plannedDurationMinutes ?? 45,
-                                  scheduledSessionId: lesson.id,
-                                ),
-                              );
-                            case 'reschedule':
-                              _openRescheduleLesson(context, ref, lesson, l10n);
-                            case 'cancel':
-                              _confirmCancelLesson(context, ref, lesson, l10n);
-                          }
-                        },
-                      ),
-              ),
-            );
-          }),
+          ...lessons
+              .take(3)
+              .map((lesson) => _buildLessonTile(context, ref, lesson, l10n)),
           if (lessons.length > 3)
             TextButton(
-              onPressed: () {
-                final first = lessons.first;
-                if (first.topicId == null || first.topicId!.isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(l10n.noTopicsAvailable)),
-                  );
-                  return;
-                }
-                Navigator.pushNamed(
-                  context,
-                  AppRoutes.lessonList,
-                  arguments: LessonListArgs(
-                    topicId: first.topicId!,
-                    topicTitle: l10n.scheduledLessons,
-                    subjectId: first.subjectId,
-                  ),
-                );
-              },
+              // The count covers every remaining scheduled lesson, so the
+              // destination must list them all: a topic-filtered lesson list
+              // made lessons of other topics unreachable (#1593).
+              onPressed: () => _showAllLessons(context, ref, lessons, l10n),
               child: Text(l10n.moreLessonsCount(lessons.length - 3)),
             ),
         ],
+      ),
+    );
+  }
+
+  void _showAllLessons(
+    BuildContext context,
+    WidgetRef ref,
+    List<Session> lessons,
+    AppLocalizations l10n,
+  ) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.8,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: SectionHeader(
+                  icon: Icons.schedule,
+                  title: l10n.scheduledLessons,
+                ),
+              ),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  itemCount: lessons.length,
+                  itemBuilder: (tileContext, index) =>
+                      _buildLessonTile(tileContext, ref, lessons[index], l10n),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLessonTile(
+    BuildContext context,
+    WidgetRef ref,
+    Session lesson,
+    AppLocalizations l10n,
+  ) {
+    final date = DateFormat.MMMd(l10n.localeName).format(lesson.startTime);
+    final time = DateFormat.jm(l10n.localeName).format(lesson.startTime);
+    final title = lesson.tutorMetadata?.topicTitle ?? lesson.topicId ?? '';
+    final isCompleted =
+        lesson.status == SessionStatus.completed || lesson.completed;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 4),
+      child: ListTile(
+        dense: true,
+        leading: Icon(
+          isCompleted ? Icons.check_circle : Icons.menu_book,
+          size: AppIconSize.action,
+          color: isCompleted ? Theme.of(context).colorScheme.primary : null,
+        ),
+        title: Text(
+          title,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            decoration: isCompleted ? TextDecoration.lineThrough : null,
+          ),
+        ),
+        subtitle: Text(
+          l10n.lessonTimeStatus(
+            lesson.topicId ?? '',
+            l10n.lessonDateTime(date, time),
+            isCompleted ? ', ${l10n.completed}' : '',
+          ),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        trailing: isCompleted
+            ? null
+            : PopupMenuButton<String>(
+                tooltip: l10n.moreOptions,
+                itemBuilder: (context) => [
+                  PopupMenuItem(
+                    value: 'start',
+                    child: Text(l10n.startTutoring),
+                  ),
+                  PopupMenuItem(
+                    value: 'reschedule',
+                    child: Text(l10n.rescheduleLesson),
+                  ),
+                  PopupMenuItem(
+                    value: 'cancel',
+                    child: Text(l10n.cancel),
+                  ),
+                ],
+                onSelected: (action) {
+                  switch (action) {
+                    case 'start':
+                      Navigator.pushNamed(
+                        context,
+                        AppRoutes.tutor,
+                        arguments: TutorArgs(
+                          topicId: lesson.topicId ?? '',
+                          topicTitle: title,
+                          subjectId: lesson.subjectId ?? '',
+                          durationMinutes: lesson.plannedDurationMinutes ?? 45,
+                          scheduledSessionId: lesson.id,
+                        ),
+                      );
+                    case 'reschedule':
+                      _openRescheduleLesson(context, ref, lesson, l10n);
+                    case 'cancel':
+                      _confirmCancelLesson(context, ref, lesson, l10n);
+                  }
+                },
+              ),
       ),
     );
   }
