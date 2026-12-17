@@ -41,6 +41,15 @@ class AppTouchTargetsExtension extends ThemeExtension<AppTouchTargetsExtension> 
 }
 
 class AppTheme {
+  /// Canonical slider overlay shapes (48dp / 56dp touch targets).
+  /// `RoundSliderOverlayShape` has no value equality, so these must be
+  /// const instances shared by every theme build; otherwise two
+  /// identically configured [ThemeData]s compare unequal (#2527).
+  static const SliderComponentShape _sliderOverlayShape =
+      RoundSliderOverlayShape();
+  static const SliderComponentShape _sliderOverlayShapeLarge =
+      RoundSliderOverlayShape(overlayRadius: 28);
+
   static TextTheme createTextTheme(double fontSize) {
     return TextTheme(
       displayLarge: TextStyle(
@@ -278,9 +287,14 @@ class AppTheme {
         // (2 * overlayRadius), so the radius must stay at the 48dp
         // Material touch target (56dp with large touch targets) even
         // though the visual thumb remains 8dp (#995).
-        overlayShape: RoundSliderOverlayShape(
-          overlayRadius: largeTouchTargets ? 28 : 24,
-        ),
+        //
+        // Const/canonical instances: RoundSliderOverlayShape has no
+        // value equality, so a freshly constructed shape would make
+        // every SliderThemeData (and therefore ThemeData) unequal
+        // even when nothing changed (#2527).
+        overlayShape: largeTouchTargets
+            ? _sliderOverlayShapeLarge
+            : _sliderOverlayShape,
         activeTrackColor: colorScheme.primary,
         inactiveTrackColor: colorScheme.outlineVariant,
       ),

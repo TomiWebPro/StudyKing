@@ -420,17 +420,17 @@ void main() {
     testWidgets('editing a roadmap pre-fills remaining days, not total lifetime', (tester) async {
       final roadmapRepo = FakeRoadmapRepository();
       final now = DateTime.now();
-      // A 30-day plan created 10 days ago: 20 days remain. The +1h
-      // margin keeps the remaining-day count stable against the
-      // milliseconds between roadmap construction and the dialog's
-      // DateTime.now() read. The old pre-fill (target - createdAt)
-      // showed the 30-day lifetime here instead.
+      // A 30-day plan created 10 days ago: 20 days remain. The target is
+      // expressed as a calendar day 20 days ahead because the dialog
+      // pre-fills with a calendar-day diff: an hours-based margin (e.g.
+      // now + 20d + 1h) flips to 21 whenever it crosses midnight. The old
+      // pre-fill (target - createdAt) showed the 30-day lifetime here.
       final roadmap = RoadmapModel(
         id: 'rm-edit-days',
         studentId: 'test-student',
         goal: 'Learn Spanish',
         createdAt: now.subtract(const Duration(days: 10)),
-        targetCompletionDate: now.add(const Duration(days: 20, hours: 1)),
+        targetCompletionDate: DateTime(now.year, now.month, now.day + 20, 12),
         milestones: [],
         status: 'active',
       );
