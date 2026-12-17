@@ -57,13 +57,14 @@ class MathInputToolbar extends StatelessWidget {
                       onTap: () {
                         final text = controller.text;
                         final selection = controller.selection;
-                        final cursorPos = selection.isValid ? selection.start : text.length;
-                        final newText = text.substring(0, cursorPos) +
-                            entry.$1 +
-                            text.substring(cursorPos);
+                        // Replace the selected range when there is one; a
+                        // collapsed cursor (start == end) still inserts.
+                        final start = selection.isValid ? selection.start : text.length;
+                        final end = selection.isValid ? selection.end : text.length;
+                        final newText = text.replaceRange(start, end, entry.$1);
                         controller.text = newText;
                         controller.selection = TextSelection.collapsed(
-                          offset: cursorPos + entry.$1.length,
+                          offset: start + entry.$1.length,
                         );
                       },
                       borderRadius: BorderRadius.circular(6),
