@@ -5,6 +5,7 @@ import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
@@ -60,6 +61,60 @@ class _FakeLlmService extends LlmService {
       {'type': 'text', 'content': 'Introduction', 'order': 0},
       {'type': 'slide', 'content': 'Key concepts', 'order': 1},
     ]));
+  }
+}
+
+/// Fake that records per-call LlmTasks on a shared manager: one child that
+/// inherits the service's run-scoped attribution id from the ambient zone,
+/// and one concurrent foreground task that must never be charged to the
+/// lesson (#2242).
+class _TaskTrackingFakeLlmService extends _FakeLlmService {
+  _TaskTrackingFakeLlmService(this.taskManager);
+
+  final LlmTaskManager taskManager;
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    // Per-call child task: no explicit sessionId, so it inherits the
+    // service's attribution id from the zone, like the real LlmService.
+    final childId = taskManager.createTask(feature: feature, modelId: modelId);
+    taskManager.startTask(childId);
+    taskManager.completeTask(childId, tokensUsed: 300, estimatedCost: 0.003);
+
+    // Concurrent foreground tutor task: must stay out of the lesson total.
+    final concurrentId = taskManager.createTask(
+      feature: 'tutor',
+      modelId: modelId,
+      sessionId: 'tutor-session',
+    );
+    taskManager.startTask(concurrentId);
+    taskManager.completeTask(
+      concurrentId,
+      tokensUsed: 900,
+      estimatedCost: 0.009,
+    );
+
+    return super.chat(
+      message: message,
+      modelId: modelId,
+      systemPrompt: systemPrompt,
+      localeName: localeName,
+      memory: memory,
+      history: history,
+      feature: feature,
+      taskType: taskType,
+      sessionId: sessionId,
+    );
   }
 }
 
@@ -205,6 +260,46 @@ void main() {
         expect(saved.isSuccess, isTrue);
         expect(saved.data, isNotNull);
         expect(saved.data!.title, 'Algebra');
+      });
+
+      test('charges only this run\'s tasks and marks the parent aggregated (#2242)',
+          () async {
+        final taskManager = LlmTaskManager();
+        final trackingLlm = _TaskTrackingFakeLlmService(taskManager);
+        final serviceWithTasks = LessonAgentService(
+          llmService: trackingLlm,
+          modelId: 'test-model',
+          lessonRepository: fakeLessonRepo,
+          database: _dummyDatabase(),
+          taskManager: taskManager,
+        );
+
+        final result = await serviceWithTasks.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        );
+
+        expect(result.isSuccess, isTrue);
+        final parent = taskManager.tasks.firstWhere(
+          (t) => t.feature == 'lesson_agent' && t.sessionId == null,
+        );
+        // Aggregated-parent contract: the parent carries only this run's
+        // child spend and is flagged so portal totals count it once.
+        expect(parent.isAggregatedParent, isTrue);
+        expect(parent.tokensUsed, 300);
+        expect(parent.estimatedCost, closeTo(0.003, 1e-9));
+        // The per-call child was stamped with the run-scoped attribution id.
+        final child = taskManager.tasks.firstWhere(
+          (t) => t.sessionId == parent.id,
+        );
+        expect(child.tokensUsed, 300);
+        // The concurrent tutor task keeps its own spend, uncoupled.
+        final concurrent = taskManager.tasks.firstWhere(
+          (t) => t.sessionId == 'tutor-session',
+        );
+        expect(concurrent.tokensUsed, 900);
       });
 
       test('LLM failure returns Result.failure and persists nothing (#2743)', () async {

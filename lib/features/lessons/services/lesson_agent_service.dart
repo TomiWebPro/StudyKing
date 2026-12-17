@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/utils/study_chart.dart';
@@ -57,20 +58,23 @@ class LessonAgentService {
         '';
     _taskManager?.startTask(taskId);
 
-    // Snapshot task IDs before the call so we can aggregate tokens from
-    // the LLM service's per-call task after it completes.
-    final preRunIds = _taskManager != null
-        ? Set<String>.from(_taskManager.tasks.map((t) => t.id))
-        : const <String>{};
+    // Run-scoped attribution id: stamped (via the ambient [prepAttributionKey]
+    // zone value, exactly like IdleExecutor #575) as the default sessionId on
+    // every per-call LlmTask created during this run, so the aggregation below
+    // can never sweep in a concurrent tutor/prep task (#2242).
+    final attributionId = taskId.isNotEmpty ? taskId : 'lesson_${const Uuid().v4()}';
 
     try {
-      final blocksResult = await _generateLessonBlocks(
-        subjectId,
-        topicId,
-        topicTitle,
-        localeName,
-        feature,
-        taskType,
+      final blocksResult = await runZoned(
+        () => _generateLessonBlocks(
+          subjectId,
+          topicId,
+          topicTitle,
+          localeName,
+          feature,
+          taskType,
+        ),
+        zoneValues: {prepAttributionKey: attributionId},
       );
       if (blocksResult.isFailure) {
         _taskManager?.failTask(
@@ -96,17 +100,20 @@ class LessonAgentService {
       }
       final lesson = saveResult.data!;
 
-      // Aggregate tokens from the LLM-service task created during this run.
+      // Aggregate tokens from LLM-service tasks attributed to THIS run only
+      // (matched by the attribution id above), then finish the parent with
+      // [LlmTaskManager.completeAggregatedTask] so portal totals count the
+      // per-call children once instead of parent + children (#889, #2242).
       var totalTokens = 0;
       var totalCost = 0.0;
       if (_taskManager != null) {
         for (final t in _taskManager.tasks) {
-          if (preRunIds.contains(t.id) || t.id == taskId) continue;
+          if (t.id == taskId || t.sessionId != attributionId) continue;
           totalTokens += t.tokensUsed;
           totalCost += t.estimatedCost;
         }
       }
-      _taskManager?.completeTask(
+      _taskManager?.completeAggregatedTask(
         taskId,
         tokensUsed: totalTokens,
         estimatedCost: totalCost,
