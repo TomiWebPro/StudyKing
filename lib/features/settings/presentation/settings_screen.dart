@@ -2211,6 +2211,14 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
   }
 
   Future<void> _loadModels() async {
+    // A retry must clear the previous error first, otherwise a successful
+    // reload would still render the stale error view.
+    if (_error != null) {
+      setState(() {
+        _error = null;
+        _isLoading = true;
+      });
+    }
     try {
       final modelService = ModelListingService(
         apiKey: widget.apiKey,
@@ -2222,8 +2230,10 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
       );
       if (!mounted) return;
       if (result.isFailure) {
+        _logger.w('Failed to load model list: ${result.error}');
+        final l10n = AppLocalizations.of(context)!;
         setState(() {
-          _error = result.error ?? '';
+          _error = l10n.unableToLoadModelsTryAgain;
           _isLoading = false;
         });
         return;
