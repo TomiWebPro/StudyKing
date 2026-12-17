@@ -732,6 +732,9 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _initialized) {
       _runAutoBackupCheck();
+      // Catch up the daily nudge batch when the app returns to the
+      // foreground after the check time on a day it has not run yet.
+      _engagementScheduler?.runDailyCheckCatchUpIfDue();
     }
   }
 
