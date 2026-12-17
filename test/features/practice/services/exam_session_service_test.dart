@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -554,6 +555,87 @@ void main() {
       service.dispose();
     });
 
+    test('failed save keeps the exam active with its timer running (#1352)',
+        () async {
+      final service = ExamSessionService(
+        sessionRepo: _FailingSessionRepository(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      service.startExam(config);
+
+      final result = await service.finishExam(
+        config: config,
+        questionResults: [
+          ExamQuestionResult(
+              question: _q(id: 'q1', text: 'Q'),
+              isCorrect: true,
+              timeSpentMs: 100),
+        ],
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(service.isActive, isTrue);
+      expect(service.examActiveNotifier.value, isTrue);
+      expect(service.isTimeUp(), isFalse,
+          reason: 'the countdown must still be running');
+      service.dispose();
+    });
+
+    test('successful finish deactivates the exam', () async {
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      service.startExam(config);
+
+      final result = await service.finishExam(config: config, questionResults: []);
+
+      expect(result.isSuccess, isTrue);
+      expect(service.isActive, isFalse);
+      expect(service.examActiveNotifier.value, isFalse);
+      service.dispose();
+    });
+
+    test('concurrent finishExam calls share one save (#1352)', () async {
+      final repo = _BlockingSessionRepository();
+      final service = ExamSessionService(
+        sessionRepo: repo,
+        studentIdService: FakeStudentIdService(),
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      const config =
+          ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1');
+      service.startExam(config);
+      final questionResults = [
+        ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100),
+      ];
+
+      final first = service.finishExam(
+        config: config,
+        questionResults: questionResults,
+      );
+      final second = service.finishExam(
+        config: config,
+        questionResults: questionResults,
+      );
+      repo.release();
+      final finished = await Future.wait([first, second]);
+
+      expect(finished.every((r) => r.isSuccess), isTrue);
+      expect(repo.saveCalls, 1,
+          reason: 'duplicate finish calls must share the in-flight save');
+      service.dispose();
+    });
+
     test('finishExam returns success when save succeeds', () async {
       final repo = _FakeSessionRepo();
       final studentIdService = FakeStudentIdService();
@@ -924,6 +1006,23 @@ class _FailingSessionRepository extends SessionRepository {
   @override
   Future<Result<List<Session>>> getAll() async {
     return Result.success([]);
+  }
+}
+
+class _BlockingSessionRepository extends SessionRepository {
+  _BlockingSessionRepository()
+      : super(clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)));
+
+  final Completer<void> _gate = Completer<void>();
+  int saveCalls = 0;
+
+  void release() => _gate.complete();
+
+  @override
+  Future<Result<void>> save(String key, Session item) async {
+    saveCalls++;
+    await _gate.future;
+    return Result.success(null);
   }
 }
 

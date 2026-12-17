@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/utils/time_utils.dart' show calendarDaysBetween;
 
 enum MasteryLevel {
   novice,
@@ -162,6 +163,36 @@ class MasteryState extends HiveObject {
       weakSubtopics: List<String>.from(json['weakSubtopics'] ?? []),
       subjectId: json['subjectId'] ?? '',
     );
+  }
+
+  /// Review urgency as of [now], derived from the time elapsed since
+  /// [lastAttempt] instead of the value persisted when the attempt was
+  /// recorded.
+  ///
+  /// The persisted [reviewUrgency] reflects the gap *before* the last
+  /// attempt, so reading it later ranks a freshly reviewed topic as the most
+  /// urgent while a neglected topic keeps the low urgency it was given right
+  /// after its last review. Scoring must recompute it at read time (#1351).
+  double reviewUrgencyAt(DateTime now) =>
+      reviewUrgencyFor(calendarDaysBetween(now, lastAttempt), forgettingRisk);
+
+  /// Review-urgency bands shared by write-time recording
+  /// ([MasteryCalculationService]) and read-time scoring
+  /// ([ReadinessScorer]) so both always agree.
+  static double reviewUrgencyFor(int daysSinceAttempt, double forgettingRisk) {
+    double urgency;
+    if (daysSinceAttempt <= 0) {
+      urgency = 0.1;
+    } else if (daysSinceAttempt <= 1) {
+      urgency = 0.3;
+    } else if (daysSinceAttempt <= 3) {
+      urgency = 0.5 + (forgettingRisk * 0.2);
+    } else if (daysSinceAttempt <= 7) {
+      urgency = 0.7 + (forgettingRisk * 0.15);
+    } else {
+      urgency = 0.9 + (forgettingRisk * 0.1);
+    }
+    return urgency.clamp(0.0, 1.0);
   }
 
   MasteryState copyWith({

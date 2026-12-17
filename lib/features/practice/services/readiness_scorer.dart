@@ -267,7 +267,10 @@ class ReadinessScorer {
     double score = 0.0;
 
     if (topicMastery != null) {
-      score += topicMastery.reviewUrgency * urgencyWeight;
+      // Recompute urgency from the time since the last attempt: the persisted
+      // value describes the gap before that attempt, so using it verbatim
+      // ranks a freshly reviewed topic above a neglected one (#1351).
+      score += topicMastery.reviewUrgencyAt(now) * urgencyWeight;
       score += (1.0 - topicMastery.readinessScore) * readinessInverseWeight;
     } else {
       score += 0.8 * urgencyWeight;

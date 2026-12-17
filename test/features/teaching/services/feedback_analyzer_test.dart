@@ -86,22 +86,38 @@ void main() {
       expect(analysis.contextNote, contains('step-by-step'));
     });
 
-    test('buildTutorContextNote degrades to empty on repository failure',
-        () async {
+    test('buildTutorContextNote propagates repository failure', () async {
       repo.failGetByStudent = true;
       repo.failGetReported = true;
       final result = await analyzer.buildTutorContextNote('s1');
-      expect(result.isSuccess, isTrue);
-      expect(result.data, '');
+      expect(result.isFailure, isTrue);
+      expect(result.error, isNotEmpty);
     });
 
-    test('analyzeStudent degrades gracefully on repository failure', () async {
+    test('analyzeStudent returns a failure when both feedback reads fail',
+        () async {
       repo.failGetByStudent = true;
       repo.failGetReported = true;
       final result = await analyzer.analyzeStudent('s1');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('s1'));
+    });
+
+    test('analyzeStudent keeps partial data when one read fails', () async {
+      repo.add(feedback(id: 'ok1', starRating: 4, sentiment: 'positive'));
+      repo.failGetReported = true;
+      final result = await analyzer.analyzeStudent('s1');
       expect(result.isSuccess, isTrue);
-      expect(result.data!.feedbackCount, 0);
-      expect(result.data!.hasConcerns, isFalse);
+      expect(result.data!.isPartial, isTrue);
+      expect(result.data!.feedbackCount, 1);
+      expect(result.data!.reportedCount, 0);
+    });
+
+    test('analyzeStudent marks complete reads as not partial', () async {
+      repo.add(feedback(id: 'ok1', starRating: 4, sentiment: 'positive'));
+      final result = await analyzer.analyzeStudent('s1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.isPartial, isFalse);
     });
   });
 }

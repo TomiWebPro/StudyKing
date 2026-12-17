@@ -6,8 +6,12 @@ import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
-import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider, llmTaskManagerProvider, llmUsageMeterProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
+import 'package:studyking/core/services/prep_budget.dart';
+import 'package:studyking/core/providers/prep_budget_providers.dart' show prepBudgetServiceProvider;
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/teaching/providers/teaching_providers.dart';
 import 'package:studyking/features/teaching/services/tutor_service.dart';
@@ -33,13 +37,12 @@ class _FakeClock implements Clock {
 class _FakeLlmService extends LlmService {
   bool shouldThrow = false;
 
-  _FakeLlmService()
-      : super(
-          config: const LlmConfiguration(
-            provider: LlmProvider.openRouter,
-            apiKey: 'test-key',
-          ),
-        );
+  _FakeLlmService({
+    super.config = const LlmConfiguration(
+      provider: LlmProvider.openRouter,
+      apiKey: 'test-key',
+    ),
+  });
 
   @override
   Future<Result<String>> chat({
@@ -328,6 +331,42 @@ void main() {
       final now = clock.now();
       expect(now, isA<DateTime>());
       expect(now.isAfter(DateTime(2020)), isTrue);
+    });
+  });
+
+  group('preGenerateLessonToolProvider (#1348)', () {
+    ProviderContainer containerFor(LlmService llmService) {
+      final container = ProviderContainer(
+        overrides: [
+          llmServiceProvider.overrideWithValue(llmService),
+          llmTaskManagerProvider.overrideWithValue(LlmTaskManager()),
+          llmUsageMeterProvider.overrideWithValue(LlmUsageMeter()),
+          prepBudgetServiceProvider.overrideWithValue(
+            PrepBudgetService(meter: LlmUsageMeter()),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      return container;
+    }
+
+    test('keeps the pre-generation tool for keyless Ollama', () {
+      final container = containerFor(_FakeLlmService(
+        config: const LlmConfiguration(provider: LlmProvider.ollama),
+      ));
+      expect(container.read(preGenerateLessonToolProvider), isNotNull);
+    });
+
+    test('returns null for a cloud provider without an API key', () {
+      final container = containerFor(_FakeLlmService(
+        config: const LlmConfiguration(provider: LlmProvider.openRouter),
+      ));
+      expect(container.read(preGenerateLessonToolProvider), isNull);
+    });
+
+    test('keeps the pre-generation tool for a cloud provider with a key', () {
+      final container = containerFor(_FakeLlmService());
+      expect(container.read(preGenerateLessonToolProvider), isNotNull);
     });
   });
 

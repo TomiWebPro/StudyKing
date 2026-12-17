@@ -3,6 +3,7 @@ import 'package:studyking/core/providers/app_providers.dart' show databaseProvid
 import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider, spacedRepetitionServiceProvider, masteryRecorderProvider;
 import 'package:studyking/core/providers/llm_agent_providers.dart' show longTermMemoryProvider;
 import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider, modelRouterProvider, llmTaskManagerProvider, llmUsageMeterProvider;
+import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart' show prepBudgetServiceProvider;
@@ -47,12 +48,17 @@ final exerciseEvaluatorProvider = Provider<ExerciseEvaluator>((ref) {
 /// produces real structured lesson blocks (slides, examples, exercises, recap)
 /// instead of a one-line placeholder (Vision Next-Term §4.1, §4.3).
 ///
-/// Returns null when no API key is configured — the TutorService falls back
-/// to a minimal placeholder in that case, matching the null-agent guard
-/// pattern used by `llmAgentProvider`.
+/// Returns null when no API key is configured for a cloud provider — the
+/// TutorService falls back to a minimal placeholder in that case, matching
+/// the null-agent guard pattern used by `llmAgentProvider`. Keyless local
+/// providers (Ollama) support the chat path without a key, so the tool stays
+/// wired for them (#1348).
 final preGenerateLessonToolProvider = Provider<PreGenerateLessonTool?>((ref) {
   final llmService = ref.watch(llmServiceProvider);
-  if (llmService.config.apiKey.isEmpty) return null;
+  final config = llmService.config;
+  if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
+    return null;
+  }
   return PreGenerateLessonTool(
     lessonAgentService: ref.watch(lessonAgentServiceProvider),
     taskManager: ref.watch(llmTaskManagerProvider),

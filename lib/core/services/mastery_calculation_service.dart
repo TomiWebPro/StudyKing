@@ -165,20 +165,9 @@ class MasteryCalculationService {
 
   double _updateReviewUrgency(double forgettingRisk, DateTime lastAttempt, DateTime now) {
     final daysSinceAttempt = _calendarDayDiff(now, lastAttempt);
-
-    double urgency;
-    if (daysSinceAttempt == 0) {
-      urgency = 0.1;
-    } else if (daysSinceAttempt <= 1) {
-      urgency = 0.3;
-    } else if (daysSinceAttempt <= 3) {
-      urgency = 0.5 + (forgettingRisk * 0.2);
-    } else if (daysSinceAttempt <= 7) {
-      urgency = 0.7 + (forgettingRisk * 0.15);
-    } else {
-      urgency = 0.9 + (forgettingRisk * 0.1);
-    }
-
-    return urgency.clamp(0.0, 1.0);
+    // Shared with the read-time path (MasteryState.reviewUrgencyAt) so the
+    // urgency persisted here and the urgency scored later use one set of
+    // bands (#1351).
+    return MasteryState.reviewUrgencyFor(daysSinceAttempt, forgettingRisk);
   }
 }

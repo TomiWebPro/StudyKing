@@ -13,6 +13,11 @@ class FeedbackAnalysis {
   final List<LessonFeedbackModel> reported;
   final List<LessonFeedbackModel> negative;
 
+  /// True when one of the two feedback reads failed, so the aggregates are
+  /// built from partial data instead of a complete snapshot. Callers can
+  /// still use the analysis, but must not treat it as authoritative.
+  final bool isPartial;
+
   const FeedbackAnalysis({
     required this.studentId,
     required this.feedbackCount,
@@ -21,6 +26,7 @@ class FeedbackAnalysis {
     required this.averageRating,
     required this.reported,
     required this.negative,
+    this.isPartial = false,
   });
 
   /// A non-empty, human/LLM-readable note describing recurring quality issues,
@@ -67,51 +73,66 @@ class FeedbackAnalyzer {
 
   FeedbackAnalyzer(this._repository);
 
-  Future<Result<FeedbackAnalysis>> analyzeStudent(String studentId) {
-    return Result.capture(() async {
-      final allResult = await _repository.getByStudent(studentId);
-      final reportedResult = await _repository.getReportedByStudent(studentId);
+  Future<Result<FeedbackAnalysis>> analyzeStudent(String studentId) async {
+    final Result<List<LessonFeedbackModel>> allResult;
+    final Result<List<LessonFeedbackModel>> reportedResult;
+    try {
+      allResult = await _repository.getByStudent(studentId);
+      reportedResult = await _repository.getReportedByStudent(studentId);
+    } catch (e) {
+      _logger.w('Failed to load feedback for $studentId', e);
+      return Result.failure(e.toString());
+    }
 
-      final all = allResult.fold(
-        (data) => data,
-        (error) {
-          _logger.w('Failed to load feedback for $studentId: $error');
-          return <LessonFeedbackModel>[];
-        },
+    if (allResult.isFailure) {
+      _logger.w('Failed to load feedback for $studentId: ${allResult.error}');
+    }
+    if (reportedResult.isFailure) {
+      _logger.w(
+        'Failed to load reported feedback for $studentId: ${reportedResult.error}',
       );
-      final reported = reportedResult.fold(
-        (data) => data,
-        (error) {
-          _logger.w('Failed to load reported feedback for $studentId: $error');
-          return <LessonFeedbackModel>[];
-        },
+    }
+    // A completely failed read pair must not masquerade as "the student has no
+    // feedback" - surface it as a failure so the caller can log/skip instead
+    // of losing the feedback context silently (#1349).
+    if (allResult.isFailure && reportedResult.isFailure) {
+      return Result.failure(
+        'Failed to load feedback for $studentId: '
+        '${allResult.error ?? 'unknown error'}',
       );
+    }
 
-      final rated = all.where((f) => f.starRating > 0).toList();
-      final averageRating = rated.isEmpty
-          ? 0.0
-          : rated.map((f) => f.starRating).reduce((a, b) => a + b) / rated.length;
+    final all = allResult.data ?? const <LessonFeedbackModel>[];
+    final reported = reportedResult.data ?? const <LessonFeedbackModel>[];
+    final isPartial = allResult.isFailure || reportedResult.isFailure;
 
-      final negative = all
-          .where((f) =>
-              f.sentimentEnum == FeedbackSentiment.negative ||
-              (f.starRating > 0 && f.starRating <= 2))
-          .toList();
+    final rated = all.where((f) => f.starRating > 0).toList();
+    final averageRating = rated.isEmpty
+        ? 0.0
+        : rated.map((f) => f.starRating).reduce((a, b) => a + b) / rated.length;
 
-      return FeedbackAnalysis(
-        studentId: studentId,
-        feedbackCount: all.length,
-        reportedCount: reported.length,
-        negativeCount: negative.length,
-        averageRating: averageRating,
-        reported: reported,
-        negative: negative,
-      );
-    }, context: 'analyzeStudent');
+    final negative = all
+        .where((f) =>
+            f.sentimentEnum == FeedbackSentiment.negative ||
+            (f.starRating > 0 && f.starRating <= 2))
+        .toList();
+
+    return Result.success(FeedbackAnalysis(
+      studentId: studentId,
+      feedbackCount: all.length,
+      reportedCount: reported.length,
+      negativeCount: negative.length,
+      averageRating: averageRating,
+      reported: reported,
+      negative: negative,
+      isPartial: isPartial,
+    ));
   }
 
   /// Convenience helper returning just the tutor-context note (empty string when
-  /// there are no notable concerns). Never throws; failures degrade gracefully.
+  /// there are no notable concerns). Propagates a failure Result when the
+  /// feedback reads fail, so the caller can log instead of silently losing the
+  /// feedback context.
   Future<Result<String>> buildTutorContextNote(String studentId) async {
     final result = await analyzeStudent(studentId);
     return result.map((analysis) => analysis.contextNote);
