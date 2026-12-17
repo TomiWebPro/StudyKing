@@ -112,7 +112,7 @@ void main() {
         expect(result.data!.pathwaySuggestion, isNull);
       });
 
-      test('handles LLM failure gracefully', () async {
+      test('malformed LLM JSON propagates as a failure, not an empty analysis', () async {
         fakeLlm.setResponse('Some random text without JSON');
 
         final result = await strategy.analyzeForPlanGeneration(
@@ -122,10 +122,9 @@ void main() {
           targetMinutesPerDay: 45,
         );
 
-        expect(result.isSuccess, true);
-        expect(result.data!.workloadEstimate, isNull);
-        expect(result.data!.pathwaySuggestion, isNull);
-        expect(result.data!.metadata, containsPair('raw_response', 'Some random text without JSON'));
+        expect(result.isFailure, true);
+        expect(result.data, isNull);
+        expect(result.error, contains('parse error'));
       });
 
       test('handles throw from LLM service', () async {
@@ -224,6 +223,20 @@ void main() {
         );
 
         expect(result.isFailure, true);
+      });
+
+      test('malformed adaptation JSON propagates as a failure', () async {
+        fakeLlm.setResponse('not json at all');
+
+        final result = await strategy.analyzeForAdaptation(
+          studentId: 'student-1',
+          currentAdherence: 0.2,
+          consecutiveLowDays: 10,
+          planSummary: 'Plan summary',
+        );
+
+        expect(result.isFailure, true);
+        expect(result.error, contains('parse error'));
       });
     });
   });

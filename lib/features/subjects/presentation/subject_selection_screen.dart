@@ -14,6 +14,7 @@ import 'package:studyking/features/subjects/data/curriculum_seed_data.dart';
 import 'package:studyking/features/subjects/data/seed_topic_creator.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/subject_form_widgets.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -70,6 +71,26 @@ class _SubjectSelectionScreenState
     super.dispose();
   }
 
+  /// Removes every topic/subtopic created for [subjectId] so a failed save
+  /// leaves no orphaned seed data behind.
+  Future<void> _deleteSeedTopics(
+      TopicRepository topicRepo, String subjectId) async {
+    final existing = await topicRepo.getBySubject(subjectId);
+    if (existing.isFailure) {
+      _logger.w(
+          'Failed to roll back seed topics for $subjectId', existing.error);
+      return;
+    }
+    for (final topic in existing.data ?? const []) {
+      final deleted = await topicRepo.delete(topic.id);
+      if (deleted.isFailure) {
+        _logger.w(
+            'Failed to delete seed topic ${topic.id} during rollback',
+            deleted.error);
+      }
+    }
+  }
+
   void _showSaveError(String step, String? error) {
     _logger.w(step, error);
     if (!mounted) return;
@@ -109,57 +130,72 @@ class _SubjectSelectionScreenState
       );
 
       final repo = await ref.read(subjectsRepositoryProvider.future);
-      final createResult = await repo.create(subject);
-      if (createResult.isFailure) {
-        _showSaveError('Failed to save subject', createResult.error);
-        return;
-      }
 
+      // Seed the topics BEFORE creating the subject and attach their IDs in
+      // the subject's single create write: a seed failure must never leave a
+      // saved subject behind (a retry would create a duplicate) nor topics
+      // unlinked from it.
       final seedEntry = !widget.isEditing
           ? findSeedEntry(_nameController.text.trim())
           : null;
+      TopicRepository? topicRepo;
+      var seedTopicIds = const <String>[];
       if (seedEntry != null && mounted) {
         try {
           if (!Hive.isBoxOpen(HiveBoxNames.topics)) {
             _logger.w('Skipping seed topic creation: topics box not open', null);
             throw Exception('Hive topics box not open');
           }
-          final topicRepo = TopicRepository();
-          await topicRepo.init();
+          final seedRepo = ref.read(topicRepositoryProvider);
+          topicRepo = seedRepo;
+          await seedRepo.init();
           final createdTopicsResult =
-              await createSeedTopics(topicRepo, subject.id, seedEntry);
+              await createSeedTopics(seedRepo, subject.id, seedEntry);
           if (createdTopicsResult.isFailure) {
-            _showSaveError('Failed to auto-create seed topics', createdTopicsResult.error);
+            await _deleteSeedTopics(seedRepo, subject.id);
+            _showSaveError(
+                'Failed to auto-create seed topics', createdTopicsResult.error);
             return;
           }
-          final createdTopicIds = createdTopicsResult.data ?? [];
-          final updatedSubject = subject.copyWith(topicIds: createdTopicIds);
-          final putResult = await repo.put(updatedSubject.id, updatedSubject);
-          if (putResult.isFailure) {
-            _showSaveError('Failed to attach seed topics to subject', putResult.error);
-            return;
-          }
-          if (mounted) {
-            final choice = await _showTopicsCreatedDialog(
-                context, l10n, seedEntry.topics);
-            if (choice == _TopicsCreatedChoice.review) {
-              if (!mounted) return;
-              // Pop this (selection) route first, then push detail on
-              // the captured Navigator, and return: continuing into
-              // the upload/API-key flow below would unconditionally
-              // pop whatever is on top — i.e. the detail screen the
-              // user just opened.
-              final navigator = Navigator.of(context);
-              navigator.pop(true);
-              navigator.pushNamed(
-                AppRoutes.subjectDetail,
-                arguments: Subject(id: subject.id, name: subject.name),
-              );
-              return;
-            }
-          }
+          seedTopicIds = createdTopicsResult.data ?? const [];
         } catch (e) {
           _logger.w('Failed to auto-create seed topics', e);
+          if (topicRepo != null) {
+            await _deleteSeedTopics(topicRepo, subject.id);
+          }
+          topicRepo = null;
+        }
+      }
+
+      final subjectToCreate = seedTopicIds.isEmpty
+          ? subject
+          : subject.copyWith(topicIds: seedTopicIds);
+      final createResult = await repo.create(subjectToCreate);
+      if (createResult.isFailure) {
+        if (topicRepo != null) {
+          await _deleteSeedTopics(topicRepo, subject.id);
+        }
+        _showSaveError('Failed to save subject', createResult.error);
+        return;
+      }
+
+      if (seedEntry != null && seedTopicIds.isNotEmpty && mounted) {
+        final choice = await _showTopicsCreatedDialog(
+            context, l10n, seedEntry.topics);
+        if (choice == _TopicsCreatedChoice.review) {
+          if (!mounted) return;
+          // Pop this (selection) route first, then push detail on
+          // the captured Navigator, and return: continuing into
+          // the upload/API-key flow below would unconditionally
+          // pop whatever is on top — i.e. the detail screen the
+          // user just opened.
+          final navigator = Navigator.of(context);
+          navigator.pop(true);
+          navigator.pushNamed(
+            AppRoutes.subjectDetail,
+            arguments: Subject(id: subject.id, name: subject.name),
+          );
+          return;
         }
       }
 

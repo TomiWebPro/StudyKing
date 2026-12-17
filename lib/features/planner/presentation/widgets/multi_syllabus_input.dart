@@ -24,12 +24,56 @@ class SyllableEntry {
   }
 }
 
+/// Validation state of one multi-syllabus row.
+///
+/// A row counts as touched once the student entered anything in it; only
+/// touched rows are validated (an untouched row is ignored when generating
+/// a plan). [StudyPlanTab] blocks generation on any [isInvalid] row, so the
+/// row error marks and the generation gate share this one rule instead of
+/// each keeping its own copy.
+class SyllableEntryValidation {
+  const SyllableEntryValidation({
+    required this.isTouched,
+    required this.subjectInvalid,
+    required this.daysInvalid,
+    required this.hoursInvalid,
+  });
+
+  final bool isTouched;
+  final bool subjectInvalid;
+  final bool daysInvalid;
+  final bool hoursInvalid;
+
+  bool get isValid => !subjectInvalid && !daysInvalid && !hoursInvalid;
+
+  /// A touched row that is not fully valid blocks plan generation.
+  bool get isInvalid => isTouched && !isValid;
+}
+
+SyllableEntryValidation validateSyllableEntry(SyllableEntry entry) {
+  final subjectId = entry.selectedSubjectId;
+  final days = int.tryParse(entry.daysController.text.trim());
+  final hours = int.tryParse(entry.hoursController.text.trim());
+  return SyllableEntryValidation(
+    isTouched: (subjectId != null && subjectId.isNotEmpty) ||
+        entry.daysController.text.trim().isNotEmpty ||
+        entry.hoursController.text.trim().isNotEmpty,
+    subjectInvalid: subjectId == null || subjectId.isEmpty,
+    daysInvalid: days == null || days <= 0,
+    hoursInvalid: hours == null || hours <= 0,
+  );
+}
+
 class MultiSyllabusInput extends ConsumerStatefulWidget {
   final List<SyllableEntry> entries;
   final List<Subject> allSubjects;
   final VoidCallback onAddEntry;
   final ValueChanged<int> onRemoveEntry;
   final void Function(int index, String? subjectId) onSubjectChanged;
+
+  /// Whether invalid rows should show their per-field error text. Set by
+  /// the parent after a blocked generation attempt.
+  final bool showValidation;
 
   const MultiSyllabusInput({
     super.key,
@@ -38,6 +82,7 @@ class MultiSyllabusInput extends ConsumerStatefulWidget {
     required this.onAddEntry,
     required this.onRemoveEntry,
     required this.onSubjectChanged,
+    this.showValidation = false,
   });
 
   @override
@@ -89,6 +134,8 @@ class _MultiSyllabusInputState extends ConsumerState<MultiSyllabusInput> {
         ...widget.entries.asMap().entries.map((entry) {
           final index = entry.key;
           final e = entry.value;
+          final validation = validateSyllableEntry(e);
+          final showErrors = widget.showValidation && validation.isTouched;
           return Card(
             margin: const EdgeInsets.only(bottom: 8),
             child: Padding(
@@ -104,6 +151,9 @@ class _MultiSyllabusInputState extends ConsumerState<MultiSyllabusInput> {
                             labelText: '${l10n.courseSubject} ${index + 1}',
                             border: const OutlineInputBorder(),
                             isDense: true,
+                            errorText: showErrors && validation.subjectInvalid
+                                ? l10n.selectSubject
+                                : null,
                           ),
                           hint: Text(l10n.courseHint),
                           isExpanded: true,
@@ -133,10 +183,16 @@ class _MultiSyllabusInputState extends ConsumerState<MultiSyllabusInput> {
                         child: TextField(
                           controller: e.daysController,
                           keyboardType: TextInputType.number,
+                          onChanged: (_) {
+                            if (widget.showValidation) setState(() {});
+                          },
                           decoration: InputDecoration(
                             labelText: l10n.days,
                             border: const OutlineInputBorder(),
                             isDense: true,
+                            errorText: showErrors && validation.daysInvalid
+                                ? l10n.positiveDays
+                                : null,
                           ),
                         ),
                       ),
@@ -145,10 +201,16 @@ class _MultiSyllabusInputState extends ConsumerState<MultiSyllabusInput> {
                         child: TextField(
                           controller: e.hoursController,
                           keyboardType: TextInputType.number,
+                          onChanged: (_) {
+                            if (widget.showValidation) setState(() {});
+                          },
                           decoration: InputDecoration(
                             labelText: l10n.hoursPerDay,
                             border: const OutlineInputBorder(),
                             isDense: true,
+                            errorText: showErrors && validation.hoursInvalid
+                                ? l10n.validHours
+                                : null,
                           ),
                         ),
                       ),
