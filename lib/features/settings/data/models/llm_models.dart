@@ -35,6 +35,29 @@ class ModelPrice {
       contextWindow: json['contextWindow']?.toInt() ?? 4096,
     );
   }
+
+  /// Value equality over all five fields, so two equal-valued non-const
+  /// instances (e.g. parsed from the same JSON) compare and hash equal and
+  /// can be used in [Set]/[Map] and equality-based change detection (#1704).
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ModelPrice &&
+          runtimeType == other.runtimeType &&
+          modelId == other.modelId &&
+          inputPrice == other.inputPrice &&
+          outputPrice == other.outputPrice &&
+          cacheReadPrice == other.cacheReadPrice &&
+          contextWindow == other.contextWindow;
+
+  @override
+  int get hashCode => Object.hash(
+        modelId,
+        inputPrice,
+        outputPrice,
+        cacheReadPrice,
+        contextWindow,
+      );
 }
 
 @immutable
@@ -79,16 +102,34 @@ class DynamicModel {
     return ((inputTokens * model.inputPrice) + (outputTokens * model.outputPrice)) / 1000000;
   }
 
+  /// Value equality over everything that affects a model's behaviour:
+  /// [provider], [modelName], [pricesFetched], [prices] and [metadata].
+  /// [providerDisplayName] is a presentation-only label and is deliberately
+  /// excluded so a rename does not look like a model change. Including
+  /// [prices]/[pricesFetched] means a price refresh is visible to
+  /// equality-based change detection instead of being silently ignored
+  /// (#1704).
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is DynamicModel &&
           runtimeType == other.runtimeType &&
           provider == other.provider &&
-          modelName == other.modelName;
+          modelName == other.modelName &&
+          pricesFetched == other.pricesFetched &&
+          listEquals(prices, other.prices) &&
+          mapEquals(metadata, other.metadata);
 
   @override
-  int get hashCode => Object.hash(provider, modelName);
+  int get hashCode => Object.hash(
+        provider,
+        modelName,
+        pricesFetched,
+        Object.hashAll(prices),
+        Object.hashAllUnordered(
+          metadata.entries.map((entry) => Object.hash(entry.key, entry.value)),
+        ),
+      );
 
   @override
   String toString() => 'Model($modelName, fetched:$pricesFetched)';

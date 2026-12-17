@@ -96,6 +96,49 @@ void main() {
         expect(a.hashCode, b.hashCode);
       });
 
+      test('non-const instances with equal fields are equal and hash equal', () {
+        final a = ModelPrice(
+          modelId: 'm1',
+          inputPrice: 0.5,
+          outputPrice: 1.0,
+          cacheReadPrice: 0.25,
+          contextWindow: 8192,
+        );
+        final b = ModelPrice(
+          modelId: 'm1',
+          inputPrice: 0.5,
+          outputPrice: 1.0,
+          cacheReadPrice: 0.25,
+          contextWindow: 8192,
+        );
+
+        expect(identical(a, b), isFalse);
+        expect(a, equals(b));
+        expect(a.hashCode, equals(b.hashCode));
+        expect({a, b}, hasLength(1));
+      });
+
+      test('non-const instances differing in any single field are unequal', () {
+        final base = ModelPrice(
+          modelId: 'm1',
+          inputPrice: 0.5,
+          outputPrice: 1.0,
+          cacheReadPrice: 0.25,
+          contextWindow: 8192,
+        );
+        final variants = <ModelPrice>[
+          ModelPrice(modelId: 'm2', inputPrice: 0.5, outputPrice: 1.0, cacheReadPrice: 0.25, contextWindow: 8192),
+          ModelPrice(modelId: 'm1', inputPrice: 0.6, outputPrice: 1.0, cacheReadPrice: 0.25, contextWindow: 8192),
+          ModelPrice(modelId: 'm1', inputPrice: 0.5, outputPrice: 1.1, cacheReadPrice: 0.25, contextWindow: 8192),
+          ModelPrice(modelId: 'm1', inputPrice: 0.5, outputPrice: 1.0, cacheReadPrice: 0.3, contextWindow: 8192),
+          ModelPrice(modelId: 'm1', inputPrice: 0.5, outputPrice: 1.0, cacheReadPrice: 0.25, contextWindow: 4096),
+        ];
+
+        for (final variant in variants) {
+          expect(variant, isNot(equals(base)));
+        }
+      });
+
       test('not equal when modelId differs', () {
         const a = ModelPrice(modelId: 'm1', inputPrice: 0.5, outputPrice: 1.0, cacheReadPrice: 0.0, contextWindow: 4096);
         const b = ModelPrice(modelId: 'm2', inputPrice: 0.5, outputPrice: 1.0, cacheReadPrice: 0.0, contextWindow: 4096);
@@ -220,7 +263,7 @@ void main() {
       expect(cost, greaterThan(0));
     });
 
-    test('equality based on provider and modelName', () {
+    test('equality ignores the presentation-only providerDisplayName', () {
       final model1 = DynamicModel(
         provider: 'openrouter',
         modelName: 'test-model',
@@ -242,6 +285,126 @@ void main() {
       expect(model1, equals(model2));
       expect(model1.hashCode, equals(model2.hashCode));
       expect(model1, isNot(equals(model3)));
+    });
+
+    test('a price refresh changes equality (#1704)', () {
+      final beforeRefresh = DynamicModel(
+        provider: 'openrouter',
+        modelName: 'test-model',
+        providerDisplayName: 'Test Model',
+      );
+      final afterRefresh = DynamicModel(
+        provider: 'openrouter',
+        modelName: 'test-model',
+        providerDisplayName: 'Test Model',
+        pricesFetched: true,
+        prices: [
+          ModelPrice(
+            modelId: 'test-model',
+            inputPrice: 0.5,
+            outputPrice: 1.0,
+            cacheReadPrice: 0.0,
+            contextWindow: 4096,
+          ),
+        ],
+      );
+
+      expect(beforeRefresh, isNot(equals(afterRefresh)));
+      expect({beforeRefresh, afterRefresh}, hasLength(2));
+    });
+
+    test('equal when prices and metadata match by value', () {
+      final model1 = DynamicModel(
+        provider: 'openrouter',
+        modelName: 'test-model',
+        providerDisplayName: 'Test Model',
+        pricesFetched: true,
+        prices: [
+          ModelPrice(
+            modelId: 'test-model',
+            inputPrice: 0.5,
+            outputPrice: 1.0,
+            cacheReadPrice: 0.0,
+            contextWindow: 4096,
+          ),
+        ],
+        metadata: {'version': 1},
+      );
+      final model2 = DynamicModel(
+        provider: 'openrouter',
+        modelName: 'test-model',
+        providerDisplayName: 'Test Model',
+        pricesFetched: true,
+        prices: [
+          ModelPrice(
+            modelId: 'test-model',
+            inputPrice: 0.5,
+            outputPrice: 1.0,
+            cacheReadPrice: 0.0,
+            contextWindow: 4096,
+          ),
+        ],
+        metadata: {'version': 1},
+      );
+
+      expect(model1, equals(model2));
+      expect(model1.hashCode, equals(model2.hashCode));
+    });
+
+    test('different prices or metadata are unequal', () {
+      final base = DynamicModel(
+        provider: 'openrouter',
+        modelName: 'test-model',
+        providerDisplayName: 'Test Model',
+        pricesFetched: true,
+        prices: [
+          ModelPrice(
+            modelId: 'test-model',
+            inputPrice: 0.5,
+            outputPrice: 1.0,
+            cacheReadPrice: 0.0,
+            contextWindow: 4096,
+          ),
+        ],
+        metadata: {'version': 1},
+      );
+
+      final cheaper = DynamicModel(
+        provider: 'openrouter',
+        modelName: 'test-model',
+        providerDisplayName: 'Test Model',
+        pricesFetched: true,
+        prices: [
+          ModelPrice(
+            modelId: 'test-model',
+            inputPrice: 0.25,
+            outputPrice: 1.0,
+            cacheReadPrice: 0.0,
+            contextWindow: 4096,
+          ),
+        ],
+        metadata: {'version': 1},
+      );
+
+      final otherMetadata = DynamicModel(
+        provider: 'openrouter',
+        modelName: 'test-model',
+        providerDisplayName: 'Test Model',
+        pricesFetched: true,
+        prices: [
+          ModelPrice(
+            modelId: 'test-model',
+            inputPrice: 0.5,
+            outputPrice: 1.0,
+            cacheReadPrice: 0.0,
+            contextWindow: 4096,
+          ),
+        ],
+        metadata: {'version': 2},
+      );
+
+      expect(base, isNot(equals(cheaper)));
+      expect(base, isNot(equals(otherMetadata)));
     });
 
     test('supports metadata', () {

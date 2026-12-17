@@ -11,6 +11,7 @@ import 'package:studyking/features/lessons/data/repositories/lesson_repository.d
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
+import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
@@ -18,6 +19,7 @@ import 'package:studyking/features/teaching/data/repositories/tutor_session_repo
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 
 DatabaseService? _databaseService;
 
@@ -184,26 +186,45 @@ void setInitialLanguageCode(String code) {
 
 final _localeLogger = const Logger('localeProvider');
 
+/// Returns the supported [Locale] matching [languageCode], or null when the
+/// code is empty or not in [AppLocalizations.supportedLocales].
+///
+/// This is the single validation boundary for locale resolution: the
+/// initial code, the persisted profile language and the device locale all
+/// pass through it so downstream consumers never see an unsupported locale
+/// (#1817).
+Locale? _supportedLocaleFor(String languageCode) {
+  final code = languageCode.normalized;
+  if (code.isEmpty) return null;
+  for (final supported in AppLocalizations.supportedLocales) {
+    if (supported.languageCode == code) return supported;
+  }
+  return null;
+}
+
 final localeProvider = StateProvider<Locale>((ref) {
   try {
-    if (_initialLanguageCode != null && _initialLanguageCode!.isNotEmpty) {
-      return Locale(_initialLanguageCode!);
+    final initialCode = _initialLanguageCode;
+    if (initialCode != null && initialCode.isNotEmpty) {
+      final initialLocale = _supportedLocaleFor(initialCode);
+      if (initialLocale != null) return initialLocale;
+      _localeLogger.w('Ignoring unsupported initial language code "$initialCode"');
     }
     if (Hive.isBoxOpen(HiveBoxNames.profile)) {
       final box = Hive.box(HiveBoxNames.profile);
-      final lang = box.get('language', defaultValue: '') as String;
-      if (lang.isNotEmpty) {
-        return Locale(lang);
-      }
+      final currentProfileId = box.get(SettingsRepository.currentProfileKey);
+      final storedProfile =
+          currentProfileId is String ? box.get(currentProfileId) : null;
+      final language =
+          storedProfile is UserProfile ? storedProfile.language : '';
+      final profileLocale = _supportedLocaleFor(language);
+      if (profileLocale != null) return profileLocale;
     }
     final deviceLocale = WidgetsBinding.instance.platformDispatcher.locale;
-    for (final supported in AppLocalizations.supportedLocales) {
-      if (supported.languageCode == deviceLocale.languageCode) {
-        return supported;
-      }
-    }
+    final deviceSupported = _supportedLocaleFor(deviceLocale.languageCode);
+    if (deviceSupported != null) return deviceSupported;
   } catch (e) {
-    _localeLogger.w('Failed to get device locale', e);
+    _localeLogger.w('Failed to resolve locale', e);
   }
   _localeLogger.w('Falling back to en locale');
   return const Locale('en');

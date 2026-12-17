@@ -19,7 +19,10 @@ class SettingsRepository {
 
   Box<dynamic>? _settingsBox;
   Box<dynamic>? _profileBox;
-  static const String _currentProfileKey = 'current_profile';
+  /// Key under which the profile box stores the id of the active
+  /// [UserProfile] record. Shared so locale resolution can read the same
+  /// record the repository writes (#1817).
+  static const String currentProfileKey = 'current_profile';
   static const String _settingsKey = 'settings';
 
   Result<Box<dynamic>> _requireSettingsBox() {
@@ -117,7 +120,7 @@ class SettingsRepository {
     final box = boxResult.data!;
     try {
       await box.put(profile.id, profile);
-      await box.put(_currentProfileKey, profile.id);
+      await box.put(currentProfileKey, profile.id);
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to save profile', e);
@@ -130,7 +133,7 @@ class SettingsRepository {
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     final box = boxResult.data!;
     try {
-      final currentId = box.get(_currentProfileKey);
+      final currentId = box.get(currentProfileKey);
       if (currentId is String) {
         final profile = box.get(currentId);
         if (profile is UserProfile) return Result.success(profile);
@@ -148,7 +151,7 @@ class SettingsRepository {
       for (final key in box.keys) {
         final value = box.get(key);
         if (value is UserProfile) {
-          await box.put(_currentProfileKey, value.id);
+          await box.put(currentProfileKey, value.id);
           return Result.success(value);
         }
       }
