@@ -39,6 +39,9 @@ class CanvasDrawingWidget extends StatefulWidget {
     this.showInputModeSelector = false,
   });
 
+  /// Maximum number of undo/redo history snapshots retained in memory.
+  static const int historyLimit = 50;
+
   @override
   State<CanvasDrawingWidget> createState() => _CanvasDrawingWidgetState();
 }
@@ -78,6 +81,9 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
   static const double _thickWidth = 7.0;
 
   CanvasInputMode get _effectiveInputMode => widget.inputMode ?? _currentInputMode;
+
+  @visibleForTesting
+  int get undoStackDepth => _undoStack.length;
 
   @override
   void initState() {
@@ -132,111 +138,117 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
             onPanStart: _handlePanStart,
             onPanUpdate: _handlePanUpdate,
             onPanEnd: _handlePanEnd,
-            child: RepaintBoundary(
-              key: _paintKey,
-              child: Container(
-                width: double.infinity,
-                height: (MediaQuery.sizeOf(context).height * 0.4).clamp(200.0, 500.0),
-                decoration: BoxDecoration(
-                  border: Border.all(color: _isDrawing ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.outline, width: _isDrawing ? 2 : 1),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Stack(
-                  children: [
-                    RepaintBoundary(child: _buildGrid(context)),
-                    CustomPaint(
-                      size: Size.infinite,
-                      painter: DrawingPainter(
-                        strokes: _strokes,
-                        canvasBackgroundColor: Theme.of(context).colorScheme.surface,
-                      ),
-                    ),
-                    if (_effectiveInputMode != CanvasInputMode.draw && _recognizedText.isNotEmpty)
-                      Positioned(
-                        left: 8,
-                        bottom: 8,
-                        right: 8,
-                        child: Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.9),
-                            borderRadius: BorderRadius.circular(4),
-                            border: Border.all(color: Theme.of(context).colorScheme.outline),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                _effectiveInputMode == CanvasInputMode.handwriteMath
-                                    ? 'LaTeX: $_recognizedText'
-                                    : _recognizedText,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  color: Theme.of(context).colorScheme.onSurface,
-                                  fontFamily: _effectiveInputMode == CanvasInputMode.handwriteMath ? 'monospace' : null,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Row(
-                                children: [
-                                  Icon(
-                                    _recognitionConfidence > 0.6
-                                        ? Icons.check_circle
-                                        : Icons.help_outline,
-                                    size: 12,
-                                    color: _recognitionConfidence > 0.6
-                                        ? Colors.green
-                                        : Colors.orange,
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    '${(_recognitionConfidence * 100).round()}% ${l10n.confidence}',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    if (isEmpty && !_isDrawing)
-                      Semantics(
-                        label: l10n.canvasIsEmpty,
-                        excludeSemantics: true,
-                        child: Center(
-                          child: Text(
-                            _effectiveInputMode == CanvasInputMode.draw
-                                ? l10n.drawHere
-                                : l10n.writeHere,
-                            style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 16),
-                          ),
-                        ),
-                      ),
-                    Positioned.directional(
-                      textDirection: Directionality.of(context),
-                      end: 8,
-                      top: 8,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
+            child: Container(
+              width: double.infinity,
+              height: (MediaQuery.sizeOf(context).height * 0.4).clamp(200.0, 500.0),
+              decoration: BoxDecoration(
+                border: Border.all(color: _isDrawing ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.outline, width: _isDrawing ? 2 : 1),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: RepaintBoundary(
+                      key: _paintKey,
+                      child: Stack(
+                        fit: StackFit.expand,
                         children: [
-                          _buildIconButton(icon: Icons.undo, onTap: _handleUndo, label: l10n.undoLastStroke),
-                          const SizedBox(width: 8),
-                          _buildIconButton(icon: Icons.redo, onTap: _handleRedo, label: l10n.redoLastStroke),
-                          const SizedBox(width: 8),
-                          _buildIconButton(icon: Icons.delete_outline, onTap: _handleClear, label: l10n.clearAllDrawings),
+                          RepaintBoundary(child: _buildGrid(context)),
+                          CustomPaint(
+                            painter: DrawingPainter(
+                              strokes: _strokes,
+                              canvasBackgroundColor: Theme.of(context).colorScheme.surface,
+                            ),
+                          ),
                         ],
                       ),
                     ),
+                  ),
+                  if (_effectiveInputMode != CanvasInputMode.draw && _recognizedText.isNotEmpty)
+                    Positioned(
+                      left: 8,
+                      bottom: 8,
+                      right: 8,
+                      child: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.9),
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(color: Theme.of(context).colorScheme.outline),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _effectiveInputMode == CanvasInputMode.handwriteMath
+                                  ? 'LaTeX: $_recognizedText'
+                                  : _recognizedText,
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: Theme.of(context).colorScheme.onSurface,
+                                fontFamily: _effectiveInputMode == CanvasInputMode.handwriteMath ? 'monospace' : null,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Row(
+                              children: [
+                                Icon(
+                                  _recognitionConfidence > 0.6
+                                      ? Icons.check_circle
+                                      : Icons.help_outline,
+                                  size: 12,
+                                  color: _recognitionConfidence > 0.6
+                                      ? Colors.green
+                                      : Colors.orange,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  '${(_recognitionConfidence * 100).round()}% ${l10n.confidence}',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  if (isEmpty && !_isDrawing)
+                    Semantics(
+                      label: l10n.canvasIsEmpty,
+                      excludeSemantics: true,
+                      child: Center(
+                        child: Text(
+                          _effectiveInputMode == CanvasInputMode.draw
+                              ? l10n.drawHere
+                              : l10n.writeHere,
+                          style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 16),
+                        ),
+                      ),
+                    ),
+                  Positioned.directional(
+                    textDirection: Directionality.of(context),
+                    end: 8,
+                    top: 8,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildIconButton(icon: Icons.undo, onTap: _handleUndo, label: l10n.undoLastStroke),
+                        const SizedBox(width: 8),
+                        _buildIconButton(icon: Icons.redo, onTap: _handleRedo, label: l10n.redoLastStroke),
+                        const SizedBox(width: 8),
+                        _buildIconButton(icon: Icons.delete_outline, onTap: _handleClear, label: l10n.clearAllDrawings),
+                      ],
+                    ),
+                  ),
                   ],
                 ),
               ),
             ),
           ),
-        ),
         Semantics(
           liveRegion: true,
           child: Padding(
@@ -484,6 +496,8 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
       final lastStroke = _strokes.last;
       if (lastStroke.tool == DrawingTool.freehand || lastStroke.tool == DrawingTool.plotPoint || lastStroke.tool == DrawingTool.eraser) {
         lastStroke.points.add(DrawingPoint(point: point));
+      } else if (lastStroke.points.length < 2) {
+        lastStroke.points.add(DrawingPoint(point: point));
       } else {
         lastStroke.points.last = DrawingPoint(point: point);
       }
@@ -499,41 +513,60 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
         }
       }
     });
-    _triggerRecognition();
+    final recognizedText = _triggerRecognition();
+    if (recognizedText != null) {
+      widget.onTextRecognized?.call(recognizedText);
+    }
   }
 
-  void _triggerRecognition() {
-    if (_effectiveInputMode == CanvasInputMode.draw) return;
-    if (_strokes.isEmpty) return;
+  String? _triggerRecognition() {
+    if (_effectiveInputMode == CanvasInputMode.draw) return null;
+    if (_strokes.isEmpty) return null;
 
     final mode = _effectiveInputMode == CanvasInputMode.handwriteMath
         ? RecognitionMode.math
         : RecognitionMode.text;
 
     final result = _recognitionService?.recognizeStrokes(_strokes, mode);
-    if (result != null && result.recognizedText.isNotEmpty) {
-      widget.onTextRecognized?.call(result.recognizedText);
+    if (result == null || result.recognizedText.isEmpty) return null;
+    if (mounted) {
+      setState(() {
+        _recognizedText = result.recognizedText;
+        _recognitionConfidence = result.confidence;
+      });
+    }
+    return result.recognizedText;
+  }
+
+  List<Stroke> _snapshotStrokes() {
+    return _strokes
+        .map((s) => Stroke(
+              points: s.points
+                  .map((p) => DrawingPoint(point: p.point, pressure: p.pressure))
+                  .toList(),
+              color: s.color,
+              strokeWidth: s.strokeWidth,
+              tool: s.tool,
+            ))
+        .toList();
+  }
+
+  void _trimHistory(List<List<Stroke>> stack) {
+    while (stack.length > CanvasDrawingWidget.historyLimit) {
+      stack.removeAt(0);
     }
   }
 
   void _saveToUndo() {
-    _undoStack.add(List<Stroke>.from(_strokes.map((s) => Stroke(
-      points: List<DrawingPoint>.from(s.points.map((p) => DrawingPoint(point: p.point, pressure: p.pressure))),
-      color: s.color,
-      strokeWidth: s.strokeWidth,
-      tool: s.tool,
-    ))));
+    _undoStack.add(_snapshotStrokes());
+    _trimHistory(_undoStack);
     _redoStack.clear();
   }
 
   void _handleUndo() {
     if (_strokes.isEmpty && _undoStack.isEmpty) return;
-    _redoStack.add(List<Stroke>.from(_strokes.map((s) => Stroke(
-      points: List<DrawingPoint>.from(s.points.map((p) => DrawingPoint(point: p.point, pressure: p.pressure))),
-      color: s.color,
-      strokeWidth: s.strokeWidth,
-      tool: s.tool,
-    ))));
+    _redoStack.add(_snapshotStrokes());
+    _trimHistory(_redoStack);
     if (_undoStack.isNotEmpty) {
       final restored = _undoStack.removeLast();
       setState(() {
@@ -550,12 +583,8 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
 
   void _handleRedo() {
     if (_redoStack.isEmpty) return;
-    _undoStack.add(List<Stroke>.from(_strokes.map((s) => Stroke(
-      points: List<DrawingPoint>.from(s.points.map((p) => DrawingPoint(point: p.point, pressure: p.pressure))),
-      color: s.color,
-      strokeWidth: s.strokeWidth,
-      tool: s.tool,
-    ))));
+    _undoStack.add(_snapshotStrokes());
+    _trimHistory(_undoStack);
     final restored = _redoStack.removeLast();
     setState(() {
       _strokes
@@ -581,14 +610,16 @@ class _CanvasDrawingWidgetState extends State<CanvasDrawingWidget> {
         final data = await _generateDrawingData();
         widget.onDrawingComplete(data);
       } else {
-        _triggerRecognition();
-        if (_recognizedText.isNotEmpty) {
-          widget.onTextRecognized?.call(_recognizedText);
+        final recognizedText = _triggerRecognition();
+        if (recognizedText != null) {
+          widget.onTextRecognized?.call(recognizedText);
         } else {
           final data = await _generateDrawingData();
           widget.onDrawingComplete(data);
         }
       }
+      _trimHistory(_undoStack);
+      _trimHistory(_redoStack);
       if (mounted) {
         setState(() {
           _saveSucceeded = true;
