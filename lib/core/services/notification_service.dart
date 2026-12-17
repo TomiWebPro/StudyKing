@@ -304,6 +304,7 @@ class NotificationService {
     required int id,
     required String topicName,
     required int daysSinceLastPractice,
+    String? topicId,
   }) async {
     try {
       final l10n = _l10n;
@@ -312,7 +313,9 @@ class NotificationService {
         id: id,
         title: l10n.notifTitleTimeToReview,
         body: l10n.notificationTimeToReviewBody(daysSinceLastPractice, topicName),
-        payload: 'topic_$topicName',
+        // The payload stays id-based for tap routing even when the visible
+        // text carries the human-readable topic title (#2067).
+        payload: 'topic_${topicId ?? topicName}',
         channelId: NotificationChannelIds.revision,
         channelName: l10n.notifChannelRevision,
       );

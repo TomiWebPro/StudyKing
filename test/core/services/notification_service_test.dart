@@ -387,6 +387,49 @@ void main() {
       expect(result.isSuccess, isTrue);
     });
 
+    group('showRevisionNudge payload stays id-based (#2067)', () {
+      final List<MethodCall> notificationCalls = [];
+
+      setUp(() {
+        notificationCalls.clear();
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            notificationCalls.add(methodCall);
+            return methodCall.method == 'initialize' ? true : null;
+          },
+        );
+      });
+
+      Map<Object?, Object?> showCallArguments() {
+        final showCalls = notificationCalls
+            .where((c) => c.method == 'show')
+            .toList();
+        expect(showCalls, hasLength(1));
+        return showCalls.single.arguments as Map<Object?, Object?>;
+      }
+
+      test('payload uses the topic id while the body uses the topic title',
+          () async {
+        final service = NotificationService();
+        service.setAppLocalizations(AppLocalizationsEn());
+
+        final result = await service.showRevisionNudge(
+          id: 1,
+          topicName: 'Algebra',
+          daysSinceLastPractice: 3,
+          topicId: 'topic-1',
+        );
+
+        expect(result.isSuccess, isTrue);
+        final args = showCallArguments();
+        expect(args['payload'], 'topic_topic-1');
+        expect(args['body'], contains('Algebra'));
+        expect(args['body'], isNot(contains('topic-1')));
+      });
+    });
+
     test('showOverworkWarning returns success when l10n is set', () async {
       final service = NotificationService();
       service.setAppLocalizations(AppLocalizationsEn());
