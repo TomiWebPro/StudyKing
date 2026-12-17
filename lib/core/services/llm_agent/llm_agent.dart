@@ -191,7 +191,7 @@ class AgentFactory {
       // enqueued by TutorService.endLesson() survives process termination.
       // Mirrors ingestion_providers.dart (init() before startIdleMonitoring).
       // init() is fire-and-forget and non-throwing (see IdleExecutor.init).
-      executor.init();
+      unawaited(executor.init());
       executor.startIdleMonitoring();
     }
 

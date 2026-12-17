@@ -22,8 +22,9 @@ void main() {
     await Hive.close();
     try {
       await Hive.deleteFromDisk();
-    } catch (_) {
-      // best-effort cleanup
+    } catch (e, stack) {
+      // Best-effort cleanup: the temp directory is deleted right after.
+      printOnFailure('Hive.deleteFromDisk failed during teardown: $e\n$stack');
     }
     await Directory(_hivePath).delete(recursive: true);
   });

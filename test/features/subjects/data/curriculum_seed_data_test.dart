@@ -162,61 +162,32 @@ void main() {
     });
   });
 
-  group('findSeedEntryByKeyword', () {
-    test('matches "Chemistry" to IB Chemistry (substring)', () {
-      final entry = findSeedEntryByKeyword('Chemistry');
-      expect(entry, isNotNull);
-      expect(entry!.curriculumName, 'IB Chemistry');
+  // #1694 (architect marker `keyword-intent-curriculum-match`): no
+  // keyword scoring. Resolution is exact-name only; AA/AI or a bare
+  // subject word must not silently select a curriculum.
+  group('findSeedEntry exact-only resolution (#1694)', () {
+    test('does not guess a curriculum from a bare subject word', () {
+      expect(findSeedEntry('Chemistry'), isNull);
+      expect(findSeedEntry('biology'), isNull);
+      expect(findSeedEntry('Physics'), isNull);
     });
 
-    test('matches "Biology" to IB Biology (substring)', () {
-      final entry = findSeedEntryByKeyword('Biology');
-      expect(entry, isNotNull);
-      expect(entry!.curriculumName, 'IB Biology');
+    test('does not resolve AA/AI qualifiers by keyword', () {
+      expect(findSeedEntry('Math AA'), isNull);
+      expect(findSeedEntry('Math AI'), isNull);
+      expect(findSeedEntry('IB Math AA'), isNull);
     });
 
-    test('matches "Physics" to IB Physics', () {
-      final entry = findSeedEntryByKeyword('Physics');
-      expect(entry, isNotNull);
-      expect(entry!.curriculumName, 'IB Physics');
+    test('does not resolve partial or reordered curriculum names', () {
+      expect(findSeedEntry('A Level Chemistry'), isNull);
+      expect(findSeedEntry('AP Calculus'), isNull);
+      expect(findSeedEntry('Quantum Mechanics'), isNull);
     });
 
-    test('matches case-insensitive keyword', () {
-      final entry = findSeedEntryByKeyword('CHEMISTRY');
-      expect(entry, isNotNull);
-      expect(entry!.curriculumName, 'IB Chemistry');
-    });
-
-    test('matches keyword with surrounding whitespace', () {
-      final entry = findSeedEntryByKeyword('  chemistry  ');
-      expect(entry, isNotNull);
-      expect(entry!.curriculumName, 'IB Chemistry');
-    });
-
-    test('returns null for short tokens (< 3 chars)', () {
-      expect(findSeedEntryByKeyword('CH'), isNull);
-    });
-
-    test('returns null for empty string', () {
-      expect(findSeedEntryByKeyword(''), isNull);
-    });
-
-    test('returns null for whitespace-only string', () {
-      expect(findSeedEntryByKeyword('   '), isNull);
-    });
-
-    test('returns null for unknown keyword', () {
-      expect(findSeedEntryByKeyword('Quantum Mechanics'), isNull);
-    });
-
-    test('prefers exact-match entry over keyword-only match when both exist',
-        () {
-      // "IB Chemistry" contains the token "chemistry", but findSeedEntry
-      // (exact match) is tried first in the calling code.  Here we verify
-      // the keyword function itself returns the first matching entry.
-      final entry = findSeedEntryByKeyword('chemistry');
-      expect(entry, isNotNull);
-      expect(entry!.curriculumName, contains('Chemistry'));
+    test('resolves the exact AA/AI curriculum names', () {
+      final aa = findSeedEntry('IB Mathematics: Analysis & Approaches');
+      expect(aa, isNotNull);
+      expect(aa!.curriculumName, 'IB Mathematics: Analysis & Approaches');
     });
   });
 }

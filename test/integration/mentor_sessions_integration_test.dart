@@ -154,7 +154,7 @@ class _FakeSessionRepo extends SessionRepository {
   }
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     final start = DateTime(date.year, date.month, date.day);
     final end = start.add(const Duration(days: 1));
     return Result.success(
@@ -167,8 +167,8 @@ class _FakeSessionRepo extends SessionRepository {
   }
 
   @override
-  Future<Result<int>> getTodayDurationMs() async {
-    final todayResult = await getByDate(DateTime.now());
+  Future<Result<int>> getTodayDurationMs(String studentId) async {
+    final todayResult = await getByDate(studentId, DateTime.now());
     if (todayResult.isFailure) return Result.failure(todayResult.error);
     return Result.success(
       todayResult.data!.fold<int>(0, (sum, s) => sum + s.actualDurationMs),
@@ -421,7 +421,7 @@ void main() {
       expect(revisionNudges.first.studentId, studentId);
 
       // Session repo was queried during nudge generation
-      final todaySessions = await sessionRepo.getByDate(now);
+      final todaySessions = await sessionRepo.getByDate(studentId, now);
       expect(todaySessions.data!.length, 1);
       expect(todaySessions.data!.first.startTime.hour, 23);
     });

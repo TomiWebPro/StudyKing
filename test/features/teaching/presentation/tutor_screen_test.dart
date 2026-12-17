@@ -319,6 +319,7 @@ class _FakeTutorService extends TutorService {
   final List<LessonBlock>? lessonBlocks;
   ConversationManager? lastManager;
   final List<ConversationManager> managers = [];
+  String? lastOpenedLessonId;
   int cancelCalls = 0;
   int endLessonCalls = 0;
 
@@ -346,17 +347,19 @@ class _FakeTutorService extends TutorService {
   List<LessonBlock>? get currentLessonBlocks => lessonBlocks;
 
   @override
-  Future<ConversationManager> startLesson({
+  Future<Result<ConversationManager>> startLesson({
     required String studentId,
     required String subjectId,
     required String topicId,
     required String topicTitle,
     int durationMinutes = 45,
     String? scheduledSessionId,
+    String? openedLessonId,
     String localeName = 'en',
   }) async {
+    lastOpenedLessonId = openedLessonId;
     if (startDelay != null) await Future<void>.delayed(startDelay!);
-    if (shouldFail) throw Exception('LLM connection failed');
+    if (shouldFail) return Result.failure('LLM connection failed');
     final manager = ConversationManager(
       llmService: llm,
       modelId: 'test-model',
@@ -371,7 +374,7 @@ class _FakeTutorService extends TutorService {
     await manager.initialize();
     lastManager = manager;
     managers.add(manager);
-    return manager;
+    return Result.success(manager);
   }
 
   @override
@@ -438,7 +441,7 @@ class _FailFirstStreamLlmService extends LlmService {
   }
 }
 
-/// TutorService whose `startLesson` throws on the first call (the
+/// TutorService whose `startLesson` fails on the first call (the
 /// initial init) and succeeds afterwards, so the Retry button's
 /// second `_initializeTutor()` run can be observed recovering.
 class _FailOnceTutorService extends _FakeTutorService {
@@ -447,17 +450,18 @@ class _FailOnceTutorService extends _FakeTutorService {
   int _startLessonCalls = 0;
 
   @override
-  Future<ConversationManager> startLesson({
+  Future<Result<ConversationManager>> startLesson({
     required String studentId,
     required String subjectId,
     required String topicId,
     required String topicTitle,
     int durationMinutes = 45,
     String? scheduledSessionId,
+    String? openedLessonId,
     String localeName = 'en',
   }) async {
     _startLessonCalls++;
-    if (_startLessonCalls == 1) throw Exception('LLM connection failed');
+    if (_startLessonCalls == 1) return Result.failure('LLM connection failed');
     return super.startLesson(
       studentId: studentId,
       subjectId: subjectId,
@@ -465,6 +469,7 @@ class _FailOnceTutorService extends _FakeTutorService {
       topicTitle: topicTitle,
       durationMinutes: durationMinutes,
       scheduledSessionId: scheduledSessionId,
+      openedLessonId: openedLessonId,
       localeName: localeName,
     );
   }
@@ -517,13 +522,14 @@ class _GatedPersistTutorService extends _FakeTutorService {
   final Completer<void> _persistStarted;
 
   @override
-  Future<ConversationManager> startLesson({
+  Future<Result<ConversationManager>> startLesson({
     required String studentId,
     required String subjectId,
     required String topicId,
     required String topicTitle,
     int durationMinutes = 45,
     String? scheduledSessionId,
+    String? openedLessonId,
     String localeName = 'en',
   }) async {
     final manager = _GatedPersistConversationManager(
@@ -533,7 +539,7 @@ class _GatedPersistTutorService extends _FakeTutorService {
     );
     await manager.initialize();
     lastManager = manager;
-    return manager;
+    return Result.success(manager);
   }
 }
 
@@ -704,6 +710,25 @@ void main() {
       expect(find.text('Algebra Basics'), findsAtLeast(1));
     });
 
+    testWidgets('forwards opened lesson id to TutorService.startLesson (#1853)',
+        (tester) async {
+      final service = _FakeTutorService();
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          lessonId: 'opened-lesson-42',
+          tutorService: service,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      expect(service.lastOpenedLessonId, 'opened-lesson-42');
+    });
+
     testWidgets('shows LessonProgressBar after initialization', (tester) async {
       await tester.pumpWidget(_wrapApp(
         TutorScreen(
@@ -720,6 +745,41 @@ void main() {
 
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
     });
+
+    for (final duration in [0, -5]) {
+      testWidgets(
+        'non-positive duration ($duration) uses the default and never ends the lesson (#2563)',
+        (tester) async {
+          final l10n = lookupAppLocalizations(const Locale('en'));
+          await tester.pumpWidget(_wrapApp(
+            TutorScreen(
+              topicId: '',
+              topicTitle: 'Algebra',
+              subjectId: 'math',
+              durationMinutes: duration,
+              tutorService: _FakeTutorService(),
+            ),
+          ));
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 2));
+          await tester.pump(const Duration(seconds: 2));
+
+          expect(tester.takeException(), isNull);
+          final progressBar = tester.widget<LinearProgressIndicator>(
+            find.byType(LinearProgressIndicator),
+          );
+          expect(progressBar.value, 0.0);
+          expect(find.text(l10n.remainingMinLabel(45)), findsOneWidget);
+          expect(find.text(l10n.lessonTimeEnded), findsNothing);
+
+          // One minute tick must not flip the lesson into its ending state.
+          await tester.pump(const Duration(minutes: 1));
+          await tester.pump();
+          expect(find.text(l10n.lessonTimeEnded), findsNothing);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
 
     testWidgets('renders chat messages from manager', (tester) async {
       await tester.pumpWidget(_wrapApp(
@@ -1103,6 +1163,45 @@ void main() {
         findsOneWidget,
       );
     });
+
+    testWidgets(
+      'auto-ends the lesson exactly 3 minutes after the duration elapses '
+      '(#2794)',
+      (tester) async {
+        final tutorService = _FakeTutorService();
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            durationMinutes: 1,
+            tutorService: tutorService,
+          ),
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        // Duration elapses: entering the closing phase arms the grace timer.
+        await tester.pump(const Duration(minutes: 1));
+        expect(tutorService.endLessonCalls, 0);
+
+        // Two minutes into the grace period the lesson is still open; the
+        // periodic per-minute ticks must not re-arm (reset) the grace timer.
+        await tester.pump(const Duration(minutes: 2));
+        expect(tutorService.endLessonCalls, 0);
+
+        // Exactly 3 minutes after the duration elapsed, the grace timer
+        // fires and auto-ends the lesson.
+        await tester.pump(const Duration(minutes: 1));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+
+        expect(tutorService.endLessonCalls, 1);
+        expect(find.text('Lesson Complete'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('shows stats in lesson progress bar after initialization', (tester) async {
       await tester.pumpWidget(_wrapApp(

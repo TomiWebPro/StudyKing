@@ -58,6 +58,16 @@ class TutorScreen extends ConsumerStatefulWidget {
   /// question.
   final String? initialPrompt;
 
+  /// Optional id of the practice question the student was stuck on, carried
+  /// from the launching screen via `TutorArgs.contextQuestionId` so the
+  /// session can be correlated with that question (#2073).
+  final String? contextQuestionId;
+
+  /// Optional id of an already-opened lesson the session should reuse, so
+  /// the tutor does not create a duplicate lesson and the recap lands under
+  /// the id the lesson detail screen reads (#1853).
+  final String? lessonId;
+
   const TutorScreen({
     super.key,
     required this.topicId,
@@ -67,6 +77,8 @@ class TutorScreen extends ConsumerStatefulWidget {
     this.tutorService,
     this.scheduledSessionId,
     this.initialPrompt,
+    this.contextQuestionId,
+    this.lessonId,
   });
 
   @override
@@ -105,6 +117,15 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   @override
   bool get wantKeepAlive => true;
+
+  /// The lesson length used by the countdown, progress bar and closing
+  /// timer. Non-positive durations (unvalidated route args or a planner
+  /// that persisted zero/negative minutes, #2047) are normalised to the
+  /// default once, matching [TutorService.startLesson] (#2563).
+  int get _plannedDurationMinutes =>
+      widget.durationMinutes > 0
+          ? widget.durationMinutes
+          : Timeouts.defaultLessonDurationMinutes;
 
   @override
   void initState() {
@@ -165,6 +186,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       if (_manager != null) {
         await _tutorService.cancelActiveSession();
         _timer?.cancel();
+        _cancelClosingGraceTimer();
         if (!mounted) return;
         setState(() {
           _manager = null;
@@ -182,24 +204,33 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       if (studentId.isEmpty) {
         studentId = await ref.read(studentIdProvider.future);
       }
-      final manager = await _tutorService.startLesson(
+      final startResult = await _tutorService.startLesson(
         studentId: studentId,
         subjectId: widget.subjectId,
         topicId: widget.topicId,
         topicTitle: widget.topicTitle,
         durationMinutes: widget.durationMinutes,
         scheduledSessionId: widget.scheduledSessionId,
+        openedLessonId: widget.lessonId,
         localeName: l10n.localeName,
       );
 
       if (!mounted) return;
+      if (startResult.isFailure) {
+        _logger.w('Failed to start tutor lesson: ${startResult.error}');
+        setState(() {
+          _initError = true;
+        });
+        return;
+      }
+      final manager = startResult.data!;
       _lessonPlan = manager.lessonPlan;
       _timer?.cancel();
 
       _timer = Timer.periodic(const Duration(minutes: 1), (_) {
         if (!mounted) return;
         setState(() => _elapsedMinutes++);
-        if (_elapsedMinutes >= widget.durationMinutes && _manager != null) {
+        if (_elapsedMinutes >= _plannedDurationMinutes && _manager != null) {
           _manager!.transitionToClosing();
           _startClosingGraceTimer();
         }
@@ -730,8 +761,12 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   }
 
   void _startClosingGraceTimer() {
-    _closingTimer?.cancel();
+    // Idempotent: the periodic timer calls this every minute once the
+    // duration has elapsed, so re-arming here would cancel the pending
+    // grace timer each tick and it could never fire.
+    if (_closingTimer != null) return;
     _closingTimer = Timer(const Duration(minutes: 3), () {
+      _closingTimer = null;
       if (!mounted || _manager == null) return;
       _logger.i('Closing grace period expired, auto-ending lesson');
       unawaited(
@@ -756,6 +791,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       arguments: FocusTimerScreenArgs(
         preselectedSubjectId: widget.subjectId,
         preselectedTopicId: widget.topicId,
+        preselectedTopicTitle: widget.topicTitle,
       ),
     );
   }
@@ -933,7 +969,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   Widget build(BuildContext context) {
     super.build(context);
     final l10n = AppLocalizations.of(context)!;
-    final remaining = widget.durationMinutes - _elapsedMinutes;
+    final remaining = _plannedDurationMinutes - _elapsedMinutes;
     final isEnding = remaining <= 0;
     final voiceController = ref.watch(voiceServiceProvider);
 
@@ -994,7 +1030,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
                     children: [
                       LessonProgressBar(
                         elapsedMinutes: _elapsedMinutes,
-                        plannedDurationMinutes: widget.durationMinutes,
+                        plannedDurationMinutes: _plannedDurationMinutes,
                         exerciseCount: _manager!.exerciseCount,
                         correctCount: _manager!.correctCount,
                         topicTitle: widget.topicTitle,

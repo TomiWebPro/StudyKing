@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/vision_interpretation_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
@@ -307,6 +309,36 @@ class _ToolCallFakeLlmService extends LlmService {
     // Simulate onTokenUsage invoked from _recordCompletion after streaming.
     onTokenUsage?.call(mockInputTokens, mockOutputTokens, modelId);
   }
+}
+
+/// Hand-written fake [OcrExtractor] returning scripted text, so image-answer
+/// grading can be exercised without on-device OCR or network access.
+class _FakeOcrExtractor extends OcrExtractor {
+  final Future<OcrExtractionResult> Function(String rawContent, String? sourceUrl)
+      _onExtract;
+
+  _FakeOcrExtractor(this._onExtract)
+      : super(modelId: 'fake-model', localeName: 'en');
+
+  @override
+  Future<OcrExtractionResult> extractText({
+    required String rawContent,
+    required String? sourceUrl,
+  }) =>
+      _onExtract(rawContent, sourceUrl);
+}
+
+/// Wraps a fake OCR extractor into a real [VisionInterpretationService] that
+/// recognizes [text] from any image.
+VisionInterpretationService fakeVisionService(String text) {
+  return VisionInterpretationService(
+    ocrExtractor: _FakeOcrExtractor(
+      (_, __) async => OcrExtractionResult(
+        text: text,
+        extractionMethod: 'ocr_llm',
+      ),
+    ),
+  );
 }
 
 class FixedClock extends Clock {
@@ -1574,6 +1606,63 @@ void main() {
           equals(LlmTaskType.tutor),
         );
       });
+
+      test(
+          'records an evaluated exercise when an image answers a pending '
+          'exercise (#2099)', () async {
+        final imageManager = ConversationManager(
+          llmService: llmService,
+          modelId: 'test-model',
+          sessionId: 'image-exercise-session',
+          studentId: 'student-123',
+          topicTitle: 'Algebra Basics',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          exerciseEvaluator: exerciseEvaluator,
+          localeName: 'en',
+          visionInterpretationService: fakeVisionService('x = 5'),
+        );
+        await imageManager.initialize();
+        imageManager.phase = ConversationPhase.exercise;
+
+        // Valid base64 image payload.
+        await imageManager.processImage('ZmFrZQ==').toList();
+
+        expect(imageManager.evaluatedExercises, hasLength(1));
+        final exercise = imageManager.evaluatedExercises.single;
+        // The OCR text is what gets graded, not the raw image payload.
+        expect(exercise.studentAnswer, equals('x = 5'));
+        expect(exercise.evaluable, isTrue);
+        expect(imageManager.lastEvaluationResult, isNotNull);
+        expect(imageManager.phase, equals(ConversationPhase.feedback));
+      });
+
+      test(
+          'records an unreadable image answer as unevaluable instead of '
+          'fabricating a grade', () async {
+        final imageManager = ConversationManager(
+          llmService: llmService,
+          modelId: 'test-model',
+          sessionId: 'image-exercise-session',
+          studentId: 'student-123',
+          topicTitle: 'Algebra Basics',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          exerciseEvaluator: exerciseEvaluator,
+          localeName: 'en',
+          // Empty OCR text: the vision service reports "no text recognized".
+          visionInterpretationService: fakeVisionService(''),
+        );
+        await imageManager.initialize();
+        imageManager.phase = ConversationPhase.exercise;
+
+        await imageManager.processImage('ZmFrZQ==').toList();
+
+        expect(imageManager.evaluatedExercises, hasLength(1));
+        final exercise = imageManager.evaluatedExercises.single;
+        expect(exercise.evaluable, isFalse);
+        expect(exercise.result.score, equals(0.5));
+      });
     });
 
     group('evaluation result with partialCredit and conceptBreakdown', () {
@@ -1638,7 +1727,7 @@ void main() {
         // the tool executes) a follow-up reply. This exercises the full
         // think→act→observe loop during a live teaching turn.
         final llm = _ToolCallFakeLlmService([
-          'Let me think. TOOL_CALL: explain_differently\nARGUMENTS: {"concept": "fractions"}',
+          'Let me think.\nTOOL_CALL: explain_differently\nARGUMENTS: {"concept": "fractions"}',
           'Imagine fractions as slices of a pizza, like cutting a pie.',
         ]);
         final tool = _ExplainDifferentlyFakeTool();

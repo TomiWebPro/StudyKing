@@ -31,12 +31,21 @@ class LessonProgressBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final progress = (elapsedMinutes / plannedDurationMinutes).clamp(0.0, 1.0);
-    final remaining = (plannedDurationMinutes - elapsedMinutes).clamp(
-      0,
-      plannedDurationMinutes,
-    );
-    final isOvertime = elapsedMinutes > plannedDurationMinutes;
+    // A non-positive planned duration (zero/negative minutes from an
+    // unvalidated route arg or a bad persisted plan, #2047) must render an
+    // empty bar, not NaN/1.0 or an inverted clamp range that throws (#2563).
+    final hasPlannedDuration = plannedDurationMinutes > 0;
+    final progress = hasPlannedDuration
+        ? (elapsedMinutes / plannedDurationMinutes).clamp(0.0, 1.0)
+        : 0.0;
+    final remaining = hasPlannedDuration
+        ? (plannedDurationMinutes - elapsedMinutes).clamp(
+            0,
+            plannedDurationMinutes,
+          )
+        : 0;
+    final isOvertime =
+        hasPlannedDuration && elapsedMinutes > plannedDurationMinutes;
 
     return Container(
       padding: ResponsiveUtils.screenPadding(context),
