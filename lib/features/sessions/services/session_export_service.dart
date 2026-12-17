@@ -17,6 +17,7 @@ import '../../../core/utils/number_format_utils.dart';
 import 'package:intl/intl.dart';
 
 import '../../../l10n/generated/app_localizations.dart';
+import '../../../core/utils/csv_encoding.dart';
 import '../../../core/utils/pdf_fonts.dart';
 import '../../../core/utils/share_origin.dart';
 import '../../../core/utils/study_utils.dart';
@@ -196,6 +197,12 @@ class SessionExportService {
     return l10n.durationSeconds(seconds);
   }
 
+  /// The bytes every CSV consumer receives: the written file and the web
+  /// share both carry a UTF-8 BOM so Excel detects the encoding (#2406).
+  @visibleForTesting
+  static Uint8List sessionsCsvBytes(List<Session> sessions) =>
+      csvBytes(sessionsToCSV(sessions));
+
   @visibleForTesting
   static Future<Result<File>> writeCSVFile(
     List<Session> sessions,
@@ -206,10 +213,9 @@ class SessionExportService {
       return Result.failure('File operations are not supported on web');
     }
     try {
-      final csv = sessionsToCSV(sessions);
       final dir = directory ?? await getTemporaryDirectory();
       final file = File('${dir.path}/$filename.csv');
-      await file.writeAsString(csv);
+      await file.writeAsBytes(sessionsCsvBytes(sessions));
       return Result.success(file);
     } catch (e) {
       _logger.w('Failed to write CSV file', e);
@@ -271,11 +277,10 @@ class SessionExportService {
     final origin = sharePositionOrigin ?? defaultSharePositionOrigin();
     if (kIsWeb) {
       try {
-        final csv = sessionsToCSV(sessions);
         await SharePlus.instance.share(
           ShareParams(
             files: [
-              XFile.fromData(Uint8List.fromList(utf8.encode(csv)), name: '$filename.csv', mimeType: 'text/csv'),
+              XFile.fromData(sessionsCsvBytes(sessions), name: '$filename.csv', mimeType: 'text/csv'),
             ],
             text: l10n.shareSessionsText,
             sharePositionOrigin: origin,
