@@ -18,6 +18,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 
 class FakeConversationRepo extends ConversationRepository {
   final List<ConversationMessage> _messages = [];
+  final List<String> deletedSessionIds = [];
 
   @override
   Future<Result<void>> saveMessage(ConversationMessage message) async {
@@ -28,6 +29,13 @@ class FakeConversationRepo extends ConversationRepository {
   @override
   Future<Result<List<ConversationMessage>>> getSessionMessages(String sessionId) async {
     return Result.success(_messages.where((m) => m.sessionId == sessionId).toList());
+  }
+
+  @override
+  Future<Result<void>> deleteSessionMessages(String sessionId) async {
+    deletedSessionIds.add(sessionId);
+    _messages.removeWhere((m) => m.sessionId == sessionId);
+    return Result.success(null);
   }
 }
 
@@ -1142,8 +1150,41 @@ void main() {
         await manager.sendMessage('Hello').toList();
         expect(manager.messages.length, equals(2));
 
-        manager.clearMessages();
+        await manager.clearMessages();
         expect(manager.messages, isEmpty);
+      });
+
+      test(
+          'deletes the persisted transcript so a cleared conversation '
+          'cannot be reloaded (#647)', () async {
+        final repo = FakeConversationRepo();
+        final m = ConversationManager(
+          llmService: llmService,
+          modelId: 'test-model',
+          sessionId: 'clear-session',
+          studentId: 'student-123',
+          topicTitle: 'Test',
+          subjectId: 'test',
+          topicId: 't1',
+          exerciseEvaluator: exerciseEvaluator,
+          persistenceRepo: repo,
+          localeName: 'en',
+        );
+        await m.initialize();
+        await m.sendMessage('Hello').toList();
+        expect(
+          (await repo.getSessionMessages('clear-session')).data,
+          isNotEmpty,
+        );
+
+        await m.clearMessages();
+
+        expect(repo.deletedSessionIds, equals(['clear-session']));
+        expect(
+          (await repo.getSessionMessages('clear-session')).data,
+          isEmpty,
+        );
+        expect(m.messages, isEmpty);
       });
     });
 
