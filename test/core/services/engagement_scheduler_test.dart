@@ -19,6 +19,7 @@ import 'package:studyking/core/data/repositories/engagement_nudge_repository.dar
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -258,11 +259,26 @@ class _RecordingSessionRepo extends SessionRepository {
   List<Session> get savedSessions => List.unmodifiable(_saved);
 }
 
+/// Topic repository stub with an in-memory id→topic map, used to verify
+/// nudge notifications resolve machine topic ids to titles (#2067).
+class _FakeTopicRepository extends TopicRepository {
+  final Map<String, Topic> topics = {};
+  bool failLookups = false;
+
+  @override
+  Future<Result<Topic?>> get(String key) async {
+    if (failLookups) return Result.failure('simulated topic lookup failure');
+    return Result.success(topics[key]);
+  }
+}
+
 class _FakeNotificationService extends NotificationService {
   final List<double> overworkHoursStudied = [];
   final List<String> revisionTopicNames = [];
+  final List<String?> revisionTopicIds = [];
   final List<int> revisionDaysSinceLastPractice = [];
   final List<int> planAdjustmentLowDays = [];
+  final List<List<String>> lowMasteryTopics = [];
   final List<({int id, String title, String body})> mentorMessages = [];
   final List<({int id, String body})> weeklyDigests = [];
 
@@ -280,9 +296,20 @@ class _FakeNotificationService extends NotificationService {
     required int id,
     required String topicName,
     required int daysSinceLastPractice,
+    String? topicId,
   }) async {
     revisionTopicNames.add(topicName);
+    revisionTopicIds.add(topicId);
     revisionDaysSinceLastPractice.add(daysSinceLastPractice);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> showLowMasteryWarning({
+    required int id,
+    required List<String> weakTopics,
+  }) async {
+    lowMasteryTopics.add(weakTopics);
     return Result.success(null);
   }
 
@@ -618,6 +645,51 @@ class _FlakyDailyReminderNotificationService extends NotificationService {
   Future<Result<void>> cancelNotification(int id) async {
     if (failCancels) return Result.failure('simulated cancel failure');
     cancelledIds.add(id);
+    return Result.success(null);
+  }
+}
+
+/// Notification service stub whose daily-reminder platform calls complete
+/// after configurable delays, used to verify overlapping settings syncs are
+/// serialized so a slow stale sync cannot finish last and win (#1577).
+class _DelayedDailyReminderNotificationService extends NotificationService {
+  final List<({String action, int hour, int minute})> actions = [];
+  final List<Duration> callDelays = [
+    const Duration(milliseconds: 100),
+    const Duration(milliseconds: 10),
+  ];
+  int _platformCalls = 0;
+
+  Duration _nextDelay() {
+    final index = _platformCalls < callDelays.length
+        ? _platformCalls
+        : callDelays.length - 1;
+    _platformCalls++;
+    return callDelays[index];
+  }
+
+  @override
+  Future<Result<void>> init({Function(String?)? onNotificationTap}) async {
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> showDailyReminder({
+    required int id,
+    required String title,
+    required String body,
+    required TimeOfDay remindAt,
+    String? payload,
+  }) async {
+    await Future<void>.delayed(_nextDelay());
+    actions.add((action: 'arm', hour: remindAt.hour, minute: remindAt.minute));
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> cancelNotification(int id) async {
+    await Future<void>.delayed(_nextDelay());
+    actions.add((action: 'cancel', hour: -1, minute: -1));
     return Result.success(null);
   }
 }
@@ -1378,6 +1450,97 @@ void main() {
 
         expect(result.isSuccess, true);
         expect(result.data, isEmpty);
+      });
+    });
+
+    group('nudge notification topic titles (#2067)', () {
+      late _FakeTopicRepository topicRepo;
+      late _FakeNotificationService notif;
+
+      EngagementScheduler titleScheduler() => EngagementScheduler(
+            tracker: _FakeTracker(),
+            masteryService: masteryService,
+            notificationService: notif,
+            nudgeRepository: nudgeRepo,
+            adherenceRepository: adherenceRepo,
+            planOrchestrator: planOrchestrator,
+            sessionRepository: _FakeSessionRepo(),
+            topicRepository: topicRepo,
+            config: const EngagementSchedulerConfig(
+              checkHour: 9,
+              checkMinute: 0,
+              studentId: 'test-student',
+            ),
+            l10n: lookupAppLocalizations(const Locale('en')),
+          );
+
+      MasteryState staleMastery(String topicId) => MasteryState(
+            studentId: 'test-student',
+            topicId: topicId,
+            lastAttempt: DateTime.now().subtract(const Duration(days: 4)),
+            lastUpdated: DateTime.now().subtract(const Duration(days: 4)),
+          );
+
+      Topic topic(String id, String title) => Topic(
+            id: id,
+            subjectId: 'subject-1',
+            title: title,
+            description: '',
+            syllabusText: '',
+          );
+
+      setUp(() {
+        topicRepo = _FakeTopicRepository();
+        notif = _FakeNotificationService();
+        masteryService.topicsNeedingReview.clear();
+        masteryService.weakTopics.clear();
+      });
+
+      test('revision nudge notification shows the topic title, not the raw id',
+          () async {
+        masteryService.topicsNeedingReview.add(staleMastery('topic-1'));
+        topicRepo.topics['topic-1'] = topic('topic-1', 'Algebra');
+
+        await titleScheduler().runMorningChecksNow();
+
+        expect(notif.revisionTopicNames, ['Algebra']);
+        // Payload routing stays id-based even though the body shows the title.
+        expect(notif.revisionTopicIds, ['topic-1']);
+      });
+
+      test('weak-topic warning shows topic titles', () async {
+        masteryService.weakTopics.addAll([
+          staleMastery('topic-1'),
+          staleMastery('topic-2'),
+        ]);
+        topicRepo.topics['topic-1'] = topic('topic-1', 'Algebra');
+        topicRepo.topics['topic-2'] = topic('topic-2', 'Geometry');
+
+        await titleScheduler().runMorningChecksNow();
+
+        expect(notif.lowMasteryTopics, hasLength(1));
+        expect(notif.lowMasteryTopics.single, ['Algebra', 'Geometry']);
+      });
+
+      test('an unresolvable topic id falls back to the id instead of empty text',
+          () async {
+        masteryService.topicsNeedingReview.add(staleMastery('topic-missing'));
+        masteryService.weakTopics.add(staleMastery('topic-missing-2'));
+
+        await titleScheduler().runMorningChecksNow();
+
+        expect(notif.revisionTopicNames, ['topic-missing']);
+        expect(notif.lowMasteryTopics.single, ['topic-missing-2']);
+      });
+
+      test('a failing topic lookup falls back to the id', () async {
+        masteryService.topicsNeedingReview.add(staleMastery('topic-1'));
+        topicRepo.topics['topic-1'] = topic('topic-1', 'Algebra');
+        topicRepo.failLookups = true;
+
+        await titleScheduler().runMorningChecksNow();
+
+        expect(notif.revisionTopicNames, ['topic-1']);
       });
     });
 
@@ -2560,6 +2723,64 @@ void main() {
         await scheduler.runDailyChecksNow();
         expect(notif.lessonReminders, hasLength(1));
       });
+
+      test('a restart inside the window does not post a second reminder for the same lesson',
+          () async {
+        // Regression (#1579): the dedupe set was process-local, so a
+        // restart inside the 30-minute window re-notified the lesson with
+        // a fresh notification id and stacked a duplicate in the shade.
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        await box.delete('notified_lesson_reminder_keys');
+        addTearDown(() => box.delete('notified_lesson_reminder_keys'));
+
+        final planner = _FakePlannerService()
+          ..lessons.add(upcomingLesson('lesson-restart'));
+        final notif = _LessonReminderRecordingNotificationService();
+        final first = lessonScheduler(
+          plannerService: planner,
+          notificationService: notif,
+        );
+        await first.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+        first.dispose();
+
+        // Simulate a process restart: the new scheduler starts with an
+        // empty in-memory set and must restore the persisted keys.
+        final second = lessonScheduler(
+          plannerService: planner,
+          notificationService: notif,
+        );
+        await second.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+      });
+
+      test('persisted dedupe keys are pruned once the lesson leaves the window',
+          () async {
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        await box.delete('notified_lesson_reminder_keys');
+        addTearDown(() => box.delete('notified_lesson_reminder_keys'));
+
+        final planner = _FakePlannerService()
+          ..lessons.add(upcomingLesson('lesson-prune'));
+        final notif = _LessonReminderRecordingNotificationService();
+        final scheduler = lessonScheduler(
+          plannerService: planner,
+          notificationService: notif,
+        );
+
+        await scheduler.runDailyChecksNow();
+        expect(box.get('notified_lesson_reminder_keys'), isNotEmpty);
+
+        // The lesson is completed/removed: its key must be pruned instead
+        // of keeping the persisted dedupe set growing forever.
+        planner.lessons.clear();
+        await scheduler.runDailyChecksNow();
+        expect(box.get('notified_lesson_reminder_keys'), isNull);
+      });
     });
 
     group('daily reminder schedule sync', () {
@@ -2793,6 +3014,104 @@ void main() {
 
         expect(notif.cancelledIds, [NotificationIds.dailyReminder]);
         expect(notif.dailyReminders, hasLength(1));
+      });
+
+      test('rapid on/off/on toggling ends with the OS alarm matching the final setting',
+          () async {
+        // Regression (#1577): overlapping fire-and-forget syncs raced. With
+        // a slow first arm, the stale sync finished last and left the alarm
+        // on the old spec while the toggle read the new one.
+        final notif = _DelayedDailyReminderNotificationService();
+        final scheduler = reminderScheduler(notif);
+
+        final first = scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 7,
+          dailyReminderMinute: 0,
+        ));
+        final second = scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: false,
+          dailyReminderHour: 7,
+          dailyReminderMinute: 0,
+        ));
+        final third = scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 8,
+          dailyReminderMinute: 30,
+        ));
+        await Future.wait([first, second, third]);
+
+        expect(notif.actions, isNotEmpty);
+        expect(notif.actions.last.action, 'arm');
+        expect(notif.actions.last.hour, 8);
+        expect(notif.actions.last.minute, 30);
+      });
+
+      test('the applied-spec cache never records a spec that is not the current one',
+          () async {
+        final notif = _DelayedDailyReminderNotificationService();
+        final scheduler = reminderScheduler(notif);
+
+        await Future.wait([
+          scheduler.updateSettings(SettingsBox(
+            dailyReminderEnabled: true,
+            dailyReminderHour: 7,
+            dailyReminderMinute: 0,
+          )),
+          scheduler.updateSettings(SettingsBox(
+            dailyReminderEnabled: false,
+            dailyReminderHour: 7,
+            dailyReminderMinute: 0,
+          )),
+          scheduler.updateSettings(SettingsBox(
+            dailyReminderEnabled: true,
+            dailyReminderHour: 8,
+            dailyReminderMinute: 30,
+          )),
+        ]);
+
+        // Re-applying the final setting must be a cache hit: if a stale spec
+        // had been recorded, the alarm would be re-registered here.
+        notif.actions.clear();
+        await scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 8,
+          dailyReminderMinute: 30,
+        ));
+        expect(notif.actions, isEmpty);
+      });
+
+      test('a failed arm is reported to the caller instead of success',
+          () async {
+        final notif = _FlakyDailyReminderNotificationService();
+        final scheduler = reminderScheduler(notif);
+
+        final result = await scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 8,
+          dailyReminderMinute: 0,
+        ));
+
+        expect(result.isFailure, isTrue);
+      });
+
+      test('a failed cancel is reported to the caller instead of success',
+          () async {
+        final notif = _FlakyDailyReminderNotificationService()..failArms = false;
+        final scheduler = reminderScheduler(notif);
+        await scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 8,
+          dailyReminderMinute: 0,
+        ));
+
+        final result = await scheduler.updateSettings(SettingsBox(
+          dailyReminderEnabled: false,
+          dailyReminderHour: 8,
+          dailyReminderMinute: 0,
+        ));
+
+        expect(result.isFailure, isTrue);
       });
     });
 

@@ -94,6 +94,7 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
     adherenceRepository: ref.watch(engagementAdherenceRepoProvider),
     planOrchestrator: ref.watch(planOrchestratorProvider),
     sessionRepository: ref.watch(databaseProvider).sessionRepository,
+    topicRepository: ref.watch(databaseProvider).topicRepository,
     plannerService: ref.watch(engagementPlannerServiceProvider),
     mentorService: ref.watch(mentorServiceProvider(studentId)),
     // Vision: proactive nudges/backfill/weekly digest belong to the persisted

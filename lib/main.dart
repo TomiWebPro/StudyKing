@@ -411,6 +411,7 @@ Future<Result<void>> _runAppInitialization({
         adherenceRepository: PlanAdherenceRepository(),
         planOrchestrator: PlanAdherenceOrchestrator(l10n: defaultL10n),
         sessionRepository: mainDb.sessionRepository,
+        topicRepository: mainDb.topicRepository,
         plannerService: PlannerService(l10n: defaultL10n),
         config: EngagementSchedulerConfig(studentId: schedulerStudentId),
         l10n: defaultL10n,
@@ -424,7 +425,14 @@ Future<Result<void>> _runAppInitialization({
       } else {
         _engagementScheduler = schedulerRef;
         if (settings != null) {
-          await schedulerRef.updateSettings(settings);
+          final settingsSyncResult =
+              await schedulerRef.updateSettings(settings);
+          if (settingsSyncResult.isFailure) {
+            _mainLogger.w(
+              'Failed to sync engagement reminder settings: '
+              '${settingsSyncResult.error}',
+            );
+          }
         }
       }
     } catch (e, stackTrace) {
@@ -812,7 +820,13 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
             ? liveMentorService
             : null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _engagementScheduler?.updateSettings(settings);
+      _engagementScheduler?.updateSettings(settings).then((result) {
+        if (result.isFailure) {
+          _mainLogger.w(
+            'Failed to sync engagement reminder settings: ${result.error}',
+          );
+        }
+      });
       if (liveStudentId.isNotEmpty) {
         _engagementScheduler?.updateMentorService(schedulerMentor);
       }

@@ -19,6 +19,7 @@ import 'package:studyking/features/mentor/services/mentor_service.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -90,6 +91,7 @@ class EngagementScheduler {
   final PlanAdherenceRepository _adherenceRepository;
   final PlanAdherenceOrchestrator? _planOrchestrator;
   final SessionRepository? _sessionRepository;
+  final TopicRepository? _topicRepository;
   final EngagementSchedulerConfig _config;
   AppLocalizations _l10n;
   SettingsBox? _settingsBox;
@@ -133,7 +135,15 @@ class EngagementScheduler {
   /// same window on every tick, so without this set each tick would stack
   /// another notification for the same lesson. Entries are cleared once
   /// the lesson starts, completes, leaves the window, or is OS-armed.
+  /// The set is mirrored to the settings box ([_notifiedLessonKeysStorageKey])
+  /// so the dedupe survives a process restart inside the window (#1579).
   final Set<String> _notifiedLessonKeys = {};
+
+  /// Settings-box key holding [_notifiedLessonKeys]. Without persistence a
+  /// restart inside the 30-minute window re-posts the reminder with a fresh
+  /// notification id, stacking a duplicate in the shade (#1579).
+  static const String _notifiedLessonKeysStorageKey =
+      'notified_lesson_reminder_keys';
 
   /// Future of the lesson check currently running, if any. The 5-minute
   /// timer does not await its previous async callback and
@@ -146,7 +156,51 @@ class EngagementScheduler {
   void _forgetNotifiedLesson(String lessonId) {
     _notifiedLessonKeys.removeWhere((key) => key.startsWith('$lessonId|'));
   }
+
+  /// Reads the dedupe keys persisted by a previous process, if Hive is open.
+  /// Unit tests without a settings box simply get an empty set.
+  Set<String> _readPersistedNotifiedLessonKeys() {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return {};
+    try {
+      final raw =
+          Hive.box(HiveBoxNames.settings).get(_notifiedLessonKeysStorageKey);
+      if (raw is List) return raw.whereType<String>().toSet();
+    } catch (e) {
+      _logger.w('Failed to read notified lesson keys: $e');
+    }
+    return {};
+  }
+
+  /// Mirrors [_notifiedLessonKeys] into the settings box (a no-op when Hive
+  /// is unavailable or nothing changed) so the set stays bounded on disk too.
+  Future<void> _persistNotifiedLessonKeys() async {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return;
+    try {
+      final box = Hive.box(HiveBoxNames.settings);
+      final current = _notifiedLessonKeys.toList();
+      final stored = box.get(_notifiedLessonKeysStorageKey);
+      if (stored is List &&
+          stored.length == current.length &&
+          stored.toSet().containsAll(current)) {
+        return;
+      }
+      if (current.isEmpty) {
+        await box.delete(_notifiedLessonKeysStorageKey);
+      } else {
+        await box.put(_notifiedLessonKeysStorageKey, current);
+      }
+    } catch (e) {
+      _logger.w('Failed to persist notified lesson keys: $e');
+    }
+  }
   ({bool enabled, int hour, int minute})? _lastAppliedDailyReminder;
+
+  /// Future of the daily-reminder sync currently running, if any, and whether
+  /// another sync was requested while it ran. Together they serialize
+  /// overlapping [updateSettings] calls instead of letting them race their
+  /// platform arm/cancel calls (#1577).
+  Future<Result<void>>? _dailyReminderSyncInFlight;
+  bool _dailyReminderSyncPending = false;
 
   /// Settings-box key holding the ISO timestamp of the last delivered weekly
   /// digest. Persisting it (rather than keeping a process-local field) means a
@@ -181,6 +235,7 @@ class EngagementScheduler {
     PlanAdherenceRepository? adherenceRepository,
     PlanAdherenceOrchestrator? planOrchestrator,
     SessionRepository? sessionRepository,
+    TopicRepository? topicRepository,
     EngagementSchedulerConfig? config,
     required AppLocalizations l10n,
     SettingsBox? settingsBox,
@@ -195,6 +250,7 @@ class EngagementScheduler {
         _adherenceRepository = adherenceRepository ?? PlanAdherenceRepository(),
         _planOrchestrator = planOrchestrator,
         _sessionRepository = sessionRepository,
+        _topicRepository = topicRepository,
         _config = config ?? const EngagementSchedulerConfig(),
         _l10n = l10n,
         _settingsBox = settingsBox,
@@ -205,8 +261,7 @@ class EngagementScheduler {
 
   Future<Result<void>> updateSettings(SettingsBox settingsBox) async {
     _settingsBox = settingsBox;
-    await _syncDailyReminderSchedule();
-    return Result.success(null);
+    return _syncDailyReminderSchedule();
   }
 
   /// The mentor service the next daily check will use.
@@ -241,26 +296,70 @@ class EngagementScheduler {
   /// settings change (so flipping the toggle on or off takes effect
   /// immediately). The last-applied reminder spec is tracked so
   /// unrelated settings updates do not re-register the alarm. The spec
-  /// is recorded only after the arm/cancel succeeds: a transient
-  /// failure leaves the previous value (or null) in place so the next
-  /// [updateSettings] with an unchanged spec retries instead of
-  /// treating the failed sync as applied.
-  Future<void> _syncDailyReminderSchedule() async {
-    if (_disposed) return;
+  /// is recorded only after the arm/cancel succeeds and only while it is
+  /// still the current spec: a transient failure leaves the previous
+  /// value (or null) in place so the next [updateSettings] with an
+  /// unchanged spec retries instead of treating the failed sync as
+  /// applied.
+  ///
+  /// Overlapping calls are serialized ([_dailyReminderSyncInFlight] +
+  /// [_dailyReminderSyncPending]) and the loop re-reads the settings after
+  /// every platform await. Otherwise two fire-and-forget syncs from rapid
+  /// toggling complete in arbitrary order and the stale one can leave the
+  /// OS alarm opposite to the saved toggle (#1577).
+  Future<Result<void>> _syncDailyReminderSchedule() {
+    if (_disposed) return Future.value(Result.success(null));
+    final inFlight = _dailyReminderSyncInFlight;
+    if (inFlight != null) {
+      _dailyReminderSyncPending = true;
+      return inFlight;
+    }
+    final completer = Completer<Result<void>>();
+    _dailyReminderSyncInFlight = completer.future;
+    _runDailyReminderSyncLoop().then((result) {
+      _dailyReminderSyncInFlight = null;
+      completer.complete(result);
+    }, onError: (Object error, StackTrace stackTrace) {
+      _dailyReminderSyncInFlight = null;
+      completer.complete(Result.failure(error.toString()));
+    });
+    return completer.future;
+  }
+
+  Future<Result<void>> _runDailyReminderSyncLoop() async {
+    Result<void> result = Result.success(null);
+    do {
+      _dailyReminderSyncPending = false;
+      result = await _applyDailyReminderSpec();
+    } while (_dailyReminderSyncPending && !_disposed);
+    return result;
+  }
+
+  /// The reminder spec the persisted settings currently describe, or null
+  /// when no settings box has been applied yet.
+  ({bool enabled, int hour, int minute})? _currentDailyReminderSpec() {
     final settings = _settingsBox;
-    if (settings == null) return;
-    final spec = (
+    if (settings == null) return null;
+    return (
       enabled: settings.studyRemindersEnabled && settings.dailyReminderEnabled,
       hour: settings.dailyReminderHour,
       minute: settings.dailyReminderMinute,
     );
-    if (spec == _lastAppliedDailyReminder) return;
+  }
+
+  Future<Result<void>> _applyDailyReminderSpec() async {
+    if (_disposed) return Result.success(null);
+    final spec = _currentDailyReminderSpec();
+    if (spec == null) return Result.success(null);
+    if (spec == _lastAppliedDailyReminder) return Result.success(null);
     try {
       _notificationService.setAppLocalizations(_l10n);
       final initResult = await _notificationService.init();
       if (initResult.isFailure) {
         _logger.w('NotificationService init failed: ${initResult.error}');
-        return;
+        return Result.failure(
+          initResult.error ?? 'NotificationService init failed',
+        );
       }
       if (spec.enabled) {
         final scheduleResult = await _notificationService.showDailyReminder(
@@ -274,7 +373,9 @@ class EngagementScheduler {
           _logger.w(
             'Failed to schedule daily reminder: ${scheduleResult.error}',
           );
-          return;
+          return Result.failure(
+            scheduleResult.error ?? 'Failed to schedule daily reminder',
+          );
         }
       } else {
         final cancelResult = await _notificationService.cancelNotification(
@@ -284,12 +385,23 @@ class EngagementScheduler {
           _logger.w(
             'Failed to cancel daily reminder: ${cancelResult.error}',
           );
-          return;
+          return Result.failure(
+            cancelResult.error ?? 'Failed to cancel daily reminder',
+          );
         }
       }
-      _lastAppliedDailyReminder = spec;
+      // Settings may have changed while the platform call was awaiting.
+      // Cache the spec only if it is still current; otherwise ask the loop
+      // to run again with the fresh settings.
+      if (_currentDailyReminderSpec() == spec) {
+        _lastAppliedDailyReminder = spec;
+      } else {
+        _dailyReminderSyncPending = true;
+      }
+      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to sync daily reminder schedule', e);
+      return Result.failure(e.toString());
     }
   }
 
@@ -596,6 +708,11 @@ class EngagementScheduler {
       if (_disposed) return;
       final lessons = lessonsResult.data ?? [];
       final now = DateTime.now();
+      // Merge keys persisted by a previous process: after a restart inside
+      // the 30-minute window the in-memory set is empty, so without this the
+      // same lesson is re-notified with a fresh id and stacks in the shade
+      // (#1579).
+      _notifiedLessonKeys.addAll(_readPersistedNotifiedLessonKeys());
       for (final lesson in lessons) {
         if (_disposed) return;
         // Dedupe is per window: the key carries the start time, so a
@@ -649,6 +766,21 @@ class EngagementScheduler {
           _logger.w('Failed to show lesson reminder notification: ${notifResult.error}');
         }
       }
+      // Keep the dedupe set bounded: drop keys that no longer match a
+      // lesson inside the current reminder window (started, completed,
+      // deleted or rescheduled away). A lesson that re-enters the window
+      // later gets a fresh key and is reminded again.
+      final activeKeys = <String>{
+        for (final lesson in lessons)
+          if (!lesson.completed &&
+              lesson.endTime == null &&
+              !lesson.reminderScheduled &&
+              lesson.startTime.difference(now).inMinutes > 0 &&
+              lesson.startTime.difference(now).inMinutes <= 30)
+            '${lesson.id}|${lesson.startTime.millisecondsSinceEpoch}',
+      };
+      _notifiedLessonKeys.removeWhere((key) => !activeKeys.contains(key));
+      await _persistNotifiedLessonKeys();
     } catch (e) {
       _logger.w('Failed to check upcoming lessons: $e');
     }
@@ -685,6 +817,27 @@ class EngagementScheduler {
     }
   }
 
+  /// Resolves a machine topic id to its human-readable topic title for
+  /// notification text (#2067). Falls back to the id itself when the topic
+  /// cannot be looked up (repository unavailable, read failure or missing
+  /// topic) so a notification is never rendered with empty text.
+  Future<String> _resolveTopicTitle(String topicId) async {
+    final repo = _topicRepository;
+    if (repo == null) return topicId;
+    try {
+      final result = await repo.get(topicId);
+      if (result.isFailure) {
+        _logger.w('Failed to resolve topic title for $topicId: ${result.error}');
+        return topicId;
+      }
+      final title = result.data?.title.trim() ?? '';
+      return title.isEmpty ? topicId : title;
+    } catch (e) {
+      _logger.w('Failed to resolve topic title for $topicId: $e');
+      return topicId;
+    }
+  }
+
   Future<void> _sendRevisionNudges(String studentId) async {
     if (!_isNotificationEnabled('revision')) {
       _logger.d('Revision nudges disabled by user preferences');
@@ -714,10 +867,14 @@ class EngagementScheduler {
         }
         if (nudge.topicId != null) {
           final days = nudge.dayCount ?? 3;
+          final topicId = nudge.topicId!;
+          // The body shows the topic title, but the payload keeps the id
+          // for tap routing (#2067).
           final notifResult = await _notificationService.showRevisionNudge(
             id: _notificationIdCounter++,
-            topicName: nudge.topicId!,
+            topicName: await _resolveTopicTitle(topicId),
             daysSinceLastPractice: days,
+            topicId: topicId,
           );
           if (notifResult.isFailure) {
             _logger.w('Failed to show revision nudge notification: ${notifResult.error}');
@@ -773,9 +930,16 @@ class EngagementScheduler {
         return;
       }
       if (weakResult.isSuccess && weakResult.data!.isNotEmpty) {
+        // The notification joins up to three weak topics into its body, so
+        // each machine id is resolved to its title first (#2067); an
+        // unresolvable topic falls back to its id.
+        final weakTopicNames = <String>[];
+        for (final state in weakResult.data!) {
+          weakTopicNames.add(await _resolveTopicTitle(state.topicId));
+        }
         final notifResult = await _notificationService.showLowMasteryWarning(
           id: _notificationIdCounter++,
-          weakTopics: weakResult.data!.map((s) => s.topicId).toList(),
+          weakTopics: weakTopicNames,
         );
         if (notifResult.isFailure) {
           _logger.w('Failed to show low mastery warning notification: ${notifResult.error}');
