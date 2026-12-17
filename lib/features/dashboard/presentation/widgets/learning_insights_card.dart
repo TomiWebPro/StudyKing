@@ -31,7 +31,13 @@ class LearningInsightsCard extends StatelessWidget {
               children: [
                 Icon(Icons.psychology, color: Theme.of(context).colorScheme.primary, size: AppIconSize.inline),
                 const SizedBox(width: 8),
-                Text(l10n.learningStyleInsightsTitle, style: Theme.of(context).textTheme.titleMedium),
+                Expanded(
+                  child: Text(
+                    l10n.learningStyleInsightsTitle,
+                    style: Theme.of(context).textTheme.titleMedium,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ],
             ),
             const Divider(),
@@ -71,17 +77,26 @@ class LearningInsightsCard extends StatelessWidget {
   }
 
   Widget _buildInsightRow(BuildContext context, IconData icon, String label, String value) {
+    final theme = Theme.of(context);
+    final mutedStyle = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
     return Row(
       children: [
-        Icon(icon, size: AppIconSize.small, color: Theme.of(context).colorScheme.onSurfaceVariant),
+        Icon(icon, size: AppIconSize.small, color: theme.colorScheme.onSurfaceVariant),
         const SizedBox(width: 8),
-        Text(label, style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        )),
-        const Spacer(),
-        Text(value, style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          fontWeight: AppWeight.emphasis,
-        )),
+        Expanded(
+          child: Text(label, style: mutedStyle, overflow: TextOverflow.ellipsis),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            value,
+            style: theme.textTheme.bodyMedium?.copyWith(fontWeight: AppWeight.emphasis),
+            textAlign: TextAlign.end,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
       ],
     );
   }

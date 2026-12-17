@@ -36,14 +36,11 @@ class SpacedRepetitionService {
   Future<Result<List<Question>>> getQuestionsDueForReview({DateTime? asOf}) async {
     try {
       final reviewDate = asOf ?? DateTime.now();
-      final cutover = reviewDate.subtract(dueWindowTolerance);
       final all = _questionRepo.box.values.toList();
-      all.sort((a, b) =>
-          (a.nextReview ?? DateTime.now())
-              .compareTo(b.nextReview ?? DateTime.now()));
-      final due = all
-          .where((q) => (q.nextReview ?? DateTime.now()).isBefore(cutover))
-          .toList();
+      all.sort((a, b) => (a.nextReview ?? reviewDate)
+          .compareTo(b.nextReview ?? reviewDate));
+      final due =
+          all.where((q) => isDue(q.nextReview, reviewDate)).toList();
       return Result.success(due);
     } catch (e) {
       _logger.w('getQuestionsDueForReview failed', e);
@@ -55,19 +52,25 @@ class SpacedRepetitionService {
   Future<Result<bool>> isQuestionDueForReview(Question question, {DateTime? asOf}) async {
     try {
       final reviewDate = asOf ?? DateTime.now();
-      final dueWindow = reviewDate.subtract(Timeouts.fiveMinutes);
-      final isDue = (question.nextReview ?? DateTime.now()).isBefore(dueWindow);
-      return Result.success(isDue);
+      return Result.success(isDue(question.nextReview, reviewDate));
     } catch (e) {
       _logger.w('isQuestionDueForReview failed', e);
       return Result.failure(e.toString());
     }
   }
 
+  /// Shared due predicate behind the review queue, the per-question check and
+  /// the dashboard badge: a null [nextReview] means never practiced (due),
+  /// otherwise due when past the tolerance-adjusted cutoff.
+  static bool isDue(DateTime? nextReview, DateTime reviewDate) {
+    if (nextReview == null) return true;
+    return nextReview.isBefore(reviewDate.subtract(dueWindowTolerance));
+  }
+
   /// Get questions due for review with proper error handling
   Future<Result<List<Question>>> getQuestionsDue({DateTime? asOf}) async {
     try {
-      if (!_questionRepo.box.isOpen) {
+      if (!_questionRepo.isOpen) {
         return Result.failure(SpacedRepetitionErrorCode.boxClosed.name);
       }
       final dueQuestionsResult = await getQuestionsDueForReview(asOf: asOf);
@@ -95,11 +98,18 @@ class SpacedRepetitionService {
   Future<Result<void>> updateNextReviewDate(
       String questionId, double masteryLevel) async {
     try {
-      final questionResult = await _questionRepo.get(questionId);
-      final question = questionResult.data;
-      if (question == null) {
-        return Result.failure(SpacedRepetitionErrorCode.notFound.name);
+      final questionResult = (await _questionRepo.get(questionId)).resolveRead(
+        onMissing: () => SpacedRepetitionErrorCode.notFound.name,
+        logger: _logger,
+        context: 'Failed to read question $questionId for next-review update',
+      );
+      if (questionResult.isFailure) {
+        return Result.failure(
+          questionResult.error,
+          errorKind: questionResult.errorKind,
+        );
       }
+      final question = questionResult.data!;
 
       final grade = _masteryLevelToGrade(masteryLevel);
       final srData = _deserializeSrData(question.srDataJson);
@@ -152,19 +162,31 @@ class SpacedRepetitionService {
   String _serializeSrData(QuestionSRData data) =>
       jsonEncode(data.toJson());
 
-  /// Get question due history
+  /// Get question due history.
+  ///
+  /// Attempts are stored under their own attempt id
+  /// (`${questionId}_${millisecondsSinceEpoch}`), so they must be looked up
+  /// by question id — never by attempt-box key.
   Future<Result<List<DateTime>>> getQuestionDueTimes(
       String questionId) async {
     try {
-      final attemptResult = await _attemptRepo.get(questionId);
-      final attempt = attemptResult.data;
-      if (attempt == null) {
+      final attemptsResult = await _attemptRepo.getByQuestion(questionId);
+      if (attemptsResult.isFailure) {
+        _logger.w(
+            'Error reading attempts for question $questionId',
+            attemptsResult.error);
+        return Result.failure(attemptsResult.error);
+      }
+      final attempts = attemptsResult.data;
+      if (attempts == null || attempts.isEmpty) {
         return Result.failure(SpacedRepetitionErrorCode.notFound.name);
       }
 
-      final timestamps = attempt.lastDueDate != null
-          ? [attempt.lastDueDate!]
-          : <DateTime>[];
+      final timestamps = attempts
+          .map((attempt) => attempt.lastDueDate)
+          .whereType<DateTime>()
+          .toList()
+        ..sort();
 
       return Result.success(timestamps);
     } catch (e) {
@@ -177,7 +199,7 @@ class SpacedRepetitionService {
   Future<Result<List<Question>>> getPracticeQuestions(
       String subjectId) async {
     try {
-      if (!_questionRepo.box.isOpen) {
+      if (!_questionRepo.isOpen) {
         return Result.failure(SpacedRepetitionErrorCode.boxClosed.name);
       }
 
@@ -196,10 +218,43 @@ class SpacedRepetitionService {
     }
   }
 
+  /// Practiceable-question counts for many subjects in a single pass over
+  /// the question box (#2673).
+  ///
+  /// Uses exactly the predicate of [getPracticeQuestions] (never-scheduled
+  /// or past-due questions), so the counts match what per-subject
+  /// `getPracticeQuestions(subjectId).length` returned — at the cost of
+  /// one box scan instead of one scan per subject. Every requested
+  /// subject appears in the result, with 0 when nothing is due.
+  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
+      List<String> subjectIds) async {
+    try {
+      if (!_questionRepo.isOpen) {
+        return Result.failure(SpacedRepetitionErrorCode.boxClosed.name);
+      }
+
+      final wanted = subjectIds.toSet();
+      final counts = <String, int>{
+        for (final subjectId in wanted) subjectId: 0,
+      };
+      final now = DateTime.now();
+      for (final q in _questionRepo.box.values) {
+        if (!wanted.contains(q.subjectId)) continue;
+        if (q.nextReview == null || q.nextReview!.isBefore(now)) {
+          counts[q.subjectId] = counts[q.subjectId]! + 1;
+        }
+      }
+      return Result.success(counts);
+    } catch (e) {
+      _logger.w('Error getting practice counts by subject', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   /// Get topic questions due for tracking
   Future<Result<List<Question>>> getTopicTimeDue(String topicId) async {
     try {
-      if (!_questionRepo.box.isOpen) {
+      if (!_questionRepo.isOpen) {
         return Result.failure(SpacedRepetitionErrorCode.boxClosed.name);
       }
 
@@ -213,14 +268,34 @@ class SpacedRepetitionService {
     }
   }
 
-  /// Remove questions that are due for review (after completion)
+  /// Clear the review state of a question after its due review completes.
+  ///
+  /// The question itself (text, markscheme, variant links, ...) is kept; only
+  /// [Question.nextReview] and the serialized SM-2 state are reset, so the
+  /// question re-enters the normal practice pool instead of being deleted
+  /// from the bank.
   Future<Result<void>> removeDueQuestions(String questionId) async {
     try {
-      final deleteResult = await _questionRepo.delete(questionId);
-      if (deleteResult.isFailure) {
+      final questionResult = await _questionRepo.get(questionId);
+      if (questionResult.isFailure) {
         _logger.w(
-            'Failed to remove due question $questionId', deleteResult.error);
-        return Result.failure(deleteResult.error);
+            'Failed to read due question $questionId', questionResult.error);
+        return Result.failure(questionResult.error);
+      }
+      final question = questionResult.data;
+      if (question == null) {
+        return Result.failure(SpacedRepetitionErrorCode.notFound.name);
+      }
+
+      final updated = question.copyWith(
+        clearNextReview: true,
+        clearSrData: true,
+      );
+      final saveResult = await _questionRepo.save(questionId, updated);
+      if (saveResult.isFailure) {
+        _logger.w(
+            'Failed to reset review state for $questionId', saveResult.error);
+        return Result.failure(saveResult.error);
       }
       return Result.success(null);
     } catch (e) {
@@ -232,15 +307,15 @@ class SpacedRepetitionService {
   /// Get subject due count
   Future<Result<int>> getSubjectDueCount(String subjectId) async {
     try {
-      if (!_questionRepo.box.isOpen) {
+      if (!_questionRepo.isOpen) {
         return Result.failure(SpacedRepetitionErrorCode.boxClosed.name);
       }
 
       final all = _questionRepo.box.values.toList();
+      final now = DateTime.now();
       final dueCount = all
           .where((q) =>
-              q.subjectId == subjectId &&
-              (q.nextReview ?? DateTime.now()).isBefore(DateTime.now()))
+              q.subjectId == subjectId && isDue(q.nextReview, now))
           .length;
 
       return Result.success(dueCount);

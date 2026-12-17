@@ -106,9 +106,12 @@ class PreGenerateLessonTool extends PrepTool {
     }
 
     // Vision §4.2: respect the preparation budget before spending tokens.
+    // Atomic check-and-reserve (issue #1933): the estimate is held while the
+    // task runs so a concurrent prep task cannot pass the same cap check.
     final budget = _budgetService;
-    if (budget != null &&
-        !budget.canSpend(prepCategory, estimatedTotalTokens)) {
+    final budgetReservation =
+        budget?.tryReserve(prepCategory, estimatedTotalTokens);
+    if (budget != null && budgetReservation == null) {
       _logger.w(
         'Lesson pre-generation denied: prep budget exhausted for ${prepCategory.taskTypeKey}',
       );
@@ -128,7 +131,7 @@ class PreGenerateLessonTool extends PrepTool {
     if (taskId.isNotEmpty) _taskManager?.startTask(taskId);
 
     try {
-      final lesson = await _lessonAgentService.generateLesson(
+      final lessonResult = await _lessonAgentService.generateLesson(
         subjectId: subjectId,
         topicId: topicId,
         topicTitle: topicTitle,
@@ -143,15 +146,28 @@ class PreGenerateLessonTool extends PrepTool {
         taskType: PrepCategory.lessonPrep.taskTypeKey,
       );
 
+      if (lessonResult.isFailure || lessonResult.data == null) {
+        // #2743: a failed generation is never announced as ready — no
+        // completion bookkeeping and no lesson-ready notification.
+        if (taskId.isNotEmpty) {
+          _taskManager?.failTask(
+            taskId,
+            lessonResult.error ?? 'Failed to generate lesson',
+          );
+        }
+        return {
+          'success': false,
+          'message': 'Failed to generate lesson',
+          'error': lessonResult.error,
+        };
+      }
+      final lesson = lessonResult.data!;
+
       if (taskId.isNotEmpty) {
         _taskManager?.completeTask(
           taskId,
           tokensUsed: estimatedInputTokens + estimatedOutputTokens,
         );
-      }
-
-      if (lesson == null) {
-        return {'success': false, 'message': 'Failed to generate lesson'};
       }
 
       // Vision Next-Term §4.1/§4.3 + agent_must_read.md:98 ("lesson
@@ -183,6 +199,8 @@ class PreGenerateLessonTool extends PrepTool {
       _logger.w('Lesson pre-generation failed: $e', e);
       if (taskId.isNotEmpty) _taskManager?.failTask(taskId, e.toString());
       return {'success': false, 'error': e.toString()};
+    } finally {
+      budgetReservation?.release();
     }
   }
 }

@@ -55,8 +55,23 @@ void main() {
       expect(json['explanation'], 'Average.');
     });
 
-    test('fromJson handles missing fields with defaults', () {
-      final result = EvaluationResult.fromJson({});
+    test('fromJson throws on missing score instead of defaulting to 0.5', () {
+      expect(() => EvaluationResult.fromJson({}), throwsFormatException);
+      expect(
+        () => EvaluationResult.fromJson({'explanation': 'looks fine'}),
+        throwsFormatException,
+      );
+    });
+
+    test('fromJson throws on a non-numeric score', () {
+      expect(
+        () => EvaluationResult.fromJson({'score': 'high', 'explanation': 'x'}),
+        throwsFormatException,
+      );
+    });
+
+    test('fromJson defaults missing optional fields when score is present', () {
+      final result = EvaluationResult.fromJson({'score': 0.5});
       expect(result.score, 0.5);
       expect(result.explanation, '');
       expect(result.partialCredit, isNull);

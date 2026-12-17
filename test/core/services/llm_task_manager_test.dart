@@ -1,11 +1,53 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 
 void main() {
+  group('LlmTaskManager.init without usable storage', () {
+    // #2429: init() is called fire-and-forget by the provider, so a failed
+    // box open must be logged and swallowed instead of escaping as an
+    // unhandled async error.
+    test('init never throws when the task box cannot be opened (#2429)',
+        () async {
+      final lines = <String?>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) => lines.add(message);
+      addTearDown(() => debugPrint = originalDebugPrint);
+
+      // A Hive path below a regular file can never be created, so opening
+      // the box fails deterministically. Restore the shared test path after.
+      final blocker = File(
+        '${Directory.systemTemp.path}/studyking_hive_blocker_'
+        '${DateTime.now().microsecondsSinceEpoch}',
+      );
+      await blocker.writeAsString('not a directory');
+      addTearDown(() async {
+        if (await blocker.exists()) await blocker.delete();
+      });
+      final originalPath = (Hive as dynamic).homePath as String?;
+      Hive.init('${blocker.path}/unopenable');
+      addTearDown(() => Hive.init(originalPath));
+
+      final manager = LlmTaskManager();
+      await expectLater(manager.init(), completes);
+
+      expect(manager.tasks, isEmpty);
+      expect(
+        lines.where((l) =>
+            l != null &&
+            l.contains('[W][LlmTaskManager]') &&
+            l.contains('Failed to open the LLM tasks box')),
+        isNotEmpty,
+        reason: 'the open failure must be logged, not thrown',
+      );
+    });
+  });
+
   group('LlmTask', () {
     test('creates task with default status queued', () {
       final task = LlmTask(
@@ -172,6 +214,41 @@ void main() {
       expect(restored.sessionId, isNull);
     });
 
+    test('isAggregatedParent defaults false and round-trips (#889)', () {
+      final original = LlmTask(
+        id: 'agg-1',
+        feature: 'mentor',
+        modelId: 'gpt-4',
+        startTime: DateTime(2026, 6, 1),
+        tokensUsed: 300,
+        isAggregatedParent: true,
+      );
+      final restored = LlmTask.fromJson(original.toJson());
+      expect(restored.isAggregatedParent, isTrue);
+
+      final plain = LlmTask(
+        id: 'plain-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        startTime: DateTime(2026, 6, 1),
+      );
+      expect(plain.isAggregatedParent, isFalse);
+      expect(
+        LlmTask.fromJson(plain.toJson()).isAggregatedParent,
+        isFalse,
+      );
+      // Legacy JSON without the key defaults to false.
+      final legacy = LlmTask.fromJson(<String, dynamic>{
+        'id': 'legacy-1',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'status': 'done',
+        'startTime': DateTime(2026, 6, 1).toIso8601String(),
+        'tokensUsed': 10,
+      });
+      expect(legacy.isAggregatedParent, isFalse);
+    });
+
     test('copyWith can set sessionId', () {
       final task = LlmTask(
         id: 'task_1',
@@ -311,7 +388,8 @@ void main() {
       expect(task.taskType, isNull);
     });
 
-    test('retryTask propagates taskType from the original task', () {
+    test('retryTask hands the original task (with taskType) to the handler',
+        () {
       final taskId = manager.createTask(
         feature: 'mentor',
         modelId: 'gpt-4',
@@ -319,10 +397,30 @@ void main() {
       );
       manager.failTask(taskId, 'error');
 
-      final retryId = manager.retryTask(taskId);
-      final retried = manager.tasks.firstWhere((t) => t.id == retryId);
-      expect(retried.taskType, 'mentor');
-      expect(retried.feature, 'mentor');
+      LlmTask? retried;
+      manager.onRetry = (task) => retried = task;
+
+      expect(manager.canRetry, isTrue);
+      expect(manager.retryTask(taskId), '');
+      expect(retried, isNotNull);
+      expect(retried!.taskType, 'mentor');
+      expect(retried!.feature, 'mentor');
+      expect(manager.tasks, hasLength(1),
+          reason: 'retry must not queue a dead task of its own');
+    });
+
+    test('retryTask creates no task when no retry handler is registered', () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.failTask(taskId, 'error');
+
+      expect(manager.canRetry, isFalse);
+      expect(manager.retryTask(taskId), '');
+      expect(manager.tasks, hasLength(1));
+      expect(
+        manager.tasks.where((t) => t.status == LlmTaskStatus.queued),
+        isEmpty,
+        reason: 'a queued task without an owner to start it is a dead record',
+      );
     });
 
     test('startTask does nothing for non-existent task', () {
@@ -410,6 +508,66 @@ void main() {
       expect(completer!.isCompleted, isTrue);
       final task = manager.tasks.first;
       expect(task.status, LlmTaskStatus.cancelled);
+    });
+
+    // #728: a late completion after a portal cancel must never flip
+    // the task to done, but usage spent before cancellation is kept.
+    test('completeTask on a cancelled task keeps cancelled and records usage', () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.startTask(taskId);
+      manager.cancelTask(taskId);
+
+      manager.completeTask(taskId, tokensUsed: 321, estimatedCost: 0.007);
+
+      final task = manager.tasks.firstWhere((t) => t.id == taskId);
+      expect(task.status, LlmTaskStatus.cancelled);
+      expect(task.tokensUsed, 321);
+      expect(task.estimatedCost, 0.007);
+    });
+
+    test('failTask on a cancelled task keeps cancelled and skips failure hook', () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.startTask(taskId);
+      var failureHookCalls = 0;
+      manager.onTaskFailed = (_, _) => failureHookCalls++;
+      manager.cancelTask(taskId);
+
+      manager.failTask(taskId, 'LLM task cancelled by user');
+
+      final task = manager.tasks.firstWhere((t) => t.id == taskId);
+      expect(task.status, LlmTaskStatus.cancelled);
+      expect(failureHookCalls, 0);
+    });
+
+    test('startTask does not revive a cancelled task', () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.cancelTask(taskId);
+
+      manager.startTask(taskId);
+
+      expect(manager.tasks.first.status, LlmTaskStatus.cancelled);
+      expect(manager.isCancelled(taskId), isTrue);
+    });
+
+    test('registerCancelCompleter on a cancelled task is already completed', () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.cancelTask(taskId);
+
+      final completer = manager.registerCancelCompleter(taskId);
+
+      expect(completer, isNotNull);
+      expect(completer!.isCompleted, isTrue);
+    });
+
+    test('double cancelTask does not throw and stays cancelled', () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.startTask(taskId);
+      manager.registerCancelCompleter(taskId);
+
+      manager.cancelTask(taskId);
+      manager.cancelTask(taskId);
+
+      expect(manager.tasks.first.status, LlmTaskStatus.cancelled);
     });
 
     test('addListener is notified when task is created', () {
@@ -510,7 +668,8 @@ void main() {
       expect(task.sessionId, isNull);
     });
 
-    test('retryTask propagates sessionId from the original task', () {
+    test('retryTask hands the original task (with sessionId) to the handler',
+        () {
       final taskId = manager.createTask(
         feature: 'teaching',
         modelId: 'gpt-4',
@@ -518,10 +677,37 @@ void main() {
       );
       manager.failTask(taskId, 'error');
 
-      final retryId = manager.retryTask(taskId);
-      final retried = manager.tasks.firstWhere((t) => t.id == retryId);
-      expect(retried.sessionId, equals('sess_newton_001'));
-      expect(retried.feature, 'teaching');
+      LlmTask? retried;
+      manager.onRetry = (task) => retried = task;
+
+      expect(manager.retryTask(taskId), '');
+      expect(retried, isNotNull);
+      expect(retried!.sessionId, equals('sess_newton_001'));
+      expect(retried!.feature, 'teaching');
+      expect(manager.tasks, hasLength(1));
+    });
+
+    test('sourceId survives the JSON round-trip', () {
+      final task = LlmTask(
+        id: 'task_1',
+        feature: 'background',
+        modelId: 'background',
+        startTime: DateTime(2024, 1, 1),
+        sourceId: 'idle_7',
+      );
+
+      expect(LlmTask.fromJson(task.toJson()).sourceId, 'idle_7');
+      expect(
+        LlmTask.fromJson(
+          LlmTask(
+            id: 'task_2',
+            feature: 'chat',
+            modelId: 'm',
+            startTime: DateTime(2024, 1, 1),
+          ).toJson(),
+        ).sourceId,
+        isNull,
+      );
     });
 
     test('rapid successive recordUsage calls persist sessionId across re-init',
@@ -545,5 +731,420 @@ void main() {
         );
       }
     });
+
+    // #1040: cold start — a listener registered before init() completes
+    // must be notified once the persisted tasks have loaded, so the
+    // portal does not stay on the empty state until the next mutation.
+    test('init notifies listener exactly once after loading persisted tasks',
+        () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.llmTasks);
+      await box.clear();
+      final seed = LlmTask(
+        id: 'task_7_123',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        status: LlmTaskStatus.done,
+        startTime: DateTime(2026, 1, 1),
+        tokensUsed: 42,
+      );
+      await box.put(seed.id, seed.toJson());
+
+      final reloaded = LlmTaskManager();
+      var notifications = 0;
+      reloaded.addListener(() => notifications++);
+      await reloaded.init();
+
+      expect(notifications, 1);
+      expect(reloaded.tasks.length, 1);
+      expect(reloaded.tasks.single.id, seed.id);
+      expect(reloaded.tasks.single.tokensUsed, 42);
+    });
+
+    test('init notifies listener exactly once when no tasks are persisted',
+        () async {
+      final reloaded = LlmTaskManager();
+      var notifications = 0;
+      reloaded.addListener(() => notifications++);
+
+      await reloaded.init();
+
+      expect(notifications, 1);
+      expect(reloaded.tasks, isEmpty);
+    });
+
+    // #1039: the 1000-task cap must prune only terminal tasks. An
+    // uninitialized manager has no box, so _persist is a no-op and
+    // creating >1000 tasks stays cheap (no full-list Hive writes).
+    test('task cap never evicts running or queued tasks', () {
+      final local = LlmTaskManager();
+      final runningId = local.createTask(feature: 'long', modelId: 'm');
+      local.startTask(runningId);
+      final queuedId = local.createTask(feature: 'waiting', modelId: 'm');
+
+      String? firstTerminalId;
+      for (var i = 0; i < 1005; i++) {
+        final id = local.createTask(feature: 'f$i', modelId: 'm');
+        firstTerminalId ??= id;
+        local.completeTask(id, tokensUsed: 1);
+      }
+
+      // In-flight tasks survive the cap and their lifecycle events land.
+      expect(local.tasks.any((t) => t.id == runningId), isTrue);
+      expect(local.tasks.any((t) => t.id == queuedId), isTrue);
+      // The cap still bounds the list once terminal tasks are available.
+      expect(local.tasks.length, lessThanOrEqualTo(1000));
+      expect(local.tasks.any((t) => t.id == firstTerminalId), isFalse);
+
+      local.completeTask(runningId, tokensUsed: 42, estimatedCost: 0.01);
+      final running =
+          local.tasks.firstWhere((t) => t.id == runningId);
+      expect(running.status, LlmTaskStatus.done);
+      expect(running.tokensUsed, 42);
+
+      local.cancelTask(queuedId);
+      expect(
+        local.tasks.firstWhere((t) => t.id == queuedId).status,
+        LlmTaskStatus.cancelled,
+      );
+    });
+
+    test('task cap leaves list over cap when no terminal task can be pruned',
+        () {
+      final local = LlmTaskManager();
+      final ids = <String>[
+        for (var i = 0; i < 1003; i++)
+          local.createTask(feature: 'f$i', modelId: 'm'),
+      ];
+
+      expect(local.tasks.length, 1003);
+      for (final id in ids) {
+        expect(local.tasks.any((t) => t.id == id), isTrue);
+      }
+    });
+
+    // #1039: lifecycle calls for an unknown id must log a warning
+    // instead of returning silently (logger output goes to debugPrint).
+    test('lifecycle calls for unknown task id log a warning', () {
+      final lines = <String?>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) => lines.add(message);
+      addTearDown(() => debugPrint = originalDebugPrint);
+
+      manager.startTask('missing');
+      manager.completeTask('missing');
+      manager.failTask('missing', 'err');
+      manager.cancelTask('missing');
+      expect(manager.registerCancelCompleter('missing'), isNull);
+      expect(manager.retryTask('missing'), '');
+
+      final warnings = lines
+          .where((l) => l != null && l.contains('[W][LlmTaskManager]'))
+          .toList();
+      expect(warnings.length, greaterThanOrEqualTo(6));
+      expect(manager.tasks, isEmpty);
+    });
+
+    // #1678: a task persisted as running/queued can never still be
+    // executing after a restart, so init() must reconcile it instead of
+    // keeping it active forever.
+    test('restored running/queued tasks are reconciled on init (#1678)',
+        () async {
+      final box = _RecordingBox();
+      box.store['task_1'] = LlmTask(
+        id: 'task_1',
+        feature: 'chat',
+        modelId: 'm',
+        status: LlmTaskStatus.running,
+        startTime: DateTime(2026, 1, 1),
+        tokensUsed: 480,
+        estimatedCost: 0.012,
+      ).toJson();
+      box.store['task_2'] = LlmTask(
+        id: 'task_2',
+        feature: 'chat',
+        modelId: 'm',
+        status: LlmTaskStatus.queued,
+        startTime: DateTime(2026, 1, 1),
+      ).toJson();
+      box.store['task_3'] = LlmTask(
+        id: 'task_3',
+        feature: 'chat',
+        modelId: 'm',
+        status: LlmTaskStatus.done,
+        startTime: DateTime(2026, 1, 1),
+      ).toJson();
+
+      final restored = LlmTaskManager(box: box);
+      await restored.init();
+
+      expect(restored.activeTasks, isEmpty,
+          reason: 'ghost running/queued tasks must not survive a restart');
+      final interrupted = restored.tasks
+          .where((t) => t.status == LlmTaskStatus.failed)
+          .toList();
+      expect(interrupted.map((t) => t.id).toSet(), {'task_1', 'task_2'});
+      expect(
+        interrupted.every((t) => t.error == 'Interrupted by app restart'),
+        isTrue,
+      );
+      // #2428: settling the interrupted task must keep the usage it
+      // already recorded instead of discarding it.
+      final interruptedTask1 =
+          interrupted.firstWhere((t) => t.id == 'task_1');
+      expect(interruptedTask1.tokensUsed, 480);
+      expect(interruptedTask1.estimatedCost, 0.012);
+      expect(interruptedTask1.endTime, isNotNull);
+      // The reconciliation is persisted: a second restart must not see the
+      // ghosts again.
+      expect((box.store['task_1'] as Map)['status'], 'failed');
+      expect((box.store['task_1'] as Map)['tokensUsed'], 480);
+      expect((box.store['task_1'] as Map)['estimatedCost'], 0.012);
+      expect((box.store['task_2'] as Map)['status'], 'failed');
+      expect((box.store['task_3'] as Map)['status'], 'done');
+
+      final secondRestart = LlmTaskManager(box: box);
+      await secondRestart.init();
+      expect(secondRestart.activeTasks, isEmpty);
+      expect(
+        secondRestart.tasks.where((t) => t.status == LlmTaskStatus.failed),
+        hasLength(2),
+      );
+    });
+
+    // #2429: one malformed persisted entry must not abort the restore of
+    // the others, and the next save must not rewrite a truncated history.
+    test(
+        'malformed persisted entry is skipped and valid history survives the next save (#2429)',
+        () async {
+      final lines = <String?>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) => lines.add(message);
+      addTearDown(() => debugPrint = originalDebugPrint);
+
+      final box = _RecordingBox();
+      box.store['task_1'] = LlmTask(
+        id: 'task_1',
+        feature: 'chat',
+        modelId: 'm',
+        status: LlmTaskStatus.done,
+        startTime: DateTime(2026, 1, 1),
+        tokensUsed: 10,
+      ).toJson();
+      // Partial write from an aborted save: no modelId/startTime.
+      box.store['task_2'] = <String, dynamic>{
+        'id': 'task_2',
+        'feature': 'chat',
+      };
+      box.store['task_3'] = LlmTask(
+        id: 'task_3',
+        feature: 'chat',
+        modelId: 'm',
+        status: LlmTaskStatus.done,
+        startTime: DateTime(2026, 1, 1),
+        tokensUsed: 20,
+      ).toJson();
+
+      final manager = LlmTaskManager(box: box);
+      await manager.init();
+
+      expect(
+        manager.tasks.map((t) => t.id),
+        containsAll(<String>['task_1', 'task_3']),
+      );
+      expect(manager.tasks.any((t) => t.id == 'task_2'), isFalse);
+      expect(
+        lines.where((l) =>
+            l != null &&
+            l.contains('[W][LlmTaskManager]') &&
+            l.contains('malformed')),
+        isNotEmpty,
+        reason: 'a skipped entry must be logged',
+      );
+
+      final newId = manager.createTask(feature: 'chat', modelId: 'm');
+      await manager.persistenceComplete;
+
+      expect(
+        box.store.keys,
+        containsAll(<String>['task_1', 'task_3', newId]),
+      );
+      expect(box.store.length, 3,
+          reason: 'the next save must keep every restored task');
+    });
+
+    // #2429: a box that fails mid-read must leave the persisted history
+    // untouched instead of being overwritten by the partial restore.
+    test(
+        'init never throws on an unreadable box and never persists a partial restore (#2429)',
+        () async {
+      final box = _RecordingBox()..failOnValues = true;
+      box.store['task_1'] = LlmTask(
+        id: 'task_1',
+        feature: 'chat',
+        modelId: 'm',
+        status: LlmTaskStatus.done,
+        startTime: DateTime(2026, 1, 1),
+      ).toJson();
+
+      final manager = LlmTaskManager(box: box);
+      await expectLater(manager.init(), completes);
+      expect(manager.tasks, isEmpty);
+
+      manager.createTask(feature: 'chat', modelId: 'm');
+      await manager.persistenceComplete;
+
+      expect(box.store.keys, <dynamic>['task_1'],
+          reason: 'the unread history must not be cleared by a later save');
+    });
+
+    // #2170: _saveToBox must iterate a snapshot, not the live list, so a
+    // create+prune during one of its awaits cannot skip a surviving task.
+    test('a mutation during an in-progress save cannot skip a task (#2170)',
+        () async {
+      final box = _RecordingBox();
+      // Seed over the retention cap so the mid-save createTask prunes.
+      for (var i = 1; i <= 1001; i++) {
+        box.store['task_$i'] = LlmTask(
+          id: 'task_$i',
+          feature: 'seed',
+          modelId: 'm',
+          status: LlmTaskStatus.done,
+          startTime: DateTime(2026, 1, 1),
+        ).toJson();
+      }
+      final racing = LlmTaskManager(box: box);
+      await racing.init();
+      expect(racing.tasks, hasLength(1001));
+
+      var mutated = false;
+      String? lateTaskId;
+      box.onPut = (_) {
+        if (mutated) return;
+        mutated = true;
+        // Runs between two `await box.put(...)` calls of the save loop:
+        // appending makes the list grow, pruning removes index 0, so an
+        // iterator over the live list skips the element shifted into 0.
+        lateTaskId = racing.createTask(feature: 'late', modelId: 'm');
+      };
+
+      // createTask prunes (1002 -> 1001) and schedules the save.
+      racing.createTask(feature: 'trigger', modelId: 'm');
+      // First await covers the save that was scheduled before it; the mid-save
+      // mutation scheduled a second one, so await the chain again to let the
+      // repair save start (and capture the first save's box contents).
+      await racing.persistenceComplete;
+      await racing.persistenceComplete;
+
+      final writtenByFirstSave = box.storeAtSecondClear;
+      expect(writtenByFirstSave, isNotNull,
+          reason: 'the second save must have started');
+      // The task created mid-save is legitimately written by the repair save,
+      // not the first one; every task that existed when the first save started
+      // and survived its mutation must already be on disk.
+      final expectedInFirstSave =
+          racing.tasks.where((t) => t.id != lateTaskId).toList();
+      expect(expectedInFirstSave, isNotEmpty);
+      for (final task in expectedInFirstSave) {
+        expect(
+          writtenByFirstSave!.containsKey(task.id),
+          isTrue,
+          reason: 'task ${task.id} survived in memory but was skipped '
+              'by the in-progress save',
+        );
+      }
+    });
   });
+}
+
+/// Hand-written fake Hive box for the task-manager save/reconcile tests.
+///
+/// [put] records every write and lets the test run code exactly between two
+/// of the save loop's awaits; [clear] captures the box contents when the
+/// second save starts, so a test can inspect what the first save wrote
+/// before the repair save overwrites it.
+class _RecordingBox implements Box<dynamic> {
+  final Map<dynamic, dynamic> store = {};
+  void Function(int putNumber)? onPut;
+  Map<dynamic, dynamic>? storeAtSecondClear;
+  int _putsSinceClear = 0;
+  int _clears = 0;
+
+  /// When true, reading [values] (as `_loadFromBox` does) throws, simulating
+  /// a box whose stored frames cannot be read.
+  bool failOnValues = false;
+
+  @override
+  String get name => 'recording-box';
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  String? get path => null;
+
+  @override
+  bool get lazy => false;
+
+  @override
+  Iterable<dynamic> get keys => store.keys;
+
+  @override
+  int get length => store.length;
+
+  @override
+  bool get isEmpty => store.isEmpty;
+
+  @override
+  bool get isNotEmpty => store.isNotEmpty;
+
+  @override
+  dynamic keyAt(int index) => store.keys.elementAt(index);
+
+  @override
+  Stream<BoxEvent> watch({dynamic key}) => const Stream<BoxEvent>.empty();
+
+  @override
+  bool containsKey(dynamic key) => store.containsKey(key);
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    _putsSinceClear++;
+    store[key] = value;
+    onPut?.call(_putsSinceClear);
+  }
+
+  @override
+  Future<int> clear() async {
+    _clears++;
+    if (_clears == 2) {
+      storeAtSecondClear = Map<dynamic, dynamic>.of(store);
+    }
+    final removed = store.length;
+    store.clear();
+    _putsSinceClear = 0;
+    return removed;
+  }
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) =>
+      store[key] ?? defaultValue;
+
+  @override
+  dynamic getAt(int index) => store.values.elementAt(index);
+
+  @override
+  Iterable<dynamic> get values {
+    if (failOnValues) throw StateError('box frames are unreadable');
+    return store.values;
+  }
+
+  @override
+  Iterable<dynamic> valuesBetween({dynamic startKey, dynamic endKey}) =>
+      const [];
+
+  @override
+  Map<dynamic, dynamic> toMap() => Map<dynamic, dynamic>.of(store);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

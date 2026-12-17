@@ -4,9 +4,10 @@ import 'package:studyking/core/providers/llm_providers.dart'
 import 'package:studyking/core/providers/prep_budget_providers.dart'
     show
         preparationGateProvider,
-        prepBudgetServiceProvider,
         prepBudgetSettingsProvider;
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
+import 'package:studyking/core/services/prep_budget.dart'
+    show PrepBudget, PrepBudgetService;
 
 /// The single off-period preparation queue (Vision Next-Term §4.1–§4.3).
 ///
@@ -23,8 +24,14 @@ import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 /// deferred work was invisible (issue: prep-deferred-jobs-invisible-in-portal).
 ///
 /// Quiet-hours and per-subject opt-in predicates come from the persisted
-/// [PrepBudget], and [PrepBudgetService] is injected so the executor can defer
+/// [PrepBudget], and a [PrepBudgetService] is injected so the executor can defer
 /// over-budget prep before creating a parent `LlmTask` (§4.2/§4.4).
+///
+/// The executor is created ONCE per container lifetime: budget edits update it
+/// in place via [IdleExecutor.updatePrepBudget] (through `ref.listen`) instead
+/// of rebuilding it. Rebuilding disposed the running executor while its
+/// in-flight task was still awaiting, and the fresh executor restored the
+/// same persisted task as re-runnable — executing it twice (issue #574).
 ///
 /// Per-subject opt-in uses the reactive [preparationGateProvider] so that when
 /// the budget loads asynchronously the gate predicates update automatically —
@@ -33,22 +40,37 @@ import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 final idleExecutorProvider = Provider<IdleExecutor>((ref) {
   final taskManager = ref.watch(llmTaskManagerProvider);
   final systemMonitor = ref.watch(systemMonitorServiceProvider);
-  final prepBudget = ref.read(prepBudgetSettingsProvider);
-  final prepBudgetService = ref.watch(prepBudgetServiceProvider);
   final usageMeter = ref.watch(llmUsageMeterProvider);
   final gate = ref.watch(preparationGateProvider);
+  final initialBudget = ref.read(prepBudgetSettingsProvider);
   final executor = IdleExecutor(
     llmTaskManager: taskManager,
     studentId: 'default',
     systemMonitor: systemMonitor,
-    shouldDeferForQuietHours: (now) => prepBudget.shouldDeferForQuietHours(now),
+    shouldDeferForQuietHours: initialBudget.shouldDeferForQuietHours,
     isPrepEnabledForSubject: null, // Use reactive gate instead of capture-by-construction
     preparationGate: gate,
     usageMeter: usageMeter,
-    prepBudgetService: prepBudgetService,
+    prepBudgetService: PrepBudgetService(
+      meter: usageMeter,
+      budget: initialBudget,
+    ),
   );
+  // Portal Retry must re-run the idle prep that failed instead of queueing a
+  // dead LlmTask nobody starts (#2127): the executor owns the mapping from a
+  // failed parent task back to its IdleTask via LlmTask.sourceId.
+  taskManager.onRetry = executor.retryOwnedTask;
+  // Push budget edits into the live executor; never rebuild it (issue #574).
+  ref.listen<PrepBudget>(prepBudgetSettingsProvider, (_, next) {
+    executor.updatePrepBudget(next);
+  });
   executor.init();
   executor.startIdleMonitoring();
-  ref.onDispose(executor.dispose);
+  ref.onDispose(() {
+    if (taskManager.onRetry == executor.retryOwnedTask) {
+      taskManager.onRetry = null;
+    }
+    executor.dispose();
+  });
   return executor;
 });

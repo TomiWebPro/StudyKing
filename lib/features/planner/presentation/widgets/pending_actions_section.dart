@@ -1,15 +1,39 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'pending_action_card.dart';
 import '../../../../../l10n/generated/app_localizations.dart';
 
-class PendingActionsSection extends ConsumerWidget {
+class PendingActionsSection extends ConsumerStatefulWidget {
   const PendingActionsSection({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<PendingActionsSection> createState() =>
+      _PendingActionsSectionState();
+}
+
+class _PendingActionsSectionState extends ConsumerState<PendingActionsSection> {
+  /// Ids whose accept call is in flight; their buttons stay disabled
+  /// until the call settles so a double tap cannot execute twice.
+  final Set<String> _acceptingIds = {};
+
+  Future<void> _accept(PendingActionModel action, AppLocalizations l10n) async {
+    if (!_acceptingIds.add(action.id)) return;
+    setState(() {});
+    try {
+      await ref
+          .read(plannerProvider.notifier)
+          .acceptPendingAction(action.id, l10n);
+    } finally {
+      _acceptingIds.remove(action.id);
+      if (mounted) setState(() {});
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final state = ref.watch(plannerProvider);
     final actions = state.pendingActions;
@@ -31,9 +55,8 @@ class PendingActionsSection extends ConsumerWidget {
           const SizedBox(height: 8),
           ...actions.map((action) => PendingActionCard(
                 action: action,
-                onAccept: () => ref
-                    .read(plannerProvider.notifier)
-                    .acceptPendingAction(action.id, l10n),
+                isAccepting: _acceptingIds.contains(action.id),
+                onAccept: () => _accept(action, l10n),
                 onDismiss: () => ref
                     .read(plannerProvider.notifier)
                     .dismissPendingAction(action.id, l10n),

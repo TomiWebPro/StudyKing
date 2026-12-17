@@ -114,7 +114,7 @@ void main() {
         expect(tone, isNot(colors.error));
         expect(AppTheme.masteryColor(score, context), tone);
         expect(AppTheme.urgencyColor(1 - score, context), tone);
-        expect(AppTheme.priorityColor(1 + 2 * (1 - score), context), tone);
+        expect(AppTheme.priorityColor(10 * (1 - score), context), tone);
         for (final surface in [colors.surface, colors.surfaceContainerHighest]) {
           final levels = [tone.computeLuminance(), surface.computeLuminance()]..sort();
           expect((levels.last + .05) / (levels.first + .05), greaterThanOrEqualTo(3));
@@ -340,79 +340,75 @@ void main() {
   });
 
   group('AppTheme.priorityColor', () {
-    testWidgets('returns warning for priority > 2.0', (tester) async {
-      late Color result;
+    testWidgets('maps the 0–10 priority domain onto the urgency ramp', (tester) async {
+      late BuildContext context;
       await tester.pumpWidget(
         MaterialApp(
           home: Builder(
-            builder: (context) {
-              result = AppTheme.priorityColor(3.0, context);
+            builder: (ctx) {
+              context = ctx;
               return const SizedBox.shrink();
             },
           ),
         ),
       );
-      expect(result, const Color(0xFF834600));
+      final colors = Theme.of(context).colorScheme;
+
+      // 0–2 is the calm end (>= 80% remaining), 3–4 developing, 5–10 urgent.
+      expect(AppTheme.priorityColor(0, context), colors.primary);
+      expect(AppTheme.priorityColor(1, context), colors.primary);
+      expect(AppTheme.priorityColor(2, context), colors.primary);
+      expect(AppTheme.priorityColor(3, context), colors.tertiary);
+      expect(AppTheme.priorityColor(4, context), colors.tertiary);
+      expect(AppTheme.priorityColor(5, context), AppTheme.progressColor(0.5, context));
+      expect(AppTheme.priorityColor(10, context), AppTheme.progressColor(0.0, context));
     });
 
-    testWidgets('returns tertiary for priority 1.5', (tester) async {
-      late Color result;
+    testWidgets('urgency is monotonic across the documented domain', (tester) async {
+      late BuildContext context;
       await tester.pumpWidget(
         MaterialApp(
           home: Builder(
-            builder: (context) {
-              result = AppTheme.priorityColor(1.5, context);
+            builder: (ctx) {
+              context = ctx;
               return const SizedBox.shrink();
             },
           ),
         ),
       );
-      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.tertiary);
+      final colors = Theme.of(context).colorScheme;
+      int rank(Color color) {
+        if (color == colors.primary) return 0;
+        if (color == colors.tertiary) return 1;
+        return 2; // warning tone
+      }
+
+      var previousRank = -1;
+      for (var priority = 0.0; priority <= 10.0; priority += 0.5) {
+        final currentRank = rank(AppTheme.priorityColor(priority, context));
+        expect(
+          currentRank,
+          greaterThanOrEqualTo(previousRank),
+          reason: 'urgency must not decrease as priority rises (priority $priority)',
+        );
+        previousRank = currentRank;
+      }
     });
 
-    testWidgets('returns primary for priority 1.0 (not > 1.0)', (tester) async {
-      late Color result;
+    testWidgets('clamps priorities outside the 0–10 domain', (tester) async {
+      late BuildContext context;
       await tester.pumpWidget(
         MaterialApp(
           home: Builder(
-            builder: (context) {
-              result = AppTheme.priorityColor(1.0, context);
+            builder: (ctx) {
+              context = ctx;
               return const SizedBox.shrink();
             },
           ),
         ),
       );
-      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.primary);
-    });
-
-    testWidgets('returns primary for priority 0.9', (tester) async {
-      late Color result;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (context) {
-              result = AppTheme.priorityColor(0.9, context);
-              return const SizedBox.shrink();
-            },
-          ),
-        ),
-      );
-      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.primary);
-    });
-
-    testWidgets('returns primary for priority 0', (tester) async {
-      late Color result;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (context) {
-              result = AppTheme.priorityColor(0, context);
-              return const SizedBox.shrink();
-            },
-          ),
-        ),
-      );
-      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.primary);
+      expect(AppTheme.priorityColor(-5, context), AppTheme.priorityColor(0, context));
+      expect(AppTheme.priorityColor(15, context), AppTheme.priorityColor(10, context));
     });
   });
 
@@ -506,13 +502,52 @@ void main() {
         ),
       );
 
-      expect(normalStyle.minimumSize?.resolve({}), const Size(0, 0));
-      expect(largeStyle.minimumSize?.resolve({}), const Size(48, 48));
+      expect(normalStyle.minimumSize?.resolve({}), const Size(48, 48));
+      expect(largeStyle.minimumSize?.resolve({}), const Size(56, 56));
+    });
+
+    testWidgets('omitted flag reads large-touch-targets from the theme extension (#771)', (tester) async {
+      late ButtonStyle largeThemeStyle;
+      late ButtonStyle defaultThemeStyle;
+      late ButtonStyle explicitFalseStyle;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme(largeTouchTargets: true),
+          home: Builder(
+            builder: (context) {
+              // No explicit flag: call sites that omit it (all destructive
+              // dialogs) must still get the enlarged target from the theme.
+              largeThemeStyle = AppTheme.destructiveButtonStyle(context);
+              explicitFalseStyle = AppTheme.destructiveButtonStyle(context, largeTouchTargets: false);
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme(),
+          home: Builder(
+            builder: (context) {
+              defaultThemeStyle = AppTheme.destructiveButtonStyle(context);
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      // MaterialApp animates theme changes (AnimatedTheme); settle so the
+      // extension lerps to the default-theme value before asserting.
+      await tester.pumpAndSettle();
+
+      expect(largeThemeStyle.minimumSize?.resolve({}), const Size(56, 56));
+      expect(defaultThemeStyle.minimumSize?.resolve({}), const Size(48, 48));
+      expect(explicitFalseStyle.minimumSize?.resolve({}), const Size(48, 48),
+          reason: 'explicit false overrides the theme extension');
     });
   });
 
   group('AppTheme.statusColor', () {
-    testWidgets('running returns primary', (tester) async {
+    testWidgets('running returns secondary', (tester) async {
       late Color result;
       await tester.pumpWidget(
         MaterialApp(
@@ -524,7 +559,7 @@ void main() {
           ),
         ),
       );
-      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.primary);
+      expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.secondary);
     });
 
     testWidgets('done returns primary', (tester) async {
@@ -585,6 +620,96 @@ void main() {
         ),
       );
       expect(result, Theme.of(tester.element(find.byType(SizedBox))).colorScheme.onSurfaceVariant);
+    });
+
+    testWidgets('all five statuses resolve distinct colours', (tester) async {
+      for (final theme in [
+        AppTheme.lightTheme(),
+        AppTheme.darkTheme(),
+        AppTheme.highContrastLightTheme(),
+        AppTheme.highContrastDarkTheme(),
+      ]) {
+        late Map<LlmTaskStatus, Color> colors;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: Builder(
+              builder: (context) {
+                colors = {
+                  for (final status in LlmTaskStatus.values)
+                    status: AppTheme.statusColor(status, context),
+                };
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        );
+        expect(
+          colors.values.toSet(),
+          hasLength(LlmTaskStatus.values.length),
+          reason: 'two statuses share a colour in '
+              '${theme.brightness} theme: $colors',
+        );
+      }
+    });
+  });
+
+  group('AppTheme tab bar', () {
+    double contrastRatio(Color a, Color b) {
+      final la = a.computeLuminance() + 0.05;
+      final lb = b.computeLuminance() + 0.05;
+      return la > lb ? la / lb : lb / la;
+    }
+
+    testWidgets('selected tab label and icon contrast with the indicator', (
+      tester,
+    ) async {
+      for (final theme in [
+        AppTheme.lightTheme(),
+        AppTheme.darkTheme(),
+        AppTheme.highContrastLightTheme(),
+        AppTheme.highContrastDarkTheme(),
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: DefaultTabController(
+              length: 2,
+              child: Scaffold(
+                body: TabBar(
+                  tabs: const [
+                    Tab(icon: Icon(Icons.book), text: 'First'),
+                    Tab(text: 'Second'),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final indicator =
+            (theme.tabBarTheme.indicator! as BoxDecoration).color!;
+        final labelColor = DefaultTextStyle.of(
+          tester.element(find.text('First')),
+        ).style.color;
+        final iconColor = IconTheme.of(
+          tester.element(find.byIcon(Icons.book)),
+        ).color;
+
+        expect(labelColor, theme.colorScheme.onPrimary, reason: '$theme');
+        expect(iconColor, theme.colorScheme.onPrimary, reason: '$theme');
+        expect(
+          contrastRatio(labelColor!, indicator),
+          greaterThanOrEqualTo(4.5),
+          reason: 'selected label sits on its own indicator colour in $theme',
+        );
+        expect(
+          contrastRatio(iconColor!, indicator),
+          greaterThanOrEqualTo(4.5),
+          reason: 'selected icon sits on its own indicator colour in $theme',
+        );
+      }
     });
   });
 
@@ -980,7 +1105,7 @@ void main() {
   });
 
   group('AppTheme largeTouchTargets', () {
-    testWidgets('large elevated button has minimumSize 48', (
+    testWidgets('large elevated button has minimumSize 56', (
       WidgetTester tester,
     ) async {
       late ThemeData theme;
@@ -1004,7 +1129,7 @@ void main() {
       );
 
       final style = theme.elevatedButtonTheme.style!;
-      expect(style.minimumSize?.resolve({}), const Size(48, 48));
+      expect(style.minimumSize?.resolve({}), const Size(56, 56));
     });
 
     testWidgets('large filled button has minimumSize 48', (
@@ -1046,6 +1171,40 @@ void main() {
 
       expect(find.byType(OutlinedButton), findsOneWidget);
     });
+
+    // Separate tests per mode: re-pumping MaterialApp with a new theme
+    // animates between themes (AnimatedTheme), which makes the measured
+    // slider height depend on animation progress.
+    for (final (large, minHeight) in [(false, 48.0), (true, 56.0)]) {
+      testWidgets(
+          'slider hit height is at least ${minHeight}dp '
+          'when largeTouchTargets=$large (#995)', (tester) async {
+        final theme = AppTheme.lightTheme(largeTouchTargets: large);
+        // The visual thumb stays small; only the overlay (touch target)
+        // grows so _RenderSlider's preferred height meets the minimum.
+        final thumb = theme.sliderTheme.thumbShape as RoundSliderThumbShape;
+        expect(thumb.enabledThumbRadius, 8);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: Scaffold(
+              body: Column(
+                children: [
+                  Slider(value: 0.5, onChanged: (_) {}),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final size = tester.getSize(find.byType(Slider));
+        expect(size.height, greaterThanOrEqualTo(minHeight),
+            reason: 'slider hit height ${size.height}dp is below '
+                '${minHeight}dp (largeTouchTargets=$large)');
+      });
+    }
   });
 
   group('AppTheme edge cases', () {

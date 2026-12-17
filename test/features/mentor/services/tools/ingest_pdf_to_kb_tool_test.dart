@@ -103,6 +103,13 @@ class FakeSourceRepository extends SourceRepository {
     if (createResult.isSuccess) saved.add(source);
     return createResult;
   }
+
+  @override
+  Future<Result<List<Source>>> getByStudent(String studentId) async {
+    return Result.success(
+      saved.where((source) => source.studentId == studentId).toList(),
+    );
+  }
 }
 
 /// Hand-written fake student identity so tests never open the Hive student box.
@@ -208,12 +215,56 @@ void main() {
         expect(fakeLlm.lastTaskType, equals(PrepCategory.pdfIngestion.taskTypeKey));
       });
 
-      test('handles non-JSON LLM response gracefully', () async {
+      test('reports malformed LLM JSON as failure, not empty success',
+          () async {
         final llm = FakeLlmService(Result.success('not valid json'));
         final tool = IngestPdfToKbTool(llmService: llm, modelId: 'test');
         final result = await tool.execute({'textContent': 'some content'});
-        expect(result['success'], isTrue);
+        expect(result['success'], isFalse);
         expect(result['chunkCount'], 0);
+        expect(result['error'], contains('unparseable'));
+      });
+
+      test('reports a non-list LLM response as failure', () async {
+        final llm = FakeLlmService(
+          Result.success('{"heading":"Section 1","content":"body"}'),
+        );
+        final tool = IngestPdfToKbTool(llmService: llm, modelId: 'test');
+        final result = await tool.execute({'textContent': 'some content'});
+        expect(result['success'], isFalse);
+        expect(result['chunkCount'], 0);
+        expect(result['error'], contains('unparseable'));
+      });
+
+      test('reports zero usable chunks as failure', () async {
+        final llm = FakeLlmService(Result.success('[]'));
+        final tool = IngestPdfToKbTool(llmService: llm, modelId: 'test');
+        final result = await tool.execute({'textContent': 'some content'});
+        expect(result['success'], isFalse);
+        expect(result['chunkCount'], 0);
+        expect(result['error'], contains('no usable chunks'));
+      });
+
+      test('fails the LlmTask and persists nothing on malformed JSON',
+          () async {
+        final llm = FakeLlmService(Result.success('[{"heading":'));
+        final tm = LlmTaskManager();
+        final tool = IngestPdfToKbTool(
+          llmService: llm,
+          modelId: 'test',
+          taskManager: tm,
+        );
+        final result = await tool.execute({'textContent': 'some content'});
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('unparseable'));
+        expect(
+          tm.tasks.any((t) => t.status == LlmTaskStatus.failed),
+          isTrue,
+        );
+        expect(
+          tm.tasks.any((t) => t.status == LlmTaskStatus.done),
+          isFalse,
+        );
       });
     });
 
@@ -277,9 +328,13 @@ void main() {
         );
         final result = await tool.execute({'textContent': 'content'});
         expect(result['success'], isFalse);
-        // Task should be completed (the service returns failure, not throw)
-        // but the task tracking still happens.
-        expect(tm.tasks.any((t) => t.status == LlmTaskStatus.done), isTrue);
+        expect(result['error'], contains('API error'));
+        // A failed LLM call must fail the task, not complete it.
+        expect(
+          tm.tasks.any((t) => t.status == LlmTaskStatus.failed),
+          isTrue,
+        );
+        expect(tm.tasks.any((t) => t.status == LlmTaskStatus.done), isFalse);
       });
     });
 
@@ -483,12 +538,38 @@ void main() {
         expect(source.extractionMethod, 'agent_kb_parse');
         expect(source.extractedText, contains('Content of section 1'));
 
-        final chunks = SourceChunk.parse(source.chunks);
+        final chunks = SourceChunk.parse(source.chunks).chunks;
         expect(chunks, hasLength(2));
         expect(chunks.first.heading, 'Section 1');
         // `SourceRepository.searchChunks` matches chunk text by substring, so
         // this proves the persisted material is retrievable by the mentor.
         expect(chunks.first.text, contains('Content of section 1'));
+      });
+
+      test('re-ingesting identical text reuses the existing source id',
+          () async {
+        final tool = IngestPdfToKbTool(
+          llmService: fakeLlm,
+          modelId: 'test',
+          sourceRepository: repo,
+          studentIdService: studentIds,
+        );
+
+        final first = await tool.execute({
+          'textContent': 'Organic chemistry notes',
+          'subjectId': 'chem',
+        });
+        final second = await tool.execute({
+          'textContent': 'Organic chemistry notes',
+          'subjectId': 'chem',
+        });
+
+        expect(first['success'], isTrue);
+        expect(second['success'], isTrue);
+        expect(second['sourceId'], first['sourceId'],
+            reason: 'the duplicate must resolve to the already-ingested source');
+        expect(repo.saved, hasLength(1),
+            reason: 'identical text must not create a second source');
       });
 
       test('derives the title from the first heading when none is supplied',
@@ -556,7 +637,8 @@ void main() {
 
         final result = await tool.execute({'textContent': 'Organic chemistry'});
 
-        expect(result['success'], isTrue);
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('unparseable'));
         expect(result['chunkCount'], 0);
         expect(result['sourceId'], '');
         expect(repo.saved, isEmpty);

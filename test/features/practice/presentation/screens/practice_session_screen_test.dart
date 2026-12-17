@@ -20,12 +20,16 @@ import 'package:studyking/core/providers/service_providers.dart' show studentIdS
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
 import 'package:studyking/features/practice/presentation/screens/practice_session_screen.dart';
+import 'package:studyking/features/practice/presentation/screens/practice_results_screen.dart';
+import 'package:studyking/features/practice/services/mistake_review_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
+import '../../../../helpers/fakes.dart' as global_fakes;
 import '../shared_test_helpers.dart';
 
 final _l10n = AppLocalizationsEn();
@@ -42,6 +46,23 @@ class _ControllableQuestionRepository extends QuestionRepository {
       _completer.future;
 }
 
+/// Fails [getBySubject] for its first [failures] calls, then succeeds,
+/// counting calls so a test can prove the retry re-ran the read (#1659).
+class _FlakyQuestionRepository extends QuestionRepository {
+  _FlakyQuestionRepository({required this.failures, required this.questions});
+
+  final int failures;
+  final List<Question> questions;
+  int calls = 0;
+
+  @override
+  Future<Result<List<Question>>> getBySubject(String subjectId) async {
+    calls++;
+    if (calls <= failures) return Result.failure('Load error');
+    return Result.success(questions);
+  }
+}
+
 class _SessionTopics extends FakeTopicRepository {
   @override
   Future<Result<List<Topic>>> getBySubject(String subjectId) async {
@@ -56,6 +77,57 @@ class _SessionTopics extends FakeTopicRepository {
         ),
     ]);
   }
+}
+
+/// Topic box that refuses to open, so [TopicRepository.init] returns a
+/// [Result.failure] instead of throwing (#2108).
+class _FailingTopicsInit extends FakeTopicRepository {
+  @override
+  Future<Result<void>> init() async => Result.failure('topics box unavailable');
+}
+
+/// Topic read that fails with a [Result.failure] (never throws) (#2108).
+class _FailingTopics extends FakeTopicRepository {
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async =>
+      Result.failure('topics read failed');
+}
+
+/// Source read that fails with a [Result.failure] (never throws) (#2108).
+class _FailingSources extends FakeSourceRepository {
+  @override
+  Future<Result<List<Source>>> getAll() async =>
+      Result.failure('sources read failed');
+}
+
+/// Source read with one source for the session subject, so a test can prove a
+/// failing topic repository does not discard the loaded sources (#2108).
+class _SessionSources extends FakeSourceRepository {
+  @override
+  Future<Result<List<Source>>> getAll() async => Result.success([
+        Source(
+          id: 's1',
+          title: 'Source One',
+          type: SourceType.pdf,
+          subjectId: 'subject-a',
+        ),
+      ]);
+}
+
+/// Returns one reviewable mistake so the mistake-review sheet is shown
+/// on completion (#2565).
+class _OneMistakeReviewService extends FakeMistakeReviewService {
+  _OneMistakeReviewService(this.mistake);
+
+  final MistakeEntry mistake;
+
+  @override
+  Future<Result<List<MistakeEntry>>> getMistakesFromSession({
+    required String studentId,
+    required String subjectId,
+    DateTime? after,
+  }) async =>
+      Result.success([mistake]);
 }
 
 void main() {
@@ -89,6 +161,110 @@ void main() {
     await tester.tap(find.text('Topic a').last);
     await tester.pumpAndSettle();
     expect(topic().value, 'a');
+  });
+
+  group('create question dialog topics/sources load (#2108)', () {
+    Future<void> openCreateDialog(
+      WidgetTester tester, {
+      FakeTopicRepository? topicRepo,
+      FakeSourceRepository? sourceRepo,
+    }) async {
+      await tester.pumpWidget(sessionAppWithRepo(
+        result: FakeQuestionRepository(Result.success([
+          question(
+            id: 'q1',
+            text: 'Q1',
+            type: QuestionType.singleChoice,
+            markschemeText: 'a',
+            options: ['a', 'b'],
+          ),
+        ])),
+        topicRepo: topicRepo,
+        sourceRepo: sourceRepo,
+      ));
+      await tester.tap(find.text('Open Session'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip(_l10n.createQuestion));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('successful loads still populate topics and sources',
+        (tester) async {
+      await openCreateDialog(
+        tester,
+        topicRepo: _SessionTopics(),
+        sourceRepo: _SessionSources(),
+      );
+
+      final dialog = find.byType(AlertDialog);
+      expect(dialog, findsOneWidget);
+      expect(find.text(_l10n.sources), findsOneWidget);
+      final topicField = find.descendant(
+        of: dialog,
+        matching: find.byType(DropdownButton<String>),
+      ).at(1);
+      expect(
+        tester.widget<DropdownButton<String>>(topicField).items!.map((i) => i.value),
+        contains('a'),
+      );
+    });
+
+    testWidgets('failing reads log and keep the dialog lists unchanged',
+        (tester) async {
+      final logs = <String>[];
+      final original = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      try {
+        await openCreateDialog(
+          tester,
+          topicRepo: _FailingTopics(),
+          sourceRepo: _FailingSources(),
+        );
+
+        // The dialog still opens, nothing was overwritten with garbage and
+        // no source section is offered from the failed read.
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(find.text(_l10n.sources), findsNothing);
+        expect(
+          logs.where((l) => l.contains('Failed to load topics for create dialog')),
+          isNotEmpty,
+        );
+        expect(
+          logs.where((l) => l.contains('Failed to load sources for create dialog')),
+          isNotEmpty,
+        );
+      } finally {
+        debugPrint = original;
+      }
+    });
+
+    testWidgets('a failed topic init is logged and does not discard sources',
+        (tester) async {
+      final logs = <String>[];
+      final original = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      try {
+        await openCreateDialog(
+          tester,
+          topicRepo: _FailingTopicsInit(),
+          sourceRepo: _SessionSources(),
+        );
+
+        expect(
+          logs.where((l) =>
+              l.contains('Failed to initialize topic repository for create dialog')),
+          isNotEmpty,
+        );
+        // The source read succeeded independently and is still offered.
+        expect(find.text(_l10n.sources), findsOneWidget);
+      } finally {
+        debugPrint = original;
+      }
+    });
   });
 
   group('PracticeSessionScreen', () {
@@ -635,13 +811,38 @@ void main() {
         expect(find.text(_l10n.noQuestionsAvailable), findsOneWidget);
       });
 
-      testWidgets('shows no-questions dialog on load failure', (tester) async {
-        await tester.pumpWidget(sessionApp(result: Result.failure('Load error')));
+      testWidgets('shows error with retry on load failure, not no-questions dialog', (tester) async {
+        final repo = _FlakyQuestionRepository(
+          failures: 1,
+          questions: [
+            question(id: 'q1', text: 'Q1', type: QuestionType.typedAnswer, markschemeText: 'a'),
+          ],
+        );
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.failure('Load error'),
+          questionRepository: repo,
+        ));
         await tester.tap(find.text('Open Session'));
+        await tester.pump();
+        // Let the error snackbar finish animating in before tapping it.
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 500));
+
+        // #1659: a failed read is an error, not an empty bank. The
+        // snackbar is rendered by every mounted scaffold (home + pushed
+        // session), so match at least one.
+        expect(find.text(_l10n.noQuestionsAvailable), findsNothing);
+        expect(find.text(_l10n.errorUnexpected), findsWidgets);
+        final retryButton = find.text(_l10n.retry);
+        expect(retryButton, findsWidgets);
+
+        await tester.tap(retryButton.last);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
 
-        expect(find.text(_l10n.noQuestionsAvailable), findsOneWidget);
+        expect(repo.calls, 2);
+        expect(find.text('Q1'), findsOneWidget);
       });
     });
 
@@ -775,6 +976,39 @@ void main() {
 
         expect(find.text('First question'), findsOneWidget);
       });
+
+      testWidgets('previous is disabled on question 1 and enabled afterwards (#2568)', (tester) async {
+        final questions = [
+          question(id: 'q1', text: 'First question', type: QuestionType.typedAnswer, markschemeText: 'a'),
+          question(id: 'q2', text: 'Second question', type: QuestionType.typedAnswer, markschemeText: 'b'),
+        ];
+
+        await tester.pumpWidget(sessionApp(result: Result.success(questions)));
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        ElevatedButton previousButton() => tester.widget<ElevatedButton>(
+              find.widgetWithText(ElevatedButton, _l10n.previous),
+            );
+        Future<void> answer(String text) async {
+          await tester.enterText(find.byType(TextField).first, text);
+          await tester.pump();
+          await tester.ensureVisible(find.text(_l10n.submitAnswer));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(_l10n.submitAnswer));
+          await tester.pumpAndSettle();
+        }
+
+        await answer('a');
+        expect(previousButton().onPressed, isNull);
+
+        await tester.ensureVisible(find.text(_l10n.next));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.next));
+        await tester.pumpAndSettle();
+        await answer('b');
+        expect(previousButton().onPressed, isNotNull);
+      });
     });
 
     group('back navigation popscope', () {
@@ -820,7 +1054,8 @@ void main() {
         expect(find.text('Q1'), findsOneWidget);
       });
 
-      testWidgets('exit completes session and shows results without route pop', (tester) async {
+      testWidgets('exit leaves the session in one action and saves the result', (tester) async {
+        final observer = TestNavigatorObserver();
         final questions = [
           question(id: 'q1', text: 'Q1', type: QuestionType.typedAnswer, markschemeText: 'a'),
         ];
@@ -829,6 +1064,7 @@ void main() {
         await tester.pumpWidget(sessionApp(
           result: Result.success(questions),
           sessionRepo: fakeSessionRepo,
+          observer: observer,
         ));
         await tester.tap(find.text('Open Session'));
         await tester.pump();
@@ -839,16 +1075,23 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
 
         await tester.tap(find.text('Exit'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpAndSettle();
 
-        expect(find.text('Practice Complete!'), findsOneWidget);
-        expect(fakeSessionRepo.sessions.length, 1);
+        // One action: the session route is gone and the student is back
+        // on the previous screen, never parked on the inline results.
+        expect(
+          observer.poppedRoutes.where((route) => route is! DialogRoute),
+          hasLength(1),
+        );
+        expect(find.byType(PracticeSessionScreen), findsNothing);
+        expect(find.text('Open Session'), findsOneWidget);
+        expect(find.text('Practice Complete!'), findsNothing);
+        expect(fakeSessionRepo.sessions, hasLength(1));
       });
     });
 
     group('session completion and navigation', () {
-      testWidgets('completes session and pops back to previous route', (tester) async {
+      testWidgets('results stay after completion until student leaves, then back pops', (tester) async {
         final observer = TestNavigatorObserver();
         final questions = [
           question(id: 'q1', text: 'One?', type: QuestionType.typedAnswer, markschemeText: 'ok'),
@@ -882,8 +1125,76 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
 
+        // Past the old 500 ms exit delay the results screen must still
+        // be showing and the session route must not have popped.
         await tester.pump(const Duration(milliseconds: 600));
+        await tester.pumpAndSettle();
+        expect(find.text(_l10n.practiceComplete), findsOneWidget);
+        expect(observer.poppedRoutes, isEmpty);
+
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
         expect(observer.poppedRoutes.length, greaterThan(0));
+        expect(find.text('Open Session'), findsOneWidget);
+      });
+
+      testWidgets('a session with mistakes shows the results screen after the review is dismissed (#2565)', (tester) async {
+        final q1 = question(id: 'q1', text: 'Wrong one', type: QuestionType.typedAnswer, markschemeText: 'a');
+        final q2 = question(id: 'q2', text: 'Right one', type: QuestionType.typedAnswer, markschemeText: 'b');
+        final observer = TestNavigatorObserver();
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([q1, q2]),
+          observer: observer,
+          planOrchestrator: global_fakes.FakePlanAdherenceOrchestrator(),
+          mistakeReviewService: _OneMistakeReviewService(
+            MistakeEntry(question: q1, correctAnswer: 'a'),
+          ),
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        Future<void> answer(String text) async {
+          await tester.enterText(find.byType(TextField).first, text);
+          await tester.pump();
+          await tester.ensureVisible(find.text(_l10n.submitAnswer));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(_l10n.submitAnswer));
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> next() async {
+          await tester.ensureVisible(find.text(_l10n.next));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(_l10n.next));
+          await tester.pumpAndSettle();
+        }
+
+        // FakeReadinessScorer reverses the order, so the first question
+        // shown is q2 (answer 'b' correct) and the second is q1 (wrong).
+        await answer('b');
+        await next();
+        await answer('wrong');
+        await next();
+
+        // The mistake-review sheet is shown first; dismissing it must
+        // land on the inline results screen instead of popping the route.
+        expect(find.text(_l10n.reviewMistakes), findsOneWidget);
+        await tester.tap(find.text(_l10n.dismiss));
+        await tester.pumpAndSettle();
+
+        // Dismissing the sheet pops only the sheet route; the session
+        // page route must stay and render the inline results.
+        expect(
+          observer.poppedRoutes.whereType<MaterialPageRoute<void>>(),
+          isEmpty,
+        );
+        expect(find.byType(PracticeResultsScreen), findsOneWidget);
+        final results = tester.widget<PracticeResultsScreen>(
+          find.byType(PracticeResultsScreen),
+        );
+        expect(results.totalQuestions, 2);
+        expect(results.correctAnswers, 1);
       });
     });
 
@@ -1043,7 +1354,7 @@ void main() {
     });
 
     group('validation edge cases', () {
-      testWidgets('handles null markscheme gracefully', (tester) async {
+      testWidgets('refuses to record attempt for null markscheme question', (tester) async {
         final now = DateTime.now();
         final qWithNullMarkscheme = Question(
           id: 'q-null',
@@ -1070,10 +1381,13 @@ void main() {
         await tester.tap(find.text(_l10n.submitAnswer));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.incorrectFeedback), findsWidgets);
+        expect(find.byType(SnackBar), findsOneWidget);
+        expect(find.text(_l10n.somethingWentWrong), findsOneWidget);
+        expect(find.text(_l10n.incorrectFeedback), findsNothing);
+        expect(find.text(_l10n.correctFeedback), findsNothing);
       });
 
-      testWidgets('handles empty correctAnswer in markscheme', (tester) async {
+      testWidgets('refuses to record attempt for empty correctAnswer question', (tester) async {
         final now = DateTime.now();
         final qWithEmptyMarkscheme = Question(
           id: 'q-empty',
@@ -1100,7 +1414,51 @@ void main() {
         await tester.tap(find.text(_l10n.submitAnswer));
         await tester.pumpAndSettle();
 
-        expect(find.text(_l10n.incorrectFeedback), findsWidgets);
+        expect(find.byType(SnackBar), findsOneWidget);
+        expect(find.text(_l10n.somethingWentWrong), findsOneWidget);
+        expect(find.text(_l10n.incorrectFeedback), findsNothing);
+        expect(find.text(_l10n.correctFeedback), findsNothing);
+      });
+
+      testWidgets('keyless question advances to the next question instead of trapping', (tester) async {
+        final now = DateTime.now();
+        final keyless = Question(
+          id: 'q-null',
+          text: 'No markscheme',
+          type: QuestionType.typedAnswer,
+          subjectId: 'subject-a',
+          topicId: 'topic-a',
+          markscheme: null,
+          options: [],
+          createdAt: now,
+          updatedAt: now,
+        );
+        final graded = question(
+          id: 'q2',
+          text: 'Second question',
+          type: QuestionType.typedAnswer,
+          markschemeText: 'b',
+        );
+
+        // orderedQuestionIds preserves the [keyless, graded] order (the
+        // default readiness scorer reverses it).
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([keyless, graded]),
+          orderedQuestionIds: ['q-null', 'q2'],
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextField).first, 'any answer');
+        await tester.pump();
+        await tester.ensureVisible(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.submitAnswer));
+        await tester.pumpAndSettle();
+
+        // Fail open: the ungradable question must not block the session.
+        expect(find.text('Second question'), findsOneWidget);
+        expect(find.text('No markscheme'), findsNothing);
       });
     });
 
@@ -1358,7 +1716,7 @@ void main() {
         expect(find.text(_l10n.practiceComplete), findsNothing);
 
         // Second exit attempt retries the save; it succeeds this time, so
-        // the session is persisted and the results screen is shown.
+        // the session is persisted and the exit leaves in one action.
         await tester.tap(find.byType(BackButton));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
@@ -1368,7 +1726,8 @@ void main() {
         expect(sessionRepo.saveAttempts, 2);
         expect(sessionRepo.sessions.length, 1);
         expect(sessionRepo.sessions.first.subjectId, 'subject-a');
-        expect(find.text(_l10n.practiceComplete), findsOneWidget);
+        expect(find.text('Open Session'), findsOneWidget);
+        expect(find.text(_l10n.practiceComplete), findsNothing);
       });
     });
 
@@ -2169,6 +2528,7 @@ class _FailingOrderedRepo extends FakeQuestionRepository {
 
 Widget sessionAppWithRepo({
   FakeTopicRepository? topicRepo,
+  FakeSourceRepository? sourceRepo,
   required QuestionRepository result,
   String? topicId,
   int? questionCount,
@@ -2181,7 +2541,7 @@ Widget sessionAppWithRepo({
     overrides: [
       settingsProvider.overrideWith((ref) => FakeSettingsController()),
       questionRepositoryProvider.overrideWithValue(result),
-      sourceRepositoryProvider.overrideWithValue(FakeSourceRepository()),
+      sourceRepositoryProvider.overrideWithValue(sourceRepo ?? FakeSourceRepository()),
       topicRepositoryProvider.overrideWithValue(topicRepo ?? FakeTopicRepository()),
       readinessScorerProvider.overrideWithValue(FakeReadinessScorer()),
       studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),

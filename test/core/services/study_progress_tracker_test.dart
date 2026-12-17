@@ -16,6 +16,7 @@ import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
@@ -88,6 +89,15 @@ class FakeAttemptRepository extends AttemptRepository {
     _attempts.removeWhere((a) => a.id == id);
     return Result.success(null);
   }
+}
+
+class _FixedClock implements Clock {
+  final DateTime fixed;
+
+  _FixedClock(this.fixed);
+
+  @override
+  DateTime now() => fixed;
 }
 
 class FakeSessionRepository extends SessionRepository {
@@ -237,6 +247,35 @@ int _referenceIsoWeekNumber(DateTime date) {
   return week;
 }
 
+/// Minimal RFC 4180-style row parser: quoted fields keep their content
+/// verbatim, and anything between a closing quote and the next comma is
+/// appended to the field (which is exactly how the stray-space bug
+/// surfaced as `3 ` instead of `3`).
+List<String> _parseCsvRow(String line) {
+  final fields = <String>[];
+  final buffer = StringBuffer();
+  var inQuotes = false;
+  for (var i = 0; i < line.length; i++) {
+    final ch = line[i];
+    if (inQuotes) {
+      if (ch == '"') {
+        inQuotes = false;
+      } else {
+        buffer.write(ch);
+      }
+    } else if (ch == '"') {
+      inQuotes = true;
+    } else if (ch == ',') {
+      fields.add(buffer.toString());
+      buffer.clear();
+    } else {
+      buffer.write(ch);
+    }
+  }
+  fields.add(buffer.toString());
+  return fields;
+}
+
 void main() {
   late String hivePath;
 
@@ -348,6 +387,69 @@ void main() {
         final stats = await tracker.getOverallStats('student1');
 
         expect(stats.data!['dailyActivity'], equals(2));
+      });
+
+      test('week-scoped stats use the calendar week from the injected clock (#1148)',
+          () async {
+        // Wednesday 2026-06-03: the calendar week runs Mon 2026-06-01 to
+        // Mon 2026-06-08.
+        tracker = StudyProgressTracker(
+          attemptRepo: mockRepo,
+          sessionRepo: mockSessionRepo,
+          masteryService: mockMasteryService,
+          clock: _FixedClock(DateTime(2026, 6, 3, 12)),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+        mockRepo.setAttempts([
+          StudentAttempt(
+            id: 'in',
+            studentId: 'student1',
+            questionId: 'q1',
+            isCorrect: true,
+            timeSpentMs: 3600000,
+            timestamp: DateTime(2026, 6, 2, 9),
+            subjectId: 'math',
+          ),
+          // Previous Sunday: inside a rolling 7 days, outside the calendar
+          // week that started on Monday.
+          StudentAttempt(
+            id: 'out',
+            studentId: 'student1',
+            questionId: 'q2',
+            isCorrect: false,
+            timeSpentMs: 7200000,
+            timestamp: DateTime(2026, 5, 31, 23),
+            subjectId: 'math',
+          ),
+        ]);
+        mockSessionRepo.setSessions([
+          Session(
+            id: 's-in',
+            studentId: 'student1',
+            type: SessionType.focus,
+            startTime: DateTime(2026, 6, 3, 8),
+            actualDurationMs: 1800000,
+          ),
+          Session(
+            id: 's-out',
+            studentId: 'student1',
+            type: SessionType.focus,
+            startTime: DateTime(2026, 5, 31, 8),
+            actualDurationMs: 3600000,
+          ),
+        ]);
+
+        final stats = await tracker.getOverallStats('student1');
+
+        expect(stats.data!['weeklyActivity'], 1);
+        expect(stats.data!['weeklyAccuracy'], 100);
+        expect(stats.data!['weeklyStudyTimeHours'], closeTo(1.5, 1e-9));
+        // Lifetime fields still cover the whole history.
+        expect(stats.data!['accuracy'], 50);
+        expect(
+          stats.data!['totalStudyTimeHours'],
+          closeTo((3600000 + 7200000 + 1800000 + 3600000) / 3600000, 1e-9),
+        );
       });
 
       test('includes session study time in total study time', () async {
@@ -976,8 +1078,33 @@ void main() {
         final csv = await tracker.exportProgressCSV('student1');
 
         final weekStart = now.subtract(const Duration(days: 6));
-        final expectedRow = '"student1",${weekStart.year}-W${_referenceIsoWeekNumber(weekStart)},"1"';
-        expect(csv.data, contains(expectedRow));
+        final weekLabel = '${weekStart.year}-W${_referenceIsoWeekNumber(weekStart)}';
+        final trendLine = csv.data!
+            .split('\n')
+            .firstWhere((line) => line.contains(',$weekLabel,'));
+        final fields = _parseCsvRow(trendLine);
+        expect(fields[1], weekLabel);
+        // Regression (#2542): the row used to be built as `"1" ,"80%"`,
+        // so a parser read attempts as `1 ` and accuracy as a string.
+        expect(fields[2], '1');
+        expect(int.tryParse(fields[2]), isNotNull);
+        expect(int.tryParse(fields[3]), isNotNull);
+      });
+
+      test('accuracy cells are numeric, not percent strings', () async {
+        final now = DateTime.now();
+        mockRepo.setAttempts([
+          StudentAttempt(id: 'a1', studentId: 'student1', questionId: 'q1', isCorrect: true, timeSpentMs: 5000, timestamp: now, subjectId: 'math'),
+        ]);
+
+        final csv = await tracker.exportProgressCSV('student1');
+
+        final accuracyLine = csv.data!
+            .split('\n')
+            .firstWhere((line) => line.startsWith('"student1","accuracy",'));
+        final fields = _parseCsvRow(accuracyLine);
+        expect(fields[2], '100');
+        expect(fields[2], isNot(contains('%')));
       });
     });
 

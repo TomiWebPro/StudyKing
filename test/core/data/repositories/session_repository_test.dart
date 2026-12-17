@@ -6,6 +6,7 @@ import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/data/adapters/session_adapter.dart';
 
@@ -60,7 +61,7 @@ class InMemorySessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     if (_failNextOperations) return Result.failure('Simulated failure');
     final start = DateTime(date.year, date.month, date.day);
     final end = DateTime(start.year, start.month, start.day + 1);
@@ -130,24 +131,18 @@ class InMemorySessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<List<Session>>> getActive() async {
+  Future<Result<List<Session>>> getActive(String studentId) async {
     if (_failNextOperations) return Result.failure('Simulated failure');
     return Result.success(
       _store.values.where((s) => s.isActive).toList(),
     );
   }
 
-  @override
-  Future<Result<int>> getTodayDurationMs() async {
-    if (_failNextOperations) return Result.failure('Simulated failure');
-    final now = _clock.now();
-    final start = DateTime(now.year, now.month, now.day);
-    final end = DateTime(start.year, start.month, start.day + 1);
-    final today = _store.values.where((s) =>
-        !s.startTime.isBefore(start) &&
-        s.startTime.isBefore(end)).toList();
-    return Result.success(today.fold<int>(0, (sum, s) => sum + s.actualDurationMs));
-  }
+  // getTodayDurationMs is intentionally NOT overridden: the real
+  // SessionRepository implementation computes it (interval-clipped to the
+  // clock's calendar day) from getAll(), which this fake serves from _store.
+  // Keeping the fake on the real code path is what lets the regression
+  // tests below exercise running/cross-midnight sessions.
 
   @override
   Future<Result<bool>> hasSchedulingConflict({
@@ -171,12 +166,12 @@ class InMemorySessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<List<Session>>> getScheduledLessons() async {
+  Future<Result<List<Session>>> getScheduledLessons(String studentId) async {
     return Result.success(_store.values.where((s) => s.status == SessionStatus.planned).toList());
   }
 
   @override
-  Future<Result<int>> getTodaySessionCount() async {
+  Future<Result<int>> getTodaySessionCount(String studentId) async {
     if (_failNextOperations) return Result.failure('Simulated failure');
     final now = _clock.now();
     final start = DateTime(now.year, now.month, now.day);
@@ -188,7 +183,7 @@ class InMemorySessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<int>> getTodayCompletedSessionCount() async {
+  Future<Result<int>> getTodayCompletedSessionCount(String studentId) async {
     if (_failNextOperations) return Result.failure('Simulated failure');
     final now = _clock.now();
     final start = DateTime(now.year, now.month, now.day);
@@ -200,25 +195,31 @@ class InMemorySessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<int>> getWeeklyDurationMs() async {
+  Future<Result<int>> getWeeklyDurationMs({required String studentId, required SessionType? type}) async {
     if (_failNextOperations) return Result.failure('Simulated failure');
+    // Mirror of the real implementation: the calendar week (#1148).
     final now = _clock.now();
-    final weekAgo = now.subtract(const Duration(days: 7));
+    final weekStart = startOfWeek(now);
+    final weekEnd = startOfNextWeek(now);
     final total = _store.values
-        .where((s) => s.startTime.isAfter(weekAgo))
+        .where((s) =>
+            !s.startTime.isBefore(weekStart) &&
+            s.startTime.isBefore(weekEnd) &&
+            (type == null || s.type == type))
         .fold<int>(0, (sum, s) => sum + s.actualDurationMs);
     return Result.success(total);
   }
 
   @override
-  Future<Result<Map<String, dynamic>>> getTodayStats() async {
+  Future<Result<Map<String, dynamic>>> getTodayStats({required String studentId, required SessionType? type}) async {
     if (_failNextOperations) return Result.failure('Simulated failure');
     final now = _clock.now();
     final start = DateTime(now.year, now.month, now.day);
     final end = DateTime(start.year, start.month, start.day + 1);
     final sessions = _store.values.where((s) =>
         !s.startTime.isBefore(start) &&
-        s.startTime.isBefore(end)).toList();
+        s.startTime.isBefore(end) &&
+        (type == null || s.type == type)).toList();
     final totalMs = sessions.fold<int>(0, (sum, s) => sum + s.actualDurationMs);
     final completed = sessions.where((s) => s.completed).length;
     final plannedMinutes = sessions.fold<int>(0, (sum, s) =>
@@ -233,7 +234,7 @@ class InMemorySessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<Map<String, dynamic>>> getSubjectStats(String subjectId) async {
+  Future<Result<Map<String, dynamic>>> getSubjectStats(String studentId, String subjectId) async {
     if (_failNextOperations) return Result.failure('Simulated failure');
     final sessions = _store.values.where((s) => s.subjectId == subjectId).toList();
     final totalMs = sessions.fold<int>(0, (sum, s) => sum + s.actualDurationMs);
@@ -360,14 +361,14 @@ void main() {
         await repo.save('s1', createSession(id: 's1', startTime: DateTime(2024, 1, 15, 10, 0)));
         await repo.save('s2', createSession(id: 's2', startTime: DateTime(2024, 1, 15, 14, 0)));
         await repo.save('s3', createSession(id: 's3', startTime: DateTime(2024, 1, 16, 10, 0)));
-        final result = await repo.getByDate(day);
+        final result = await repo.getByDate('stu1', day);
         expect(result.isSuccess, isTrue);
         expect(result.data?.length, 2);
       });
 
       test('returns empty when no sessions match date', () async {
         await repo.save('s1', createSession(id: 's1', startTime: DateTime(2024, 1, 10)));
-        final result = await repo.getByDate(day);
+        final result = await repo.getByDate('stu1', day);
         expect(result.isSuccess, isTrue);
         expect(result.data, isEmpty);
       });
@@ -375,7 +376,7 @@ void main() {
       test('handles date boundaries correctly', () async {
         await repo.save('s1', createSession(id: 's1', startTime: DateTime(2024, 1, 15, 0, 0, 0)));
         await repo.save('s2', createSession(id: 's2', startTime: DateTime(2024, 1, 15, 23, 59, 59)));
-        final result = await repo.getByDate(day);
+        final result = await repo.getByDate('stu1', day);
         expect(result.data?.length, 2);
       });
     });
@@ -433,7 +434,7 @@ void main() {
       test('returns active sessions', () async {
         await repo.save('s1', createSession(id: 's1', endTime: DateTime(2024, 1, 1), completed: true));
         await repo.save('s2', createSession(id: 's2', endTime: null, completed: false));
-        final result = await repo.getActive();
+        final result = await repo.getActive('stu1');
         expect(result.data?.length, 1);
         expect(result.data![0].id, 's2');
       });
@@ -444,15 +445,115 @@ void main() {
         final today = clock.now();
         await repo.save('s1', createSession(id: 's1', startTime: today, actualDurationMs: 5000));
         await repo.save('s2', createSession(id: 's2', startTime: today, actualDurationMs: 3000));
-        final result = await repo.getTodayDurationMs();
+        final result = await repo.getTodayDurationMs('stu1');
         expect(result.isSuccess, isTrue);
         expect(result.data, 8000);
       });
 
       test('returns 0 when no sessions today', () async {
-        final result = await repo.getTodayDurationMs();
+        final result = await repo.getTodayDurationMs('stu1');
         expect(result.isSuccess, isTrue);
         expect(result.data, 0);
+      });
+
+      test('counts a running session up to now even though it persisted 0ms', () async {
+        // Regression (#879): a session still in progress is persisted with
+        // actualDurationMs == 0 until it completes, so summing persisted
+        // durations missed it entirely at the evening overwork check.
+        final eveningRepo = InMemorySessionRepository(
+          clock: _FakeClock(DateTime(2024, 6, 15, 21, 0)),
+        );
+        await eveningRepo.save('running', createSession(
+          id: 'running',
+          startTime: DateTime(2024, 6, 15, 16, 0),
+          endTime: null,
+          actualDurationMs: 0,
+          status: SessionStatus.inProgress,
+        ));
+
+        final result = await eveningRepo.getTodayDurationMs('stu1');
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, const Duration(hours: 5).inMilliseconds);
+      });
+
+      test('splits a session spanning midnight between the two days', () async {
+        // Regression (#879): 23:00-02:00 used to be attributed wholly to
+        // its start day, leaving the spill-over day at 0.
+        Session crossMidnight() => createSession(
+              id: 'cross',
+              startTime: DateTime(2024, 6, 15, 23, 0),
+              endTime: DateTime(2024, 6, 16, 2, 0),
+              actualDurationMs: const Duration(hours: 3).inMilliseconds,
+              completed: true,
+              status: SessionStatus.completed,
+            );
+
+        final beforeMidnightRepo = InMemorySessionRepository(
+          clock: _FakeClock(DateTime(2024, 6, 15, 23, 30)),
+        );
+        await beforeMidnightRepo.save('cross', crossMidnight());
+        // 23:00 to midnight is the first day's 1h share of the 3h session.
+        expect(
+          (await beforeMidnightRepo.getTodayDurationMs('stu1')).data,
+          const Duration(hours: 1).inMilliseconds,
+        );
+
+        final afterMidnightRepo = InMemorySessionRepository(
+          clock: _FakeClock(DateTime(2024, 6, 16, 2, 0)),
+        );
+        await afterMidnightRepo.save('cross', crossMidnight());
+        expect(
+          (await afterMidnightRepo.getTodayDurationMs('stu1')).data,
+          const Duration(hours: 2).inMilliseconds,
+        );
+      });
+
+      test('planned lessons that never started do not count', () async {
+        // Regression (#879): a merely booked lesson — earlier today and
+        // missed, or still upcoming tonight — contributes no study time.
+        final eveningRepo = InMemorySessionRepository(
+          clock: _FakeClock(DateTime(2024, 6, 15, 21, 0)),
+        );
+        await eveningRepo.save('missed', createSession(
+          id: 'missed',
+          startTime: DateTime(2024, 6, 15, 10, 0),
+          endTime: null,
+          actualDurationMs: 0,
+          status: SessionStatus.planned,
+        ));
+        await eveningRepo.save('upcoming', createSession(
+          id: 'upcoming',
+          startTime: DateTime(2024, 6, 15, 22, 0),
+          endTime: null,
+          actualDurationMs: 0,
+          status: SessionStatus.planned,
+        ));
+
+        final result = await eveningRepo.getTodayDurationMs('stu1');
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, 0);
+      });
+
+      test('finished sessions keep their recorded duration, not wall-clock span', () async {
+        // A completed session whose timer excluded paused time: 2h wall
+        // clock, 30min recorded. The recorded duration must win.
+        final repoWithClock = InMemorySessionRepository(
+          clock: _FakeClock(DateTime(2024, 6, 15, 21, 0)),
+        );
+        await repoWithClock.save('paused', createSession(
+          id: 'paused',
+          startTime: DateTime(2024, 6, 15, 10, 0),
+          endTime: DateTime(2024, 6, 15, 12, 0),
+          actualDurationMs: const Duration(minutes: 30).inMilliseconds,
+          completed: true,
+          status: SessionStatus.completed,
+        ));
+
+        final result = await repoWithClock.getTodayDurationMs('stu1');
+
+        expect(result.data, const Duration(minutes: 30).inMilliseconds);
       });
     });
 
@@ -462,14 +563,14 @@ void main() {
         await repo.save('s1', createSession(id: 's1', startTime: today, subjectId: 'math', actualDurationMs: 5000));
         await repo.save('s2', createSession(id: 's2', startTime: today, subjectId: 'physics', actualDurationMs: 3000));
         await repo.save('s3', createSession(id: 's3', startTime: today, subjectId: 'math', actualDurationMs: 2000));
-        final result = await repo.getTodayDurationBySubject();
+        final result = await repo.getTodayDurationBySubject('stu1');
         expect(result.isSuccess, isTrue);
         expect(result.data, containsPair('math', 7000));
         expect(result.data, containsPair('physics', 3000));
       });
 
       test('returns empty map when no sessions today', () async {
-        final result = await repo.getTodayDurationBySubject();
+        final result = await repo.getTodayDurationBySubject('stu1');
         expect(result.isSuccess, isTrue);
         expect(result.data, isEmpty);
       });
@@ -478,7 +579,7 @@ void main() {
         final today = clock.now();
         await repo.save('s1', createSession(id: 's1', startTime: today, subjectId: null, actualDurationMs: 5000));
         await repo.save('s2', createSession(id: 's2', startTime: today, subjectId: 'math', actualDurationMs: 3000));
-        final result = await repo.getTodayDurationBySubject();
+        final result = await repo.getTodayDurationBySubject('stu1');
         expect(result.isSuccess, isTrue);
         expect(result.data, containsPair('math', 3000));
         // Sessions without subjectId are excluded from the per-subject map.
@@ -531,13 +632,13 @@ void main() {
         final today = clock.now();
         await repo.save('s1', createSession(id: 's1', startTime: today));
         await repo.save('s2', createSession(id: 's2', startTime: today));
-        final result = await repo.getTodaySessionCount();
+        final result = await repo.getTodaySessionCount('stu1');
         expect(result.isSuccess, isTrue);
         expect(result.data, 2);
       });
 
       test('returns 0 when no sessions today', () async {
-        final result = await repo.getTodaySessionCount();
+        final result = await repo.getTodaySessionCount('stu1');
         expect(result.isSuccess, isTrue);
         expect(result.data, 0);
       });
@@ -548,7 +649,7 @@ void main() {
         final today = clock.now();
         await repo.save('s1', createSession(id: 's1', startTime: today, completed: true));
         await repo.save('s2', createSession(id: 's2', startTime: today, completed: false));
-        final result = await repo.getTodayCompletedSessionCount();
+        final result = await repo.getTodayCompletedSessionCount('stu1');
         expect(result.isSuccess, isTrue);
         expect(result.data, 1);
       });
@@ -556,7 +657,7 @@ void main() {
       test('returns 0 when no completed sessions today', () async {
         final today = clock.now();
         await repo.save('s1', createSession(id: 's1', startTime: today, completed: false));
-        final result = await repo.getTodayCompletedSessionCount();
+        final result = await repo.getTodayCompletedSessionCount('stu1');
         expect(result.isSuccess, isTrue);
         expect(result.data, 0);
       });
@@ -567,7 +668,7 @@ void main() {
         final today = clock.now();
         await repo.save('s1', createSession(id: 's1', startTime: today, actualDurationMs: 1000));
         await repo.save('s2', createSession(id: 's2', startTime: today.subtract(const Duration(days: 3)), actualDurationMs: 2000));
-        final result = await repo.getWeeklyDurationMs();
+        final result = await repo.getWeeklyDurationMs(studentId: 'stu1', type: null);
         expect(result.isSuccess, isTrue);
         expect(result.data, 3000);
       });
@@ -576,15 +677,65 @@ void main() {
         final today = clock.now();
         await repo.save('s1', createSession(id: 's1', startTime: today, actualDurationMs: 1000));
         await repo.save('s2', createSession(id: 's2', startTime: today.subtract(const Duration(days: 10)), actualDurationMs: 5000));
-        final result = await repo.getWeeklyDurationMs();
+        final result = await repo.getWeeklyDurationMs(studentId: 'stu1', type: null);
         expect(result.isSuccess, isTrue);
         expect(result.data, 1000);
       });
 
       test('returns 0 when no sessions this week', () async {
-        final result = await repo.getWeeklyDurationMs();
+        final result = await repo.getWeeklyDurationMs(studentId: 'stu1', type: null);
         expect(result.isSuccess, isTrue);
         expect(result.data, 0);
+      });
+
+      test('uses the calendar week, not a rolling 7 days (#1148)', () async {
+        // Clock is Saturday 2024-06-15: the calendar week runs Mon
+        // 2024-06-10 to Mon 2024-06-17.
+        final weekStart = startOfWeek(clock.now());
+        await repo.save(
+          'in',
+          createSession(id: 'in', startTime: weekStart, actualDurationMs: 1000),
+        );
+        await repo.save(
+          'out',
+          createSession(
+            id: 'out',
+            startTime: weekStart.subtract(const Duration(minutes: 1)),
+            actualDurationMs: 2000,
+          ),
+        );
+        final result = await repo.getWeeklyDurationMs(studentId: 'stu1', type: null);
+        expect(result.data, 1000,
+            reason: 'the Sunday-before record is outside the Monday-based week');
+      });
+
+      test('filters by explicit type; null counts every type (#2686)', () async {
+        final today = clock.now();
+        await repo.save(
+          'f1',
+          createSession(
+            id: 'f1',
+            type: SessionType.focus,
+            startTime: today,
+            actualDurationMs: 1000,
+          ),
+        );
+        await repo.save(
+          't1',
+          createSession(
+            id: 't1',
+            type: SessionType.tutoring,
+            startTime: today.subtract(const Duration(days: 3)),
+            actualDurationMs: 2000,
+          ),
+        );
+
+        final focusOnly =
+            await repo.getWeeklyDurationMs(studentId: 'stu1', type: SessionType.focus);
+        final all = await repo.getWeeklyDurationMs(studentId: 'stu1', type: null);
+
+        expect(focusOnly.data, 1000);
+        expect(all.data, 3000);
       });
     });
 
@@ -593,14 +744,14 @@ void main() {
         await repo.save('s1', createSession(id: 's1', status: SessionStatus.planned));
         await repo.save('s2', createSession(id: 's2', status: SessionStatus.inProgress));
         await repo.save('s3', createSession(id: 's3', status: SessionStatus.completed));
-        final lessons = await repo.getScheduledLessons();
+        final lessons = await repo.getScheduledLessons('stu1');
         expect(lessons.data!.length, 1);
         expect(lessons.data!.first.id, 's1');
       });
 
       test('returns empty when no planned sessions', () async {
         await repo.save('s1', createSession(id: 's1', status: SessionStatus.completed));
-        final lessons = await repo.getScheduledLessons();
+        final lessons = await repo.getScheduledLessons('stu1');
         expect(lessons.data, isEmpty);
       });
     });
@@ -640,11 +791,49 @@ void main() {
           id: 's1', startTime: today, actualDurationMs: 5000,
           completed: true, plannedDurationMinutes: 30,
         ));
-        final result = await repo.getTodayStats();
+        final result = await repo.getTodayStats(studentId: 'stu1', type: null);
         expect(result.isSuccess, isTrue);
         expect(result.data!['totalMs'], 5000);
         expect(result.data!['completedSessions'], 1);
         expect(result.data!['totalSessions'], 1);
+      });
+
+      test('filters by explicit type; tutor session does not count (#2686)',
+          () async {
+        final today = clock.now();
+        await repo.save(
+          'f1',
+          createSession(
+            id: 'f1',
+            type: SessionType.focus,
+            startTime: today,
+            actualDurationMs: 5000,
+            completed: true,
+            plannedDurationMinutes: 30,
+          ),
+        );
+        await repo.save(
+          't1',
+          createSession(
+            id: 't1',
+            type: SessionType.tutoring,
+            startTime: today,
+            actualDurationMs: 3000,
+            completed: true,
+            plannedDurationMinutes: 45,
+          ),
+        );
+
+        final focusOnly =
+            await repo.getTodayStats(studentId: 'stu1', type: SessionType.focus);
+        expect(focusOnly.data!['totalMs'], 5000);
+        expect(focusOnly.data!['completedSessions'], 1);
+        expect(focusOnly.data!['totalSessions'], 1);
+        expect(focusOnly.data!['plannedMinutes'], 30);
+
+        final all = await repo.getTodayStats(studentId: 'stu1', type: null);
+        expect(all.data!['totalMs'], 8000);
+        expect(all.data!['totalSessions'], 2);
       });
     });
 
@@ -654,7 +843,7 @@ void main() {
           id: 's1', subjectId: 'math', actualDurationMs: 5000,
           questionsAnswered: 10, correctAnswers: 7,
         ));
-        final result = await repo.getSubjectStats('math');
+        final result = await repo.getSubjectStats('stu1', 'math');
         expect(result.isSuccess, isTrue);
         expect(result.data!['totalSessions'], 1);
         expect(result.data!['totalDurationMs'], 5000);
@@ -700,7 +889,7 @@ void main() {
       });
 
       test('getTodayDurationMs with no sessions returns 0', () async {
-        final result = await repo.getTodayDurationMs();
+        final result = await repo.getTodayDurationMs('stu1');
         expect(result.data, 0);
       });
     });
@@ -731,7 +920,7 @@ void main() {
       });
 
       test('getByDate returns failure', () async {
-        final result = await repo.getByDate(DateTime(2024, 1, 15));
+        final result = await repo.getByDate('stu1', DateTime(2024, 1, 15));
         expect(result.isFailure, isTrue);
       });
 
@@ -766,43 +955,43 @@ void main() {
       });
 
       test('getActive returns failure', () async {
-        final result = await repo.getActive();
+        final result = await repo.getActive('stu1');
         expect(result.isFailure, isTrue);
       });
 
       test('getTodayDurationMs returns failure', () async {
-        final result = await repo.getTodayDurationMs();
+        final result = await repo.getTodayDurationMs('stu1');
         expect(result.isFailure, isTrue);
       });
 
       test('getTodaySessionCount returns failure', () async {
-        final result = await repo.getTodaySessionCount();
+        final result = await repo.getTodaySessionCount('stu1');
         expect(result.isFailure, isTrue);
       });
 
       test('getTodayCompletedSessionCount returns failure', () async {
-        final result = await repo.getTodayCompletedSessionCount();
+        final result = await repo.getTodayCompletedSessionCount('stu1');
         expect(result.isFailure, isTrue);
       });
 
       test('getWeeklyDurationMs returns failure', () async {
-        final result = await repo.getWeeklyDurationMs();
+        final result = await repo.getWeeklyDurationMs(studentId: 'stu1', type: null);
         expect(result.isFailure, isTrue);
       });
 
       test('getTodayDurationBySubject returns failure', () async {
-        final result = await repo.getTodayDurationBySubject();
+        final result = await repo.getTodayDurationBySubject('stu1');
         expect(result.isFailure, isTrue);
         expect(result.error, 'Simulated failure');
       });
 
       test('getTodayStats returns failure', () async {
-        final result = await repo.getTodayStats();
+        final result = await repo.getTodayStats(studentId: 'stu1', type: null);
         expect(result.isFailure, isTrue);
       });
 
       test('getSubjectStats returns failure', () async {
-        final result = await repo.getSubjectStats('sub1');
+        final result = await repo.getSubjectStats('stu1', 'sub1');
         expect(result.isFailure, isTrue);
       });
 
@@ -847,11 +1036,11 @@ void main() {
         createSession(id: 'late', startTime: DateTime(2025, 10, 26, 23, 30)),
       );
 
-      final ownDay = await repository.getByDate(DateTime(2025, 10, 26));
+      final ownDay = await repository.getByDate('stu1', DateTime(2025, 10, 26));
       expect(ownDay.isSuccess, isTrue);
       expect(ownDay.data!.map((s) => s.id), ['late']);
 
-      final nextDay = await repository.getByDate(DateTime(2025, 10, 27));
+      final nextDay = await repository.getByDate('stu1', DateTime(2025, 10, 27));
       expect(nextDay.data, isEmpty);
     });
 
@@ -865,10 +1054,10 @@ void main() {
         createSession(id: 'early', startTime: DateTime(2025, 3, 31, 0, 30)),
       );
 
-      final transitionDay = await repository.getByDate(DateTime(2025, 3, 30));
+      final transitionDay = await repository.getByDate('stu1', DateTime(2025, 3, 30));
       expect(transitionDay.data, isEmpty);
 
-      final ownDay = await repository.getByDate(DateTime(2025, 3, 31));
+      final ownDay = await repository.getByDate('stu1', DateTime(2025, 3, 31));
       expect(ownDay.data!.map((s) => s.id), ['early']);
     });
 
@@ -890,10 +1079,92 @@ void main() {
         createSession(id: 'd', startTime: DateTime(2025, 10, 27, 12, 0)),
       );
 
-      final day1 = await repository.getByDate(DateTime(2025, 10, 26));
-      final day2 = await repository.getByDate(DateTime(2025, 10, 27));
+      final day1 = await repository.getByDate('stu1', DateTime(2025, 10, 26));
+      final day2 = await repository.getByDate('stu1', DateTime(2025, 10, 27));
       expect(day1.data!.map((s) => s.id).toSet(), {'a', 'b'});
       expect(day2.data!.map((s) => s.id).toSet(), {'c', 'd'});
+    });
+
+    test('two-student box: per-student reads never mix profiles, even after a restore',
+        () async {
+      // The sessions box is shared by every profile. getByDate,
+      // getTodayStats and getWeeklyDurationMs must scope at the repository
+      // boundary (#2876) instead of letting one profile's rows feed
+      // another's daily cap, mentor context or dashboard.
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day, 10);
+      await repository.save(
+        'a1',
+        createSession(
+            id: 'a1',
+            studentId: 'stuA',
+            startTime: today,
+            actualDurationMs: 1000,
+            completed: true),
+      );
+      await repository.save(
+        'b1',
+        createSession(
+            id: 'b1',
+            studentId: 'stuB',
+            startTime: today,
+            actualDurationMs: 5000,
+            completed: true),
+      );
+
+      expect(
+        (await repository.getByDate('stuA', today)).data!.map((s) => s.id),
+        ['a1'],
+      );
+      expect(
+        (await repository.getByDate('stuB', today)).data!.map((s) => s.id),
+        ['b1'],
+      );
+      expect(
+        (await repository.getTodayStats(studentId: 'stuA', type: null))
+            .data!['totalMs'],
+        1000,
+      );
+      expect(
+        (await repository.getWeeklyDurationMs(
+                studentId: 'stuA', type: null))
+            .data,
+        1000,
+      );
+      expect(
+        (await repository.getWeeklyDurationMs(
+                studentId: 'stuB', type: null))
+            .data,
+        5000,
+      );
+
+      // Restore: another device's sessions are imported, but the
+      // student_id box is not part of the backup, so the current profile
+      // must never inherit those rows.
+      await repository.save(
+        'restored',
+        createSession(
+            id: 'restored',
+            studentId: 'other-device-student',
+            startTime: today,
+            actualDurationMs: 9000,
+            completed: true),
+      );
+      expect(
+        (await repository.getByDate('stuA', today)).data!.map((s) => s.id),
+        ['a1'],
+      );
+      expect(
+        (await repository.getTodayStats(studentId: 'stuA', type: null))
+            .data!['totalMs'],
+        1000,
+      );
+      expect(
+        (await repository.getWeeklyDurationMs(
+                studentId: 'stuA', type: null))
+            .data,
+        1000,
+      );
     });
 
     test('consecutive-day streak survives the EU spring-forward transition day',

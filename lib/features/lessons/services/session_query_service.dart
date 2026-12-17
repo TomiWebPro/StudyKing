@@ -30,6 +30,7 @@ class SessionQueryService {
     final topics = <Topic>[];
     for (final id in topicIds) {
       final topicResult = await _database.topicRepository.get(id);
+      if (topicResult.isFailure) return Result.failure(topicResult.error);
       final topic = topicResult.data;
       if (topic != null) {
         topics.add(topic);
@@ -64,12 +65,19 @@ class SessionQueryService {
     final lessonsResult = await getLessonsForStudent(studentId);
     if (lessonsResult.isFailure) return Result.failure(lessonsResult.error);
     final lessons = lessonsResult.data!;
-    return Result.success(lessons.fold<int>(0, (sum, s) {
-      final duration = s.endTime != null
-          ? s.endTime!.difference(s.startTime).inMinutes
-          : (s.plannedDurationMinutes ?? 0);
-      return sum + duration;
-    }));
+    final totalMs = lessons.fold<int>(0, (sum, s) {
+      final int durationMs;
+      if (s.actualDurationMs > 0) {
+        durationMs = s.actualDurationMs;
+      } else if (s.endTime != null) {
+        final spanMs = s.endTime!.difference(s.startTime).inMilliseconds;
+        durationMs = spanMs < 0 ? 0 : spanMs;
+      } else {
+        durationMs = (s.plannedDurationMinutes ?? 0) * Duration.millisecondsPerMinute;
+      }
+      return sum + durationMs;
+    });
+    return Result.success(totalMs ~/ Duration.millisecondsPerMinute);
   }
 
   Future<Result<int>> getRemainingLessonCount(
@@ -111,8 +119,15 @@ class SessionQueryService {
       String studentId, {int limit = 5}) async {
     final lessonsResult = await getLessonsForStudent(studentId);
     if (lessonsResult.isFailure) return Result.failure(lessonsResult.error);
-    final lessons = lessonsResult.data!;
-    lessons.sort((a, b) => b.startTime.compareTo(a.startTime));
+    final now = DateTime.now();
+    // "Recent" means lessons that already happened: never a booking for
+    // tomorrow (getUpcomingLessons owns future sessions) and never a
+    // cancelled one.
+    final lessons = lessonsResult.data!
+        .where((s) =>
+            !s.startTime.isAfter(now) && s.status != SessionStatus.cancelled)
+        .toList()
+      ..sort((a, b) => b.startTime.compareTo(a.startTime));
     return Result.success(lessons.take(limit).toList());
   }
 

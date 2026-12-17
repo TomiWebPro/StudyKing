@@ -63,8 +63,9 @@ class _FakeMasteryStateRepository extends MasteryStateRepository {
     String studentId, {
     String? subjectId,
   }) async {
-    final states = _storage.values
-        .where((s) => s.studentId == studentId && s.accuracy < 0.7)
+    final states = _storage.values.where((s) =>
+        s.studentId == studentId &&
+        s.accuracy < MasteryStateRepository.weakTopicAccuracyThreshold)
         .where((s) => subjectId == null || s.subjectId == subjectId)
         .toList();
     states.sort((a, b) => a.accuracy.compareTo(b.accuracy));
@@ -85,7 +86,9 @@ class _FakeMasteryStateRepository extends MasteryStateRepository {
 
     final masteredTopics =
         topicStates.where((s) => s.masteryLevel.index >= 3).length;
-    final weakTopics = topicStates.where((s) => s.accuracy < 0.6).length;
+    final weakTopics = topicStates
+        .where((s) => s.accuracy < MasteryStateRepository.weakTopicAccuracyThreshold)
+        .length;
     final totalAttempts =
         topicStates.fold<int>(0, (sum, s) => sum + s.totalAttempts);
 
@@ -397,5 +400,115 @@ void main() {
       expect(result.data?['totalTopics'], 2);
       expect(result.data?['totalAttempts'], 15);
     });
+
+    test(
+        'a 65%-accuracy topic is weak in both getWeakTopics and the mastery snapshot',
+        () async {
+      expect(MasteryStateRepository.weakTopicAccuracyThreshold, 0.7);
+      final now = DateTime.now();
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 't65',
+          lastAttempt: now,
+          lastUpdated: now,
+          accuracy: 0.65,
+          totalAttempts: 10));
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 't75',
+          lastAttempt: now,
+          lastUpdated: now,
+          accuracy: 0.75,
+          totalAttempts: 10));
+
+      final weak = await repository.getWeakTopics('s1');
+      expect(weak.data!.map((s) => s.topicId), ['t65']);
+
+      final snapshot = await repository.getMasterySnapshot('s1');
+      expect(snapshot.data!['weakTopics'], weak.data!.length);
+      expect(snapshot.data!['weakTopics'], 1);
+    });
+
+    test(
+        'the weak boundary is strict: exactly 70% is not weak, 69% is, in both getWeakTopics and the snapshot',
+        () async {
+      final now = DateTime.now();
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 't70',
+          lastAttempt: now,
+          lastUpdated: now,
+          accuracy: 0.7,
+          totalAttempts: 10));
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 't69',
+          lastAttempt: now,
+          lastUpdated: now,
+          accuracy: 0.69,
+          totalAttempts: 10));
+
+      final weak = await repository.getWeakTopics('s1');
+      expect(weak.data!.map((s) => s.topicId), ['t69']);
+
+      final snapshot = await repository.getMasterySnapshot('s1');
+      expect(snapshot.data!['weakTopics'], 1);
+    });
   });
+
+  group('MasteryStateRepository save-failure propagation', () {
+    test('updateMasteryState surfaces a failed write', () async {
+      final repository = _FailingBoxMasteryStateRepository(
+        getResult: Result.success(null),
+        saveResult: Result.failure('Failed to put: disk full'),
+      );
+
+      final result =
+          await repository.updateMasteryState(_createState());
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('disk full'));
+    });
+
+    test('getMasteryState surfaces a failed write for a missing key', () async {
+      final repository = _FailingBoxMasteryStateRepository(
+        getResult: Result.success(null),
+        saveResult: Result.failure('Failed to put: disk full'),
+      );
+
+      final result = await repository.getMasteryState('s1', 't1');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('disk full'));
+    });
+
+    test('getMasteryState surfaces a failed read instead of a fresh state',
+        () async {
+      final repository = _FailingBoxMasteryStateRepository(
+        getResult: Result.failure('Failed to get: box closed'),
+        saveResult: Result.success(null),
+      );
+
+      final result = await repository.getMasteryState('s1', 't1');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('box closed'));
+    });
+  });
+}
+
+class _FailingBoxMasteryStateRepository extends MasteryStateRepository {
+  _FailingBoxMasteryStateRepository({
+    required this.getResult,
+    required this.saveResult,
+  });
+
+  final Result<MasteryState?> getResult;
+  final Result<void> saveResult;
+
+  @override
+  Future<Result<MasteryState?>> get(String key) async => getResult;
+
+  @override
+  Future<Result<void>> save(String key, MasteryState item) async => saveResult;
 }

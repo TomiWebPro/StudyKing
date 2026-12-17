@@ -8,7 +8,7 @@
     },
     "issues": {
       "path": "./issues",
-      "description": "Use for viewing, creating, or referencing issue reports"
+      "description": "DEPRECATED local archive only. Issues live on GitHub (TomiWebPro/StudyKing) which is the single source of truth - use gh issue list/view/create there, never local issues/open files. This folder only holds the pre-migration closed/ archive and the deprecation README."
     },
     "conventions": {
       "path": "./AGENTS.md",

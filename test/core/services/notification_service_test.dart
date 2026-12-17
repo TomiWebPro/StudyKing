@@ -78,6 +78,48 @@ void main() {
       expect(service.init(), completes);
     });
 
+    group('init tap handler registration', () {
+      const response = NotificationResponse(
+        notificationResponseType:
+            NotificationResponseType.selectedNotification,
+        payload: 'lesson_1',
+      );
+
+      test('a second init replaces the active tap handler (#2803)', () async {
+        final service = NotificationService();
+        final taps = <String?>[];
+
+        final first = await service.init(
+          onNotificationTap: (payload) => taps.add('first:$payload'),
+        );
+        expect(first.isSuccess, isTrue);
+
+        final second = await service.init(
+          onNotificationTap: (payload) => taps.add('second:$payload'),
+        );
+        expect(second.isSuccess, isTrue);
+
+        service.handleNotificationResponse(response);
+
+        expect(taps, ['second:lesson_1']);
+      });
+
+      test('a later init without a handler keeps the previous handler',
+          () async {
+        final service = NotificationService();
+        final taps = <String?>[];
+
+        await service.init(
+          onNotificationTap: (payload) => taps.add('kept:$payload'),
+        );
+        await service.init();
+
+        service.handleNotificationResponse(response);
+
+        expect(taps, ['kept:lesson_1']);
+      });
+    });
+
     // --- Behavioral assertions: Result<T> return types and l10n fallback ---
 
     test('showNotification returns success when l10n is set', () async {
@@ -245,6 +287,7 @@ void main() {
           title: 'T',
           body: 'B',
           remindAt: const TimeOfDay(hour: 9, minute: 30),
+          payload: 'daily_reminder',
         );
 
         expect(result.isSuccess, isTrue);
@@ -259,6 +302,13 @@ void main() {
         final periodicArgs =
             periodicCalls.single.arguments as Map<Object?, Object?>;
         expect(periodicArgs['repeatInterval'], RepeatInterval.daily.index);
+        // The fallback must preserve the caller payload (#1687): a
+        // reminder armed through it would otherwise carry no tap payload.
+        final zonedArgs = notificationCalls
+            .singleWhere((c) => c.method == 'zonedSchedule')
+            .arguments as Map<Object?, Object?>;
+        expect(periodicArgs['payload'], 'daily_reminder');
+        expect(periodicArgs['payload'], zonedArgs['payload']);
       });
     });
 
@@ -916,6 +966,33 @@ void main() {
           Duration(minutes: Timeouts.lessonReminderLeadMinutes),
         );
         expect(scheduled.isAfter(expectedPast), isTrue);
+      });
+
+      test('returns the armed id and cancelLessonReminder cancels exactly it',
+          () async {
+        final service = serviceWithLocalizations();
+        final lessonStart = DateTime.now().add(const Duration(hours: 2));
+
+        final result = await service.scheduleLessonReminder(
+          sessionId: 'test-session',
+          lessonTitle: 'Kinematics',
+          startTime: lessonStart,
+        );
+
+        expect(result.isSuccess, isTrue);
+        final armedId = result.data;
+        expect(
+          armedId,
+          NotificationService.lessonNotificationId('test-session'),
+        );
+
+        await service.cancelLessonReminder('test-session');
+
+        final cancelCalls =
+            notificationCalls.where((c) => c.method == 'cancel').toList();
+        expect(cancelCalls, hasLength(1));
+        final args = cancelCalls.single.arguments as Map<Object?, Object?>;
+        expect(args['id'], armedId);
       });
 
       test('returns failure when l10n is not set', () async {

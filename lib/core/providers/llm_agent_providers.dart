@@ -2,8 +2,12 @@ import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/providers/secure_api_key_provider.dart';
+import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/core/providers/idle_executor_providers.dart'
     show idleExecutorProvider;
+import 'package:studyking/core/constants/llm_defaults.dart'
+    show defaultModelForProvider;
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -51,8 +55,24 @@ import 'package:studyking/features/lessons/providers/lesson_providers.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 
-final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {
-  final plannerService = ref.watch(plannerServiceProvider);
+/// Default base URL applied when a provider switch carries no explicit
+/// `baseUrl`. Custom providers have no safe default: an empty string forces
+/// downstream callers (e.g. model listing) to fail closed instead of reusing
+/// the previous endpoint or another provider's host.
+String defaultBaseUrlForProvider(LlmProvider provider) {
+  switch (provider) {
+    case LlmProvider.openRouter:
+      return ApiConfig.openRouterBaseUrlString;
+    case LlmProvider.openAI:
+      return ApiConfig.openAIDefaultUrl;
+    case LlmProvider.ollama:
+      return ApiConfig.ollamaDefaultUrl;
+    case LlmProvider.custom:
+      return '';
+  }
+}
+
+final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerService = ref.watch(plannerServiceProvider);
   final questionRepo = ref.watch(questionRepositoryProvider);
   final progressTracker = ref.watch(mentorProgressTrackerProvider);
   final masteryService = ref.watch(masteryGraphServiceProvider);
@@ -102,12 +122,33 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {
         required String subjectId,
         String? topicId,
       }) async {
-        final sid = studentIdService.getStudentId().data ?? '';
-        await masteryService.init();
+        // Surface every failure (#891): substituting empty results turned
+        // mastery/repository errors into a false "no weak areas" success.
+        final sidResult = studentIdService.getStudentId();
+        if (sidResult.isFailure) {
+          return Result.failure(
+            sidResult.error ?? 'Failed to determine student ID',
+          );
+        }
+        final sid = sidResult.data ?? '';
+        if (sid.isEmpty) {
+          return Result.failure('Failed to determine student ID');
+        }
+        final initResult = await masteryService.init();
+        if (initResult.isFailure) {
+          return Result.failure(
+            initResult.error ?? 'Failed to initialise mastery service',
+          );
+        }
         final weakResult = await masteryService.getWeakTopics(
           sid,
           subjectId: subjectId,
         );
+        if (weakResult.isFailure) {
+          return Result.failure(
+            weakResult.error ?? 'Failed to load weak topics',
+          );
+        }
         final weakTopics = weakResult.data ?? [];
 
         if (weakTopics.isEmpty) {
@@ -126,6 +167,11 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {
             (selected.isNotEmpty ? selected : weakTopics).first;
 
         final questionsResult = await questionRepo.getBySubject(subjectId);
+        if (questionsResult.isFailure) {
+          return Result.failure(
+            questionsResult.error ?? 'Failed to load practice questions',
+          );
+        }
         final topicQuestions = (questionsResult.data ?? [])
             .where((q) => q.topicId == target.topicId)
             .toList();
@@ -182,6 +228,14 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {
     AddSubjectToPlanTool(
       onAddSubject: ({required SyllabusGoal newGoal}) async {
         final existingResult = await plannerService.loadExistingPlan();
+        // A failed load is NOT an empty planner (#2131): surfacing it as
+        // "no plan" steered the agent into create_plan and would have
+        // replaced the student's active plan instead of merging into it.
+        if (existingResult.isFailure) {
+          return Result.failure(
+            existingResult.error ?? 'Failed to load existing plan',
+          );
+        }
         final existingPlan = existingResult.data;
         if (existingPlan == null) {
           return Result.failure(
@@ -213,9 +267,10 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {
       },
     ),
     // Vision Next-Term §3.1 (scenario_longterm_user_accelerates Step 3):
-    // the mentor agent can switch AI provider at runtime. The callback updates
-    // the Riverpod StateProviders so the new config takes effect for subsequent
-    // LlmService reads, and persists via SettingsController.
+    // the mentor agent can switch AI provider at runtime. The callback
+    // persists the new provider/endpoint/model and API key (#2125) and then
+    // updates the Riverpod StateProviders so the switch takes effect for
+    // subsequent LlmService reads AND survives the next launch.
     SwitchProviderTool(
       onSwitch: ({
         required LlmProvider provider,
@@ -223,18 +278,61 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {
         required String? baseUrl,
         required String? model,
       }) async {
-        if(baseUrl!=null && baseUrl.isNotEmpty && !isAllowedEndpoint(baseUrl,ollama:provider==LlmProvider.ollama)){
+        // Resolve the endpoint for the NEW provider before mutating any
+        // state: a switch without an explicit baseUrl resets to the new
+        // provider's default instead of keeping the previous host, so the
+        // new key is never sent to the previous endpoint.
+        final effectiveBaseUrl = (baseUrl != null && baseUrl.isNotEmpty)
+            ? baseUrl
+            : defaultBaseUrlForProvider(provider);
+        if (effectiveBaseUrl.isNotEmpty &&
+            !isAllowedEndpoint(effectiveBaseUrl,
+                ollama: provider == LlmProvider.ollama)) {
           return Result.failure('Insecure provider endpoint');
         }
-        // Never forward the previous provider's credentials to a new host.
-        ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey??'');
+        // Always apply the resolved model: keeping the previous provider's
+        // model would send an incompatible model id to the new provider.
+        final effectiveModel = (model != null && model.isNotEmpty)
+            ? model
+            : defaultModelForProvider(provider);
+        final newApiKey = apiKey ?? '';
+
+        // Persist BEFORE mutating the in-memory providers (#2125):
+        // main.dart seeds apiKey/llmProvider/apiBaseUrl/selectedModel from
+        // the settings box at startup, so a memory-only switch (and its key)
+        // was silently reverted on the next launch. If persistence fails,
+        // report the real failure and leave the live config untouched.
+        final settingsResult =
+            await ref.read(settingsProvider.notifier).updateSettings(
+                  SettingsUpdate(
+                    apiBaseUrl: effectiveBaseUrl,
+                    selectedModel: effectiveModel,
+                    llmProviderName: provider.name,
+                  ),
+                  llmProvider: provider,
+                );
+        if (settingsResult.isFailure) {
+          return Result.failure(
+            settingsResult.error ?? 'Failed to persist provider switch',
+          );
+        }
+        if (newApiKey.isNotEmpty) {
+          final keyResult = await ref
+              .read(secureApiKeyServiceProvider)
+              .saveApiKey(newApiKey);
+          if (keyResult.isFailure) {
+            return Result.failure(
+              keyResult.error ?? 'Failed to persist API key',
+            );
+          }
+        }
+
+        // Persistence succeeded: apply the switch atomically so the new key
+        // is only ever paired with the new endpoint.
+        ref.read(apiKeyProvider.notifier).state = ApiCredential(newApiKey);
         ref.read(llmProviderProvider.notifier).state = provider;
-        if (baseUrl != null && baseUrl.isNotEmpty) {
-          ref.read(apiBaseUrlProvider.notifier).state = baseUrl;
-        }
-        if (model != null && model.isNotEmpty) {
-          ref.read(selectedModelProvider.notifier).state = model;
-        }
+        ref.read(apiBaseUrlProvider.notifier).state = effectiveBaseUrl;
+        ref.read(selectedModelProvider.notifier).state = effectiveModel;
         return Result.success(null);
       },
     ),

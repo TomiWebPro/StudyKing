@@ -66,6 +66,77 @@ void main() {
       expect(result.data!.conceptBreakdown, isNotNull);
     });
 
+    test('evaluate parses a fenced ```json reply successfully', () async {
+      llmService.responseJson =
+          '```json\n{"score": 0.9, "explanation": "Excellent work!"}\n```';
+
+      final result = await evaluator.evaluate(
+        question: 'What is 2+2?',
+        studentAnswer: '4',
+        subjectId: 'math',
+        topicTitle: 'Addition',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.score, equals(0.9));
+      expect(result.data!.explanation, contains('Excellent'));
+    });
+
+    test('evaluate parses a fenced reply without a language tag', () async {
+      llmService.responseJson =
+          '```\n{"score": 0.3, "explanation": "Partial."}\n```';
+
+      final result = await evaluator.evaluate(
+        question: 'Q?',
+        studentAnswer: 'A.',
+        subjectId: 's',
+        topicTitle: 't',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.score, equals(0.3));
+    });
+
+    test('evaluate reports a reply without a score as unevaluable, not 0.5', () async {
+      llmService.responseJson = '{"explanation": "Looks plausible."}';
+
+      final result = await evaluator.evaluate(
+        question: 'Q?',
+        studentAnswer: 'A.',
+        subjectId: 's',
+        topicTitle: 't',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, isNotEmpty);
+    });
+
+    test('evaluate reports a fenced reply without a score as unevaluable', () async {
+      llmService.responseJson = '```json\n{"explanation": "Looks plausible."}\n```';
+
+      final result = await evaluator.evaluate(
+        question: 'Q?',
+        studentAnswer: 'A.',
+        subjectId: 's',
+        topicTitle: 't',
+      );
+
+      expect(result.isFailure, isTrue);
+    });
+
+    test('evaluate reports a non-numeric score as unevaluable', () async {
+      llmService.responseJson = '{"score": "high", "explanation": "x"}';
+
+      final result = await evaluator.evaluate(
+        question: 'Q?',
+        studentAnswer: 'A.',
+        subjectId: 's',
+        topicTitle: 't',
+      );
+
+      expect(result.isFailure, isTrue);
+    });
+
     test('evaluate returns failure when LLM returns non-JSON (no false mastery)', () async {
       llmService.responseJson = 'The answer looks correct overall.';
 

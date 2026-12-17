@@ -176,10 +176,13 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
 
   static const int _defaultDurationMinutes = Timeouts.defaultLessonDurationMinutes;
 
-  void _openTutorMode() {
+  Future<void> _openTutorMode() async {
     if (!mounted) return;
     final argsSubjectId = widget.args.subjectId ?? '';
-    Navigator.pushNamed(
+    // #1853: carry the opened lesson id into the tutor so it reuses this
+    // lesson (its recap is stored under this id), then reload on return so
+    // the recap card appears without re-entering the screen.
+    await Navigator.pushNamed(
       context,
       AppRoutes.tutor,
       arguments: TutorArgs(
@@ -189,8 +192,10 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
             ? argsSubjectId
             : _lesson?.subjectId ?? '',
         durationMinutes: _defaultDurationMinutes,
+        lessonId: _lesson?.id ?? widget.args.lessonId,
       ),
     );
+    if (mounted) await _loadLesson();
   }
 
   /// Turns the recap's assigned homework into an actionable next step: start
@@ -267,6 +272,11 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
       );
     }
     final lesson = _lesson!;
+    // Ordered slide deck for the full-screen viewer (#950): only slide
+    // blocks participate, in lesson order.
+    final slideBlocks = lesson.blocks
+        .where((b) => b.type == LessonBlockType.slide)
+        .toList();
     final needsReview = lesson.generatedBy == GeneratedBy.ai &&
         lesson.validationStatus == ValidationStatus.pending;
 
@@ -352,9 +362,17 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
                 itemCount: lesson.blocks.length + (_recap != null ? 1 : 0),
                 itemBuilder: (context, i) {
                   if (i < lesson.blocks.length) {
+                    final block = lesson.blocks[i];
+                    final slideIndex = block.type == LessonBlockType.slide
+                        ? slideBlocks.indexWhere((b) => b.id == block.id)
+                        : -1;
                     return Semantics(
-                      label: lesson.blocks[i].content,
-                      child: LessonBlockCard(block: lesson.blocks[i]),
+                      label: block.content,
+                      child: LessonBlockCard(
+                        block: block,
+                        allBlocks: slideBlocks.isEmpty ? null : slideBlocks,
+                        blockIndex: slideIndex >= 0 ? slideIndex : null,
+                      ),
                     );
                   }
                   return _LessonRecapCard(

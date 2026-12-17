@@ -13,13 +13,14 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
-import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
 import 'package:studyking/features/practice/presentation/screens/exam_session_screen.dart';
+import 'package:studyking/features/practice/presentation/widgets/confidence_selector.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/practice/services/exam_session_service.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
+import 'package:studyking/features/questions/presentation/widgets/canvas_drawing_widget.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart' show sessionRepositoryProvider;
@@ -105,6 +106,48 @@ class _FailingQuestionRepository extends QuestionRepository {
   }
 }
 
+/// Returns a [Result.failure] instead of throwing (#2786).
+class _ResultFailureQuestionRepository extends QuestionRepository {
+  @override
+  Future<Result<List<Question>>> getBySubject(String subjectId) async {
+    return Result.failure('load failed');
+  }
+}
+
+/// Fails the first read with a [Result.failure], then succeeds, counting
+/// calls so a test can prove Retry re-ran the read (#1951).
+class _FlakyQuestionRepository extends QuestionRepository {
+  _FlakyQuestionRepository(this._questions);
+
+  final List<Question> _questions;
+  int calls = 0;
+
+  @override
+  Future<Result<List<Question>>> getBySubject(String subjectId) async {
+    calls++;
+    if (calls == 1) return Result.failure('load failed');
+    return Result.success(
+      _questions.where((q) => q.subjectId == subjectId).toList(),
+    );
+  }
+}
+
+Question _canvasQuestion({String id = 'q1'}) {
+  final now = DateTime(2024, 1, 1);
+  return Question(
+    id: id,
+    text: 'Canvas question $id?',
+    type: QuestionType.canvas,
+    difficulty: 1,
+    subjectId: 'sub1',
+    topicId: 't1',
+    markscheme: Markscheme(questionId: id, correctAnswer: 'Answer $id'),
+    options: const [],
+    createdAt: now,
+    updatedAt: now,
+  );
+}
+
 /// Hand-written fake whose [getBySubject] future only completes when the
 /// test explicitly resolves it, so a test can pop the screen while the
 /// repository call is still in flight.
@@ -125,7 +168,6 @@ class _FakeMasteryRecorder extends MasteryRecorder {
     attemptRepo: AttemptRepository(),
     masteryGraphService: MasteryGraphService(),
     srEngine: SpacedRepetitionEngine(),
-    questionMasteryRepo: QuestionMasteryStateRepository(),
     questionRepo: QuestionRepository(),
   );
 
@@ -142,6 +184,97 @@ class _FakeMasteryRecorder extends MasteryRecorder {
     DateTime? timestamp,
   }) async {
     return Result.success(null);
+  }
+}
+
+/// Records the confidence values the screen hands to [recordAttempt], so a
+/// test can assert the persisted attempt carries the student's selection
+/// (#2105).
+class _CapturingMasteryRecorder extends MasteryRecorder {
+  _CapturingMasteryRecorder() : super(
+    attemptRepo: AttemptRepository(),
+    masteryGraphService: MasteryGraphService(),
+    srEngine: SpacedRepetitionEngine(),
+    questionRepo: QuestionRepository(),
+  );
+
+  final List<int> recordedConfidences = [];
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    recordedConfidences.add(confidence);
+    return Result.success(null);
+  }
+}
+
+class _FailingMasteryRecorder extends MasteryRecorder {
+  _FailingMasteryRecorder() : super(
+    attemptRepo: AttemptRepository(),
+    masteryGraphService: MasteryGraphService(),
+    srEngine: SpacedRepetitionEngine(),
+    questionRepo: QuestionRepository(),
+  );
+
+  bool shouldFail = true;
+  int attempts = 0;
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    attempts++;
+    if (shouldFail) return Result.failure('mastery write failed');
+    return Result.success(null);
+  }
+}
+
+/// Hand-written fake whose [recordAttempt] parks on a completer, so a test
+/// can exit the exam while a submit is in flight and then release it.
+class _PendingMasteryRecorder extends MasteryRecorder {
+  _PendingMasteryRecorder() : super(
+    attemptRepo: AttemptRepository(),
+    masteryGraphService: MasteryGraphService(),
+    srEngine: SpacedRepetitionEngine(),
+    questionRepo: QuestionRepository(),
+  );
+
+  final Completer<Result<void>> completer = Completer<Result<void>>();
+  int attempts = 0;
+
+  void completeSuccess() => completer.complete(Result.success(null));
+
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    attempts++;
+    return completer.future;
   }
 }
 
@@ -251,10 +384,65 @@ class _CapturingExamSessionService extends _DeterministicExamSessionService {
   }
 }
 
+/// Deterministic service that captures the [ExamConfig] handed to
+/// `startExam`, so tests can assert the config screen's duration and
+/// difficulty choices reach the running exam (not a stale load-time
+/// snapshot).
+class _StartCapturingExamSessionService extends _DeterministicExamSessionService {
+  ExamConfig? capturedStartConfig;
+
+  _StartCapturingExamSessionService({
+    required super.sessionRepo,
+    required super.studentIdService,
+    super.clock,
+  });
+
+  @override
+  void startExam(ExamConfig config) {
+    capturedStartConfig = config;
+    super.startExam(config);
+  }
+}
+
+Widget _buildStartCaptureApp({
+  required List<Question> questions,
+  required _StartCapturingExamSessionService examService,
+}) {
+  final fakeQuestionRepo = _FakeQuestionRepository(questions);
+  final fakeSessionRepo = _FakeSessionRepository();
+
+  return ProviderScope(
+    overrides: [
+      questionRepositoryProvider.overrideWithValue(fakeQuestionRepo),
+      examSessionServiceProvider.overrideWithValue(examService),
+      sessionRepositoryProvider.overrideWithValue(fakeSessionRepo),
+      masteryRecorderProvider.overrideWith((ref) => _FakeMasteryRecorder()),
+      studentIdServiceProvider.overrideWith((ref) => _FakeStudentIdService()),
+    ],
+    child: MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: const Locale('en'),
+      home: const ExamSessionScreen(
+        subjectId: 'sub1',
+        subjectName: 'Mathematics',
+      ),
+    ),
+  );
+}
+
+_StartCapturingExamSessionService _captureService() =>
+    _StartCapturingExamSessionService(
+      sessionRepo: _FakeSessionRepository(),
+      studentIdService: _FakeStudentIdService(),
+      clock: _FakeClock(DateTime(2024, 6, 15, 12, 0)),
+    );
+
 Widget _buildTestApp({
   required List<Question> questions,
   NavigatorObserver? observer,
   QuestionRepository? questionRepository,
+  MasteryRecorder? masteryRecorder,
 }) {
   final fakeQuestionRepo = questionRepository ?? _FakeQuestionRepository(questions);
   final fakeSessionRepo = _FakeSessionRepository();
@@ -271,7 +459,7 @@ Widget _buildTestApp({
       questionRepositoryProvider.overrideWithValue(fakeQuestionRepo),
       examSessionServiceProvider.overrideWithValue(examService),
       sessionRepositoryProvider.overrideWithValue(fakeSessionRepo),
-      masteryRecorderProvider.overrideWith((ref) => _FakeMasteryRecorder()),
+      masteryRecorderProvider.overrideWith((ref) => masteryRecorder ?? _FakeMasteryRecorder()),
       studentIdServiceProvider.overrideWith((ref) => _FakeStudentIdService()),
     ],
     child: MaterialApp(
@@ -299,8 +487,28 @@ Future<void> _answerQuestion(WidgetTester tester, String answer) async {
   await tester.pump();
   await tester.enterText(find.byType(TextField), answer);
   await tester.pump();
-  await tester.tap(find.text('Submit Answer'));
+  final submit = find.text('Submit Answer');
+  await tester.ensureVisible(submit);
   await tester.pump();
+  await tester.tap(submit);
+  await tester.pump();
+}
+
+/// Invokes the exam screen's PopScope directly (the approach used by other
+/// PopScope widget tests) and lets the confirmation dialog appear.
+Future<void> _invokeExamPop(WidgetTester tester) async {
+  final popScopes = tester
+      .widgetList(find.byWidgetPredicate((w) => w is PopScope))
+      .cast<PopScope>()
+      .toList();
+  expect(popScopes, isNotEmpty);
+  final target = popScopes.firstWhere(
+    (p) => p.canPop == false,
+    orElse: () => popScopes.first,
+  );
+  target.onPopInvokedWithResult?.call(false, null);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
 }
 
 Future<void> _goNext(WidgetTester tester) async {
@@ -397,6 +605,61 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('5'));
       await tester.pumpAndSettle();
+    });
+
+    testWidgets('changing duration before starting changes the exam timer',
+        (tester) async {
+      final examService = _captureService();
+      await tester.pumpWidget(_buildStartCaptureApp(
+        questions: [_createQuestion(id: 'q1'), _createQuestion(id: 'q2')],
+        examService: examService,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('15m'));
+      await tester.pump();
+      await tester.tap(find.text('15m'));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await tester.pumpAndSettle();
+
+      // The exam runs with the freshly chosen duration, not the 30-minute
+      // load-time default.
+      expect(examService.capturedStartConfig, isNotNull);
+      expect(examService.capturedStartConfig!.durationMinutes, equals(15));
+      expect(examService.timeRemainingNotifier.value,
+          equals(const Duration(minutes: 15)));
+    });
+
+    testWidgets(
+        'changing difficulty counts before starting changes the selection',
+        (tester) async {
+      final examService = _captureService();
+      await tester.pumpWidget(_buildStartCaptureApp(
+        questions: [
+          _createQuestion(id: 'easy-1', difficulty: 1),
+          _createQuestion(id: 'easy-2', difficulty: 1),
+          _createQuestion(id: 'med-1', difficulty: 3),
+          _createQuestion(id: 'hard-1', difficulty: 4),
+        ],
+        examService: examService,
+      ));
+      await tester.pumpAndSettle();
+
+      final sliders = find.byType(Slider);
+      expect(sliders, findsNWidgets(3));
+      await tester.drag(sliders.at(0), const Offset(200, 0));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await tester.pumpAndSettle();
+
+      // The difficulty choice reaches the exam: the start-time config
+      // carries a non-zero easy quota instead of the load-time null.
+      expect(examService.capturedStartConfig, isNotNull);
+      expect(examService.capturedStartConfig!.easyCount, isNotNull);
+      expect(examService.capturedStartConfig!.easyCount, greaterThan(0));
     });
 
     testWidgets('starts exam when Start Exam is tapped', (tester) async {
@@ -585,8 +848,9 @@ void main() {
   group('auto-submit', () {
     Widget buildAppWithCapturingService(
       _CapturingExamSessionService service,
-      List<Question> questions,
-    ) {
+      List<Question> questions, {
+      MasteryRecorder? masteryRecorder,
+    }) {
       return ProviderScope(
         overrides: [
           questionRepositoryProvider.overrideWithValue(
@@ -594,7 +858,9 @@ void main() {
           ),
           examSessionServiceProvider.overrideWithValue(service),
           sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
-          masteryRecorderProvider.overrideWith((ref) => _FakeMasteryRecorder()),
+          masteryRecorderProvider.overrideWith(
+            (ref) => masteryRecorder ?? _FakeMasteryRecorder(),
+          ),
           studentIdServiceProvider.overrideWith((ref) => _FakeStudentIdService()),
         ],
         child: MaterialApp(
@@ -675,6 +941,175 @@ void main() {
       expect(results, hasLength(2));
       expect(results.where((r) => r.wasSkipped), hasLength(2));
       expect(results.map((r) => r.question.id).toList(), ['q1', 'q2']);
+    });
+
+    testWidgets('timer expiry during a pending submit yields exactly one real result (#2778)',
+        (tester) async {
+      final examService = _CapturingExamSessionService(
+        sessionRepo: _FakeSessionRepository(),
+        studentIdService: _FakeStudentIdService(),
+        clock: _FakeClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      final recorder = _PendingMasteryRecorder();
+      await tester.pumpWidget(buildAppWithCapturingService(
+        examService,
+        [_typedQuestion(id: 'q1'), _typedQuestion(id: 'q2')],
+        masteryRecorder: recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Answer q1');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pump();
+      expect(recorder.attempts, 1);
+
+      // Timer expires while the mastery write is still in flight.
+      examService.timeRemainingNotifier.value = Duration.zero;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Auto-submit must await the pending submit, not finish yet.
+      expect(examService.capturedResults, isNull);
+
+      recorder.completeSuccess();
+      await tester.pumpAndSettle();
+
+      expect(recorder.attempts, 1);
+      expect(examService.capturedAutoSubmitted, isTrue);
+      final results = examService.capturedResults!;
+      expect(results, hasLength(2));
+      final q1Results = results.where((r) => r.question.id == 'q1').toList();
+      expect(q1Results, hasLength(1));
+      expect(q1Results.single.wasSkipped, isFalse);
+      expect(q1Results.single.userAnswer, 'Answer q1');
+      final skipped = results.where((r) => r.wasSkipped).toList();
+      expect(skipped, hasLength(1));
+      expect(skipped.single.question.id, 'q2');
+    });
+  });
+
+  group('exit during pending submit (#868)', () {
+    Widget buildAppWithRecorder(
+      _CapturingExamSessionService service,
+      List<Question> questions,
+      MasteryRecorder recorder,
+    ) {
+      return ProviderScope(
+        overrides: [
+          questionRepositoryProvider.overrideWithValue(
+            _FakeQuestionRepository(questions),
+          ),
+          examSessionServiceProvider.overrideWithValue(service),
+          sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
+          masteryRecorderProvider.overrideWith((ref) => recorder),
+          studentIdServiceProvider.overrideWith((ref) => _FakeStudentIdService()),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: const ExamSessionScreen(subjectId: 'sub1', subjectName: 'Mathematics'),
+        ),
+      );
+    }
+
+    _CapturingExamSessionService capturingService() =>
+        _CapturingExamSessionService(
+          sessionRepo: _FakeSessionRepository(),
+          studentIdService: _FakeStudentIdService(),
+          clock: _FakeClock(DateTime(2024, 6, 15, 12, 0)),
+        );
+
+    testWidgets('exiting during an in-flight submit records the answer, not skipped',
+        (tester) async {
+      final examService = capturingService();
+      final recorder = _PendingMasteryRecorder();
+      await tester.pumpWidget(buildAppWithRecorder(
+        examService,
+        [_typedQuestion(id: 'q1'), _typedQuestion(id: 'q2')],
+        recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Answer q1');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pump();
+      // The mastery write is parked in flight.
+      expect(recorder.attempts, 1);
+
+      await _invokeExamPop(tester);
+      expect(find.text('Exit practice session?'), findsOneWidget);
+      await tester.tap(find.text('Exit'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Exit is waiting on the in-flight submit: nothing finished yet.
+      expect(examService.capturedResults, isNull);
+
+      recorder.completeSuccess();
+      await tester.pumpAndSettle();
+
+      // The same submit was awaited (no second attempt) and the answered
+      // question was recorded with its real answer, not as skipped.
+      expect(recorder.attempts, 1);
+      final results = examService.capturedResults!;
+      expect(results, hasLength(2));
+      final q1Results = results.where((r) => r.question.id == 'q1').toList();
+      expect(q1Results, hasLength(1));
+      expect(q1Results.single.wasSkipped, isFalse);
+      expect(q1Results.single.userAnswer, 'Answer q1');
+      final skipped = results.where((r) => r.wasSkipped).toList();
+      expect(skipped, hasLength(1));
+      expect(skipped.single.question.id, 'q2');
+    });
+
+    testWidgets('exiting after a failed submit keeps the exam open, not skipped',
+        (tester) async {
+      final examService = capturingService();
+      final recorder = _FailingMasteryRecorder();
+      await tester.pumpWidget(buildAppWithRecorder(
+        examService,
+        [_typedQuestion(id: 'q1'), _typedQuestion(id: 'q2')],
+        recorder,
+      ));
+      await tester.pumpAndSettle();
+
+      await _startExam(tester);
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Answer q1');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      expect(recorder.attempts, 1);
+      expect(find.text('Correct!'), findsNothing);
+
+      await _invokeExamPop(tester);
+      expect(find.text('Exit practice session?'), findsOneWidget);
+      await tester.tap(find.text('Exit'));
+      await tester.pumpAndSettle();
+
+      // The exit-path submit also failed: the exam was not finished and
+      // the answered question was not persisted as skipped. The student
+      // stays on the question and can retry Submit.
+      expect(recorder.attempts, greaterThanOrEqualTo(2));
+      expect(examService.capturedResults, isNull);
+      expect(find.text('Session Results'), findsNothing);
+      expect(find.text('Text question q1?'), findsOneWidget);
+      expect(find.text('Submit Answer'), findsOneWidget);
+
+      recorder.shouldFail = false;
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      expect(find.text('Correct!'), findsOneWidget);
     });
   });
 
@@ -836,13 +1271,41 @@ void main() {
       });
 
       group('confidence selector', () {
-        testWidgets('appears after submission', (tester) async {
+        testWidgets('appears before submission so the recorded value is the choice',
+            (tester) async {
           await tester.pumpWidget(_buildTestApp(questions: [_typedQuestion()]));
           await tester.pumpAndSettle();
           await _startExam(tester);
-          await _answerQuestion(tester, 'Answer q1');
 
           expect(find.text('How confident are you?'), findsOneWidget);
+
+          await _answerQuestion(tester, 'Answer q1');
+
+          // The attempt is persisted with the confidence at submit time, so
+          // the selector is not offered afterwards where changes could not
+          // reach the recorded attempt.
+          expect(find.text('How confident are you?'), findsNothing);
+        });
+
+        testWidgets('recorder receives the confidence picked before submitting (#2105)',
+            (tester) async {
+          final recorder = _CapturingMasteryRecorder();
+          await tester.pumpWidget(_buildTestApp(
+            questions: [_typedQuestion()],
+            masteryRecorder: recorder,
+          ));
+          await tester.pumpAndSettle();
+          await _startExam(tester);
+
+          final selector = find.byType(ConfidenceSelector);
+          await tester.ensureVisible(selector);
+          await tester.pump();
+          await tester.tap(find.descendant(of: selector, matching: find.text('5')));
+          await tester.pump();
+
+          await _answerQuestion(tester, 'Answer q1');
+
+          expect(recorder.recordedConfidences, [5]);
         });
       });
 
@@ -884,6 +1347,52 @@ void main() {
             debugPrint = original;
           }
         });
+
+        testWidgets('Result.failure load shows error dialog, not no-questions dialog (#2786)',
+            (tester) async {
+          await tester.pumpWidget(_buildTestApp(
+            questions: [_typedQuestion(id: 'q1')],
+            questionRepository: _ResultFailureQuestionRepository(),
+          ));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+          await tester.pumpAndSettle();
+
+          expect(find.text('Unknown error'), findsOneWidget);
+          expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+          expect(find.text('No Questions Available'), findsNothing);
+        });
+
+        // #1951: a failed read must offer retry, and retrying must re-run
+        // the read instead of leaving the upload hint behind.
+        testWidgets('failed read offers retry that reloads the questions (#1951)',
+            (tester) async {
+          final questions = [_typedQuestion(id: 'q1')];
+          final repo = _FlakyQuestionRepository(questions);
+          await tester.pumpWidget(_buildTestApp(
+            questions: questions,
+            questionRepository: repo,
+          ));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+          await tester.pumpAndSettle();
+
+          expect(find.text('Unknown error'), findsOneWidget);
+
+          // Dismiss the dialog: the config behind it must offer retry,
+          // not the "no questions" upload hint.
+          await tester.tap(find.widgetWithText(TextButton, 'OK'));
+          await tester.pumpAndSettle();
+          expect(find.text('Retry'), findsOneWidget);
+          expect(find.text('Upload Materials'), findsNothing);
+
+          await tester.tap(find.text('Retry'));
+          await tester.pumpAndSettle();
+
+          expect(repo.calls, 2);
+          expect(find.text('Retry'), findsNothing);
+          expect(find.text('Exam Configuration'), findsOneWidget);
+        });
       });
 
       group('null markscheme', () {
@@ -901,6 +1410,100 @@ void main() {
           await _answerQuestion(tester, 'any answer');
 
           expect(find.text('Incorrect'), findsOneWidget);
+        });
+
+        testWidgets('answer with null markscheme records no mastery attempt (#2787)',
+            (tester) async {
+          final now = DateTime(2024, 1, 1);
+          final keyless = Question(
+            id: 'q-no', text: 'No markscheme?', type: QuestionType.typedAnswer,
+            subjectId: 'sub1', topicId: 't1', markscheme: null, options: [],
+            createdAt: now, updatedAt: now,
+          );
+          final recorder = _FailingMasteryRecorder();
+          await tester.pumpWidget(_buildTestApp(
+            questions: [keyless, _typedQuestion(id: 'q2')],
+            masteryRecorder: recorder,
+          ));
+          await tester.pumpAndSettle();
+          await _startExam(tester);
+          await _answerQuestion(tester, 'any answer');
+          await tester.pumpAndSettle();
+
+          // Feedback shows, no mastery/SM-2 attempt was recorded, and the
+          // student can move on to the next question.
+          expect(find.text('Incorrect'), findsOneWidget);
+          expect(recorder.attempts, 0);
+          await _goNext(tester);
+          expect(find.text('Text question q2?'), findsOneWidget);
+          expect(recorder.attempts, 0);
+        });
+      });
+
+      group('canvas state reset (#2785)', () {
+        testWidgets('advancing to next canvas question clears strokes and preview state',
+            (tester) async {
+          await tester.pumpWidget(_buildTestApp(questions: [
+            _canvasQuestion(id: 'q1'),
+            _canvasQuestion(id: 'q2'),
+          ]));
+          await tester.pumpAndSettle();
+          await _startExam(tester);
+          await tester.pumpAndSettle();
+
+          expect(find.text('Canvas is empty'), findsWidgets);
+          final firstCanvasState =
+              tester.state(find.byType(CanvasDrawingWidget));
+
+          // Draw a stroke on the first canvas question.
+          final canvasCenter =
+              tester.getCenter(find.byType(CanvasDrawingWidget));
+          final gesture = await tester.startGesture(canvasCenter);
+          await gesture.moveBy(const Offset(40, 0));
+          await gesture.moveBy(const Offset(40, 10));
+          await gesture.up();
+          await tester.pump();
+
+          expect(find.text('Drawing with 1 stroke'), findsOneWidget);
+
+          // Answer via the recognized-text callback (the card-test path),
+          // submit, and advance.
+          final canvasWidget =
+              tester.widget<CanvasDrawingWidget>(find.byType(CanvasDrawingWidget));
+          canvasWidget.onTextRecognized?.call('firstanswer12');
+          await tester.pump();
+          // The tall canvas pushes Submit below the fold in the ListView,
+          // so scroll it into view first.
+          await tester.scrollUntilVisible(
+            find.text('Submit Answer'),
+            200,
+            scrollable: find.byType(Scrollable).first,
+          );
+          await tester.pump();
+          await tester.tap(find.text('Submit Answer'));
+          await tester.pumpAndSettle();
+
+          await _goNext(tester);
+          await tester.pumpAndSettle();
+          // Return to the top of the new question (no gesture, so no new
+          // stroke is drawn on the second canvas).
+          tester
+              .state<ScrollableState>(find.byType(Scrollable).first)
+              .position
+              .jumpTo(0);
+          await tester.pumpAndSettle();
+
+          expect(find.text('Canvas question q2?'), findsAtLeastNWidgets(1));
+          expect(find.text('Canvas is empty'), findsWidgets);
+          expect(find.text('Drawing with 1 stroke'), findsNothing);
+          expect(find.textContaining('Recognized from image:'), findsNothing);
+          expect(
+            find.text('Could not read the image. Please try again or type your answer.'),
+            findsNothing,
+          );
+          final secondCanvasState =
+              tester.state(find.byType(CanvasDrawingWidget));
+          expect(identical(firstCanvasState, secondCanvasState), isFalse);
         });
       });
 
@@ -949,6 +1552,58 @@ void main() {
           await tester.ensureVisible(find.text('Because of reason'));
           await tester.pump();
           expect(find.text('Because of reason'), findsOneWidget);
+        });
+      });
+
+      group('mastery failure path (#453)', () {
+        testWidgets('failed mastery write is not recorded and submit can be retried',
+            (tester) async {
+          final logs = <String>[];
+          final original = debugPrint;
+          debugPrint = (String? message, {int? wrapWidth}) {
+            if (message != null) logs.add(message);
+          };
+          try {
+            final recorder = _FailingMasteryRecorder();
+            await tester.pumpWidget(_buildTestApp(
+              questions: [_typedQuestion(id: 'q1')],
+              masteryRecorder: recorder,
+            ));
+            await tester.pumpAndSettle();
+            await _startExam(tester);
+            await tester.pumpAndSettle();
+
+            await tester.ensureVisible(find.byType(TextField));
+            await tester.pump();
+            await tester.enterText(find.byType(TextField), 'Answer q1');
+            await tester.pump();
+            await tester.tap(find.text('Submit Answer'));
+            await tester.pumpAndSettle();
+
+            // The failure is logged and surfaced, but the result is not
+            // recorded: no feedback is shown and Submit stays enabled.
+            expect(
+              logs.where((l) =>
+                  l.contains('[W]') &&
+                  l.contains('Failed to record mastery attempt')),
+              isNotEmpty,
+            );
+            expect(find.byType(SnackBar), findsOneWidget);
+            expect(find.text('Correct!'), findsNothing);
+            expect(find.text('Incorrect'), findsNothing);
+            expect(recorder.attempts, 1);
+
+            // Retry with a healthy recorder: the single result is
+            // recorded and feedback is shown.
+            recorder.shouldFail = false;
+            await tester.tap(find.text('Submit Answer'));
+            await tester.pumpAndSettle();
+
+            expect(recorder.attempts, 2);
+            expect(find.text('Correct!'), findsWidgets);
+          } finally {
+            debugPrint = original;
+          }
         });
       });
     });
