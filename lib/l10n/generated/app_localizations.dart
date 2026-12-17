@@ -518,6 +518,12 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{1 random question} other{{count} random questions}}'**
   String randomQuestions(int count);
 
+  /// Quick practice subtitle when the session is capped and readiness-ordered
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Up to 1 question, prioritised for you} other{Up to {count} questions, prioritised for you}}'**
+  String quickPracticeUpToQuestions(int count);
+
   /// Label for unavailable features
   ///
   /// In en, this message translates to:
