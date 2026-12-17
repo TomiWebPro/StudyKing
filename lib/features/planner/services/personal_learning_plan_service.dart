@@ -1449,31 +1449,55 @@ class PersonalLearningPlanService {
     return uniqueTopics > 0 ? 1.0 : 0.0;
   }
 
+  /// Returns the highest-priority topics from the student's stored plan.
+  ///
+  /// This is a read-only query (#2503): it derives the topics from the
+  /// already-persisted plan instead of generating (and saving) a new one,
+  /// which used to overwrite the stored plan as a side effect.
   Future<Result<List<PlannedTopic>>> getNextStudyTopics(
     String studentId, {
     int limit = 5,
   }) async {
-    final planResult = await generatePlan(studentId);
-    if (planResult.isFailure) {
-      return Result.failure(planResult.error);
+    if (limit <= 0) {
+      return Result.failure(
+        'PersonalLearningPlanService.getNextStudyTopics: '
+        'limit must be positive, got $limit',
+      );
     }
-
-    final allTopics = <PlannedTopic>[];
-    for (final day in planResult.data!.dailyPlans) {
-      allTopics.addAll(day.priorityTopics);
-    }
-
-    final uniqueTopics = <String, PlannedTopic>{};
-    for (final topic in allTopics) {
-      if (!uniqueTopics.containsKey(topic.topicId)) {
-        uniqueTopics[topic.topicId] = topic;
+    try {
+      final initResult = await _planRepository.init();
+      if (initResult.isFailure) {
+        _logger.w(
+          'Failed to initialize plan repository for next study topics',
+          initResult.error,
+        );
+        return Result.failure(initResult.error);
       }
+      final planResult = await _planRepository.loadPlan(studentId);
+      if (planResult.isFailure) {
+        _logger.w('Failed to load plan for next study topics', planResult.error);
+        return Result.failure(planResult.error);
+      }
+      final plan = planResult.data;
+      if (plan == null) return Result.success(const <PlannedTopic>[]);
+
+      final uniqueTopics = <String, PlannedTopic>{};
+      for (final day in plan.dailyPlans) {
+        for (final topic in day.priorityTopics) {
+          uniqueTopics.putIfAbsent(topic.topicId, () => topic);
+        }
+      }
+
+      final sortedTopics = uniqueTopics.values.toList()
+        ..sort((a, b) => b.priority.compareTo(a.priority));
+
+      return Result.success(sortedTopics.take(limit).toList());
+    } catch (e) {
+      _logger.w('Failed to get next study topics', e);
+      return Result.failure(
+        'PersonalLearningPlanService.getNextStudyTopics: $e',
+      );
     }
-
-    final sortedTopics = uniqueTopics.values.toList()
-      ..sort((a, b) => b.priority.compareTo(a.priority));
-
-    return Result.success(sortedTopics.take(limit).toList());
   }
 
   Future<Result<List<String>>> getAtRiskTopicIds(String studentId) async {

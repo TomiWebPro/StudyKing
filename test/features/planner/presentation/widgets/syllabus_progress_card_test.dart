@@ -4,6 +4,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.dart';
 import 'package:studyking/features/practice/data/adapters/question_mastery_state_adapter.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
@@ -414,6 +415,99 @@ void main() {
       expect(find.text('100%'), findsNothing);
     });
   });
+
+  group('SyllabusProgressCard repository load lifecycle (#2502)', () {
+    List<Topic> mathTopics() => [
+          Topic(
+            id: 'math-t1',
+            subjectId: 'math-101',
+            title: 'Algebra',
+            description: '',
+            syllabusText: '',
+          ),
+          Topic(
+            id: 'math-t2',
+            subjectId: 'math-101',
+            title: 'Geometry',
+            description: '',
+            syllabusText: '',
+          ),
+        ];
+
+    testWidgets('does not restart the repository load on a parent rebuild',
+        (tester) async {
+      final topicRepo = _CountingTopicRepository(mathTopics());
+      final masteryRepo = _CountingMasteryRepository(const []);
+
+      Widget card() => buildApp(
+            SyllabusProgressCard(
+              studentId: 'student-1',
+              goal: goal,
+              topicRepository: topicRepo,
+              masteryRepository: masteryRepo,
+            ),
+          );
+
+      await tester.pumpWidget(card());
+      await tester.pumpAndSettle();
+      expect(topicRepo.getBySubjectCalls, 1);
+      expect(masteryRepo.getAllCalls, 1);
+
+      // Same subject/student: rebuilding must reuse the memoized future
+      // instead of re-reading Hive and flashing the loading state.
+      await tester.pumpWidget(card());
+      await tester.pumpAndSettle();
+      expect(topicRepo.getBySubjectCalls, 1);
+      expect(masteryRepo.getAllCalls, 1);
+
+      // A different subject is a different input and must reload.
+      await tester.pumpWidget(buildApp(
+        SyllabusProgressCard(
+          studentId: 'student-1',
+          goal: const SyllabusGoal(
+            subjectId: 'chem-101',
+            subjectTitle: 'Chemistry',
+          ),
+          topicRepository: topicRepo,
+          masteryRepository: masteryRepo,
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(topicRepo.getBySubjectCalls, 2);
+      expect(masteryRepo.getAllCalls, 2);
+    });
+
+    testWidgets(
+        'a failed repository read renders an error with retry, not the empty card',
+        (tester) async {
+      final topicRepo =
+          _CountingTopicRepository(mathTopics(), failGetBySubject: true);
+      final masteryRepo = _CountingMasteryRepository(const []);
+
+      await tester.pumpWidget(buildApp(
+        SyllabusProgressCard(
+          studentId: 'student-1',
+          goal: goal,
+          topicRepository: topicRepo,
+          masteryRepository: masteryRepo,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No data uploaded'), findsNothing);
+
+      // Retry re-runs the load and recovers once the read succeeds.
+      topicRepo.failGetBySubject = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(topicRepo.getBySubjectCalls, 2);
+      expect(find.text('Something went wrong'), findsNothing);
+      expect(find.text('No progress yet'), findsOneWidget);
+    });
+  });
 }
 
 List<Topic> _seedTopics() {
@@ -505,4 +599,52 @@ List<MasteryState> _seedMasteryStates() {
       lastUpdated: now,
     ),
   ];
+}
+
+class _CountingTopicRepository extends TopicRepository {
+  final List<Topic> _topics;
+  bool failGetBySubject;
+  int initCalls = 0;
+  int getBySubjectCalls = 0;
+
+  _CountingTopicRepository(this._topics, {this.failGetBySubject = false});
+
+  @override
+  Future<Result<void>> init() async {
+    initCalls++;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async {
+    getBySubjectCalls++;
+    if (failGetBySubject) return Result.failure('topics read failed');
+    return Result.success(
+      _topics.where((t) => t.subjectId == subjectId).toList(),
+    );
+  }
+}
+
+class _CountingMasteryRepository extends MasteryGraphRepository {
+  final List<MasteryState> _states;
+  int initCalls = 0;
+  int getAllCalls = 0;
+
+  _CountingMasteryRepository(this._states);
+
+  @override
+  Future<Result<void>> init() async {
+    initCalls++;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<MasteryState>>> getAllMasteryStates(
+    String studentId,
+  ) async {
+    getAllCalls++;
+    return Result.success(
+      _states.where((s) => s.studentId == studentId).toList(),
+    );
+  }
 }

@@ -681,19 +681,28 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     } else if (strategy.startsWith('redistribute:')) {
       final redistributeStrategy = strategy.split(':').last;
       final plan = state.plan;
-      if (plan != null) {
-        final missedMinutes = plan.targetMinutesPerDay.toInt() * missedDays;
-        // 'all' is a first-class service strategy meaning "every
-        // remaining day". Prefixing it with 'days:' would make the
-        // service fall back to its 3-day default, since 'all' is
-        // not a parseable day count.
-        final serviceStrategy = redistributeStrategy == 'all'
-            ? 'all'
-            : 'days:$redistributeStrategy';
-        result = await _service.planService.redistributeMissedWorkloadForStudent(_service.studentId, missedMinutes, strategy: serviceStrategy);
+      if (plan == null) {
+        // Nothing loaded to redistribute against: tell the user instead
+        // of silently reloading an unchanged plan (#2558).
+        _logger.w('Cannot redistribute missed workload: no plan is loaded');
+        state = state.copyWith(error: l10n.failedToCatchUp);
+        return;
       }
+      final missedMinutes = _unfinishedPastMinutes(plan);
+      // 'all' is a first-class service strategy meaning "every
+      // remaining day". Prefixing it with 'days:' would make the
+      // service fall back to its 3-day default, since 'all' is
+      // not a parseable day count.
+      final serviceStrategy = redistributeStrategy == 'all'
+          ? 'all'
+          : 'days:$redistributeStrategy';
+      result = await _service.planService.redistributeMissedWorkloadForStudent(_service.studentId, missedMinutes, strategy: serviceStrategy);
     } else if (strategy == 'regenerate') {
       await regenerateFromAdherence(l10n);
+    } else {
+      _logger.w('Unknown catch-up strategy: $strategy');
+      state = state.copyWith(error: l10n.failedToCatchUp);
+      return;
     }
     if (result != null && result.isFailure) {
       _logger.w('Failed to catch up: ${result.error}');
@@ -701,6 +710,23 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       return;
     }
     await loadExistingPlan();
+  }
+
+  /// Minutes still pending on the past days of [plan].
+  ///
+  /// Uses each day's own target instead of the global daily target
+  /// (#2558): rest days are 0 and redistributed/extended days differ, so
+  /// `targetMinutesPerDay * missedDays` over- or under-estimates the work.
+  /// Future days and days already completed contribute nothing.
+  int _unfinishedPastMinutes(PersonalLearningPlan plan) {
+    final today = DateTime.now().dateOnly;
+    var missed = 0;
+    for (final day in plan.dailyPlans) {
+      if (day.isRestDay || day.isCompleted) continue;
+      if (!day.date.dateOnly.isBefore(today)) continue;
+      if (day.targetMinutes > 0) missed += day.targetMinutes;
+    }
+    return missed;
   }
 
   Future<void> adjustPace(double newTargetMinutesPerDay, AppLocalizations l10n) async {

@@ -1735,11 +1735,11 @@ void main() {
     });
 
     group('catchUpWithStrategy', () {
-      PersonalLearningPlan planWithTargetMinutes(double minutesPerDay) {
+      PersonalLearningPlan planWithDailyPlans(List<DailyPlan> days) {
         return PersonalLearningPlan(
           studentId: 'test-student',
           generatedAt: DateTime(2026, 1, 1),
-          dailyPlans: const [],
+          dailyPlans: days,
           summary: PlanSummary(
             totalQuestions: 0,
             totalMinutes: 0,
@@ -1749,14 +1749,41 @@ void main() {
             focusAreas: const [],
           ),
           recommendations: const [],
-          targetMinutesPerDay: minutesPerDay,
+          targetMinutesPerDay: 60,
         );
       }
 
-      test('passes the all-days strategy to the service for redistribute:all',
+      DailyPlan dayAt({
+        required int daysAgo,
+        required int targetMinutes,
+        bool isRestDay = false,
+        bool isCompleted = false,
+      }) {
+        final now = DateTime.now();
+        return DailyPlan(
+          date: DateTime(now.year, now.month, now.day - daysAgo),
+          dayNumber: daysAgo,
+          priorityTopics: const [],
+          reviewQuestionIds: const [],
+          stretchGoalQuestionIds: const [],
+          targetQuestions: 0,
+          targetMinutes: targetMinutes,
+          focus: 'Study',
+          isRestDay: isRestDay,
+          isCompleted: isCompleted,
+        );
+      }
+
+      test('passes the all-days strategy and sums per-day missed minutes',
           () async {
+        // Rest day contributes 0 and the redistributed day keeps its
+        // raised target: 60 + 90 = 150, not targetMinutesPerDay * 2 = 120.
         notifier.currentState = notifier.currentState.copyWith(
-          plan: planWithTargetMinutes(60),
+          plan: planWithDailyPlans([
+            dayAt(daysAgo: 3, targetMinutes: 45, isRestDay: true),
+            dayAt(daysAgo: 2, targetMinutes: 60),
+            dayAt(daysAgo: 1, targetMinutes: 90),
+          ]),
         );
 
         await notifier.catchUpWithStrategy('redistribute:all', 2, l10n);
@@ -1765,19 +1792,23 @@ void main() {
         // (every remaining day), not the mangled 'days:all' which
         // the service would read as its 3-day fallback.
         expect(fakePlanService.lastRedistributeStrategy, 'all');
-        expect(fakePlanService.lastRedistributeMinutes, 120);
+        expect(fakePlanService.lastRedistributeMinutes, 150);
       });
 
-      test('passes a days:N strategy to the service for redistribute:N',
+      test('ignores completed and future days when summing missed minutes',
           () async {
         notifier.currentState = notifier.currentState.copyWith(
-          plan: planWithTargetMinutes(60),
+          plan: planWithDailyPlans([
+            dayAt(daysAgo: 2, targetMinutes: 60, isCompleted: true),
+            dayAt(daysAgo: 1, targetMinutes: 30),
+            dayAt(daysAgo: -1, targetMinutes: 60),
+          ]),
         );
 
         await notifier.catchUpWithStrategy('redistribute:5', 2, l10n);
 
         expect(fakePlanService.lastRedistributeStrategy, 'days:5');
-        expect(fakePlanService.lastRedistributeMinutes, 120);
+        expect(fakePlanService.lastRedistributeMinutes, 30);
       });
 
       test('extends the plan by the missed day count for extend', () async {
@@ -1786,11 +1817,23 @@ void main() {
         expect(fakePlanService.lastExtendDays, 3);
       });
 
-      test('does not redistribute when no plan is loaded', () async {
+      test('shows an error when no plan is loaded', () async {
         await notifier.catchUpWithStrategy('redistribute:all', 2, l10n);
 
         expect(fakePlanService.lastRedistributeStrategy, isNull);
-        expect(notifier.currentState.error, isNull);
+        expect(
+          notifier.currentState.error,
+          'Failed to process catch-up strategy',
+        );
+      });
+
+      test('shows an error for an unknown strategy', () async {
+        await notifier.catchUpWithStrategy('teleport', 2, l10n);
+
+        expect(
+          notifier.currentState.error,
+          'Failed to process catch-up strategy',
+        );
       });
     });
 
