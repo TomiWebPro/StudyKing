@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/widgets/not_found_screen.dart';
 import 'package:studyking/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:studyking/features/dashboard/presentation/screens/topic_detail_screen.dart';
@@ -32,6 +33,8 @@ import 'package:studyking/features/flashcards/presentation/flashcard_review_scre
 
 class AppRoutes {
   AppRoutes._();
+
+  static final Logger _logger = const Logger('AppRouter');
 
   static const String settings = '/settings';
   static const String profile = '/profile';
@@ -182,11 +185,17 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
     case AppRoutes.upload:
       final argument = routeSettings.arguments;
       final preselectedSubjectId =
-          argument is String && argument.trim().isNotEmpty ? argument : null;
+          argument is String && argument.trim().isNotEmpty
+              ? argument.trim()
+              : null;
+      final studentId = _resolveStudentId(service, routeSettings);
+      if (studentId == null) {
+        return _errorRoute(routeSettings);
+      }
       return _materialPageRoute(
         UploadScreen(
           preselectedSubjectId: preselectedSubjectId,
-          fixedStudentId: service.getStudentId().data ?? '',
+          fixedStudentId: studentId,
         ),
         routeSettings,
       );
@@ -212,10 +221,12 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
           routeSettings,
         );
       }
+      final studentId = _resolveStudentId(service, routeSettings);
+      if (studentId == null) {
+        return _errorRoute(routeSettings);
+      }
       return _materialPageRoute(
-        DashboardScreen(
-          studentId: service.getStudentId().data ?? '',
-        ),
+        DashboardScreen(studentId: studentId),
         routeSettings,
       );
     case AppRoutes.subjectDetail:
@@ -306,30 +317,39 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
         routeSettings,
       );
     case AppRoutes.contentLibrary:
-      final subjectId = routeSettings.arguments as String?;
+      final argument = routeSettings.arguments;
+      if (argument != null && argument is! String) {
+        return _errorRoute(routeSettings);
+      }
       return _materialPageRoute(
-        ContentLibraryScreen(preselectedSubjectId: subjectId),
+        ContentLibraryScreen(preselectedSubjectId: argument as String?),
         routeSettings,
       );
     case AppRoutes.sourceDetail:
-      final sourceId = routeSettings.arguments as String?;
-      if (sourceId != null) {
-        return _materialPageRoute(
-          SourceDetailScreen(sourceId: sourceId),
-          routeSettings,
-        );
+      final argument = routeSettings.arguments;
+      if (argument is! String) {
+        return _errorRoute(routeSettings);
       }
-      return _errorRoute(routeSettings);
-    case AppRoutes.questionBank:
-      final initialQuestionId = routeSettings.arguments as String?;
       return _materialPageRoute(
-        QuestionBankScreen(initialQuestionId: initialQuestionId),
+        SourceDetailScreen(sourceId: argument),
+        routeSettings,
+      );
+    case AppRoutes.questionBank:
+      final argument = routeSettings.arguments;
+      if (argument != null && argument is! String) {
+        return _errorRoute(routeSettings);
+      }
+      return _materialPageRoute(
+        QuestionBankScreen(initialQuestionId: argument as String?),
         routeSettings,
       );
     case AppRoutes.flashcards:
-      final subjectId = routeSettings.arguments as String?;
+      final argument = routeSettings.arguments;
+      if (argument != null && argument is! String) {
+        return _errorRoute(routeSettings);
+      }
       return _materialPageRoute(
-        FlashcardReviewScreen(subjectId: subjectId),
+        FlashcardReviewScreen(subjectId: argument as String?),
         routeSettings,
       );
     case AppRoutes.topicList:
@@ -351,6 +371,23 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
   }
 }
 
+/// Resolves the current student id for a route, or `null` when the read fails.
+///
+/// A failed [Result] must never be coerced into `''`: an empty non-null id is
+/// indistinguishable from a real one, disables the screens' provider fallback
+/// and lets the content pipeline save data without an owner (#1626). The
+/// failure is logged and the caller routes to the error page instead.
+String? _resolveStudentId(StudentIdService service, RouteSettings settings) {
+  final result = service.getStudentId();
+  if (result.isFailure) {
+    AppRoutes._logger.w(
+      'Failed to read student id for ${settings.name}: ${result.error}',
+    );
+    return null;
+  }
+  return result.data;
+}
+
 PageRouteBuilder<dynamic> _materialPageRoute(Widget page, RouteSettings settings) {
   return PageRouteBuilder(
     settings: settings,
@@ -363,6 +400,7 @@ PageRouteBuilder<dynamic> _materialPageRoute(Widget page, RouteSettings settings
       );
     },
     transitionDuration: Timeouts.routeTransition,
+    reverseTransitionDuration: Timeouts.routeTransition,
   );
 }
 
@@ -378,5 +416,6 @@ PageRouteBuilder<dynamic> _errorRoute(RouteSettings routeSettings) {
       );
     },
     transitionDuration: Timeouts.routeTransition,
+    reverseTransitionDuration: Timeouts.routeTransition,
   );
 }
