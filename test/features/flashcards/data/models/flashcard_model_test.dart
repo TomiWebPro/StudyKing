@@ -102,6 +102,9 @@ void main() {
         updatedAt: now,
         mastery: 0.75,
         srDataJson: '{"r":2,"ef":2.5}',
+        reviewStatesByStudent: {
+          'student-a': '{"studentId":"student-a","mastery":1.0}',
+        },
       );
 
       final json = card.toJson();
@@ -114,6 +117,104 @@ void main() {
       expect(restored.mastery, card.mastery);
       expect(restored.srDataJson, card.srDataJson);
       expect(restored.createdAt, card.createdAt);
+      expect(restored.reviewStatesByStudent, card.reviewStatesByStudent);
+    });
+  });
+
+  group('FlashcardReviewState', () {
+    Flashcard card({
+      DateTime? nextReview,
+      double mastery = 0.0,
+      String? srDataJson,
+    }) {
+      final now = DateTime(2026, 7, 23);
+      return Flashcard(
+        id: 'fc_1',
+        sourceId: 'src_1',
+        topicId: 'topic_1',
+        subjectId: 'sub_1',
+        front: 'Q1',
+        back: 'A1',
+        createdAt: now,
+        updatedAt: now,
+        nextReview: nextReview,
+        mastery: mastery,
+        srDataJson: srDataJson,
+      );
+    }
+
+    test('a student with no record inherits the legacy card-global state', () {
+      final legacyNext = DateTime(2026, 8, 1);
+      final state = card(
+        nextReview: legacyNext,
+        mastery: 0.85,
+        srDataJson: '{"r":2}',
+      ).reviewStateFor('student-a');
+
+      expect(state.studentId, 'student-a');
+      expect(state.cardId, 'fc_1');
+      expect(state.nextReview, legacyNext);
+      expect(state.mastery, 0.85);
+      expect(state.srDataJson, '{"r":2}');
+    });
+
+    test('withReviewState stores state per student and keeps the legacy '
+        'fields as the migration source', () {
+      final original = card(nextReview: DateTime(2026, 8, 1), mastery: 0.5);
+      final updated = original.withReviewState(
+        FlashcardReviewState(
+          studentId: 'student-a',
+          cardId: 'fc_1',
+          nextReview: DateTime(2026, 9, 1),
+          mastery: 1.0,
+          srDataJson: '{"r":4}',
+          updatedAt: DateTime(2026, 7, 24),
+        ),
+      );
+
+      expect(original.nextReview, DateTime(2026, 8, 1));
+      expect(updated.nextReview, DateTime(2026, 8, 1));
+      expect(updated.mastery, 0.5);
+      final stateA = updated.reviewStateFor('student-a');
+      expect(stateA.nextReview, DateTime(2026, 9, 1));
+      expect(stateA.mastery, 1.0);
+      expect(stateA.srDataJson, '{"r":4}');
+      // Another student still inherits the untouched legacy state.
+      expect(updated.reviewStateFor('student-b').nextReview, DateTime(2026, 8, 1));
+    });
+
+    test('the anonymous student keeps writing the legacy global fields', () {
+      final original = card();
+      final updated = original.withReviewState(
+        FlashcardReviewState(
+          studentId: '',
+          cardId: 'fc_1',
+          nextReview: DateTime(2026, 9, 1),
+          mastery: 0.65,
+          srDataJson: '{"r":3}',
+          updatedAt: DateTime(2026, 7, 24),
+        ),
+      );
+
+      expect(updated.nextReview, DateTime(2026, 9, 1));
+      expect(updated.mastery, 0.65);
+      expect(updated.srDataJson, '{"r":3}');
+      expect(updated.reviewStatesByStudent, isEmpty);
+    });
+
+    test('fromJson falls back for fields added by later versions', () {
+      final state = FlashcardReviewState.fromJson(
+        '{"mastery":0.4}',
+        studentId: 'student-a',
+        cardId: 'fc_1',
+        fallbackUpdatedAt: DateTime(2026, 7, 23),
+      );
+
+      expect(state.studentId, 'student-a');
+      expect(state.cardId, 'fc_1');
+      expect(state.nextReview, isNull);
+      expect(state.mastery, 0.4);
+      expect(state.updatedAt, DateTime(2026, 7, 23));
     });
   });
 

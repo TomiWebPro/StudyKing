@@ -30,6 +30,16 @@ class DatabaseMigration {
       }
       await versions.put('version', step);
     }
+    // The session drain deliberately leaves its flag unset while legacy rows
+    // cannot be decoded (#1645). It returns immediately once the flag is set,
+    // so drain it on every start once the schema is current; otherwise the
+    // kept rows would never be retried after the version stops stepping.
+    if (version == currentVersionNum) {
+      final sessions = await SessionMigrationService.migrateIfNeeded();
+      if (sessions.isFailure) {
+        _logger.w('Session migration retry failed', sessions.error);
+      }
+    }
   }
 
   /// Re-runs the idempotent session migration after a backup restore.

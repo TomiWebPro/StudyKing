@@ -4,12 +4,17 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
 import 'package:studyking/features/focus_mode/presentation/focus_timer_screen.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/focus_timer_widget.dart';
-import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusSessionRepositoryProvider, studyTimerServiceProvider;
+import 'package:studyking/features/focus_mode/presentation/widgets/inline_practice_widget.dart';
+import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusPracticeServiceProvider, focusSessionRepositoryProvider, studyTimerServiceProvider;
+import 'package:studyking/features/focus_mode/services/focus_practice_service.dart';
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/core/providers/app_providers.dart' show badgeServiceProvider, planOrchestratorProvider;
@@ -25,6 +30,10 @@ import 'package:studyking/features/settings/data/repositories/settings_repositor
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
+import 'package:studyking/features/practice/services/mastery_recorder.dart';
+import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
+import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
@@ -546,6 +555,54 @@ class _FakePlanOrchestrator extends PlanAdherenceOrchestrator {
       Result.success(null);
 }
 
+/// Reports a fixed due count per requested subject so the study hub renders
+/// the all-subjects review button (#1624).
+class _DueCountsSpacedRepetitionService extends SpacedRepetitionService {
+  _DueCountsSpacedRepetitionService()
+      : super(
+          questionRepo: QuestionRepository(),
+          attemptRepo: AttemptRepository(),
+        );
+
+  @override
+  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
+    List<String> subjectIds,
+  ) async {
+    return Result.success({for (final id in subjectIds) id: 3});
+  }
+}
+
+class _EmptyFocusPracticeService extends FocusPracticeService {
+  _EmptyFocusPracticeService(
+    SpacedRepetitionService srService,
+    MasteryGraphService masteryGraphService,
+  ) : super(
+          srService: srService,
+          masteryGraphService: masteryGraphService,
+          questionRepository: QuestionRepository(),
+        );
+
+  @override
+  Future<Result<List<Question>>> getQuestionsForSessionType({
+    required FocusSessionType sessionType,
+    required String studentId,
+    List<String>? subjectIds,
+    String? topicId,
+    int limit = 20,
+  }) async =>
+      Result.success(const []);
+}
+
+class _FakeMasteryRecorder extends MasteryRecorder {
+  _FakeMasteryRecorder(MasteryGraphService masteryGraphService)
+      : super(
+          masteryGraphService: masteryGraphService,
+          srEngine: SpacedRepetitionEngine(),
+          attemptRepo: AttemptRepository(),
+          questionRepo: QuestionRepository(),
+        );
+}
+
 Future<void> _scrollTap(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
   await tester.pump(const Duration(milliseconds: 100));
@@ -629,6 +686,9 @@ Widget _buildTestApp(
   SettingsRepository? settingsRepo,
   MediaQueryData? mediaQueryData,
   Locale? locale,
+  SpacedRepetitionService? srService,
+  MasteryRecorder? masteryRecorder,
+  FocusPracticeService? focusPracticeService,
 }) {
   return ProviderScope(
     overrides: [
@@ -640,6 +700,12 @@ Widget _buildTestApp(
       settingsRepositoryProvider.overrideWithValue(settingsRepo ?? _FakeSettingsRepository()),
       masteryGraphServiceProvider.overrideWith((ref) => masteryOverride ?? _FakeMasteryGraphService()),
       planOrchestratorProvider.overrideWith((ref) => _FakePlanOrchestrator()),
+      if (srService != null)
+        spacedRepetitionServiceProvider.overrideWithValue(srService),
+      if (masteryRecorder != null)
+        masteryRecorderProvider.overrideWithValue(masteryRecorder),
+      if (focusPracticeService != null)
+        focusPracticeServiceProvider.overrideWithValue(focusPracticeService),
       studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
       studentIdValueProvider.overrideWithValue('test-student'),
     ],
@@ -717,6 +783,66 @@ void main() {
         debugPrint = original;
       }
     });
+
+    testWidgets(
+      'all-subjects review does not overwrite the question-count chip (#1624)',
+      (tester) async {
+        final srService = _DueCountsSpacedRepetitionService();
+        final masteryGraph = _FakeMasteryGraphService();
+        await tester.pumpWidget(
+          _buildTestApp(
+            const FocusTimerScreen(),
+            subjectRepo: _FakeSubjectRepo(
+              subjects: [Subject(id: 'sub-1', name: 'Mathematics')],
+            ),
+            srService: srService,
+            masteryRecorder: _FakeMasteryRecorder(masteryGraph),
+            focusPracticeService: _EmptyFocusPracticeService(
+              srService,
+              masteryGraph,
+            ),
+            settingsRepo: _FakeSettingsRepository(
+              box: SettingsBox(
+                sessionDurationMinutes: 25,
+                firstFocusVisit: false,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // The student picks 15 questions for their next practice.
+        await _scrollTap(tester, find.widgetWithText(ChoiceChip, '15'));
+        await tester.pumpAndSettle();
+
+        // An all-subjects review run asks for at least 50 questions...
+        await _scrollTap(
+          tester,
+          find.widgetWithText(OutlinedButton, 'Review due questions'),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<InlinePracticeWidget>(find.byType(InlinePracticeWidget))
+              .questionCount,
+          50,
+        );
+
+        // ...but closing it leaves the student's chip choice untouched.
+        await tester.tap(find.byIcon(Icons.close));
+        await tester.pumpAndSettle();
+
+        expect(
+          tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '15')).selected,
+          isTrue,
+          reason: 'the all-subjects run must not overwrite the chip selection',
+        );
+        expect(
+          tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '50')).selected,
+          isFalse,
+        );
+      },
+    );
 
     testWidgets('shows setup view after initialization', (tester) async {
       await _pumpAndSwitchToTimer(tester, const FocusTimerScreen());

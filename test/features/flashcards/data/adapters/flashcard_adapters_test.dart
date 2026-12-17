@@ -47,6 +47,9 @@ void main() {
         nextReview: DateTime(2026, 8, 1),
         mastery: 0.5,
         srDataJson: '{"r":2,"ef":2.6,"pi":86400000,"lr":1785000000000}',
+        reviewStatesByStudent: {
+          'student-a': '{"studentId":"student-a","mastery":1.0}',
+        },
       );
       await box.put('fc1', card);
       final restored = box.get('fc1')!;
@@ -59,6 +62,9 @@ void main() {
         restored.srDataJson,
         '{"r":2,"ef":2.6,"pi":86400000,"lr":1785000000000}',
       );
+      expect(restored.reviewStatesByStudent, {
+        'student-a': '{"studentId":"student-a","mastery":1.0}',
+      });
       await box.close();
     });
 

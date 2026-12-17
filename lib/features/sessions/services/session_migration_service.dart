@@ -19,20 +19,36 @@ class SessionMigrationService {
     final target = await HiveInitializer.box<Session>(
       HiveBoxNames.sessionsTyped,
     );
+    final retryable = <String>[];
     for (final source in [HiveBoxNames.sessions, HiveBoxNames.focusSessions]) {
       final box = await HiveInitializer.box<String>(source);
-      await _move(box, target, focus: source == HiveBoxNames.focusSessions);
+      retryable.addAll(
+        await _move(box, target, focus: source == HiveBoxNames.focusSessions),
+      );
     }
-    await versions.put(flag, 1);
+    // A row kept because it could not be decoded is not migrated: leaving the
+    // flag unset retries it on the next start, so a later, fixed decoder can
+    // still rescue it instead of it being stranded forever (#1645).
+    if (retryable.isEmpty) {
+      await versions.put(flag, 1);
+    } else {
+      _logger.w(
+        'Session migration incomplete; retrying on next start: $retryable',
+      );
+    }
   }, context: 'migrate sessions');
 
-  static Future<void> _move(
+  /// Moves every migratable row and returns the source keys kept because
+  /// their row could not be decoded/mapped (retryable on the next start).
+  static Future<List<String>> _move(
     Box<String> source,
     Box<Session> target, {
     required bool focus,
   }) async {
-    var skipped = 0;
+    final retryable = <String>[];
+    final alreadyMigrated = <String>[];
     for (final entry in source.toMap().entries) {
+      final key = '${entry.key}';
       late final Session session;
       late final bool keepDetails;
       try {
@@ -43,7 +59,7 @@ class SessionMigrationService {
             id.trim().isEmpty ||
             start is! String ||
             DateTime.tryParse(start) == null) {
-          skipped++;
+          retryable.add(key);
           continue;
         }
         // The live focus store also has per-topic statistics that the
@@ -63,20 +79,29 @@ class SessionMigrationService {
             : Session.fromJson(row);
       } catch (e) {
         _logger.w('Skipping invalid legacy session', e);
-        skipped++;
+        retryable.add(key);
         continue;
       }
       // Never discard an existing ID collision or swallow a storage error.
+      // The session is already in the typed box (the row survived a crash
+      // between `target.put` and `source.delete`), so it is not retryable.
       if (target.containsKey(session.id)) {
-        skipped++;
+        alreadyMigrated.add(key);
         continue;
       }
       await target.put(session.id, session);
       if (!keepDetails) await source.delete(entry.key);
     }
-    if (skipped > 0) {
-      _logger.w('Kept $skipped invalid or duplicate session rows');
+    if (retryable.isNotEmpty) {
+      _logger.w('Kept ${retryable.length} invalid session rows: $retryable');
     }
+    if (alreadyMigrated.isNotEmpty) {
+      _logger.w(
+        'Kept ${alreadyMigrated.length} session rows already present in '
+        '${HiveBoxNames.sessionsTyped}: $alreadyMigrated',
+      );
+    }
+    return retryable;
   }
 
   static Session _focus(Map<String, dynamic> row, String id, DateTime start) {
