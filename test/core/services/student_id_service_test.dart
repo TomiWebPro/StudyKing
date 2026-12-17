@@ -200,6 +200,71 @@ void main() {
     });
   });
 
+  group('StudentIdService.reset (#1481)', () {
+    late String hivePath;
+
+    setUp(() async {
+      hivePath = (await Directory.systemTemp.createTemp('student_id_reset_')).path;
+      Hive.init(hivePath);
+    });
+
+    tearDown(() async {
+      await Hive.close();
+      if (hivePath.isNotEmpty) {
+        await Directory(hivePath).delete(recursive: true);
+      }
+    });
+
+    test('clears the id and last-activity timestamp and mints a new UUID',
+        () async {
+      final service = StudentIdService(
+          clock: _FixedClock(DateTime(2026, 3, 30, 1)));
+      await service.init();
+      final first = service.getStudentId().data ?? '';
+      await service.updateLastActivity();
+      expect(service.getLastActivityAt(), isNotNull);
+
+      final result = await service.reset();
+
+      expect(result.isSuccess, isTrue);
+      expect(service.getLastActivityAt(), isNull);
+      expect(service.getDaysSinceLastActivity(), -1,
+          reason: 'captured days are dropped with the timestamp');
+      final second = service.getStudentId().data ?? '';
+      expect(second, isNotEmpty);
+      expect(second, isNot(first), reason: 'a fresh UUID is minted');
+    });
+
+    test('persists the reset: a fresh instance mints a new UUID', () async {
+      final service = StudentIdService();
+      await service.init();
+      final first = service.getStudentId().data ?? '';
+
+      await service.reset();
+
+      final fresh = StudentIdService();
+      await fresh.init();
+      final second = fresh.getStudentId().data ?? '';
+      expect(second, isNot(first));
+      expect(fresh.getLastActivityAt(), isNull);
+    });
+
+    test('works without prior init by opening the box itself', () async {
+      final box = await Hive.openBox(HiveBoxNames.studentId);
+      await box.put('id', 'persisted-id');
+      await box.put('lastActivityAt', DateTime(2026, 1, 1).toIso8601String());
+      await box.close();
+
+      final service = StudentIdService();
+      final result = await service.reset();
+
+      expect(result.isSuccess, isTrue);
+      final reopened = await Hive.openBox(HiveBoxNames.studentId);
+      expect(reopened.get('id'), isNull);
+      expect(reopened.get('lastActivityAt'), isNull);
+    });
+  });
+
   group('StudentIdService without init (no Hive)', () {
     test('getStudentId generates UUID without prior init', () {
       final service = StudentIdService();

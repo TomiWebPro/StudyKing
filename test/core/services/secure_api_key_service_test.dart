@@ -141,6 +141,49 @@ void main() {
       });
     });
 
+    group('saveForService / getForService', () {
+      test('saving a provider service leaves the default key unchanged', () async {
+        await service.saveApiKey('default-key');
+
+        final result = await service.saveForService('openai', 'openai-key');
+
+        expect(result.isSuccess, isTrue);
+        expect(await storage.read(key: 'sk_api_key'), 'default-key');
+        expect(await storage.read(key: 'sk_provider_openai'), 'openai-key');
+      });
+
+      test('saving the default service writes the primary key', () async {
+        final result = await service.saveForService('default', 'new-default');
+
+        expect(result.isSuccess, isTrue);
+        expect(await storage.read(key: 'sk_api_key'), 'new-default');
+      });
+
+      test('getForService returns the primary key for default', () async {
+        await service.saveApiKey('primary-key');
+
+        final result = await service.getForService('default');
+
+        expect(result.data, 'primary-key');
+      });
+
+      test('getForService returns the provider key for a provider service', () async {
+        await service.saveForService('openai', 'openai-key');
+
+        final result = await service.getForService('openai');
+
+        expect(result.data, 'openai-key');
+      });
+
+      test('provider and default keys do not leak into each other', () async {
+        await service.saveApiKey('default-key');
+        await service.saveForService('openai', 'openai-key');
+
+        expect((await service.getForService('default')).data, 'default-key');
+        expect((await service.getForService('openai')).data, 'openai-key');
+      });
+    });
+
     group('clearAll', () {
       test('removes both API keys', () async {
         await service.saveApiKey('key1');
