@@ -1427,8 +1427,23 @@ class ContentPipeline {
 
       final seenTexts = <String>{};
       for (final chunkResult in chunkResults) {
-        final qData = chunkResult.questionData;
-        final text = qData['text'] as String? ?? '';
+        // LLM question fields are untyped: coerce the whole item instead of
+        // casting so a malformed item can neither abort the loop (the
+        // validator casts too) nor discard the ids of questions already
+        // persisted before it (#1389).
+        final rawData = chunkResult.questionData;
+        final qData = <String, dynamic>{
+          ...rawData,
+          'text': _asText(rawData['text']) ?? '',
+          'type': _asText(rawData['type']) ?? 'singleChoice',
+          'options': _asStringList(rawData['options']),
+          'correctAnswer': _asText(rawData['correctAnswer']) ?? '',
+          'acceptableAnswers': rawData['acceptableAnswers'] == null
+              ? null
+              : _asStringList(rawData['acceptableAnswers']),
+          'explanation': _asText(rawData['explanation']) ?? '',
+        };
+        final text = qData['text'] as String;
 
         // #1903: validate before dedupe. Marking a text as seen before
         // validation dropped a later valid question with the same text
@@ -1446,12 +1461,12 @@ class ContentPipeline {
         }
 
         final qId = IdGenerator.generate('q');
-        final typeStr = qData['type'] as String? ?? 'singleChoice';
+        final typeStr = qData['type'] as String;
         final questionType = _parseQuestionType(typeStr) ?? QuestionType.singleChoice;
-        final options = (qData['options'] as List<dynamic>?)?.cast<String>() ?? [];
-        final correctAnswer = qData['correctAnswer'] as String? ?? '';
+        final options = qData['options'] as List<String>;
+        final correctAnswer = qData['correctAnswer'] as String;
         final acceptableAnswers = qData['acceptableAnswers'] != null
-            ? List<String>.from(qData['acceptableAnswers'] as List)
+            ? qData['acceptableAnswers'] as List<String>
             : (correctAnswer.isNotEmpty ? [correctAnswer] : <String>[]);
 
         final question = Question(
@@ -1470,7 +1485,7 @@ class ContentPipeline {
           markscheme: Markscheme(
             questionId: qId,
             correctAnswer: correctAnswer,
-            explanation: qData['explanation'] as String?,
+            explanation: qData['explanation'] as String,
             acceptableAnswers: acceptableAnswers,
           ),
           createdAt: DateTime.now(),
@@ -1494,7 +1509,16 @@ class ContentPipeline {
         }
       }
     } catch (e) {
-      _logger.w('Chunked question generation failed, falling back to single-call', e);
+      _logger.w('Chunked question generation failed', e);
+      if (questionIds.isNotEmpty) {
+        // Questions persisted before the failure stay linked to the source;
+        // regenerating the same material would only duplicate them (#1389).
+        _logger.w(
+          'Keeping ${questionIds.length} already-persisted question(s) from '
+          'chunked generation instead of running the single-call fallback',
+        );
+        return questionIds;
+      }
       return _generateQuestions(
         chunks.map((c) => c.text).join('\n\n'),
         subjectId,
@@ -1507,6 +1531,21 @@ class ContentPipeline {
       );
     }
     return questionIds;
+  }
+
+  /// Coerces an untyped LLM field to text without throwing.
+  static String? _asText(dynamic value) {
+    if (value == null) return null;
+    return value is String ? value : value.toString();
+  }
+
+  /// Coerces an untyped LLM field to a string list without throwing.
+  static List<String> _asStringList(dynamic value) {
+    if (value is! List) return const <String>[];
+    return [
+      for (final item in value)
+        if (item != null) item is String ? item : item.toString(),
+    ];
   }
 
   Future<String> _classifyTopic(

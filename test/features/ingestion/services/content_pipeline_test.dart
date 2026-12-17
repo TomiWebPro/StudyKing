@@ -717,6 +717,75 @@ class InvalidThenValidQuestionsProcessor extends FakeChunkedContentProcessor {
   }
 }
 
+/// Chunked processor that mixes a malformed item between valid ones (#1389):
+/// one badly typed item must be skipped without aborting the loop, and a
+/// coercible one must be salvaged.
+class MalformedThenValidQuestionsProcessor extends FakeChunkedContentProcessor {
+  MalformedThenValidQuestionsProcessor()
+      : super(ClassificationResult(topicId: '', confidence: 0));
+
+  @override
+  Future<List<ChunkQuestionResult>> generateQuestionsFromChunks({
+    required List<SourceChunk> chunks,
+    required String modelId,
+    required QuestionParser questionParser,
+  }) async {
+    return [
+      ChunkQuestionResult(
+        chunkIndex: 0,
+        questionData: {
+          'text': 'First valid question',
+          'type': 'singleChoice',
+          'correctAnswer': 'a',
+          'options': ['a', 'b'],
+          'explanation': 'because a',
+        },
+      ),
+      // Malformed: every field is the wrong type. Coercion yields an empty
+      // text and no options, so the validator skips it - it must not throw.
+      ChunkQuestionResult(
+        chunkIndex: 1,
+        questionData: {
+          'text': 42,
+          'type': ['not', 'a', 'string'],
+          'options': 'not-a-list',
+          'correctAnswer': {'nested': true},
+          'acceptableAnswers': [1, 2],
+          'explanation': 42,
+        },
+      ),
+      // Salvageable: non-canonical but coercible field types.
+      ChunkQuestionResult(
+        chunkIndex: 2,
+        questionData: {
+          'text': 'Second valid question',
+          'type': 'singleChoice',
+          'correctAnswer': 1,
+          'options': [1, 2],
+          'acceptableAnswers': [1],
+          'explanation': {'why': 'object'},
+        },
+      ),
+    ];
+  }
+}
+
+/// QuestionRepository whose second create throws (#1389): the ids of
+/// questions persisted before the throw must be kept and linked, never
+/// regenerated as a duplicate set.
+class ThrowingCreateQuestionRepository extends FakeQuestionRepository {
+  final List<String> createdIds = [];
+  int attempts = 0;
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    attempts++;
+    if (attempts == 2) throw StateError('simulated storage failure');
+    createdIds.add(question.id);
+    return Result.success(null);
+  }
+}
+
 /// QuestionRepository that records every created question so tests can
 /// assert how many questions were actually persisted to the bank.
 class CountingQuestionRepository extends FakeQuestionRepository {
@@ -1800,6 +1869,97 @@ void main() {
       expect(stored.processingStatus, ProcessingStatus.failed.name);
       final meta = jsonDecode(stored.extractionMeta);
       expect(meta['failedQuestionSaveCount'], 2);
+    });
+
+    test('malformed item mid-loop neither aborts nor duplicates the question set (#1389)',
+        () async {
+      final questionRepo = CountingQuestionRepository();
+      final sourceRepo = FakeSourceRepository();
+      final llm = ModelCapturingLlmService();
+      final pipeline = ContentPipeline(
+        llmService: llm,
+        sourceRepository: sourceRepo,
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: questionRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: twoChunks(),
+        )),
+        webScraper: webScraper(),
+        chunkedProcessor: MalformedThenValidQuestionsProcessor(),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      // Exactly the two valid items: the malformed one is skipped, the
+      // coercible one is salvaged, and no single-call fallback runs.
+      expect(questionRepo.createdQuestions, hasLength(2));
+      final persistedIds =
+          questionRepo.createdQuestions.map((q) => q.id).toList();
+      expect(result.data!.generatedQuestionIds, unorderedEquals(persistedIds));
+      expect(
+        llm.capturedModelIds,
+        isEmpty,
+        reason: 'a malformed item must not trigger the single-call fallback',
+      );
+    });
+
+    test('a mid-loop throw keeps already-persisted question ids (#1389)',
+        () async {
+      final questionRepo = ThrowingCreateQuestionRepository();
+      final sourceRepo = FakeSourceRepository();
+      final llm = ModelCapturingLlmService();
+      final pipeline = ContentPipeline(
+        llmService: llm,
+        sourceRepository: sourceRepo,
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: questionRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: twoChunks(),
+        )),
+        webScraper: webScraper(),
+        chunkedProcessor: ChunkedQuestionsProcessor(),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+      );
+
+      // The first question persisted before the second create threw: its id
+      // is kept and linked to the source instead of being regenerated.
+      expect(questionRepo.attempts, 2);
+      expect(questionRepo.createdIds, hasLength(1));
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.generatedQuestionIds, questionRepo.createdIds);
+      expect(
+        llm.capturedModelIds,
+        isEmpty,
+        reason: 'the fallback would regenerate the same material',
+      );
     });
 
     test('partial question save failure is surfaced but persisted questions kept (#826)',

@@ -229,17 +229,17 @@ class TranscriptionExtractor {
       return youtubeResult;
     }
 
-    if (_llmService != null && youtubeResult.extractionMethod != 'youtube_invalid_url') {
-      _logger.w('Pipeline: YouTube has no captions; LLM cannot transcribe video from URL alone');
-    }
-    if (youtubeResult.extractionMethod == 'youtube_invalid_url') {
+    if (youtubeResult.extractionMethod == 'youtube_invalid_url' ||
+        youtubeResult.extractionMethod == 'youtube_fetch_failed') {
+      // An outage is not a content problem: surface it distinctly instead of
+      // reporting "no captions".
       return youtubeResult;
     }
-    return const TranscriptionResult(
-      text: '',
-      extractionMethod: 'youtube_no_transcript',
-      errorMessage: 'YouTube video has no available captions or subtitles.',
-    );
+
+    if (_llmService != null) {
+      _logger.w('Pipeline: YouTube has no captions; LLM cannot transcribe video from URL alone');
+    }
+    return youtubeResult;
   }
 
   Future<TranscriptionResult> _fetchYouTubeTranscript(String url) async {
@@ -253,23 +253,28 @@ class TranscriptionExtractor {
       }
 
       // Attempt to fetch transcript via API
-      final transcript = await _fetchTranscript(videoId);
-      if (transcript?.isNotEmpty == true) {
-        return TranscriptionResult(
-          text: transcript!,
-          extractionMethod: 'youtube_transcript_fetched',
-        );
+      switch (await _fetchTranscript(videoId)) {
+        case _TranscriptFound(:final text):
+          return TranscriptionResult(
+            text: text,
+            extractionMethod: 'youtube_transcript_fetched',
+          );
+        case _TranscriptNoCaptions():
+          _logger.w('Pipeline: YouTube video has no captions/transcript available');
+          return const TranscriptionResult(
+            text: '',
+            extractionMethod: 'youtube_no_transcript',
+            errorMessage: 'YouTube video has no available captions or subtitles.',
+          );
+        case _TranscriptFetchFailed():
+          _logger.w('Pipeline: YouTube transcript fetch failed for every endpoint');
+          return const TranscriptionResult(
+            text: '',
+            extractionMethod: 'youtube_fetch_failed',
+            errorMessage: 'Failed to fetch the YouTube transcript: the transcript '
+                'service could not be reached. Check the connection and retry.',
+          );
       }
-
-      // No transcript found or fetch failed; try getting page content as fallback context
-      await _fetchYoutubePageContent(videoId);
-
-      _logger.w('Pipeline: YouTube video has no captions/transcript available');
-      return const TranscriptionResult(
-        text: '',
-        extractionMethod: 'youtube_no_transcript',
-        errorMessage: 'YouTube video has no available captions or subtitles.',
-      );
     } catch (e) {
       _logger.w('YouTube transcript fetch failed', e);
       return const TranscriptionResult(
@@ -282,12 +287,18 @@ class TranscriptionExtractor {
 
   String? _extractYoutubeVideoId(String url) => extractYouTubeVideoId(url);
 
-  Future<String?> _fetchTranscript(String videoId) async {
+  /// Fetches the transcript across all known endpoints.
+  ///
+  /// "No captions" (a real 200 response without caption data) and "fetch
+  /// failed" (no endpoint answered successfully) are distinct outcomes so the
+  /// caller never reports an outage as a caption-less video (#1402).
+  Future<_TranscriptOutcome> _fetchTranscript(String videoId) async {
     final urls = [
       '${ApiConfig.youtubetranscriptBaseUrl}/?v=$videoId',
       '${ApiConfig.youtubetranscriptApiUrl}/$videoId',
     ];
 
+    var anyResponse = false;
     for (final url in urls) {
       try {
         final response = await _httpClient
@@ -299,28 +310,28 @@ class TranscriptionExtractor {
             )
             .timeout(httpTimeout);
 
-        if (response.statusCode == 200 && response.body.isNotEmpty) {
-          final body = response.body;
+        if (response.statusCode != 200) continue;
+        anyResponse = true;
 
-          if (body.trim().startsWith('{') || body.trim().startsWith('[')) {
-            try {
-              final decoded = jsonDecode(body);
-              if (decoded is List && decoded.isNotEmpty) {
-                final textParts = decoded
-                    .map((segment) =>
-                        (segment is Map ? segment['text'] : null) as String?)
-                    .where((t) => t != null && t.isNotEmpty)
-                    .join(' ');
-                if (textParts.isNotEmpty) return textParts;
-              }
-            } catch (e) {
-              _logger.w('Failed to parse YouTube transcript JSON', e);
+        final body = response.body;
+        if (body.trim().startsWith('{') || body.trim().startsWith('[')) {
+          try {
+            final decoded = jsonDecode(body);
+            if (decoded is List && decoded.isNotEmpty) {
+              final textParts = decoded
+                  .map((segment) =>
+                      (segment is Map ? segment['text'] : null) as String?)
+                  .where((t) => t != null && t.isNotEmpty)
+                  .join(' ');
+              if (textParts.isNotEmpty) return _TranscriptFound(textParts);
             }
+          } catch (e) {
+            _logger.w('Failed to parse YouTube transcript JSON', e);
           }
+        }
 
-          if (!body.trim().startsWith('<') && body.length > 50) {
-            return body;
-          }
+        if (!body.trim().startsWith('<') && body.length > 50) {
+          return _TranscriptFound(body);
         }
       } catch (e) {
         // Network error: keep trying other URLs
@@ -328,47 +339,12 @@ class TranscriptionExtractor {
       }
     }
 
-    // All URL attempts exhausted (either network errors or no content returned)
-    // We can't distinguish here, so we return a special value to signal caller
-    return '';
-  }
-
-  Future<String?> _fetchYoutubePageContent(String videoId) async {
-    try {
-      final response = await _httpClient
-          .get(
-            Uri.parse('https://www.youtube.com/watch?v=$videoId'),
-            headers: {
-              'User-Agent':
-                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-              'Accept-Language': 'en-US,en;q=0.9',
-            },
-          )
-          .timeout(httpTimeout);
-
-      if (response.statusCode == 200) {
-        final body = response.body;
-        final titleMatch =
-            RegExp(r'<title>(.+?)</title>').firstMatch(body);
-        final descMatch = RegExp(
-          r'<meta\s+name="description"\s+content="([^"]+)"',
-        ).firstMatch(body);
-
-        final buffer = StringBuffer();
-        if (titleMatch != null) {
-          buffer.writeln('Title: ${titleMatch.group(1)}');
-        }
-        if (descMatch != null) {
-          buffer.writeln('Description: ${descMatch.group(1)}');
-        }
-
-        if (buffer.isNotEmpty) return buffer.toString().trim();
-      }
-      return null;
-    } catch (e) {
-      _logger.w('Failed to fetch YouTube page', e);
-      return '__URL_FETCH_FAILED__';
-    }
+    // A 200 response from any endpoint proves the service answered; without
+    // caption data that is a genuine "no captions" video. No successful
+    // response at all is a fetch failure, not a content problem.
+    return anyResponse
+        ? const _TranscriptNoCaptions()
+        : const _TranscriptFetchFailed();
   }
 
   Future<TranscriptionResult> _transcribeWithLlm(String content) async {
@@ -440,4 +416,26 @@ class TranscriptionExtractor {
       asrEngine.dispose();
     }
   }
+}
+
+/// Outcome of fetching a YouTube transcript across all known endpoints.
+///
+/// [TranscriptNoCaptions] is reserved for a real 200 response without
+/// caption data; when no endpoint answered at all the outcome is
+/// [TranscriptFetchFailed], never "no captions" (#1402).
+sealed class _TranscriptOutcome {
+  const _TranscriptOutcome();
+}
+
+class _TranscriptFound extends _TranscriptOutcome {
+  final String text;
+  const _TranscriptFound(this.text);
+}
+
+class _TranscriptNoCaptions extends _TranscriptOutcome {
+  const _TranscriptNoCaptions();
+}
+
+class _TranscriptFetchFailed extends _TranscriptOutcome {
+  const _TranscriptFetchFailed();
 }
