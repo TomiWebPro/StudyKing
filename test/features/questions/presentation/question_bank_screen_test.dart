@@ -2220,6 +2220,162 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Create Question'), findsNothing);
     });
+
+    testWidgets(
+        'save failure without save-and-add-another keeps the draft dialog open (#645)',
+        (tester) async {
+      final stored = <Question>[];
+      final repo = _FakeQuestionRepo(stored)..createShouldFail = true;
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: repo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+
+      await fillCreateDialog(
+          tester, 'Draft question that must survive a failed save');
+      await tapSave(tester);
+
+      // The failed save must not close the dialog or wipe the draft.
+      expect(find.text('Create Question'), findsOneWidget);
+      expect(stored, isEmpty);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      final questionField =
+          tester.widget<TextField>(_dialogField('Question text'));
+      expect(questionField.controller!.text,
+          'Draft question that must survive a failed save');
+      final option1Field = tester.widget<TextField>(find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == 'Add Option 1',
+      ));
+      expect(option1Field.controller!.text, 'Option 1 text');
+
+      // Once the write recovers, the same draft is persisted and the dialog
+      // closes.
+      repo.createShouldFail = false;
+      await tapSave(tester);
+      expect(find.text('Create Question'), findsNothing);
+      expect(stored, hasLength(1));
+      expect(stored.single.text,
+          'Draft question that must survive a failed save');
+    });
+  });
+
+  group('QuestionBankScreen - edit preserves markscheme alternatives (#640)', () {
+    Question richSingleQuestion() => Question(
+          id: 'rich-single-q',
+          text: 'Capital of France?',
+          type: QuestionType.singleChoice,
+          difficulty: 1,
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['Paris', 'Lyon', 'Marseille'],
+          markscheme: Markscheme(
+            questionId: 'rich-single-q',
+            correctAnswer: 'Paris',
+            acceptableAnswers: const ['Paris, France'],
+            explanation: 'Paris is the capital',
+            markschemePoints: 2,
+            steps: [
+              MarkSchemeStep(
+                stepNumber: '1',
+                requiredAnswer: 'Paris',
+                points: 2,
+                description: 'Name the capital',
+              ),
+            ],
+          ),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        );
+
+    Future<void> openEdit(WidgetTester tester, List<Question> stored) async {
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(stored),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(stored.single.text));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Question'), findsOneWidget);
+    }
+
+    Future<void> tapSave(WidgetTester tester) async {
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+        'editing only the text keeps acceptable answers, steps, explanation and points',
+        (tester) async {
+      final stored = [richSingleQuestion()];
+      await openEdit(tester, stored);
+
+      await tester.enterText(
+          _dialogField('Question text'), 'Capital city of France?');
+      await tester.pump();
+
+      await tapSave(tester);
+
+      final markscheme = stored.single.markscheme!;
+      expect(stored.single.text, 'Capital city of France?');
+      expect(markscheme.questionId, 'rich-single-q');
+      expect(markscheme.correctAnswer, 'Paris');
+      expect(markscheme.acceptableAnswers, ['Paris, France']);
+      expect(markscheme.explanation, 'Paris is the capital');
+      expect(markscheme.markschemePoints, 2);
+      expect(markscheme.steps.map((s) => s.requiredAnswer).toList(), ['Paris']);
+    });
+
+    testWidgets('retargeting the correct option drops stale acceptable answers',
+        (tester) async {
+      final stored = [richSingleQuestion()];
+      await openEdit(tester, stored);
+
+      final radios = find.byType(Radio<int?>);
+      expect(radios, findsNWidgets(3));
+      await tester.ensureVisible(radios.at(1));
+      await tester.pumpAndSettle();
+      await tester.tap(radios.at(1));
+      await tester.pump();
+
+      await tapSave(tester);
+
+      final markscheme = stored.single.markscheme!;
+      expect(markscheme.correctAnswer, 'Lyon');
+      // The old alternative belonged to the old key and must not grade it.
+      expect(markscheme.acceptableAnswers, isEmpty);
+      expect(markscheme.steps, hasLength(1));
+    });
+
+    testWidgets('emptying every option clears the markscheme', (tester) async {
+      final stored = [richSingleQuestion()];
+      await openEdit(tester, stored);
+
+      for (var i = 1; i <= 3; i++) {
+        final field = find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.hintText == 'Add Option $i',
+        );
+        await tester.ensureVisible(field);
+        await tester.pumpAndSettle();
+        await tester.enterText(field, '');
+        await tester.pump();
+      }
+
+      await tapSave(tester);
+
+      expect(stored.single.options, isEmpty);
+      expect(stored.single.markscheme, isNull);
+    });
   });
 
   group('QuestionBankScreen - edit preserves markscheme detail (#2178)', () {
