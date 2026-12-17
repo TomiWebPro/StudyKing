@@ -17,7 +17,6 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'core/providers/app_providers.dart';
 import 'core/services/llm/llm_chat_service.dart';
 import 'core/providers/llm_providers.dart';
-import 'core/providers/ai_config_provider.dart';
 import 'core/services/secure_api_key_service.dart';
 import 'core/constants/app_constants.dart';
 import 'core/utils/responsive.dart';
@@ -871,7 +870,6 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         if (settings.backupModel.isNotEmpty) {
           ref.read(backupModelProvider.notifier).state = settings.backupModel;
         }
-        markAiConfigReady();
       }
     });
 

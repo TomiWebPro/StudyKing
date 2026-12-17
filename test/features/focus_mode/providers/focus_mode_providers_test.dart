@@ -1,3 +1,4 @@
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -88,6 +89,18 @@ class _FakeFocusSessionRepository extends FocusSessionRepository {
     return failInit
         ? Result.failure('disk full')
         : Result.success(null);
+  }
+}
+
+class _FakeStudyTimerService extends StudyTimerService {
+  int disposeCalls = 0;
+
+  _FakeStudyTimerService() : super(repository: SessionRepository());
+
+  @override
+  Future<Result<void>> dispose() async {
+    disposeCalls++;
+    return super.dispose();
   }
 }
 
@@ -445,6 +458,50 @@ void main() {
           await container.read(focusSessionRepositoryProvider.future);
       expect(repo, same(fakeRepo));
       expect(fakeRepo.initCalled, isTrue);
+    });
+
+    test('disposing the provider container disposes the study timer service',
+        () {
+      final fakeService = _FakeStudyTimerService();
+      final container = ProviderContainer(
+        overrides: [
+          studyTimerServiceFactoryProvider.overrideWithValue(
+            () => fakeService,
+          ),
+        ],
+      );
+
+      expect(container.read(studyTimerServiceProvider), same(fakeService));
+      expect(fakeService.disposeCalls, 0);
+
+      container.dispose();
+
+      expect(fakeService.disposeCalls, 1);
+    });
+
+    test('disposing the provider container cancels an active session timer',
+        () {
+      fakeAsync((async) {
+        final container = ProviderContainer(
+          overrides: [
+            sessionRepositoryProvider
+                .overrideWithValue(FakeSessionRepository()),
+            notificationServiceProvider.overrideWithValue(NotificationService()),
+          ],
+        );
+        final service = container.read(studyTimerServiceProvider);
+
+        service.startSession(plannedDurationMinutes: 25);
+        async.flushMicrotasks();
+
+        expect(service.hasActiveSession, isTrue);
+        expect(async.pendingTimers, isNotEmpty);
+
+        container.dispose();
+        async.flushMicrotasks();
+
+        expect(async.pendingTimers, isEmpty);
+      });
     });
 
     test('provider container can be disposed safely after reading all providers', () {

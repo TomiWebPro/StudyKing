@@ -10,10 +10,25 @@ import 'package:studyking/features/questions/providers/question_providers.dart' 
 
 final _focusModeLogger = const Logger('FocusModeProviders');
 
-final studyTimerServiceProvider = Provider<StudyTimerService>((ref) {
+/// Seam so tests can inject a fake service and observe its disposal (#1440).
+final studyTimerServiceFactoryProvider =
+    Provider<StudyTimerService Function()>((ref) {
   final repository = ref.watch(sessionRepositoryProvider);
   final notificationService = ref.watch(notificationServiceProvider);
-  return StudyTimerService(repository: repository, notificationService: notificationService);
+  return () => StudyTimerService(
+        repository: repository,
+        notificationService: notificationService,
+      );
+});
+
+final studyTimerServiceProvider = Provider<StudyTimerService>((ref) {
+  final service = ref.watch(studyTimerServiceFactoryProvider)();
+  // StudyTimerService owns a Timer.periodic; without this the timer
+  // outlives the ProviderContainer (tests, hot restart) (#1440).
+  ref.onDispose(() {
+    service.dispose();
+  });
+  return service;
 });
 
 final focusPracticeServiceProvider = Provider<FocusPracticeService>((ref) {

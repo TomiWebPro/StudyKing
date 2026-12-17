@@ -1,214 +1,359 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/mode_navigation_widget.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-Widget _buildTestApp({
-  NavigatorObserver? observer,
+class _FakeTopicRepository extends TopicRepository {
+  final Result<List<Topic>> result;
+
+  _FakeTopicRepository(this.result);
+
+  @override
+  Future<Result<List<Topic>>> getAll() async => result;
+}
+
+Subject _subject({
+  String id = 'subject-1',
+  List<String> topicIds = const ['topic-1'],
 }) {
-  return MaterialApp(
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
-    supportedLocales: AppLocalizations.supportedLocales,
-    locale: const Locale('en'),
-    navigatorObservers: observer != null ? [observer] : [],
-    routes: {
-      '/tutor': (_) => const Scaffold(
-            body: Center(child: Text('Tutor Screen')),
-          ),
-      '/mentor': (_) => const Scaffold(
-            body: Center(child: Text('Mentor Screen')),
-          ),
-    },
-    home: const Scaffold(
-      body: SingleChildScrollView(
-        child: ModeNavigationWidget(),
+  return Subject(
+    id: id,
+    name: 'Mathematics',
+    topicIds: topicIds,
+    createdAt: DateTime(2026, 1, 1),
+  );
+}
+
+Topic _topic({
+  String id = 'topic-1',
+  String subjectId = 'subject-1',
+  String title = 'Algebra',
+}) {
+  return Topic(
+    id: id,
+    subjectId: subjectId,
+    title: title,
+    description: '',
+    syllabusText: '',
+  );
+}
+
+Route<dynamic> _onGenerateRoute(RouteSettings settings) {
+  Widget screen;
+  switch (settings.name) {
+    case AppRoutes.tutor:
+      final args = settings.arguments as TutorArgs;
+      screen = Scaffold(
+        body: Center(
+          child: Text('Tutor Screen: ${args.topicId} (${args.topicTitle})'),
+        ),
+      );
+      break;
+    case AppRoutes.practiceSession:
+      final args = settings.arguments as PracticeSessionArgs;
+      screen = Scaffold(
+        body: Center(child: Text('Practice Screen: ${args.subjectId}')),
+      );
+      break;
+    case AppRoutes.topicList:
+      screen = const Scaffold(body: Center(child: Text('Lessons Screen')));
+      break;
+    case AppRoutes.mentor:
+      screen = const Scaffold(body: Center(child: Text('Mentor Screen')));
+      break;
+    case AppRoutes.planner:
+      screen = const Scaffold(body: Center(child: Text('Planner Screen')));
+      break;
+    case AppRoutes.focusMode:
+      screen = const Scaffold(body: Center(child: Text('Focus Screen')));
+      break;
+    default:
+      screen = const Scaffold(body: Center(child: Text('Unknown Route')));
+      break;
+  }
+  return MaterialPageRoute(settings: settings, builder: (_) => screen);
+}
+
+Widget _buildTestApp({
+  List<Subject> subjects = const [],
+  Result<List<Topic>>? topics,
+}) {
+  return ProviderScope(
+    overrides: [
+      subjectListProvider.overrideWith((ref) async => subjects),
+      topicRepositoryProvider.overrideWithValue(
+        _FakeTopicRepository(topics ?? Result.success(const <Topic>[])),
+      ),
+    ],
+    child: MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: const Locale('en'),
+      onGenerateRoute: _onGenerateRoute,
+      home: const Scaffold(
+        body: SingleChildScrollView(
+          child: ModeNavigationWidget(),
+        ),
       ),
     ),
   );
 }
 
+Future<void> _pumpModeNavigation(
+  WidgetTester tester, {
+  List<Subject> subjects = const [],
+  Result<List<Topic>>? topics,
+}) async {
+  await tester.pumpWidget(_buildTestApp(subjects: subjects, topics: topics));
+  await tester.pumpAndSettle();
+}
+
+const _modeTitles = [
+  'AI Tutor',
+  'Practice',
+  'Lessons',
+  'Mentor',
+  'Study Planner',
+  'Focus',
+];
+
+/// Taps a mode card, scrolling the horizontal strip first so the card is
+/// hittable regardless of the test viewport width.
+Future<void> _tapMode(WidgetTester tester, String title) async {
+  final finder = find.text(title);
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   group('ModeNavigationWidget', () {
-    testWidgets('renders title and both mode cards', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+    testWidgets('renders the title and every study mode card', (tester) async {
+      await _pumpModeNavigation(tester);
 
       expect(find.text('Choose a study mode'), findsOneWidget);
-      expect(find.text('AI Tutor'), findsOneWidget);
-      expect(find.text('Mentor'), findsOneWidget);
+      for (final title in _modeTitles) {
+        expect(find.text(title), findsOneWidget, reason: '$title card missing');
+      }
+      expect(find.byType(Card), findsNWidgets(6));
     });
 
-    testWidgets('renders subtitle text for both cards', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+    testWidgets('renders a subtitle for every card', (tester) async {
+      await _pumpModeNavigation(tester);
 
       expect(
         find.text('Interactive conversational lessons'),
         findsOneWidget,
       );
+      expect(find.text('Adaptive question practice'), findsOneWidget);
+      expect(find.text('Guided lessons by topic'), findsOneWidget);
       expect(
         find.text('Personal study assistant & planner'),
         findsOneWidget,
       );
+      expect(find.text('Plan and schedule study'), findsOneWidget);
+      expect(find.text('Timed focus sessions'), findsOneWidget);
     });
 
-    testWidgets('renders correct icons for both cards', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+    testWidgets('renders the expected icon for every card', (tester) async {
+      await _pumpModeNavigation(tester);
 
       expect(find.byIcon(Icons.smart_toy), findsOneWidget);
+      expect(find.byIcon(Icons.quiz), findsOneWidget);
+      expect(find.byIcon(Icons.menu_book), findsOneWidget);
       expect(find.byIcon(Icons.auto_awesome), findsOneWidget);
+      expect(find.byIcon(Icons.event_note), findsOneWidget);
+      expect(find.byIcon(Icons.timer_outlined), findsOneWidget);
     });
 
-    testWidgets('AI Tutor card tap shows dialog', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+    testWidgets('Mentor card navigates to /mentor', (tester) async {
+      await _pumpModeNavigation(tester);
 
-      await tester.tap(find.text('AI Tutor'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      expect(find.byType(AlertDialog), findsOneWidget);
-      expect(find.text('AI Tutor'), findsAtLeast(1));
-      expect(
-        find.textContaining(
-            'Please create a subject and study plan first'),
-        findsOneWidget,
-      );
-      expect(find.text('OK'), findsOneWidget);
-    });
-
-    testWidgets('AI Tutor dialog dismisses on OK tap', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      await tester.tap(find.text('AI Tutor'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      expect(find.byType(AlertDialog), findsOneWidget);
-
-      await tester.tap(find.text('OK'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      expect(find.byType(AlertDialog), findsNothing);
-    });
-
-    testWidgets('Mentor card tap navigates to /mentor route', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      await tester.tap(find.text('Mentor'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+      await _tapMode(tester, 'Mentor');
 
       expect(find.text('Mentor Screen'), findsOneWidget);
     });
 
-    testWidgets('has correct semantics for AI Tutor card', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+    testWidgets('Planner card navigates to /planner', (tester) async {
+      await _pumpModeNavigation(tester);
 
+      await _tapMode(tester, 'Study Planner');
+
+      expect(find.text('Planner Screen'), findsOneWidget);
+    });
+
+    testWidgets('Focus card navigates to /focus-mode', (tester) async {
+      await _pumpModeNavigation(tester);
+
+      await _tapMode(tester, 'Focus');
+
+      expect(find.text('Focus Screen'), findsOneWidget);
+    });
+
+    testWidgets('Lessons card navigates to /topic-list', (tester) async {
+      await _pumpModeNavigation(tester);
+
+      await _tapMode(tester, 'Lessons');
+
+      expect(find.text('Lessons Screen'), findsOneWidget);
+    });
+
+    testWidgets('Practice card navigates to the practice session of the first subject',
+        (tester) async {
+      await _pumpModeNavigation(tester, subjects: [_subject(id: 'subject-42')]);
+
+      await _tapMode(tester, 'Practice');
+
+      expect(find.text('Practice Screen: subject-42'), findsOneWidget);
+    });
+
+    testWidgets('Practice card explains the missing subject instead of navigating',
+        (tester) async {
+      await _pumpModeNavigation(tester);
+
+      await _tapMode(tester, 'Practice');
+
+      expect(find.byType(AlertDialog), findsOneWidget);
       expect(
-        find.bySemanticsLabel(
-          'AI Tutor: Interactive conversational lessons',
-        ),
+        find.textContaining('Please create a subject and study plan first'),
         findsOneWidget,
       );
     });
 
-    testWidgets('has correct semantics for Mentor card', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+    testWidgets('AI Tutor card navigates to /tutor when a subject and topic exist',
+        (tester) async {
+      await _pumpModeNavigation(
+        tester,
+        subjects: [_subject(topicIds: ['topic-7'])],
+        topics: Result.success([_topic(id: 'topic-7', title: 'Fractions')]),
+      );
+
+      await _tapMode(tester, 'AI Tutor');
 
       expect(
-        find.bySemanticsLabel(
-          'Mentor: Personal study assistant & planner',
-        ),
+        find.text('Tutor Screen: topic-7 (Fractions)'),
         findsOneWidget,
       );
     });
 
-    testWidgets('cards have InkWell for tap interaction', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+    testWidgets('AI Tutor card shows the needs-subject dialog without any subject',
+        (tester) async {
+      await _pumpModeNavigation(tester);
 
-      expect(find.byType(InkWell), findsAtLeastNWidgets(2));
+      await _tapMode(tester, 'AI Tutor');
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(
+        find.textContaining('Please create a subject and study plan first'),
+        findsOneWidget,
+      );
     });
 
-    testWidgets('cards have Card widget with elevation 0', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+    testWidgets('AI Tutor card shows the needs-subject dialog when the subject has no topic',
+        (tester) async {
+      await _pumpModeNavigation(
+        tester,
+        subjects: [_subject(topicIds: const [])],
+        topics: Result.success(const <Topic>[]),
+      );
 
-      final cards = find.byType(Card);
-      expect(cards, findsAtLeastNWidgets(2));
-      for (final card in cards.evaluate()) {
-        final cardWidget = card.widget as Card;
-        expect(cardWidget.elevation, 0.0);
+      await _tapMode(tester, 'AI Tutor');
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+    });
+
+    testWidgets('AI Tutor card shows the needs-subject dialog when topics fail to load',
+        (tester) async {
+      await _pumpModeNavigation(
+        tester,
+        subjects: [_subject()],
+        topics: Result.failure('disk error'),
+      );
+
+      await _tapMode(tester, 'AI Tutor');
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+    });
+
+    testWidgets('needs-subject dialog dismisses on OK tap', (tester) async {
+      await _pumpModeNavigation(tester);
+
+      await _tapMode(tester, 'AI Tutor');
+      expect(find.byType(AlertDialog), findsOneWidget);
+
+      await _tapMode(tester, 'OK');
+
+      expect(find.byType(AlertDialog), findsNothing);
+    });
+
+    testWidgets('every card exposes a button semantics label', (tester) async {
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      // Wide enough that no card is clipped out of the strip.
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(1400, 900);
+
+      await _pumpModeNavigation(tester);
+
+      final labels = [
+        'AI Tutor: Interactive conversational lessons',
+        'Practice: Adaptive question practice',
+        'Lessons: Guided lessons by topic',
+        'Mentor: Personal study assistant & planner',
+        'Study Planner: Plan and schedule study',
+        'Focus: Timed focus sessions',
+      ];
+      for (final label in labels) {
+        final finder = find.bySemanticsLabel(label);
+        expect(finder, findsOneWidget, reason: 'missing semantics for $label');
+        final node = tester.getSemantics(finder);
+        expect(node.flagsCollection.isButton, isTrue);
       }
     });
 
-    testWidgets('has FocusTraversalGroup for keyboard navigation',
+    testWidgets('cards have InkWell tap targets and flat Card chrome',
         (tester) async {
-      await tester.pumpWidget(_buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+      await _pumpModeNavigation(tester);
 
-      expect(find.byType(FocusTraversalGroup), findsAtLeastNWidgets(1));
-    });
-
-    testWidgets('icons are wrapped in ExcludeSemantics', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      final excludeSemantics = find.byType(ExcludeSemantics);
-      expect(excludeSemantics, findsAtLeastNWidgets(4));
-    });
-
-    testWidgets('card has rounded rectangle border shape', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
+      expect(find.byType(InkWell), findsAtLeastNWidgets(6));
       final cards = find.byType(Card);
+      expect(cards, findsNWidgets(6));
       for (final card in cards.evaluate()) {
         final cardWidget = card.widget as Card;
+        expect(cardWidget.elevation, 0.0);
         final shape = cardWidget.shape as RoundedRectangleBorder;
         expect(shape.borderRadius, BorderRadius.circular(12));
       }
     });
 
-    testWidgets('semantics label includes button:true', (tester) async {
-      await tester.pumpWidget(_buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+    testWidgets('has FocusTraversalGroup for keyboard navigation',
+        (tester) async {
+      await _pumpModeNavigation(tester);
 
-      final semantics = find.bySemanticsLabel(
-        'AI Tutor: Interactive conversational lessons',
-      );
-      expect(semantics, findsOneWidget);
-      final node = tester.getSemantics(semantics);
-      expect(node.label, 'AI Tutor: Interactive conversational lessons');
-      expect(node.flagsCollection.isButton, isTrue);
+      expect(find.byType(FocusTraversalGroup), findsAtLeastNWidgets(1));
     });
 
-    testWidgets('Container has decoration with surfaceContainerLow color',
+    testWidgets('icons and text are wrapped in ExcludeSemantics',
         (tester) async {
-      await tester.pumpWidget(_buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+      await _pumpModeNavigation(tester);
+
+      expect(find.byType(ExcludeSemantics), findsAtLeastNWidgets(12));
+    });
+
+    testWidgets('Container uses the surfaceContainerLow decoration',
+        (tester) async {
+      await _pumpModeNavigation(tester);
 
       final containerFinder = find.byType(Container).first;
       final container = tester.widget<Container>(containerFinder);
@@ -222,103 +367,45 @@ void main() {
       expect(decoration.border, isNotNull);
     });
 
-    testWidgets('renders correctly on xs breakpoint (small screen)',
-        (tester) async {
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-      });
-      tester.view.physicalSize = const Size(360, 800);
-
-      await tester.pumpWidget(_buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      expect(find.text('Choose a study mode'), findsOneWidget);
-      expect(find.text('AI Tutor'), findsOneWidget);
-      expect(find.text('Mentor'), findsOneWidget);
-      expect(
-        find.text('Interactive conversational lessons'),
-        findsOneWidget,
-      );
-      expect(
-        find.text('Personal study assistant & planner'),
-        findsOneWidget,
-      );
-      expect(find.byIcon(Icons.smart_toy), findsOneWidget);
-      expect(find.byIcon(Icons.auto_awesome), findsOneWidget);
-      expect(find.byType(FocusTraversalGroup), findsAtLeastNWidgets(1));
-    });
-
-    testWidgets('uses Column layout (vertically stacked) on xs breakpoint',
+    testWidgets('lays cards out in a horizontally scrollable strip on xs',
         (tester) async {
       addTearDown(() {
         tester.view.resetPhysicalSize();
         tester.view.resetDevicePixelRatio();
       });
-      tester.view.physicalSize = const Size(590, 900);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(360, 800);
 
-      await tester.pumpWidget(_buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+      await _pumpModeNavigation(tester);
 
-      expect(find.byIcon(Icons.smart_toy), findsOneWidget);
-      expect(find.byIcon(Icons.auto_awesome), findsOneWidget);
-      expect(find.text('AI Tutor'), findsOneWidget);
-      expect(find.text('Mentor'), findsOneWidget);
       expect(find.text('Choose a study mode'), findsOneWidget);
+      for (final title in _modeTitles) {
+        expect(find.text(title), findsOneWidget);
+      }
 
-      // On xs the cards are stacked in a Column: they share the same
-      // x offset and the Mentor card sits below the AI Tutor card.
-      // (In the Row layout used above xs they instead share y and
-      // differ in x, so these assertions fail if the layout flips.)
       final cards = find.byType(Card);
-      expect(cards, findsNWidgets(2));
-      final tutorTopLeft = tester.getTopLeft(cards.first);
-      final mentorTopLeft = tester.getTopLeft(cards.at(1));
-      expect(
-        mentorTopLeft.dx,
-        closeTo(tutorTopLeft.dx, 1),
-        reason: 'xs Column layout keeps both cards at the same x offset',
+      expect(cards, findsNWidgets(6));
+      final first = tester.getTopLeft(cards.at(0));
+      for (var i = 1; i < 6; i++) {
+        final position = tester.getTopLeft(cards.at(i));
+        expect(
+          position.dy,
+          closeTo(first.dy, 1),
+          reason: 'card $i shares the single strip row',
+        );
+        expect(position.dx, greaterThan(first.dx));
+      }
+
+      final horizontalScrollView = find.byWidgetPredicate(
+        (widget) =>
+            widget is SingleChildScrollView &&
+            widget.scrollDirection == Axis.horizontal,
       );
       expect(
-        mentorTopLeft.dy,
-        greaterThan(tutorTopLeft.dy),
-        reason: 'xs Column layout stacks the Mentor card below AI Tutor',
-      );
-
-      await tester.tap(find.text('Mentor'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      expect(find.text('Mentor Screen'), findsOneWidget);
-    });
-
-    testWidgets('AI Tutor dialog appears on xs breakpoint',
-        (tester) async {
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-      });
-      tester.view.physicalSize = const Size(590, 900);
-
-      await tester.pumpWidget(_buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      await tester.tap(find.text('AI Tutor'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      expect(find.byType(AlertDialog), findsOneWidget);
-      expect(
-        find.textContaining(
-            'Please create a subject and study plan first'),
+        horizontalScrollView,
         findsOneWidget,
+        reason: 'the mode strip scrolls horizontally instead of overflowing',
       );
-
-      await tester.tap(find.text('OK'));
-      await tester.pumpAndSettle();
-
-      expect(find.byType(AlertDialog), findsNothing);
     });
   });
 }

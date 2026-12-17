@@ -20,7 +20,7 @@ The Quick Guide screen depends on `LlmService` (from core) for streaming chat co
 | Widget | Purpose |
 |---|---|
 | `QuickGuideScreen` | Main screen with chat interface, streaming responses, prompt suggestions, and mode navigation |
-| `ModeNavigationWidget` | Displays study mode cards (Practice, Lessons, Mentor, Planner, Focus) for quick navigation to other features |
+| `ModeNavigationWidget` | Displays study mode cards (AI Tutor, Practice, Lessons, Mentor, Planner, Focus) for quick navigation to other features; Practice and AI Tutor need a subject (and topic) context and explain what to create when it is missing |
 | `SuggestedPromptsWidget` | Displays 3 contextual prompt chips (Explain, Quiz, Math) that auto-fill and send when tapped |
 | `MessageListWidget` | Renders conversation messages using `ChatBubble` widgets with scrolling |
 | `QuickGuideHelpDialog` | Alert dialog explaining the Quick Guide feature |
