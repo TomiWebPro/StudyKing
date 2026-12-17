@@ -985,8 +985,9 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
   @override
   Future<Result<EvaluationResult>> evaluateGraphDrawing(
     String drawingBase64,
-    Markscheme? markscheme,
-  ) async {
+    Markscheme? markscheme, {
+    String? questionText,
+  }) async {
     graphCallCount++;
     if (shouldFail) return Result.failure('eval failed');
     return Result.success(nextResult ??
@@ -996,8 +997,10 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
   @override
   Future<Result<EvaluationResult>> evaluateFileUpload(
     String fileData,
-    Markscheme? markscheme,
-  ) async {
+    Markscheme? markscheme, {
+    String? mediaType,
+    String? questionText,
+  }) async {
     if (shouldFail) return Result.failure('eval failed');
     return Result.success(nextResult ??
         const EvaluationResult(isCorrect: true, score: 1.0, feedback: 'ok'));

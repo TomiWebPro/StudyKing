@@ -84,7 +84,15 @@ class AnswerValidationService {
   /// answer is flagged for manual review rather than silently marked correct.
   ///
   /// Returns a [Result] wrapping an [EvaluationResult].
-  Future<Result<EvaluationResult>> evaluateRichAnswer(Question question, String answer) async {
+  ///
+  /// [mediaType] is the MIME type of an uploaded file as reported by the
+  /// picker; it is forwarded to the evaluator instead of guessing the type
+  /// from the payload (#1676).
+  Future<Result<EvaluationResult>> evaluateRichAnswer(
+    Question question,
+    String answer, {
+    String? mediaType,
+  }) async {
     final type = question.type;
     if (!_isRichType(type)) {
       return Result.failure('Question type ${type.name} is not a rich evaluation type');
@@ -101,9 +109,9 @@ class AnswerValidationService {
     Result<EvaluationResult> evalResult;
     switch (type) {
       case QuestionType.graphDrawing:
-        evalResult = await _evaluator.evaluateGraphDrawing(answer, question.markscheme);
+        evalResult = await _evaluator.evaluateGraphDrawing(answer, question.markscheme, questionText: question.text);
       case QuestionType.fileUpload:
-        evalResult = await _evaluator.evaluateFileUpload(answer, question.markscheme);
+        evalResult = await _evaluator.evaluateFileUpload(answer, question.markscheme, mediaType: mediaType, questionText: question.text);
       case QuestionType.audioRecording:
         evalResult = await _evaluator.evaluateAudioRecording(answer, question.markscheme);
       default:

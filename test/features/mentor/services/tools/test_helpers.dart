@@ -79,6 +79,11 @@ class FakeMasteryGraphService extends MasteryGraphService {
   List<MasteryState> allMastery;
   MasteryState? topicMastery;
 
+  /// Student ids each read was requested for, so tests can assert the
+  /// session student is used and an LLM-supplied id is ignored (#2021).
+  final List<String> weakTopicStudentIds = [];
+  final List<String> atRiskStudentIds = [];
+
   FakeMasteryGraphService({
     List<MasteryState>? weakTopics,
     this.atRisk = const [],
@@ -95,6 +100,7 @@ class FakeMasteryGraphService extends MasteryGraphService {
     String studentId, {
     String? subjectId,
   }) async {
+    weakTopicStudentIds.add(studentId);
     if (subjectId == null || subjectId.isEmpty) {
       return Result.success(weakTopics);
     }
@@ -107,8 +113,10 @@ class FakeMasteryGraphService extends MasteryGraphService {
   Future<Result<List<QuestionMasteryState>>> getAtRiskQuestions(
     String studentId, {
     double threshold = 0.5,
-  }) async =>
-      Result.success(atRisk);
+  }) async {
+    atRiskStudentIds.add(studentId);
+    return Result.success(atRisk);
+  }
 
   @override
   Future<Result<List<MasteryState>>> getAllTopicMastery(

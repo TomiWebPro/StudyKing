@@ -344,14 +344,41 @@ class LlmService {
     throw _ProviderHttpError(0, '$providerName stream error: $detail');
   }
 
-  /// Enforce minimum interval between calls (B3) using token-bucket per-user
-  Future<void> _throttle() async {
+  /// Waits [delay], but aborts with [_LlmTaskCancelled] as soon as the
+  /// portal-cancel completer completes. Lets a cancelled call leave a
+  /// throttle wait promptly instead of waiting out the full interval or
+  /// bucket timeout (#1672).
+  Future<void> _waitThrottleDelay(
+    Duration delay,
+    Completer<void>? cancelCompleter,
+    String taskId,
+  ) async {
+    if (cancelCompleter == null) {
+      await Future<void>.delayed(delay);
+      return;
+    }
+    if (cancelCompleter.isCompleted) throw _LlmTaskCancelled(taskId);
+    await Future.any<void>([
+      Future<void>.delayed(delay),
+      cancelCompleter.future,
+    ]);
+    if (cancelCompleter.isCompleted) throw _LlmTaskCancelled(taskId);
+  }
+
+  /// Enforce minimum interval between calls (B3) using token-bucket per-user.
+  ///
+  /// Both waits observe [cancelCompleter]: a portal cancel aborts before a
+  /// bucket token is consumed (#1672).
+  Future<void> _throttle(
+    Completer<void>? cancelCompleter,
+    String taskId,
+  ) async {
     final now = _callClock.elapsed;
     final startAt = now >= _nextCallAt ? now : _nextCallAt;
     _nextCallAt = startAt + _minCallInterval;
     _lastThrottleWasActive = startAt > now;
     if (_lastThrottleWasActive) {
-      await Future<void>.delayed(startAt - now);
+      await _waitThrottleDelay(startAt - now, cancelCompleter, taskId);
     }
     // Per-user token bucket: wait until a token is available instead of
     // proceeding unthrottled after a fixed delay. Fails loudly after
@@ -368,7 +395,11 @@ class LlmService {
         );
       }
       _lastThrottleWasActive = true;
-      await Future.delayed(_bucketPollInterval);
+      await _waitThrottleDelay(
+        _bucketPollInterval,
+        cancelCompleter,
+        taskId,
+      );
     }
   }
 
@@ -1303,7 +1334,7 @@ class LlmService {
         '';
     final cancelCompleter = _beginTask(taskId);
     try {
-      await _throttle();
+      await _throttle(cancelCompleter, taskId);
       _throwIfCancelled(cancelCompleter, taskId);
       final url = _openRouterUrl;
       final messages = _buildMessages(
@@ -1387,7 +1418,7 @@ class LlmService {
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
-      await _throttle();
+      await _throttle(cancelCompleter, taskId);
       _throwIfCancelled(cancelCompleter, taskId);
       final url = _openRouterUrl;
       final messages = _buildMessages(
@@ -1562,7 +1593,7 @@ class LlmService {
         '';
     final cancelCompleter = _beginTask(taskId);
     try {
-      await _throttle();
+      await _throttle(cancelCompleter, taskId);
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
       final ollamaMessages = <Map<String, dynamic>>[
@@ -1662,7 +1693,7 @@ class LlmService {
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
-      await _throttle();
+      await _throttle(cancelCompleter, taskId);
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
       final ollamaMessages = <Map<String, String>>[
@@ -1838,7 +1869,7 @@ class LlmService {
         '';
     final cancelCompleter = _beginTask(taskId);
     try {
-      await _throttle();
+      await _throttle(cancelCompleter, taskId);
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
       final messages = _buildMessages(
@@ -1921,7 +1952,7 @@ class LlmService {
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
-      await _throttle();
+      await _throttle(cancelCompleter, taskId);
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
       final messages = _buildMessages(

@@ -12,6 +12,9 @@ import 'package:studyking/core/services/llm_answer_evaluator.dart';
 class _StubLlmClient extends MultimodalLlmClient {
   Result<LlmEvaluation>? nextResult;
   int callCount = 0;
+  String? lastPrompt;
+  String? lastMediaBase64;
+  String? lastMediaType;
 
   _StubLlmClient({this.nextResult});
 
@@ -22,6 +25,9 @@ class _StubLlmClient extends MultimodalLlmClient {
     required String mediaType,
   }) async {
     callCount++;
+    lastPrompt = prompt;
+    lastMediaBase64 = mediaBase64;
+    lastMediaType = mediaType;
     return nextResult ??
         Result.success(const LlmEvaluation(isCorrect: true, score: 1.0, feedback: 'ok', confidence: 1.0));
   }
@@ -118,6 +124,31 @@ void main() {
       expect(result.data!.needsManualReview, isTrue);
       expect(result.data!.isCorrect, isFalse);
     });
+
+    test('flags manual review without calling the LLM when no markscheme is available (#1937)', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+
+      final result = await evaluator.evaluateGraphDrawing('base64data', null);
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.needsManualReview, isTrue);
+      expect(result.data!.isCorrect, isFalse);
+      expect(llm.callCount, 0);
+    });
+
+    test('includes the question text in the grading prompt (#1937)', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+
+      await evaluator.evaluateGraphDrawing(
+        'base64data',
+        _markscheme('y=2x'),
+        questionText: 'Sketch the graph of y = 2x',
+      );
+
+      expect(llm.lastPrompt, contains('Sketch the graph of y = 2x'));
+    });
   });
 
   group('LlmAnswerEvaluator - file upload', () {
@@ -156,6 +187,62 @@ void main() {
 
       expect(result.data!.needsManualReview, isTrue);
       expect(result.data!.isCorrect, isFalse);
+    });
+
+    test('flags manual review without calling the LLM when no markscheme is available (#1937)', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+
+      final result = await evaluator.evaluateFileUpload('filebytes', null);
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.needsManualReview, isTrue);
+      expect(result.data!.isCorrect, isFalse);
+      expect(llm.callCount, 0);
+    });
+
+    test('passes the real MIME type through for pdf, png and docx uploads (#1676)', () async {
+      const cases = {
+        'application/pdf': 'report.pdf',
+        'image/png': 'diagram.png',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'notes.docx',
+      };
+      for (final entry in cases.entries) {
+        final llm = _StubLlmClient();
+        final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+
+        await evaluator.evaluateFileUpload(
+          'filebytes',
+          _markscheme('answer'),
+          mediaType: entry.key,
+        );
+
+        expect(llm.lastMediaType, entry.key, reason: 'upload ${entry.value}');
+      }
+    });
+
+    test('a PDF is labelled application/pdf, not application/octet-stream (#1676)', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+
+      await evaluator.evaluateFileUpload('notes.pdf||/tmp/notes.pdf', _markscheme('answer'));
+
+      expect(llm.lastMediaType, 'application/pdf');
+    });
+
+    test('never infers the MIME type from base64 payload substrings (#1676)', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+
+      // Arbitrary base64 that happens to contain 'png'/'doc' must not be
+      // labelled as an image or a docx.
+      await evaluator.evaluateFileUpload(
+        'cGRuZyBkb2M=',
+        _markscheme('answer'),
+        mediaType: 'text/plain',
+      );
+
+      expect(llm.lastMediaType, 'text/plain');
     });
   });
 

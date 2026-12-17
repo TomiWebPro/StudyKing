@@ -286,8 +286,9 @@ class LlmAnswerEvaluator {
 
   Future<Result<EvaluationResult>> evaluateGraphDrawing(
     String drawingBase64,
-    Markscheme? markscheme,
-  ) async {
+    Markscheme? markscheme, {
+    String? questionText,
+  }) async {
     if (drawingBase64.trim().isEmpty) {
       return Result.success(EvaluationResult(
         isCorrect: false,
@@ -296,7 +297,19 @@ class LlmAnswerEvaluator {
       ));
     }
 
-    final prompt = _buildPrompt('hand-drawn graph', markscheme);
+    // No rubric means no grade: flag for a human, consistent with the
+    // audio path. Otherwise the LLM could return a confident verdict
+    // that mastery state is then advanced from (#1937).
+    if (markscheme == null) {
+      _logger.w('Graph drawing evaluation has no markscheme; flagging manual review');
+      return Result.success(_manualReview(_messages.markschemeUnavailable));
+    }
+
+    final prompt = _buildPrompt(
+      'hand-drawn graph',
+      markscheme,
+      questionText: questionText,
+    );
     final llmResult = await _llmClient.evaluate(
       prompt: prompt,
       mediaBase64: drawingBase64,
@@ -313,8 +326,10 @@ class LlmAnswerEvaluator {
 
   Future<Result<EvaluationResult>> evaluateFileUpload(
     String fileData,
-    Markscheme? markscheme,
-  ) async {
+    Markscheme? markscheme, {
+    String? mediaType,
+    String? questionText,
+  }) async {
     if (fileData.trim().isEmpty) {
       return Result.success(EvaluationResult(
         isCorrect: false,
@@ -323,11 +338,22 @@ class LlmAnswerEvaluator {
       ));
     }
 
-    final prompt = _buildPrompt('uploaded file', markscheme);
+    // Same policy as graph drawing and audio: without a rubric the answer
+    // goes to manual review instead of an ungrounded auto-grade (#1937).
+    if (markscheme == null) {
+      _logger.w('File upload evaluation has no markscheme; flagging manual review');
+      return Result.success(_manualReview(_messages.markschemeUnavailable));
+    }
+
+    final prompt = _buildPrompt(
+      'uploaded file',
+      markscheme,
+      questionText: questionText,
+    );
     final llmResult = await _llmClient.evaluate(
       prompt: prompt,
       mediaBase64: fileData,
-      mediaType: _inferMediaType(fileData),
+      mediaType: _resolveMediaType(mediaType, fileData),
     );
 
     if (llmResult.isFailure) {
@@ -398,9 +424,17 @@ class LlmAnswerEvaluator {
     return false;
   }
 
-  String _buildPrompt(String kind, Markscheme? markscheme) {
+  String _buildPrompt(
+    String kind,
+    Markscheme? markscheme, {
+    String? questionText,
+  }) {
     final buffer = StringBuffer();
     buffer.writeln('You are grading a student\'s $kind for a practice question.');
+    final trimmedQuestion = questionText?.trim() ?? '';
+    if (trimmedQuestion.isNotEmpty) {
+      buffer.writeln('Question: $trimmedQuestion');
+    }
     if (markscheme != null) {
       buffer.writeln('Expected / correct answer: ${markscheme.correctAnswer}');
       if (markscheme.acceptableAnswers.isNotEmpty) {
@@ -415,17 +449,36 @@ class LlmAnswerEvaluator {
     return buffer.toString();
   }
 
-  String _inferMediaType(String fileData) {
-    final lower = fileData.toLowerCase();
-    if (lower.contains('pdf') || lower.endsWith('.pdf')) {
-      return 'application/pdf';
+  /// MIME type for an upload: the type reported by the picker wins; when it
+  /// is absent the attached file name is mapped by extension. The payload is
+  /// never searched for magic substrings (#1676).
+  String _resolveMediaType(String? mediaType, String fileData) {
+    final provided = mediaType?.normalized ?? '';
+    if (provided.isNotEmpty) return provided;
+    return _mediaTypeFromFileName(fileData);
+  }
+
+  String _mediaTypeFromFileName(String fileData) {
+    final fileName = fileData.split('||').first.normalized;
+    final dot = fileName.lastIndexOf('.');
+    final extension = dot < 0 ? '' : fileName.substring(dot + 1);
+    switch (extension) {
+      case 'pdf':
+        return 'application/pdf';
+      case 'png':
+        return 'image/png';
+      case 'jpg':
+      case 'jpeg':
+        return 'image/jpeg';
+      case 'doc':
+        return 'application/msword';
+      case 'docx':
+        return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      case 'txt':
+        return 'text/plain';
+      default:
+        return 'application/octet-stream';
     }
-    if (lower.contains('doc') || lower.endsWith('.docx')) {
-      return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-    }
-    if (lower.contains('png') || lower.endsWith('.png')) return 'image/png';
-    if (lower.contains('jpeg') || lower.contains('jpg')) return 'image/jpeg';
-    return 'application/octet-stream';
   }
 }
 

@@ -2257,6 +2257,86 @@ void main() {
     });
   });
 
+  group('throttle observes portal cancel (#1672)', () {
+    Future<http.Response> ok(http.Request request) async {
+      return http.Response(
+        jsonEncode({
+          'choices': [
+            {'message': {'content': 'ok'}}
+          ],
+        }),
+        200,
+        headers: {'Content-Type': 'application/json'},
+      );
+    }
+
+    test('a portal cancel during the bucket wait aborts promptly', () async {
+      final taskManager = LlmTaskManager();
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        ),
+        httpClient: _FakeHttpClient()..handler = ok,
+        taskManager: taskManager,
+        rateLimitCapacity: 1,
+        rateLimitRefill: const Duration(seconds: 30),
+      );
+      service.setStudentId('cancel-bucket-student');
+      // Drain the only token so the call must wait for a refill.
+      expect(
+        LlmService.debugBucketFor('cancel-bucket-student')!.tryConsume(1),
+        isTrue,
+      );
+
+      final stopwatch = Stopwatch()..start();
+      final chatFuture = service.chat(message: 'Hi', modelId: 'm');
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      taskManager.cancelTask(taskManager.tasks.single.id);
+
+      final result = await chatFuture;
+      stopwatch.stop();
+
+      expect(result.isFailure, isTrue);
+      // Without cancel-awareness the call would poll for the full 30s
+      // bucket timeout; a prompt abort is orders of magnitude faster.
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+    });
+
+    test('a cancelled call does not consume a bucket token', () async {
+      final taskManager = LlmTaskManager();
+      final service = LlmService(
+        config: const LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        ),
+        httpClient: _FakeHttpClient()..handler = ok,
+        taskManager: taskManager,
+        rateLimitCapacity: 2,
+        rateLimitRefill: const Duration(seconds: 30),
+      );
+      service.setStudentId('cancel-token-student');
+      final bucket = LlmService.debugBucketFor('cancel-token-student')!;
+
+      // First call spends one token and leaves a 500ms min-interval debt.
+      final first = await service.chat(message: 'One', modelId: 'm');
+      expect(first.isSuccess, isTrue);
+
+      // Second call waits out the min interval; cancel it while waiting.
+      final secondFuture = service.chat(message: 'Two', modelId: 'm');
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      taskManager.cancelTask(taskManager.tasks.last.id);
+
+      final second = await secondFuture;
+      expect(second.isFailure, isTrue);
+
+      // The remaining token is still there: the cancelled call never
+      // reached the bucket. A cancel-blind throttle would have consumed
+      // it after the 500ms interval.
+      expect(bucket.tryConsume(1), isTrue);
+    });
+  });
+
   group('mid-stream SSE provider errors (#387)', () {
     test('OpenRouter error event fails the stream and skips the cache',
         () async {

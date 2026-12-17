@@ -317,8 +317,10 @@ class ExamSessionService {
   Future<Result<EvaluationResult>> evaluateRichAnswer(
     QuestionType questionType,
     String userAnswer,
-    Markscheme? markscheme,
-  ) async {
+    Markscheme? markscheme, {
+    String? mediaType,
+    String? questionText,
+  }) async {
     if (!_isRichType(questionType)) {
       return Result.failure('Question type ${questionType.name} is not a rich evaluation type');
     }
@@ -334,9 +336,9 @@ class ExamSessionService {
     Result<EvaluationResult> evalResult;
     switch (questionType) {
       case QuestionType.graphDrawing:
-        evalResult = await _evaluator.evaluateGraphDrawing(userAnswer, markscheme);
+        evalResult = await _evaluator.evaluateGraphDrawing(userAnswer, markscheme, questionText: questionText);
       case QuestionType.fileUpload:
-        evalResult = await _evaluator.evaluateFileUpload(userAnswer, markscheme);
+        evalResult = await _evaluator.evaluateFileUpload(userAnswer, markscheme, mediaType: mediaType, questionText: questionText);
       case QuestionType.audioRecording:
         evalResult = await _evaluator.evaluateAudioRecording(userAnswer, markscheme);
       default:
