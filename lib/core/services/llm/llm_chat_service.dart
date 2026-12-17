@@ -344,6 +344,98 @@ class LlmService {
     throw _ProviderHttpError(0, '$providerName stream error: $detail');
   }
 
+  /// Parses one OpenAI-compatible SSE `data:` chunk (#1679).
+  ///
+  /// Returns the text delta carried by the chunk (empty for a known-benign
+  /// non-content shape) plus any usage payload. Only these benign shapes are
+  /// tolerated: usage-only chunks (missing or empty `choices`), finish-reason
+  /// events (no `delta`) and role/tool-call deltas (no `content`).
+  ///
+  /// Anything else that should have carried content but could not be parsed
+  /// throws [_ProviderHttpError], so the stream fails instead of silently
+  /// dropping the chunk and caching a truncated answer as success.
+  static ({String content, Map<String, dynamic>? usage}) _parseSseChunk(
+    String dataStr,
+    String providerName,
+  ) {
+    Map<String, dynamic> data;
+    try {
+      final decoded = jsonDecode(dataStr);
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('chunk is not a JSON object');
+      }
+      data = decoded;
+    } catch (e) {
+      throw _ProviderHttpError(
+        502,
+        '$providerName sent a malformed stream chunk: $e',
+      );
+    }
+
+    _throwIfStreamError(data, providerName);
+
+    final usage = data['usage'];
+    if (usage != null && usage is! Map<String, dynamic>) {
+      throw _ProviderHttpError(
+        502,
+        '$providerName sent a malformed usage payload',
+      );
+    }
+    final usageMap = usage as Map<String, dynamic>?;
+
+    final choices = data['choices'];
+    if (choices == null) {
+      // Usage-only event (stream_options.include_usage) - benign.
+      if (usageMap == null) {
+        throw _ProviderHttpError(
+          502,
+          '$providerName sent a chunk with neither choices nor usage',
+        );
+      }
+      return (content: '', usage: usageMap);
+    }
+    if (choices is! List) {
+      throw _ProviderHttpError(
+        502,
+        '$providerName sent a malformed choices list',
+      );
+    }
+    if (choices.isEmpty) {
+      // Documented usage-only shape: empty choices + usage - benign.
+      return (content: '', usage: usageMap);
+    }
+    final choice = choices.first;
+    if (choice is! Map<String, dynamic>) {
+      throw _ProviderHttpError(
+        502,
+        '$providerName sent a malformed choice',
+      );
+    }
+    final delta = choice['delta'];
+    if (delta == null) {
+      // finish_reason-only event: no content expected - benign.
+      return (content: '', usage: usageMap);
+    }
+    if (delta is! Map<String, dynamic>) {
+      throw _ProviderHttpError(
+        502,
+        '$providerName sent a malformed delta',
+      );
+    }
+    final content = delta['content'];
+    if (content == null) {
+      // Role-only or tool-call delta: no text content expected - benign.
+      return (content: '', usage: usageMap);
+    }
+    if (content is! String) {
+      throw _ProviderHttpError(
+        502,
+        '$providerName sent non-text content in a stream chunk',
+      );
+    }
+    return (content: content, usage: usageMap);
+  }
+
   /// Enforce minimum interval between calls (B3) using token-bucket per-user
   Future<void> _throttle() async {
     final now = _callClock.elapsed;
@@ -416,6 +508,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
     required Stream<String> Function({
       required String message,
       required String modelId,
@@ -425,6 +518,7 @@ class LlmService {
       String feature,
       String? taskType,
       String? sessionId,
+      String? imageDataUrl,
     })
     primaryStream,
     void Function()? onFallback,
@@ -447,6 +541,7 @@ class LlmService {
           feature: feature,
           taskType: taskType,
           sessionId: sessionId,
+          imageDataUrl: imageDataUrl,
         )) {
           yield chunk;
           hasEmitted = true;
@@ -495,6 +590,7 @@ class LlmService {
               feature: feature,
               taskType: taskType,
               sessionId: sessionId,
+              imageDataUrl: imageDataUrl,
             );
             return;
           }
@@ -522,6 +618,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     final resolvedModelId = _resolvedBackupModelId(modelId);
     if (resolvedModelId.isEmpty) {
@@ -561,6 +658,7 @@ class LlmService {
       feature: feature,
       taskType: taskType,
       sessionId: sessionId,
+      imageDataUrl: imageDataUrl,
     );
   }
 
@@ -902,6 +1000,12 @@ class LlmService {
     return result;
   }
 
+  /// Streaming variant of [chat].
+  ///
+  /// [imageDataUrl] (optional) must be an `http(s)` URL or a
+  /// `data:<mime>;base64,…` URL; when set, the streamed user turn carries the
+  /// image as a real content part (OpenAI/OpenRouter) or `images` entry
+  /// (Ollama) instead of a base64 blob in the prompt text (#2427).
   Stream<String> chatStream({
     required String message,
     required String modelId,
@@ -912,6 +1016,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     // Mirrors chat(): keyless local providers (Ollama) stay usable without
     // a key; cloud providers still surface the setup prompt.
@@ -927,7 +1032,7 @@ class LlmService {
     final effectiveSystemPrompt =
         systemPrompt ?? defaultSystemPromptForLocale(localeName);
 
-    final cacheMessage = _cacheInput(message, memory, history, null);
+    final cacheMessage = _cacheInput(message, memory, history, imageDataUrl);
     final cached = _cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
     if (cached != null) {
       _logger.w('Cache hit (stream) for feature=$feature, model=$modelId');
@@ -946,6 +1051,7 @@ class LlmService {
       feature: feature,
       taskType: taskType,
       sessionId: sessionId,
+      imageDataUrl: imageDataUrl,
       onFallback: () => usedBackup = true,
       primaryStream:
           ({
@@ -957,6 +1063,7 @@ class LlmService {
             String feature = 'general',
             String? taskType,
             String? sessionId,
+            String? imageDataUrl,
           }) {
             switch (config.provider) {
               case LlmProvider.openRouter:
@@ -969,6 +1076,7 @@ class LlmService {
                   feature: feature,
                   taskType: taskType,
                   sessionId: sessionId,
+                  imageDataUrl: imageDataUrl,
                 );
               case LlmProvider.ollama:
                 return _streamOllama(
@@ -980,6 +1088,7 @@ class LlmService {
                   feature: feature,
                   taskType: taskType,
                   sessionId: sessionId,
+                  imageDataUrl: imageDataUrl,
                 );
               case LlmProvider.openAI:
                 return _streamOpenAI(
@@ -991,6 +1100,7 @@ class LlmService {
                   feature: feature,
                   taskType: taskType,
                   sessionId: sessionId,
+                  imageDataUrl: imageDataUrl,
                 );
               case LlmProvider.custom:
                 return _streamOpenAI(
@@ -1002,6 +1112,7 @@ class LlmService {
                   feature: feature,
                   taskType: taskType,
                   sessionId: sessionId,
+                  imageDataUrl: imageDataUrl,
                 );
             }
           },
@@ -1081,8 +1192,8 @@ class LlmService {
 
   /// Extracts the base64 payload from a `data:<mime>;base64,…` URL.
   ///
-  /// Returns `null` for remote URLs and malformed data URLs, so Ollama only
-  /// receives inline images it can actually decode.
+  /// Returns `null` for remote URLs and malformed data URLs; remote `http(s)`
+  /// images are resolved separately by [_resolveOllamaImage] (#2426).
   static String? _inlineBase64FromDataUrl(String? dataUrl) {
     if (dataUrl == null || !dataUrl.startsWith('data:')) return null;
     const marker = ';base64,';
@@ -1090,6 +1201,47 @@ class LlmService {
     if (markerIndex < 0) return null;
     final encoded = dataUrl.substring(markerIndex + marker.length);
     return encoded.isEmpty ? null : encoded;
+  }
+
+  /// Resolves [imageDataUrl] to the raw base64 Ollama's `images` field expects
+  /// (#2426).
+  ///
+  /// Inline `data:` URLs are decoded locally; remote `http(s)` images are
+  /// fetched and inlined so the model actually receives the pixels instead of
+  /// a prompt that merely claims an image is attached. Returns `null` when the
+  /// image cannot be attached, so the caller fails the request instead of
+  /// sending a text-only prompt.
+  Future<String?> _resolveOllamaImage(
+    String imageDataUrl,
+    Completer<void>? cancelCompleter,
+    String taskId,
+  ) async {
+    final inline = _inlineBase64FromDataUrl(imageDataUrl);
+    if (inline != null) return inline;
+    if (!imageDataUrl.startsWith('http://') &&
+        !imageDataUrl.startsWith('https://')) {
+      _logger.w('Unsupported Ollama image URL (expected http(s) or data URL)');
+      return null;
+    }
+    try {
+      final response = await _withCancellation(
+        _httpClient.get(Uri.parse(imageDataUrl)).timeout(_requestTimeout),
+        cancelCompleter,
+        taskId,
+      );
+      if (response.statusCode != 200 || response.bodyBytes.isEmpty) {
+        _logger.w(
+          'Failed to fetch remote image for Ollama '
+          '(HTTP ${response.statusCode}, ${response.bodyBytes.length} bytes)',
+        );
+        return null;
+      }
+      return base64Encode(response.bodyBytes);
+    } catch (e) {
+      if (e is _LlmTaskCancelled) rethrow;
+      _logger.w('Failed to fetch remote image for Ollama', e);
+      return null;
+    }
   }
 
   /// Registers the portal-cancel completer for [taskId] and marks it
@@ -1368,6 +1520,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     final taskId =
         _taskManager?.createTask(
@@ -1395,6 +1548,7 @@ class LlmService {
         systemPrompt: systemPrompt,
         memory: memory,
         history: history,
+        imageDataUrl: imageDataUrl,
       );
 
       final request = http.Request('POST', Uri.parse('$url/chat/completions'));
@@ -1447,27 +1601,13 @@ class LlmService {
               sawTerminator = true;
               break;
             }
-            try {
-              final data = jsonDecode(dataStr) as Map<String, dynamic>;
-              _throwIfStreamError(data, 'OpenRouter');
-              final usage = data['usage'] as Map<String, dynamic>?;
-              if (usage != null) {
-                lastUsage = usage;
-              }
-              final choice = data['choices']?[0];
-              if (choice != null) {
-                final delta = choice['delta'] as Map<String, dynamic>?;
-                final content = delta?['content'] as String?;
-                if (content != null && content.isNotEmpty) {
-                  fullContent += content;
-                  yield content;
-                }
-              }
-            } catch (e) {
-              // Provider mid-stream failures (data: {"error": ...}) must fail
-              // the call, never be logged-and-ignored as parse noise (#387).
-              if (e is _ProviderHttpError) rethrow;
-              _logger.w('Failed to parse SSE response: $e');
+            final chunk = _parseSseChunk(dataStr, 'OpenRouter');
+            if (chunk.usage != null) {
+              lastUsage = chunk.usage;
+            }
+            if (chunk.content.isNotEmpty) {
+              fullContent += chunk.content;
+              yield chunk.content;
             }
           }
         }
@@ -1578,8 +1718,20 @@ class LlmService {
       final userMessage = <String, dynamic>{'role': 'user', 'content': message};
       // Ollama expects raw base64 in an `images` array on the message rather
       // than OpenAI-style `image_url` content parts.
-      final inlineImage = _inlineBase64FromDataUrl(imageDataUrl);
-      if (inlineImage != null) {
+      if (imageDataUrl != null && imageDataUrl.isNotEmpty) {
+        final inlineImage = await _resolveOllamaImage(
+          imageDataUrl,
+          cancelCompleter,
+          taskId,
+        );
+        if (inlineImage == null) {
+          // #2426: never send a prompt that claims an image is attached when
+          // it could not be. Failing loudly beats returning a fabricated or
+          // empty OCR as Result.success.
+          const errorMsg = 'Image could not be attached; request not sent';
+          _failTask(taskId, errorMsg);
+          return Result.failure(errorMsg);
+        }
         userMessage['images'] = [inlineImage];
       }
       ollamaMessages.add(userMessage);
@@ -1641,6 +1793,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     final taskId =
         _taskManager?.createTask(
@@ -1665,7 +1818,7 @@ class LlmService {
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
-      final ollamaMessages = <Map<String, String>>[
+      final ollamaMessages = <Map<String, dynamic>>[
         {'role': 'system', 'content': systemPrompt},
       ];
       if (memory != null) {
@@ -1675,7 +1828,22 @@ class LlmService {
       } else if (history != null) {
         ollamaMessages.addAll(history);
       }
-      ollamaMessages.add({'role': 'user', 'content': message});
+      final userMessage = <String, dynamic>{'role': 'user', 'content': message};
+      if (imageDataUrl != null && imageDataUrl.isNotEmpty) {
+        final inlineImage = await _resolveOllamaImage(
+          imageDataUrl,
+          cancelCompleter,
+          taskId,
+        );
+        if (inlineImage == null) {
+          throw const _ProviderHttpError(
+            400,
+            'Image could not be attached; request not sent',
+          );
+        }
+        userMessage['images'] = [inlineImage];
+      }
+      ollamaMessages.add(userMessage);
 
       final request = http.Request('POST', Uri.parse('$baseUrl/api/chat'));
       request.headers['Content-Type'] = 'application/json';
@@ -1902,6 +2070,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     final taskId =
         _taskManager?.createTask(
@@ -1929,6 +2098,7 @@ class LlmService {
         systemPrompt: systemPrompt,
         memory: memory,
         history: history,
+        imageDataUrl: imageDataUrl,
       );
 
       final request = http.Request(
@@ -1981,27 +2151,13 @@ class LlmService {
               sawTerminator = true;
               break;
             }
-            try {
-              final data = jsonDecode(dataStr) as Map<String, dynamic>;
-              _throwIfStreamError(data, 'OpenAI');
-              final usage = data['usage'] as Map<String, dynamic>?;
-              if (usage != null) {
-                lastUsage = usage;
-              }
-              final choice = data['choices']?[0];
-              if (choice != null) {
-                final delta = choice['delta'] as Map<String, dynamic>?;
-                final content = delta?['content'] as String?;
-                if (content != null && content.isNotEmpty) {
-                  fullContent += content;
-                  yield content;
-                }
-              }
-            } catch (e) {
-              // Provider mid-stream failures (data: {"error": ...}) must fail
-              // the call, never be logged-and-ignored as parse noise (#387).
-              if (e is _ProviderHttpError) rethrow;
-              _logger.w('Failed to parse SSE response: $e');
+            final chunk = _parseSseChunk(dataStr, 'OpenAI');
+            if (chunk.usage != null) {
+              lastUsage = chunk.usage;
+            }
+            if (chunk.content.isNotEmpty) {
+              fullContent += chunk.content;
+              yield chunk.content;
             }
           }
         }

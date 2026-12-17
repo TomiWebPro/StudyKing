@@ -306,6 +306,28 @@ void main() {
       expect(addTool.parameters['required'], contains('subjectId'));
     });
 
+    test('a pending confirmation survives an LLM config rebuild (#1681)', () {
+      final container = _createContainer(apiKey: 'key');
+      addTearDown(() => container.dispose());
+
+      final gateBefore = container.read(confirmationGateProvider);
+      final token = gateBefore.propose({'subjectId': 'biology'});
+
+      // Any LLM config change (e.g. SwitchProviderTool) rebuilds
+      // llmServiceProvider and with it the whole tool registry.
+      container.read(llmProviderProvider.notifier).state = LlmProvider.openAI;
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('rotated-key');
+      final rebuiltTools = container.read(llmAgentToolsProvider);
+      expect(rebuiltTools, isNotEmpty);
+
+      final gateAfter = container.read(confirmationGateProvider);
+      expect(identical(gateBefore, gateAfter), isTrue,
+          reason: 'the gate lives in a provider that ignores LLM config, so '
+              'a proposal made before the rebuild can still be confirmed');
+      expect(gateAfter.consume(token, {'subjectId': 'biology'}), isTrue);
+    });
+
     test('registers get_syllabus_structure tool with required dependencies', () {
       final container = _createContainer();
       addTearDown(() => container.dispose());

@@ -168,6 +168,7 @@ class _StreamingFakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     messageCalls.add(message);
     historyCalls.add(List<Map<String, String>>.from(history ?? []));
@@ -205,6 +206,7 @@ class _FailingStreamingFakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     yield 'partial answer ';
     throw StateError('stream failed');
@@ -237,6 +239,7 @@ class _RawChunkStreamingFakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     final chunks = _turn < _scriptedTurns.length
         ? _scriptedTurns[_turn++]
@@ -272,6 +275,7 @@ class _TaskTrackingStreamingFakeLlmService extends _StreamingFakeLlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     messageCalls.add(message);
     historyCalls.add(List<Map<String, String>>.from(history ?? []));

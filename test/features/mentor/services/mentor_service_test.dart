@@ -148,6 +148,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     capturedMessage = message;
     capturedSystemPrompt = systemPrompt;
@@ -504,7 +505,7 @@ class _FakeFailingLTM extends LongTermMemory {
   }
 
   @override
-  Future<String> generateAndStoreSummary({
+  Future<Result<String>> generateAndStoreSummary({
     required LlmService llmService,
     required String modelId,
     required String studentId,
@@ -515,7 +516,7 @@ class _FakeFailingLTM extends LongTermMemory {
     int correctCount = 0,
     double confidenceRating = 0.0,
   }) async {
-    return '';
+    return Result.success('');
   }
 }
 
@@ -527,7 +528,7 @@ class _FakeThrowingInitLTM extends LongTermMemory {
   Future<String> buildMemoryContext(String studentId) async => throw Exception('should not be reached');
 
   @override
-  Future<String> generateAndStoreSummary({
+  Future<Result<String>> generateAndStoreSummary({
     required LlmService llmService,
     required String modelId,
     required String studentId,
@@ -538,7 +539,7 @@ class _FakeThrowingInitLTM extends LongTermMemory {
     int correctCount = 0,
     double confidenceRating = 0.0,
   }) async {
-    return '';
+    return Result.success('');
   }
 }
 
@@ -581,6 +582,7 @@ class _FakeStreamingAgent extends LlmAgent {
     List<Map<String, String>>? history,
     Future<void> Function(AgentToolCall call)? onToolCall,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     chatStreamCallCount++;
     capturedMessages.add(message);

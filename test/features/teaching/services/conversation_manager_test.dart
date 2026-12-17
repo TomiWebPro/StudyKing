@@ -64,6 +64,9 @@ class FakeLlmService extends LlmService {
   String? lastStreamMessage;
   List<Map<String, String>>? lastStreamHistory;
 
+  /// Captures the multimodal image passed to chatStream (#2427).
+  String? lastImageDataUrl;
+
   @override
   Future<Result<String>> chat({
     required String message,
@@ -97,10 +100,12 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     lastSystemPrompt = systemPrompt;
     lastFeature = feature;
     lastStreamMessage = message;
+    lastImageDataUrl = imageDataUrl;
     // Render the request the way LlmService._buildMessages does: memory
     // history (materialised now, before the assistant reply is added) or
     // the explicit history list, followed by `message` appended after.
@@ -167,6 +172,7 @@ class ControllableStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) =>
       controller.stream;
 }
@@ -294,6 +300,7 @@ class _ToolCallFakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     messageCalls.add(message);
     historyCalls.add(List<Map<String, String>>.from(history ?? []));
@@ -1572,6 +1579,22 @@ void main() {
         expect(
           LlmTaskType.fromFeature(llmService.lastFeature!),
           equals(LlmTaskType.tutor),
+        );
+      });
+
+      test('sends the image as image data, not embedded in the prompt text',
+          () async {
+        await manager.processImage('fakeBase64Data').toList();
+
+        expect(
+          llmService.lastImageDataUrl,
+          'data:image/jpeg;base64,fakeBase64Data',
+          reason: 'the pixel payload must travel as a multimodal part (#2427)',
+        );
+        expect(
+          llmService.lastStreamMessage,
+          isNot(contains('fakeBase64Data')),
+          reason: 'the text prompt must not carry the raw base64 blob',
         );
       });
     });

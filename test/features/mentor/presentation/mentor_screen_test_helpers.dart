@@ -202,6 +202,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     if (shouldThrow) throw Exception('Simulated LLM error');
     if (responseDelay != null) await Future.delayed(responseDelay!);
@@ -359,7 +360,7 @@ class FakeLongTermMemory extends LongTermMemory {
   Future<String> buildMemoryContext(String studentId) async => '';
 
   @override
-  Future<String> generateAndStoreSummary({
+  Future<Result<String>> generateAndStoreSummary({
     required LlmService llmService,
     required String modelId,
     required String studentId,
@@ -369,7 +370,7 @@ class FakeLongTermMemory extends LongTermMemory {
     int exerciseCount = 0,
     int correctCount = 0,
     double confidenceRating = 0.0,
-  }) async => '';
+  }) async => Result.success('');
 }
 
 class FakeProgressTracker extends StudyProgressTracker {

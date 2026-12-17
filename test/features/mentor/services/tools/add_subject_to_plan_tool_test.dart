@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/features/mentor/services/tools/add_subject_to_plan_tool.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -160,6 +161,44 @@ void main() {
 
       expect(first['success'], isTrue);
       expect(second['success'], isFalse);
+      expect(fake.recordedAddSubjectGoals, hasLength(1));
+    });
+
+    test('a pending proposal survives a tool-registry rebuild (#1681)',
+        () async {
+      // The registry is rebuilt on any LLM config change; with a shared gate
+      // the rebuilt tool must still be able to confirm the earlier proposal.
+      fake.recordedAddSubjectGoals.clear();
+      fake.addSubjectToPlanShouldFail = false;
+      fake.addSubjectToPlanReturnNull = false;
+      final sharedGate = ConfirmationGate();
+      AddSubjectToPlanTool buildToolWithGate() => AddSubjectToPlanTool(
+            confirmationGate: sharedGate,
+            onAddSubject: ({required SyllabusGoal newGoal}) async {
+              return fake.addSubjectToPlan(
+                newGoal: newGoal,
+                existingPlan: sampleLearningPlan(studentId: 'add-student'),
+              );
+            },
+          );
+
+      final firstGeneration = buildToolWithGate();
+      final proposal = await firstGeneration.execute({
+        'subjectId': 'biology',
+        'targetDays': 90,
+      });
+      expect(proposal['requiresConfirmation'], isTrue);
+      expect(fake.recordedAddSubjectGoals, isEmpty);
+
+      // Simulate the provider/config rebuild recreating the tool instance.
+      final rebuilt = buildToolWithGate();
+      final confirmed = await rebuilt.execute({
+        'subjectId': 'biology',
+        'targetDays': 90,
+        'confirmationToken': proposal['confirmationToken'],
+      });
+
+      expect(confirmed['success'], isTrue);
       expect(fake.recordedAddSubjectGoals, hasLength(1));
     });
 
