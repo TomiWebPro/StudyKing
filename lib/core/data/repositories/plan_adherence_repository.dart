@@ -4,6 +4,7 @@ import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 
@@ -69,7 +70,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
   }
 
   Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId,
-      {double threshold = 0.5}) async {
+      {double threshold = lowAdherenceThreshold}) async {
     try {
       final metricsResult = await getByStudent(studentId);
       if (metricsResult.isFailure) {

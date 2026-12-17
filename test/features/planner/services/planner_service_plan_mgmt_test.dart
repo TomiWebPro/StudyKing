@@ -119,6 +119,31 @@ void main() {
       expect(planResult.data!.studentId, 'test-student');
       expect(planResult.data!.summary.totalQuestions, 10);
     });
+
+    test('loadExistingPlanFor reads the requested student', () async {
+      PersonalLearningPlan planFor(String studentId) => PersonalLearningPlan(
+            studentId: studentId,
+            generatedAt: DateTime.now(),
+            dailyPlans: [],
+            summary: PlanSummary(
+              totalQuestions: 10,
+              totalMinutes: 60,
+              newTopics: 1,
+              reviewTopics: 2,
+              estimatedCoverage: 0.5,
+              focusAreas: [],
+            ),
+            recommendations: [],
+          );
+      await planRepo.savePlan(planFor('student-a'));
+      await planRepo.savePlan(planFor('student-b'));
+
+      final a = await service.loadExistingPlanFor('student-a');
+      final b = await service.loadExistingPlanFor('student-b');
+
+      expect(a.data!.studentId, 'student-a');
+      expect(b.data!.studentId, 'student-b');
+    });
   });
 
   group('loadRoadmaps', () {
@@ -520,6 +545,42 @@ void main() {
       expect(metrics['actualQuestionsToday'], 15);
     });
 
+    test('getAdherenceMetricsFor aggregates the requested student', () async {
+      final now = DateTime.now();
+      final todayStart = DateTime(now.year, now.month, now.day);
+      final fakeRepo = FakeAdherenceRepo();
+      await fakeRepo.create(PlanAdherenceModel(
+        id: 'metric-a', studentId: 'student-a', date: todayStart,
+        plannedMinutes: 60, actualMinutes: 45,
+        plannedQuestions: 15, actualQuestions: 10,
+        adherenceScore: 0.75,
+      ));
+      await fakeRepo.create(PlanAdherenceModel(
+        id: 'metric-b', studentId: 'student-b', date: todayStart,
+        plannedMinutes: 30, actualMinutes: 20,
+        plannedQuestions: 10, actualQuestions: 5,
+        adherenceScore: 0.67,
+      ));
+      final svc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        adherenceRepo: fakeRepo,
+      );
+
+      final a = (await svc.getAdherenceMetricsFor('student-a')).data!;
+      final b = (await svc.getAdherenceMetricsFor('student-b')).data!;
+
+      expect(a['actualMinutesToday'], 45);
+      expect(a['actualQuestionsToday'], 10);
+      expect(b['actualMinutesToday'], 20);
+      expect(b['actualQuestionsToday'], 5);
+    });
+
     test('returns zero when no records exist for student', () async {
       final mockAdherenceRepo = FakeAdherenceRepo();
       final freshService = createPlannerService(
@@ -567,6 +628,33 @@ void main() {
       final records = await svc.getAdherenceRecords();
       expect(records.data, hasLength(1));
       expect(records.data!.first.id, 'rec-1');
+    });
+
+    test('getAdherenceRecordsFor reads the requested student', () async {
+      final now = DateTime.now();
+      final fakeRepo = FakeAdherenceRepo();
+      await fakeRepo.create(PlanAdherenceModel(
+        id: 'rec-a', studentId: 'student-a', date: now, adherenceScore: 0.8,
+      ));
+      await fakeRepo.create(PlanAdherenceModel(
+        id: 'rec-b', studentId: 'student-b', date: now, adherenceScore: 0.3,
+      ));
+      final svc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        adherenceRepo: fakeRepo,
+      );
+
+      final a = await svc.getAdherenceRecordsFor('student-a');
+      final b = await svc.getAdherenceRecordsFor('student-b');
+
+      expect(a.data!.map((r) => r.id), ['rec-a']);
+      expect(b.data!.map((r) => r.id), ['rec-b']);
     });
   });
 

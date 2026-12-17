@@ -240,6 +240,9 @@ class AppTheme {
           ),
           backgroundColor: WidgetStateProperty<Color?>.fromMap(
             <WidgetStatesConstraint, Color?>{
+              // Disabled overrides the selected fill: a disabled selected
+              // segment must not keep primary behind a dimmed label.
+              WidgetState.disabled: null,
               WidgetState.selected: colorScheme.primary,
             },
           ),

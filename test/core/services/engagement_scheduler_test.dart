@@ -12,6 +12,8 @@ import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/study_utils.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -134,15 +136,30 @@ class _FakeAdherenceRepo extends PlanAdherenceRepository {
   }
 
   @override
-  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5}) async {
+  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = lowAdherenceThreshold}) async {
     if (failConsecutiveLow) return Result.failure('simulated adherence failure');
-    int consecutive = 0;
-    for (final m in _records) {
-      if (m.adherenceScore < threshold) {
-        consecutive++;
-      } else {
-        break;
-      }
+    final metrics = _records.where((r) => r.studentId == studentId).toList();
+    if (metrics.isEmpty) return Result.success(0);
+    // Mirror of the real implementation: one mean score per calendar
+    // day, walk back from today over adjacent days only.
+    final dayTotals = <DateTime, double>{};
+    final dayCounts = <DateTime, int>{};
+    for (final m in metrics) {
+      final day = m.date.dateOnly;
+      dayTotals[day] = (dayTotals[day] ?? 0.0) + m.adherenceScore;
+      dayCounts[day] = (dayCounts[day] ?? 0) + 1;
+    }
+    final dayScores = <DateTime, double>{
+      for (final day in dayTotals.keys)
+        day: dayTotals[day]! / dayCounts[day]!,
+    };
+    var consecutive = 0;
+    var expected = DateTime.now().dateOnly;
+    while (true) {
+      final score = dayScores[expected];
+      if (score == null || score >= threshold) break;
+      consecutive++;
+      expected = DateTime(expected.year, expected.month, expected.day - 1);
     }
     return Result.success(consecutive);
   }
@@ -335,9 +352,11 @@ class _FailingWeeklyDigestNotificationService extends NotificationService {
 /// any repository/Hive dependency.
 class _FakePlannerService extends PlannerService {
   final List<Session> lessons = [];
+  bool failLessons = false;
 
   @override
   Future<Result<List<Session>>> getScheduledLessons() async {
+    if (failLessons) return Result.failure('simulated lessons read failure');
     return Result.success(lessons);
   }
 }
@@ -1864,6 +1883,57 @@ void main() {
         expect(notif.weeklyDigests, hasLength(1));
         expect(notif.weeklyDigests.single.body, contains('questions answered'));
       });
+
+      test('a failed baseline read leaves the cadence untouched and retries (#1720)',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 6, 1, 9));
+        final weeklyScheduler = buildWeeklyScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        // A non-String stored value makes the `as String?` read throw: a read
+        // failure, not "no baseline yet".
+        await box.put('weekly_digest_last_sent', 42);
+
+        await weeklyScheduler.runDailyChecksNow();
+
+        expect(notif.weeklyDigests, isEmpty);
+        expect(box.get('weekly_digest_last_sent'), 42,
+            reason: 'a failed read must not overwrite the stored baseline');
+
+        // With a readable baseline the digest is retried at the next check
+        // instead of being postponed a week.
+        await box.put(
+          'weekly_digest_last_sent',
+          clock.now().subtract(const Duration(days: 7)).toIso8601String(),
+        );
+        await weeklyScheduler.runDailyChecksNow();
+        expect(notif.weeklyDigests, hasLength(1));
+      });
+
+      test('a corrupt stored baseline does not silently reset the cadence (#1720)',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 6, 1, 9));
+        final weeklyScheduler = buildWeeklyScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        await box.put('weekly_digest_last_sent', 'not-a-timestamp');
+
+        await weeklyScheduler.runDailyChecksNow();
+
+        expect(notif.weeklyDigests, isEmpty);
+        expect(box.get('weekly_digest_last_sent'), 'not-a-timestamp',
+            reason: 'an unparsable baseline is corrupt, not "no baseline"');
+      });
     });
 
     group('auto-regeneration via PlanAdherenceOrchestrator', () {
@@ -2411,6 +2481,66 @@ void main() {
         expect(notif.lessonReminders, isEmpty);
       });
 
+      test('a lesson inside its final minute is reminded, exactly once', () async {
+        // Regression (#1721): diff.inMinutes truncates 30-59 s to 0, so an
+        // imminent lesson used to be dropped as if its window had passed.
+        final planner = _FakePlannerService()
+          ..lessons.add(Session(
+            id: 'lesson-imminent',
+            studentId: 'test-student',
+            topicId: 'lesson-imminent',
+            startTime: DateTime.now().add(const Duration(seconds: 30)),
+            status: SessionStatus.planned,
+          ));
+        final notif = _LessonReminderRecordingNotificationService();
+        final scheduler = lessonScheduler(
+          plannerService: planner,
+          notificationService: notif,
+        );
+
+        await scheduler.runDailyChecksNow();
+        await scheduler.runDailyChecksNow();
+
+        expect(notif.lessonReminders, hasLength(1));
+        expect(notif.lessonReminders.single.lessonTitle, 'lesson-imminent');
+      });
+
+      test('a started lesson is skipped and its dedupe key dropped', () async {
+        final startInWindow = DateTime.now().add(const Duration(minutes: 20));
+        final planner = _FakePlannerService()
+          ..lessons.add(Session(
+            id: 'lesson-started',
+            studentId: 'test-student',
+            topicId: 'lesson-started',
+            startTime: startInWindow,
+            status: SessionStatus.planned,
+          ));
+        final notif = _LessonReminderRecordingNotificationService();
+        final scheduler = lessonScheduler(
+          plannerService: planner,
+          notificationService: notif,
+        );
+
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+
+        // The lesson starts: a past start time must be skipped, and the
+        // dedupe key is dropped so the tracked set stays bounded.
+        planner.lessons[0] = planner.lessons.single.copyWith(
+          startTime: DateTime.now().subtract(const Duration(minutes: 1)),
+        );
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+
+        // Rescheduled back into the window at the original start: the
+        // dropped key means it can be reminded again.
+        planner.lessons[0] = planner.lessons.single.copyWith(
+          startTime: startInWindow,
+        );
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(2));
+      });
+
       test('a rescheduled lesson is reminded again when its new window '
           'arrives', () async {
         // Regression (#723): the dedupe key was the bare lesson id and
@@ -2557,6 +2687,39 @@ void main() {
         );
 
         // First tick: reminderScheduled is false → foreground fires.
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+      });
+
+      test('a failed scheduled-lesson read is logged, never treated as "no lessons" (#2068)',
+          () async {
+        final planner = _FakePlannerService()
+          ..failLessons = true
+          ..lessons.add(upcomingLesson('lesson-hidden-by-failure'));
+        final notif = _LessonReminderRecordingNotificationService();
+        final scheduler = lessonScheduler(
+          plannerService: planner,
+          notificationService: notif,
+        );
+
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+
+        await scheduler.runDailyChecksNow();
+
+        expect(notif.lessonReminders, isEmpty);
+        expect(
+          _capturedLogs.where(
+            (l) => l.contains('Failed to load scheduled lessons for reminders'),
+          ),
+          isNotEmpty,
+          reason: 'a failed read must be logged instead of silently '
+              'masquerading as an empty lesson list',
+        );
+
+        // The failure does not poison later ticks: once the read recovers, a
+        // lesson inside the reminder window is still notified.
+        planner.failLessons = false;
         await scheduler.runDailyChecksNow();
         expect(notif.lessonReminders, hasLength(1));
       });

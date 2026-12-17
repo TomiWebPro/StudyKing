@@ -810,7 +810,7 @@ class PersonalLearningPlanService {
           actualMinutes: dayActualMinutes,
         );
         final missed = dayPlannedMinutes - dayActualMinutes;
-        if (dayScore < 0.3 && missed > 0) {
+        if (dayScore < criticalAdherenceThreshold && missed > 0) {
           finalizedMissedMinutes += missed;
         }
       }
@@ -838,7 +838,7 @@ class PersonalLearningPlanService {
         }
       }
 
-      if (adherenceScore >= 0.5 && todayPlan != null) {
+      if (adherenceScore >= lowAdherenceThreshold && todayPlan != null) {
         final completedTopicIds = todayPlan.priorityTopics
             .map((t) => t.topicId)
             .toList();

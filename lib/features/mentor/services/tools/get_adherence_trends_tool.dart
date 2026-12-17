@@ -1,6 +1,7 @@
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 
@@ -47,6 +48,14 @@ class _AdherenceSnapshot {
 }
 
 class GetAdherenceTrendsTool extends AgentTool {
+  static final Logger _logger = const Logger('GetAdherenceTrendsTool');
+
+  /// Bounds for the `days` window: a day of history minimum, a year
+  /// maximum. Negative or zero values would otherwise query a future or
+  /// empty window and print a nonsensical "-30 days" to the model.
+  static const int minDays = 1;
+  static const int maxDays = 365;
+
   final PlanAdherenceOrchestrator _orchestrator;
   final StudentIdService _studentIdService;
 
@@ -72,7 +81,10 @@ class GetAdherenceTrendsTool extends AgentTool {
           'days': {
             'type': 'integer',
             'description':
-                'Number of past days to analyze (default 14). Use 7 for weekly, 30 for monthly trends.',
+                'Number of past days to analyze (default 14, clamped to '
+                '$minDays-$maxDays). Use 7 for weekly, 30 for monthly trends.',
+            'minimum': minDays,
+            'maximum': maxDays,
           },
         },
         'required': [],
@@ -80,7 +92,9 @@ class GetAdherenceTrendsTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final days = AgentTool.intArg(args, 'days') ?? 14;
+    final days = (AgentTool.intArg(args, 'days') ?? 14)
+        .clamp(minDays, maxDays)
+        .toInt();
     final studentId = _studentIdService.getStudentId().data ?? '';
 
     final repo = _orchestrator.adherenceRepository;
@@ -89,6 +103,23 @@ class GetAdherenceTrendsTool extends AgentTool {
     final now = DateTime.now();
     final start = now.subtract(Duration(days: days));
     final recordsResult = await repo.getByDateRange(studentId, start, now);
+    if (recordsResult.isFailure) {
+      // A read failure is not "the student did nothing": report it as an
+      // error so the model never tells the student they had no activity.
+      _logger.w(
+        'Failed to load adherence records for the past $days days',
+        recordsResult.error,
+      );
+      return {
+        'success': false,
+        'error': 'Failed to load adherence records: '
+            '${recordsResult.error ?? 'unknown error'}',
+        'recommendation':
+            'Could not read adherence data for the past $days days. This is '
+            'a read failure, not an absence of activity - do not tell the '
+            'student they had no activity; retry or report the failure.',
+      };
+    }
     final records = recordsResult.data ?? [];
 
     if (records.isEmpty) {

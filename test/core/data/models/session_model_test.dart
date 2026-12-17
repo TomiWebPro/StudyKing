@@ -732,13 +732,25 @@ void main() {
         }
       });
 
-      test('throws on malformed startTime', () {
+      test('falls back when startTime is malformed instead of throwing', () {
         final json = {
           'id': 's1',
           'studentId': 's1',
           'startTime': 'not-a-date',
         };
-        expect(() => Session.fromJson(json), throwsA(isA<FormatException>()));
+        final session = Session.fromJson(json);
+        expect(session.startTime.millisecondsSinceEpoch, 0);
+      });
+
+      test('falls back to an empty id when id is missing or mistyped', () {
+        final missing = Session.fromJson({'startTime': now.toIso8601String()});
+        expect(missing.id, '');
+
+        final mistyped = Session.fromJson({
+          'id': 42,
+          'startTime': now.toIso8601String(),
+        });
+        expect(mistyped.id, '');
       });
 
       test('handles null createdAt defaults to now', () {

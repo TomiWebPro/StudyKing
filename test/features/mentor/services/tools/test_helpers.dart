@@ -50,6 +50,11 @@ class FakeStudentIdService extends StudentIdService {
 
 class FakePlanAdherenceRepository extends PlanAdherenceRepository {
   final List<PlanAdherenceModel> records;
+
+  /// When true, [getByDateRange] returns a failure instead of records,
+  /// mirroring an unreadable Hive box.
+  bool failOnGetByDateRange = false;
+
   FakePlanAdherenceRepository([this.records = const []]);
 
   @override
@@ -61,6 +66,9 @@ class FakePlanAdherenceRepository extends PlanAdherenceRepository {
     DateTime start,
     DateTime end,
   ) async {
+    if (failOnGetByDateRange) {
+      return Result.failure('adherence box unavailable');
+    }
     final filtered = records
         .where((r) =>
             r.studentId == studentId &&
@@ -326,6 +334,11 @@ class FakePlannerService extends PlannerService {
       : super(
           localeName: 'en',
         );
+
+  /// Variant that injects the topic store used by tools resolving
+  /// LLM-supplied topic ids (ScheduleLessonTool).
+  FakePlannerService.withTopics({this.plan, super.topicRepository})
+      : super(localeName: 'en');
 
   @override
   Future<Result<PersonalLearningPlan?>> generatePlan({
