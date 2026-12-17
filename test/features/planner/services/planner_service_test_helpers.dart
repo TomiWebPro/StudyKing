@@ -536,6 +536,13 @@ class RecordingNotificationService extends NotificationService {
       scheduled = [];
   final List<String> cancelled = [];
 
+  /// IDs the fake OS still holds, fed to [pendingNotificationIds].
+  final Set<int> pendingIds = {};
+
+  @override
+  Future<Result<Set<int>>> pendingNotificationIds() async =>
+      Result.success(Set.of(pendingIds));
+
   @override
   Future<Result<int>> scheduleLessonReminder({
     required String sessionId,

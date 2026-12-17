@@ -16,6 +16,7 @@ import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
@@ -88,6 +89,15 @@ class FakeAttemptRepository extends AttemptRepository {
     _attempts.removeWhere((a) => a.id == id);
     return Result.success(null);
   }
+}
+
+class _FixedClock implements Clock {
+  final DateTime fixed;
+
+  _FixedClock(this.fixed);
+
+  @override
+  DateTime now() => fixed;
 }
 
 class FakeSessionRepository extends SessionRepository {
@@ -377,6 +387,69 @@ void main() {
         final stats = await tracker.getOverallStats('student1');
 
         expect(stats.data!['dailyActivity'], equals(2));
+      });
+
+      test('week-scoped stats use the calendar week from the injected clock (#1148)',
+          () async {
+        // Wednesday 2026-06-03: the calendar week runs Mon 2026-06-01 to
+        // Mon 2026-06-08.
+        tracker = StudyProgressTracker(
+          attemptRepo: mockRepo,
+          sessionRepo: mockSessionRepo,
+          masteryService: mockMasteryService,
+          clock: _FixedClock(DateTime(2026, 6, 3, 12)),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+        mockRepo.setAttempts([
+          StudentAttempt(
+            id: 'in',
+            studentId: 'student1',
+            questionId: 'q1',
+            isCorrect: true,
+            timeSpentMs: 3600000,
+            timestamp: DateTime(2026, 6, 2, 9),
+            subjectId: 'math',
+          ),
+          // Previous Sunday: inside a rolling 7 days, outside the calendar
+          // week that started on Monday.
+          StudentAttempt(
+            id: 'out',
+            studentId: 'student1',
+            questionId: 'q2',
+            isCorrect: false,
+            timeSpentMs: 7200000,
+            timestamp: DateTime(2026, 5, 31, 23),
+            subjectId: 'math',
+          ),
+        ]);
+        mockSessionRepo.setSessions([
+          Session(
+            id: 's-in',
+            studentId: 'student1',
+            type: SessionType.focus,
+            startTime: DateTime(2026, 6, 3, 8),
+            actualDurationMs: 1800000,
+          ),
+          Session(
+            id: 's-out',
+            studentId: 'student1',
+            type: SessionType.focus,
+            startTime: DateTime(2026, 5, 31, 8),
+            actualDurationMs: 3600000,
+          ),
+        ]);
+
+        final stats = await tracker.getOverallStats('student1');
+
+        expect(stats.data!['weeklyActivity'], 1);
+        expect(stats.data!['weeklyAccuracy'], 100);
+        expect(stats.data!['weeklyStudyTimeHours'], closeTo(1.5, 1e-9));
+        // Lifetime fields still cover the whole history.
+        expect(stats.data!['accuracy'], 50);
+        expect(
+          stats.data!['totalStudyTimeHours'],
+          closeTo((3600000 + 7200000 + 1800000 + 3600000) / 3600000, 1e-9),
+        );
       });
 
       test('includes session study time in total study time', () async {

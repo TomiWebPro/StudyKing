@@ -119,6 +119,49 @@ DateTime addCalendarDays(DateTime date, int days) =>
     DateTime(date.year, date.month, date.day + days, date.hour, date.minute,
         date.second);
 
+/// Whole calendar days from [b]'s local date to [a]'s local date (`a - b`).
+///
+/// The computation runs on UTC-normalized dates, so a DST transition
+/// (a 23h or 25h calendar day) cannot shift the result the way elapsed-time
+/// `difference().inDays` does. This is the single canonical copy of the
+/// day-diff that features used to re-derive privately (#479, #1586, #1588).
+int calendarDaysBetween(DateTime a, DateTime b) {
+  final utcA = DateTime.utc(a.year, a.month, a.day);
+  final utcB = DateTime.utc(b.year, b.month, b.day);
+  return utcA.difference(utcB).inDays;
+}
+
+/// The next local occurrence of [hour]:[minute] strictly after [now].
+///
+/// Uses calendar-day arithmetic (`DateTime(y, m, d + 1, ...)`) instead of
+/// adding a fixed 24h duration: the requested wall-clock time is preserved
+/// across a DST transition instead of drifting by an hour.
+DateTime nextDailyOccurrence(DateTime now, int hour, int minute) {
+  final today = DateTime(now.year, now.month, now.day, hour, minute);
+  if (today.isAfter(now)) return today;
+  return DateTime(now.year, now.month, now.day + 1, hour, minute);
+}
+
+/// Local midnight starting the calendar week (Monday) that contains [date].
+///
+/// This is the one owner of "this calendar week": adherence, session and
+/// digest windows all derive from it instead of hand-rolling a rolling
+/// 7×24h duration anchored on the wall clock (#1148).
+DateTime startOfWeek(DateTime date) =>
+    DateTime(date.year, date.month, date.day - (date.weekday - DateTime.monday));
+
+/// Exclusive end (next Monday's local midnight) of the calendar week that
+/// contains [date]. A half-open `[startOfWeek, startOfNextWeek)` window keeps
+/// consecutive weeks disjoint and is DST-safe because both bounds are
+/// calendar midnights.
+DateTime startOfNextWeek(DateTime date) => addCalendarDays(startOfWeek(date), 7);
+
+/// Whether [moment] falls in the same local calendar week as [now].
+bool isInSameWeek(DateTime moment, DateTime now) {
+  final start = startOfWeek(now);
+  return !moment.isBefore(start) && moment.isBefore(startOfNextWeek(now));
+}
+
 extension DateTimeX on DateTime {
   bool isSameDay(DateTime other) =>
       year == other.year && month == other.month && day == other.day;
