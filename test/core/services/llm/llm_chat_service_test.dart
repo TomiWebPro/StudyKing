@@ -803,6 +803,130 @@ void main() {
         expect(usageMeter.getRecords().first.inputTokens, 10);
         expect(usageMeter.getRecords().first.outputTokens, 20);
       });
+
+      test('200 with null content meters the call and returns a failure (#1834)',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async {
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': null}
+                }
+              ],
+              'usage': {'prompt_tokens': 10, 'completion_tokens': 20},
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        // OpenRouter is the path named in #1834 (_callOpenRouter).
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          usageMeter: usageMeter,
+        );
+
+        final result = await service.chat(
+          message: 'Hi',
+          modelId: 'gpt-4',
+          feature: 'null-content',
+        );
+
+        // A refusal/content-filtered 200 is a billed call, never a
+        // successful empty answer.
+        expect(result.isFailure, isTrue);
+        expect(usageMeter.getRecords(), hasLength(1));
+        expect(usageMeter.getRecords().first.inputTokens, 10);
+        expect(usageMeter.getRecords().first.outputTokens, 20);
+        // Not transient: the call must not be retried.
+        expect(client.callCount, 1);
+      });
+
+      test('200 with an empty choices list does not throw (#1834)', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async {
+          return http.Response(
+            jsonEncode({
+              'choices': <Map<String, dynamic>>[],
+              'usage': {'prompt_tokens': 3, 'completion_tokens': 0},
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        // OpenRouter is the path named in #1834 (_callOpenRouter).
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          usageMeter: usageMeter,
+        );
+
+        final result = await service.chat(
+          message: 'Hi',
+          modelId: 'gpt-4',
+          feature: 'empty-choices',
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(usageMeter.getRecords(), hasLength(1));
+      });
+
+      test('OpenAI path meters and fails on null content too (#1834)',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async {
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': null}
+                }
+              ],
+              'usage': {'prompt_tokens': 4, 'completion_tokens': 6},
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openAI,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          usageMeter: usageMeter,
+        );
+
+        final result = await service.chat(
+          message: 'Hi',
+          modelId: 'gpt-4',
+          feature: 'openai-null-content',
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(usageMeter.getRecords(), hasLength(1));
+        expect(usageMeter.getRecords().first.outputTokens, 6);
+      });
     });
 
     group('token usage callback (onTokenUsage)', () {
@@ -1575,6 +1699,43 @@ void main() {
         await service.chat(message: 'Hi', modelId: 'm', feature: 'ollama-test');
         expect(usageMeter.getRecords().length, 1);
         expect(usageMeter.getRecords().first.feature, 'ollama-test');
+      });
+
+      test('Ollama 200 with null content meters the call and fails (#1834)',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async {
+          return http.Response(
+            jsonEncode({
+              'message': {'content': null},
+              'prompt_eval_count': 7,
+              'eval_count': 9,
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.ollama,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          usageMeter: usageMeter,
+        );
+
+        final result =
+            await service.chat(message: 'Hi', modelId: 'm', feature: 'ollama-null');
+
+        expect(result.isFailure, isTrue);
+        expect(usageMeter.getRecords(), hasLength(1));
+        expect(usageMeter.getRecords().first.inputTokens, 7);
+        expect(usageMeter.getRecords().first.outputTokens, 9);
+        expect(client.callCount, 1);
       });
     });
 
