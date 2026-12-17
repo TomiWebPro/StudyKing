@@ -92,6 +92,14 @@ class AiModel {
 }
 
 class ModelListingService {
+  /// Failure messages callers may surface to the user verbatim; they are
+  /// constants so UI code can map them to localized text without matching
+  /// on duplicated string literals.
+  static const String baseUrlRequiredError =
+      'Base URL required for custom provider';
+  static const String insecureEndpointError =
+      'Insecure or invalid provider endpoint';
+
   final String _apiKey;
   final String _baseUrl;
   final http.Client _httpClient;
@@ -140,14 +148,14 @@ class ModelListingService {
     // send the request: fail without performing any HTTP call so the custom
     // key is never transmitted to another provider's host.
     if (activeProvider == LlmProvider.custom && _baseUrl.isEmpty) {
-      return Result.failure('Base URL required for custom provider');
+      return Result.failure(baseUrlRequiredError);
     }
     // Resolve once so the URL validated by the guard below is exactly the
     // URL every _fetch*Models path requests.
     final requestBaseUrl = _requestBaseUrl(activeProvider);
     try {
       if(!isAllowedEndpoint(requestBaseUrl,ollama:activeProvider==LlmProvider.ollama)) {
-        return Result.failure('Insecure or invalid provider endpoint');
+        return Result.failure(insecureEndpointError);
       }
       switch (activeProvider) {
         case LlmProvider.ollama:

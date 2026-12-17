@@ -42,10 +42,36 @@ class SettingsRepository {
     try {
       _settingsBox = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
       _profileBox = await HiveInitializer.box<dynamic>(HiveBoxNames.profile);
-      return await _migrateCredentials(_settingsBox!);
+      final migrated = await _migrateCredentials(_settingsBox!);
+      if (migrated.isFailure) return migrated;
+      await _migrateProviderKey(_settingsBox!);
+      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to initialize settings repository', e);
       return Result.failure('Failed to initialize settings repository: $e');
+    }
+  }
+
+  /// Earlier builds wrote the selected provider to a raw `llmProvider` key
+  /// that startup never read, so the choice was silently lost on restart
+  /// (#1545). Fold it into the settings map that [SettingsBox.llmProviderName]
+  /// round-trips and drop the stale key so there is one source of truth.
+  Future<void> _migrateProviderKey(Box<dynamic> box) async {
+    final raw = box.get('llmProvider');
+    if (raw is! String || raw.isEmpty) return;
+    final stored = box.get(_settingsKey);
+    if (stored is Map) {
+      final map = Map<String, dynamic>.from(stored);
+      final current = map['llmProviderName'];
+      // The map is the newer source of truth; only fill it in when it has
+      // nothing (or the default) to say.
+      if (current is! String ||
+          current.isEmpty ||
+          current == LlmProvider.openRouter.name) {
+        map['llmProviderName'] = raw;
+        await box.put(_settingsKey, map);
+      }
+      await box.delete('llmProvider');
     }
   }
 
@@ -81,12 +107,19 @@ class SettingsRepository {
     return _keys.getForService(service);
   }
 
+  /// Persists the selected provider in the same field startup restores from
+  /// ([SettingsBox.llmProviderName]) instead of a write-only raw key (#1545).
   Future<Result<void>> saveProvider(LlmProvider provider) async {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     final box = boxResult.data!;
     try {
-      await box.put('llmProvider', provider.name);
+      final currentResult = await getSettings();
+      if (currentResult.isFailure) return Result.failure(currentResult.error);
+      final updated = currentResult.data!.copyWith(
+        llmProviderName: provider.name,
+      );
+      await box.put(_settingsKey, updated.toJson());
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to save provider', e);
@@ -95,20 +128,16 @@ class SettingsRepository {
   }
 
   Future<Result<LlmProvider>> getProvider() async {
-    final boxResult = _requireSettingsBox();
-    if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
-    try {
-      final stored = box.get('llmProvider', defaultValue: 'openRouter') as String;
-      final provider = LlmProvider.values.firstWhere(
-        (p) => p.name == stored,
-        orElse: () => LlmProvider.openRouter,
-      );
-      return Result.success(provider);
-    } catch (e) {
-      _logger.w('Failed to get provider', e);
-      return Result.failure('Failed to get provider: $e');
+    final settingsResult = await getSettings();
+    if (settingsResult.isFailure) {
+      return Result.failure(settingsResult.error);
     }
+    final stored = settingsResult.data!.llmProviderName;
+    final provider = LlmProvider.values.firstWhere(
+      (p) => p.name == stored,
+      orElse: () => LlmProvider.openRouter,
+    );
+    return Result.success(provider);
   }
 
   Future<Result<void>> saveProfileData(UserProfile profile) async {
@@ -173,6 +202,10 @@ class SettingsRepository {
       final legacy = SettingsBox(
         apiBaseUrl: box.get('apiBaseUrl', defaultValue: ApiConfig.openRouterBaseUrlString),
         selectedModel: box.get('selectedModel', defaultValue: ''),
+        // Pre-map installs stored the provider under the raw `llmProvider`
+        // key; carry it over, then the key is deleted below (#1545).
+        llmProviderName:
+            box.get('llmProvider', defaultValue: LlmProvider.openRouter.name).toString(),
         themeMode: box.get('themeMode', defaultValue: 0),
         fontSize: box.get('fontSize', defaultValue: SettingsBox.defaultFontSize),
         totalSessionCount: box.get('totalSessionCount', defaultValue: 0),
@@ -199,6 +232,7 @@ class SettingsRepository {
         ocrMode: OcrMode.fromString(box.get('ocrMode', defaultValue: SettingsBox.defaultOcrMode)?.toString()).name,
       );
       await box.put(_settingsKey, legacy.toJson());
+      if (box.containsKey('llmProvider')) await box.delete('llmProvider');
       return Result.success(legacy);
     } catch (e) {
       _logger.w('Failed to get settings', e);

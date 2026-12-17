@@ -123,7 +123,11 @@ class SettingsController extends StateNotifier<SettingsBox> {
       return Result.failure(updateResult.error);
     }
     if (llmProvider != null) {
-      await _repository.saveProvider(llmProvider);
+      final providerResult = await _repository.saveProvider(llmProvider);
+      if (providerResult.isFailure) {
+        _logger.w('Error saving provider: ${providerResult.error}');
+        return Result.failure(providerResult.error);
+      }
     }
     final settingsResult = await _repository.getSettings();
     if (settingsResult.isSuccess) {

@@ -290,6 +290,27 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(controller.currentState.ocrMode, equals('fast'));
       });
+
+      test('persists the selected LLM provider into settings state (#1545)',
+          () async {
+        final result = await controller.updateSettings(
+          const SettingsUpdate(selectedModel: 'llama3'),
+          llmProvider: LlmProvider.ollama,
+        );
+        expect(result.isSuccess, isTrue);
+        expect(controller.currentState.llmProviderName, equals('ollama'),
+            reason: 'startup restores the provider from this field');
+      });
+
+      test('reports a provider save failure instead of ignoring it (#1545)',
+          () async {
+        fakeRepo.providerShouldFail = true;
+        final result = await controller.updateSettings(
+          const SettingsUpdate(selectedModel: 'llama3'),
+          llmProvider: LlmProvider.ollama,
+        );
+        expect(result.isFailure, isTrue);
+      });
     });
 
     group('saveApiKey', () {
@@ -370,8 +391,14 @@ class _FakeSettingsRepository implements SettingsRepository {
     return Result.success(null);
   }
 
+  bool providerShouldFail = false;
+
   @override
-  Future<Result<void>> saveProvider(LlmProvider provider) async => Result.success(null);
+  Future<Result<void>> saveProvider(LlmProvider provider) async {
+    if (providerShouldFail) return Result.failure('provider save error');
+    _settings = _settings.copyWith(llmProviderName: provider.name);
+    return Result.success(null);
+  }
 
   @override
   Future<Result<LlmProvider>> getProvider() async => Result.success(LlmProvider.openRouter);

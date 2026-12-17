@@ -2702,6 +2702,18 @@ abstract class AppLocalizations {
   /// **'API keys saved successfully'**
   String get apiKeysSavedSuccessfully;
 
+  /// Error shown when loading models for the Custom provider without a base URL
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the API base URL for the Custom provider before loading models.'**
+  String get modelsBaseUrlRequired;
+
+  /// Error shown when the provider endpoint fails the allowed-endpoint check while loading models
+  ///
+  /// In en, this message translates to:
+  /// **'The provider endpoint is invalid or insecure. Use an https:// URL, or a localhost address for Ollama.'**
+  String get modelsInsecureEndpoint;
+
   /// Error message when API config save fails
   ///
   /// In en, this message translates to:
