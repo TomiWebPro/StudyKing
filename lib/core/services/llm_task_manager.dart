@@ -17,6 +17,13 @@ class LlmTask {
   final DateTime? endTime;
   final int tokensUsed;
   final double estimatedCost;
+
+  /// Real input/output token split reported when the task completed, when
+  /// known (0 otherwise). Aggregated prep parents sum these across their
+  /// per-call children so the idle-prep bridge can record any unmetered
+  /// delta with the real split instead of inventing one (#1289).
+  final int inputTokens;
+  final int outputTokens;
   final String? error;
   final String? description;
   final Completer<void>? cancelCompleter;
@@ -56,6 +63,8 @@ class LlmTask {
     this.endTime,
     this.tokensUsed = 0,
     this.estimatedCost = 0.0,
+    this.inputTokens = 0,
+    this.outputTokens = 0,
     this.error,
     this.description,
     this.cancelCompleter,
@@ -74,6 +83,8 @@ class LlmTask {
     'endTime': endTime?.toIso8601String(),
     'tokensUsed': tokensUsed,
     'estimatedCost': estimatedCost,
+    'inputTokens': inputTokens,
+    'outputTokens': outputTokens,
     'error': error,
     'description': description,
     'taskType': taskType,
@@ -94,6 +105,8 @@ class LlmTask {
     endTime: json['endTime'] != null ? DateTime.parse(json['endTime'] as String) : null,
     tokensUsed: (json['tokensUsed'] as num?)?.toInt() ?? 0,
     estimatedCost: (json['estimatedCost'] as num?)?.toDouble() ?? 0.0,
+    inputTokens: (json['inputTokens'] as num?)?.toInt() ?? 0,
+    outputTokens: (json['outputTokens'] as num?)?.toInt() ?? 0,
     error: json['error'] as String?,
     description: json['description'] as String?,
     taskType: json['taskType'] as String?,
@@ -111,6 +124,8 @@ class LlmTask {
     DateTime? endTime,
     int? tokensUsed,
     double? estimatedCost,
+    int? inputTokens,
+    int? outputTokens,
     String? error,
     String? description,
     Completer<void>? cancelCompleter,
@@ -128,6 +143,8 @@ class LlmTask {
       endTime: endTime ?? this.endTime,
       tokensUsed: tokensUsed ?? this.tokensUsed,
       estimatedCost: estimatedCost ?? this.estimatedCost,
+      inputTokens: inputTokens ?? this.inputTokens,
+      outputTokens: outputTokens ?? this.outputTokens,
       error: error ?? this.error,
       description: description ?? this.description,
       cancelCompleter: cancelCompleter ?? this.cancelCompleter,
@@ -389,6 +406,34 @@ class LlmTaskManager {
       endTime: DateTime.now(),
       tokensUsed: tokensUsed,
       estimatedCost: estimatedCost,
+    );
+    _persist();
+    _notify();
+  }
+
+  /// Completes [taskId] with the real input/output token split alongside the
+  /// totals. Separate from [completeTask] so existing subclasses overriding
+  /// [completeTask] keep compiling and behaving (same pattern as
+  /// [completeAggregatedTask]). The split lets the idle-prep bridge record
+  /// any unmetered delta with real counts instead of a fabricated ratio
+  /// (#1289).
+  void completeTaskWithTokenSplit(
+    String taskId, {
+    int tokensUsed = 0,
+    int inputTokens = 0,
+    int outputTokens = 0,
+    double estimatedCost = 0.0,
+  }) {
+    completeTask(
+      taskId,
+      tokensUsed: tokensUsed,
+      estimatedCost: estimatedCost,
+    );
+    final idx = _tasks.indexWhere((t) => t.id == taskId);
+    if (idx == -1) return;
+    _tasks[idx] = _tasks[idx].copyWith(
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
     );
     _persist();
     _notify();

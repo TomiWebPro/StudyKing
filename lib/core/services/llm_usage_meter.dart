@@ -43,6 +43,33 @@ class LlmUsageRecord {
 
   int get totalTokens => inputTokens + outputTokens;
 
+  /// Copy with the given fields replaced. A `null` argument keeps the
+  /// current value (the record's nullable fields cannot be cleared here).
+  LlmUsageRecord copyWith({
+    String? id,
+    String? feature,
+    String? modelId,
+    int? inputTokens,
+    int? outputTokens,
+    double? cost,
+    DateTime? timestamp,
+    bool? success,
+    String? taskType,
+    String? sessionId,
+  }) =>
+      LlmUsageRecord(
+        id: id ?? this.id,
+        feature: feature ?? this.feature,
+        modelId: modelId ?? this.modelId,
+        inputTokens: inputTokens ?? this.inputTokens,
+        outputTokens: outputTokens ?? this.outputTokens,
+        cost: cost ?? this.cost,
+        timestamp: timestamp ?? this.timestamp,
+        success: success ?? this.success,
+        taskType: taskType ?? this.taskType,
+        sessionId: sessionId ?? this.sessionId,
+      );
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'feature': feature,
@@ -183,6 +210,52 @@ class LlmUsageMeter extends ChangeNotifier {
     _persist();
     _notifyListeners();
     return record;
+  }
+
+  /// Re-attributes already-recorded usage to [taskType] and returns the
+  /// total tokens now recorded under the re-attributed entries.
+  ///
+  /// Entries are matched by [ids] (a usage entry shares its id with the
+  /// `LlmTask` that produced it) or, when [sessionId] is given, by the
+  /// attribution session stamped on the entry. Matching entries whose task
+  /// type is in [keepTaskTypes] keep their attribution: a per-call entry that
+  /// already landed in a preparation category is more specific than the
+  /// run-level category and must not be overwritten.
+  ///
+  /// Used by the idle-prep aggregate bridge (#1289) so a prep run is
+  /// attributed to its preparation category by CORRECTING the physical usage
+  /// entries (their real input/output counts and cost are preserved) instead
+  /// of adding a second entry for tokens that were already metered.
+  int reattributeUsageTaskType({
+    required String taskType,
+    Iterable<String> ids = const [],
+    String? sessionId,
+    Set<String> keepTaskTypes = const {},
+  }) {
+    final idSet = ids.toSet();
+    bool matches(LlmUsageRecord record) =>
+        idSet.contains(record.id) ||
+        (sessionId != null && record.sessionId == sessionId);
+
+    var changed = false;
+    for (var i = 0; i < _records.length; i++) {
+      final record = _records[i];
+      if (!matches(record)) continue;
+      final current = record.taskType;
+      if (current == taskType) continue;
+      if (current != null && keepTaskTypes.contains(current)) continue;
+      _records[i] = record.copyWith(taskType: taskType);
+      changed = true;
+    }
+    if (changed) {
+      _persist();
+      _notifyListeners();
+    }
+    var total = 0;
+    for (final record in _records) {
+      if (matches(record)) total += record.totalTokens;
+    }
+    return total;
   }
 
   List<LlmUsageRecord> getRecords({String? feature, int? limit, String? sessionId}) {
