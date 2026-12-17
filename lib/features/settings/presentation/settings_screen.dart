@@ -24,6 +24,7 @@ import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart';
+import 'package:studyking/core/services/box_owner_registry.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/providers/service_providers.dart';
@@ -1970,23 +1971,56 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
         return;
       }
-      // Legacy identity boxes from pre-split backups are dropped here: the
-      // device student id and schema version stay authoritative (#2358) and
-      // applyRestore also skips them if a backup reaches it directly.
-      final data = backupData
-        ..removeWhere((name, _) =>
-            !HiveBoxNames.allBackupBoxes.contains(name) ||
-            !Hive.isBoxOpen(name));
+      // Keep the sections that cannot be restored instead of silently
+      // dropping them: an older backup may carry legacy boxes
+      // (student_id, db_version) or boxes this device never opened, and the
+      // user must be told which sections were skipped (#593). Legacy
+      // identity boxes stay non-restorable here (#2358) but are now named.
+      final data = <String, List<Map<String, dynamic>>>{};
+      final unavailableBoxes = <String>[];
+      backupData.forEach((name, records) {
+        if (DataBackupService.legacyBackupBoxes.contains(name)) {
+          // Legacy identity boxes are dropped without being offered (#2358):
+          // restoring them could overwrite the device student id or schema
+          // version, and applyRestore skips them as no-ops too.
+          return;
+        }
+        if (HiveBoxNames.allBackupBoxes.contains(name) && Hive.isBoxOpen(name)) {
+          data[name] = records;
+        } else {
+          unavailableBoxes.add(name);
+        }
+      });
       if (!mounted) return;
+      if (unavailableBoxes.isNotEmpty) {
+        _logger.w(
+          'Backup sections skipped (unsupported or box not open): '
+          '${unavailableBoxes.join(', ')}',
+        );
+      }
       if (data.isEmpty) {
+        // An all-filtered backup is not a corrupt file: report exactly which
+        // sections cannot be restored here instead of a generic error. A
+        // legacy-only backup names nothing unavailable (those boxes are
+        // dropped deliberately, #2358), so it keeps the generic message.
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(l10n.invalidBackupFileWithError(l10n.somethingWentWrong)),
+          content: Text(
+            unavailableBoxes.isEmpty
+                ? l10n.invalidBackupFileWithError(l10n.somethingWentWrong)
+                : l10n.importNoSupportedBoxes(
+                    unavailableBoxes.map(_boxDisplayName).join(', '),
+                  ),
+          ),
         ));
         return;
       }
 
       // Show selective restore dialog
-      final selectedBoxes = await _showSelectiveRestoreDialog(l10n, data);
+      final selectedBoxes = await _showSelectiveRestoreDialog(
+        l10n,
+        data,
+        unavailableBoxes: unavailableBoxes,
+      );
       if (selectedBoxes == null || selectedBoxes.isEmpty || !mounted) return;
 
       // Filter data to only selected boxes
@@ -2062,11 +2096,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
         return;
       }
+      // Never reconcile against an empty id: a failed lookup used to become
+      // '' and accepting the mismatch dialog rewrote every studentId to ''
+      // (corrupting derived mastery keys like '_<topicId>') (#330). Master
+      // aborts on failure above (#2390); an empty success (unreachable via
+      // StudentIdService, which fails on a missing id) skips the remap and
+      // the import proceeds with the backup's own ids untouched.
       final currentStudentId = studentIdResult.data ?? '';
       if (backupStudentId != null && currentStudentId.isEmpty) {
         _logger.w('Current student id is empty; skipping the student-id remap');
       }
       final idMismatch = backupStudentId != null &&
+          backupStudentId.isNotEmpty &&
           currentStudentId.isNotEmpty &&
           backupStudentId != currentStudentId;
 
@@ -2185,6 +2226,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         // One shared account-scoped invalidation list: the same providers are
         // dropped on sign-out and delete-account (see llm_config_reset.dart).
         invalidateAccountScopedProviders(ref, currentStudentId);
+        // Reload every live owner of a restored box: its cached copy is
+        // stale and its next save would rewrite the box from memory,
+        // dropping the restored records (#557).
+        await BoxOwnerRegistry.reloadFor(filteredData.keys);
+        if (!mounted) return;
         if (restored.allSkipped) {
           // Nothing was written (an all-skipped merge): reporting the
           // backup counts as a success would hide the dropped records.
@@ -2255,7 +2301,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   Future<Set<String>?> _showSelectiveRestoreDialog(
-      AppLocalizations l10n, Map<String, List<Map<String, dynamic>>> data) async {
+      AppLocalizations l10n, Map<String, List<Map<String, dynamic>>> data,
+      {List<String> unavailableBoxes = const []}) async {
     final allKeys = data.keys.toList();
     // Legacy identity boxes only restore as no-ops: deselect them so the
     // default selection is a real restore (#2358).
@@ -2307,6 +2354,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     },
                   );
                 }),
+                // Sections present in the backup that cannot be restored on
+                // this device stay visible (disabled) so the user knows what
+                // was skipped instead of losing them silently (#593).
+                ...unavailableBoxes.map((key) => CheckboxListTile(
+                      title: Text(_boxDisplayName(key)),
+                      subtitle: Text(l10n.importSectionUnavailable),
+                      value: false,
+                      onChanged: null,
+                    )),
               ],
             ),
           ),
@@ -2633,12 +2689,13 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
   }
 
   Future<void> _loadModels() async {
-    // A retry must clear the previous error first, otherwise a successful
-    // reload would still render the stale error view.
-    if (_error != null) {
+    // Retry must return to the loading state and drop the previous error:
+    // otherwise a successful retry still renders the error card because
+    // `build` checks `_error` first (#606).
+    if (mounted) {
       setState(() {
-        _error = null;
         _isLoading = true;
+        _error = null;
       });
     }
     final modelService = ModelListingService(
@@ -2683,6 +2740,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
           .toList();
       setState(() {
         _models = items;
+        _error = null;
         _isLoading = false;
       });
     } on TimeoutException {

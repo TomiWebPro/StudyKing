@@ -1111,6 +1111,15 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get importSectionUnavailable =>
+      'Unsupported or not available on this device';
+
+  @override
+  String importNoSupportedBoxes(String boxes) {
+    return 'Nothing can be restored from this backup: these sections are unsupported or not available on this device: $boxes';
+  }
+
+  @override
   String clearStudyDataFailed(String error) {
     return '无法清除学习数据：$error';
   }

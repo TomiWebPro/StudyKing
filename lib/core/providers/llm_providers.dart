@@ -1,5 +1,7 @@
 import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/services/box_owner_registry.dart';
 import 'package:studyking/core/services/live_voice.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
@@ -38,13 +40,29 @@ import 'package:studyking/core/providers/service_providers.dart'
 final llmTaskManagerProvider = Provider<LlmTaskManager>((ref) {
   final manager = LlmTaskManager();
   unawaited(manager.init());
+  BoxOwnerRegistry.register(
+    HiveBoxNames.llmTasks,
+    manager,
+    manager.reloadFromBox,
+  );
+  ref.onDispose(
+    () => BoxOwnerRegistry.unregister(HiveBoxNames.llmTasks, manager),
+  );
   return manager;
 });
 
 final llmUsageMeterProvider = Provider<LlmUsageMeter>((ref) {
   final meter = LlmUsageMeter();
   unawaited(meter.init());
-  ref.onDispose(meter.dispose);
+  BoxOwnerRegistry.register(
+    HiveBoxNames.llmUsageRecords,
+    meter,
+    meter.reloadFromBox,
+  );
+  ref.onDispose(() {
+    BoxOwnerRegistry.unregister(HiveBoxNames.llmUsageRecords, meter);
+    meter.dispose();
+  });
   return meter;
 });
 
