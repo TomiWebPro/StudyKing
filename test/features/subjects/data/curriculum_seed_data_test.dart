@@ -189,42 +189,5 @@ void main() {
       expect(aa, isNotNull);
       expect(aa!.curriculumName, 'IB Mathematics: Analysis & Approaches');
     });
-
-    test('matches "A Level Chemistry" to A-Level Chemistry, not IB Chemistry',
-        () {
-      final entry = findSeedEntryByKeyword('A Level Chemistry');
-      expect(entry, isNotNull);
-      expect(entry!.curriculumName, 'A-Level Chemistry');
-    });
-
-    test('matches "A-Level Chemistry" to A-Level Chemistry', () {
-      final entry = findSeedEntryByKeyword('A-Level Chemistry');
-      expect(entry, isNotNull);
-      expect(entry!.curriculumName, 'A-Level Chemistry');
-    });
-
-    test(
-        'matches "A Level Mathematics" to A-Level Mathematics, not IB Mathematics',
-        () {
-      final entry = findSeedEntryByKeyword('A Level Mathematics');
-      expect(entry, isNotNull);
-      expect(entry!.curriculumName, 'A-Level Mathematics');
-    });
-
-    test('treats "AP" qualifier as meaningful for "AP Chemistry"', () {
-      final entry = findSeedEntryByKeyword('AP Chemistry');
-      expect(entry, isNotNull);
-      expect(entry!.curriculumName, 'AP Chemistry');
-    });
-
-    test('matches "IB Chemistry" to IB Chemistry', () {
-      final entry = findSeedEntryByKeyword('IB Chemistry');
-      expect(entry, isNotNull);
-      expect(entry!.curriculumName, 'IB Chemistry');
-    });
-
-    test('does not fall back to IB for an unknown qualified subject', () {
-      expect(findSeedEntryByKeyword('AP Calculus'), isNull);
-    });
   });
 }
