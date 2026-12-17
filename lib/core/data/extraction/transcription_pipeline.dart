@@ -1,5 +1,7 @@
 import 'dart:async' show TimeoutException;
 import 'dart:io' show Directory, File;
+import 'dart:typed_data' show Uint8List;
+import 'package:flutter/foundation.dart' show compute;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:studyking/core/constants/timeouts.dart';
@@ -170,7 +172,7 @@ class TranscriptionPipeline {
         // loud instead of re-sending the whole file (which would only hit the
         // API size limit again) or base64-encoding the entire recording for
         // an LLM that cannot hear audio.
-        return _largeFileFailure(fileSizeBytes);
+        return _largeFileFailure(fileSizeBytes, filePath: filePath);
       }
 
       final asrResult = await _asrEngine.transcribeFile(filePath: filePath);
@@ -197,7 +199,7 @@ class TranscriptionPipeline {
     } else if (fileSizeBytes > maxFileSizeBytes) {
       // No ASR configured and the recording is too large to safely send to an
       // LLM (base64 inflates it ~33%). Fail loud with guidance.
-      return _largeFileFailure(fileSizeBytes);
+      return _largeFileFailure(fileSizeBytes, filePath: filePath);
     }
 
     return _extractor.transcribeAudio(
@@ -206,8 +208,13 @@ class TranscriptionPipeline {
     );
   }
 
-  TranscriptionResult _largeFileFailure(int fileSizeBytes) {
-    final est = _estimateDurationSeconds(fileSizeBytes);
+  Future<TranscriptionResult> _largeFileFailure(
+    int fileSizeBytes, {
+    String? filePath,
+  }) async {
+    final est = filePath != null
+        ? await _estimateDurationForFile(filePath, fileSizeBytes)
+        : AudioChunker.estimateDuration(Uint8List(0), fileSizeBytes);
     final estStr = est > 0
         ? ' (estimated ${_formatDuration(est)})'
         : '';
@@ -246,22 +253,48 @@ class TranscriptionPipeline {
     );
   }
 
-  double _estimateDurationSeconds(int bytes) {
-    // Heuristic: assume a 128 kbps MP3 stream (a typical lecture recording).
-    const bitsPerSecond = 128000;
-    return (bytes * 8) / bitsPerSecond;
+  /// Duration estimate for a file of [fileSizeBytes], reading the leading
+  /// header so WAV files use their real byte rate instead of the MP3
+  /// heuristic. Falls back to [AudioChunker.estimateDuration]'s default when
+  /// the header cannot be read.
+  Future<double> _estimateDurationForFile(
+    String filePath,
+    int fileSizeBytes,
+  ) async {
+    try {
+      final raf = await File(filePath).open();
+      try {
+        final header = await raf.read(_headerProbeBytes);
+        return AudioChunker.estimateDuration(header, fileSizeBytes);
+      } finally {
+        await raf.close();
+      }
+    } catch (e) {
+      _logger.w('Pipeline: failed to read audio header for duration estimate', e);
+      return AudioChunker.estimateDuration(Uint8List(0), fileSizeBytes);
+    }
   }
+
+  /// How many leading bytes are read to recognise a container header.
+  static const _headerProbeBytes = 64 * 1024;
 
   String _formatDuration(double seconds) {
     final s = seconds.round();
     final h = s ~/ 3600;
     final m = (s % 3600) ~/ 60;
+    final sec = s % 60;
     if (h > 0) return '${h}h ${m}m';
-    return '${m}m';
+    if (m > 0) return sec > 0 ? '${m}m ${sec}s' : '${m}m';
+    return '${sec}s';
   }
 
   String _mb(int bytes) =>
       '${(bytes / (1024 * 1024)).toStringAsFixed(1)}MB';
+
+  /// Entry point for [compute]: must be a top-level or static function so the
+  /// background isolate can resolve it.
+  static AudioChunkResult _chunkAudio(Uint8List bytes) =>
+      AudioChunker(targetSeconds: _chunkDurationSeconds).chunk(bytes);
 
   Future<TranscriptionResult> _transcribeFileChunked(
     String filePath,
@@ -279,8 +312,13 @@ class TranscriptionPipeline {
     // audio file (a run of whole MP3 frames, or a complete WAV), never an
     // arbitrary byte slice that loses codec framing.
     final bytes = await file.readAsBytes();
-    final chunker = AudioChunker(targetSeconds: _chunkDurationSeconds);
-    final chunkResult = chunker.chunk(bytes);
+    // The frame scan and chunk copies are O(file size); run them off the UI
+    // isolate so large recordings do not freeze the frame loop.
+    final chunkResult = await compute(
+      _chunkAudio,
+      bytes,
+      debugLabel: 'audio-chunking',
+    );
 
     if (!chunkResult.isSuccess || chunkResult.chunks.isEmpty) {
       _logger.w(
@@ -442,7 +480,12 @@ class TranscriptionPipeline {
                 chunkResult.isError) {
               return chunkResult;
             }
-            return _largeFileFailure(fileSizeBytes);
+            // Awaited inside the try so the temp download is still deleted by
+            // the finally block after the estimate has been read.
+            return await _largeFileFailure(
+              fileSizeBytes,
+              filePath: downloadedPath,
+            );
           }
           final asrResult =
               await _asrEngine.transcribeFile(filePath: downloadedPath);
