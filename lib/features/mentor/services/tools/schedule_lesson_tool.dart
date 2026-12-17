@@ -34,6 +34,10 @@ class ScheduleLessonTool extends AgentTool {
   /// grow the in-memory store without limit.
   static const int _maxPendingProposals = 32;
   static const Duration _proposalTtl = Duration(minutes: 15);
+
+  /// Tolerance for a scheduledTime that is "now": the model may propose the
+  /// current minute and execution latency must not make it look past.
+  static const Duration _pastGrace = Duration(minutes: 1);
   static const int minDurationMinutes = 1;
   static const int maxDurationMinutes = 240;
 
@@ -105,7 +109,11 @@ class ScheduleLessonTool extends AgentTool {
     // failure instead of letting FormatException escape execute().
     final scheduledTimeRaw = args['scheduledTime'];
     DateTime? scheduledTime;
+    var hasTimeOfDay = false;
     if (scheduledTimeRaw is String && scheduledTimeRaw.isNotEmpty) {
+      // A date-only string ("2026-12-16") parses to 00:00 and would silently
+      // book a midnight lesson; require an explicit time of day.
+      hasTimeOfDay = scheduledTimeRaw.contains(':');
       try {
         scheduledTime = DateTime.parse(scheduledTimeRaw);
       } catch (e) {
@@ -121,6 +129,18 @@ class ScheduleLessonTool extends AgentTool {
 
     if (scheduledTime == null) {
       return {'success': false, 'message': l10n.toolScheduleLessonInvalidTime};
+    }
+
+    // A past scheduledTime books an already-overdue session, arms a past
+    // reminder and shows permanently overdue in adherence (#2029). Reject it
+    // (with a small grace for "now") before any proposal or booking happens.
+    final now = _clock.now();
+    if (!hasTimeOfDay || scheduledTime.isBefore(now.subtract(_pastGrace))) {
+      _logger.w(
+        'schedule_lesson rejected scheduledTime=$scheduledTimeRaw '
+        '(now=${now.toIso8601String()}, hasTimeOfDay=$hasTimeOfDay)',
+      );
+      return {'success': false, 'message': l10n.toolScheduleLessonPastTime};
     }
 
     final topicId = args['topicId']?.toString() ?? '';

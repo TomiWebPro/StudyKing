@@ -281,6 +281,27 @@ void main() {
         final result = await repository.getAllSessions();
         expect(result, isA<SuccessResult<List<TutorSession>>>());
       });
+
+      test('returns failure on a closed box instead of an empty list (#2418)',
+          () async {
+        final closedRepository = TutorSessionRepository();
+
+        final result = await closedRepository.getAllSessions();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Failed to get all'));
+      });
+
+      test('an empty open box still returns success with an empty list',
+          () async {
+        final emptyRepository = TutorSessionRepository()
+          ..attachBox(_FakeTutorSessionBox());
+
+        final result = await emptyRepository.getAllSessions();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isEmpty);
+      });
     });
 
     group('getStudentSessions', () {
@@ -595,11 +616,11 @@ void main() {
       });
 
       group('getAllSessions', () {
-        test('handles box error gracefully (returns empty)', () async {
+        test('returns failure when box.values throws (#2418)', () async {
           errorBox.throwOnValues = true;
           final result = await repository.getAllSessions();
-          expect(result.isSuccess, true);
-          expect(result.data, isEmpty);
+          expect(result.isFailure, true);
+          expect(result.error, contains('Failed to get all'));
         });
       });
 

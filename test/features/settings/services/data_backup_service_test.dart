@@ -17,6 +17,8 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_improvement_adapter.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.dart';
+import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
+import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:studyking/features/planner/data/adapters/student_availability_adapter.dart';
 import 'package:studyking/features/planner/data/models/student_availability_model.dart';
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
@@ -1501,6 +1503,129 @@ void main() {
         final result = await service.restoreData(file.path);
 
         expect(result.error, 'Invalid_backup_format');
+      });
+    });
+
+    group('backup rotation (#1487)', () {
+      File generationOf(String newestPath, int generation) {
+        final extension = path.extension(newestPath);
+        final base = path.basenameWithoutExtension(newestPath);
+        return File(
+          path.join(File(newestPath).parent.path, '$base.$generation$extension'),
+        );
+      }
+
+      test('keeps the documented generations and the oldest still restores',
+          () async {
+        final payloads = <Map<String, List<Map<String, dynamic>>>>[
+          {'box': [{'id': 'first'}]},
+          {'box': [{'id': 'second'}]},
+          {'box': [{'id': 'third'}]},
+        ];
+        late String newestPath;
+        for (final payload in payloads) {
+          final exported = await service.exportAllData(boxData: payload);
+          expect(exported.error, isNull);
+          newestPath = exported.data!;
+        }
+
+        expect(File(newestPath).existsSync(), isTrue);
+        expect(generationOf(newestPath, 1).existsSync(), isTrue);
+        expect(generationOf(newestPath, 2).existsSync(), isTrue);
+        expect(
+          generationOf(
+            newestPath,
+            DataBackupService.backupRetentionCount,
+          ).existsSync(),
+          isFalse,
+        );
+
+        // The oldest generation is the first backup and still restores.
+        final oldest = await service.restoreData(
+          generationOf(newestPath, 2).path,
+        );
+        expect(oldest.error, isNull);
+        expect(oldest.data!['box'], payloads[0]['box']);
+      });
+
+      test('a fourth export keeps only the documented retention count',
+          () async {
+        final payloads = <Map<String, List<Map<String, dynamic>>>>[
+          for (final id in ['one', 'two', 'three', 'four'])
+            {'box': [{'id': id}]},
+        ];
+        for (final payload in payloads) {
+          expect((await service.exportAllData(boxData: payload)).error, isNull);
+        }
+
+        final newestPath = path.join(tempDir.path, 'studyking_backup.skbak');
+        expect(generationOf(newestPath, 3).existsSync(), isFalse);
+
+        // The oldest kept generation is now the second backup.
+        final oldest = await service.restoreData(
+          generationOf(newestPath, 2).path,
+        );
+        expect(oldest.data!['box'], payloads[1]['box']);
+
+        final newest = await service.restoreData(newestPath);
+        expect(newest.data!['box'], payloads[3]['box']);
+      });
+
+      test('a custom filename does not rotate', () async {
+        await service.exportAllData(boxData: {}, filename: 'custom');
+        await service.exportAllData(boxData: {}, filename: 'custom');
+
+        final custom = path.join(tempDir.path, 'custom.skbak');
+        expect(File(custom).existsSync(), isTrue);
+        expect(
+          File(path.join(tempDir.path, 'custom.1.skbak')).existsSync(),
+          isFalse,
+        );
+      });
+    });
+
+    group('embedded student id remap (#1600)', () {
+      test('restored focus sessions are readable by the current student',
+          () async {
+        final focusSessions =
+            await Hive.openBox<String>(HiveBoxNames.focusSessions);
+        final oldSession = FocusSession(
+          id: 'session-1',
+          studentId: 'old-student',
+          startTime: DateTime.utc(2026, 12, 15, 10),
+          durationMinutes: 30,
+          questionsAnswered: 4,
+          correctAnswers: 3,
+        );
+        await focusSessions.put(
+          oldSession.id,
+          jsonEncode(oldSession.toJson()),
+        );
+
+        final data = service.collectAllBoxData().data!.boxData;
+        await focusSessions.clear();
+
+        final applied = await service.applyRestore(
+          data,
+          merge: false,
+          deserialize: (_, record) => record,
+          studentIdRemap: (
+            previousId: 'old-student',
+            currentId: 'new-student',
+          ),
+        );
+        expect(applied.error, isNull);
+
+        final repository = FocusSessionRepository()
+          ..attachBox(focusSessions);
+        final latest = await repository.getLatest('new-student');
+        expect(latest.data!.data, isNotNull);
+        expect(latest.data!.data!.id, 'session-1');
+        expect(latest.data!.data!.studentId, 'new-student');
+
+        // The old identity no longer owns the session.
+        final oldLatest = await repository.getLatest('old-student');
+        expect(oldLatest.data!.data, isNull);
       });
     });
   });

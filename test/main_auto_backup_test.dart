@@ -94,6 +94,30 @@ void main() {
       expect(settingsBox.get('lastAutoBackupDate'), isNotEmpty);
     });
 
+    test('coerces a double interval instead of disabling auto-backup (#1488)',
+        () async {
+      await settingsBox.put('autoBackupIntervalDays', 7.0);
+
+      await runAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: backupService,
+      );
+
+      expect(backupService.exportCalls, 1);
+    });
+
+    test('treats a non-string date as never backed up (#1488)', () async {
+      await settingsBox.put('autoBackupIntervalDays', 1);
+      await settingsBox.put('lastAutoBackupDate', 12345);
+
+      await runAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: backupService,
+      );
+
+      expect(backupService.exportCalls, 1);
+    });
+
     test('does not export while the interval has not elapsed', () async {
       await settingsBox.put('autoBackupIntervalDays', 7);
       await settingsBox.put(
