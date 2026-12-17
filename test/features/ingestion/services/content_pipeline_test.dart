@@ -2248,6 +2248,50 @@ void main() {
       expect(result.data!.topicId, 'topic-physics-algebra');
     });
 
+    test(
+        'prefers the source subject\'s containment match over another '
+        'subject\'s exact match (#1520)', () async {
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: twoChunks(),
+          ),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: 'Algebra', confidence: 1.0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([
+          // Exact title match, but under Math: the pre-fix global scan
+          // returned it immediately for a Physics upload.
+          topic('topic-math-algebra', 'Algebra', subjectId: 'math'),
+          topic('topic-physics-algebra-1', 'Algebra I', subjectId: 'physics'),
+        ]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        subjectId: 'physics',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Algebra'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.topicId, 'topic-physics-algebra-1');
+    });
+
     test('only other-subject topic exists: it is not linked (#2336)',
         () async {
       final pipeline = buildPipeline(
