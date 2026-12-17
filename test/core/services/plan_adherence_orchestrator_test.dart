@@ -5,6 +5,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/adapters.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -46,15 +47,29 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
   }
 
   @override
-  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = 0.5}) async {
+  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId, {double threshold = lowAdherenceThreshold}) async {
     final metrics = _storage.where((m) => m.studentId == studentId).toList();
-    int consecutive = 0;
+    if (metrics.isEmpty) return Result.success(0);
+    // Mirror of the real implementation: one mean score per calendar
+    // day, walk back from today over adjacent days only.
+    final dayTotals = <DateTime, double>{};
+    final dayCounts = <DateTime, int>{};
     for (final metric in metrics) {
-      if (metric.adherenceScore < threshold) {
-        consecutive++;
-      } else {
-        break;
-      }
+      final day = metric.date.dateOnly;
+      dayTotals[day] = (dayTotals[day] ?? 0.0) + metric.adherenceScore;
+      dayCounts[day] = (dayCounts[day] ?? 0) + 1;
+    }
+    final dayScores = <DateTime, double>{
+      for (final day in dayTotals.keys)
+        day: dayTotals[day]! / dayCounts[day]!,
+    };
+    var consecutive = 0;
+    var expected = DateTime.now().dateOnly;
+    while (true) {
+      final score = dayScores[expected];
+      if (score == null || score >= threshold) break;
+      consecutive++;
+      expected = DateTime(expected.year, expected.month, expected.day - 1);
     }
     return Result.success(consecutive);
   }

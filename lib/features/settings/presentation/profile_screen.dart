@@ -479,31 +479,25 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 children: [
                   FocusTraversalOrder(
                     order: const NumericFocusOrder(1),
-                    child: Semantics(
+                    child: _buildTextField(
+                      controller: _nameController,
                       label: l10n.fullName,
-                      child: _buildTextField(
-                        controller: _nameController,
-                        label: l10n.fullName,
-                        hintText: l10n.enterYourName,
-                        prefixIcon: Icons.person,
-                        required: true,
-                        inputFormatters: [LengthLimitingTextInputFormatter(60)],
-                      ),
+                      hintText: l10n.enterYourName,
+                      prefixIcon: Icons.person,
+                      required: true,
+                      inputFormatters: [LengthLimitingTextInputFormatter(60)],
                     ),
                   ),
                   const SizedBox(height: 16),
 
                   FocusTraversalOrder(
                     order: const NumericFocusOrder(2),
-                    child: Semantics(
+                    child: _buildTextField(
+                      controller: _learningGoalController,
                       label: l10n.learningGoal,
-                      child: _buildTextField(
-                        controller: _learningGoalController,
-                        label: l10n.learningGoal,
-                        hintText: l10n.learningGoalHint,
-                        prefixIcon: Icons.school,
-                        inputType: TextInputType.text,
-                      ),
+                      hintText: l10n.learningGoalHint,
+                      prefixIcon: Icons.school,
+                      inputType: TextInputType.text,
                     ),
                   ),
                 ],
@@ -669,6 +663,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     bool required = false,
     List<TextInputFormatter>? inputFormatters,
   }) {
+    final theme = Theme.of(context);
+    final hintStyle = theme.textTheme.bodyLarge?.copyWith(
+      color: theme.inputDecorationTheme.hintStyle?.color ??
+          theme.colorScheme.onSurfaceVariant,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -690,15 +689,23 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ],
         ),
         const SizedBox(height: 4),
-        TextField(
-          controller: controller,
-          keyboardType: inputType,
-          inputFormatters: inputFormatters,
-          textInputAction: TextInputAction.next,
-          decoration: InputDecoration(
-            hintText: hintText,
-            border: const OutlineInputBorder(),
-            prefixIcon: Icon(prefixIcon),
+        // The visible heading above is not associated with the field, so give
+        // the field itself an accessible name; the example stays visual only
+        // (#2710).
+        Semantics(
+          label: label,
+          child: TextField(
+            controller: controller,
+            keyboardType: inputType,
+            inputFormatters: inputFormatters,
+            textInputAction: TextInputAction.next,
+            decoration: InputDecoration(
+              hint: ExcludeSemantics(
+                child: Text(hintText, style: hintStyle),
+              ),
+              border: const OutlineInputBorder(),
+              prefixIcon: Icon(prefixIcon),
+            ),
           ),
         ),
       ],

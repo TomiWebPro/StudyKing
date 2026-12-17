@@ -57,6 +57,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   final List<ChatMessageData> _messages = [];
   StreamSubscription<String>? _voiceSubscription;
   bool _isSending = false;
+  bool _isLoadingReport = false;
   bool _voiceOutputEnabled = false;
   bool _isInitialized = false;
   bool _initError = false;
@@ -462,8 +463,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         if (!mounted) return;
         final l10nCtx = _localizations(context);
         if (plan.goal != null) {
-          final created = await _showRoadmapConfirmationDialog(plan, l10nCtx);
-          if (created) return;
+          final handled = await _showRoadmapConfirmationDialog(plan, l10nCtx);
+          if (handled) return;
         }
         final msg = _mentorService.planDaysMessage(plan.days);
         if (!mounted) return;
@@ -726,7 +727,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       ),
     );
     if (confirmed == true && mounted) {
-      await ref
+      final result = await ref
           .read(plannerProvider.notifier)
           .createRoadmap(
             goal: plan.goal!,
@@ -734,12 +735,16 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
             l10n: l10nCtx,
             subjectId: plan.subjectId,
           );
+      // Only claim the roadmap exists when creation actually succeeded.
+      final content = result.isSuccess && result.data != null
+          ? l10nCtx.roadmapCreated(plan.goal!)
+          : l10nCtx.failedToCreateRoadmap;
       final msgObj = ConversationMessage(
         id: 'roadmap_${DateTime.now().millisecondsSinceEpoch}',
         sessionId: 'mentor',
         role: MessageRole.mentor,
         type: MessageType.text,
-        content: l10nCtx.roadmapCreated(plan.goal!),
+        content: content,
         timestamp: DateTime.now(),
       );
       if (mounted) {
@@ -793,12 +798,18 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           final voiceResult = await voiceService.startListening(
             localeName: l10n.localeName,
           );
-          if (voiceResult.isFailure && mounted) {
+          // startListening awaits engine/mic initialization, which can take
+          // arbitrarily long. The screen may be disposed meanwhile (tab
+          // switch), and subscribing then would leak a listener onto a dead
+          // State and write to the disposed text controller (#2371).
+          if (!mounted) return;
+          if (voiceResult.isFailure) {
             ScaffoldMessenger.maybeOf(context)?.showSnackBar(
               SnackBar(
                 content: Text(voiceResult.error ?? 'Failed to start listening'),
               ),
             );
+            return;
           }
           _voiceSubscription?.cancel();
           _voiceSubscription = voiceService.transcribedText.listen((text) {
@@ -807,7 +818,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
               TextPosition(offset: text.length),
             );
           });
-          if (mounted) setState(() {});
+          setState(() {});
         }
       },
     );
@@ -836,7 +847,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           AppBarAction(
             Icons.analytics_outlined,
             l10n.progressReport,
-            _showProgressReport,
+            _isLoadingReport ? null : _showProgressReport,
             primary: true,
           ),
           if (_isInitialized)
@@ -1398,7 +1409,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   }
 
   Future<void> _showProgressReport() async {
-    if (!_isInitialized) return;
+    if (!_isInitialized || _isLoadingReport) return;
+    setState(() => _isLoadingReport = true);
 
     final l10n = _localizations(context);
     try {
@@ -1423,7 +1435,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       if (!mounted) return;
 
       try {
-        showDialog(
+        await showDialog<void>(
           context: context,
           builder: (ctx) {
             final theme = Theme.of(ctx);
@@ -1728,6 +1740,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           ),
         );
       }
+    } finally {
+      if (mounted) setState(() => _isLoadingReport = false);
     }
   }
 

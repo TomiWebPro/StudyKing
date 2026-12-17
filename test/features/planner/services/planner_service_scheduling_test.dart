@@ -1262,6 +1262,47 @@ void main() {
       expect(saved.startTime, newTime);
     });
 
+    test('cancelLessonReminderFor cancels the OS reminder without touching the session', () async {
+      final futureTime = DateTime.now().add(const Duration(days: 1));
+      await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: futureTime,
+      );
+
+      final sessionId = (await sessionRepo.getAll()).data!.single.id;
+      final before = (await sessionRepo.getAll()).data!.single;
+      notifService.cancelled.clear();
+
+      final result = await svc.cancelLessonReminderFor(sessionId);
+
+      expect(result.data, isTrue);
+      // The OS one-shot is cancelled...
+      expect(notifService.cancelled, [sessionId]);
+      // ...but the lesson itself is untouched: not cancelled, flag intact.
+      final saved = (await sessionRepo.getAll()).data!.single;
+      expect(saved.status, before.status);
+      expect(saved.reminderScheduled, isTrue);
+    });
+
+    test('cancelLessonReminderFor reports false without a notificationService', () async {
+      final svcNoNs = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: FakeSessionRepository(),
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+      );
+
+      final result = await svcNoNs.cancelLessonReminderFor('some-session');
+
+      expect(result.data, isFalse);
+      expect(result.isSuccess, isTrue);
+    });
+
     test('scheduleLesson without notificationService does not arm reminders', () async {
       // A service created without a NotificationService should still work
       // and simply skip OS reminder arming.

@@ -226,6 +226,14 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     AddSubjectToPlanTool(
       onAddSubject: ({required SyllabusGoal newGoal}) async {
         final existingResult = await plannerService.loadExistingPlan();
+        // A failed load is NOT an empty planner (#2131): surfacing it as
+        // "no plan" steered the agent into create_plan and would have
+        // replaced the student's active plan instead of merging into it.
+        if (existingResult.isFailure) {
+          return Result.failure(
+            existingResult.error ?? 'Failed to load existing plan',
+          );
+        }
         final existingPlan = existingResult.data;
         if (existingPlan == null) {
           return Result.failure(

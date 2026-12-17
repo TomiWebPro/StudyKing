@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
-import 'package:html/dom.dart' show Document, Element;
+import 'package:html/dom.dart' show Document, Element, Text;
 import 'package:html/parser.dart' show parse;
 
 import 'package:studyking/core/utils/logger.dart';
@@ -17,6 +17,7 @@ import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
 import 'package:studyking/core/data/models/source_figure.dart';
+import 'package:studyking/core/utils/youtube_url_utils.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/extraction_result.dart';
@@ -231,7 +232,10 @@ class DocumentExtractor {
       );
     }
     try {
-      final content = utf8.decode(file.readAsBytesSync(), allowMalformed: true);
+      final content = _decodeTextBytes(
+        file.readAsBytesSync(),
+        context: 'Text file "$filePath"',
+      );
       if (content.trim().isEmpty) {
         return ExtractionResult(
           text: '',
@@ -253,6 +257,26 @@ class DocumentExtractor {
         extractionMethod: 'file_unreadable',
         errorMessage: 'The file could not be read: $e',
       );
+    }
+  }
+
+  /// Decodes plain-text bytes preferring UTF-8 and falling back to latin-1
+  /// for legacy Windows-encoded files (#1693): a strict UTF-8 decode keeps
+  /// real UTF-8 intact, while latin-1 keeps every accented byte instead of
+  /// turning it into U+FFFD. A UTF-8 BOM is stripped. The fallback is logged.
+  static String _decodeTextBytes(List<int> bytes, {String context = 'text'}) {
+    if (bytes.isEmpty) return '';
+    final data = bytes.length >= 3 &&
+            bytes[0] == 0xEF &&
+            bytes[1] == 0xBB &&
+            bytes[2] == 0xBF
+        ? bytes.sublist(3)
+        : bytes;
+    try {
+      return utf8.decode(data);
+    } on FormatException catch (e) {
+      _logger.w('$context is not valid UTF-8 ($e); decoding it as latin-1');
+      return latin1.decode(data);
     }
   }
 
@@ -405,11 +429,31 @@ class DocumentExtractor {
                 errorMessage: 'Failed to extract text from $extension file: $e',
               );
             }
+            // ZIP bytes are never text: when no extractor produced content
+            // (unhandled extension, empty archive, missing parts) fail with a
+            // readable error instead of UTF-8 decoding the compressed binary
+            // and persisting garbage as study material (#1909).
+            _logger.w(
+              'No text extracted from $extension archive; '
+              'refusing to decode ZIP bytes as text',
+            );
+            return ExtractionResult(
+              text: '',
+              extractionMethod: '${extension}_no_text',
+              errorMessage: 'No readable text could be extracted from this '
+                  '$extension file. It may be empty, corrupt, or in an '
+                  'unsupported format.',
+            );
           }
 
           final extension = filePath.split('.').last.normalized;
           if (extension == 'rtf') {
-            final content = utf8.decode(bytes, allowMalformed: true);
+            // RTF is byte-oriented (#1910): decode UTF-8 when valid, else
+            // latin-1 so cp1252 accents survive instead of becoming U+FFFD.
+            final content = _decodeTextBytes(
+              bytes,
+              context: 'RTF file "$filePath"',
+            );
             if (content.startsWith('{\\rtf') || content.length > 50) {
               final text = _extractRtf(content);
               if (text.isNotEmpty) {
@@ -429,7 +473,10 @@ class DocumentExtractor {
           // decode below used to require > 50 chars, letting short notes
           // fall through to the rawContent fallback (the file URI itself).
           if (extension == 'txt' || extension == 'md' || extension == 'markdown') {
-            final content = utf8.decode(bytes, allowMalformed: true);
+            final content = _decodeTextBytes(
+              bytes,
+              context: 'Text file "$filePath"',
+            );
             if (content.trim().isEmpty) {
               return ExtractionResult(
                 text: '',
@@ -468,7 +515,10 @@ class DocumentExtractor {
             if (extracted != null) return extracted;
           }
 
-          final content = utf8.decode(bytes, allowMalformed: true);
+          final content = _decodeTextBytes(
+            bytes,
+            context: 'File "$filePath"',
+          );
           if (content.length > 50) {
             final chunks = _chunkContent(content);
             return ExtractionResult(
@@ -671,7 +721,7 @@ class DocumentExtractor {
       );
     }
     final effectiveUrl = sourceUrl ?? rawContent;
-    if (effectiveUrl.contains('youtube.com') || effectiveUrl.contains('youtu.be')) {
+    if (isYouTubeUrl(effectiveUrl)) {
       return ExtractionResult(
         text: '',
         extractionMethod: 'youtube_transcript_missing',
@@ -844,7 +894,6 @@ class DocumentExtractor {
     'template',
     'form',
     'button',
-    'figure',
   ];
 
   static const _boilerplateKeywords = [
@@ -889,6 +938,7 @@ class DocumentExtractor {
     'dt',
     'address',
     'caption',
+    'figcaption',
   };
 
   /// Minimum fraction of the winning candidate's score for a sibling
@@ -909,6 +959,11 @@ class DocumentExtractor {
     for (final tag in _removeTags) {
       doc.querySelectorAll(tag).forEach((e) => e.remove());
     }
+    // Figures are kept so their `<figcaption>` text survives (#2586); only
+    // their media descendants are dropped.
+    doc
+        .querySelectorAll('figure img, figure svg, figure picture, figure video')
+        .forEach((e) => e.remove());
 
     doc.querySelectorAll('[class],[id],[role]').forEach((e) {
       final signature =
@@ -1018,21 +1073,56 @@ class DocumentExtractor {
     return common;
   }
 
+  /// CSS selector for [_terminalBlockTags], used to tell an inline-only
+  /// subtree (its text joins the surrounding run) from one that still holds
+  /// block content (it must be walked recursively).
+  static final String _terminalBlockSelector = _terminalBlockTags.join(',');
+
   static String _renderMainText(Element root) {
     final blocks = <String>[];
 
+    void addBlock(String text) {
+      final t = text.trim();
+      if (t.isNotEmpty) blocks.add(t);
+    }
+
+    // Emits every piece of text under [e] exactly once, in document order:
+    // a terminal block tag is emitted whole and never descended into (its
+    // `text` already covers nested content), while direct text nodes and
+    // inline-only subtrees of non-terminal containers are buffered together
+    // (#1908). Previously only text whose parent was a terminal block
+    // survived, so `<div><p>Para</p>bare note</div>` dropped the bare note.
     void collect(Element e) {
+      final buffer = StringBuffer();
+
+      void flush() {
+        addBlock(buffer.toString());
+        buffer.clear();
+      }
+
       for (final node in e.nodes) {
+        if (node is Text) {
+          buffer.write(node.text);
+          buffer.write(' ');
+          continue;
+        }
         if (node is! Element) continue;
         final tag = node.localName?.toLowerCase();
         if (tag == null) continue;
         if (_terminalBlockTags.contains(tag)) {
-          final t = node.text.trim();
-          if (t.isNotEmpty) blocks.add(t);
+          flush();
+          addBlock(node.text);
+        } else if (node.querySelectorAll(_terminalBlockSelector).isEmpty) {
+          // Inline-only subtree: keep its text in the surrounding run so
+          // words split by a <span>/<b> stay together.
+          buffer.write(node.text);
+          buffer.write(' ');
         } else {
+          flush();
           collect(node);
         }
       }
+      flush();
     }
 
     collect(root);
@@ -1188,6 +1278,8 @@ class DocumentExtractor {
         buffer.writeln(_extractDocxTable(child));
       } else if (_docxBodyWrappers.contains(localName)) {
         _walkDocxBody(child, archive, buffer, footnoteBuffer, figures);
+      } else if (localName == 'altChunk') {
+        _extractDocxAltChunk(child, archive, buffer);
       }
     }
   }
@@ -1217,6 +1309,10 @@ class DocumentExtractor {
           return;
         case 'del':
         case 'delText':
+          return;
+        case 'pPr':
+          // Paragraph properties carry tab-stop definitions (`w:tabs/w:tab`)
+          // that are not text; only run-level children produce content.
           return;
         default:
           for (final child in node.nodes) {
@@ -1283,7 +1379,15 @@ class DocumentExtractor {
         for (final paragraph in cell.findAllElements('w:p')) {
           cellText.write(_docxParagraphText(paragraph));
         }
+        final gridSpan = int.tryParse(
+              cell.findAllElements('w:gridSpan').firstOrNull?.getAttribute('w:val') ??
+                  '',
+            ) ??
+            1;
         cells.add(cellText.toString());
+        for (var i = 1; i < (gridSpan > 0 ? gridSpan : 1); i++) {
+          cells.add('');
+        }
       }
       rows.add(cells);
     }
@@ -1330,6 +1434,73 @@ class DocumentExtractor {
       _logger.w('Failed to resolve DOCX image relationship: $e');
     }
     return '';
+  }
+
+  /// Resolves an embedded `w:altChunk` part through
+  /// `word/_rels/document.xml.rels` and appends its text, so assembled DOCX
+  /// content is not silently dropped (#2585). HTML chunks go through
+  /// [stripHtmlToText], RTF chunks through the RTF extractor, and any other
+  /// part is kept as plain text.
+  void _extractDocxAltChunk(
+    XmlElement altChunk,
+    Archive archive,
+    StringBuffer buffer,
+  ) {
+    final rId = altChunk.getAttribute('r:id') ?? '';
+    if (rId.isEmpty) return;
+
+    final relsFile = archive.files.firstWhere(
+      (f) => f.name == 'word/_rels/document.xml.rels',
+      orElse: () => ArchiveFile('', 0, 0),
+    );
+    if (relsFile.size == 0) {
+      _logger.w('DOCX altChunk $rId skipped: document relationships missing');
+      return;
+    }
+
+    try {
+      final rels = XmlDocument.parse(utf8.decode(relsFile.content));
+      String? target;
+      for (final rel in rels.findAllElements('Relationship')) {
+        if (rel.getAttribute('Id') == rId) {
+          target = rel.getAttribute('Target');
+          break;
+        }
+      }
+      if (target == null || target.isEmpty) {
+        _logger.w('DOCX altChunk $rId skipped: relationship target missing');
+        return;
+      }
+
+      final partPath = _docxPartPath(target);
+      final part = archive.files
+          .where((f) => _normalizeZipPath(f.name) == partPath)
+          .firstOrNull;
+      if (part == null || part.size == 0) {
+        _logger.w('DOCX altChunk $rId skipped: part $partPath missing');
+        return;
+      }
+
+      final raw = utf8.decode(part.content, allowMalformed: true);
+      final extension = partPath.split('.').last.normalized;
+      final text = switch (extension) {
+        'html' || 'htm' => stripHtmlToText(raw),
+        'rtf' => _extractRtf(raw),
+        _ => raw.trim(),
+      };
+      if (text.isNotEmpty) buffer.writeln(text);
+    } catch (e) {
+      _logger.w('DOCX altChunk $rId extraction failed', e);
+    }
+  }
+
+  /// Resolves an OOXML relationship target to a normalized archive path.
+  /// Targets are relative to the `word/` part directory.
+  static String _docxPartPath(String target) {
+    final cleaned = target.startsWith('/') ? target.substring(1) : target;
+    return _normalizeZipPath(
+      cleaned.startsWith('word/') ? cleaned : 'word/$cleaned',
+    );
   }
 
   Map<int, String> _extractDocxFootnotes(Archive archive) {
@@ -1411,22 +1582,6 @@ class DocumentExtractor {
   }
 
   (String, List<SourceFigure>) _extractEpub(Archive archive) {
-    String stripHtmlTags(String html) {
-      final buffer = StringBuffer();
-      var inTag = false;
-      for (var i = 0; i < html.length; i++) {
-        final char = html[i];
-        if (char == '<') {
-          inTag = true;
-        } else if (char == '>') {
-          inTag = false;
-        } else if (!inTag) {
-          buffer.write(char);
-        }
-      }
-      return buffer.toString().trim();
-    }
-
     String readFileContent(Archive archive, String path) {
       final file = archive.files.firstWhere(
         (f) => f.name == path,
@@ -1494,10 +1649,12 @@ class DocumentExtractor {
           continue;
         }
         // XHTML chapters usually carry an <html> root, but spine fragments
-        // without one are still text content: strip tags when markup is
-        // present and keep the raw text otherwise instead of dropping it.
+        // without one are still text content: strip markup with the DOM-based
+        // stripper when markup is present (it decodes entities, drops
+        // script/style and keeps block boundaries) and keep the raw text
+        // otherwise instead of dropping it (#1906).
         final stripped =
-            content.contains('<') ? stripHtmlTags(content) : content.trim();
+            content.contains('<') ? stripHtmlToText(content) : content.trim();
         if (stripped.isEmpty) {
           _logger.w(
             'EPUB spine item "$ref" (href "$href", resolved "$fullPath") '
@@ -1688,7 +1845,7 @@ class DocumentExtractor {
 
       final slideImages = extractSlideImages(xmlContent);
       for (final rId in slideImages) {
-        final imagePath = _resolvePptxImagePath(archive, rId);
+        final imagePath = _resolvePptxImagePath(archive, slideFile.name, rId);
         if (imagePath.isNotEmpty) {
           final figure = figureFromArchiveAsset(
             archive,
@@ -1708,9 +1865,23 @@ class DocumentExtractor {
     return (stripImagePlaceholders(buffer.toString().trim()), figures);
   }
 
-  String _resolvePptxImagePath(Archive archive, String rId) {
+  /// Resolves [rId] from the relationship part of the slide [slidePath]
+  /// (`ppt/slides/slideN.xml` → `ppt/slides/_rels/slideN.xml.rels`).
+  ///
+  /// OOXML relationship ids are scoped to the part that references them:
+  /// `rId` from a slide's `<a:blip r:embed>` must never be looked up in
+  /// `presentation.xml.rels` (which only covers slides, masters, themes and
+  /// props), or figures are lost and unrelated XML parts are stored as
+  /// figure bytes (#1905). Targets are URI references resolved against the
+  /// slide's directory (`../media/image1.png` → `ppt/media/image1.png`), and
+  /// only targets that are actual image parts are returned.
+  String _resolvePptxImagePath(Archive archive, String slidePath, String rId) {
+    final separator = slidePath.lastIndexOf('/');
+    final slideDir = separator >= 0 ? slidePath.substring(0, separator + 1) : '';
+    final slideName =
+        separator >= 0 ? slidePath.substring(separator + 1) : slidePath;
     final relsFile = archive.files.firstWhere(
-      (f) => f.name == 'ppt/_rels/presentation.xml.rels',
+      (f) => f.name == '${slideDir}_rels/$slideName.rels',
       orElse: () => ArchiveFile('', 0, 0),
     );
     if (relsFile.size == 0) return '';
@@ -1718,12 +1889,23 @@ class DocumentExtractor {
     try {
       final rels = XmlDocument.parse(utf8.decode(relsFile.content));
       for (final rel in rels.findAllElements('Relationship')) {
-        if (rel.getAttribute('Id') == rId) {
-          final target = rel.getAttribute('Target') ?? '';
-          if (target.isNotEmpty) {
-            return target.startsWith('media/') ? 'ppt/$target' : target;
-          }
+        if (rel.getAttribute('Id') != rId) continue;
+        final target = rel.getAttribute('Target') ?? '';
+        if (target.isEmpty) continue;
+        final resolved = target.startsWith('/')
+            ? _normalizeZipPath(target)
+            : _normalizeZipPath('$slideDir$target');
+        if (resolved.isEmpty) return '';
+        // A relationship may point at a theme, master or props part: only
+        // real image parts may become figures, never arbitrary XML bytes.
+        if (!_mimeTypeFromExtension(resolved).startsWith('image/')) {
+          _logger.w(
+            'PPTX slide "$slidePath" rId "$rId" targets non-image part '
+            '"$resolved"; skipping it',
+          );
+          return '';
         }
+        return resolved;
       }
     } catch (e) {
       _logger.w('Failed to resolve PPTX image relationship: $e');
@@ -1898,12 +2080,28 @@ class DocumentExtractor {
     final rows = <List<String>>[];
     for (final row in table.findAllElements('table:table-row')) {
       final cells = <String>[];
-      for (final cell in row.findAllElements('table:table-cell')) {
+      for (final cell in row.childElements) {
+        final cellName = cell.name.local;
+        if (cellName != 'table-cell' && cellName != 'covered-table-cell') {
+          continue;
+        }
+        final repeat = int.tryParse(
+              cell.getAttribute('table:number-columns-repeated') ?? '1',
+            ) ??
+            1;
+        if (cellName == 'covered-table-cell') {
+          // ODF stores the covered half of a merged cell as
+          // table:covered-table-cell; emit placeholders so later cells stay
+          // under their real columns (#2588).
+          for (var i = 0; i < repeat; i++) {
+            cells.add('');
+          }
+          continue;
+        }
         final cellText = StringBuffer();
         for (final paragraph in cell.findAllElements('text:p')) {
           cellText.write(_odtParagraphText(paragraph));
         }
-        final repeat = int.tryParse(cell.getAttribute('table:number-columns-repeated') ?? '1') ?? 1;
         for (var i = 0; i < repeat; i++) {
           cells.add(cellText.toString());
         }
@@ -1932,8 +2130,46 @@ class DocumentExtractor {
     return buffer.toString();
   }
 
+  /// Windows-1252 differs from latin-1 only in 0x80–0x9F; RTF files written
+  /// on Windows declare `\ansicpg1252` and store punctuation there.
+  static const Map<int, String> _cp1252Chars = {
+    0x80: '\u20AC',
+    0x82: '\u201A',
+    0x83: '\u0192',
+    0x84: '\u201E',
+    0x85: '\u2026',
+    0x86: '\u2020',
+    0x87: '\u2021',
+    0x88: '\u02C6',
+    0x89: '\u2030',
+    0x8A: '\u0160',
+    0x8B: '\u2039',
+    0x8C: '\u0152',
+    0x8E: '\u017D',
+    0x91: '\u2018',
+    0x92: '\u2019',
+    0x93: '\u201C',
+    0x94: '\u201D',
+    0x95: '\u2022',
+    0x96: '\u2013',
+    0x97: '\u2014',
+    0x98: '\u02DC',
+    0x99: '\u2122',
+    0x9A: '\u0161',
+    0x9B: '\u203A',
+    0x9C: '\u0153',
+    0x9E: '\u017E',
+    0x9F: '\u0178',
+  };
+
   String _extractRtf(String rawContent) {
     var text = rawContent;
+    // `\'hh` escapes are bytes in the document code page declared by
+    // `\ansicpgN` (1252 when absent, the common Windows default).
+    final codePage = int.tryParse(
+          RegExp(r'\\ansicpg(\d+)').firstMatch(rawContent)?.group(1) ?? '',
+        ) ??
+        1252;
 
     text = text.replaceAllMapped(
       RegExp(r'\\par[d]?[ ]?'),
@@ -1954,13 +2190,19 @@ class DocumentExtractor {
       RegExp(r"\\'([0-9a-fA-F]{2})"),
       (match) {
         final hex = match.group(1);
-        if (hex != null) {
-          final code = int.tryParse(hex, radix: 16);
-          if (code != null && code >= 32 && code < 127) {
-            return String.fromCharCode(code);
-          }
+        final code = hex != null ? int.tryParse(hex, radix: 16) : null;
+        if (code == null) return '';
+        // Drop non-printable C0 controls (keep tab/newline/CR).
+        if (code < 0x20 && code != 0x09 && code != 0x0A && code != 0x0D) {
+          return '';
         }
-        return '';
+        if (codePage == 1252) {
+          final cp1252 = _cp1252Chars[code];
+          if (cp1252 != null) return cp1252;
+        }
+        // Keep every byte as a character instead of dropping accents that
+        // fall outside ASCII (#1910).
+        return String.fromCharCode(code);
       },
     );
 

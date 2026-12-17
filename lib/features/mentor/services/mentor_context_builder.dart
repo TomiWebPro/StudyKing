@@ -181,7 +181,11 @@ class MentorContextBuilder {
     final accuracy = _numStat(stats, 'accuracy');
     final totalStudyTimeHours = _numStat(stats, 'totalStudyTimeHours');
     final weakTopics = (await _loadWeakTopics()).data ?? [];
-    final plan = (await _loadPlan()).data;
+    final planResult = await _loadPlan();
+    if (planResult.isFailure) {
+      _logger.w('Failed to load plan for mentor context', planResult.error);
+    }
+    final plan = planResult.data;
     final roadmaps = (await _loadRoadmaps()).data ?? [];
     final pendingActions = (await _loadPendingActions()).data ?? [];
     final upcomingLessons = (await loadUpcomingLessons()).data ?? [];
@@ -194,7 +198,11 @@ class MentorContextBuilder {
     final l10n = lookupAppLocalizations(Locale(_localeName));
     final bullet = l10n.mentorBulletPoint;
 
-    final syllabusGoals = (await loadSyllabusGoals()).data ?? [];
+    // Reuse the plan already loaded above instead of reading it a second time:
+    // a second read can fail or return a different plan, and a masked failure
+    // would tell the LLM the student has no subjects or syllabi at all (#1340).
+    final syllabusGoalsKnown = planResult.isSuccess;
+    final syllabusGoals = plan?.syllabusGoals ?? const <SyllabusGoal>[];
     final upcomingLessonsForSyllabus = upcomingLessons;
     buildSyllabusContext(syllabusGoals, upcomingLessonsForSyllabus, l10n);
 
@@ -247,12 +255,18 @@ class MentorContextBuilder {
     // mentor sees the source inventory but has no explicit signal that the
     // student is still in first-run setup. LLM-facing: invariant English per
     // AGENTS.md i18n convention (prompt context lines).
-    if (syllabusGoals.isEmpty && sources != null && sources.isNotEmpty) {
+    if (syllabusGoalsKnown &&
+        syllabusGoals.isEmpty &&
+        sources != null &&
+        sources.isNotEmpty) {
       buffer.writeln('$bullet The student has uploaded ${sources.length} study material(s) but has not set up any subjects or syllabi yet. Encourage them to create a subject so their materials can be linked to a plan, or guide them to upload a syllabus.');
     }
 
     if (plan != null) {
-      buffer.writeln('$bullet${l10n.mentorContextPlanPhase(_getPlanDay(plan), plan.dailyPlans.length)}');
+      final planDay = _getPlanDay(plan);
+      if (planDay != null) {
+        buffer.writeln('$bullet${l10n.mentorContextPlanPhase(planDay, plan.dailyPlans.length)}');
+      }
       if (adherenceDeviation != null) {
         buffer.writeln('$bullet${l10n.mentorContextPlanAdherence(formatPercent(adherenceDeviation.averageAdherence * 100, _localeName, minFractionDigits: 1, maxFractionDigits: 1))}');
         if (adherenceDeviation.consecutiveLowDays > 0) {
@@ -389,11 +403,7 @@ class MentorContextBuilder {
         final scorePct = formatPercent(topic.readinessScore * 100, _localeName, minFractionDigits: 0);
         buffer.writeln('  $bullet${topic.topicId}: readiness $scorePct');
         if (topic.recentAccuracy.isNotEmpty) {
-          final trend = topic.recentAccuracy
-              .take(_maxRecentAccuracyPoints)
-              .map((a) => formatPercent(a * 100, _localeName, minFractionDigits: 0))
-              .join(', ');
-          buffer.writeln('    recent: $trend');
+          buffer.writeln('    recent: ${_formatRecentAccuracy(topic.recentAccuracy)}');
         }
       }
     }
@@ -412,7 +422,7 @@ class MentorContextBuilder {
       }
     }
 
-    if (todayMinutes > 0) {
+    if (todayMinutes != null && todayMinutes > 0) {
       buffer.writeln('$bullet${l10n.mentorContextStudyTimeToday(todayMinutes)}');
       if (dailyCap > 0 && todayMinutes > dailyCap) {
         buffer.writeln('$bullet${l10n.mentorContextCapExceeded(dailyCap, todayMinutes - dailyCap)}');
@@ -446,7 +456,7 @@ class MentorContextBuilder {
         // (Vision Next-Term §3.1 scenario_multisubject_juggling).
         // LLM-facing: invariant English — no locale formatting needed.
         String capNote = '';
-        if (dailyCap > 0 && todayMinutes > 0) {
+        if (dailyCap > 0 && todayMinutes != null && todayMinutes > 0) {
           final sharePct = ((mins / dailyCap) * 100).round();
           capNote = ' ($sharePct% of $dailyCap-min daily cap)';
         }
@@ -495,7 +505,7 @@ class MentorContextBuilder {
       buffer.writeln('$bullet$wellbeingLine');
     }
 
-    final recentResult = await _sessionRepository.getByDate(DateTime.now());
+    final recentResult = await _sessionRepository.getByDate(_plannerService.studentId, DateTime.now());
     if (recentResult.isSuccess) {
       final todaySessions = recentResult.data!;
       if (todaySessions.isNotEmpty) {
@@ -637,9 +647,16 @@ class MentorContextBuilder {
   }
 
   /// Loads the active learning plan's syllabus goals (multi-syllabus support).
+  ///
+  /// A failed plan read is propagated as [Result.failure] so callers can tell
+  /// "no goals" apart from "could not read the plan" (#1340).
   Future<Result<List<SyllabusGoal>>> loadSyllabusGoals() async {
-    final plan = (await _loadPlan()).data;
-    return Result.success(plan?.syllabusGoals ?? []);
+    final planResult = await _loadPlan();
+    if (planResult.isFailure) {
+      _logger.w('Failed to load syllabus goals for mentor context', planResult.error);
+      return Result.failure(planResult.error ?? 'Failed to load plan');
+    }
+    return Result.success(planResult.data?.syllabusGoals ?? const <SyllabusGoal>[]);
   }
 
   /// Builds [_currentSyllabusContext] — a structured line that identifies the
@@ -764,14 +781,33 @@ class MentorContextBuilder {
     }
   }
 
-  int _getPlanDay(PersonalLearningPlan plan) {
+  /// The plan day matching today, or null when today falls outside the plan
+  /// (expired plan, or one starting in the future). Callers omit the phase
+  /// line for null instead of describing the plan as "day 0 of N" (#1261).
+  int? _getPlanDay(PersonalLearningPlan plan) {
     final now = DateTime.now();
     final today = now.dateOnly;
     for (final day in plan.dailyPlans) {
       final dDay = day.date.dateOnly;
       if (dDay == today) return day.dayNumber;
     }
-    return 0;
+    return null;
+  }
+
+  /// Formats the newest accuracy points for a readiness trend line.
+  ///
+  /// [MasteryState.recentAccuracy] is appended chronologically and trimmed
+  /// from the front, so it is oldest-first: taking the tail (not the head)
+  /// keeps the most recent attempts while preserving chronological order
+  /// (#1339).
+  String _formatRecentAccuracy(List<double> recentAccuracy) {
+    final start = recentAccuracy.length > _maxRecentAccuracyPoints
+        ? recentAccuracy.length - _maxRecentAccuracyPoints
+        : 0;
+    return recentAccuracy
+        .sublist(start)
+        .map((a) => formatPercent(a * 100, _localeName, minFractionDigits: 0))
+        .join(', ');
   }
 
   /// Typed stat read: accepts a real number or a numeric string, and returns
@@ -788,16 +824,28 @@ class MentorContextBuilder {
   static int? _intStat(Map<String, dynamic> stats, String key) =>
       _numStat(stats, key)?.toInt();
 
-  Future<int> _getTodayStudyMinutes() async {
-    final result = await _sessionRepository.getTodayDurationMs();
-    return result.isSuccess ? (result.data! ~/ msPerMinute) : 0;
+  /// Today's study time in minutes, or null when the session-box read failed.
+  ///
+  /// Callers must treat null as "unknown": they skip the cap and streak-at-risk
+  /// lines rather than reporting 0 minutes, which would falsely claim the
+  /// student has not studied today and that the full daily cap remains (#1341).
+  Future<int?> _getTodayStudyMinutes() async {
+    final result = await _sessionRepository.getTodayDurationMs(_plannerService.studentId);
+    if (result.isFailure || result.data == null) {
+      _logger.w(
+        "Failed to load today's study duration for mentor context",
+        result.error,
+      );
+      return null;
+    }
+    return result.data! ~/ msPerMinute;
   }
 
   /// Returns per-subject study time (in minutes) for today, keyed by `subjectId`.
   /// Sessions without a `subjectId` are omitted. This feeds the per-subject
   /// breakdown injected into the mentor context (Vision Next-Term §3.1).
   Future<Map<String, int>> _getTodayStudyMinutesBySubject() async {
-    final result = await _sessionRepository.getTodayDurationBySubject();
+    final result = await _sessionRepository.getTodayDurationBySubject(_plannerService.studentId);
     if (result.isFailure || result.data == null) return const <String, int>{};
     return Map<String, int>.from(result.data!);
   }

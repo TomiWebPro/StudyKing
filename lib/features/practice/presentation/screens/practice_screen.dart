@@ -123,6 +123,9 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   int _mediumTopicCount = 0;
   int _strongTopicCount = 0;
   List<Session> _recentSessions = [];
+  /// One in-flight launch at a time (#1952): a double tap while a launcher
+  /// is still awaiting its data must not stack a second session route.
+  bool _isStarting = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -187,6 +190,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   Future<void> _retryLoadSubjects() => _loadSubjects();
 
   Future<void> _loadDueCounts() async {
+    // #2104: callers invoke this after awaiting a pushed route
+    // (_onSessionResult, _navigateToExam); the screen may already be
+    // disposed, and the first setState below has no mounted check.
+    if (!mounted) return;
     if (_subjects.isEmpty) return;
     setState(() => _isLoadingDueCounts = true);
     try {
@@ -195,6 +202,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       setState(() {
         _dueCounts = dueCounts;
         _isLoadingDueCounts = false;
+        // #1809: a successful reload must clear a stale failure flag.
+        _dueCountsLoadFailed = false;
       });
     } catch (e) {
       _logger.w('Failed to load due counts', e);
@@ -233,6 +242,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         _customQuestionCount = allQuestions
             .where((q) => q.model == null)
             .length;
+        // #1809: a successful reload must clear a stale failure flag.
+        _questionCountLoadFailed = false;
       });
     } catch (e) {
       _logger.w('Failed to load question count', e);
@@ -295,6 +306,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (!mounted) return;
       setState(() {
         _isLoadingActivity = false;
+        // #1809: a successful reload must clear a stale failure flag.
+        _activityLoadFailed = false;
         _weeklyAccuracy = weeklyAcc;
         _weeklyActivity = weeklyAct;
         _practiceStreak = streak;
@@ -314,6 +327,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   Future<void> _startPractice(Subject subject) async {
+    if (_isStarting) return;
+    _isStarting = true;
     try {
       final topicIds = await _getSubjectTopicIds(subject.id);
       final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
@@ -357,6 +372,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
       );
+    } finally {
+      _isStarting = false;
     }
   }
 
@@ -399,6 +416,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   Future<void> _startTopicPractice(String topicId) async {
+    if (_isStarting) return;
+    _isStarting = true;
     try {
       final prereqCheck = PrerequisiteCheckService();
       final prereqResult = await prereqCheck.checkPrerequisites(
@@ -458,6 +477,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           content: Text(AppLocalizations.of(context)!.failedToStartPractice),
         ),
       );
+    } finally {
+      _isStarting = false;
     }
   }
 
@@ -465,6 +486,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     MasteryGraphService masteryService,
     Subject subject,
   ) async {
+    if (_isStarting) return;
+    _isStarting = true;
     final l10n = AppLocalizations.of(context)!;
     try {
       final studentId = _studentIdService.getStudentId().data ?? '';
@@ -561,10 +584,15 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           context,
         ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
       }
+    } finally {
+      _isStarting = false;
     }
   }
 
   void _onSessionResult(PracticeSessionResult? result) {
+    // #2104: the session route may outlive this screen; never touch
+    // state or kick a reload once disposed.
+    if (!mounted) return;
     if (result != null) {
       _questionsToday += result.questionsAnswered;
     }
@@ -572,12 +600,26 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   void _startSpacedRepetitionSession(Subject subject) async {
+    if (_isStarting) return;
+    _isStarting = true;
     try {
       final topicIds = await _getSubjectTopicIds(subject.id);
       final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
       if (!canProceed) return;
       final result = await _srService.getPracticeQuestions(subject.id);
-      if (result.isFailure || result.data == null || result.data!.isEmpty) {
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to load spaced repetition questions for ${subject.id}',
+          result.error,
+        );
+        if (!mounted) return;
+        SpacedRepetitionSheet.showLoadError(
+          context,
+          onRetry: () => _startSpacedRepetitionSession(subject),
+        );
+        return;
+      }
+      if (result.data == null || result.data!.isEmpty) {
         if (!mounted) return;
         SpacedRepetitionSheet.showAllCaughtUp(context);
         return;
@@ -610,6 +652,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
         );
       }
+    } finally {
+      _isStarting = false;
     }
   }
 
@@ -627,6 +671,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   Future<void> _startAtRiskPractice() async {
+    if (_isStarting) return;
+    _isStarting = true;
     final l10n = AppLocalizations.of(context)!;
     try {
       final masteryService = ref.read(masteryGraphServiceProvider);
@@ -690,23 +736,31 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           context,
         ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
       }
+    } finally {
+      _isStarting = false;
     }
   }
 
   Future<void> _navigateToExam(Subject subject) async {
-    final topicIds = await _getSubjectTopicIds(subject.id);
-    final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
-    if (!canProceed) return;
-    if (!mounted) return;
-    await Navigator.pushNamed(
-      context,
-      AppRoutes.examSession,
-      arguments: ExamSessionArgs(
-        subjectId: subject.id,
-        subjectName: subject.name,
-      ),
-    );
-    _loadDueCounts();
+    if (_isStarting) return;
+    _isStarting = true;
+    try {
+      final topicIds = await _getSubjectTopicIds(subject.id);
+      final canProceed = await _checkPrerequisitesForTopicIds(topicIds);
+      if (!canProceed) return;
+      if (!mounted) return;
+      await Navigator.pushNamed(
+        context,
+        AppRoutes.examSession,
+        arguments: ExamSessionArgs(
+          subjectId: subject.id,
+          subjectName: subject.name,
+        ),
+      );
+      _loadDueCounts();
+    } finally {
+      _isStarting = false;
+    }
   }
 
   Future<void> _showExamHistory() async {
@@ -741,7 +795,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
             child: ListView(
               shrinkWrap: true,
               children: allResults.take(20).map((entry) {
-                final result = entry['result'] as Map<String, dynamic>?;
+                final rawResult = entry['result'];
+                final result = rawResult is Map
+                    ? Map<String, dynamic>.from(rawResult)
+                    : null;
                 if (result == null) return const SizedBox.shrink();
                 final accuracy =
                     (result['accuracy'] as num?)?.toDouble() ?? 0.0;
@@ -968,6 +1025,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   Future<void> _startMyQuestionsPractice() async {
+    if (_isStarting) return;
+    _isStarting = true;
     final l10n = AppLocalizations.of(context)!;
     try {
       final allQuestionsResult = await _questionRepo.getAll();
@@ -1006,6 +1065,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
           context,
         ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
       }
+    } finally {
+      _isStarting = false;
     }
   }
 

@@ -15,6 +15,7 @@ import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_providers.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/csv_encoding.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -189,12 +190,19 @@ class ExportSection extends ConsumerWidget {
     if (!confirmed || !context.mounted) return;
     try {
       final csvResult = await exportService.exportComprehensiveCSV(studentId, l10n: l10n);
-      if (csvResult.isFailure || !context.mounted) return;
+      if (!context.mounted) return;
+      if (csvResult.isFailure) {
+        _logger.w('Comprehensive CSV export failed', csvResult.error);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+        );
+        return;
+      }
       final csv = csvResult.data!;
       await SharePlus.instance.share(
         ShareParams(
           files: [
-            XFile.fromData(Uint8List.fromList(utf8.encode(csv)), name: 'studyking_full_report_${DateTime.now().millisecondsSinceEpoch}.csv', mimeType: 'text/csv'),
+            XFile.fromData(csvBytes(csv), name: 'studyking_full_report_${DateTime.now().millisecondsSinceEpoch}.csv', mimeType: 'text/csv'),
           ],
           text: l10n.comprehensiveReportExported,
         ),
@@ -219,7 +227,14 @@ class ExportSection extends ConsumerWidget {
     if (!confirmed || !context.mounted) return;
     try {
       final pdfResult = await exportService.exportComprehensivePDF(studentId, l10n);
-      if (pdfResult.isFailure || !context.mounted) return;
+      if (!context.mounted) return;
+      if (pdfResult.isFailure) {
+        _logger.w('Comprehensive PDF export failed', pdfResult.error);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+        );
+        return;
+      }
       final pdfBytes = pdfResult.data!;
       await SharePlus.instance.share(
         ShareParams(
@@ -249,7 +264,14 @@ class ExportSection extends ConsumerWidget {
     if (!confirmed || !context.mounted) return;
     try {
       final jsonResult = await exportService.exportComprehensiveJSON(studentId, l10n);
-      if (jsonResult.isFailure || !context.mounted) return;
+      if (!context.mounted) return;
+      if (jsonResult.isFailure) {
+        _logger.w('Comprehensive JSON export failed', jsonResult.error);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+        );
+        return;
+      }
       final jsonStr = jsonResult.data!;
       await SharePlus.instance.share(
         ShareParams(
@@ -292,7 +314,7 @@ class ExportSection extends ConsumerWidget {
       await SharePlus.instance.share(
         ShareParams(
           files: [
-            XFile.fromData(Uint8List.fromList(utf8.encode(csv)), name: 'studyking_progress_${DateTime.now().millisecondsSinceEpoch}.csv', mimeType: 'text/csv'),
+            XFile.fromData(csvBytes(csv), name: 'studyking_progress_${DateTime.now().millisecondsSinceEpoch}.csv', mimeType: 'text/csv'),
           ],
           text: l10n.shareProgressReport,
         ),
@@ -384,11 +406,46 @@ class ExportSection extends ConsumerWidget {
 
     try {
       final backupService = ref.read(dataBackupServiceProvider);
-      var boxData = backupService.collectAllBoxData();
+      final snapshot = backupService.collectAllBoxData();
+      if (snapshot.isFailure) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.backupExportFailedWithError(snapshot.error!)),
+            ),
+          );
+        }
+        return;
+      }
+      final boxData = snapshot.data!.boxData;
 
       // Exclude sensitive data if user chose so
       if (includeSensitive == true) {
         boxData.remove(HiveBoxNames.settings);
+      }
+
+      // Warn before sharing an incomplete backup instead of proceeding
+      // silently (#2210).
+      final skippedBoxes = snapshot.data!.skippedBoxes;
+      if (skippedBoxes.isNotEmpty) {
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(l10n.exportBackup),
+            content: Text(l10n.backupPartialWarning(skippedBoxes.join(', '))),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.exportBackup),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true || !context.mounted) return;
       }
 
       final result = await backupService.exportAllData(boxData: boxData);

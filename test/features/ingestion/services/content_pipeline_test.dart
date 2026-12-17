@@ -1,4 +1,4 @@
-import 'dart:async' show TimeoutException;
+import 'dart:async' show Completer, TimeoutException;
 import 'dart:convert' show utf8, jsonDecode, jsonEncode;
 import 'dart:io' show Directory;
 import 'dart:typed_data' show Uint8List;
@@ -192,6 +192,41 @@ class ThrowingDocumentExtractor extends DocumentExtractor {
     String? sourceUrl,
   }) async {
     throw TimeoutException('timed out');
+  }
+
+  @override
+  void dispose() {}
+}
+
+/// Extractor that blocks inside [extractText] until [gate] completes and
+/// records how many runs reached extraction, so run serialisation (#2334)
+/// can be observed: a concurrent run must not start extraction while the
+/// first run is still in flight.
+class BlockingDocumentExtractor extends DocumentExtractor {
+  final Completer<void> gate;
+  int calls = 0;
+
+  BlockingDocumentExtractor(this.gate)
+      : super(
+          modelId: 'm',
+          localeName: 'en',
+          ocrExtractor: FakeOcrExtractor(),
+          pdfExtractor: FakePdfExtractor(),
+          transcriptionExtractor: FakeTranscriptionExtractor(),
+        );
+
+  @override
+  Future<ExtractionResult> extractText({
+    required String rawContent,
+    required SourceType sourceType,
+    String? sourceUrl,
+  }) async {
+    calls++;
+    await gate.future;
+    return ExtractionResult(
+      text: 'extracted content',
+      extractionMethod: 'fake',
+    );
   }
 
   @override
@@ -980,7 +1015,7 @@ void main() {
       final stored = sourceRepo.getStored(result.data!.id)!;
       expect(stored.extractedText.length,
           lessThanOrEqualTo(DocumentExtractor.maxCharsPerSource));
-      final persisted = SourceChunk.parse(stored.chunks);
+      final persisted = SourceChunk.parse(stored.chunks).chunks;
       expect(persisted, isNotEmpty);
       expect(
           persisted.fold<int>(0, (sum, c) => sum + c.text.length),
@@ -1843,7 +1878,7 @@ void main() {
       final seen = recording.seenChunks!;
       expect(seen.length, greaterThan(1));
       final stored = sourceRepo.getStored(result.data!.id)!;
-      final persisted = SourceChunk.parse(stored.chunks);
+      final persisted = SourceChunk.parse(stored.chunks).chunks;
       expect(persisted.length, seen.length);
       expect(
         persisted.map((c) => c.text).toList(),
@@ -1883,7 +1918,7 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       final stored = sourceRepo.getStored(result.data!.id)!;
-      final persisted = SourceChunk.parse(stored.chunks);
+      final persisted = SourceChunk.parse(stored.chunks).chunks;
       expect(persisted.length, 1);
       expect(persisted.single.text, contains('photosynthesis'));
     });
@@ -2834,10 +2869,52 @@ void main() {
       final l10n = lookupAppLocalizations(const Locale('es'));
       expect(result.isFailure, isTrue);
       expect(result.error, l10n.pipelineErrorTimeout);
+      // #1099: the kind is classified from the raw TimeoutException before
+      // localization, so retry logic never matches the es display string.
+      expect(result.errorKind, ResultErrorKind.timeout);
+      expect(result.errorKind!.isTransient, isTrue);
       final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!);
       expect(stored, isNotNull);
       expect(stored!.processingStatus, ProcessingStatus.failed.name);
       expect(stored.errorMessage, l10n.pipelineErrorTimeout);
+    });
+
+    test('extraction failure stamps rateLimited kind before localization (#1099)',
+        () async {
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: '',
+          extractionMethod: 'asr_failed',
+          errorMessage: 'Whisper API error: 429 Too many requests',
+        )),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.video,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      expect(result.isFailure, isTrue);
+      expect(result.error, l10n.pipelineErrorRateLimited);
+      expect(result.errorKind, ResultErrorKind.rateLimited);
     });
   });
 
@@ -3501,6 +3578,112 @@ void main() {
         contains('Content truncated to 250000 characters'),
       );
       expect(storedSource.processingStatus, ProcessingStatus.completed.name);
+    });
+  });
+
+  group('ContentPipeline run serialisation (#2334)', () {
+    ContentPipeline pipelineWithBlockingExtractor(
+      BlockingDocumentExtractor extractor,
+    ) {
+      return buildPipeline(
+        docExtractor: extractor,
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+    }
+
+    test('a second run waits for the first run to finish', () async {
+      final gate = Completer<void>();
+      final extractor = BlockingDocumentExtractor(gate);
+      final pipeline = pipelineWithBlockingExtractor(extractor);
+
+      final first = pipeline.processFullPipeline(
+        title: 'First',
+        content: 'content one',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+      expect(extractor.calls, 1, reason: 'first run reached extraction');
+
+      final second = pipeline.processFullPipeline(
+        title: 'Second',
+        content: 'content two',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+      expect(
+        extractor.calls,
+        1,
+        reason: 'the second run must not execute while the first is in flight',
+      );
+
+      gate.complete();
+      await first;
+      await second;
+      expect(extractor.calls, 2);
+    });
+
+    test('a cancel issued for one run does not leak into the next run',
+        () async {
+      final gate = Completer<void>();
+      final extractor = BlockingDocumentExtractor(gate);
+      final pipeline = pipelineWithBlockingExtractor(extractor);
+
+      final first = pipeline.processFullPipeline(
+        title: 'First',
+        content: 'content one',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+      expect(extractor.calls, 1);
+
+      pipeline.cancel();
+
+      // Queue a second run while the first is still blocked. It must not
+      // clear the first run's cancellation (the shared-flag bug).
+      final second = pipeline.processFullPipeline(
+        title: 'Second',
+        content: 'content two',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+
+      gate.complete();
+      final firstResult = await first;
+      final secondResult = await second;
+
+      expect(firstResult.isFailure, isTrue);
+      expect(firstResult.error, 'Pipeline cancelled');
+      expect(
+        secondResult.error,
+        isNot('Pipeline cancelled'),
+        reason: 'the next run starts with a fresh, un-cancelled state',
+      );
     });
   });
 }

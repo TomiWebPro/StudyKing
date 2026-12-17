@@ -201,7 +201,14 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       }
     } catch (e) {
       _logger.w('QuickGuide error', e);
-      buffer.write(_fallbackResponse(text, l10n));
+      // Keep the partial answer instead of silently concatenating the
+      // canned fallback onto it; only use the fallback when nothing
+      // arrived (#2528).
+      if (buffer.isEmpty) {
+        buffer.write(_fallbackResponse(text, l10n));
+      } else {
+        buffer.write('\n\n${l10n.responseInterrupted}');
+      }
     }
 
     var persisted = false;

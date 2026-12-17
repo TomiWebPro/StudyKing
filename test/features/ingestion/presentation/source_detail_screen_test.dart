@@ -178,6 +178,8 @@ class _FakeReprocessPipeline extends ContentPipeline {
 }
 
 class _FakeSubjectRepo extends SubjectRepository {
+  bool failOnGet = false;
+
   @override
   Future<void> init() async {}
 
@@ -185,7 +187,10 @@ class _FakeSubjectRepo extends SubjectRepository {
   Future<Result<List<Subject>>> getAll() async => Result.success([]);
 
   @override
-  Future<Result<Subject?>> get(String key) async => Result.success(null);
+  Future<Result<Subject?>> get(String key) async {
+    if (failOnGet) return Result.failure('Hive read failed');
+    return Result.success(null);
+  }
 }
 
 class _FakeTopicRepo extends TopicRepository {
@@ -1074,6 +1079,37 @@ void main() {
       expect(find.text('No structured content available for this source'),
           findsOneWidget);
     });
+
+    testWidgets(
+        'surfaces unreadable chunk entries instead of a silent empty list (#1964)',
+        (tester) async {
+      final sourceWithCorruptChunks = Source(
+        id: 'src1',
+        title: 'Textbook',
+        type: SourceType.pdf,
+        processingStatus: 'completed',
+        // Second entry stores pageStart as a double, which fromJson rejects.
+        chunks: '[{"chunkIndex":0,"text":"valid content"},'
+            '{"chunkIndex":1,"pageStart":2.5,"text":"bad content"}]',
+        extractedText: 'some text',
+      );
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo({'src1': sourceWithCorruptChunks}),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      // The valid chunk survives...
+      expect(find.text('Source Content (1)'), findsOneWidget);
+      expect(find.text('Chunk 1'), findsOneWidget);
+      // ...and the corruption is stated with a way to re-parse the source.
+      expect(find.text('1 stored chunk could not be read'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Reprocess'), findsOneWidget);
+    });
   });
 
   group('SourceDetailScreen - figure rendering', () {
@@ -1544,6 +1580,42 @@ void main() {
       expect(find.text('Something went wrong'), findsOneWidget);
       expect(find.text('Source not found'), findsNothing);
       expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets(
+        'subject read Result.failure shows an error with retry instead of '
+        'silently omitting the row (#1963)', (tester) async {
+      final subjectRepo = _FakeSubjectRepo()..failOnGet = true;
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo({'src1': mockSource}),
+        subjectRepo: subjectRepo,
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Source not found'), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
+      // The rest of the source must not be shown as if the read succeeded.
+      expect(find.text('Physics Textbook'), findsNothing);
+    });
+
+    testWidgets('subject read success still renders the source',
+        (tester) async {
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo({'src1': mockSource}),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('Physics Textbook'), findsOneWidget);
+      expect(find.text('Something went wrong'), findsNothing);
     });
   });
 

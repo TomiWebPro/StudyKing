@@ -625,7 +625,7 @@ void main() {
 
         final fakeLlm = FakeAgentLlmService([
           'TOOL_CALL: schedule_lesson\n'
-          'ARGUMENTS: {"topicId": "topic-1", "topicTitle": "Mechanics", "subjectId": "physics", "scheduledTime": "2026-01-15T10:00:00Z", "durationMinutes": 45}',
+          'ARGUMENTS: {"topicId": "topic-1", "topicTitle": "Mechanics", "subjectId": "physics", "scheduledTime": "${DateTime.now().add(const Duration(days: 30)).toIso8601String()}", "durationMinutes": 45}',
           'I have prepared a proposal. Please confirm it before I book it.',
         ]);
 
@@ -671,7 +671,7 @@ void main() {
           'TOOL_CALL: create_plan\n'
           'ARGUMENTS: {"course": "Chemistry", "daysValue": 60, "hoursValue": 1}',
           'TOOL_CALL: schedule_lesson\n'
-          'ARGUMENTS: {"topicId": "chem-atoms", "topicTitle": "Atoms", "subjectId": "chem", "scheduledTime": "2026-02-01T14:00:00Z", "durationMinutes": 30}',
+          'ARGUMENTS: {"topicId": "chem-atoms", "topicTitle": "Atoms", "subjectId": "chem", "scheduledTime": "${DateTime.now().add(const Duration(days: 30)).toIso8601String()}", "durationMinutes": 30}',
           'TOOL_CALL: get_student_stats\nARGUMENTS: {}',
           'All set. Your Chemistry plan covers 60 days, the Atoms lesson is scheduled, and here are your stats.',
         ]);

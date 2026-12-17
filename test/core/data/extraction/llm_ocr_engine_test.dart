@@ -160,5 +160,22 @@ void main() {
       expect(llm.lastImageDataUrl, 'https://example.com/a.png');
       expect(llm.lastMessage, contains('https://example.com/a.png'));
     });
+
+    test('passes data: image URLs through unchanged', () async {
+      final llm = _FakeLlmService(onChat: () async => Result.success('ok'));
+      final engine = LlmOcrEngine(
+        llmService: llm,
+        modelId: 'vision-model',
+        localeName: 'en',
+      );
+      const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==';
+
+      final result = await engine.recognize(
+        const OcrImageInput(rawContent: dataUrl),
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(llm.lastImageDataUrl, dataUrl);
+    });
   });
 }

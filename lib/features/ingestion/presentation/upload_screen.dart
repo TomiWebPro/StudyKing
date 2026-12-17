@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/youtube_url_utils.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
@@ -51,6 +52,10 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   List<Subject> _subjects = [];
   bool _subjectsLoadFailed = false;
   bool _isUploading = false;
+  // Set when the student deliberately cancels an in-flight upload. The
+  // pipeline then reports `Pipeline cancelled` as a failure, which must not
+  // be rendered as an upload error banner (#2538).
+  bool _userCancelled = false;
   _UploadError? _error;
   String _errorDetail = '';
   bool _uploadSucceeded = false;
@@ -169,6 +174,30 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       case null:
         return '';
     }
+  }
+
+  /// Handles a failed pipeline result. A failure that arrives after a
+  /// deliberate user cancel is not an upload error (#2538): the progress
+  /// card is cleared without an "Upload failed" banner.
+  void _handlePipelineFailure(Object? error) {
+    _processingStopwatch.stop();
+    if (!mounted) return;
+    if (_userCancelled) {
+      _logger.w('Upload cancelled by user: $error');
+      setState(() {
+        _error = null;
+        _errorDetail = '';
+        _isUploading = false;
+        _processingStage = null;
+        _processingStageDescription = '';
+      });
+      return;
+    }
+    setState(() {
+      _error = _UploadError.uploadFailed;
+      _errorDetail = _friendlyUploadError(error);
+      _isUploading = false;
+    });
   }
 
   Future<void> _pickFile() async {
@@ -459,6 +488,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
     setState(() {
       _isUploading = true;
+      _userCancelled = false;
       _processingStage = null;
       _processingStageDescription = '';
       _processingStageIndex = 0;
@@ -594,7 +624,15 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               setState(() {
                 _processingStage = status;
                 _processingStageDescription = description;
-                _processingStageIndex = stageOrder.indexOf(status.name).clamp(0, stageOrder.length - 1);
+                // Clamp to the running maximum (#938): the pipeline emits
+                // `validating` (a late enum position) before the lesson,
+                // slide-deck and flashcard stages, which reuse the earlier
+                // `generatingQuestions`/`generatingFlashcards` statuses.
+                // Mapping each status straight to its enum index made the
+                // progress bar and "Stage X of Y" text go backwards after
+                // validation; progress must never decrease within an upload.
+                final candidateIndex = stageOrder.indexOf(status.name).clamp(0, stageOrder.length - 1);
+                if (candidateIndex > _processingStageIndex) _processingStageIndex = candidateIndex;
                 _processingTotalStages = stageOrder.length;
               });
             }
@@ -602,12 +640,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         );
         if (!mounted) return;
         if (result.isFailure) {
-          setState(() {
-            _error = _UploadError.uploadFailed;
-            _errorDetail = _friendlyUploadError(result.error);
-            _isUploading = false;
-          });
-          _processingStopwatch.stop();
+          _handlePipelineFailure(result.error);
           return;
         }
         if (result.isSuccess && result.data != null) {
@@ -628,12 +661,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         );
         if (!mounted) return;
         if (result.isFailure) {
-          setState(() {
-            _error = _UploadError.uploadFailed;
-            _errorDetail = _friendlyUploadError(result.error);
-            _isUploading = false;
-          });
-          _processingStopwatch.stop();
+          _handlePipelineFailure(result.error);
           return;
         }
         if (result.isSuccess && result.data != null) {
@@ -711,8 +739,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }
 
   SourceType _inferSourceType(String name) {
-    final lower = name.normalized;
-    if (lower.contains('youtube.com') || lower.contains('youtu.be')) {
+    if (isYouTubeUrl(name)) {
       return SourceType.video;
     }
     final ext = name.split('.').last.normalized;
@@ -789,6 +816,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             final pipeline = _getPipeline();
             pipeline.cancel();
             setState(() {
+              _userCancelled = true;
               _isUploading = false;
               _processingStage = null;
               _processingStageDescription = '';
@@ -1202,12 +1230,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                                 icon: const Icon(Icons.close, size: 18),
                                 label: Text(l10n.cancel),
                                   onPressed: () {
-                                    _getPipeline().cancel();
                                     setState(() {
+                                      _userCancelled = true;
                                       _isUploading = false;
                                       _processingStage = null;
                                       _processingStageDescription = '';
                                     });
+                                    _getPipeline().cancel();
                                   },
                               ),
                             ],

@@ -17,6 +17,12 @@ class WebScraper {
   final PublicHostResolver _hostResolver;
   final ScrapeCache? _cache;
   final Duration politenessDelay;
+
+  /// Wall-clock deadline for reading a response body. The per-event
+  /// [Stream.timeout] only bounds inactivity, so a slow-drip server that
+  /// sends a byte just before each timeout could otherwise stream for
+  /// hours; this bounds the whole body read (#1642).
+  final Duration bodyTimeout;
   static const _maxResponseBytes = 8 * 1024 * 1024;
   static final Logger _logger = const Logger('WebScraper');
 
@@ -31,6 +37,7 @@ class WebScraper {
     ScrapeCache? cache,
     PublicHostResolver? hostResolver,
     this.politenessDelay = Duration.zero,
+    this.bodyTimeout = Timeouts.apiCall,
   })  : _httpClient = httpClient ?? http.Client(),
         _hostResolver = hostResolver ?? ((host) => InternetAddress.lookup(host)),
         _cache = cache;
@@ -112,7 +119,19 @@ class WebScraper {
           return Result.failure('Unsupported content type: $mimeType');
         }
         final bytes = BytesBuilder(copy: false);
+        final bodyDeadline = Stopwatch()..start();
         await for (final chunk in response.stream.timeout(Timeouts.apiCall)) {
+          // The per-event timeout above restarts on every chunk, so it
+          // never fires for a slow-drip server. Check the wall-clock
+          // deadline per chunk instead; returning cancels the stream
+          // subscription (#1642).
+          if (bodyDeadline.elapsed > bodyTimeout) {
+            _logger.w(
+              'Aborted web page download after ${bodyTimeout.inMilliseconds}ms '
+              '(body did not finish within the deadline)',
+            );
+            return Result.failure('Web page download timed out');
+          }
           if (bytes.length + chunk.length > _maxResponseBytes) {
             return Result.failure('Web page exceeds the download size limit');
           }

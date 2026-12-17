@@ -326,6 +326,9 @@ class _FakeSettingsRepository implements SettingsRepository {
   bool shouldThrow = false;
 
   @override
+  void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
+
+  @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override

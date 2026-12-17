@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -25,6 +25,7 @@ import 'core/data/data.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/features/settings/services/auto_backup_settings.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -44,6 +45,9 @@ import 'core/services/plan_adherence_orchestrator.dart';
 import 'core/data/repositories/engagement_nudge_repository.dart';
 import 'core/data/repositories/plan_adherence_repository.dart';
 import 'features/planner/services/planner_service.dart';
+import 'features/planner/providers/planner_providers.dart'
+    show plannerServiceProvider;
+import 'features/teaching/data/models/tutor_session_model.dart';
 import 'features/subjects/presentation/subject_list_screen.dart';
 import 'features/practice/presentation/screens/practice_screen.dart';
 import 'features/mentor/presentation/mentor_screen.dart';
@@ -167,35 +171,63 @@ String resolveInitialLanguageCode(String? savedLanguage, Locale deviceLocale) {
   return AppLocale.fromLocale(deviceLocale).locale.languageCode;
 }
 
-Future<void> _runAutoBackupCheck() async {
+/// Runs one auto-backup check: when the configured interval has elapsed
+/// since the last recorded backup, exports all study data to the persistent
+/// directory and records the backup date/path.
+///
+/// A missing or unreadable `lastAutoBackupDate` counts as "never backed up",
+/// so it is due immediately. Previously an empty date returned early and
+/// auto-backup never ran for users who enabled the interval without first
+/// exporting manually (#2526). A failed export leaves the date untouched so
+/// the next check retries.
+///
+/// [settingsBox] and [backupService] are injectable for tests.
+@visibleForTesting
+Future<void> runAutoBackupCheck({
+  Box? settingsBox,
+  DataBackupService? backupService,
+}) async {
   try {
-    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return;
-    final box = Hive.box(HiveBoxNames.settings);
-    final intervalDays =
-        box.get('autoBackupIntervalDays', defaultValue: 0) as int;
+    var box = settingsBox;
+    if (box == null) {
+      if (!Hive.isBoxOpen(HiveBoxNames.settings)) return;
+      box = Hive.box(HiveBoxNames.settings);
+    }
+    final intervalDays = AutoBackupSettings.intervalDays(box);
     if (intervalDays <= 0) return;
-    final lastBackupStr =
-        box.get('lastAutoBackupDate', defaultValue: '') as String;
-    if (lastBackupStr.isEmpty) return;
-    final lastBackup = DateTime.tryParse(lastBackupStr);
-    if (lastBackup == null) return;
-    final nextBackup = lastBackup.add(Duration(days: intervalDays));
+    final lastBackup = AutoBackupSettings.lastBackupDate(box);
+    final nextBackup = (lastBackup ?? DateTime.fromMillisecondsSinceEpoch(0))
+        .add(Duration(days: intervalDays));
     if (DateTime.now().isAfter(nextBackup)) {
-      final backupService = DataBackupService();
-      final boxData = backupService.collectAllBoxData();
+      final service = backupService ?? DataBackupService();
+      final snapshot = service.collectAllBoxData();
+      if (snapshot.isFailure) {
+        _mainLogger.w('Auto-backup aborted: ${snapshot.error}');
+        return;
+      }
+      final boxData = snapshot.data!.boxData;
       boxData.remove(HiveBoxNames.settings);
       if (kIsWeb) {
         box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
         _mainLogger.i('Auto-backup skipped: not supported on web');
+      } else if (!snapshot.data!.isComplete) {
+        // A partial snapshot would overwrite the last good auto-backup with
+        // an incomplete one; keep the old file and retry on the next check.
+        _mainLogger.w(
+          'Auto-backup aborted: unavailable boxes '
+          '${snapshot.data!.skippedBoxes.join(', ')}',
+        );
       } else {
-        final result = await backupService.exportAllData(
+        final result = await service.exportAllData(
           boxData: boxData,
-          outputDir: 'persistent',
+          outputDir: BackupDirectory.persistent,
         );
         if (result.isSuccess) {
           box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
           box.put('lastAutoBackupPath', result.data);
           _mainLogger.i('Auto-backup completed: ${result.data}');
+        } else {
+          _mainLogger.w('Auto-backup export failed: ${result.error}');
         }
       }
     }
@@ -203,6 +235,8 @@ Future<void> _runAutoBackupCheck() async {
     _mainLogger.w('Auto-backup check failed', e);
   }
 }
+
+Future<void> _runAutoBackupCheck() => runAutoBackupCheck();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -413,8 +447,25 @@ Future<Result<void>> _runAppInitialization({
     return Result<void>.success(null);
   } catch (e, stackTrace) {
     _mainLogger.w('Error during initialization', e, stackTrace);
-    return Result<void>.failure(e.toString());
+    return startupFailureFor(e);
   }
+}
+
+/// Maps a startup [error] to the failure [Result] shown on the startup error
+/// screen.
+///
+/// Exceptions that already carry a user-facing message (a key-vault failure,
+/// or a database written by a newer app version) keep it verbatim; anything
+/// else falls back to its string form (#1698, #2417).
+@visibleForTesting
+Result<void> startupFailureFor(Object error) {
+  if (error is HiveKeyUnavailableException) {
+    return Result<void>.failure(error.message);
+  }
+  if (error is UnsupportedDatabaseVersionException) {
+    return Result<void>.failure(error.message);
+  }
+  return Result<void>.failure(error.toString());
 }
 
 class _CloseDialogIntent extends Intent {
@@ -512,7 +563,12 @@ List<DestinationData> _buildDestinations(AppLocalizations l10n) {
 class StartupErrorScreen extends StatelessWidget {
   final VoidCallback? onRetry;
 
-  const StartupErrorScreen({super.key, this.onRetry});
+  /// User-facing reason for the failure, when the startup code produced
+  /// one (e.g. an unreadable storage key, #1698). Kept short: the full
+  /// technical error stays in the logs.
+  final String? detail;
+
+  const StartupErrorScreen({super.key, this.onRetry, this.detail});
 
   @override
   Widget build(BuildContext context) {
@@ -544,6 +600,16 @@ class StartupErrorScreen extends StatelessWidget {
                 ),
                 textAlign: TextAlign.center,
               ),
+              if (detail != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  detail!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
               if (onRetry != null) ...[
                 const SizedBox(height: 24),
                 FilledButton.icon(
@@ -586,6 +652,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   bool _initialized = false;
   bool _startupLaunched = false;
   bool _startupFailed = _preRunAppFailed;
+  String? _startupErrorDetail;
   StartupRunHandle? _startupHandle;
   Timer? _autoBackupTimer;
 
@@ -635,7 +702,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
                 'Startup initialization failed: ${result.error}',
               );
               _startupStateNotifier.value = AppStartupState.failed;
-              setState(() => _startupFailed = true);
+              setState(() {
+                _startupFailed = true;
+                _startupErrorDetail = result.error;
+              });
               return;
             }
             _startupStateNotifier.value = AppStartupState.ready;
@@ -656,6 +726,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     setState(() {
       _startupFailed = false;
       _initialized = false;
+      _startupErrorDetail = null;
     });
     _launchStartup();
   }
@@ -683,6 +754,9 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _initialized) {
       _runAutoBackupCheck();
+      // Catch up the daily nudge batch when the app returns to the
+      // foreground after the check time on a day it has not run yet.
+      _engagementScheduler?.runDailyCheckCatchUpIfDue();
     }
   }
 
@@ -705,6 +779,18 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       ],
       supportedLocales: AppLocale.supportedLocales,
       localeResolutionCallback: AppLocale.resolveLocale,
+      // The documented 1.0-2.0 text-scale clamp (docs/core/theme.md) must
+      // hold on the startup path too: the splash/error screens render
+      // before the settings-backed [AppMediaQueryOverrides] exist (#2525).
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: MediaQuery.textScalerOf(context).clamp(
+            minScaleFactor: 1.0,
+            maxScaleFactor: 2.0,
+          ),
+        ),
+        child: child!,
+      ),
       home: home,
     );
   }
@@ -716,7 +802,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     if (_startupFailed) {
       return _buildStartupMaterialApp(
         locale: locale,
-        home: StartupErrorScreen(onRetry: _retryStartup),
+        home: StartupErrorScreen(
+          onRetry: _retryStartup,
+          detail: _startupErrorDetail,
+        ),
       );
     }
 
@@ -1052,15 +1141,18 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   Future<void> _checkPlanAutoExtension() async {
     try {
-      final daysSinceLastActivity = StudentIdService.shared
-          .getDaysSinceLastActivity();
+      final daysSinceLastActivity =
+          ref.read(studentIdServiceProvider).getDaysSinceLastActivity();
       if (daysSinceLastActivity < 7) return;
 
       final l10n = AppLocalizations.of(context);
       if (l10n == null) return;
 
-      final studentId = StudentIdService.shared.getStudentId().data ?? '';
-      final plannerService = PlannerService();
+      final studentId = _resolveStudentId();
+      // The provider-built service carries the app's locale, clock and
+      // repository wiring; a bare `PlannerService()` would silently drop
+      // them (#2649).
+      final plannerService = ref.read(plannerServiceProvider);
       final planResult = await plannerService.loadExistingPlan();
       final plan = planResult.data;
       if (plan == null) return;
@@ -1085,10 +1177,21 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       );
 
       if (needsExtension == true && mounted) {
-        await plannerService.planService.extendPlan(
+        // extendPlan reports "no daily plans" / failed save as a failure
+        // Result; discarding it made a failed catch-up look successful
+        // (#2649).
+        final extendResult = await plannerService.planService.extendPlan(
           studentId,
           daysSinceLastActivity,
         );
+        if (extendResult.isFailure) {
+          _mainLogger.w('Failed to extend plan: ${extendResult.error}');
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(l10n.failedToExtendPlan)),
+            );
+          }
+        }
       }
     } catch (e) {
       _mainLogger.w('Plan auto-extension check failed: $e');
@@ -1098,7 +1201,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   Future<void> _checkOrphanedSessions() async {
     try {
       final db = ref.read(databaseProvider);
-      final activeResult = await db.tutorSessionRepository.getActiveSessions();
+      final studentId = await ref.read(studentIdProvider.future);
+      final activeResult =
+          await db.tutorSessionRepository.getActiveSessions(studentId);
       final sessions = activeResult.data ?? [];
       if (sessions.isEmpty || !mounted) return;
 
@@ -1129,24 +1234,63 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       );
 
       if (action == 'discard' && mounted) {
-        final cancelled = session.copyWith(
-          status: SessionStatus.cancelled,
-          endTime: DateTime.now(),
-        );
-        await db.tutorSessionRepository.saveSession(cancelled);
+        await _cancelOrphanedSession(db.tutorSessionRepository, session, l10n);
       }
     } catch (e) {
       _mainLogger.w('Orphaned session cleanup check failed: $e');
     }
   }
 
+  /// Persists the discard of an orphaned session and keeps the dialog state
+  /// honest: a failed write is surfaced with a retry instead of silently
+  /// coming back as the same "Incomplete Lesson Found" dialog on the next
+  /// launch (#2650).
+  Future<void> _cancelOrphanedSession(
+    TutorSessionRepository repository,
+    TutorSession session,
+    AppLocalizations l10n,
+  ) async {
+    final cancelled = session.copyWith(
+      status: SessionStatus.cancelled,
+      endTime: DateTime.now(),
+    );
+    final saveResult = await repository.saveSession(cancelled);
+    if (saveResult.isSuccess) return;
+    _mainLogger.w(
+      'Failed to persist orphaned session cancel: ${saveResult.error}',
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(l10n.failedToSaveSession(saveResult.error ?? '')),
+        action: SnackBarAction(
+          label: l10n.retry,
+          onPressed: () => _cancelOrphanedSession(repository, session, l10n),
+        ),
+      ),
+    );
+  }
+
+  /// The student id for this shell: the [MainScreen.fixedStudentId] test
+  /// seam wins, otherwise the shared service through its provider. A
+  /// failed read is logged and yields '' instead of being swallowed as a
+  /// silent empty id (#2647).
+  String _resolveStudentId() {
+    final fixed = widget.fixedStudentId;
+    if (fixed != null && fixed.isNotEmpty) return fixed;
+    final result = ref.read(studentIdServiceProvider).getStudentId();
+    if (result.isFailure) {
+      _mainLogger.w('Failed to read student id: ${result.error}');
+      return '';
+    }
+    return result.data ?? '';
+  }
+
   List<Widget> _buildTabNavigators() {
     return [
       TabNavigator(
         key: const ValueKey('tab_dashboard'),
-        rootScreen: DashboardScreen(
-          studentId: StudentIdService.shared.getStudentId().data ?? '',
-        ),
+        rootScreen: DashboardScreen(studentId: _resolveStudentId()),
         navigatorKey: _navigatorKeys[0],
       ),
       TabNavigator(
@@ -1176,10 +1320,6 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
 
-    final reduceMotion =
-        ref.watch(settingsProvider).reduceMotion ||
-        MediaQuery.disableAnimationsOf(context);
-
     // Derived live from the key provider (#994): the banner disappears as
     // soon as a key is saved and reappears if it is removed again, instead
     // of staying up until manually dismissed.
@@ -1190,27 +1330,35 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       ref.read(l10nProvider.notifier).state = l10n;
     });
 
-    // Per-tab error boundary (#856): a build error inside a tab shows the
-    // retryable fallback in the tab body while the shell navigation keeps
-    // working. KeyedSubtree keeps the boundary per-tab (fresh on switch).
-    final bodyContent = reduceMotion
-        ? KeyedSubtree(
-            key: ValueKey(_selectedIndex),
-            child: ErrorBoundary(
-              child: RepaintBoundary(child: _tabNavigators[_selectedIndex]),
-            ),
-          )
-        : AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            switchInCurve: Curves.easeIn,
-            switchOutCurve: Curves.easeOut,
-            child: KeyedSubtree(
-              key: ValueKey(_selectedIndex),
-              child: ErrorBoundary(
-                child: RepaintBoundary(child: _tabNavigators[_selectedIndex]),
+    // Keep every tab's Navigator mounted (#2635): replacing the child (the
+    // old AnimatedSwitcher/KeyedSubtree) disposed the outgoing tab's stack
+    // after the switch animation, so a route pushed in tab A was lost once
+    // the user visited tab B and came back. Offstage hides without
+    // unmounting, TickerMode parks animation work in hidden tabs, and
+    // ExcludeFocus keeps hidden tabs out of the focus tree (the same
+    // semantics IndexedStack applies). This trades the 200 ms switch
+    // animation for stack preservation.
+    final bodyContent = Stack(
+      fit: StackFit.expand,
+      children: [
+        for (var i = 0; i < _tabNavigators.length; i++)
+          Offstage(
+            offstage: i != _selectedIndex,
+            child: TickerMode(
+              enabled: i == _selectedIndex,
+              child: ExcludeFocus(
+                excluding: i != _selectedIndex,
+                // Per-tab error boundary (#856): a build error inside a tab
+                // shows the retryable fallback in the tab body while the
+                // shell navigation keeps working.
+                child: ErrorBoundary(
+                  child: RepaintBoundary(child: _tabNavigators[i]),
+                ),
               ),
             ),
-          );
+          ),
+      ],
+    );
 
     return StudyKingShell(
       selectedIndex: _selectedIndex,
