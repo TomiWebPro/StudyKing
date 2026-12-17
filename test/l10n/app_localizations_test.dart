@@ -1472,4 +1472,61 @@ void main() {
       expect(es.slideGridTooltip, 'Cuadrícula de diapositivas');
     });
   });
+
+  group('isSupported Locale Edge Cases', () {
+    test('delegate.isSupported for valid locales', () {
+      final delegate = AppLocalizations.delegate;
+      expect(delegate.isSupported(const Locale('en')), isTrue);
+      expect(delegate.isSupported(const Locale('es')), isTrue);
+    });
+
+    test('delegate.isSupported for invalid locales', () {
+      final delegate = AppLocalizations.delegate;
+      expect(delegate.isSupported(const Locale('fr')), isFalse);
+      expect(delegate.isSupported(const Locale('de')), isFalse);
+      expect(delegate.isSupported(const Locale('en', 'US')), isTrue);
+    });
+
+    test('delegate.isSupported for unsupported language code', () {
+      final delegate = AppLocalizations.delegate;
+      expect(delegate.isSupported(const Locale('ja')), isFalse);
+    });
+  });
+
+  group('lookupAppLocalizations Additional Edge Cases', () {
+    test('returns AppLocalizationsEn for en', () {
+      final result = lookupAppLocalizations(const Locale('en'));
+      expect(result, isA<AppLocalizationsEn>());
+    });
+
+    test('returns AppLocalizationsEs for es', () {
+      final result = lookupAppLocalizations(const Locale('es'));
+      expect(result, isA<AppLocalizationsEs>());
+    });
+
+    test('returns AppLocalizationsEn for en country variants', () {
+      final result = lookupAppLocalizations(const Locale('en', 'GB'));
+      expect(result, isA<AppLocalizationsEn>());
+    });
+
+    test('throws FlutterError for completely unsupported locale', () {
+      expect(
+        () => lookupAppLocalizations(const Locale('fr')),
+        throwsA(isA<FlutterError>()),
+      );
+    });
+  });
+
+  group('AppLocalizations.delegate.toString and Equality', () {
+    test('delegate hash code is stable', () {
+      final d1 = AppLocalizations.delegate;
+      final d2 = AppLocalizations.delegate;
+      expect(d1.hashCode, d2.hashCode);
+      expect(d1 == d2, isTrue);
+    });
+
+    test('delegate toString returns non-null', () {
+      expect(AppLocalizations.delegate.toString(), isNotEmpty);
+    });
+  });
 }
