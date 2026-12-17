@@ -352,15 +352,20 @@ class MentorService {
       'appears, so the chat message itself must ask for confirmation.';
 
   static const String _agentPlanMutationRule =
-      'AGENT PLAN-MUTATION RULE: create_plan, modify_plan and '
-      'add_subject_to_plan never change the plan on their first call either. '
-      'They return requiresConfirmation=true and a confirmationToken. '
-      'Present the proposed new/replacement plan, pace/duration/subject '
-      'change to the student and ask them to explicitly confirm. Do NOT say '
-      'the plan was created or changed yet. Only after the student agrees, '
-      'call the same tool again with the same arguments plus the '
-      'confirmationToken. For create_plan replacing an active plan, the '
-      'arguments must also carry replaceExisting=true.';
+      'AGENT PLAN-MUTATION RULE: create_plan never creates a plan. It records '
+      'the proposal (bound to the plan currently active) as a pending action '
+      'and returns requiresConfirmation=true WITHOUT a confirmationToken: the '
+      'student must confirm it themselves in the Planner UI under Pending '
+      'Actions, and you cannot confirm it for them. Present the proposed '
+      'new/replacement plan to the student and tell them to confirm it in the '
+      'Planner. Do NOT say the plan was created yet. For create_plan replacing '
+      'an active plan, the arguments must also carry replaceExisting=true. '
+      'modify_plan and add_subject_to_plan also never change the plan on '
+      'their first call: they return requiresConfirmation=true and a '
+      'confirmationToken. Present the proposed pace/duration/subject change '
+      'to the student and ask them to explicitly confirm; only after the '
+      'student agrees, call the same tool again with the same arguments plus '
+      'the confirmationToken.';
 
   String _mentorSystemPrompt() {
     final l10n = lookupAppLocalizations(Locale(_localeName));

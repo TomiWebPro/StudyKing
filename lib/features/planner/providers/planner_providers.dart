@@ -484,7 +484,12 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     try {
       final successResult = await _service.acceptPendingAction(actionId);
       await loadPendingActions();
-      if (successResult.data ?? false) {
+      if (successResult.isFailure) {
+        // Surface why the confirmation was refused (e.g. the active plan
+        // changed since the proposal) instead of a generic failure.
+        state = state.copyWith(
+            error: successResult.error ?? l10n.failedToExecuteAction);
+      } else if (successResult.data ?? false) {
         state = state.copyWith(successMessage: l10n.actionAccepted);
       } else {
         state = state.copyWith(error: l10n.failedToExecuteAction);

@@ -5552,6 +5552,24 @@ abstract class AppLocalizations {
   /// **'Plan adjustment suggested'**
   String get planAdjustmentTitle;
 
+  /// Action title for a mentor-proposed study plan awaiting UI confirmation
+  ///
+  /// In en, this message translates to:
+  /// **'Create study plan'**
+  String get createPlanActionTitle;
+
+  /// Details of a mentor-proposed study plan in the pending actions list
+  ///
+  /// In en, this message translates to:
+  /// **'A {days}-day plan for {course}'**
+  String createPlanActionDetail(String course, int days);
+
+  /// Rejection shown when the active plan differs from the one a pending action was proposed against
+  ///
+  /// In en, this message translates to:
+  /// **'The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.'**
+  String get planChangedSinceProposal;
+
   /// Fallback action title
   ///
   /// In en, this message translates to:
