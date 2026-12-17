@@ -1577,6 +1577,19 @@ class DataBackupService {
     }
   }
 
+  /// Opens [name] with the exact type [HiveInitializer.visitBoxes] declares.
+  ///
+  /// The box->type registry has one source of truth: `visitBoxes`. A second
+  /// copy here is how a box silently dropped out of backup/restore (#974,
+  /// #2392). Returns null when [name] is not a known box.
+  static _BackupBox<dynamic>? _openTypedBox(String name) {
+    _BackupBox<dynamic>? result;
+    HiveInitializer.visitBoxes(<T>(String boxName) {
+      if (boxName == name) result = _BackupBox<T>(Hive.box<T>(name));
+    });
+    return result;
+  }
+
   _BackupBox<dynamic> _openBackupBox(String name) {
     try {
       return _BackupBox(
@@ -1584,69 +1597,9 @@ class DataBackupService {
         contract: _dynamicBoxContracts[name],
       );
     } on HiveError catch (e) {
-      // Hive requires the exact declared type for boxes opened by repositories.
-      final typed = switch (name) {
-        HiveBoxNames.planContext => _BackupBox(Hive.box<String>(name)),
-        HiveBoxNames.masteryImprovementMetrics => _BackupBox(Hive.box<MasteryImprovementMetric>(name)),
-        HiveBoxNames.attempts => _BackupBox(Hive.box<StudentAttempt>(name)),
-        HiveBoxNames.badges => _BackupBox(Hive.box<BadgeModel>(name)),
-        HiveBoxNames.conversations => _BackupBox(
-          Hive.box<ConversationMessage>(name),
-        ),
-        HiveBoxNames.engagementNudges => _BackupBox(
-          Hive.box<EngagementNudgeModel>(name),
-        ),
-        HiveBoxNames.focusSessions => _BackupBox(Hive.box<String>(name)),
-        HiveBoxNames.learningPlans => _BackupBox(
-          Hive.box<PersonalLearningPlan>(name),
-        ),
-        HiveBoxNames.learningPreferences => _BackupBox(
-          Hive.box<LearningPreference>(name),
-        ),
-        HiveBoxNames.lessonFeedback => _BackupBox(
-          Hive.box<LessonFeedbackModel>(name),
-        ),
-        HiveBoxNames.lessonRecaps => _BackupBox(
-          Hive.box<LessonRecapModel>(name),
-        ),
-        HiveBoxNames.lessons => _BackupBox(Hive.box<Lesson>(name)),
-        HiveBoxNames.masteryStates => _BackupBox(Hive.box<MasteryState>(name)),
-        HiveBoxNames.pendingActions => _BackupBox(
-          Hive.box<PendingActionModel>(name),
-        ),
-        HiveBoxNames.planAdherence => _BackupBox(
-          Hive.box<PlanAdherenceModel>(name),
-        ),
-        HiveBoxNames.planAdvisorSuggestions => _BackupBox(
-          Hive.box<PlanAdvisorSuggestionModel>(name),
-        ),
-        HiveBoxNames.questionEvaluations => _BackupBox(
-          Hive.box<QuestionEvaluation>(name),
-        ),
-        HiveBoxNames.questionMasteryStates => _BackupBox(
-          Hive.box<QuestionMasteryState>(name),
-        ),
-        HiveBoxNames.questions => _BackupBox(Hive.box<Question>(name)),
-        HiveBoxNames.roadmaps => _BackupBox(Hive.box<RoadmapModel>(name)),
-        HiveBoxNames.webScraperCache ||
-        HiveBoxNames.llmResponseCache => _BackupBox(Hive.box<Map>(name)),
-        HiveBoxNames.sessions => _BackupBox(Hive.box<String>(name)),
-        HiveBoxNames.sessionsTyped => _BackupBox(Hive.box<Session>(name)),
-        HiveBoxNames.sources => _BackupBox(Hive.box<Source>(name)),
-        HiveBoxNames.studentAvailability => _BackupBox(
-          Hive.box<StudentAvailabilityModel>(name),
-        ),
-        HiveBoxNames.subjects => _BackupBox(Hive.box<Subject>(name)),
-        HiveBoxNames.topicDependencies => _BackupBox(
-          Hive.box<TopicDependency>(name),
-        ),
-        HiveBoxNames.topics => _BackupBox(Hive.box<Topic>(name)),
-        HiveBoxNames.tutorSessions => _BackupBox(Hive.box<TutorSession>(name)),
-        HiveBoxNames.flashcards => _BackupBox(Hive.box<Flashcard>(name)),
-        HiveBoxNames.studyGuides => _BackupBox(Hive.box<StudyGuide>(name)),
-        HiveBoxNames.conceptMaps => _BackupBox(Hive.box<ConceptMap>(name)),
-        _ => null,
-      };
+      // Hive requires the exact declared type for boxes opened by
+      // repositories; ask the shared registry which type that is.
+      final typed = _openTypedBox(name);
       if (typed != null) return typed;
       _logger.w('Could not open backup box $name', e);
       rethrow;
