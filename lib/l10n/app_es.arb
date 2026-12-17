@@ -4593,6 +4593,10 @@
   "@weeklyDigestDescription": {
     "description": "Settings toggle description for the weekly accountability digest"
   },
+  "foregroundDeliveryNotice": "Los avisos y resúmenes se ejecutan mientras StudyKing está abierto y se ponen al día la próxima vez que lo abra. Solo el recordatorio diario y las alarmas de lecciones los programa el sistema, por lo que siguen funcionando con la aplicación cerrada.",
+  "@foregroundDeliveryNotice": {
+    "description": "Caption in notification settings disclosing that proactive nudges are delivered in the foreground only"
+  },
   "notificationTimeToReviewBody": "Han pasado {days} días desde que practicó \"{topic}\".",
   "@notificationTimeToReviewBody": {
     "description": "Body for the revision reminder notification",

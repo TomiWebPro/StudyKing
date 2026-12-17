@@ -3540,6 +3540,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'A weekly summary of your study time, accuracy, weak areas, and badges.';
 
   @override
+  String get foregroundDeliveryNotice =>
+      'Nudges and digests run while StudyKing is open and catch up when you next launch it. Only the daily reminder and lesson alarms are scheduled with the system, so they still fire while the app is closed.';
+
+  @override
   String notificationTimeToReviewBody(int days, String topic) {
     return 'It\'s been $days days since you practiced \"$topic\".';
   }

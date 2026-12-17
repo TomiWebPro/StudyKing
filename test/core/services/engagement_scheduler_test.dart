@@ -32,6 +32,8 @@ import 'package:studyking/features/questions/data/repositories/question_reposito
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
+import 'package:timezone/data/latest.dart' as tz_data;
+import 'package:timezone/timezone.dart' as tz;
 
 class _FakeAttemptRepo extends AttemptRepository {
   @override
@@ -119,6 +121,14 @@ class _FakeNudgeRepository extends EngagementNudgeRepository {
   }
 
   List<EngagementNudgeModel> get storedNudges => _nudgesById.values.toList();
+}
+
+/// Adherence repository whose box open always fails, used to verify the
+/// scheduler surfaces (instead of discards) the init Result (#1578).
+class _FailingInitAdherenceRepo extends PlanAdherenceRepository {
+  @override
+  Future<Result<void>> init() async =>
+      Result.failure('simulated adherence box open failure');
 }
 
 class _FakeAdherenceRepo extends PlanAdherenceRepository {
@@ -554,10 +564,23 @@ class _OverworkTracker extends StudyProgressTracker {
 /// schedule/cancel calls instead of touching the platform
 /// channel, used to verify the alarm sync wiring.
 class _RecordingNotificationService extends NotificationService {
-  final List<({int id, int hour, int minute, String? payload})>
+  final List<({int id, int hour, int minute, String? payload, String? zoneId})>
       dailyReminders = [];
   final List<int> cancelledIds = [];
   int initCount = 0;
+
+  /// Zone reported by [resolveLocalLocation]; mutable so a test can
+  /// simulate the device zone changing while the app is running (#1576).
+  String zoneId = 'UTC';
+  bool failZoneResolution = false;
+
+  @override
+  Future<Result<tz.Location>> resolveLocalLocation() async {
+    if (failZoneResolution) {
+      return Result.failure('simulated zone resolution failure');
+    }
+    return Result.success(zoneId == 'UTC' ? tz.UTC : tz.getLocation(zoneId));
+  }
 
   @override
   Future<Result<void>> init({Function(String?)? onNotificationTap}) async {
@@ -572,10 +595,15 @@ class _RecordingNotificationService extends NotificationService {
     required String body,
     required TimeOfDay remindAt,
     String? payload,
+    tz.Location? location,
   }) async {
-    dailyReminders.add(
-      (id: id, hour: remindAt.hour, minute: remindAt.minute, payload: payload),
-    );
+    dailyReminders.add((
+      id: id,
+      hour: remindAt.hour,
+      minute: remindAt.minute,
+      payload: payload,
+      zoneId: location?.name,
+    ));
     return Result.success(null);
   }
 
@@ -590,7 +618,7 @@ class _RecordingNotificationService extends NotificationService {
 /// released, used to verify a failed sync is retried on the next update
 /// instead of being cached as applied.
 class _FlakyDailyReminderNotificationService extends NotificationService {
-  final List<({int id, int hour, int minute, String? payload})>
+  final List<({int id, int hour, int minute, String? payload, String? zoneId})>
       dailyReminders = [];
   final List<int> cancelledIds = [];
   bool failArms = true;
@@ -608,11 +636,16 @@ class _FlakyDailyReminderNotificationService extends NotificationService {
     required String body,
     required TimeOfDay remindAt,
     String? payload,
+    tz.Location? location,
   }) async {
     if (failArms) return Result.failure('simulated arm failure');
-    dailyReminders.add(
-      (id: id, hour: remindAt.hour, minute: remindAt.minute, payload: payload),
-    );
+    dailyReminders.add((
+      id: id,
+      hour: remindAt.hour,
+      minute: remindAt.minute,
+      payload: payload,
+      zoneId: location?.name,
+    ));
     return Result.success(null);
   }
 
@@ -764,6 +797,38 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 300));
 
         expect(recording.lessonReminders, isEmpty);
+      });
+    });
+
+    group('init Result propagation (#1578)', () {
+      EngagementScheduler failingAdherenceScheduler() {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: _FakeNotificationService(),
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FailingInitAdherenceRepo(),
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test('a failed adherence box open is reported as an init failure',
+          () async {
+        final s = failingAdherenceScheduler();
+
+        final result = await s.init();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('simulated adherence box open failure'));
+        // A failed init must not leave the scheduler claiming to be ready.
+        expect(s.isInitialized, isFalse);
+        s.dispose();
       });
     });
 
@@ -2768,6 +2833,61 @@ void main() {
 
         expect(notif.cancelledIds, [NotificationIds.dailyReminder]);
         expect(notif.dailyReminders, isEmpty);
+      });
+
+      setUpAll(() {
+        tz_data.initializeTimeZones();
+      });
+
+      test('a timezone change re-arms the alarm in the new zone (#1576)',
+          () async {
+        final notif = _RecordingNotificationService();
+        final scheduler = reminderScheduler(notif);
+        final settings = SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 9,
+          dailyReminderMinute: 0,
+        );
+
+        await scheduler.updateSettings(settings);
+        expect(notif.dailyReminders, hasLength(1));
+        expect(notif.dailyReminders.single.zoneId, 'UTC');
+
+        // Same wall-clock time, new zone: the recurring alarm is bound to
+        // the zone it was armed in, so it must be re-armed.
+        notif.zoneId = 'America/New_York';
+        await scheduler.updateSettings(settings);
+
+        expect(notif.dailyReminders, hasLength(2));
+        expect(notif.dailyReminders.last.zoneId, 'America/New_York');
+        expect(notif.dailyReminders.last.hour, 9);
+        expect(notif.dailyReminders.last.minute, 0);
+
+        // Unrelated settings updates do not re-arm again.
+        await scheduler.updateSettings(settings.copyWith(fontSize: 18));
+        expect(notif.dailyReminders, hasLength(2));
+      });
+
+      test('a failed zone lookup leaves the armed alarm untouched (#1576)',
+          () async {
+        final notif = _RecordingNotificationService();
+        final scheduler = reminderScheduler(notif);
+        final settings = SettingsBox(
+          dailyReminderEnabled: true,
+          dailyReminderHour: 9,
+          dailyReminderMinute: 0,
+        );
+        await scheduler.updateSettings(settings);
+        expect(notif.dailyReminders, hasLength(1));
+
+        notif.failZoneResolution = true;
+        await scheduler.updateSettings(settings.copyWith(fontSize: 18));
+
+        // The spec stays at the last successfully applied zone, so the next
+        // successful lookup with an unchanged zone does not re-arm.
+        notif.failZoneResolution = false;
+        await scheduler.updateSettings(settings.copyWith(fontSize: 19));
+        expect(notif.dailyReminders, hasLength(1));
       });
 
       test('re-applying the same reminder settings does not re-register the alarm',

@@ -757,6 +757,11 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       // Catch up the daily nudge batch when the app returns to the
       // foreground after the check time on a day it has not run yet.
       _engagementScheduler?.runDailyCheckCatchUpIfDue();
+      // Re-apply the settings so a timezone change while the app was
+      // running re-arms the daily reminder in the new zone (#1576). The
+      // applied-spec dedupe keeps this a no-op when nothing changed.
+      final settings = ref.read(settingsProvider);
+      unawaited(_engagementScheduler?.updateSettings(settings));
     }
   }
 

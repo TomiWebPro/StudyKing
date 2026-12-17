@@ -265,6 +265,31 @@ void main() {
         );
       });
 
+      test('arms the alarm in the caller-provided zone (#1576)', () async {
+        final service = serviceWithLocalizations();
+        final newYork = tz.getLocation('America/New_York');
+
+        final result = await service.showDailyReminder(
+          id: 4,
+          title: 'T',
+          body: 'B',
+          remindAt: const TimeOfDay(hour: 9, minute: 30),
+          location: newYork,
+        );
+
+        expect(result.isSuccess, isTrue);
+        final args = notificationCalls
+            .singleWhere((c) => c.method == 'zonedSchedule')
+            .arguments as Map<Object?, Object?>;
+        // The pinned zone wins over the device zone (Europe/Berlin in the
+        // mocked platform channel), so the armed alarm matches the spec the
+        // scheduler recorded.
+        expect(args['timeZoneName'], 'America/New_York');
+        final scheduled = DateTime.parse(args['scheduledDateTime'] as String);
+        expect(scheduled.hour, 9);
+        expect(scheduled.minute, 30);
+      });
+
       test('falls back to the daily interval when zonedSchedule is '
           'unsupported', () async {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -369,6 +394,34 @@ void main() {
         expect(next.hour, 9);
         expect(next.minute, 0);
         expect(next.timeZoneOffset, const Duration(hours: -5)); // EST
+      });
+
+      test('normalizes a non-existent wall-clock time across the '
+          'spring-forward gap', () {
+        // 02:30 does not exist in New York on 2026-03-08; the occurrence
+        // helper must still return a real instant on that day.
+        final now = tz.TZDateTime(newYork, 2026, 3, 8, 1, 0);
+        final next = NotificationService.nextDailyOccurrence(
+          now,
+          const TimeOfDay(hour: 2, minute: 30),
+        );
+        expect(next.day, 8);
+        expect(next.hour, 3);
+        expect(next.minute, 30);
+        expect(next.timeZoneOffset, const Duration(hours: -4)); // EDT
+      });
+
+      test('resolves an ambiguous fall-back time to its first occurrence', () {
+        // 01:30 happens twice in New York on 2026-11-01.
+        final now = tz.TZDateTime(newYork, 2026, 11, 1, 0, 30);
+        final next = NotificationService.nextDailyOccurrence(
+          now,
+          const TimeOfDay(hour: 1, minute: 30),
+        );
+        expect(next.day, 1);
+        expect(next.hour, 1);
+        expect(next.minute, 30);
+        expect(next.timeZoneOffset, const Duration(hours: -4)); // first, EDT
       });
 
       test('preserves the chosen minutes of the time-of-day', () {

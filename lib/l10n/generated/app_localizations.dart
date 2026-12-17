@@ -5942,6 +5942,12 @@ abstract class AppLocalizations {
   /// **'A weekly summary of your study time, accuracy, weak areas, and badges.'**
   String get weeklyDigestDescription;
 
+  /// Caption in notification settings disclosing that proactive nudges are delivered in the foreground only
+  ///
+  /// In en, this message translates to:
+  /// **'Nudges and digests run while StudyKing is open and catch up when you next launch it. Only the daily reminder and lesson alarms are scheduled with the system, so they still fire while the app is closed.'**
+  String get foregroundDeliveryNotice;
+
   /// Body of revision reminder notification
   ///
   /// In en, this message translates to:

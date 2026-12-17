@@ -166,6 +166,7 @@ class FakeRoadmapRepository extends RoadmapRepository {
 class FakeSessionRepository extends SessionRepository {
   final Map<String, Session> _sessions = {};
   bool throwOnGet = false;
+  bool returnFailureOnGet = false;
   bool throwOnSave = false;
   bool throwOnGetAll = false;
   bool returnFailureOnGetAll = false;
@@ -191,6 +192,7 @@ class FakeSessionRepository extends SessionRepository {
   @override
   Future<Result<Session?>> get(String id) async {
     if (throwOnGet) throw Exception('get session error');
+    if (returnFailureOnGet) return Result.failure('get session failure');
     return Result.success(_sessions[id]);
   }
 
@@ -535,6 +537,7 @@ class RecordingNotificationService extends NotificationService {
   final List<({String sessionId, String lessonTitle, DateTime startTime})>
       scheduled = [];
   final List<String> cancelled = [];
+  bool failCancels = false;
 
   @override
   Future<Result<int>> scheduleLessonReminder({
@@ -550,6 +553,9 @@ class RecordingNotificationService extends NotificationService {
 
   @override
   Future<Result<void>> cancelLessonReminder(String sessionId) async {
+    if (failCancels) {
+      return Result.failure('simulated lesson reminder cancel failure');
+    }
     cancelled.add(sessionId);
     return Result.success(null);
   }
