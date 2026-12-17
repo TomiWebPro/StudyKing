@@ -88,6 +88,12 @@ class DataBackupService {
   /// typed; without this tag restore cannot tell them apart.
   static const backupRecordTypeKey = '_backupRecordType';
 
+  /// Settings-box keys holding auto-backup bookkeeping. They are left out of
+  /// automatic backups so restoring one cannot resurrect a stale backup
+  /// date/path.
+  static const lastAutoBackupDateKey = 'lastAutoBackupDate';
+  static const lastAutoBackupPathKey = 'lastAutoBackupPath';
+
   /// Tag value for records holding a [SettingsBox] payload.
   static const settingsBoxRecordType = 'SettingsBox';
 
@@ -152,6 +158,30 @@ class DataBackupService {
       }
       if (records.isNotEmpty) data[boxName] = records;
     }
+    return data;
+  }
+
+  /// Box data for an automatic backup.
+  ///
+  /// The settings box is included: since API keys moved to secure storage it
+  /// holds the user's preferences (theme, font size, reminder toggles, SR
+  /// config, prep budget, ...), and excluding it meant a disaster restore
+  /// silently reset all of them (#1568). Only the auto-backup bookkeeping
+  /// keys and legacy API-key leftovers are stripped.
+  Map<String, List<Map<String, dynamic>>> collectAutoBackupBoxData() {
+    final data = collectAllBoxData();
+    final settingsRecords = data[HiveBoxNames.settings];
+    if (settingsRecords == null) return data;
+    bool isExcluded(dynamic key) =>
+        key == lastAutoBackupDateKey ||
+        key == lastAutoBackupPathKey ||
+        key == 'apiKey' ||
+        key == 'backupApiKey' ||
+        (key is String && key.startsWith('apiKey_'));
+    settingsRecords.removeWhere(
+      (record) => isExcluded(record['_backupKey']),
+    );
+    if (settingsRecords.isEmpty) data.remove(HiveBoxNames.settings);
     return data;
   }
 

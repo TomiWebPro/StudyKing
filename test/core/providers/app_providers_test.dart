@@ -11,6 +11,7 @@ import 'package:studyking/core/providers/study_progress_provider.dart'
 import 'package:studyking/core/services/badge_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart'
     show StudyProgressTracker;
+import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart'
     show AttemptRepository;
 import 'package:studyking/core/data/models/student_attempt_model.dart'
@@ -231,6 +232,36 @@ void main() {
         container.read(engagementSchedulerConfigProvider).studentId,
         equals(EngagementSchedulerConfig.fallbackStudentId),
       );
+    });
+  });
+
+  group('engagementSchedulerProvider (#1551)', () {
+    EngagementScheduler buildScheduler() => EngagementScheduler(
+          tracker: StudyProgressTracker(
+            attemptRepo: _FakeAttemptRepository(),
+            l10n: AppLocalizationsEn(),
+          ),
+          masteryService: MasteryGraphService(),
+          notificationService: _FakeNotificationService(),
+          l10n: AppLocalizationsEn(),
+        );
+
+    test(
+        'behavioral: reuses the startup-owned scheduler instead of building a second one',
+        () {
+      final scheduler = buildScheduler();
+      installStartupEngagementScheduler(scheduler);
+      addTearDown(() {
+        clearStartupEngagementScheduler();
+        scheduler.dispose();
+      });
+
+      final container = ProviderContainer();
+      expect(container.read(engagementSchedulerProvider), same(scheduler));
+      // Ownership stays with the app lifecycle: disposing the provider scope
+      // must not dispose the scheduler that runs the timers.
+      container.dispose();
+      expect(scheduler.isDisposed, isFalse);
     });
   });
 

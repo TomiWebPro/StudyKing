@@ -79,7 +79,41 @@ final engagementSchedulerConfigProvider =
   );
 });
 
+/// The single [EngagementScheduler] owned by the startup sequence.
+///
+/// Startup has to build the scheduler before any provider is readable: it
+/// needs the freshly opened database and the persisted student id. Widgets
+/// (the settings screen's "Check nudges now", the shell's localization and
+/// settings pushes) read the scheduler back through
+/// [engagementSchedulerProvider], so this holder is the one hand-off point.
+/// Without it two schedulers ran with separate timers, dedupe state and
+/// notification-id counters (#1551).
+EngagementScheduler? _startupEngagementScheduler;
+
+/// The startup-owned scheduler, or null before startup installed one.
+EngagementScheduler? get startupEngagementScheduler =>
+    _startupEngagementScheduler;
+
+/// Installs the startup-owned scheduler; [engagementSchedulerProvider]
+/// returns it instead of building a second instance. Disposal stays with the
+/// app lifecycle that installed it.
+void installStartupEngagementScheduler(EngagementScheduler scheduler) {
+  _startupEngagementScheduler = scheduler;
+}
+
+/// Drops the holder on app teardown (after the owner disposed the scheduler).
+void clearStartupEngagementScheduler() {
+  _startupEngagementScheduler = null;
+}
+
 final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
+  // Reuse the startup instance when it exists: it owns the timers and has the
+  // loaded settings box, so notification toggles are honored by the instance
+  // that actually fires and a manual check cannot duplicate its reminders.
+  final startupScheduler = _startupEngagementScheduler;
+  if (startupScheduler != null) return startupScheduler;
+
+  // Fallback for widget tests and early reads that run without a started app.
   final l10n = ref.watch(l10nProvider);
   final defaultL10n = l10n ?? ((){
     _appProvidersLogger.w('l10nProvider returned null for engagementSchedulerProvider, using English fallback');

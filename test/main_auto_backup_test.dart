@@ -18,7 +18,22 @@ class _FakeBackupService extends DataBackupService {
           {'id': 'subject-1'},
         ],
         HiveBoxNames.settings: [
-          {'id': 'settings-record'},
+          {
+            '_backupKey': 'settings',
+            'themeMode': 1,
+            DataBackupService.backupRecordTypeKey:
+                DataBackupService.settingsBoxRecordType,
+          },
+          {'_backupKey': 'prepBudgetCaps', 'pdf_ingestion': 500},
+          {
+            '_backupKey': DataBackupService.lastAutoBackupDateKey,
+            '_backupValue': '2026-01-01T00:00:00.000',
+          },
+          {
+            '_backupKey': DataBackupService.lastAutoBackupPathKey,
+            '_backupValue': '/old/backup.skbak',
+          },
+          {'_backupKey': 'apiKey', '_backupValue': 'legacy-secret'},
         ],
       };
 
@@ -53,7 +68,7 @@ void main() {
     await Hive.deleteBoxFromDisk(HiveBoxNames.settings);
   });
 
-  group('runAutoBackupCheck (#2526)', () {
+  group('runAutoBackupCheck (#2526, #1568)', () {
     test('runs one export and records the date when no backup ever ran',
         () async {
       await settingsBox.put('autoBackupIntervalDays', 1);
@@ -65,19 +80,40 @@ void main() {
 
       expect(backupService.exportCalls, 1);
       expect(backupService.lastOutputDir, 'persistent');
-      // The settings box itself is never exported.
+      // Preferences travel with the backup, only bookkeeping/legacy secrets
+      // are stripped (#1568).
+      final settingsRecords =
+          backupService.lastBoxData![HiveBoxNames.settings]!;
+      final exportedKeys =
+          settingsRecords.map((record) => record['_backupKey']).toSet();
+      expect(exportedKeys, contains('settings'));
+      expect(exportedKeys, contains('prepBudgetCaps'));
       expect(
-        backupService.lastBoxData!.containsKey(HiveBoxNames.settings),
-        isFalse,
+        exportedKeys,
+        isNot(contains(DataBackupService.lastAutoBackupDateKey)),
       );
-      expect(settingsBox.get('lastAutoBackupDate'), isNotEmpty);
-      expect(settingsBox.get('lastAutoBackupPath'), '/tmp/auto_backup.skbak');
+      expect(
+        exportedKeys,
+        isNot(contains(DataBackupService.lastAutoBackupPathKey)),
+      );
+      expect(exportedKeys, isNot(contains('apiKey')));
+      expect(
+        settingsBox.get(DataBackupService.lastAutoBackupDateKey),
+        isNotEmpty,
+      );
+      expect(
+        settingsBox.get(DataBackupService.lastAutoBackupPathKey),
+        '/tmp/auto_backup.skbak',
+      );
     });
 
     test('treats an unreadable date as due instead of skipping forever',
         () async {
       await settingsBox.put('autoBackupIntervalDays', 1);
-      await settingsBox.put('lastAutoBackupDate', 'not-a-date');
+      await settingsBox.put(
+        DataBackupService.lastAutoBackupDateKey,
+        'not-a-date',
+      );
 
       await runAutoBackupCheck(
         settingsBox: settingsBox,
@@ -85,13 +121,16 @@ void main() {
       );
 
       expect(backupService.exportCalls, 1);
-      expect(settingsBox.get('lastAutoBackupDate'), isNotEmpty);
+      expect(
+        settingsBox.get(DataBackupService.lastAutoBackupDateKey),
+        isNotEmpty,
+      );
     });
 
     test('does not export while the interval has not elapsed', () async {
       await settingsBox.put('autoBackupIntervalDays', 7);
       await settingsBox.put(
-        'lastAutoBackupDate',
+        DataBackupService.lastAutoBackupDateKey,
         DateTime.now().toIso8601String(),
       );
 
@@ -106,7 +145,7 @@ void main() {
     test('exports once the interval has elapsed', () async {
       await settingsBox.put('autoBackupIntervalDays', 7);
       await settingsBox.put(
-        'lastAutoBackupDate',
+        DataBackupService.lastAutoBackupDateKey,
         DateTime.now().subtract(const Duration(days: 8)).toIso8601String(),
       );
 
@@ -127,7 +166,10 @@ void main() {
       );
 
       expect(backupService.exportCalls, 0);
-      expect(settingsBox.get('lastAutoBackupDate'), isNull);
+      expect(
+        settingsBox.get(DataBackupService.lastAutoBackupDateKey),
+        isNull,
+      );
     });
 
     test('keeps the date unset after a failed export so the next check retries',
@@ -141,7 +183,10 @@ void main() {
       );
 
       expect(backupService.exportCalls, 1);
-      expect(settingsBox.get('lastAutoBackupDate'), isNull);
+      expect(
+        settingsBox.get(DataBackupService.lastAutoBackupDateKey),
+        isNull,
+      );
 
       // The retry is due immediately and succeeds this time.
       backupService.shouldFail = false;
@@ -151,7 +196,10 @@ void main() {
       );
 
       expect(backupService.exportCalls, 2);
-      expect(settingsBox.get('lastAutoBackupDate'), isNotEmpty);
+      expect(
+        settingsBox.get(DataBackupService.lastAutoBackupDateKey),
+        isNotEmpty,
+      );
     });
   });
 }
