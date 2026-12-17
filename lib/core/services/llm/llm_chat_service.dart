@@ -172,7 +172,11 @@ class _ProviderHttpError implements Exception {
   final int statusCode;
   final String message;
 
-  const _ProviderHttpError(this.statusCode, this.message);
+  /// Server-provided `Retry-After` delay for rate limits (#1412), when the
+  /// response carried a parseable header.
+  final Duration? retryAfter;
+
+  const _ProviderHttpError(this.statusCode, this.message, {this.retryAfter});
 
   @override
   String toString() => message;
@@ -271,6 +275,14 @@ class LlmService {
 
   bool get wasThrottleActive => _lastThrottleWasActive;
 
+  /// Whether the most recently completed [chatStream] call ended because the
+  /// provider reported a length limit (`finish_reason`/`done_reason` =
+  /// `length`) (#1410). Such an answer is truncated: it is never cached and
+  /// callers can distinguish it from a complete answer with this flag.
+  bool _reachedLengthLimit = false;
+
+  bool get reachedLengthLimit => _reachedLengthLimit;
+
   LlmService({
     required this.config,
     http.Client? httpClient,
@@ -344,6 +356,28 @@ class LlmService {
     throw _ProviderHttpError(0, '$providerName stream error: $detail');
   }
 
+  /// Handles a provider-reported stream termination reason (#1410).
+  ///
+  /// `content_filter` means the provider cut the answer off: that is a failed
+  /// call (never a success, never cached), so throw a non-retryable
+  /// [_ProviderHttpError]. `length` means the answer is truncated: record the
+  /// condition so [chatStream] skips the cache write and callers can detect
+  /// it via [reachedLengthLimit].
+  void _handleFinishReason(String? finishReason) {
+    if (finishReason == null) return;
+    if (finishReason == 'content_filter') {
+      _logger.w('LLM stream stopped by provider content filter.');
+      throw const _ProviderHttpError(
+        400,
+        'The provider stopped the response because of its content filter.',
+      );
+    }
+    if (finishReason == 'length') {
+      _reachedLengthLimit = true;
+      _logger.w('LLM stream hit the length limit; answer is truncated.');
+    }
+  }
+
   /// Enforce minimum interval between calls (B3) using token-bucket per-user
   Future<void> _throttle() async {
     final now = _callClock.elapsed;
@@ -376,6 +410,9 @@ class LlmService {
   /// worth retrying (5xx, timeout, connection failure).
   /// Extracted from the inline checks that previously lived in
   /// [_streamWithFallback] and [_callWithFallback] (B5 retry-with-backoff).
+  /// Prefer [_isRetryableStatusCode] whenever the HTTP status is known: this
+  /// string matcher cannot see a 429 whose display text says nothing about
+  /// the status (#1412).
   static bool _isTransientError(String errorStr) {
     return RegExp(r'\bHTTP 5\d{2}\b').hasMatch(errorStr) ||
         errorStr.contains('TimeoutException') ||
@@ -384,6 +421,35 @@ class LlmService {
         errorStr.contains('SocketException') ||
         errorStr.contains('ClientException');
   }
+
+  /// Status-code based retry classification (#1412): 429 (rate limit) is
+  /// the canonical transient error alongside 5xx.
+  static bool _isRetryableStatusCode(int statusCode) =>
+      statusCode == 429 || (statusCode >= 500 && statusCode <= 599);
+
+  /// Parses a `Retry-After` header (delta-seconds or HTTP-date) into a delay
+  /// (#1412). Returns null when absent or unparseable so callers fall back to
+  /// exponential backoff.
+  static Duration? _parseRetryAfter(String? value) {
+    if (value == null) return null;
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return null;
+    final seconds = int.tryParse(trimmed);
+    if (seconds != null) return Duration(seconds: seconds);
+    try {
+      final retryAt = DateTime.parse(trimmed);
+      final delay = retryAt.difference(DateTime.now());
+      return delay.isNegative ? Duration.zero : delay;
+    } catch (e) {
+      _logger.w('Ignoring unparseable Retry-After header: $trimmed', e);
+      return null;
+    }
+  }
+
+  /// Retry delay for a failed attempt: the server's `Retry-After` when it
+  /// provided one, otherwise exponential backoff (#1412).
+  Duration _retryDelay(int retryIndex, Duration? retryAfter) =>
+      retryAfter ?? _computeBackoffDelay(retryIndex);
 
   /// Computes the exponential backoff delay for the [retryIndex]-th retry
   /// (0-based). With defaults [LlmRetryConfig.defaultInitialDelay] of 1s and
@@ -457,8 +523,10 @@ class LlmService {
         // Portal cancel (#728): never retry or fail over to backup.
         if (e is _LlmTaskCancelled) rethrow;
         final errorStr = e.toString();
+        // Prefer the typed status code when available: 429 is retryable even
+        // though its display text never mentions the status (#1412).
         final isTransient = e is _ProviderHttpError
-            ? e.statusCode >= 500 && e.statusCode <= 599
+            ? _isRetryableStatusCode(e.statusCode)
             : _isTransientError(errorStr);
 
         // Non-transient errors (auth, quota, model-not-found) are not retried.
@@ -501,8 +569,12 @@ class LlmService {
           rethrow;
         }
 
-        // Backoff delay before the next retry attempt.
-        final delay = _computeBackoffDelay(retryCount);
+        // Backoff delay before the next retry attempt (honouring a
+        // server-provided Retry-After, #1412).
+        final delay = _retryDelay(
+          retryCount,
+          e is _ProviderHttpError ? e.retryAfter : null,
+        );
         _logger.d(
           'Retrying stream after transient error (retry ${retryCount + 1}/${_retryConfig.maxAttempts}, '
           'delay: ${delay.inMilliseconds}ms, error: $errorStr)',
@@ -552,16 +624,23 @@ class LlmService {
     // also reflected in ConversationManager.totalTokensUsed.
     backupService.onTokenUsage = onTokenUsage;
     backupService.setStudentId(_studentId);
-    yield* backupService.chatStream(
-      message: message,
-      modelId: resolvedModelId,
-      systemPrompt: systemPrompt,
-      memory: memory,
-      history: history,
-      feature: feature,
-      taskType: taskType,
-      sessionId: sessionId,
-    );
+    try {
+      yield* backupService.chatStream(
+        message: message,
+        modelId: resolvedModelId,
+        systemPrompt: systemPrompt,
+        memory: memory,
+        history: history,
+        feature: feature,
+        taskType: taskType,
+        sessionId: sessionId,
+      );
+    } finally {
+      // Surface a truncated backup answer through the primary service too
+      // (#1410), so callers reading [reachedLengthLimit] see it regardless
+      // of which provider produced the stream.
+      if (backupService.reachedLengthLimit) _reachedLengthLimit = true;
+    }
   }
 
   /// Non-streaming fallback (B4) with retry-with-backoff (B5).
@@ -594,11 +673,16 @@ class LlmService {
     primaryCall,
     void Function()? onFallback,
   }) async {
-    Result<String> result;
     var retryCount = 0;
 
     // Retry loop: attempt the primary call, retry on transient errors.
     while (true) {
+      Result<String> result;
+      // Typed status/Retry-After are only available when the provider threw
+      // a [_ProviderHttpError] (#1412); the display string alone cannot
+      // distinguish a 429 from a permanent failure.
+      int? httpStatus;
+      Duration? retryAfter;
       try {
         result = await primaryCall(
           message: message,
@@ -616,6 +700,10 @@ class LlmService {
         if (e is _LlmTaskCancelled) {
           return Result.failure(e.toString());
         }
+        if (e is _ProviderHttpError) {
+          httpStatus = e.statusCode;
+          retryAfter = e.retryAfter;
+        }
         // Convert thrown exceptions (e.g. TimeoutException, SocketException)
         // to Result.failure for uniform retry / failover handling.
         result = Result.failure(e.toString());
@@ -628,9 +716,18 @@ class LlmService {
 
       final errorStr = result.error ?? '';
 
-      // Non-transient errors (401, 403, 404, 429, model not found, etc.)
+      // Prefer the status code when known, otherwise fall back to the
+      // string classifier for timeouts/socket errors.
+      final bool isTransient;
+      if (httpStatus != null && httpStatus > 0) {
+        isTransient = _isRetryableStatusCode(httpStatus);
+      } else {
+        isTransient = _isTransientError(errorStr);
+      }
+
+      // Non-transient errors (401, 403, 404, model not found, ...)
       // are not retried and not failed over.
-      if (!_isTransientError(errorStr)) {
+      if (!isTransient) {
         _logger.w('Non-transient LLM error, no retry: $errorStr');
         return result;
       }
@@ -704,8 +801,9 @@ class LlmService {
         return result;
       }
 
-      // Backoff delay before the next retry attempt.
-      final delay = _computeBackoffDelay(retryCount);
+      // Backoff delay before the next retry attempt (honouring a
+      // server-provided Retry-After, #1412).
+      final delay = _retryDelay(retryCount, retryAfter);
       _logger.d(
         'Retrying LLM call after transient error (retry ${retryCount + 1}/${_retryConfig.maxAttempts}, '
         'delay: ${delay.inMilliseconds}ms, error: $errorStr)',
@@ -802,7 +900,7 @@ class LlmService {
     final cacheMessage = _cacheInput(message, memory, history, imageDataUrl);
 
     final cached = _cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
-    if (cached != null) {
+    if (cached != null && cached.isNotEmpty) {
       _logger.w('Cache hit for feature=$feature, model=$modelId');
       return Result.success(cached);
     }
@@ -888,7 +986,9 @@ class LlmService {
     // primary model id. A fallback response is already cached by the
     // backup service under the backup model id; caching it here would
     // attribute the backup's answer to the primary model.
-    if (result.isSuccess && !usedBackup) {
+    // Empty answers are never cached (#580): they would be replayed as the
+    // canonical reply for the feature TTL.
+    if (result.isSuccess && !usedBackup && (result.data?.isNotEmpty ?? false)) {
       final ttl = _cache?.ttlForFeature(feature) ?? const Duration(minutes: 10);
       _cache?.set(
         modelId,
@@ -913,6 +1013,9 @@ class LlmService {
     String? taskType,
     String? sessionId,
   }) async* {
+    // Reset the truncation flag for this stream (#1410); it is set when the
+    // provider reports finish_reason/done_reason 'length'.
+    _reachedLengthLimit = false;
     // Mirrors chat(): keyless local providers (Ollama) stay usable without
     // a key; cloud providers still surface the setup prompt.
     if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
@@ -929,7 +1032,7 @@ class LlmService {
 
     final cacheMessage = _cacheInput(message, memory, history, null);
     final cached = _cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
-    if (cached != null) {
+    if (cached != null && cached.isNotEmpty) {
       _logger.w('Cache hit (stream) for feature=$feature, model=$modelId');
       yield cached;
       return;
@@ -1009,7 +1112,7 @@ class LlmService {
       fullContent.write(chunk);
       yield chunk;
     }
-    if (fullContent.isNotEmpty && !usedBackup) {
+    if (fullContent.isNotEmpty && !usedBackup && !_reachedLengthLimit) {
       final ttl = _cache?.ttlForFeature(feature) ?? const Duration(minutes: 10);
       _cache?.set(
         modelId,
@@ -1161,16 +1264,22 @@ class LlmService {
 
   /// Starts a streamed send raced against [cancelCompleter] (#728).
   /// On cancellation the late response (if any) is drained/closed.
+  ///
+  /// The raw send future is kept so a *timeout* (not only a cancel) also
+  /// drains the late response (#1411): otherwise the still-in-flight send
+  /// completes unlistened and leaks the connection while the retry loop
+  /// re-issues the same billable request.
   Future<http.StreamedResponse> _sendWithCancellation(
     http.BaseRequest request,
     Completer<void>? cancelCompleter,
     String taskId,
   ) async {
-    final sendFuture = _httpClient.send(request).timeout(_requestTimeout);
+    final rawSend = _httpClient.send(request);
+    final sendFuture = rawSend.timeout(_requestTimeout);
     try {
       return await _withCancellation(sendFuture, cancelCompleter, taskId);
-    } on _LlmTaskCancelled {
-      _drainLateStreamedResponse(sendFuture);
+    } catch (_) {
+      _drainLateStreamedResponse(rawSend);
       rethrow;
     }
   }
@@ -1345,9 +1454,14 @@ class LlmService {
         );
         return Result.success(content);
       }
-      final errorMsg = _errorForStatusCode(response.statusCode, 'OpenRouter');
-      _failTask(taskId, errorMsg);
-      return Result.failure(errorMsg);
+      // Throw instead of returning a failure so the retry loop keeps the
+      // typed status code (429/5xx classification, Retry-After) (#1412);
+      // _callWithFallback converts it back into a Result.failure.
+      throw _ProviderHttpError(
+        response.statusCode,
+        _errorForStatusCode(response.statusCode, 'OpenRouter'),
+        retryAfter: _parseRetryAfter(response.headers['retry-after']),
+      );
     } catch (e) {
       if (e is _LlmTaskCancelled) {
         _logger.w('LLM task cancelled in portal; request aborted', e);
@@ -1384,6 +1498,7 @@ class LlmService {
     String fullContent = '';
     Map<String, dynamic>? lastUsage;
     var sawTerminator = false;
+    String? finishReason;
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
@@ -1420,7 +1535,11 @@ class LlmService {
           'OpenRouter',
         );
         await streamedResponse.stream.listen(null).cancel();
-        throw _ProviderHttpError(streamedResponse.statusCode, errorMsg);
+        throw _ProviderHttpError(
+          streamedResponse.statusCode,
+          errorMsg,
+          retryAfter: _parseRetryAfter(streamedResponse.headers['retry-after']),
+        );
       }
       final lines = streamedResponse.stream
           .timeout(_requestTimeout)
@@ -1456,6 +1575,8 @@ class LlmService {
               }
               final choice = data['choices']?[0];
               if (choice != null) {
+                final reason = choice['finish_reason'] as String?;
+                if (reason != null) finishReason = reason;
                 final delta = choice['delta'] as Map<String, dynamic>?;
                 final content = delta?['content'] as String?;
                 if (content != null && content.isNotEmpty) {
@@ -1483,6 +1604,9 @@ class LlmService {
         // success, so the partial text is never cached as the answer.
         throw const _ProviderHttpError(502, 'Stream ended before completion');
       }
+      // Provider-reported termination (#1410): content_filter fails the call,
+      // length marks the answer truncated.
+      _handleFinishReason(finishReason);
       int inputTokens;
       int outputTokens;
       if (lastUsage != null) {
@@ -1619,8 +1743,13 @@ class LlmService {
         return Result.success(content);
       }
       final errorMsg = _errorForStatusCode(response.statusCode, 'Ollama');
-      _failTask(taskId, errorMsg);
-      return Result.failure(errorMsg);
+      // Typed throw keeps 429/5xx + Retry-After visible to the retry loop
+      // (#1412).
+      throw _ProviderHttpError(
+        response.statusCode,
+        errorMsg,
+        retryAfter: _parseRetryAfter(response.headers['retry-after']),
+      );
     } catch (e) {
       if (e is _LlmTaskCancelled) {
         _logger.w('LLM task cancelled in portal; request aborted', e);
@@ -1659,6 +1788,7 @@ class LlmService {
     int? promptEvalCount;
     int? evalCount;
     var sawTerminator = false;
+    String? finishReason;
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
@@ -1695,7 +1825,11 @@ class LlmService {
           'Ollama',
         );
         await streamedResponse.stream.listen(null).cancel();
-        throw _ProviderHttpError(streamedResponse.statusCode, errorMsg);
+        throw _ProviderHttpError(
+          streamedResponse.statusCode,
+          errorMsg,
+          retryAfter: _parseRetryAfter(streamedResponse.headers['retry-after']),
+        );
       }
       final lines = streamedResponse.stream
           .timeout(_requestTimeout)
@@ -1726,6 +1860,8 @@ class LlmService {
               lastUsage = usage;
             }
             final done = data['done'] as bool? ?? false;
+            final doneReason = data['done_reason'] as String?;
+            if (doneReason != null) finishReason = doneReason;
             if (done) {
               sawTerminator = true;
               promptEvalCount = data['prompt_eval_count'] as int?;
@@ -1754,6 +1890,9 @@ class LlmService {
         // success, so the partial text is never cached as the answer.
         throw const _ProviderHttpError(502, 'Stream ended before completion');
       }
+      // Provider-reported termination (#1410): content_filter fails the call,
+      // length marks the answer truncated.
+      _handleFinishReason(finishReason);
       int inputTokens;
       int outputTokens;
       if (lastUsage != null) {
@@ -1880,8 +2019,13 @@ class LlmService {
         return Result.success(content);
       }
       final errorMsg = _errorForStatusCode(response.statusCode, 'OpenAI');
-      _failTask(taskId, errorMsg);
-      return Result.failure(errorMsg);
+      // Typed throw keeps 429/5xx + Retry-After visible to the retry loop
+      // (#1412).
+      throw _ProviderHttpError(
+        response.statusCode,
+        errorMsg,
+        retryAfter: _parseRetryAfter(response.headers['retry-after']),
+      );
     } catch (e) {
       if (e is _LlmTaskCancelled) {
         _logger.w('LLM task cancelled in portal; request aborted', e);
@@ -1918,6 +2062,7 @@ class LlmService {
     String fullContent = '';
     Map<String, dynamic>? lastUsage;
     var sawTerminator = false;
+    String? finishReason;
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
@@ -1956,7 +2101,11 @@ class LlmService {
           'OpenAI',
         );
         await streamedResponse.stream.listen(null).cancel();
-        throw _ProviderHttpError(streamedResponse.statusCode, errorMsg);
+        throw _ProviderHttpError(
+          streamedResponse.statusCode,
+          errorMsg,
+          retryAfter: _parseRetryAfter(streamedResponse.headers['retry-after']),
+        );
       }
       final lines = streamedResponse.stream
           .timeout(_requestTimeout)
@@ -1990,6 +2139,8 @@ class LlmService {
               }
               final choice = data['choices']?[0];
               if (choice != null) {
+                final reason = choice['finish_reason'] as String?;
+                if (reason != null) finishReason = reason;
                 final delta = choice['delta'] as Map<String, dynamic>?;
                 final content = delta?['content'] as String?;
                 if (content != null && content.isNotEmpty) {
@@ -2017,6 +2168,9 @@ class LlmService {
         // success, so the partial text is never cached as the answer.
         throw const _ProviderHttpError(502, 'Stream ended before completion');
       }
+      // Provider-reported termination (#1410): content_filter fails the call,
+      // length marks the answer truncated.
+      _handleFinishReason(finishReason);
       int inputTokens;
       int outputTokens;
       if (lastUsage != null) {

@@ -53,9 +53,12 @@ class LlmResponseCache {
 
     final expiresAt = entry['expiresAt'];
     final response = entry['response'];
+    // An empty response is never a usable answer (#580): treat it as a miss
+    // (and evict it) so one empty 200 reply cannot be replayed for the TTL.
     if (expiresAt is! int ||
         expiresAt <= DateTime.now().millisecondsSinceEpoch ||
-        response is! String) {
+        response is! String ||
+        response.isEmpty) {
       unawaited(_write(() => _box!.delete(key)));
       return null;
     }
@@ -70,6 +73,9 @@ class LlmResponseCache {
     Duration ttl = const Duration(minutes: 10),
   }) {
     if (_box == null || !_box!.isOpen) return;
+    // Never store an empty answer (#580): it would be replayed as the
+    // canonical reply for the whole TTL.
+    if (response.isEmpty) return;
     final key = buildKey(modelId, systemPrompt, message);
     final expiresAt = DateTime.now().add(ttl).millisecondsSinceEpoch;
     unawaited(_write(() => _box!.put(key, {
