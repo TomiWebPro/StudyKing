@@ -1,10 +1,30 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/core/utils/logger.dart';
 
 class SourceAdapter extends TypeAdapter<Source> {
+  static final Logger _logger = const Logger('SourceAdapter');
+
   @override
   final int typeId = 26;
+
+  /// Maps a persisted [SourceType] index to an enum value.
+  ///
+  /// A corrupted byte, or an enum value removed/reordered in a future
+  /// build, must not take the whole sources box down on open: fall back to
+  /// [SourceType.pdf] (the same fallback as `Source.fromJson`) and log it.
+  static SourceType _typeFromIndex(Object? stored) {
+    final index = stored is int ? stored : null;
+    if (index != null && index >= 0 && index < SourceType.values.length) {
+      return SourceType.values[index];
+    }
+    _logger.w(
+      'Source has an out-of-range type index $stored; '
+      'falling back to ${SourceType.pdf.name}',
+    );
+    return SourceType.pdf;
+  }
 
   @override
   Source read(BinaryReader reader) {
@@ -15,7 +35,7 @@ class SourceAdapter extends TypeAdapter<Source> {
     return Source(
       id: fields[0] as String,
       title: fields[1] as String,
-      type: SourceType.values[fields[2] as int],
+      type: _typeFromIndex(fields[2]),
       content: fields[3] as String? ?? '',
       subjectId: fields[4] as String? ?? '',
       topicId: fields[5] as String? ?? '',

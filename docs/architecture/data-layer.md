@@ -14,15 +14,23 @@ Each logical entity has its own Hive box. Box names are defined in `lib/core/dat
 | `answers` | Student answer records |
 | `attempts` | Student answer attempts |
 | `badges` | Achievement badges earned |
+| `bulk_ingestion_jobs` | Bulk content ingestion job queue |
+| `concept_maps` | Generated concept maps |
 | `conversations` | Tutor conversation history |
 | `dashboard_layout_prefs` | Dashboard layout customization |
 | `db_version` | Database schema version |
 | `engagement_nudges` | Engagement nudge records |
 | `exam_results` | Exam simulation results |
+| `flashcards` | Generated flashcards |
 | `focus_sessions` | Focus timer session records |
+| `idle_tasks` | Idle-time background task queue |
 | `learning_plans` | Study plans |
+| `learning_preferences` | Per-student learning preferences |
 | `lessonBlocks` | Lesson content blocks |
+| `lesson_feedback` | Student feedback on lessons |
+| `lesson_recaps` | Generated lesson recaps |
 | `lessons` | Lesson plans and content |
+| `llm_response_cache` | Cached LLM responses (disposable) |
 | `llm_tasks` | LLM inference task tracking |
 | `llm_usage_records` | LLM token usage history |
 | `mastery_improvement_metrics` | Mastery improvement delta metrics |
@@ -31,11 +39,12 @@ Each logical entity has its own Hive box. Box names are defined in `lib/core/dat
 | `plan_adherence` | Plan adherence snapshots |
 | `plan_adherence_metrics` | Plan adherence calculation metrics |
 | `plan_advisor_suggestions` | AI planner suggestions |
-| `progress` | Study progress tracking |
+| `plan_context` | Active plan selection per student |
 | `profile` | User profile data |
-| `questions` | Question bank (all questions) |
+| `progress` | Study progress tracking |
 | `question_evaluations` | Question evaluation results |
 | `question_mastery_states` | Per-question mastery states |
+| `questions` | Question bank (all questions) |
 | `roadmaps` | Learning roadmaps |
 | `sessions` | Study session records (legacy) |
 | `sessions_typed` | Study session records (typed) |
@@ -44,6 +53,7 @@ Each logical entity has its own Hive box. Box names are defined in `lib/core/dat
 | `student_availability` | Student scheduling availability |
 | `student_id` | Local student identifier |
 | `subjects` | Subject definitions |
+| `study_guides` | Generated study guides |
 | `tasks` | Planner task items |
 | `topic_dependencies` | Prerequisite topic relationships |
 | `topics` | Topic trees with dependencies |
@@ -51,13 +61,18 @@ Each logical entity has its own Hive box. Box names are defined in `lib/core/dat
 
 ### Hive Type Adapters
 
-Custom type adapters are registered in `lib/core/data/hive_type_ids.dart`. Models stored in Hive must be registered before use:
+Custom type adapters are registered by `HiveInitializer.registerAdapters()` in
+`lib/core/data/hive_initializer.dart`, which is already called once by
+`HiveInitializer.initialize()` during startup:
 
 ```dart
-Hive.registerAdapter(AccessibilityPreferencesAdapter());
-Hive.registerAdapter(UserProfileAdapter());
-Hive.registerAdapter(MasteryImprovementMetricAdapter());
+// Startup calls HiveInitializer.initialize(), which registers every adapter.
+await HiveInitializer.initialize();
 ```
+
+Never register adapters directly: after startup Hive throws
+`There is already a TypeAdapter for typeId ...`, and a second registration path
+drifts from the ids validated in `lib/core/data/hive_type_ids.dart`.
 
 ## Repositories
 

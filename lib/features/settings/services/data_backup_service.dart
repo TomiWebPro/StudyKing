@@ -14,59 +14,13 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart'
     show LearningPreference;
-import 'package:studyking/core/data/models/mastery_state_model.dart'
-    show MasteryState;
-import 'package:studyking/core/data/models/question_mastery_state_model.dart'
-    show QuestionMasteryState;
-import 'package:studyking/core/data/models/question_model.dart' show Question;
-import 'package:studyking/core/data/models/session_model.dart' show Session;
-import 'package:studyking/core/data/models/source_model.dart' show Source;
-import 'package:studyking/core/data/models/student_attempt_model.dart'
-    show StudentAttempt;
-import 'package:studyking/core/data/models/subject_model.dart' show Subject;
-import 'package:studyking/core/data/models/topic_model.dart' show Topic;
-import 'package:studyking/features/dashboard/data/models/badge_model.dart'
-    show BadgeModel;
-import 'package:studyking/features/flashcards/data/models/concept_map_model.dart'
-    show ConceptMap;
-import 'package:studyking/features/flashcards/data/models/flashcard_model.dart'
-    show Flashcard;
-import 'package:studyking/features/flashcards/data/models/study_guide_model.dart'
-    show StudyGuide;
-import 'package:studyking/features/lessons/data/models/lesson_model.dart'
-    show Lesson;
-import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart'
-    show EngagementNudgeModel;
-import 'package:studyking/features/planner/data/models/pending_action_model.dart'
-    show PendingActionModel;
-import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart'
-    show PersonalLearningPlan;
-import 'package:studyking/features/planner/data/models/plan_adherence_model.dart'
-    show PlanAdherenceModel;
-import 'package:studyking/features/planner/data/models/plan_advisor_suggestion_model.dart'
-    show PlanAdvisorSuggestionModel;
-import 'package:studyking/features/planner/data/models/roadmap_model.dart'
-    show RoadmapModel;
-import 'package:studyking/features/planner/data/models/student_availability_model.dart'
-    show StudentAvailabilityModel;
 import 'package:studyking/features/settings/data/models/settings_box.dart'
     show SettingsBox;
-import 'package:studyking/features/questions/data/models/question_evaluation_model.dart'
-    show QuestionEvaluation;
-import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart'
-    show TopicDependency;
-import 'package:studyking/features/teaching/data/models/conversation_message_model.dart'
-    show ConversationMessage;
-import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart'
-    show LessonFeedbackModel;
-import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart'
-    show LessonRecapModel;
-import 'package:studyking/features/teaching/data/models/tutor_session_model.dart'
-    show TutorSession;
 
 import '../../../core/data/atomic_box_batch.dart';
 import '../../../core/data/database_migration.dart';
 import '../../../core/data/hive_box_names.dart';
+import '../../../core/data/hive_initializer.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/services/llm_agent/agent_memory.dart';
 import '../../../core/utils/logger.dart';
@@ -436,72 +390,26 @@ class DataBackupService {
     return Result.failure('Could not clear study data: ${failure.message}');
   }
 
+  /// Opens [name] with the exact type [HiveInitializer.visitBoxes] declares.
+  ///
+  /// The box→type registry has one source of truth: `visitBoxes`. A second
+  /// copy here is how a box silently dropped out of backup/restore (#974,
+  /// #2392). Returns null when [name] is not a known box.
+  static _BackupBox<dynamic>? _openTypedBox(String name) {
+    _BackupBox<dynamic>? result;
+    HiveInitializer.visitBoxes(<T>(String boxName) {
+      if (boxName == name) result = _BackupBox<T>(Hive.box<T>(name));
+    });
+    return result;
+  }
+
   _BackupBox<dynamic> _openBackupBox(String name) {
     try {
       return _BackupBox(Hive.box<dynamic>(name));
     } on HiveError catch (e) {
-      // Hive requires the exact declared type for boxes opened by repositories.
-      final typed = switch (name) {
-        HiveBoxNames.planContext => _BackupBox(Hive.box<String>(name)),
-        HiveBoxNames.masteryImprovementMetrics => _BackupBox(Hive.box<MasteryImprovementMetric>(name)),
-        HiveBoxNames.attempts => _BackupBox(Hive.box<StudentAttempt>(name)),
-        HiveBoxNames.badges => _BackupBox(Hive.box<BadgeModel>(name)),
-        HiveBoxNames.conversations => _BackupBox(
-          Hive.box<ConversationMessage>(name),
-        ),
-        HiveBoxNames.engagementNudges => _BackupBox(
-          Hive.box<EngagementNudgeModel>(name),
-        ),
-        HiveBoxNames.focusSessions => _BackupBox(Hive.box<String>(name)),
-        HiveBoxNames.learningPlans => _BackupBox(
-          Hive.box<PersonalLearningPlan>(name),
-        ),
-        HiveBoxNames.learningPreferences => _BackupBox(
-          Hive.box<LearningPreference>(name),
-        ),
-        HiveBoxNames.lessonFeedback => _BackupBox(
-          Hive.box<LessonFeedbackModel>(name),
-        ),
-        HiveBoxNames.lessonRecaps => _BackupBox(
-          Hive.box<LessonRecapModel>(name),
-        ),
-        HiveBoxNames.lessons => _BackupBox(Hive.box<Lesson>(name)),
-        HiveBoxNames.masteryStates => _BackupBox(Hive.box<MasteryState>(name)),
-        HiveBoxNames.pendingActions => _BackupBox(
-          Hive.box<PendingActionModel>(name),
-        ),
-        HiveBoxNames.planAdherence => _BackupBox(
-          Hive.box<PlanAdherenceModel>(name),
-        ),
-        HiveBoxNames.planAdvisorSuggestions => _BackupBox(
-          Hive.box<PlanAdvisorSuggestionModel>(name),
-        ),
-        HiveBoxNames.questionEvaluations => _BackupBox(
-          Hive.box<QuestionEvaluation>(name),
-        ),
-        HiveBoxNames.questionMasteryStates => _BackupBox(
-          Hive.box<QuestionMasteryState>(name),
-        ),
-        HiveBoxNames.questions => _BackupBox(Hive.box<Question>(name)),
-        HiveBoxNames.roadmaps => _BackupBox(Hive.box<RoadmapModel>(name)),
-        HiveBoxNames.llmResponseCache => _BackupBox(Hive.box<Map>(name)),
-        HiveBoxNames.sessions => _BackupBox(Hive.box<String>(name)),
-        HiveBoxNames.sessionsTyped => _BackupBox(Hive.box<Session>(name)),
-        HiveBoxNames.sources => _BackupBox(Hive.box<Source>(name)),
-        HiveBoxNames.studentAvailability => _BackupBox(
-          Hive.box<StudentAvailabilityModel>(name),
-        ),
-        HiveBoxNames.subjects => _BackupBox(Hive.box<Subject>(name)),
-        HiveBoxNames.topicDependencies => _BackupBox(
-          Hive.box<TopicDependency>(name),
-        ),
-        HiveBoxNames.topics => _BackupBox(Hive.box<Topic>(name)),
-        HiveBoxNames.tutorSessions => _BackupBox(Hive.box<TutorSession>(name)),
-        HiveBoxNames.flashcards => _BackupBox(Hive.box<Flashcard>(name)),
-        HiveBoxNames.studyGuides => _BackupBox(Hive.box<StudyGuide>(name)),
-        HiveBoxNames.conceptMaps => _BackupBox(Hive.box<ConceptMap>(name)),
-        _ => null,
-      };
+      // Hive requires the exact declared type for boxes opened by
+      // repositories; ask the shared registry which type that is.
+      final typed = _openTypedBox(name);
       if (typed != null) return typed;
       _logger.w('Could not open backup box $name', e);
       rethrow;

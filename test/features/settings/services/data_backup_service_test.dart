@@ -1503,5 +1503,42 @@ void main() {
         expect(result.error, 'Invalid_backup_format');
       });
     });
+
+    group('backup box registry (#2392)', () {
+      test('openRestoreTarget succeeds for every backup box after startup',
+          () async {
+        addTearDown(HiveInitializer.closeAll);
+        await HiveInitializer.initialize();
+
+        for (final name in HiveBoxNames.allBackupBoxes) {
+          expect(
+            () => service.openRestoreTarget(name),
+            returnsNormally,
+            reason: '$name is exported but cannot be restored',
+          );
+        }
+      });
+
+      test('every initialized box is backed up or explicitly excluded',
+          () async {
+        const exclusions = {
+          HiveBoxNames.studentId: 'device-local id, re-linked on restore',
+          HiveBoxNames.dbVersion: 'local schema version, rebuilt on restore',
+          HiveBoxNames.llmResponseCache: 'disposable cache',
+        };
+        addTearDown(HiveInitializer.closeAll);
+        await HiveInitializer.initialize();
+        final initialized = <String>{};
+        HiveInitializer.visitBoxes(<T>(String name) => initialized.add(name));
+
+        expect(
+          initialized,
+          {...HiveBoxNames.allBackupBoxes, ...exclusions.keys},
+          reason: 'a box added to visitBoxes must be backed up or listed in '
+              'the exclusion map, otherwise it silently drops out of every '
+              'backup (the #974 drift class)',
+        );
+      });
+    });
   });
 }

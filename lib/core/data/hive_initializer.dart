@@ -297,6 +297,36 @@ class HiveInitializer {
     }
   }
 
+  /// Replaces the canonical box [name] with the encrypted staging copy and
+  /// marks [name] as migrated (phase 2) in [manifest].
+  static Future<void> _replaceFromStaging<T>(
+    String name,
+    String staging,
+    HiveCipher cipher,
+    Box<int> manifest,
+  ) async {
+    final copy = await _open<List>(staging, cipher);
+    try {
+      // Values are stored wrapped in a List so HiveObject instances can be
+      // rehydrated without attaching them to a second box.
+      final data = {
+        for (final e in copy.toMap().entries) e.key: e.value.single as T,
+      };
+      if (await Hive.boxExists(name)) await Hive.deleteBoxFromDisk(name);
+      final target = await _open<T>(name, cipher);
+      try {
+        await target.putAll(data);
+        await target.flush();
+        await manifest.put(name, 2);
+        await manifest.flush();
+      } finally {
+        await target.close();
+      }
+    } finally {
+      await copy.close();
+    }
+  }
+
   static Future<Box<T>> _openEncrypted<T>(String name) async {
     if (!Hive.isBoxOpen(_manifestName) && _opening.isEmpty) _unlocking = null;
     final vault = await (_unlocking ??= _unlock());
@@ -349,26 +379,25 @@ class HiveInitializer {
       if (!await Hive.boxExists(staging)) {
         throw StateError('Missing storage migration data');
       }
-      final copy = await _open<List>(staging, cipher);
-      try {
-        final data = {
-          for (final e in copy.toMap().entries) e.key: e.value.single as T,
-        };
-        await Hive.deleteBoxFromDisk(name);
-        final target = await _open<T>(name, cipher);
-        try {
-          await target.putAll(data);
-          await target.flush();
-          await manifest.put(name, 2);
-          await manifest.flush();
-        } finally {
-          await target.close();
-        }
-      } finally {
-        await copy.close();
+      await _replaceFromStaging<T>(name, staging, cipher, manifest);
+    }
+    if (await Hive.boxExists(staging)) {
+      if (!await Hive.boxExists(name)) {
+        // The manifest says the migration finished (phase 2) but the canonical
+        // box is gone while the staging copy still holds the only data.
+        // Deleting staging here would silently continue with an empty box
+        // (#2394): restore from it instead.
+        _logger.w(
+          'Canonical box $name is missing but its staging copy exists; '
+          'restoring from staging instead of discarding it',
+        );
+        await _replaceFromStaging<T>(name, staging, cipher, manifest);
+        // Keep the staging copy for this run: the next successful open
+        // deletes it once the restored box is on disk.
+      } else {
+        await Hive.deleteBoxFromDisk(staging);
       }
     }
-    if (await Hive.boxExists(staging)) await Hive.deleteBoxFromDisk(staging);
     return _open<T>(name, cipher);
   }
 

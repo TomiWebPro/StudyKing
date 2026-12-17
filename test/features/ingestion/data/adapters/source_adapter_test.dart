@@ -1,9 +1,34 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/adapters/source_adapter.dart';
 import '../../../../helpers/hive_test_utils.dart';
+
+/// Writes the real Source frame but persists an out-of-range SourceType
+/// index, simulating a corrupted byte or an enum value removed in a future
+/// build (#1786).
+class _CorruptTypeIndexAdapter extends TypeAdapter<Source> {
+  @override
+  int get typeId => 26;
+
+  @override
+  Source read(BinaryReader reader) => throw UnimplementedError();
+
+  @override
+  void write(BinaryWriter writer, Source obj) {
+    writer.writeByte(3);
+    writer.writeByte(0);
+    writer.write(obj.id);
+    writer.writeByte(1);
+    writer.write(obj.title);
+    writer.writeByte(2);
+    writer.write(99);
+  }
+}
 
 void main() {
   group('SourceAdapter', () {
@@ -176,5 +201,70 @@ void main() {
 
       expect(restored.topicConfidence, '');
     });
+
+    test('an out-of-range type index falls back instead of throwing', () {
+      final adapter = SourceAdapter();
+      final writeCache = <int, dynamic>{
+        0: 3, // number of fields
+        1: 0, 2: 'src-bad',
+        3: 1, 4: 'Corrupt Source',
+        5: 2, 6: 99, // out-of-range SourceType index
+      };
+
+      final source = adapter.read(TestBinaryReader(writeCache));
+
+      expect(source.type, SourceType.pdf);
+      expect(source.id, 'src-bad');
+    });
+
+    test('a missing type field falls back instead of throwing', () {
+      final adapter = SourceAdapter();
+      final writeCache = <int, dynamic>{
+        0: 2,
+        1: 0, 2: 'src-missing-type',
+        3: 1, 4: 'No Type',
+      };
+
+      final source = adapter.read(TestBinaryReader(writeCache));
+
+      expect(source.type, SourceType.pdf);
+    });
+
+    test(
+      'a sources box seeded with an out-of-range index reopens (#1786)',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('source_adapter_');
+        Hive.init(dir.path);
+        addTearDown(() async {
+          await Hive.close();
+          Hive.resetAdapters();
+          await dir.delete(recursive: true);
+        });
+        Hive.resetAdapters();
+        Hive.registerAdapter(_CorruptTypeIndexAdapter());
+        final seeded = await Hive.openBox<Source>('sources');
+        await seeded.put(
+          's1',
+          Source(id: 'src-bad', title: 'Corrupt Source', type: SourceType.audio),
+        );
+        await seeded.close();
+
+        Hive.resetAdapters();
+        Hive.registerAdapter(SourceAdapter());
+        final logs = <String>[];
+        final originalDebugPrint = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null) logs.add(message);
+        };
+        addTearDown(() => debugPrint = originalDebugPrint);
+
+        final reopened = await Hive.openBox<Source>('sources');
+        final restored = reopened.get('s1');
+
+        expect(restored, isNotNull);
+        expect(restored!.type, SourceType.pdf);
+        expect(logs.join('\n'), contains('out-of-range type index 99'));
+      },
+    );
   });
 }
