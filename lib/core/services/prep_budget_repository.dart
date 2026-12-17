@@ -32,6 +32,17 @@ class PrepBudgetRepository {
   static const String _disabledSubjectsKey = 'prepBudgetDisabledSubjects';
   static const String _windowKey = 'prepBudgetWindow';
 
+  /// Every key this repository owns. Used to tell a first run (no prep state
+  /// at all) from a partial/corrupt state (some keys persisted, others lost).
+  static const List<String> _ownedKeys = [
+    _enabledKey,
+    _capsKey,
+    _quietStartKey,
+    _quietEndKey,
+    _disabledSubjectsKey,
+    _windowKey,
+  ];
+
   Box<dynamic>? _box;
 
   /// Opens the settings box if it is not already open. Safe to call repeatedly.
@@ -51,8 +62,9 @@ class PrepBudgetRepository {
 
   /// Loads the persisted budget.
   ///
-  /// A successfully opened box with no persisted keys is a first run and
-  /// yields [PrepBudget.defaults]. Any other problem — box not open, or a
+  /// A successfully opened box with no prep keys is a first run and yields
+  /// [PrepBudget.defaults]. Any other problem — box not open, a partially
+  /// persisted state (some prep keys but no master switch/caps, #1934), or a
   /// persisted value that fails to decode — is a *failure*, never a
   /// permissive-defaults success: returning defaults would silently
   /// re-enable preparation (master switch on, no disabled subjects, no
@@ -65,16 +77,35 @@ class PrepBudgetRepository {
       return Result.failure('PrepBudgetRepository: settings box not open');
     }
     try {
-      final enabled = box.get(_enabledKey, defaultValue: true) as bool? ?? true;
+      // The settings box is shared with unrelated settings, so a first run
+      // is decided on the keys this repository owns: with no prep key at all
+      // there is nothing to preserve and defaults are safe. As soon as ANY
+      // prep key exists the state is partial unless the full master state
+      // (enabled + caps) is present, and defaulting the missing pieces would
+      // silently re-enable preparation the student switched off (#1934).
+      final hasAnyPrepState = _ownedKeys.any(box.containsKey);
+      if (!hasAnyPrepState) {
+        return Result.success(PrepBudget.defaults);
+      }
+      final enabledRaw = box.get(_enabledKey);
       final stored = box.get(_capsKey);
+      if (enabledRaw is! bool || stored is! Map) {
+        _logger.w(
+          'Prep budget state is partial or corrupt '
+          '(enabled=${enabledRaw?.runtimeType}, caps=${stored?.runtimeType}); '
+          'refusing to fall back to permissive defaults',
+        );
+        return Result.failure(
+          'Failed to load prep budget: incomplete persisted state',
+        );
+      }
+      final enabled = enabledRaw;
       final caps = <PrepCategory, int>{};
       for (final category in PrepCategory.values) {
-        final storedCap = stored is Map
-            ? (stored[category.taskTypeKey] is num
-                ? (stored[category.taskTypeKey] as num).toInt()
-                : (PrepBudget.defaults.caps[category] ?? 0))
+        final storedCap = stored[category.taskTypeKey];
+        caps[category] = storedCap is num
+            ? storedCap.toInt()
             : (PrepBudget.defaults.caps[category] ?? 0);
-        caps[category] = storedCap;
       }
       final quietStart = box.get(_quietStartKey) as int?;
       final quietEnd = box.get(_quietEndKey) as int?;

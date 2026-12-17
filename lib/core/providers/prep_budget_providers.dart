@@ -156,17 +156,12 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   /// Configures the quiet-hours window (vision §4.2). Pass null for either
   /// hour to disable quiet hours. Hours are clamped to 0–23.
   Future<void> setQuietHours({int? startHour, int? endHour}) async {
-    // Build directly rather than via copyWith: the ?? cascade in copyWith
-    // treats an explicit null as "keep current value", so passing null here
-    // (i.e. clearing quiet hours) would be silently ignored. Constructing the
-    // PrepBudget explicitly ensures null means null.
-    final updated = PrepBudget(
-      enabled: state.enabled,
-      caps: Map<PrepCategory, int>.of(state.caps),
+    // clearQuietHours makes an explicit null mean "disable", not "keep the
+    // current value" (issue #1936), so the obvious copyWith API works here.
+    final updated = state.copyWith(
       quietHoursStart: startHour?.clamp(0, 23),
       quietHoursEnd: endHour?.clamp(0, 23),
-      disabledSubjects: Set<String>.of(state.disabledSubjects),
-      window: state.window,
+      clearQuietHours: true,
     );
     state = updated;
     final result = await _repository.save(updated);
