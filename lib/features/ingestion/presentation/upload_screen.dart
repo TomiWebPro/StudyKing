@@ -1574,9 +1574,20 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             if (jobs.isNotEmpty) const SizedBox(height: 8),
           ],
           if (jobs.isNotEmpty) ...[
-            Text(
-              l10n.backgroundQueue,
-              style: Theme.of(context).textTheme.titleMedium,
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    l10n.backgroundQueue,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                if (jobs.any((j) => !j.isPending && !j.isRunning))
+                  TextButton(
+                    onPressed: service.clearFinishedJobs,
+                    child: Text(l10n.clearFinishedJobs),
+                  ),
+              ],
             ),
             const SizedBox(height: 8),
             ListView.separated(
