@@ -32,6 +32,21 @@ class LlmTask {
   /// (Vision Next-Term §0 steerability / §4.4).
   final String? sessionId;
 
+  /// Whether this task is an aggregated parent (agent turn / idle prep run)
+  /// whose [tokensUsed]/[estimatedCost] are the sum of its per-call child
+  /// tasks, which remain in [LlmTaskManager.tasks] (#889). Aggregated parents
+  /// keep their summed spend for per-task display but are excluded from
+  /// portal totals and per-feature breakdowns, which count the children.
+  final bool isAggregatedParent;
+
+  /// Identifier of the durable entity that produced (and can re-run) this
+  /// task, e.g. the `IdleTask.id` of the off-period prep job behind a
+  /// background task. [LlmTaskManager.retryTask] hands the task to the
+  /// registered [LlmTaskManager.onRetry] handler, which uses this id to find
+  /// and re-enqueue the original work (#2127). Null when no owner can re-run
+  /// the task, in which case a retry must not create a dead queued record.
+  final String? sourceId;
+
   LlmTask({
     required this.id,
     required this.feature,
@@ -46,6 +61,8 @@ class LlmTask {
     this.cancelCompleter,
     this.taskType,
     this.sessionId,
+    this.isAggregatedParent = false,
+    this.sourceId,
   });
 
   Map<String, dynamic> toJson() => {
@@ -61,24 +78,28 @@ class LlmTask {
     'description': description,
     'taskType': taskType,
     'sessionId': sessionId,
+    'isAggregatedParent': isAggregatedParent,
+    'sourceId': sourceId,
   };
 
   factory LlmTask.fromJson(Map<String, dynamic> json) => LlmTask(
-    id: _requireTaskString(json['id'], 'id'),
-    feature: _requireTaskString(json['feature'], 'feature'),
-    modelId: _requireTaskString(json['modelId'], 'modelId'),
+    id: json['id'] as String,
+    feature: json['feature'] as String,
+    modelId: json['modelId'] as String,
     status: LlmTaskStatus.values.firstWhere(
       (s) => s.name == json['status'],
       orElse: () => LlmTaskStatus.queued,
     ),
-    startTime: _toTaskDateTime(json['startTime']),
-    endTime: _toNullableTaskDateTime(json['endTime']),
-    tokensUsed: _toTaskInt(json['tokensUsed'], 'tokensUsed'),
-    estimatedCost: _toTaskDouble(json['estimatedCost'], 'estimatedCost'),
+    startTime: DateTime.parse(json['startTime'] as String),
+    endTime: json['endTime'] != null ? DateTime.parse(json['endTime'] as String) : null,
+    tokensUsed: (json['tokensUsed'] as num?)?.toInt() ?? 0,
+    estimatedCost: (json['estimatedCost'] as num?)?.toDouble() ?? 0.0,
     error: json['error'] as String?,
     description: json['description'] as String?,
     taskType: json['taskType'] as String?,
     sessionId: json['sessionId'] as String?,
+    isAggregatedParent: json['isAggregatedParent'] as bool? ?? false,
+    sourceId: json['sourceId'] as String?,
   );
 
   LlmTask copyWith({
@@ -95,6 +116,8 @@ class LlmTask {
     Completer<void>? cancelCompleter,
     String? taskType,
     String? sessionId,
+    bool? isAggregatedParent,
+    String? sourceId,
   }) {
     return LlmTask(
       id: id ?? this.id,
@@ -110,67 +133,21 @@ class LlmTask {
       cancelCompleter: cancelCompleter ?? this.cancelCompleter,
       taskType: taskType ?? this.taskType,
       sessionId: sessionId ?? this.sessionId,
+      isAggregatedParent: isAggregatedParent ?? this.isAggregatedParent,
+      sourceId: sourceId ?? this.sourceId,
     );
   }
 }
 
-/// Requires a non-null [String] for load-bearing identity fields. Throws
-/// [FormatException] (caught per-entry by the caller) so one renamed or
-/// mistyped field cannot abort loading of every other task.
-String _requireTaskString(Object? value, String field) {
-  if (value is String) return value;
-  throw FormatException('LlmTask has invalid $field: $value');
-}
-
-/// Tolerates missing values (legacy records predate the field), `num`
-/// values and numeric strings; throws [FormatException] on anything
-/// unparseable so the bad entry is skipped instead of silently zeroed.
-int _toTaskInt(Object? value, String field) {
-  if (value == null) return 0;
-  if (value is num) return value.toInt();
-  if (value is String) {
-    final parsed = int.tryParse(value) ?? double.tryParse(value)?.toInt();
-    if (parsed != null) return parsed;
-  }
-  throw FormatException('LlmTask has invalid $field: $value');
-}
-
-/// Tolerates missing values, `num` values and numeric strings; throws
-/// [FormatException] on unparseable input.
-double _toTaskDouble(Object? value, String field) {
-  if (value == null) return 0.0;
-  if (value is num) return value.toDouble();
-  if (value is String) {
-    final parsed = double.tryParse(value);
-    if (parsed != null) return parsed;
-  }
-  throw FormatException('LlmTask has invalid $field: $value');
-}
-
-/// Accepts [DateTime] instances and ISO-8601 strings; throws
-/// [FormatException] on malformed input so the caller skips just the bad
-/// entry instead of aborting the whole restore.
-DateTime _toTaskDateTime(Object? value) {
-  if (value is DateTime) return value;
-  if (value is String) {
-    final parsed = DateTime.tryParse(value);
-    if (parsed != null) return parsed;
-  }
-  throw FormatException('LlmTask has invalid startTime: $value');
-}
-
-/// The end time is supplementary: missing or malformed values fall back to
-/// `null` so one bad optional field never dooms the whole task.
-DateTime? _toNullableTaskDateTime(Object? value) {
-  if (value == null) return null;
-  if (value is DateTime) return value;
-  if (value is String) return DateTime.tryParse(value);
-  return null;
-}
+/// Zone key under which [IdleExecutor] publishes the in-flight prep run's
+/// attribution id while the prep closure executes (issue #575).
+/// [LlmTaskManager.createTask] stamps it as the default `sessionId` on child
+/// tasks created without an explicit one, so the executor can aggregate only
+/// its own children's tokens instead of every task created mid-run.
+const Symbol prepAttributionKey = #studykingPrepAttribution;
 
 class LlmTaskManager {
   static final Logger _logger = const Logger('LlmTaskManager');
-
   final List<LlmTask> _tasks = [];
   int _counter = 0;
   Box? _box;
@@ -178,43 +155,55 @@ class LlmTaskManager {
   // mutations cannot interleave their clear/put sequences.
   Future<void> _saveChain = Future<void>.value();
 
+  /// [box] is a test seam: production callers leave it null and [init] opens
+  /// the encrypted Hive box, while unit tests inject a hand-written fake.
+  LlmTaskManager({@visibleForTesting Box<dynamic>? box}) : _box = box;
+
   List<LlmTask> get tasks => List.unmodifiable(_tasks);
 
   List<LlmTask> get activeTasks =>
       _tasks.where((t) => t.status == LlmTaskStatus.running || t.status == LlmTaskStatus.queued).toList();
 
-  /// Opens the tasks box and restores persisted tasks. A single malformed
-  /// record must not abort loading of the rest: each entry is parsed in its
-  /// own try/catch and only the bad entry is skipped (logged at `.w` with
-  /// its box key). Box-open failures are likewise logged and leave the
-  /// manager starting empty, so the fire-and-forget `init()` call in
-  /// `llm_providers.dart` can never surface as an unhandled async error.
   Future<void> init() async {
-    try {
-      _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
-      _loadFromBox();
-    } catch (e) {
-      _logger.w(
-        'LlmTaskManager.init could not open the tasks box; starting empty',
-        e,
-      );
+    _box ??= await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
+    final reconciled = _loadFromBox();
+    if (reconciled) {
+      // Persist the reconciliation so a second restart does not reload the
+      // ghost running/queued tasks (issue #1678).
+      await _saveToBox();
     }
+    // Consumers (e.g. the portal screen) register their listener before
+    // this future completes and render once from the initially empty
+    // list; notify exactly once so persisted tasks appear on cold start
+    // without waiting for the next task mutation (#1040).
+    _notify();
   }
 
-  void _loadFromBox() {
+  /// Loads persisted tasks and reconciles tasks that were still
+  /// running/queued when the previous process died: nothing can still be
+  /// executing them after a restart, so they become failed with an
+  /// "interrupted by restart" reason instead of staying active forever
+  /// (issue #1678). Returns whether any task was reconciled.
+  bool _loadFromBox() {
     final box = _box;
-    if (box == null || !box.isOpen) return;
+    if (box == null || !box.isOpen) return false;
     _tasks.clear();
-    for (final key in box.keys) {
-      try {
-        final entry = box.get(key);
-        if (entry is Map) {
-          _tasks.add(LlmTask.fromJson(Map<String, dynamic>.from(entry)));
-        } else {
-          _logger.w('Skipping non-map LLM task for key=$key');
-        }
-      } catch (e) {
-        _logger.w('Skipping malformed LLM task for key=$key', e);
+    for (final entry in box.values) {
+      if (entry is Map) {
+        _tasks.add(LlmTask.fromJson(Map<String, dynamic>.from(entry)));
+      }
+    }
+    var reconciled = false;
+    for (var i = 0; i < _tasks.length; i++) {
+      final task = _tasks[i];
+      if (task.status == LlmTaskStatus.running ||
+          task.status == LlmTaskStatus.queued) {
+        _tasks[i] = task.copyWith(
+          status: LlmTaskStatus.failed,
+          endTime: DateTime.now(),
+          error: 'Interrupted by app restart',
+        );
+        reconciled = true;
       }
     }
     if (_tasks.isNotEmpty) {
@@ -224,18 +213,25 @@ class LlmTaskManager {
       }).fold(0, (a, b) => a > b ? a : b);
       _counter = maxId;
     }
+    return reconciled;
   }
 
   Future<void> _saveToBox() async {
     final box = _box;
     if (box == null || !box.isOpen) return;
+    // Snapshot the live list BEFORE the first await (issue #2170): a
+    // concurrent createTask/prune mutating _tasks mid-loop would shift
+    // indexes under the iterator, skipping tasks or reading past the end
+    // and abandoning the rest of the save. Later mutations schedule their
+    // own save, so writing this snapshot never loses state permanently.
+    final snapshot = List<LlmTask>.of(_tasks);
     try {
       // The clear must fully complete before the puts start. Firing
       // both unawaited lets Hive's async keystore updates interleave,
       // which nondeterministically either drops the just-written
       // tasks or leaves stale ones behind for the next init().
       await box.clear();
-      for (final task in _tasks) {
+      for (final task in snapshot) {
         await box.put(task.id, task.toJson());
       }
     } catch (e) {
@@ -260,6 +256,7 @@ class LlmTaskManager {
     String? description,
     String? taskType,
     String? sessionId,
+    String? sourceId,
   }) {
     final id = 'task_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
     _tasks.add(LlmTask(
@@ -269,19 +266,55 @@ class LlmTaskManager {
       startTime: DateTime.now(),
       description: description,
       taskType: taskType,
-      sessionId: sessionId,
+      sourceId: sourceId,
+      // Default to the ambient prep attribution id when the caller passes
+      // none: per-call tasks created inside an idle-prep run inherit the
+      // run's id so the executor can tell its own children apart from
+      // concurrent foreground work (issue #575). Callers with an explicit
+      // sessionId (e.g. foreground lesson turns) are never re-stamped.
+      sessionId: sessionId ?? Zone.current[prepAttributionKey] as String?,
     ));
-    if (_tasks.length > 1000) {
-      _tasks.removeRange(0, _tasks.length - 1000);
-    }
+    _pruneTasksOverCap();
     _persist();
     _notify();
     return id;
   }
 
+  /// Maximum retained tasks. When the list exceeds the cap only
+  /// terminal tasks (done/failed/cancelled) are pruned, oldest first;
+  /// running/queued tasks are never evicted (#1039), so the list may
+  /// legitimately exceed the cap while many tasks are in flight.
+  static const int _maxTasks = 1000;
+
+  static bool _isTerminal(LlmTaskStatus status) =>
+      status == LlmTaskStatus.done ||
+      status == LlmTaskStatus.failed ||
+      status == LlmTaskStatus.cancelled;
+
+  void _pruneTasksOverCap() {
+    while (_tasks.length > _maxTasks) {
+      // _tasks is append-ordered, so the first terminal entry is the
+      // oldest terminal task.
+      final idx = _tasks.indexWhere((t) => _isTerminal(t.status));
+      if (idx == -1) return;
+      _tasks.removeAt(idx);
+    }
+  }
+
+  /// Whether [taskId] exists and is currently cancelled (#728).
+  bool isCancelled(String taskId) =>
+      _tasks.any((t) => t.id == taskId && t.status == LlmTaskStatus.cancelled);
+
   void startTask(String taskId) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
-    if (idx == -1) return;
+    if (idx == -1) {
+      _logger.w('startTask called for unknown task $taskId; ignoring');
+      return;
+    }
+    if (_tasks[idx].status == LlmTaskStatus.cancelled) {
+      _logger.w('Refusing to start cancelled task $taskId (#728)');
+      return;
+    }
     _tasks[idx] = _tasks[idx].copyWith(
       status: LlmTaskStatus.running,
     );
@@ -291,8 +324,30 @@ class LlmTaskManager {
 
   void completeTask(String taskId, {int tokensUsed = 0, double estimatedCost = 0.0}) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
-    if (idx == -1) return;
-    _tasks[idx] = _tasks[idx].copyWith(
+    if (idx == -1) {
+      _logger.w('completeTask called for unknown task $taskId; ignoring');
+      return;
+    }
+    final task = _tasks[idx];
+    if (task.status == LlmTaskStatus.cancelled) {
+      // Late completion after a portal cancel (#728): never flip a
+      // cancelled task to done, but keep the usage actually spent
+      // metered on the cancelled record.
+      _logger.w(
+        'Refusing to mark cancelled task $taskId as done; '
+        'recording late usage instead',
+      );
+      _tasks[idx] = task.copyWith(
+        status: LlmTaskStatus.cancelled,
+        tokensUsed: tokensUsed > 0 ? tokensUsed : task.tokensUsed,
+        estimatedCost:
+            estimatedCost > 0 ? estimatedCost : task.estimatedCost,
+      );
+      _persist();
+      _notify();
+      return;
+    }
+    _tasks[idx] = task.copyWith(
       status: LlmTaskStatus.done,
       endTime: DateTime.now(),
       tokensUsed: tokensUsed,
@@ -302,10 +357,54 @@ class LlmTaskManager {
     _notify();
   }
 
-  void failTask(String taskId, String error) {
+  /// Marks a completed parent task as aggregated (#889): its token/cost
+  /// totals are the sum of per-call child tasks that remain on this
+  /// manager, so portal totals must count the children only. Separate
+  /// from [completeTask] so existing subclasses overriding [completeTask]
+  /// keep compiling and behaving.
+  void markAggregatedParent(String taskId) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
     if (idx == -1) return;
-    _tasks[idx] = _tasks[idx].copyWith(
+    _tasks[idx] = _tasks[idx].copyWith(isAggregatedParent: true);
+    _persist();
+    _notify();
+  }
+
+  /// Completes [taskId] with aggregated child totals and flags it via
+  /// [markAggregatedParent] (#889). Delegates to [completeTask] so
+  /// subclasses/fakes overriding it still observe the completion.
+  void completeAggregatedTask(
+    String taskId, {
+    int tokensUsed = 0,
+    double estimatedCost = 0.0,
+  }) {
+    completeTask(taskId, tokensUsed: tokensUsed, estimatedCost: estimatedCost);
+    markAggregatedParent(taskId);
+  }
+
+  void failTask(String taskId, String error) {
+    final idx = _tasks.indexWhere((t) => t.id == taskId);
+    if (idx == -1) {
+      _logger.w('failTask called for unknown task $taskId; ignoring');
+      return;
+    }
+    final task = _tasks[idx];
+    if (task.status == LlmTaskStatus.cancelled) {
+      // A request aborted because of a portal cancel (#728) must not
+      // flip the task to failed (nor fire failure hooks); keep it
+      // cancelled and retain the abort reason for diagnostics.
+      _logger.w(
+        'Refusing to mark cancelled task $taskId as failed: $error',
+      );
+      _tasks[idx] = task.copyWith(
+        status: LlmTaskStatus.cancelled,
+        error: error,
+      );
+      _persist();
+      _notify();
+      return;
+    }
+    _tasks[idx] = task.copyWith(
       status: LlmTaskStatus.failed,
       endTime: DateTime.now(),
       error: error,
@@ -317,10 +416,16 @@ class LlmTaskManager {
 
   void cancelTask(String taskId) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
-    if (idx == -1) return;
+    if (idx == -1) {
+      _logger.w('cancelTask called for unknown task $taskId; ignoring');
+      return;
+    }
     final task = _tasks[idx];
     if (task.status == LlmTaskStatus.running || task.status == LlmTaskStatus.queued) {
-      task.cancelCompleter?.complete();
+      final completer = task.cancelCompleter;
+      if (completer != null && !completer.isCompleted) {
+        completer.complete();
+      }
       _tasks[idx] = task.copyWith(
         status: LlmTaskStatus.cancelled,
         endTime: DateTime.now(),
@@ -332,24 +437,56 @@ class LlmTaskManager {
 
   Completer<void>? registerCancelCompleter(String taskId) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
-    if (idx == -1) return null;
+    if (idx == -1) {
+      _logger.w('registerCancelCompleter called for unknown task $taskId; ignoring');
+      return null;
+    }
     final completer = Completer<void>();
     _tasks[idx] = _tasks[idx].copyWith(cancelCompleter: completer);
+    if (_tasks[idx].status == LlmTaskStatus.cancelled) {
+      // Registered after the portal already cancelled (#728): hand
+      // back an already-completed completer so racers abort at once.
+      completer.complete();
+    }
     return completer;
   }
 
+  /// Retries the work behind a failed [LlmTask] by handing it to the
+  /// [onRetry] handler registered by the service that produced it (e.g. the
+  /// app-wide [IdleExecutor] re-enqueues the prep job named by
+  /// [LlmTask.sourceId]).
+  ///
+  /// Never creates a task itself: a fresh `queued` [LlmTask] with no owner to
+  /// start it is a dead record that accumulates as phantom "active" work
+  /// while the original failure stays (#2127). When no handler is
+  /// registered, the retry is refused and `''` is returned.
   String retryTask(String taskId) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
-    if (idx == -1) return '';
+    if (idx == -1) {
+      _logger.w('retryTask called for unknown task $taskId; ignoring');
+      return '';
+    }
     final oldTask = _tasks[idx];
-    return createTask(
-      feature: oldTask.feature,
-      modelId: oldTask.modelId,
-      description: oldTask.description,
-      taskType: oldTask.taskType,
-      sessionId: oldTask.sessionId,
-    );
+    final handler = onRetry;
+    if (handler == null) {
+      _logger.w(
+        'retryTask called for $taskId but no retry handler is registered; '
+        'refusing to create an unowned queued task',
+      );
+      return '';
+    }
+    handler(oldTask);
+    return '';
   }
+
+  /// Optional handler registered by the service that produced the work,
+  /// invoked by [retryTask] with the failed task. Null means nothing can
+  /// re-run the work, so retries are refused (and the portal hides the
+  /// Retry affordance via [canRetry]) instead of queueing a dead task.
+  void Function(LlmTask task)? onRetry;
+
+  /// Whether a [retryTask] handler is registered.
+  bool get canRetry => onRetry != null;
 
   void Function(String feature, String error)? onTaskFailed;
 

@@ -41,16 +41,32 @@ class Markscheme extends HiveObject {
     'steps': steps.map((s) => s.toJson()).toList(),
   };
 
-  factory Markscheme.fromJson(Map<String, dynamic> json) => Markscheme(
-    questionId: json['questionId'] ?? '',
-    correctAnswer: json['correctAnswer'],
-    acceptableAnswers: List<String>.from(json['acceptableAnswers'] ?? []),
-    explanation: json['explanation'],
-    markschemePoints: json['markschemePoints'],
-    steps: (json['steps'] as List? ?? [])
-        .map((s) => MarkSchemeStep.fromJson(s))
-        .toList(),
-  );
+  factory Markscheme.fromJson(Map<String, dynamic> json) {
+    final rawQuestionId = json['questionId'];
+    final rawCorrectAnswer = json['correctAnswer'];
+    final rawAcceptableAnswers = json['acceptableAnswers'];
+    final rawExplanation = json['explanation'];
+    final rawMarkschemePoints = json['markschemePoints'];
+    final rawSteps = json['steps'];
+    return Markscheme(
+      questionId: rawQuestionId is String ? rawQuestionId : '',
+      correctAnswer: rawCorrectAnswer is String ? rawCorrectAnswer : '',
+      acceptableAnswers: rawAcceptableAnswers is List
+          ? rawAcceptableAnswers.whereType<String>().toList()
+          : [],
+      explanation: rawExplanation is String ? rawExplanation : null,
+      markschemePoints: rawMarkschemePoints is num
+          ? rawMarkschemePoints.toDouble()
+          : null,
+      steps: rawSteps is List
+          ? rawSteps
+              .whereType<Map>()
+              .map((s) => MarkSchemeStep.fromJson(
+                  Map<String, dynamic>.from(s)))
+              .toList()
+          : [],
+    );
+  }
 
   bool isMatch(String userAnswer) {
     final normalizedAnswer = userAnswer.normalized;
@@ -113,10 +129,16 @@ class MarkSchemeStep {
     'description': description,
   };
 
-  factory MarkSchemeStep.fromJson(Map<String, dynamic> json) => MarkSchemeStep(
-    stepNumber: json['stepNumber'],
-    requiredAnswer: json['requiredAnswer'],
-    points: json['points'] ?? 1.0,
-    description: json['description'],
-  );
+  factory MarkSchemeStep.fromJson(Map<String, dynamic> json) {
+    final rawStepNumber = json['stepNumber'];
+    final rawRequiredAnswer = json['requiredAnswer'];
+    final rawPoints = json['points'];
+    final rawDescription = json['description'];
+    return MarkSchemeStep(
+      stepNumber: rawStepNumber is String ? rawStepNumber : '',
+      requiredAnswer: rawRequiredAnswer is String ? rawRequiredAnswer : '',
+      points: rawPoints is num ? rawPoints.toDouble() : 1.0,
+      description: rawDescription is String ? rawDescription : null,
+    );
+  }
 }

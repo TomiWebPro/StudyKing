@@ -139,9 +139,10 @@ void main() {
 
   group('ValidationStatus', () {
     test('has all expected values', () {
-      expect(ValidationStatus.values.length, 2);
+      expect(ValidationStatus.values.length, 3);
       expect(ValidationStatus.pending.index, 0);
       expect(ValidationStatus.approved.index, 1);
+      expect(ValidationStatus.needsReview.index, 2);
     });
 
     test('index round-trip from values list', () {

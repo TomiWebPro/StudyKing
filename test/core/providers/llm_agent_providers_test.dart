@@ -7,6 +7,9 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/constants/app_api_config.dart';
+import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/providers/llm_agent_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -19,9 +22,11 @@ import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/features/mentor/services/tools/add_subject_to_plan_tool.dart';
+import 'package:studyking/features/mentor/services/tools/switch_provider_tool.dart';
 import 'package:studyking/features/questions/services/question_variant_service.dart';
 import 'package:studyking/features/mentor/services/tools/get_syllabus_structure_tool.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
@@ -45,7 +50,11 @@ import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider, questionVariantServiceProvider;
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
+import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/models/mastery_state_model.dart';
+import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/features/mentor/services/tools/suggest_practice_tool.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
@@ -131,6 +140,59 @@ LessonAgentService _buildLessonAgentService() {
 /// never touches the Hive settings box. Its `init()` resolves as a cheap
 /// microtask (no disk I/O), mirroring the Hive-free intent of the rest of
 /// [ProviderContainer] overrides in this file.
+/// Hand-written fake mastery service for suggest_practice failure tests
+/// (#891): init/getWeakTopics return canned Results without touching Hive.
+class _FakeMasteryGraphService extends MasteryGraphService {
+  _FakeMasteryGraphService({
+    required this.initResult,
+    required this.weakResult,
+  }) : super(
+          masteryStateRepo: MasteryStateRepository(),
+          questionMasteryRepo: QuestionMasteryStateRepository(),
+          topicDependencyRepo: TopicDependencyRepository(),
+          questionEvaluationRepo: QuestionEvaluationRepository(),
+        );
+
+  final Result<void> initResult;
+  final Result<List<MasteryState>> weakResult;
+  int weakTopicsCalls = 0;
+
+  @override
+  Future<Result<void>> init() async => initResult;
+
+  @override
+  Future<Result<List<MasteryState>>> getWeakTopics(
+    String studentId, {
+    String? subjectId,
+  }) async {
+    weakTopicsCalls++;
+    return weakResult;
+  }
+}
+
+/// Hand-written fake question repository returning a canned getBySubject
+/// result without touching Hive (#891).
+class _FakeQuestionRepository extends QuestionRepository {
+  _FakeQuestionRepository(this.result);
+
+  final Result<List<Question>> result;
+
+  @override
+  Future<Result<List<Question>>> getBySubject(String subjectId) async =>
+      result;
+}
+
+/// Hand-written planner fake whose active-plan read fails, so the
+/// add_subject_to_plan callback must surface the real error (#2131)
+/// instead of reporting "No existing plan found".
+class _FailingPlanLoadPlannerService extends PlannerService {
+  _FailingPlanLoadPlannerService() : super(localeName: 'en');
+
+  @override
+  Future<Result<PersonalLearningPlan?>> loadExistingPlan() async =>
+      Result.failure('plan storage unavailable');
+}
+
 class _FakePrepBudgetRepository extends PrepBudgetRepository {
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -156,12 +218,18 @@ Future<void> _drainBudgetLoad() async {
 ProviderContainer _createContainer({
   String apiKey = '',
   LlmProvider provider = LlmProvider.openRouter,
+  MasteryGraphService? masteryService,
+  QuestionRepository? questionRepository,
+  PlannerService? plannerService,
 }) {
-  final mastery = _buildMasteryGraphService();
+  final mastery = masteryService ?? _buildMasteryGraphService();
+  final questions = questionRepository ?? QuestionRepository();
   return ProviderContainer(
     overrides: [
-      plannerServiceProvider.overrideWith((ref) => _buildPlannerService(mastery)),
-      questionRepositoryProvider.overrideWith((ref) => QuestionRepository()),
+      plannerServiceProvider.overrideWith(
+        (ref) => plannerService ?? _buildPlannerService(mastery),
+      ),
+      questionRepositoryProvider.overrideWith((ref) => questions),
       mentorProgressTrackerProvider.overrideWith(
         (ref) => _buildProgressTracker(mastery),
       ),
@@ -323,6 +391,127 @@ void main() {
     });
   });
 
+  group('suggest_practice failure surfacing (#891)', () {
+    SuggestPracticeTool suggestTool(ProviderContainer container) =>
+        container
+            .read(llmAgentToolsProvider)
+            .whereType<SuggestPracticeTool>()
+            .single;
+
+    test('mastery init failure is surfaced, not reported as no weak areas',
+        () async {
+      final mastery = _FakeMasteryGraphService(
+        initResult: Result.failure('mastery init failed: box closed'),
+        weakResult: Result.success(<MasteryState>[]),
+      );
+      final container = _createContainer(masteryService: mastery);
+      addTearDown(() => container.dispose());
+
+      final result =
+          await suggestTool(container).execute({'subjectId': 'math-hl'});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('mastery init failed'));
+      expect(mastery.weakTopicsCalls, 0);
+    });
+
+    test('weak-topic read failure is surfaced distinctly from empty', () async {
+      final mastery = _FakeMasteryGraphService(
+        initResult: Result.success(null),
+        weakResult: Result.failure('mastery read failed: box closed'),
+      );
+      final container = _createContainer(masteryService: mastery);
+      addTearDown(() => container.dispose());
+
+      final result =
+          await suggestTool(container).execute({'subjectId': 'math-hl'});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('mastery read failed'));
+      expect(result['message'], isNot(contains('No weak areas')));
+    });
+
+    test('question repository failure is surfaced', () async {
+      final mastery = _FakeMasteryGraphService(
+        initResult: Result.success(null),
+        weakResult: Result.success([
+          MasteryState.initial(
+            studentId: 'student-1',
+            topicId: 'fractions',
+            subjectId: 'math-hl',
+          ),
+        ]),
+      );
+      final container = _createContainer(
+        masteryService: mastery,
+        questionRepository:
+            _FakeQuestionRepository(Result.failure('question bank unavailable')),
+      );
+      addTearDown(() => container.dispose());
+
+      final result =
+          await suggestTool(container).execute({'subjectId': 'math-hl'});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('question bank unavailable'));
+    });
+
+    test('empty successful weak-topic query still reports no weak areas',
+        () async {
+      final mastery = _FakeMasteryGraphService(
+        initResult: Result.success(null),
+        weakResult: Result.success(<MasteryState>[]),
+      );
+      final container = _createContainer(masteryService: mastery);
+      addTearDown(() => container.dispose());
+
+      final result =
+          await suggestTool(container).execute({'subjectId': 'math-hl'});
+
+      expect(result['success'], isTrue);
+      expect(result['message'], contains('No weak areas detected'));
+    });
+
+    test('successful weak topic with questions returns recommendations',
+        () async {
+      final now = DateTime(2026, 1, 1);
+      final mastery = _FakeMasteryGraphService(
+        initResult: Result.success(null),
+        weakResult: Result.success([
+          MasteryState.initial(
+            studentId: 'student-1',
+            topicId: 'fractions',
+            subjectId: 'math-hl',
+          ),
+        ]),
+      );
+      final container = _createContainer(
+        masteryService: mastery,
+        questionRepository: _FakeQuestionRepository(
+          Result.success([
+            Question(
+              id: 'q1',
+              text: 'What is 1/2 + 1/4?',
+              type: QuestionType.singleChoice,
+              subjectId: 'math-hl',
+              topicId: 'fractions',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          ]),
+        ),
+      );
+      addTearDown(() => container.dispose());
+
+      final result =
+          await suggestTool(container).execute({'subjectId': 'math-hl'});
+
+      expect(result['success'], isTrue);
+      expect(result['recommendedTopicId'], 'fractions');
+      expect(result['questionIds'], contains('q1'));
+    });
+  });
+
   group('llmAgentProvider', () {
     late String hivePath;
 
@@ -477,6 +666,159 @@ void main() {
 
       restarted.dispose();
       await restored.idleExecutor.persistenceComplete;
+    });
+  });
+
+  group('switch_provider key routing', () {
+    SwitchProviderTool switchTool(ProviderContainer container) {
+      return container
+          .read(llmAgentToolsProvider)
+          .whereType<SwitchProviderTool>()
+          .single;
+    }
+
+    test('defaultBaseUrlForProvider returns per-provider defaults', () {
+      expect(defaultBaseUrlForProvider(LlmProvider.openRouter),
+          ApiConfig.openRouterBaseUrlString);
+      expect(defaultBaseUrlForProvider(LlmProvider.openAI),
+          ApiConfig.openAIDefaultUrl);
+      expect(defaultBaseUrlForProvider(LlmProvider.ollama),
+          ApiConfig.ollamaDefaultUrl);
+      // Custom has no safe default: empty forces downstream callers to fail
+      // closed instead of reusing another endpoint.
+      expect(defaultBaseUrlForProvider(LlmProvider.custom), isEmpty);
+    });
+
+    test('switching provider without baseUrl resets the previous endpoint',
+        () async {
+      final container = _createContainer(apiKey: 'old-key');
+      addTearDown(() => container.dispose());
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('old-key');
+      container.read(apiBaseUrlProvider.notifier).state =
+          'https://my-proxy.example';
+      container.read(llmProviderProvider.notifier).state = LlmProvider.custom;
+
+      final result = await switchTool(container).execute({
+        'provider': 'openAI',
+        'apiKey': 'sk-new-openai-key',
+      });
+
+      expect(result['success'], isTrue);
+      expect(container.read(llmProviderProvider), LlmProvider.openAI);
+      expect(container.read(apiBaseUrlProvider), ApiConfig.openAIDefaultUrl,
+          reason: 'The previous custom endpoint must not survive the switch, '
+              'or the new key would be sent to the previous host');
+      expect(container.read(apiKeyProvider).reveal(), 'sk-new-openai-key');
+    });
+
+    test('switching to custom without baseUrl clears the previous endpoint',
+        () async {
+      final container = _createContainer(apiKey: 'old-key');
+      addTearDown(() => container.dispose());
+      container.read(apiBaseUrlProvider.notifier).state =
+          ApiConfig.openAIDefaultUrl;
+      container.read(llmProviderProvider.notifier).state = LlmProvider.openAI;
+
+      final result = await switchTool(container).execute({
+        'provider': 'custom',
+        'apiKey': 'sk-new-custom-key',
+      });
+
+      expect(result['success'], isTrue);
+      expect(container.read(llmProviderProvider), LlmProvider.custom);
+      expect(container.read(apiBaseUrlProvider), isEmpty,
+          reason: 'No stale host may be kept for a custom endpoint');
+    });
+
+    test('explicit baseUrl is honored on switch', () async {
+      final container = _createContainer(apiKey: 'old-key');
+      addTearDown(() => container.dispose());
+
+      final result = await switchTool(container).execute({
+        'provider': 'custom',
+        'apiKey': 'sk-new-custom-key',
+        'baseUrl': 'https://models.example',
+      });
+
+      expect(result['success'], isTrue);
+      expect(container.read(apiBaseUrlProvider), 'https://models.example');
+    });
+
+    test(
+        'switching provider without a model applies the provider default '
+        'model (#960)', () async {
+      final container = _createContainer(apiKey: 'old-key');
+      addTearDown(() => container.dispose());
+      // Stale model from the previous (ollama) provider.
+      container.read(selectedModelProvider.notifier).state = 'llama3';
+      container.read(llmProviderProvider.notifier).state = LlmProvider.ollama;
+
+      final result = await switchTool(container).execute({
+        'provider': 'openAI',
+        'apiKey': 'sk-new-openai-key',
+      });
+
+      expect(result['success'], isTrue);
+      expect(result['model'], 'gpt-4o-mini');
+      expect(container.read(selectedModelProvider), 'gpt-4o-mini',
+          reason: 'the previous provider\'s model must not stay selected; '
+              'the reported default model must actually be applied');
+      expect(container.read(selectedModelProvider), result['model']);
+    });
+
+    test('insecure baseUrl aborts the switch without mutating state',
+        () async {
+      final container = _createContainer(apiKey: 'old-key');
+      addTearDown(() => container.dispose());
+      container.read(apiKeyProvider.notifier).state =
+          const ApiCredential('old-key');
+      container.read(apiBaseUrlProvider.notifier).state =
+          ApiConfig.openRouterBaseUrlString;
+      container.read(llmProviderProvider.notifier).state =
+          LlmProvider.openRouter;
+
+      final result = await switchTool(container).execute({
+        'provider': 'openAI',
+        'apiKey': 'sk-new-openai-key',
+        'baseUrl': 'ftp://insecure.example/models',
+      });
+
+      expect(result['success'], isFalse);
+      // Atomicity: validation runs before any mutation, so the new key is
+      // never paired with any endpoint when the URL is rejected.
+      expect(container.read(llmProviderProvider), LlmProvider.openRouter);
+      expect(container.read(apiBaseUrlProvider),
+          ApiConfig.openRouterBaseUrlString);
+      expect(container.read(apiKeyProvider).reveal(), 'old-key');
+    });
+  });
+
+  group('add_subject_to_plan callback', () {
+    test('surfaces a plan-load failure instead of reporting no plan',
+        () async {
+      final container = _createContainer(
+        plannerService: _FailingPlanLoadPlannerService(),
+      );
+      addTearDown(() => container.dispose());
+
+      final tool = container
+          .read(llmAgentToolsProvider)
+          .where((t) => t.name == 'add_subject_to_plan')
+          .cast<AddSubjectToPlanTool>()
+          .single;
+
+      final proposal = await tool.execute({'subjectId': 'biology'});
+      expect(proposal['requiresConfirmation'], isTrue);
+
+      final result = await tool.execute({
+        'subjectId': 'biology',
+        'confirmationToken': proposal['confirmationToken'],
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], 'plan storage unavailable');
+      expect(result['error'], isNot(contains('No existing plan')));
     });
   });
 }

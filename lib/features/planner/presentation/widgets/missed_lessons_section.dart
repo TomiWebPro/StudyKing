@@ -45,6 +45,7 @@ class MissedLessonsSection extends ConsumerWidget {
           ),
           const SizedBox(height: 8),
           ...missedLessons.take(3).map((lesson) {
+            final date = DateFormat.MMMd(l10n.localeName).format(lesson.startTime);
             final time = DateFormat.jm(l10n.localeName).format(lesson.startTime);
             final title = lesson.tutorMetadata?.topicTitle ?? lesson.topicId ?? '';
             return Card(
@@ -58,7 +59,13 @@ class MissedLessonsSection extends ConsumerWidget {
                       decoration: TextDecoration.lineThrough,
                     )),
                 subtitle: Text(
-                  '${l10n.missedLessonLabel}, $time',
+                  // Reuse the shared lesson time pattern so the label and the
+                  // date/time ordering stay localized.
+                  l10n.lessonTimeStatus(
+                    l10n.missedLessonLabel,
+                    l10n.lessonDateTime(date, time),
+                    '',
+                  ),
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),

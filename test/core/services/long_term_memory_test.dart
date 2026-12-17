@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
 import 'package:studyking/core/services/long_term_memory.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
@@ -15,8 +18,9 @@ class _FakeAgentMemoryStore extends AgentMemoryStore {
   Future<void> init() async {}
 
   @override
-  Future<void> rememberFact(String studentId, String key, String value) async {
+  Future<Result<void>> rememberFact(String studentId, String key, String value) async {
     _store['agent_fact_${studentId}_$key'] = value;
+    return Result.success(null);
   }
 
   @override
@@ -25,7 +29,7 @@ class _FakeAgentMemoryStore extends AgentMemoryStore {
   }
 
   @override
-  Future<void> storeSessionSummary(
+  Future<Result<void>> storeSessionSummary(
       String studentId, String sessionId, String summary) async {
     _sessionSummaries['agent_session_${studentId}_$sessionId'] = summary;
     final listKey = 'agent_sessions_$studentId';
@@ -33,6 +37,7 @@ class _FakeAgentMemoryStore extends AgentMemoryStore {
     if (!_sessionLists[listKey]!.contains(sessionId)) {
       _sessionLists[listKey]!.add(sessionId);
     }
+    return Result.success(null);
   }
 
   @override
@@ -46,9 +51,10 @@ class _FakeAgentMemoryStore extends AgentMemoryStore {
   }
 
   @override
-  Future<void> storeStudentProfile(
+  Future<Result<void>> storeStudentProfile(
       String studentId, Map<String, dynamic> profile) async {
     _profiles[studentId] = profile;
+    return Result.success(null);
   }
 
   @override
@@ -57,11 +63,100 @@ class _FakeAgentMemoryStore extends AgentMemoryStore {
   }
 
   @override
-  Future<void> clearStudentMemory(String studentId) async {
+  Future<Result<void>> clearStudentMemory(String studentId) async {
     _store.removeWhere((k, _) => k.contains(studentId));
     _profiles.remove(studentId);
     _sessionLists.remove('agent_sessions_$studentId');
     _sessionSummaries.removeWhere((k, _) => k.contains(studentId));
+    return Result.success(null);
+  }
+}
+
+class _ReadyFakeAgentMemoryStore extends _FakeAgentMemoryStore {
+  @override
+  bool get isInitialized => true;
+}
+
+/// Hand-written fake [LlmService] that counts [chat] calls and returns a
+/// fixed summary, proving generateAndStoreSummary spends no tokens when the
+/// store cannot persist (no Hive I/O).
+class _FakeLlmService extends LlmService {
+  int chatCalls = 0;
+
+  _FakeLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    chatCalls++;
+    return Result.success('generated summary');
+  }
+}
+
+/// Mimics Hive `put(key, item)` semantics: storing under an existing id
+/// overwrites the previous value, so id collisions lose items.
+class _HiveLikePendingActionRepository extends PendingActionRepository {
+  final Map<String, PendingActionModel> storage = {};
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<void>> create(PendingActionModel action) async {
+    storage[action.id] = action;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<PendingActionModel>>> getPending(
+      String studentId) async {
+    return Result.success(
+      storage.values
+          .where((a) => a.studentId == studentId && a.status == 'pending')
+          .toList(),
+    );
+  }
+}
+
+/// Store whose first [init] throws and whose later calls succeed (#1675).
+class _FlakyInitAgentMemoryStore extends _FakeAgentMemoryStore {
+  int initCalls = 0;
+  bool failNextInit = true;
+
+  @override
+  Future<void> init() async {
+    initCalls++;
+    if (failNextInit) {
+      failNextInit = false;
+      throw StateError('memory store init failed');
+    }
+  }
+}
+
+/// Store whose [init] stays in flight until the test releases [gate] (#1675).
+class _BlockingInitAgentMemoryStore extends _FakeAgentMemoryStore {
+  final Completer<void> gate = Completer<void>();
+  int initCalls = 0;
+
+  @override
+  Future<void> init() async {
+    initCalls++;
+    await gate.future;
   }
 }
 
@@ -175,6 +270,30 @@ void main() {
       expect(items.data, isEmpty);
     });
 
+    test('back-to-back action items in the same millisecond both persist (#1042)',
+        () async {
+      final hiveLikeRepo = _HiveLikePendingActionRepository();
+      final hiveLtm = LongTermMemory(
+        store: _FakeAgentMemoryStore(),
+        pendingActionRepo: hiveLikeRepo,
+      );
+      // Rapid burst: these run within the same millisecond window where
+      // the old `ltm_<ms>_<studentId>` id collided and Hive `put`
+      // overwrote earlier items.
+      await hiveLtm.addActionItem('student1', 'review', topicTitle: 'One');
+      await hiveLtm.addActionItem('student1', 'review', topicTitle: 'Two');
+      await hiveLtm.addActionItem('student1', 'review', topicTitle: 'Three');
+
+      expect(hiveLikeRepo.storage.keys.toSet(), hasLength(3),
+          reason: 'every action item must get a unique id');
+      for (final id in hiveLikeRepo.storage.keys) {
+        expect(id, startsWith('ltm_'));
+        expect(id, contains('_student1_'));
+      }
+      final items = await hiveLtm.getPendingActionItems('student1');
+      expect(items.data, hasLength(3));
+    });
+
     test('getPendingActionItems only returns pending items', () async {
       await ltm.addActionItem('student1', 'schedule');
       await ltm.addActionItem('student2', 'review', topicTitle: 'Algebra');
@@ -270,6 +389,90 @@ void main() {
         pendingActionRepo: _FakePendingActionRepository(),
       );
       await expectLater(freshLtm.init(), completes);
+    });
+
+    test('a failed init can be retried (#1675)', () async {
+      final flakyStore = _FlakyInitAgentMemoryStore();
+      final retryingLtm = LongTermMemory(
+        store: flakyStore,
+        pendingActionRepo: _FakePendingActionRepository(),
+      );
+
+      await expectLater(retryingLtm.init(), throwsA(isA<StateError>()));
+      await retryingLtm.init();
+      expect(flakyStore.initCalls, 2,
+          reason: 'the failed attempt must not latch the initialized flag');
+
+      // Once success has been reached, later calls stay no-ops.
+      await retryingLtm.init();
+      expect(flakyStore.initCalls, 2);
+    });
+
+    test('concurrent callers await the in-flight init (#1675)', () async {
+      final blockingStore = _BlockingInitAgentMemoryStore();
+      final concurrentLtm = LongTermMemory(
+        store: blockingStore,
+        pendingActionRepo: _FakePendingActionRepository(),
+      );
+
+      var secondDone = false;
+      final first = concurrentLtm.init();
+      final second = concurrentLtm.init().then((_) => secondDone = true);
+
+      await Future<void>.delayed(Duration.zero);
+      expect(blockingStore.initCalls, 1,
+          reason: 'the second caller must join the in-flight init');
+      expect(secondDone, isFalse,
+          reason: 'the second caller must not return before the store opens');
+
+      blockingStore.gate.complete();
+      await Future.wait([first, second]);
+      expect(secondDone, isTrue);
+    });
+  });
+
+  group('LongTermMemory - generateAndStoreSummary init guard', () {
+    test('returns empty without calling the LLM when the store is not initialized', () async {
+      // Reproduces issue #384: the summary must fail (empty) instead of
+      // spending LLM tokens on text that would be silently discarded.
+      final fakeLlm = _FakeLlmService();
+      final uninitLtm = LongTermMemory(
+        store: AgentMemoryStore(),
+        pendingActionRepo: _FakePendingActionRepository(),
+      );
+      final summary = await uninitLtm.generateAndStoreSummary(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        studentId: 'student1',
+        sessionId: 's1',
+        conversationMessages: const [],
+      );
+      expect(summary, isEmpty);
+      expect(fakeLlm.chatCalls, 0,
+          reason: 'no tokens spent when the store cannot persist');
+    });
+
+    test('persists the summary when the store is initialized', () async {
+      final fakeLlm = _FakeLlmService();
+      final readyStore = _ReadyFakeAgentMemoryStore();
+      final readyLtm = LongTermMemory(
+        store: readyStore,
+        pendingActionRepo: _FakePendingActionRepository(),
+      );
+      final summary = await readyLtm.generateAndStoreSummary(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        studentId: 'student1',
+        sessionId: 's1',
+        conversationMessages: const [],
+      );
+      expect(summary, 'generated summary');
+      expect(fakeLlm.chatCalls, 1);
+      expect(
+        readyLtm.getSessionSummary('student1', 's1'),
+        'generated summary',
+        reason: 'tutor lesson summary persists once the store is initialized',
+      );
     });
   });
 

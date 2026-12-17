@@ -11,6 +11,9 @@ import 'package:hive_flutter/hive_flutter.dart';
 class _FakeTopicRepository extends TopicRepository {
   final Map<String, Topic> _storage = {};
 
+  bool failGet = false;
+  bool failCreate = false;
+
   @override
   Future<Result<void>> init() async {
     return Result.success(null);
@@ -18,11 +21,15 @@ class _FakeTopicRepository extends TopicRepository {
 
   @override
   Future<Result<Topic?>> get(String id) async {
+    if (failGet) return Result.failure('Failed to get: simulated read failure');
     return Result.success(_storage[id]);
   }
 
   @override
   Future<Result<void>> create(Topic topic) async {
+    if (failCreate) {
+      return Result.failure('Failed to put: simulated write failure');
+    }
     _storage[topic.id] = topic;
     return Result.success(null);
   }
@@ -53,16 +60,9 @@ class _FakeTopicRepository extends TopicRepository {
     return Result.success(null);
   }
 
-  @override
-  Future<Result<void>> addParent(Topic topic, String parentId) async {
-    final getResult = await get(parentId);
-    final parent = getResult.data;
-    if (parent != null) {
-      final updated = topic.copyWith(parentId: parentId, subjectId: parent.subjectId);
-      await create(updated);
-    }
-    return Result.success(null);
-  }
+  // addParent is intentionally not overridden: the inherited
+  // TopicRepository.addParent runs against the fake get/create above,
+  // so failure-propagation tests exercise the production code path.
 }
 
 Topic createTestTopic({
@@ -323,6 +323,33 @@ void main() {
       test('does nothing when parent does not exist', () async {
         final child = createTestTopic(id: 'child-1', title: 'Child');
         await repository.addParent(child, 'non-existent');
+        expect((await repository.get('child-1')).data, isNull);
+      });
+
+      test('surfaces failure when the parent read fails', () async {
+        final parent = createTestTopic(id: 'parent-1', subjectId: 's1', title: 'Parent');
+        await repository.create(parent);
+        repository.failGet = true;
+        final child = createTestTopic(id: 'child-1', title: 'Child');
+        final result = await repository.addParent(child, 'parent-1');
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('simulated read failure'));
+      });
+
+      test('surfaces failure when the child write fails', () async {
+        final parent = createTestTopic(id: 'parent-1', subjectId: 's1', title: 'Parent');
+        await repository.create(parent);
+        repository.failCreate = true;
+        final child = createTestTopic(id: 'child-1', title: 'Child');
+        final result = await repository.addParent(child, 'parent-1');
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('simulated write failure'));
+      });
+
+      test('reports success when the parent does not exist', () async {
+        final child = createTestTopic(id: 'child-1', title: 'Child');
+        final result = await repository.addParent(child, 'non-existent');
+        expect(result.isSuccess, isTrue);
         expect((await repository.get('child-1')).data, isNull);
       });
 
@@ -802,7 +829,15 @@ void main() {
     });
 
     tearDown(() async {
-      await repository.box.close();
+      try {
+        await repository.box.close();
+      } catch (_) {
+        // Box may be open with a different type (type-mismatch test);
+        // close it through the dynamic handle instead.
+        if (Hive.isBoxOpen(HiveBoxNames.topics)) {
+          await Hive.box<dynamic>(HiveBoxNames.topics).close();
+        }
+      }
       await Hive.deleteBoxFromDisk('topics');
     });
 
@@ -821,7 +856,7 @@ void main() {
       expect((await repository.get('t1')).data, isNotNull);
     });
 
-    test('init logs a warning when the box was opened with a different type', () async {
+    test('init logs a warning and fails when the box was opened with a different type', () async {
       final logs = <String>[];
       final original = debugPrint;
       debugPrint = (String? message, {int? wrapWidth}) {
@@ -829,12 +864,13 @@ void main() {
       };
       addTearDown(() => debugPrint = original);
 
-      // Reopen the box as dynamic to force the type-mismatch recovery path.
+      // Reopen the box as dynamic to force the type-mismatch path:
+      // strict policy — init fails and the existing handle is kept.
       await repository.box.close();
       await Hive.openBox(HiveBoxNames.topics);
       final result = await repository.init();
 
-      expect(result.isSuccess, isTrue);
+      expect(result.isSuccess, isFalse);
       expect(
         logs.where((l) => l.contains('[W]') && l.contains(HiveBoxNames.topics)),
         isNotEmpty,

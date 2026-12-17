@@ -20,6 +20,10 @@ class QuestionReviewData {
   });
 
   bool get isManual => question.model == null;
+
+  /// A review entry with no user answer was never answered (skipped or
+  /// never reached) and must not be displayed or counted as incorrect.
+  bool get isAnswered => userAnswer != null;
 }
 
 class PracticeResultsScreen extends StatelessWidget {
@@ -37,6 +41,11 @@ class PracticeResultsScreen extends StatelessWidget {
     this.topicBreakdown = const {},
     this.reviewQuestions,
   });
+
+  List<QuestionReviewData> get _answeredReviewQuestions =>
+      (reviewQuestions ?? const <QuestionReviewData>[])
+          .where((r) => r.isAnswered)
+          .toList();
 
   @override
   Widget build(BuildContext context) {
@@ -91,12 +100,12 @@ class PracticeResultsScreen extends StatelessWidget {
                   formatPercentWhole(e.value * 100, l10n.localeName),
                 )),
               ],
-              if (reviewQuestions != null && reviewQuestions!.isNotEmpty) ...[
+              if (_answeredReviewQuestions.isNotEmpty) ...[
                 SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
                 _buildManualAiBreakdown(context),
                 SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
               ],
-              if (reviewQuestions != null && reviewQuestions!.isNotEmpty) ...[
+              if (_answeredReviewQuestions.isNotEmpty) ...[
                 SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                 Center(
                   child: Semantics(
@@ -130,6 +139,7 @@ class PracticeResultsScreen extends StatelessWidget {
   }
 
   void _showReviewDialog(BuildContext context) {
+    final answeredReviews = _answeredReviewQuestions;
     final l10n = AppLocalizations.of(context)!;
     showDialog(
       context: context,
@@ -140,9 +150,9 @@ class PracticeResultsScreen extends StatelessWidget {
           width: double.maxFinite,
           child: ListView.builder(
             shrinkWrap: true,
-            itemCount: reviewQuestions!.length,
+            itemCount: answeredReviews.length,
             itemBuilder: (ctx, i) {
-              final item = reviewQuestions![i];
+              final item = answeredReviews[i];
               return Card(
                 margin: const EdgeInsets.only(bottom: 12),
                 child: Padding(
@@ -162,7 +172,7 @@ class PracticeResultsScreen extends StatelessWidget {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              '${l10n.correctAnswers} ${i + 1}',
+                              l10n.questionNumber(i + 1),
                               style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
                                 fontWeight: AppWeight.title,
                               ),
@@ -214,10 +224,11 @@ class PracticeResultsScreen extends StatelessWidget {
   }
 
   Widget _buildManualAiBreakdown(BuildContext context) {
-    if (reviewQuestions == null || reviewQuestions!.isEmpty) return const SizedBox.shrink();
+    final answeredReviews = _answeredReviewQuestions;
+    if (answeredReviews.isEmpty) return const SizedBox.shrink();
     final l10n = AppLocalizations.of(context)!;
-    final manualQs = reviewQuestions!.where((r) => r.isManual).toList();
-    final aiQs = reviewQuestions!.where((r) => !r.isManual).toList();
+    final manualQs = answeredReviews.where((r) => r.isManual).toList();
+    final aiQs = answeredReviews.where((r) => !r.isManual).toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -246,9 +257,10 @@ class PracticeResultsScreen extends StatelessWidget {
     buffer.writeln('${l10n.totalQuestions}: $totalQuestions');
     buffer.writeln('${l10n.correctAnswers}: ${l10n.correctOf(correctAnswers, totalQuestions)}');
     buffer.writeln('${l10n.accuracy}: ${formatPercentWhole(accuracy, l10n.localeName)}');
-    if (reviewQuestions != null && reviewQuestions!.isNotEmpty) {
-      final manualQs = reviewQuestions!.where((r) => r.isManual).toList();
-      final aiQs = reviewQuestions!.where((r) => !r.isManual).toList();
+    final answeredReviews = _answeredReviewQuestions;
+    if (answeredReviews.isNotEmpty) {
+      final manualQs = answeredReviews.where((r) => r.isManual).toList();
+      final aiQs = answeredReviews.where((r) => !r.isManual).toList();
       if (manualQs.isNotEmpty) {
         buffer.writeln('${l10n.manual}: ${manualQs.where((r) => r.isCorrect).length}/${manualQs.length}');
       }

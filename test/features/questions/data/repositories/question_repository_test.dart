@@ -1,5 +1,7 @@
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:studyking/features/questions/data/adapters/question_adapter.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
@@ -98,6 +100,23 @@ class _UnopenableBox implements Box<Question> {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Enum adapter used only by the real-Hive group: the production app never
+/// persists a bare QuestionType outside [QuestionAdapter].
+class _QuestionTypeAdapter extends TypeAdapter<QuestionType> {
+  static const int adapterTypeId = 200;
+
+  @override
+  int get typeId => adapterTypeId;
+
+  @override
+  QuestionType read(BinaryReader reader) =>
+      QuestionType.values[reader.readByte()];
+
+  @override
+  void write(BinaryWriter writer, QuestionType obj) =>
+      writer.writeByte(obj.index);
 }
 
 /// Box that throws on every read/write operation to exercise catch blocks.
@@ -590,6 +609,36 @@ void main() {
         expect(result.isFailure, isTrue);
       });
 
+      test('returns only markschemes for the requested subject', () async {
+        final ms = createTestMarkscheme();
+        await repository.create(
+          createTestQuestion(id: 'q1', subjectId: 's1', markscheme: ms),
+        );
+        await repository.create(
+          createTestQuestion(id: 'q2', subjectId: 's2', markscheme: ms),
+        );
+        final result = await repository.getQuestionsWithMarkschemes('s1');
+        expect(result.isSuccess, isTrue);
+        expect(result.data?.length, 1);
+        expect(result.data?.first.question.subjectId, 's1');
+        expect(result.data?.first.question.id, 'q1');
+      });
+
+      test(
+          'returns No_markscheme_for_subject when requested subject has none '
+          'but another subject does', () async {
+        final ms = createTestMarkscheme();
+        await repository.create(
+          createTestQuestion(id: 'q1', subjectId: 's1'),
+        );
+        await repository.create(
+          createTestQuestion(id: 'q2', subjectId: 's2', markscheme: ms),
+        );
+        final result = await repository.getQuestionsWithMarkschemes('s1');
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('No_markscheme_for_subject'));
+      });
+
       test('returns failure when box is not open', () async {
         final repo = QuestionRepository();
         repo.attachBox(_UnopenableBox());
@@ -795,4 +844,57 @@ void main() {
     });
   });
 
+  // ===========================================================================
+  // Attaching to a globally open box without init() (#2653)
+  // ===========================================================================
+  group('QuestionRepository (globally open box)', () {
+    late Directory hiveDir;
+    late Box<Question> box;
+
+    setUpAll(() {
+      if (!Hive.isAdapterRegistered(2)) {
+        Hive.registerAdapter(QuestionAdapter());
+      }
+      if (!Hive.isAdapterRegistered(_QuestionTypeAdapter.adapterTypeId)) {
+        Hive.registerAdapter(_QuestionTypeAdapter());
+      }
+    });
+
+    setUp(() async {
+      hiveDir = await Directory.systemTemp.createTemp('question_repo_test_');
+      Hive.init(hiveDir.path);
+      box = await Hive.openBox<Question>('questions');
+    });
+
+    tearDown(() async {
+      await box.close();
+      await Hive.deleteBoxFromDisk('questions');
+      await hiveDir.delete(recursive: true);
+    });
+
+    test('getBySubject attaches to the globally open box without init()',
+        () async {
+      final question = createTestQuestion(id: 'global-1', subjectId: 's1');
+      await box.put(question.id, question);
+
+      // Fresh instance: init() was never called on it.
+      final repo = QuestionRepository();
+      final result = await repo.getBySubject('s1');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.map((q) => q.id), ['global-1']);
+    });
+
+    test('an unopenable attached handle does not block the global box',
+        () async {
+      final question = createTestQuestion(id: 'global-2', subjectId: 's1');
+      await box.put(question.id, question);
+
+      final repo = QuestionRepository()..attachBox(_UnopenableBox());
+      final result = await repo.getBySubject('s1');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.map((q) => q.id), ['global-2']);
+    });
+  });
 }

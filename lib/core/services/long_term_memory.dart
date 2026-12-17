@@ -8,9 +8,19 @@ import 'package:studyking/features/planner/data/models/pending_action_model.dart
 
 class LongTermMemory {
   static final Logger _logger = const Logger('LongTermMemory');
+  // Suffix counter so action items created within the same millisecond
+  // (e.g. several follow-ups from one LLM response) get distinct Hive keys;
+  // `box.put` would otherwise silently overwrite the earlier item.
+  static int _actionItemCounter = 0;
   final AgentMemoryStore _store;
   final PendingActionRepository _pendingActionRepo;
   bool _initialized = false;
+
+  /// In-flight init shared by concurrent callers (issue #1675). Only cleared
+  /// when the attempt finishes, so a second caller awaits the same future
+  /// instead of returning early against a half-open store, and a failed
+  /// attempt can be retried because [_initialized] is set only on success.
+  Future<void>? _initFuture;
 
   LongTermMemory({
     AgentMemoryStore? store,
@@ -18,11 +28,19 @@ class LongTermMemory {
   })  : _store = store ?? AgentMemoryStore(),
         _pendingActionRepo = pendingActionRepo ?? PendingActionRepository();
 
-  Future<void> init() async {
-    if (_initialized) return;
-    _initialized = true;
-    await _store.init();
-    await _pendingActionRepo.init();
+  Future<void> init() {
+    if (_initialized) return Future<void>.value();
+    return _initFuture ??= _doInit();
+  }
+
+  Future<void> _doInit() async {
+    try {
+      await _store.init();
+      await _pendingActionRepo.init();
+      _initialized = true;
+    } finally {
+      _initFuture = null;
+    }
   }
 
   Result<String?> recallFact(String studentId, String key) {
@@ -32,24 +50,36 @@ class LongTermMemory {
     );
   }
 
-  Future<void> rememberFact(String studentId, String key, String value) async {
-    await _store.rememberFact(studentId, key, value);
+  Future<Result<void>> rememberFact(String studentId, String key, String value) async {
+    final result = await _store.rememberFact(studentId, key, value);
+    if (result.isFailure) {
+      _logger.w('Failed to remember fact for $studentId', result.error);
+    }
+    return result;
   }
 
-  Future<void> storeStudentProfile(
+  Future<Result<void>> storeStudentProfile(
       String studentId, Map<String, dynamic> profile) async {
     final existing = getStudentProfile(studentId) ?? {};
     existing.addAll(profile);
-    await _store.storeStudentProfile(studentId, existing);
+    final result = await _store.storeStudentProfile(studentId, existing);
+    if (result.isFailure) {
+      _logger.w('Failed to store student profile for $studentId', result.error);
+    }
+    return result;
   }
 
   Map<String, dynamic>? getStudentProfile(String studentId) {
     return _store.getStudentProfile(studentId);
   }
 
-  Future<void> storeSessionSummary(
+  Future<Result<void>> storeSessionSummary(
       String studentId, String sessionId, String summary) async {
-    await _store.storeSessionSummary(studentId, sessionId, summary);
+    final result = await _store.storeSessionSummary(studentId, sessionId, summary);
+    if (result.isFailure) {
+      _logger.w('Failed to store session summary for $studentId/$sessionId', result.error);
+    }
+    return result;
   }
 
   String? getSessionSummary(String studentId, String sessionId) {
@@ -67,6 +97,12 @@ class LongTermMemory {
     int correctCount = 0,
     double confidenceRating = 0.0,
   }) async {
+    // Fail fast when the store was never initialized: generating a summary
+    // via the LLM only to discard it would waste tokens on top of losing data.
+    if (!_store.isInitialized) {
+      _logger.w('Session summary skipped: AgentMemoryStore not initialized');
+      return '';
+    }
     final prompt = _buildSummaryPrompt(
       topicTitle: topicTitle ?? 'General',
       exerciseCount: exerciseCount,
@@ -88,7 +124,11 @@ class LongTermMemory {
     }
 
     final summary = result.data!;
-    await storeSessionSummary(studentId, sessionId, summary);
+    final storeResult = await storeSessionSummary(studentId, sessionId, summary);
+    if (storeResult.isFailure) {
+      _logger.w('Failed to persist generated session summary', storeResult.error);
+      return '';
+    }
     return summary;
   }
 
@@ -132,7 +172,7 @@ class LongTermMemory {
       String? sessionId,
       Map<String, dynamic> payload = const {}}) async {
     final action = PendingActionModel(
-      id: 'ltm_${DateTime.now().millisecondsSinceEpoch}_$studentId',
+      id: 'ltm_${DateTime.now().millisecondsSinceEpoch}_${studentId}_${_actionItemCounter++}',
       studentId: studentId,
       actionType: actionType,
       topicTitle: topicTitle,
@@ -215,7 +255,11 @@ class LongTermMemory {
     return buffer.toString();
   }
 
-  Future<void> clearStudentMemory(String studentId) async {
-    await _store.clearStudentMemory(studentId);
+  Future<Result<void>> clearStudentMemory(String studentId) async {
+    final result = await _store.clearStudentMemory(studentId);
+    if (result.isFailure) {
+      _logger.w('Failed to clear student memory for $studentId', result.error);
+    }
+    return result;
   }
 }

@@ -59,12 +59,19 @@ class FlashcardReviewService {
   }) async {
     try {
       final getResult = await _flashcardRepository.get(flashcardId);
+      if (getResult.isFailure) {
+        _logger.w(
+          'Failed to load flashcard $flashcardId for review',
+          getResult.error,
+        );
+        return Result.failure(getResult.error ?? 'Flashcard not found');
+      }
       final flashcard = getResult.data;
       if (flashcard == null) {
         return Result.failure('Flashcard not found');
       }
 
-      final srData = _deserializeSrData(flashcard.srDataJson);
+      final srData = _deserializeSrData(flashcard);
       final srResult = _srEngine.scheduleReview(
         questionId: flashcardId,
         grade: grade,
@@ -83,7 +90,9 @@ class FlashcardReviewService {
         _logger.w(
           'Failed to persist flashcard review for $flashcardId: ${saveResult.error}',
         );
-        return Result.failure(saveResult.error!);
+        return Result.failure(
+          saveResult.error ?? 'Failed to save flashcard review',
+        );
       }
       return Result.success(null);
     } catch (e) {
@@ -109,34 +118,37 @@ class FlashcardReviewService {
     return 0.0;
   }
 
-  QuestionSRData _deserializeSrData(String? json) {
-    if (json == null || json.isEmpty) return const QuestionSRData();
+  QuestionSRData _deserializeSrData(Flashcard flashcard) {
+    final json = flashcard.srDataJson;
+    if (json == null || json.isEmpty) {
+      // Cards created before srDataJson was persisted still carry their SM-2
+      // schedule in nextReview/updatedAt/mastery. Seeding from that legacy
+      // state keeps the card's interval instead of restarting it at the
+      // 1-day interval on its first review after the upgrade.
+      final legacyNextReview = flashcard.nextReview;
+      if (legacyNextReview != null) {
+        return _srEngine
+            .migrateFromLegacy(
+              questionId: flashcard.id,
+              legacyNextReview: legacyNextReview,
+              legacyLastReview: flashcard.updatedAt,
+              totalAttempts: 0,
+              accuracy: flashcard.mastery,
+            )
+            .updatedData;
+      }
+      return const QuestionSRData();
+    }
     try {
       final map = jsonDecode(json) as Map<String, dynamic>;
-      return QuestionSRData(
-        repetitions: map['r'] as int? ?? 0,
-        easeFactor: (map['ef'] as num?)?.toDouble() ?? 2.5,
-        previousInterval: map['pi'] != null
-            ? Duration(milliseconds: map['pi'] as int)
-            : null,
-        lastReview: map['lr'] != null
-            ? DateTime.fromMillisecondsSinceEpoch(map['lr'] as int)
-            : null,
-      );
+      // QuestionSRData.fromJson round-trips the review log, so flashcard
+      // reviews stay visible to log-dependent scheduling helpers.
+      return QuestionSRData.fromJson(map);
     } catch (e) {
       _logger.w('Error deserializing flashcard SR data', e);
       return const QuestionSRData();
     }
   }
 
-  String _serializeSrData(QuestionSRData data) {
-    return jsonEncode({
-      'r': data.repetitions,
-      'ef': data.easeFactor,
-      if (data.previousInterval != null)
-        'pi': data.previousInterval!.inMilliseconds,
-      if (data.lastReview != null)
-        'lr': data.lastReview!.millisecondsSinceEpoch,
-    });
-  }
+  String _serializeSrData(QuestionSRData data) => jsonEncode(data.toJson());
 }

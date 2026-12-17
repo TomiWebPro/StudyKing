@@ -346,7 +346,7 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
   }
 
   void _handleUndo() {
-    if (_strokes.isEmpty) return;
+    if (_strokes.isEmpty && _undoStack.isEmpty) return;
     _redoStack.add(List<Stroke>.from(_strokes.map((s) => Stroke(
       points: List<DrawingPoint>.from(s.points.map((p) => DrawingPoint(point: p.point, pressure: p.pressure))),
       color: s.color,

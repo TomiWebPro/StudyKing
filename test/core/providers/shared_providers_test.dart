@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +16,26 @@ class _FakeSettingsRepository extends SettingsRepository {
   Future<Result<SettingsBox>> getSettings() async {
     return Result.success(_settings);
   }
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    return Result.success(null);
+  }
+}
+
+/// Repository whose [getSettings] only completes when the test completes
+/// it, so a controller's initial load can be held in flight.
+class _ControlledSettingsRepository extends SettingsRepository {
+  final Completer<SettingsBox> _completer = Completer<SettingsBox>();
+  int getSettingsCallCount = 0;
+
+  @override
+  Future<Result<SettingsBox>> getSettings() async {
+    getSettingsCallCount++;
+    return Result.success(await _completer.future);
+  }
+
+  void complete(SettingsBox settings) => _completer.complete(settings);
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
@@ -69,6 +91,47 @@ void main() {
         final a = container.read(settingsProvider);
         final b = container.read(settingsProvider);
         expect(a, same(b));
+      });
+    });
+
+    group('SettingsController preloaded settings (#1790)', () {
+      test('explicit initialSettings apply synchronously without loading',
+          () async {
+        final repo = _ControlledSettingsRepository();
+        final controller = SettingsController(
+          repo,
+          initialSettings: SettingsBox(selectedModel: 'preloaded-model'),
+        );
+
+        expect(controller.state.selectedModel, 'preloaded-model');
+        expect(repo.getSettingsCallCount, 0);
+
+        await controller.loadSettings();
+        expect(repo.getSettingsCallCount, 0);
+        expect(controller.state.selectedModel, 'preloaded-model');
+      });
+
+      test('applyPreloadedSettings wins when the controller was created first',
+          () async {
+        final repo = _ControlledSettingsRepository();
+        // Controller created before the preloaded settings exist: its
+        // constructor starts the asynchronous load, which stays in flight.
+        final controller = SettingsController(repo);
+        expect(repo.getSettingsCallCount, 1);
+        expect(controller.state.selectedModel, '');
+
+        controller.applyPreloadedSettings(
+          SettingsBox(selectedModel: 'preloaded-model'),
+        );
+        expect(controller.state.selectedModel, 'preloaded-model');
+
+        // The in-flight load completing later must not overwrite the
+        // explicitly applied settings.
+        repo.complete(SettingsBox(selectedModel: 'repo-model'));
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(controller.state.selectedModel, 'preloaded-model');
       });
     });
   });

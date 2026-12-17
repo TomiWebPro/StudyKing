@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
@@ -38,6 +39,10 @@ class _FakeQuestionRepo extends QuestionRepository {
 
   set createShouldFail(bool v) => _createShouldFail = v;
 
+  bool _getAllShouldFail = false;
+
+  set getAllShouldFail(bool v) => _getAllShouldFail = v;
+
   final Set<String> _deleteFailIds = {};
 
   set deleteFailIds(Set<String> ids) {
@@ -52,6 +57,7 @@ class _FakeQuestionRepo extends QuestionRepository {
   @override
   Future<Result<List<Question>>> getAll() async {
     if (_shouldThrow) throw Exception('Question repo failed');
+    if (_getAllShouldFail) return Result.failure('Hive read failed');
     return Result.success(List.from(_questions));
   }
 
@@ -101,6 +107,7 @@ class _FakeQuestionRepo extends QuestionRepository {
 
 class _FakeSubjectRepo extends SubjectRepository {
   final List<Subject> _subjects;
+  bool getAllShouldFail = false;
 
   _FakeSubjectRepo(this._subjects);
 
@@ -108,7 +115,9 @@ class _FakeSubjectRepo extends SubjectRepository {
   Future<void> init() async {}
 
   @override
-  Future<Result<List<Subject>>> getAll() async => Result.success(List.from(_subjects));
+  Future<Result<List<Subject>>> getAll() async => getAllShouldFail
+      ? Result.failure('Hive read failed')
+      : Result.success(List.from(_subjects));
 
   @override
   Future<Result<Subject?>> get(String key) async =>
@@ -141,6 +150,27 @@ class _FakeSourceRepo extends SourceRepository {
 
   @override
   Future<Result<List<Source>>> getAll() async => Result.success(List.from(_sources));
+}
+
+Finder _dialogField(String label) => find.byWidgetPredicate(
+      (w) => w is TextField && w.decoration?.labelText == label,
+    );
+
+Future<void> _chooseDialogDropdown(
+  WidgetTester tester,
+  int index,
+  String label,
+) async {
+  final fields = find.descendant(
+    of: find.byType(AlertDialog),
+    matching: find.byType(DropdownButton<String>),
+  );
+  await tester.ensureVisible(fields.at(index));
+  await tester.pumpAndSettle();
+  await tester.tap(fields.at(index));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(label).last);
+  await tester.pumpAndSettle();
 }
 
 Widget _buildWidget({
@@ -1364,6 +1394,309 @@ void main() {
       expect(find.text('What is Newton\'s first law?'), findsNothing);
       expect(find.text('Something went wrong'), findsOneWidget);
     });
+
+    testWidgets('question read failure (Result.failure) shows error state, not empty bank',
+        (tester) async {
+      final questionRepo = _FakeQuestionRepo([]);
+      questionRepo.getAllShouldFail = true;
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: questionRepo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No Questions Available'), findsNothing);
+    });
+
+    testWidgets('subject read failure (Result.failure) shows error state, not empty bank',
+        (tester) async {
+      final subjectRepo = _FakeSubjectRepo(subjects)..getAllShouldFail = true;
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo([]),
+        subjectRepo: subjectRepo,
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No Questions Available'), findsNothing);
+    });
+
+    testWidgets('create non-choice question without correct answer is blocked',
+        (tester) async {
+      final stored = <Question>[];
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(stored),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      await tester.enterText(_dialogField('Question text'), 'Formula for water?');
+      await tester.pump();
+      await _chooseDialogDropdown(tester, 2, 'Text Answer');
+
+      expect(_dialogField('Correct Answer'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Dialog stays open with a validation message; nothing persisted.
+      expect(find.text('Create Question'), findsOneWidget);
+      final errorText = find.text('Enter the correct answer');
+      expect(errorText, findsOneWidget);
+      await tester.ensureVisible(errorText.first);
+      await tester.pumpAndSettle();
+      expect(stored, isEmpty);
+    });
+
+    testWidgets('create non-choice question with correct answer builds markscheme',
+        (tester) async {
+      final stored = <Question>[];
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(stored),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      await tester.enterText(_dialogField('Question text'), 'Formula for water?');
+      await tester.pump();
+      await _chooseDialogDropdown(tester, 2, 'Text Answer');
+
+      final correctField = _dialogField('Correct Answer');
+      await tester.ensureVisible(correctField);
+      await tester.pumpAndSettle();
+      await tester.enterText(correctField, 'H2O');
+      await tester.pump();
+      final acceptableField =
+          _dialogField('Acceptable answers (comma-separated, optional)');
+      await tester.ensureVisible(acceptableField);
+      await tester.pumpAndSettle();
+      await tester.enterText(acceptableField, 'water, H2O molecule');
+      await tester.pump();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Formula for water?'), findsOneWidget);
+      expect(stored, hasLength(1));
+      expect(stored.single.type, QuestionType.typedAnswer);
+      expect(stored.single.markscheme?.correctAnswer, 'H2O');
+      expect(stored.single.markscheme?.acceptableAnswers,
+          ['water', 'H2O molecule']);
+    });
+
+    testWidgets('edit non-choice question can set correct answer key',
+        (tester) async {
+      final stored = List<Question>.from(mockQuestions);
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(stored),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('What is the chemical formula for water?'));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Question'), findsOneWidget);
+
+      final correctField = _dialogField('Correct Answer');
+      expect(correctField, findsOneWidget);
+      await tester.ensureVisible(correctField);
+      await tester.pumpAndSettle();
+      await tester.enterText(correctField, 'H2O');
+      await tester.pump();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      final edited = stored.firstWhere((q) => q.id == 'q2');
+      expect(edited.type, QuestionType.typedAnswer);
+      expect(edited.markscheme?.correctAnswer, 'H2O');
+    });
+
+    testWidgets('edit non-choice question without correct answer is blocked',
+        (tester) async {
+      final stored = List<Question>.from(mockQuestions);
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(stored),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('What is the chemical formula for water?'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      // q2 has no markscheme; saving without an answer key is refused.
+      expect(find.text('Edit Question'), findsOneWidget);
+      expect(stored.firstWhere((q) => q.id == 'q2').markscheme, isNull);
+    });
+
+    testWidgets('batch text import reports failed saves instead of pure success',
+        (tester) async {
+      final stored = <Question>[];
+      final repo = _FakeQuestionRepo(stored)..createShouldFail = true;
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: repo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byType(PopupMenuButton<String>),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Import Backup'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        'Brand new imported question?',
+      );
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Brand new imported question?'), findsNothing);
+      expect(stored, isEmpty);
+      expect(
+        find.text(AppLocalizationsEn().questionsSavedFailedCount(0, 1)),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('CSV import reports failed saves instead of pure success',
+        (tester) async {
+      await tester.runAsync(() async {
+        final tempDir = Directory.systemTemp.createTempSync('csv_import_fail_save');
+        addTearDown(() => tempDir.deleteSync(recursive: true));
+        final csvFile = File('${tempDir.path}/questions.csv');
+        await csvFile.writeAsString(
+          'id,text,type,difficulty,subjectId,topicId,sourceIds,options,'
+          'correctAnswer,explanation,model,createdAt,updatedAt\n'
+          'q9,What is 2+2?,0,1,sub1,t1,,,4,,,2024-01-01T00:00:00,'
+          '2024-01-01T00:00:00\n',
+        );
+
+        const pickerChannel =
+            MethodChannel('miguelruivo.flutter.plugins.filepicker');
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(pickerChannel, (call) async => [
+                  {
+                    'path': csvFile.path,
+                    'name': 'questions.csv',
+                    'size': csvFile.lengthSync(),
+                  },
+                ]);
+        addTearDown(() => TestDefaultBinaryMessengerBinding.instance
+            .defaultBinaryMessenger
+            .setMockMethodCallHandler(pickerChannel, null));
+
+        final stored = <Question>[];
+        final repo = _FakeQuestionRepo(stored)..createShouldFail = true;
+        await tester.pumpWidget(_buildWidget(
+          questionRepo: repo,
+          subjectRepo: _FakeSubjectRepo(subjects),
+          topicRepo: _FakeTopicRepo(topics),
+          sourceRepo: _FakeSourceRepo([]),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byType(PopupMenuButton<String>),
+        ));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Import Backup (CSV)'));
+        await tester.pumpAndSettle();
+
+        final feedbackText =
+            AppLocalizationsEn().questionsSavedFailedCount(0, 1);
+        for (var i = 0;
+            i < 100 && find.text(feedbackText).evaluate().isEmpty;
+            i++) {
+          await tester.pump();
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(find.text(feedbackText), findsOneWidget);
+        expect(find.text('What is 2+2?'), findsNothing);
+        expect(stored, isEmpty);
+      });
+    });
+
+    testWidgets('CSV import failure is reported to the user', (tester) async {
+      await tester.runAsync(() async {
+        const pickerChannel =
+            MethodChannel('miguelruivo.flutter.plugins.filepicker');
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(pickerChannel, (call) async => [
+                  {
+                    'path': '/tmp/opencode/no-such-questions.csv',
+                    'name': 'questions.csv',
+                    'size': 0,
+                  },
+                ]);
+        addTearDown(() => TestDefaultBinaryMessengerBinding.instance
+            .defaultBinaryMessenger
+            .setMockMethodCallHandler(pickerChannel, null));
+
+        await tester.pumpWidget(_buildWidget(
+          questionRepo: _FakeQuestionRepo(<Question>[]),
+          subjectRepo: _FakeSubjectRepo(subjects),
+          topicRepo: _FakeTopicRepo(topics),
+          sourceRepo: _FakeSourceRepo([]),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byType(PopupMenuButton<String>),
+        ));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Import Backup (CSV)'));
+        await tester.pumpAndSettle();
+
+        for (var i = 0;
+            i < 100 &&
+                find.textContaining('File_not_found').evaluate().isEmpty;
+            i++) {
+          await tester.pump();
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(find.textContaining('File_not_found'), findsOneWidget);
+      });
+    });
   });
 
   group('QuestionBankScreen - AI validation', () {
@@ -1469,6 +1802,339 @@ void main() {
 
       expect(find.text('AI generated question'), findsOneWidget);
       expect(find.text('Student wrote this'), findsNothing);
+    });
+  });
+
+  group('QuestionBankScreen - edit/create dialog regressions (#872,#1003,#1004,#1005)', () {
+    Question multiChoiceQuestion() => Question(
+          id: 'multi-q',
+          text: 'Pick the primes',
+          type: QuestionType.multiChoice,
+          difficulty: 2,
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['Alpha', 'Beta', 'Gamma', 'Delta'],
+          // Acceptable answer stored with different case: preload must match
+          // options via normalized comparison.
+          markscheme: Markscheme(
+            correctAnswer: 'Beta',
+            acceptableAnswers: ['delta'],
+          ),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        );
+
+    Future<void> pumpBank(WidgetTester tester, List<Question> stored) async {
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(stored),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> tapSave(WidgetTester tester) async {
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('clearing explanation persists as cleared (#872)', (tester) async {
+      final stored = [
+        Question(
+          id: 'exp-q',
+          text: 'Formula for water?',
+          type: QuestionType.typedAnswer,
+          difficulty: 1,
+          subjectId: 'sub1',
+          topicId: 't1',
+          explanation: 'Old explanation',
+          markscheme: Markscheme(correctAnswer: 'H2O'),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('Formula for water?'));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Question'), findsOneWidget);
+
+      final explanationField = _dialogField('Explanation');
+      expect(explanationField, findsOneWidget);
+      await tester.ensureVisible(explanationField);
+      await tester.pumpAndSettle();
+      await tester.enterText(explanationField, '');
+      await tester.pump();
+
+      await tapSave(tester);
+
+      expect(stored.single.explanation, isNull);
+      // Untouched markscheme is preserved.
+      expect(stored.single.markscheme?.correctAnswer, 'H2O');
+    });
+
+    testWidgets('editing other fields preserves an untouched explanation (#872)',
+        (tester) async {
+      final stored = [
+        Question(
+          id: 'exp-q2',
+          text: 'Formula for water?',
+          type: QuestionType.typedAnswer,
+          difficulty: 1,
+          subjectId: 'sub1',
+          topicId: 't1',
+          explanation: 'Keep me',
+          markscheme: Markscheme(correctAnswer: 'H2O'),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('Formula for water?'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_dialogField('Question text'), 'Formula for water (edited)?');
+      await tester.pump();
+
+      await tapSave(tester);
+
+      expect(stored.single.text, 'Formula for water (edited)?');
+      expect(stored.single.explanation, 'Keep me');
+    });
+
+    testWidgets('changing difficulty clears the stale difficultyText (#2571)',
+        (tester) async {
+      final stored = [
+        Question(
+          id: 'diff-q',
+          text: 'What is 2+2?',
+          type: QuestionType.singleChoice,
+          difficulty: 1,
+          difficultyText: 'Easy (from ingestion)',
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['3', '4'],
+          markscheme: Markscheme(correctAnswer: '4'),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('What is 2+2?'));
+      await tester.pumpAndSettle();
+
+      final dropdowns = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(DropdownButton<String>),
+      );
+      // subject(0), topic(1), type(2), difficulty(3)
+      await tester.ensureVisible(dropdowns.at(3));
+      await tester.tap(dropdowns.at(3));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hard').last);
+      await tester.pumpAndSettle();
+
+      await tapSave(tester);
+
+      expect(stored.single.difficulty, 3);
+      expect(stored.single.difficultyText, isNull);
+    });
+
+    testWidgets('unchanged difficulty keeps the ingested difficultyText (#2571)',
+        (tester) async {
+      final stored = [
+        Question(
+          id: 'diff-q2',
+          text: 'What is 3+3?',
+          type: QuestionType.singleChoice,
+          difficulty: 1,
+          difficultyText: 'Easy (from ingestion)',
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['5', '6'],
+          markscheme: Markscheme(correctAnswer: '6'),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('What is 3+3?'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_dialogField('Question text'), 'What is 3+3 (edited)?');
+      await tester.pump();
+
+      await tapSave(tester);
+
+      expect(stored.single.difficulty, 1);
+      expect(stored.single.difficultyText, 'Easy (from ingestion)');
+    });
+
+    testWidgets('multi-choice correct options are preloaded and survive save (#1003)',
+        (tester) async {
+      final stored = [multiChoiceQuestion()];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('Pick the primes'));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Question'), findsOneWidget);
+
+      final checkboxes = tester
+          .widgetList<Checkbox>(find.byType(Checkbox))
+          .map((c) => c.value)
+          .toList();
+      expect(checkboxes, [false, true, false, true]);
+
+      await tapSave(tester);
+
+      expect(stored.single.options, ['Alpha', 'Beta', 'Gamma', 'Delta']);
+      expect(stored.single.markscheme?.correctAnswer, 'Beta');
+      expect(stored.single.markscheme?.acceptableAnswers, ['Delta']);
+    });
+
+    testWidgets('removing an option shifts multi-choice correct set (#1003)',
+        (tester) async {
+      final stored = [multiChoiceQuestion()];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('Pick the primes'));
+      await tester.pumpAndSettle();
+
+      final removeFirst = find.byIcon(Icons.remove_circle_outline).first;
+      await tester.ensureVisible(removeFirst);
+      await tester.pumpAndSettle();
+      await tester.tap(removeFirst);
+      await tester.pumpAndSettle();
+
+      final checkboxes = tester
+          .widgetList<Checkbox>(find.byType(Checkbox))
+          .map((c) => c.value)
+          .toList();
+      expect(checkboxes, [true, false, true]);
+
+      await tapSave(tester);
+
+      expect(stored.single.options, ['Beta', 'Gamma', 'Delta']);
+      expect(stored.single.markscheme?.correctAnswer, 'Beta');
+      expect(stored.single.markscheme?.acceptableAnswers, ['Delta']);
+    });
+
+    testWidgets('clearing an option before the correct one keeps the correct answer (#1004)',
+        (tester) async {
+      final stored = [
+        Question(
+          id: 'single-q',
+          text: 'Pick B',
+          type: QuestionType.singleChoice,
+          difficulty: 1,
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['A', 'B', 'C'],
+          markscheme: Markscheme(correctAnswer: 'B'),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('Pick B'));
+      await tester.pumpAndSettle();
+
+      final firstOption = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == 'Add Option 1',
+      );
+      expect(firstOption, findsOneWidget);
+      await tester.ensureVisible(firstOption);
+      await tester.pumpAndSettle();
+      await tester.enterText(firstOption, '');
+      await tester.pump();
+
+      await tapSave(tester);
+
+      expect(stored.single.options, ['B', 'C']);
+      expect(stored.single.markscheme?.correctAnswer, 'B');
+    });
+
+    Future<void> fillCreateDialog(WidgetTester tester, String text) async {
+      await tester.enterText(_dialogField('Question text'), text);
+      await tester.pump();
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.hintText == 'Add Option 1',
+        ),
+        'Option 1 text',
+      );
+      await tester.pump();
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.hintText == 'Add Option 2',
+        ),
+        'Option 2 text',
+      );
+      await tester.pump();
+    }
+
+    testWidgets('save-and-add-another unchecked closes the create dialog (#1005)',
+        (tester) async {
+      final stored = <Question>[];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      expect(find.text('Create Question'), findsOneWidget);
+      // The checkbox label must match its effect: checked reopens, so the
+      // old misleading "Save Only" label is gone.
+      expect(find.text('Save Only'), findsNothing);
+      final checkboxLabel = find.text('Save and add another');
+      expect(checkboxLabel, findsOneWidget);
+      await tester.ensureVisible(checkboxLabel);
+      await tester.pumpAndSettle();
+
+      await fillCreateDialog(tester, 'First created question');
+      await tapSave(tester);
+
+      expect(find.text('Create Question'), findsNothing);
+      expect(stored, hasLength(1));
+      expect(stored.single.text, 'First created question');
+    });
+
+    testWidgets('save-and-add-another checked reopens a cleared create dialog (#1005)',
+        (tester) async {
+      final stored = <Question>[];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+
+      final checkboxLabel = find.text('Save and add another');
+      await tester.ensureVisible(checkboxLabel);
+      await tester.pumpAndSettle();
+      await tester.tap(checkboxLabel);
+      await tester.pumpAndSettle();
+
+      await fillCreateDialog(tester, 'First created question');
+      await tapSave(tester);
+
+      // Dialog reopened for another entry, with the form cleared.
+      expect(find.text('Create Question'), findsOneWidget);
+      expect(stored, hasLength(1));
+      final questionField = tester.widget<TextField>(_dialogField('Question text'));
+      expect(questionField.controller!.text, isEmpty);
+
+      await tester.tap(find.text('Cancel').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Create Question'), findsNothing);
+      expect(stored, hasLength(1));
     });
   });
 

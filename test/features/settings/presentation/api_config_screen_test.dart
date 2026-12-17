@@ -110,9 +110,11 @@ class _TestSettingsNotifier extends SettingsController {
   _TestSettingsNotifier() : super(fakeApiRepo);
 
   @override
-  Future<void> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
-    await fakeApiRepo.updateSettings(update);
+  Future<Result<void>> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
+    final result = await fakeApiRepo.updateSettings(update);
+    if (result.isFailure) return result;
     state = fakeApiRepo._settings;
+    return Result.success(null);
   }
 }
 
@@ -840,6 +842,22 @@ void main() {
       final textField = find.byType(TextField).first;
       final widget = tester.widget<TextField>(textField);
       expect(widget.obscureText, isTrue);
+    });
+
+    testWidgets('API fields expose their purpose as the accessible name', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(buildApiConfigScreen());
+      await tester.pumpAndSettle();
+
+      final apiKey = tester.getSemantics(find.byType(TextField).first);
+      expect(apiKey.label, 'OpenRouter API Key');
+      expect(apiKey.label, isNot(contains('sk-or-v1')));
+
+      final baseUrl = tester.getSemantics(find.byType(TextField).at(1));
+      expect(baseUrl.label, 'API Base URL');
+      expect(baseUrl.label, isNot(contains('openrouter.ai')));
+
+      handle.dispose();
     });
 
     testWidgets('shows visibility toggle button for API key', (tester) async {

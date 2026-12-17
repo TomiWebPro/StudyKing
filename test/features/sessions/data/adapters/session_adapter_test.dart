@@ -6,6 +6,42 @@ import 'package:hive/src/registry/type_registry_impl.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/sessions/data/adapters/session_adapter.dart';
 
+/// Builds a legacy record with fields 0..19 and no field 20 (`status`),
+/// as written before the status field was persisted.
+Session _readLegacySession({required bool completed, required int? endTimeMs}) {
+  final registry = TypeRegistryImpl()
+    ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
+    ..registerAdapter(SessionAdapter());
+  final adapter = SessionAdapter();
+  final now = DateTime(2025, 6, 15);
+
+  final writer = BinaryWriterImpl(registry);
+  writer.writeByte(20);
+  writer.writeByte(0); writer.write('legacy-status');
+  writer.writeByte(1); writer.write('student-1');
+  writer.writeByte(2); writer.write(null);
+  writer.writeByte(3); writer.write(null);
+  writer.writeByte(4); writer.write(SessionType.focus.index);
+  writer.writeByte(5); writer.write(now.millisecondsSinceEpoch);
+  writer.writeByte(6); writer.write(endTimeMs);
+  writer.writeByte(7); writer.write(null);
+  writer.writeByte(8); writer.write(0);
+  writer.writeByte(9); writer.write(0);
+  writer.writeByte(10); writer.write(0);
+  writer.writeByte(11); writer.write(completed);
+  writer.writeByte(12); writer.write(null);
+  writer.writeByte(13); writer.write(null);
+  writer.writeByte(14); writer.write(null);
+  writer.writeByte(15); writer.write(null);
+  writer.writeByte(16); writer.write(now.millisecondsSinceEpoch);
+  writer.writeByte(17); writer.write(null);
+  writer.writeByte(18); writer.write(true);
+  writer.writeByte(19); writer.write(null);
+
+  final reader = BinaryReaderImpl(writer.toBytes(), registry);
+  return adapter.read(reader);
+}
+
 void main() {
   group('SessionAdapter', () {
     test('typeId is 36', () {
@@ -552,6 +588,32 @@ void main() {
       final reader = BinaryReaderImpl(writer.toBytes(), registry);
       final restored = adapter.read(reader);
 
+      expect(restored.status, SessionStatus.planned);
+    });
+
+    test(
+      'legacy record with completed=true and an end time reads as completed',
+      () {
+        final endMs = DateTime(2025, 6, 15, 11).millisecondsSinceEpoch;
+        final restored = _readLegacySession(completed: true, endTimeMs: endMs);
+
+        expect(restored.completed, isTrue);
+        expect(restored.status, SessionStatus.completed);
+        expect(restored.status, isNot(SessionStatus.planned));
+      },
+    );
+
+    test('legacy record with completed=true and no end time reads as inProgress', () {
+      final restored = _readLegacySession(completed: true, endTimeMs: null);
+
+      expect(restored.completed, isTrue);
+      expect(restored.status, SessionStatus.inProgress);
+    });
+
+    test('legacy record with completed=false reads as planned', () {
+      final restored = _readLegacySession(completed: false, endTimeMs: null);
+
+      expect(restored.completed, isFalse);
       expect(restored.status, SessionStatus.planned);
     });
   });

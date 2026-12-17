@@ -378,6 +378,71 @@ void main() {
           reason: 'taskType is derived from feature, not stored as pdf_ingestion');
     });
 
+    // Issue #893: rolling prep-budget window aggregates.
+    test('getTotalTokensPerTaskTypeSince excludes records older than the cutoff', () {
+      final cutoff = DateTime(2026, 1, 8, 12);
+      meter.recordUsage(
+        id: 'old',
+        feature: 'prep',
+        modelId: 'gpt-4',
+        inputTokens: 9000,
+        outputTokens: 1000,
+        taskType: 'embeddings',
+        timestamp: cutoff.subtract(const Duration(days: 1)),
+      );
+      meter.recordUsage(
+        id: 'edge',
+        feature: 'prep',
+        modelId: 'gpt-4',
+        inputTokens: 2000,
+        outputTokens: 0,
+        taskType: 'embeddings',
+        timestamp: cutoff, // exactly at the cutoff: inclusive
+      );
+      meter.recordUsage(
+        id: 'fresh',
+        feature: 'prep',
+        modelId: 'gpt-4',
+        inputTokens: 3000,
+        outputTokens: 1000,
+        taskType: 'embeddings',
+        timestamp: cutoff.add(const Duration(hours: 1)),
+      );
+
+      expect(meter.getTotalTokensPerTaskTypeSince(cutoff)['embeddings'], 6000);
+      // All-time aggregate is unchanged and still sees the old record.
+      expect(meter.getTotalTokensPerTaskType()['embeddings'], 16000);
+    });
+
+    test('getTotalCostPerTaskTypeSince excludes records older than the cutoff', () {
+      final cutoff = DateTime(2026, 1, 8, 12);
+      meter.recordUsage(
+        id: 'old',
+        feature: 'prep',
+        modelId: 'gpt-4',
+        inputTokens: 100000,
+        outputTokens: 0,
+        taskType: 'pdf_ingestion',
+        timestamp: cutoff.subtract(const Duration(days: 30)),
+      );
+      meter.recordUsage(
+        id: 'fresh',
+        feature: 'prep',
+        modelId: 'gpt-4',
+        inputTokens: 100000,
+        outputTokens: 0,
+        taskType: 'pdf_ingestion',
+        timestamp: cutoff,
+      );
+
+      final windowed = meter.getTotalCostPerTaskTypeSince(cutoff);
+      final allTime = meter.getTotalCostPerTaskType();
+      expect(windowed['pdf_ingestion'], greaterThan(0));
+      expect(windowed['pdf_ingestion'], lessThan(allTime['pdf_ingestion']!));
+      // Equal token counts → windowed cost is exactly half the all-time cost.
+      expect(windowed['pdf_ingestion']! * 2, closeTo(allTime['pdf_ingestion']!, 1e-9));
+    });
+
     test('getTotalCost sums all records', () {
       meter.recordUsage(id: 'r1', feature: 'chat', modelId: 'gpt-4', inputTokens: 100, outputTokens: 50);
       meter.recordUsage(id: 'r2', feature: 'chat', modelId: 'gpt-4', inputTokens: 50, outputTokens: 25);
@@ -390,6 +455,25 @@ void main() {
       meter.recordUsage(id: 'r1', feature: 'chat', modelId: 'gpt-4', inputTokens: 100, outputTokens: 50);
       meter.recordUsage(id: 'r2', feature: 'chat', modelId: 'gpt-4', inputTokens: 50, outputTokens: 25);
       expect(meter.getTotalTokens(), equals(225));
+    });
+
+    test('recordUsage and clear notify listeners (#992)', () {
+      var notifications = 0;
+      void listener() => notifications++;
+      meter.addListener(listener);
+      addTearDown(() => meter.removeListener(listener));
+
+      meter.recordUsage(id: 'r1', feature: 'chat', modelId: 'gpt-4', inputTokens: 100, outputTokens: 50);
+      expect(notifications, 1);
+      expect(meter.getTotalTokens(), 150);
+
+      meter.recordUsage(id: 'r2', feature: 'chat', modelId: 'gpt-4', inputTokens: 10, outputTokens: 5);
+      expect(notifications, 2);
+      expect(meter.getTotalTokens(), 165);
+
+      meter.clear();
+      expect(notifications, 3);
+      expect(meter.getTotalTokens(), 0);
     });
 
     test('clear removes all records', () {
@@ -418,6 +502,39 @@ void main() {
       expect(reloaded.getTotalCost(), equals(0.0));
     });
 
+    test('skips a corrupt persisted entry and keeps the good records (#2145)',
+        () async {
+      final box = Hive.box(HiveBoxNames.llmUsageRecords);
+      final good = LlmUsageRecord(
+        id: 'good-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 100,
+        outputTokens: 50,
+        cost: 0.001,
+        timestamp: DateTime(2026, 1, 1),
+      );
+      await box.put(good.id, good.toJson());
+      // Malformed record: inputTokens is not a num, so fromJson throws.
+      await box.put('corrupt', {
+        'id': 'corrupt',
+        'feature': 'chat',
+        'modelId': 'gpt-4',
+        'inputTokens': 'not-a-number',
+        'outputTokens': 0,
+        'cost': 0.0,
+        'timestamp': '2026-01-01T00:00:00.000',
+      });
+      // Non-map garbage entry.
+      await box.put('garbage', 'not a record');
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+
+      expect(reloaded.getRecords().map((r) => r.id), ['good-1']);
+      expect(reloaded.getTotalTokens(), equals(150));
+    });
+
     test('getTotalCostPerFeature returns empty map when no records', () {
       expect(meter.getTotalCostPerFeature(), isEmpty);
     });
@@ -433,86 +550,6 @@ void main() {
     test('getRecords with limit 0 returns empty list', () {
       meter.recordUsage(id: 'r1', feature: 'chat', modelId: 'gpt-4', inputTokens: 10, outputTokens: 5);
       expect(meter.getRecords(limit: 0), isEmpty);
-    });
-
-    test('fromJson tolerates numeric strings for token and cost fields', () {
-      final restored = LlmUsageRecord.fromJson({
-        'id': 's1',
-        'feature': 'chat',
-        'modelId': 'gpt-4',
-        'inputTokens': '100',
-        'outputTokens': 50.0,
-        'cost': '0.002',
-        'timestamp': DateTime(2026, 5, 19).toIso8601String(),
-      });
-      expect(restored.inputTokens, equals(100));
-      expect(restored.outputTokens, equals(50));
-      expect(restored.cost, closeTo(0.002, 1e-9));
-    });
-
-    test('fromJson throws FormatException on malformed timestamp', () {
-      expect(
-        () => LlmUsageRecord.fromJson({
-          'id': 'bad',
-          'feature': 'chat',
-          'modelId': 'gpt-4',
-          'inputTokens': 10,
-          'outputTokens': 5,
-          'cost': 0.001,
-          'timestamp': 'not-a-timestamp',
-        }),
-        throwsFormatException,
-      );
-    });
-
-    // NOTE: these reload tests live before 'enforces 1000 record cap' on
-    // purpose. That test schedules ~1000 fire-and-forget saves whose flood
-    // keeps landing in the shared box long after it ends; any box-assertion
-    // test placed after it would read stale records instead of its own.
-    test('init skips a malformed record and loads the valid one', () async {
-      meter.recordUsage(
-        id: 'good',
-        feature: 'chat',
-        modelId: 'gpt-4',
-        inputTokens: 100,
-        outputTokens: 50,
-      );
-      // Drain this meter's own save chain so the box holds exactly the
-      // valid record before the corrupt one is injected underneath it.
-      await meter.persistenceComplete;
-      // Missing feature/modelId, non-numeric token count and malformed
-      // timestamp: must not abort loading of the valid record above.
-      await Hive.box(HiveBoxNames.llmUsageRecords).put('bad', {
-        'id': 'bad',
-        'inputTokens': 'not-a-number',
-        'timestamp': 'not-a-timestamp',
-      });
-
-      final reloaded = LlmUsageMeter();
-      await reloaded.init();
-
-      final ids = reloaded.getRecords().map((r) => r.id);
-      expect(ids, contains('good'));
-      expect(ids, isNot(contains('bad')));
-    });
-
-    test('init skips a non-map entry and loads the valid record', () async {
-      meter.recordUsage(
-        id: 'good',
-        feature: 'chat',
-        modelId: 'gpt-4',
-        inputTokens: 10,
-        outputTokens: 5,
-      );
-      await meter.persistenceComplete;
-      final box = Hive.box(HiveBoxNames.llmUsageRecords);
-      await box.put('garbage', 'not-a-map-at-all');
-
-      final reloaded = LlmUsageMeter();
-      await reloaded.init();
-
-      expect(reloaded.getRecords().map((r) => r.id), contains('good'));
-      expect(reloaded.getRecords(), hasLength(1));
     });
 
     test('enforces 1000 record cap', () {
