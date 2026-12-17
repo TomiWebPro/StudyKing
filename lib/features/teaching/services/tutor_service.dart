@@ -35,6 +35,7 @@ import 'package:studyking/core/services/long_term_memory.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
+import 'package:studyking/core/services/vision_interpretation_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
@@ -66,6 +67,9 @@ class TutorService {
   final TopicRepository _topicRepository;
   final LessonRecapService _lessonRecapService;
   final VoiceService? _voiceService;
+  /// Optional OCR/vision service forwarded to the [ConversationManager] so
+  /// image answers to exercises can be read and graded (#2099).
+  final VisionInterpretationService? _visionInterpretationService;
   final LongTermMemory? _longTermMemory;
   final LessonFeedbackRepository _feedbackRepository;
   final PlannerService? _plannerService;
@@ -88,7 +92,19 @@ class TutorService {
   String? _scheduledSessionId;
   String? _currentLessonId;
   List<LessonBlock>? _currentLessonBlocks;
-  String _localeName = 'en';
+  String _localeName;
+
+  /// Reads the current app locale at use time when wired (from
+  /// `localeProvider` via `tutorServiceProvider`). Restored prep tasks run
+  /// without a live lesson, so a field only [startLesson] writes would stay
+  /// at its `en` default and generate English content for non-English
+  /// students (#2098).
+  final String Function()? _localeNameResolver;
+
+  /// Locale to use right now: the injected resolver (current app locale)
+  /// when wired, otherwise the last locale passed to [startLesson].
+  String get _effectiveLocaleName =>
+      _localeNameResolver?.call() ?? _localeName;
 
   TutorService({
     required DatabaseService database,
@@ -111,7 +127,12 @@ class TutorService {
     LearningMethodAnalyticsService? learningAnalytics,
     TopicRepository? topicRepository,
     Clock? clock,
-  })  : _database = database,
+    VisionInterpretationService? visionInterpretationService,
+    String localeName = 'en',
+    String Function()? localeNameResolver,
+  })  : _localeName = localeName,
+        _localeNameResolver = localeNameResolver,
+        _database = database,
         _llmService = llmService,
         _masteryService = masteryService,
         _spacedRepetitionService = spacedRepetitionService,
@@ -128,6 +149,7 @@ class TutorService {
             ),
         _planOrchestrator = planOrchestrator ?? PlanAdherenceOrchestrator(),
         _voiceService = voiceService,
+        _visionInterpretationService = visionInterpretationService,
         _longTermMemory = longTermMemory,
         _feedbackRepository = feedbackRepository ?? LessonFeedbackRepository(),
         _plannerService = plannerService,
@@ -326,6 +348,7 @@ class TutorService {
       clock: _clock,
       localeName: localeName,
       voiceService: _voiceService,
+      visionInterpretationService: _visionInterpretationService,
       // Route live teaching turns through the AgentLoop tool-calling loop so
       // the LLM can invoke teaching tools (explain_differently, suggest_practice,
       // read_source_content, review_mistakes, …) — Vision Next-Term §3.1.
@@ -591,7 +614,7 @@ class TutorService {
       final recapResult = await _lessonRecapService.generateAndStoreRecap(
         session: session,
         messages: manager.messages,
-        localeName: _localeName,
+        localeName: _effectiveLocaleName,
       );
       if (recapResult.isFailure) {
         _logger.w(
@@ -674,11 +697,16 @@ class TutorService {
 
   /// Mean graded score of this lesson's evaluated exercises, clamped to 0–1.
   ///
-  /// Falls back to the binary session accuracy when the manager has no
-  /// per-exercise grades (legacy/offline path), so the learning-method signal
-  /// still records something meaningful.
+  /// Only exercises the evaluator actually graded count: an evaluator failure
+  /// is recorded with a neutral 0.5 placeholder and `evaluable: false`, and
+  /// averaging that placeholder would drag the learning-method outcome toward
+  /// a score the student never earned (#2183). Falls back to the binary
+  /// session accuracy when no per-exercise grade exists (legacy/offline path),
+  /// so the learning-method signal still records something meaningful.
   double _lessonOutcomeScore(TutorSession session) {
-    final exercises = _currentManager?.evaluatedExercises ?? const [];
+    final exercises = (_currentManager?.evaluatedExercises ?? const [])
+        .where((exercise) => exercise.evaluable)
+        .toList();
     if (exercises.isEmpty) {
       return session.accuracy.clamp(0.0, 1.0).toDouble();
     }
@@ -994,7 +1022,7 @@ class TutorService {
             'subjectId': subjectId,
             'topicId': nextTopic.topicId,
             'topicTitle': topicTitle,
-            'localeName': _localeName,
+            'localeName': _effectiveLocaleName,
           });
           return result;
         }
@@ -1104,7 +1132,7 @@ class TutorService {
       'subjectId': subjectId,
       'topicId': topicId,
       'topicTitle': topicTitle,
-      'localeName': _localeName,
+      'localeName': _effectiveLocaleName,
     });
 
     final lessonId = result['lessonId'];
@@ -1261,7 +1289,7 @@ class TutorService {
   /// plans (no goals and no sections).
   List<LessonBlock> _lessonPlanToBlocks(LessonPlan lessonPlan, String subjectId, String topicId) {
     try {
-      final l10n = lookupAppLocalizations(Locale(_localeName));
+      final l10n = lookupAppLocalizations(Locale(_effectiveLocaleName));
       final blocks = <LessonBlock>[];
       if (lessonPlan.goals.isNotEmpty) {
         blocks.add(LessonBlock(
@@ -1308,7 +1336,7 @@ class TutorService {
   }
 
   List<LessonBlock> _fallbackBlocks(String subjectId, String topicId) {
-    final l10n = lookupAppLocalizations(Locale(_localeName));
+    final l10n = lookupAppLocalizations(Locale(_effectiveLocaleName));
     return [
       LessonBlock(
         id: const Uuid().v4(),
