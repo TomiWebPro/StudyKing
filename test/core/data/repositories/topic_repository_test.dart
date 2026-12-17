@@ -112,6 +112,7 @@ class _BoxReadTopicRepository extends TopicRepository {
 
   @override
   Future<Result<List<Topic>>> getAll() async => readResult;
+}
 
 Topic createTestTopic({
   String id = 'topic-1',

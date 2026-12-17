@@ -161,7 +161,15 @@ class SettingsRepository {
       for(final name in values.keys.whereType<String>())
         name:_readSetting<String>(name,values[name],fallback:''),
     };
-    String read(String name)=>reads[name]?.data ?? '';
+    // Per-key corrupt values are skipped (logged by _readSetting) and
+    // migrate as empty, while the remaining keys still migrate (#1162);
+    // the isFailure branch names that deliberate fallback explicitly.
+    String read(String name){
+      final value=reads[name];
+      if(value==null) return '';
+      if(value.isFailure){ _logger.w('Skipping corrupt setting "$name" during credential migration: ${value.error}'); return ''; }
+      return value.data ?? '';
+    }
     final result=await _keys.migrateFromHive(read('apiKey'),read('backupApiKey'),
       services:{for(final name in reads.keys) if(name.startsWith('apiKey_')) name.substring(7):read(name)});
     if(result.isFailure) return result;

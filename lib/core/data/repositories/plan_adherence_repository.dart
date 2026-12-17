@@ -291,6 +291,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
         return Result.failure(
             metricsResult.error ?? 'Failed to read adherence records');
       }
+      final metrics = metricsResult.data ?? const <PlanAdherenceModel>[];
       final rest = restDays.map((d) => d.dateOnly).toSet();
       // Complete-day semantics live in the shared walk
       // (core/utils/study_streak.dart), exactly as in the student-wide
@@ -301,7 +302,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       // on one day counting as a single low day, and rest-day records
       // are dropped because a rest day is neutral in the walk
       // (#520/#3372).
-      final dayScores = meanScoreByDay((metricsResult.data ?? [])
+      final dayScores = meanScoreByDay(metrics
           .where((m) => !rest.contains(m.date.dateOnly))
           .map((m) => (date: m.date, score: m.adherenceScore)));
       final streakDays = lowAdherenceStreakDays(dayScores, _clock.now(),

@@ -9,7 +9,6 @@ import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
-import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_providers.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
@@ -28,6 +27,19 @@ import 'package:studyking/features/planner/services/mastery_remaining_lessons_es
 import 'package:studyking/core/providers/service_providers.dart' show learningMethodAnalyticsServiceProvider;
 
 final _dashboardLogger = const Logger('DashboardDataProviders');
+
+/// Unwraps a [Result] for a dashboard provider.
+///
+/// A failed read must surface as an [AsyncError] (the dashboard renders an
+/// error state with retry), never as a healthy empty list: `[]`, `0` or `null`
+/// is indistinguishable from "there is no data" (#567).
+T _requireData<T>(Result<T> result, String context) {
+  if (result.isFailure) {
+    _dashboardLogger.w(context, result.error);
+    throw StateError(result.error ?? context);
+  }
+  return result.data as T;
+}
 
 final dashboardInitProvider = FutureProvider<void>((ref) async {
   Future<void> runResultStep(
@@ -107,59 +119,44 @@ final dashboardWeeklyTrendProvider =
     FutureProvider.family<List<WeeklyTrendEntry>, String>(
         (ref, studentId) async {
   await ref.watch(dashboardInitProvider.future);
-  try {
-    final tracker = ref.watch(dashboardStudyProgressTrackerProvider);
-    final trendResult = await tracker.getWeeklyTrend(8, studentId: studentId);
-    final trend = trendResult.data ?? [];
-    return trend.map((m) => WeeklyTrendEntry.fromMap(m)).toList();
-  } catch (e) {
-    _dashboardLogger.w('Failed to get weekly trend', e);
-    return [];
-  }
+  final tracker = ref.watch(dashboardStudyProgressTrackerProvider);
+  final trendResult = await tracker.getWeeklyTrend(8, studentId: studentId);
+  final trend = _requireData(trendResult, 'Failed to get weekly trend');
+  return trend.map((m) => WeeklyTrendEntry.fromMap(m)).toList();
 });
 
 final dashboardDailyTrendProvider =
     FutureProvider.family<List<DailyTrendEntry>, String>(
         (ref, studentId) async {
   await ref.watch(dashboardInitProvider.future);
-  try {
-    final tracker = ref.watch(dashboardStudyProgressTrackerProvider);
-    final result = await tracker.getDailyTrend(365, studentId: studentId);
-    final trend = result.data ?? [];
-    return trend.map((m) => DailyTrendEntry(
-      date: DateTime.parse(m['date'] as String),
-      attempts: m['attempts'] as int? ?? 0,
-      accuracy: (m['accuracy'] as num?)?.toDouble() ?? 0.0,
-      focusSeconds: m['focusSeconds'] as int? ?? 0,
-      sessions: m['sessions'] as int? ?? 0,
-      compositeScore: (m['compositeScore'] as num?)?.toDouble() ?? 0.0,
-    )).toList();
-  } catch (e) {
-    _dashboardLogger.w('Failed to get daily trend', e);
-    return [];
-  }
+  final tracker = ref.watch(dashboardStudyProgressTrackerProvider);
+  final result = await tracker.getDailyTrend(365, studentId: studentId);
+  final trend = _requireData(result, 'Failed to get daily trend');
+  return trend.map((m) => DailyTrendEntry(
+    date: DateTime.parse(m['date'] as String),
+    attempts: m['attempts'] as int? ?? 0,
+    accuracy: (m['accuracy'] as num?)?.toDouble() ?? 0.0,
+    focusSeconds: m['focusSeconds'] as int? ?? 0,
+    sessions: m['sessions'] as int? ?? 0,
+    compositeScore: (m['compositeScore'] as num?)?.toDouble() ?? 0.0,
+  )).toList();
 });
 
 final dashboardFocusStatsProvider =
     FutureProvider.family<FocusTodayStats?, String>((ref, studentId) async {
   await ref.watch(dashboardInitProvider.future);
-  try {
-    final sessionRepo = ref.watch(sessionRepositoryProvider);
-    final todayResult = await sessionRepo.getByDate(studentId, DateTime.now());
-    final todaySessions = todayResult.data ?? [];
-    final focusToday = todaySessions.where((s) => s.type == SessionType.focus).toList();
-    if (focusToday.isEmpty) return null;
-    final totalSeconds = focusToday.fold<int>(0, (sum, s) => sum + s.actualDurationMs) ~/ msPerSecond;
-    return FocusTodayStats.fromMap({
-      'totalSeconds': totalSeconds,
-      'completedSessions': focusToday.where((s) => s.completed).length,
-      'totalSessions': focusToday.length,
-      'plannedMinutes': focusToday.fold<int>(0, (sum, s) => sum + (s.plannedDurationMinutes ?? 0)),
-    });
-  } catch (e) {
-    _dashboardLogger.w('Failed to get focus stats', e);
-    return null;
-  }
+  final sessionRepo = ref.watch(sessionRepositoryProvider);
+  final todayResult = await sessionRepo.getByDate(studentId, DateTime.now());
+  final todaySessions = _requireData(todayResult, 'Failed to get focus stats');
+  final focusToday = todaySessions.where((s) => s.type == SessionType.focus).toList();
+  if (focusToday.isEmpty) return null;
+  final totalSeconds = focusToday.fold<int>(0, (sum, s) => sum + s.actualDurationMs) ~/ msPerSecond;
+  return FocusTodayStats.fromMap({
+    'totalSeconds': totalSeconds,
+    'completedSessions': focusToday.where((s) => s.completed).length,
+    'totalSessions': focusToday.length,
+    'plannedMinutes': focusToday.fold<int>(0, (sum, s) => sum + (s.plannedDurationMinutes ?? 0)),
+  });
 });
 
 /// Weekly focus time for the dashboard "This week" tile (#375).
@@ -274,21 +271,16 @@ final dashboardBadgesProvider =
     FutureProvider.family<List<BadgeDisplay>, String>((ref, studentId) async {
   await ref.watch(dashboardInitProvider.future);
   final tracker = ref.watch(dashboardStudyProgressTrackerProvider);
-  try {
-    final badgesResult = await tracker.getBadges(studentId);
-    final badges = badgesResult.data ?? [];
-    return badges.map((b) {
-      return BadgeDisplay(
-          id: b['id'] as String?,
-        name: (b['name'] as String?) ?? '',
-        description: (b['description'] as String?) ?? '',
-        category: (b['category'] as String?) ?? 'general',
-      );
-    }).toList();
-  } catch (e) {
-    _dashboardLogger.w('Failed to get badges', e);
-    return [];
-  }
+  final badgesResult = await tracker.getBadges(studentId);
+  final badges = _requireData(badgesResult, 'Failed to get badges');
+  return badges.map((b) {
+    return BadgeDisplay(
+        id: b['id'] as String?,
+      name: (b['name'] as String?) ?? '',
+      description: (b['description'] as String?) ?? '',
+      category: (b['category'] as String?) ?? 'general',
+    );
+  }).toList();
 });
 
 final dashboardWorkloadProvider =
@@ -394,33 +386,20 @@ final dashboardDueReviewsProvider =
 });
 
 final dashboardSourceCountProvider = FutureProvider.family<int, String>((ref, studentId) async {
-  try {
-    final repo = ref.watch(sourceRepositoryProvider);
-    final sourcesResult = await repo.getByStudent(studentId);
-    if (sourcesResult.isFailure) {
-      _dashboardLogger.w('Failed to get source count: ${sourcesResult.error}');
-      return 0;
-    }
-    return sourcesResult.data?.length ?? 0;
-  } catch (e) {
-    _dashboardLogger.w('Failed to get source count', e);
-    return 0;
-  }
+  final repo = ref.watch(sourceRepositoryProvider);
+  final sourcesResult = await repo.getByStudent(studentId);
+  final sources = _requireData(sourcesResult, 'Failed to get source count');
+  return sources.length;
 });
 
 final dashboardSyllabusProgressProvider =
     FutureProvider.family<List<SyllabusGoal>, String>((ref, studentId) async {
-  try {
-    ref.watch(activePlanIdProvider);
-    final plannerService = ref.watch(plannerServiceProvider);
-    final planResult = await plannerService.loadExistingPlan();
-    final plan = planResult.data;
-    if (plan == null) return [];
-    return plan.syllabusGoals;
-  } catch (e) {
-    _dashboardLogger.w('Failed to load syllabus progress', e);
-    return [];
-  }
+  ref.watch(activePlanIdProvider);
+  final plannerService = ref.watch(plannerServiceProvider);
+  final planResult = await plannerService.loadExistingPlan();
+  final plan = _requireData(planResult, 'Failed to load syllabus progress');
+  if (plan == null) return [];
+  return plan.syllabusGoals;
 });
 
 /// Whether there is a question at all. What cannot be read is not reported as
@@ -436,81 +415,74 @@ Future<bool> _hasQuestions(Ref ref) async {
 }
 
 final dashboardChecklistProgressProvider = FutureProvider.family<ChecklistProgress, String>((ref, studentId) async {
-  try {
-    final subjectRepo = ref.watch(subjectRepositoryProvider);
-    final subjectsResult = await subjectRepo.getAll();
-    final hasSubjects = (subjectsResult.data ?? []).isNotEmpty;
+  final subjectRepo = ref.watch(subjectRepositoryProvider);
+  final subjectsResult = await subjectRepo.getAll();
+  final hasSubjects =
+      _requireData(subjectsResult, 'Failed to get checklist progress').isNotEmpty;
 
-    final sourceRepo = ref.watch(sourceRepositoryProvider);
-    final sourcesResult = await sourceRepo.getByStudent(studentId);
-    final hasSources = (sourcesResult.data ?? []).isNotEmpty;
+  final sourceRepo = ref.watch(sourceRepositoryProvider);
+  final sourcesResult = await sourceRepo.getByStudent(studentId);
+  final hasSources =
+      _requireData(sourcesResult, 'Failed to get checklist progress').isNotEmpty;
 
-    final sessionRepo = ref.watch(sessionRepositoryProvider);
-    final allSessionsResult = await sessionRepo.getAll();
-    final sessions = allSessionsResult.data ?? [];
-    // Both repositories can contain several students after a restore (#535).
-    final hasPracticeSessions = sessions.any(
-      (s) => s.studentId == studentId && s.type == SessionType.practice,
-    );
+  final sessionRepo = ref.watch(sessionRepositoryProvider);
+  final allSessionsResult = await sessionRepo.getAll();
+  final sessions =
+      _requireData(allSessionsResult, 'Failed to get checklist progress');
+  // Both repositories can contain several students after a restore (#535).
+  final hasPracticeSessions = sessions.any(
+    (s) => s.studentId == studentId && s.type == SessionType.practice,
+  );
 
-    final plannerService = ref.watch(plannerServiceProvider);
-    final lessonsResult = await plannerService.getScheduledLessons();
-    final lessons = lessonsResult.data ?? [];
-    final hasScheduledLessons = lessons.any((s) => s.studentId == studentId);
+  final plannerService = ref.watch(plannerServiceProvider);
+  final lessonsResult = await plannerService.getScheduledLessons();
+  final lessons =
+      _requireData(lessonsResult, 'Failed to get checklist progress');
+  final hasScheduledLessons = lessons.any((s) => s.studentId == studentId);
 
-    return ChecklistProgress(
-      hasSubjects: hasSubjects,
-      hasSources: hasSources,
-      hasQuestions: hasSources && await _hasQuestions(ref),
-      hasPracticeSessions: hasPracticeSessions,
-      hasScheduledLessons: hasScheduledLessons,
-    );
-  } catch (e) {
-    _dashboardLogger.w('Failed to get checklist progress', e);
-    return const ChecklistProgress();
-  }
+  return ChecklistProgress(
+    hasSubjects: hasSubjects,
+    hasSources: hasSources,
+    hasQuestions: hasSources && await _hasQuestions(ref),
+    hasPracticeSessions: hasPracticeSessions,
+    hasScheduledLessons: hasScheduledLessons,
+  );
 });
 
 final dashboardLastFocusSessionProvider =
     FutureProvider.family<FocusSession?, String>((ref, studentId) async {
   await ref.watch(dashboardInitProvider.future);
-  try {
-    final repo = await ref.watch(focusSessionRepositoryProvider.future);
-    final result = await repo.getLatest(studentId);
-    if (result.isFailure) return null;
-    final latest = result.data!;
-    if (latest.isPartial) {
-      // The latest session may be among the undecoded records (#2622).
-      _dashboardLogger.w(
-        'Some focus sessions could not be decoded; the latest focus session '
-        'may be missing: ${latest.failedKeys.join(', ')}',
-      );
-    }
-    return latest.data;
-  } catch (e) {
-    _dashboardLogger.w('Failed to load last focus session', e);
-    return null;
+  final repo = await ref.watch(focusSessionRepositoryProvider.future);
+  final result = await repo.getLatest(studentId);
+  if (result.isFailure) {
+    _dashboardLogger.w('Failed to load last focus session', result.error);
+    throw StateError(result.error ?? 'Failed to load last focus session');
   }
+  final latest = result.data!;
+  if (latest.isPartial) {
+    // The latest session may be among the undecoded records (#2622).
+    _dashboardLogger.w(
+      'Some focus sessions could not be decoded; the latest focus session '
+      'may be missing: ${latest.failedKeys.join(', ')}',
+    );
+  }
+  return latest.data;
 });
 
 final dashboardLearningInsightsProvider =
     FutureProvider.family<Map<String, dynamic>?, String>((ref, studentId) async {
   await ref.watch(dashboardInitProvider.future);
-  try {
-    final analyticsService = ref.watch(learningMethodAnalyticsServiceProvider);
-    // `init()` is idempotent, but the provider kicks it off without awaiting;
-    // opening the Hive box must finish before the first read or the card
-    // silently stays hidden on the first dashboard load after a lesson.
-    await analyticsService.init();
-    final result = await analyticsService.getLearningInsights(studentId);
-    if (result.isSuccess) {
-      return result.data;
-    }
-    return null;
-  } catch (e) {
-    _dashboardLogger.w('Failed to get learning insights', e);
-    return null;
+  final analyticsService = ref.watch(learningMethodAnalyticsServiceProvider);
+  // `init()` is idempotent, but the provider kicks it off without awaiting;
+  // opening the Hive box must finish before the first read or the card
+  // silently stays hidden on the first dashboard load after a lesson.
+  await analyticsService.init();
+  final result = await analyticsService.getLearningInsights(studentId);
+  if (result.isFailure) {
+    _dashboardLogger.w('Failed to get learning insights', result.error);
+    throw StateError(result.error ?? 'Failed to get learning insights');
   }
+  return result.data;
 });
 
 final dashboardMasteryRemainingLessonsProvider =
@@ -579,39 +551,31 @@ final dashboardSelectedSyllabusProvider = StateProvider<String?>((ref) => null);
 final dashboardSyllabusBreakdownProvider =
     FutureProvider.family<List<SyllabusBreakdown>, String>((ref, studentId) async {
   await ref.watch(dashboardInitProvider.future);
-  try {
-    ref.watch(activePlanIdProvider);
-    final plannerService = ref.watch(plannerServiceProvider);
-    final planResult = await plannerService.loadExistingPlan();
-    final plan = planResult.data;
-    if (plan == null) return [];
-    final goals = plan.syllabusGoals;
-    if (goals.isEmpty) return [];
+  ref.watch(activePlanIdProvider);
+  final plannerService = ref.watch(plannerServiceProvider);
+  final planResult = await plannerService.loadExistingPlan();
+  final plan = _requireData(planResult, 'Failed to load syllabus breakdown');
+  if (plan == null) return [];
+  final goals = plan.syllabusGoals;
+  if (goals.isEmpty) return [];
 
-    final masteryService = ref.watch(masteryGraphServiceProvider);
-    final topicRepo = ref.watch(topicRepositoryProvider);
-    final sessionRepo = ref.watch(sessionRepositoryProvider);
+  final masteryService = ref.watch(masteryGraphServiceProvider);
+  final topicRepo = ref.watch(topicRepositoryProvider);
+  final sessionRepo = ref.watch(sessionRepositoryProvider);
 
-    final masteryResult = await masteryService.getAllTopicMastery(studentId);
-    final allMastery =
-        masteryResult.isSuccess ? (masteryResult.data ?? []) : <MasteryState>[];
+  final masteryResult = await masteryService.getAllTopicMastery(studentId);
+  final allMastery = _requireData(masteryResult, 'Failed to load syllabus breakdown');
 
-    final sessionsResult = await sessionRepo.getAll();
-    final allSessions =
-        sessionsResult.isSuccess ? (sessionsResult.data ?? []) : <Session>[];
+  final sessionsResult = await sessionRepo.getAll();
+  final allSessions = _requireData(sessionsResult, 'Failed to load syllabus breakdown');
 
-    final breakdowns = <SyllabusBreakdown>[];
-    for (final goal in goals) {
-      List<Topic> topics = [];
-      try {
-        final topicsResult = await topicRepo.getBySubject(goal.subjectId);
-        topics = topicsResult.isSuccess ? (topicsResult.data ?? []) : [];
-      } catch (e) {
-        _dashboardLogger.w('Failed to load topics for syllabus ${goal.subjectId}', e);
-      }
-      final topicIds = topics.map((t) => t.id).toSet();
-      final syllabusMastery =
-          allMastery.where((m) => topicIds.contains(m.topicId)).toList();
+  final breakdowns = <SyllabusBreakdown>[];
+  for (final goal in goals) {
+    final topicsResult = await topicRepo.getBySubject(goal.subjectId);
+    final topics = _requireData(topicsResult, 'Failed to load syllabus breakdown');
+    final topicIds = topics.map((t) => t.id).toSet();
+    final syllabusMastery =
+        allMastery.where((m) => topicIds.contains(m.topicId)).toList();
 
       final totalTopics = topicIds.length;
       final masteredTopics = syllabusMastery
@@ -629,23 +593,19 @@ final dashboardSyllabusBreakdownProvider =
           .where((s) => s.studentId == studentId && s.subjectId == goal.subjectId)
           .fold<int>(0, (sum, s) => sum + s.actualDurationMs);
 
-      breakdowns.add(SyllabusBreakdown(
-        subjectId: goal.subjectId,
-        subjectTitle: goal.subjectTitle,
-        completionPercent: completionPercent,
-        accuracy: accuracy,
-        totalTopics: totalTopics,
-        masteredTopics: masteredTopics,
-        weakTopics: weakTopics,
-        studyHours: studyMs / 3600000,
-        topicIds: topicIds.toList(),
-        weakTopicIds: weakTopicIds,
-      ));
-    }
-    return breakdowns;
-  } catch (e) {
-    _dashboardLogger.w('Failed to load syllabus breakdown', e);
-    return [];
+    breakdowns.add(SyllabusBreakdown(
+      subjectId: goal.subjectId,
+      subjectTitle: goal.subjectTitle,
+      completionPercent: completionPercent,
+      accuracy: accuracy,
+      totalTopics: totalTopics,
+      masteredTopics: masteredTopics,
+      weakTopics: weakTopics,
+      studyHours: studyMs / 3600000,
+      topicIds: topicIds.toList(),
+      weakTopicIds: weakTopicIds,
+    ));
   }
+  return breakdowns;
 });
 
