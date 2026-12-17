@@ -16,6 +16,9 @@ class LessonBookingSheet extends StatefulWidget {
   final Future<void> Function(DateTime scheduledTime, int durationMinutes)
       onSchedule;
   final PlannerService? plannerService;
+  /// Test hook: injects the availability repository. Production builds use
+  /// the Hive-backed [StudentAvailabilityRepository] when this is null.
+  final StudentAvailabilityRepository? availabilityRepository;
   final DateTime? initialDate;
   final int? initialDuration;
   final String? excludeSessionId;
@@ -28,6 +31,7 @@ class LessonBookingSheet extends StatefulWidget {
     required this.subjectId,
     required this.onSchedule,
     this.plannerService,
+    this.availabilityRepository,
     this.initialDate,
     this.initialDuration,
     this.excludeSessionId,
@@ -80,11 +84,33 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
 
   Future<void> _loadAvailability() async {
     try {
-      final repo = StudentAvailabilityRepository();
-      await repo.init();
+      final repo =
+          widget.availabilityRepository ?? StudentAvailabilityRepository();
+      final initResult = await repo.init();
+      if (initResult.isFailure) {
+        // The sheet keeps its initial time/duration; never pretend the
+        // saved availability was read.
+        _logger.w(
+          'Failed to initialize availability repository',
+          initResult.error,
+        );
+        return;
+      }
       final availabilityResult = await repo.getByStudent(
         widget.plannerService?.studentId ?? '',
       );
+      if (availabilityResult.isFailure) {
+        _logger.w('Failed to load availability', availabilityResult.error);
+        if (mounted) {
+          final l10n = AppLocalizations.of(context)!;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.errorOccurred)),
+          );
+        }
+        // Skip applying defaults: they would silently book on invented
+        // availability (#2552).
+        return;
+      }
       final availability = availabilityResult.data;
       if (availability != null && mounted) {
         setState(() {
