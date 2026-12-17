@@ -1,6 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
+import 'package:studyking/features/subjects/data/adapters/topic_dependency_adapter.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -725,7 +731,7 @@ void main() {
     });
 
     group('resolveSyllabus with empty dep results', () {
-      test('handles failed dependency fetching gracefully', () async {
+      test('propagates a failed dependency read instead of treating it as no dependencies', () async {
         topicRepo.addTopic(Topic(
           id: 'topic-1', subjectId: 'sub_phys', title: 'T1', description: '',
           syllabusText: '',
@@ -737,8 +743,54 @@ void main() {
           questionRepository: questionRepo,
         );
         final result = await res.resolveSyllabus(subjectId: 'sub_phys');
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Failed to get dependencies'));
+      });
+
+      test('sees stored dependencies without any explicit repository init', () async {
+        final dir = await Directory.systemTemp.createTemp('syllabus_resolver_');
+        Hive.init(dir.path);
+        if (!Hive.isAdapterRegistered(17)) {
+          Hive.registerAdapter(TopicDependencyAdapter());
+        }
+        final box = await Hive.openBox<TopicDependency>(
+          HiveBoxNames.topicDependencies,
+        );
+        addTearDown(() async {
+          await Hive.close();
+          await Hive.deleteBoxFromDisk(HiveBoxNames.topicDependencies);
+        });
+        await box.put(
+          'topic-1',
+          TopicDependency(topicId: 'topic-1', prerequisites: ['topic-2']),
+        );
+
+        topicRepo.addTopic(Topic(
+          id: 'topic-1', subjectId: 'sub_phys', title: 'T1', description: '',
+          syllabusText: '',
+        ));
+        topicRepo.addTopic(Topic(
+          id: 'topic-2', subjectId: 'sub_phys', title: 'T2', description: '',
+          syllabusText: '',
+        ));
+
+        // The resolver constructs its own dependencies; the dependency
+        // repository is never init()ed, only the Hive box is open.
+        final realMasteryRepo = MasteryGraphRepository(
+          topicDependencyRepo: TopicDependencyRepository(),
+        );
+        final res = SyllabusResolver(
+          topicRepository: topicRepo,
+          masteryRepository: realMasteryRepo,
+          questionRepository: questionRepo,
+        );
+
+        final result = await res.resolveSyllabus(subjectId: 'sub_phys');
+
         expect(result.isSuccess, isTrue);
-        expect(result.data!.first.isReady, isTrue);
+        final node = result.data!.firstWhere((n) => n.topic.id == 'topic-1');
+        expect(node.prerequisiteTopicIds, ['topic-2']);
+        expect(node.isReady, isFalse);
       });
     });
 

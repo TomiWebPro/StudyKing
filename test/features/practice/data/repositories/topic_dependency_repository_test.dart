@@ -262,5 +262,31 @@ void main() {
       final afterDelete = await repository.getAllDependencies();
       expect(afterDelete.data?.map((d) => d.topicId), ['t2']);
     });
+
+    test('reads an already-open box without any explicit init() (#2441)',
+        () async {
+      await repository.updateTopicDependency(
+        TopicDependency(topicId: 't1', prerequisites: ['t0']),
+      );
+
+      // A fresh instance that was never init()ed must attach lazily to the
+      // open box instead of throwing LateInitializationError.
+      final lazyRepo = TopicDependencyRepository();
+      final result = await lazyRepo.getAllDependencies();
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.map((d) => d.topicId), ['t1']);
+      expect(result.data?.single.prerequisites, ['t0']);
+    });
+
+    test('returns failure, not empty success, when the box is closed (#2441)',
+        () async {
+      await Hive.box<TopicDependency>('topic_dependencies').close();
+
+      final result = await repository.getAllDependencies();
+
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+    });
   });
 }

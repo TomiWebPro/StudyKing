@@ -167,6 +167,17 @@ class CreatePracticeSessionTool extends AgentTool {
     }
   }
 
+  /// Builds the tool error for a failed repository read instead of
+  /// collapsing it into an empty list (which would praise the student for
+  /// "nothing to practice" when the read actually failed).
+  Map<String, dynamic> _readFailure(String what, String? error) {
+    _logger.w('Failed to read $what', error);
+    return {
+      'success': false,
+      'error': error ?? 'Failed to read $what',
+    };
+  }
+
   Future<Map<String, dynamic>> _createSpacedRepetitionSession({
     String? subjectId,
     required int questionCount,
@@ -176,6 +187,9 @@ class CreatePracticeSessionTool extends AgentTool {
     }
 
     final dueResult = await _srService.getPracticeQuestions(subjectId);
+    if (dueResult.isFailure) {
+      return _readFailure('due practice questions', dueResult.error);
+    }
     final dueQuestions = dueResult.data ?? [];
 
     if (dueQuestions.isEmpty) {
@@ -222,6 +236,9 @@ class CreatePracticeSessionTool extends AgentTool {
       studentId,
       subjectId: subjectId,
     );
+    if (weakResult.isFailure) {
+      return _readFailure('weak topics', weakResult.error);
+    }
     final weakTopics = weakResult.data ?? [];
 
     if (weakTopics.isEmpty) {
@@ -236,6 +253,9 @@ class CreatePracticeSessionTool extends AgentTool {
 
     final weakTopicIds = weakTopics.map((t) => t.topicId).toSet();
     final allQuestionsResult = await _questionRepo.getAll();
+    if (allQuestionsResult.isFailure) {
+      return _readFailure('question bank', allQuestionsResult.error);
+    }
     final allQuestions = allQuestionsResult.data ?? [];
     final weakQuestions = allQuestions
         .where((q) =>
@@ -325,6 +345,9 @@ class CreatePracticeSessionTool extends AgentTool {
     await _masteryService.init();
 
     final atRiskResult = await _masteryService.getAtRiskQuestions(studentId);
+    if (atRiskResult.isFailure) {
+      return _readFailure('at-risk questions', atRiskResult.error);
+    }
     final atRiskData = atRiskResult.data ?? [];
 
     if (atRiskData.isEmpty) {
@@ -339,6 +362,9 @@ class CreatePracticeSessionTool extends AgentTool {
 
     final atRiskIds = atRiskData.map((a) => a.questionId).toSet();
     final allQuestionsResult = await _questionRepo.getAll();
+    if (allQuestionsResult.isFailure) {
+      return _readFailure('question bank', allQuestionsResult.error);
+    }
     final allQuestions = allQuestionsResult.data ?? [];
     final atRiskQuestions = allQuestions
         .where((q) =>
@@ -385,6 +411,9 @@ class CreatePracticeSessionTool extends AgentTool {
     }
 
     final allQuestionsResult = await _questionRepo.getAll();
+    if (allQuestionsResult.isFailure) {
+      return _readFailure('question bank', allQuestionsResult.error);
+    }
     final allQuestions = allQuestionsResult.data ?? [];
 
     final config = ExamConfig(
