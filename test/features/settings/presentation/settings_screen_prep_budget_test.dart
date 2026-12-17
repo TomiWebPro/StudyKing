@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
@@ -101,6 +103,53 @@ void main() {
       expect(
           find.text('Preparation budget is off — prep tasks are paused'),
           findsNothing);
+    });
+
+    // Issue #1557: the switch must never show a value that was not persisted.
+    testWidgets('failed save reverts the master toggle and shows an error',
+        (tester) async {
+      final fakePrepRepo = FakePrepBudgetRepository();
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
+
+      await scrollToWidget(tester, find.text("Prepare while I'm away"));
+      final toggle = find.ancestor(
+        of: find.text("Prepare while I'm away"),
+        matching: find.byType(SwitchListTile),
+      );
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+
+      fakePrepRepo.shouldFail = true;
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue,
+          reason: 'a failed save must revert the optimistic toggle');
+      expect(fakePrepRepo.current.enabled, isTrue);
+      expect(find.byIcon(Icons.error_outline), findsWidgets,
+          reason: 'the failed save must be surfaced to the student');
+    });
+
+    // Issue #1557: no edits may land while the initial load is in flight.
+    testWidgets('master toggle is disabled until the budget load finishes',
+        (tester) async {
+      final fakePrepRepo = FakePrepBudgetRepository()
+        ..initGate = Completer<void>();
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
+
+      await scrollToWidget(tester, find.text("Prepare while I'm away"));
+      final toggle = find.ancestor(
+        of: find.text("Prepare while I'm away"),
+        matching: find.byType(SwitchListTile),
+      );
+      expect(tester.widget<SwitchListTile>(toggle).onChanged, isNull,
+          reason: 'controls must be disabled while the load is in flight');
+
+      fakePrepRepo.initGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(toggle).onChanged, isNotNull);
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
     });
 
     testWidgets('shows category rows with labels and percentages',
