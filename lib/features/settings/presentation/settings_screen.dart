@@ -2819,18 +2819,28 @@ class _QuietHoursSection extends ConsumerWidget {
           value: h, child: Text('${h.toString().padLeft(2, '0')}:00')))
       .toList();
 
+  /// 24 hour tiles do not fit a bottom sheet on a phone (or at large text
+  /// scale), so the list scrolls instead of overflowing (#1142).
+  Widget _hourPickerList(BuildContext context) {
+    return SafeArea(
+      child: ListView.builder(
+        shrinkWrap: true,
+        itemCount: _hours.length,
+        itemBuilder: (_, i) {
+          final h = _hours[i];
+          return ListTile(
+            title: Text('${h.toString().padLeft(2, '0')}:00'),
+            onTap: () => Navigator.pop(context, h),
+          );
+        },
+      ),
+    );
+  }
+
   void _showStartHourPicker(BuildContext context) {
     showModalBottomSheet<int?>(
       context: context,
-      builder: (_) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: _hours
-            .map((h) => ListTile(
-                  title: Text('${h.toString().padLeft(2, '0')}:00'),
-                  onTap: () => Navigator.pop(context, h),
-                ))
-            .toList(),
-      ),
+      builder: (_) => _hourPickerList(context),
     ).then((start) {
       if (start == null) return;
       if (!context.mounted) return;
@@ -2841,15 +2851,7 @@ class _QuietHoursSection extends ConsumerWidget {
   void _showEndHourPicker(BuildContext context, int startHour) {
     showModalBottomSheet<int?>(
       context: context,
-      builder: (_) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: _hours
-            .map((h) => ListTile(
-                  title: Text('${h.toString().padLeft(2, '0')}:00'),
-                  onTap: () => Navigator.pop(context, h),
-                ))
-            .toList(),
-      ),
+      builder: (_) => _hourPickerList(context),
     ).then((end) {
       if (end == null) return;
       onQuietHoursChanged(startHour, end);
@@ -2966,10 +2968,12 @@ class _PrepCategoryRow extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(label,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: AppWeight.medium,
-                      )),
+              Flexible(
+                child: Text(label,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontWeight: AppWeight.medium,
+                        )),
+              ),
               Text(l10n.prepCapPercent(percent),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         fontWeight: AppWeight.emphasis,
