@@ -1,5 +1,5 @@
 import 'dart:io';
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -2972,6 +2972,86 @@ void main() {
       final ended = (await sessionRepo.get('ended')).data!;
       expect(ended.status, SessionStatus.cancelled);
       expect(ended.completed, isFalse);
+    });
+  });
+
+  group('getScheduledLessons', () {
+    List<String>? capturedLogs;
+
+    void installLogCapture() {
+      capturedLogs = [];
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) capturedLogs!.add(message);
+      };
+    }
+
+    tearDown(() {
+      if (capturedLogs != null) debugPrint = debugPrintThrottled;
+    });
+
+    test('returns the lessons that are still running', () async {
+      final now = DateTime.now();
+      await sessionRepo.save(
+        'upcoming',
+        Session(
+          id: 'upcoming',
+          studentId: 'test-student',
+          topicId: 'topic',
+          startTime: now.add(const Duration(minutes: 20)),
+          plannedDurationMinutes: 60,
+        ),
+      );
+      await sessionRepo.save(
+        'finished',
+        Session(
+          id: 'finished',
+          studentId: 'test-student',
+          topicId: 'topic',
+          startTime: now.subtract(const Duration(days: 2)),
+          plannedDurationMinutes: 60,
+        ),
+      );
+
+      final result = await service.getScheduledLessons();
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.map((s) => s.id), ['upcoming']);
+    });
+
+    test('a failed repository read is logged and returned as a failure',
+        () async {
+      installLogCapture();
+      sessionRepo.returnFailureOnGetAll = true;
+
+      final result = await service.getScheduledLessons();
+
+      expect(
+        result.isFailure,
+        isTrue,
+        reason: 'a failed read must never masquerade as "no lessons"',
+      );
+      expect(result.error, contains('get all failure'));
+      expect(
+        capturedLogs!.any(
+          (l) => l.contains('Failed to read sessions for scheduled lessons'),
+        ),
+        isTrue,
+        reason: 'the repository error must be logged, not swallowed',
+      );
+      expect(
+        capturedLogs!.any((l) => l.contains('get all failure')),
+        isTrue,
+        reason: 'the log must carry the underlying repository error',
+      );
+    });
+
+    test('a throwing repository read is returned as a failure', () async {
+      sessionRepo.throwOnGetAll = true;
+
+      final result = await service.getScheduledLessons();
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('get all sessions error'));
     });
   });
 }
