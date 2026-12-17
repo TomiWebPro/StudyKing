@@ -68,6 +68,14 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     try {
       final repo = ref.read(subjectRepositoryProvider);
       final result = await repo.getAll();
+      if (result.isFailure) {
+        // getAll() reports box errors as Result.failure (it does not
+        // throw), so without this check a failed read would silently
+        // hide the subject picker (#1664).
+        _logger.w('Failed to load subjects in session tracker', result.error);
+        _showSubjectsLoadError();
+        return;
+      }
       if (mounted) {
         setState(() {
           _subjects = result.data ?? [];
@@ -78,18 +86,21 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       }
     } catch (e) {
       _logger.w('Failed to load subjects in session tracker', e);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(AppLocalizations.of(context)!.failedToLoadSubjects),
-            action: SnackBarAction(
-              label: AppLocalizations.of(context)!.retry,
-              onPressed: _loadSubjects,
-            ),
-          ),
-        );
-      }
+      _showSubjectsLoadError();
     }
+  }
+
+  void _showSubjectsLoadError() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(AppLocalizations.of(context)!.failedToLoadSubjects),
+        action: SnackBarAction(
+          label: AppLocalizations.of(context)!.retry,
+          onPressed: _loadSubjects,
+        ),
+      ),
+    );
   }
 
   @override
