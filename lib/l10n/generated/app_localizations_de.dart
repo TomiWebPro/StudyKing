@@ -7830,6 +7830,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'Pausiert – das Budget dieser Kategorie ist aufgebraucht';
 
   @override
+  String get prepDeferredToolRequested =>
+      'Paused — the preparation tool asked to wait';
+
+  @override
   String get prepTryNow => 'Jetzt versuchen';
 
   @override

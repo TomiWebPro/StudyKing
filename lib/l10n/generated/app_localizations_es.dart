@@ -7880,6 +7880,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'En pausa: el presupuesto de preparación de esta categoría está agotado';
 
   @override
+  String get prepDeferredToolRequested =>
+      'En pausa: la herramienta de preparación pidió esperar';
+
+  @override
   String get prepTryNow => 'Probar ahora';
 
   @override
