@@ -334,6 +334,19 @@ Uint8List _buildPdfWithContent(String content, {String? fontBody}) {
   ]);
 }
 
+/// One-page PDF whose single font carries [differencesArray] as its
+/// `/Differences`, with [textBytes] shown as a literal string.
+Uint8List _buildPdfWithDifferences(
+  String differencesArray,
+  List<int> textBytes,
+) {
+  return _buildPdfWithContent(
+    'BT /F1 12 Tf (${String.fromCharCodes(textBytes)}) Tj ET',
+    fontBody: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
+        '/Encoding << /Differences $differencesArray >> >>',
+  );
+}
+
 void main() {
   group('PdfExtractionResult', () {
     test('stores all properties', () {
@@ -1117,6 +1130,44 @@ void main() {
           expect(data.text, isNot(contains('\u0000')));
         },
       );
+    });
+
+    group('glyph names in /Differences (#2224)', () {
+      test('maps a Latin-1 glyph name instead of the WinAnsi byte', () async {
+        // Byte 130 is WinAnsi '‚', but /eacute must decode to 'é'.
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithDifferences('[130 /eacute]', [130]),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('é'));
+        expect(data.text, isNot(contains('\u201A')));
+      });
+
+      test('drops a byte whose /Differences glyph name is unmapped', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithDifferences(
+            '[130 /notarealglyphname]',
+            [65, 130, 66],
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('AB'));
+        expect(data.text, isNot(contains('\u201A')));
+      });
+
+      test('keeps typographic punctuation names', () async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithDifferences(
+            '[1 /quotedblleft /emdash /bullet /quotedblright]',
+            [1, 2, 3, 4],
+          ),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('\u201C\u2014\u2022\u201D'));
+      });
     });
 
     group('simple-font base encoding (#1972)', () {
