@@ -168,6 +168,7 @@ class FakeSessionRepository extends SessionRepository {
   bool throwOnGet = false;
   bool throwOnSave = false;
   bool throwOnGetAll = false;
+  bool returnFailureOnGet = false;
   bool returnFailureOnGetAll = false;
   bool returnFailureOnSave = false;
   int failSaveFromCall = 0;
@@ -191,6 +192,7 @@ class FakeSessionRepository extends SessionRepository {
   @override
   Future<Result<Session?>> get(String id) async {
     if (throwOnGet) throw Exception('get session error');
+    if (returnFailureOnGet) return Result.failure('get session failure');
     return Result.success(_sessions[id]);
   }
 

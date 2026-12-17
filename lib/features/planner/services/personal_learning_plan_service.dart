@@ -1104,7 +1104,7 @@ class PersonalLearningPlanService {
 
     final results = await Future.wait(
       topicIds.map((topicId) async {
-        final data = await _fetchTopicData(topicId);
+        final data = await _fetchTopicData(topicId, studentId);
         return MapEntry(topicId, data);
       }),
     );
@@ -1112,10 +1112,14 @@ class PersonalLearningPlanService {
   }
 
   /// Fetches all four data points for a single topic in one batched call.
-  Future<_TopicData> _fetchTopicData(String topicId) async {
-    final readiness = _getReadinessScore(topicId);
+  ///
+  /// [studentId] is the student the plan is being generated for; readiness
+  /// and review urgency must be read for that student, not for whoever the
+  /// [StudentIdService] singleton happens to point at (#2043).
+  Future<_TopicData> _fetchTopicData(String topicId, String studentId) async {
+    final readiness = _getReadinessScore(topicId, studentId);
     final title = _getTopicTitle(topicId);
-    final urgency = _getReviewUrgency(topicId);
+    final urgency = _getReviewUrgency(topicId, studentId);
     final subject = _getSubjectId(topicId);
 
     final resolved = await Future.wait<double>([
@@ -1327,9 +1331,8 @@ class PersonalLearningPlanService {
     }
   }
 
-  Future<double> _getReadinessScore(String topicId) async {
+  Future<double> _getReadinessScore(String topicId, String studentId) async {
     try {
-      final studentId = _getStudentId();
       final result = await _masteryService.getReadinessScore(studentId, topicId);
       return result.isSuccess ? result.data! : 0.5;
     } catch (e) {
@@ -1338,9 +1341,8 @@ class PersonalLearningPlanService {
     }
   }
 
-  Future<double> _getReviewUrgency(String topicId) async {
+  Future<double> _getReviewUrgency(String topicId, String studentId) async {
     try {
-      final studentId = _getStudentId();
       final result = await _masteryService.getReviewUrgency(studentId, topicId);
       return result.isSuccess ? result.data! : 0.3;
     } catch (e) {
@@ -1358,8 +1360,6 @@ class PersonalLearningPlanService {
       return '';
     }
   }
-
-  String _getStudentId() => StudentIdService.shared.getStudentId().data ?? '';
 
   String _generateFocus(List<PlannedTopic> topics, {String courseName = ''}) {
     final l10n = _l10n;

@@ -63,7 +63,11 @@ class WorkloadCard extends StatelessWidget {
                 text: TextSpan(
                   style: AppTheme.kpiStyle(context),
                   children: [
-                    TextSpan(text: l10n.lessonsCount(totalLessons.toInt())),
+                    // Round up (#2056): the estimator returns fractional
+                    // lessons (e.g. 0.625), and truncating showed "0
+                    // lessons" while topics still needed attention. A
+                    // non-zero estimate must never display as zero.
+                    TextSpan(text: l10n.lessonsCount(totalLessons.ceil())),
                   ],
                 ),
               ),

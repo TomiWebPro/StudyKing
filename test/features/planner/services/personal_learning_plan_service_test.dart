@@ -50,8 +50,25 @@ class _FixedClock implements Clock {
   DateTime now() => _fixed;
 }
 
+/// [StudentIdService] pinned to [id] (no Hive I/O), so tests can prove a
+/// plan uses the studentId it was generated for instead of the global
+/// singleton (#2043).
+class _FixedStudentIdService extends StudentIdService {
+  _FixedStudentIdService(this.id);
+
+  final String id;
+
+  @override
+  Result<String> getStudentId() => Result.success(id);
+}
+
 class FakeMasteryGraphService extends MasteryGraphService {
   final MasteryGraphRepository _fakeRepo;
+
+  /// Student ids passed to [getReadinessScore] / [getReviewUrgency], in
+  /// call order, so tests can prove the plan's student is used (#2043).
+  final List<String> readinessStudentIds = [];
+  final List<String> urgencyStudentIds = [];
 
   FakeMasteryGraphService(this._fakeRepo)
       : super(
@@ -70,6 +87,7 @@ class FakeMasteryGraphService extends MasteryGraphService {
 
   @override
   Future<Result<double>> getReadinessScore(String studentId, String topicId) async {
+    readinessStudentIds.add(studentId);
     final result = await _fakeRepo.getMasteryState(studentId, topicId);
     if (result.isSuccess && result.data != null) {
       return Result.success(result.data!.readinessScore);
@@ -79,6 +97,7 @@ class FakeMasteryGraphService extends MasteryGraphService {
 
   @override
   Future<Result<double>> getReviewUrgency(String studentId, String topicId) async {
+    urgencyStudentIds.add(studentId);
     final result = await _fakeRepo.getMasteryState(studentId, topicId);
     if (result.isSuccess && result.data != null) {
       return Result.success(result.data!.reviewUrgency);
@@ -945,6 +964,35 @@ void main() {
         // _getReadinessScore + _getReviewUrgency each call
         // getMasteryState once per unique topic = 2 × 2 = 4, NOT 2 × 365 × 2.
         expect(mockRepo.getMasteryStateCallCount, lessThanOrEqualTo(4));
+      });
+
+      test(
+          'readiness and review urgency use the plan studentId, not the StudentIdService singleton (#2043)',
+          () async {
+        final masteryService = FakeMasteryGraphService(mockRepo);
+        final scopedService = PersonalLearningPlanService(
+          masteryService: masteryService,
+          repository: mockRepo,
+          topicRepository: mockTopicRepo,
+          // The singleton points at a DIFFERENT student than the plan.
+          studentIdService: _FixedStudentIdService('singleton-student'),
+          config: PlanGenerationConfig(planDurationDays: 3),
+          l10n: AppLocalizationsEn(),
+        );
+
+        final result = await scopedService.generatePlan('plan-student');
+
+        expect(result.isSuccess, isTrue);
+        expect(masteryService.readinessStudentIds, isNotEmpty);
+        expect(
+          masteryService.readinessStudentIds,
+          everyElement('plan-student'),
+        );
+        expect(masteryService.urgencyStudentIds, isNotEmpty);
+        expect(
+          masteryService.urgencyStudentIds,
+          everyElement('plan-student'),
+        );
       });
     });
 
