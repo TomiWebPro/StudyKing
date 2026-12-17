@@ -119,6 +119,11 @@ DateTime addCalendarDays(DateTime date, int days) =>
     DateTime(date.year, date.month, date.day + days, date.hour, date.minute,
         date.second);
 
+/// Start of the calendar week containing [date] (Monday 00:00), built with
+/// calendar-day construction so a DST transition cannot shift it.
+DateTime startOfWeek(DateTime date) =>
+    addCalendarDays(date.dateOnly, -(date.weekday - DateTime.monday));
+
 extension DateTimeX on DateTime {
   bool isSameDay(DateTime other) =>
       year == other.year && month == other.month && day == other.day;

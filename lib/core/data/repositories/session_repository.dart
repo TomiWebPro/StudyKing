@@ -303,6 +303,11 @@ class SessionRepository extends Repository<Session> {
   /// for every type when [type] is null (#2686, canonical-study-time
   /// redirect).
   ///
+  /// The window is the current calendar week (Monday 00:00 through [Clock]
+  /// now), not a rolling 7×24 h span: a rolling window labelled "This Week"
+  /// keeps last week's days in the total and only drops them one by one
+  /// (#1460).
+  ///
   /// The type is a required argument with no default on purpose: a
   /// caller must state which sessions it means — `SessionType.focus` for
   /// a focus summary, or an explicit `type: null` for an all-types total
@@ -312,12 +317,13 @@ class SessionRepository extends Repository<Session> {
       {required String studentId, required SessionType? type}) async {
     return Result.capture(() async {
       final now = _clock.now();
-      final weekAgo = now.subtract(Timeouts.week);
+      final weekStart = startOfWeek(now);
       final all = box.values.toList();
       return all
           .where((s) =>
               s.studentId == studentId &&
-              s.startTime.isAfter(weekAgo) &&
+              !s.startTime.isBefore(weekStart) &&
+              !s.startTime.isAfter(now) &&
               (type == null || s.type == type))
           .fold<int>(0, (sum, s) => sum + s.actualDurationMs);
     }, context: 'getWeeklyDurationMs');

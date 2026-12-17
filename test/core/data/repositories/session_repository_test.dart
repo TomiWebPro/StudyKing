@@ -6,6 +6,7 @@ import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/data/adapters/session_adapter.dart';
 
@@ -197,10 +198,12 @@ class InMemorySessionRepository extends SessionRepository {
   Future<Result<int>> getWeeklyDurationMs({required String studentId, required SessionType? type}) async {
     if (_failNextOperations) return Result.failure('Simulated failure');
     final now = _clock.now();
-    final weekAgo = now.subtract(const Duration(days: 7));
+    final weekStart = startOfWeek(now);
     final total = _store.values
         .where((s) =>
-            s.startTime.isAfter(weekAgo) && (type == null || s.type == type))
+            !s.startTime.isBefore(weekStart) &&
+            !s.startTime.isAfter(now) &&
+            (type == null || s.type == type))
         .fold<int>(0, (sum, s) => sum + s.actualDurationMs);
     return Result.success(total);
   }
@@ -1139,6 +1142,43 @@ void main() {
             .data,
         1000,
       );
+    });
+
+    test(
+        'getWeeklyDurationMs counts the calendar week from Monday, not a '
+        'rolling 7 days', () async {
+      // Wednesday 2024-06-19 12:00: the current week started Monday
+      // 2024-06-17 00:00.
+      repository =
+          SessionRepository(clock: _FakeClock(DateTime(2024, 6, 19, 12)));
+      await repository.save(
+        'monday',
+        createSession(
+            id: 'monday',
+            startTime: DateTime(2024, 6, 17, 9),
+            actualDurationMs: 1000),
+      );
+      await repository.save(
+        'last-sunday',
+        createSession(
+            id: 'last-sunday',
+            startTime: DateTime(2024, 6, 16, 23),
+            actualDurationMs: 2000),
+      );
+      await repository.save(
+        'eight-days-ago',
+        createSession(
+            id: 'eight-days-ago',
+            startTime: DateTime(2024, 6, 11, 12),
+            actualDurationMs: 4000),
+      );
+
+      final result = await repository.getWeeklyDurationMs(
+          studentId: 'stu1', type: null);
+      expect(result.isSuccess, isTrue);
+      // Monday of this week is included; the 8-day-old session and the
+      // previous Sunday are not.
+      expect(result.data, 1000);
     });
 
     test('consecutive-day streak survives the EU spring-forward transition day',
