@@ -127,6 +127,50 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets(
+      'date picker bounds follow the injected clock (#1587)',
+      (tester) async {
+        // A clock far in the future: the selected date comes from it, so the
+        // picker bounds must too or initialDate falls after lastDate.
+        final future = DateTime.now().add(const Duration(days: 3650));
+        await _showSheet(tester, LessonBookingSheet(
+          topicId: 'topic-1',
+          topicTitle: 'Algebra Basics',
+          subjectId: 'subj-1',
+          clock: _FakeClock(future),
+          onSchedule: _fakeSchedule,
+        ));
+
+        await tester.tap(find.text('Change').first);
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(DatePickerDialog), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'date picker clamps a past initialDate into range (#1587)',
+      (tester) async {
+        // Reschedule whose lesson date is already in the past: initialDate
+        // must be clamped to firstDate instead of tripping the assert.
+        await _showSheet(tester, LessonBookingSheet(
+          topicId: 'topic-1',
+          topicTitle: 'Algebra Basics',
+          subjectId: 'subj-1',
+          initialDate:
+              DateTime.now().subtract(const Duration(days: 30)),
+          onSchedule: _fakeSchedule,
+        ));
+
+        await tester.tap(find.text('Change').first);
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(DatePickerDialog), findsOneWidget);
+      },
+    );
+
     testWidgets('shows date, time and duration labels', (tester) async {
       await _showSheet(tester, const LessonBookingSheet(
         topicId: 'topic-1',

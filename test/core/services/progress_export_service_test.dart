@@ -26,6 +26,7 @@ import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/utils/date_utils.dart';
 
 /// Captures the [ShareParams] the export service hands to share_plus.
+/// Captures the [ShareParams] the export service hands to share_plus.
 class _CapturingSharePlatform extends SharePlatform {
   final calls = <ShareParams>[];
 

@@ -6,4 +6,6 @@ The first encrypted startup copies each legacy box into encrypted staging, flush
 
 API keys migrate separately into secure storage. On web, API credentials last only for the current page session and the LLM response cache is disabled. Browser storage and its key are tied to the same origin. Scripts running in that origin can access the data. Use a private browser profile on shared machines.
 
+There is deliberately no in-app lock screen, PIN or biometric gate: anyone holding an unlocked device can reach the data. Rely on the device lock, and keep the Hive key in the platform secure store. Earlier builds exposed a `requireAuthentication` flag and a `sessionTimeout` constant that nothing enforced; they were removed rather than left as a false claim of a control (#1504).
+
 The initializer owns open handles. Repositories borrow them for the lifetime of the app. Only call HiveInitializer.closeAll after stopping all users, such as during test teardown or sign-out.

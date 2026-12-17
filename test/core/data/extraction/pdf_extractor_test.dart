@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 
@@ -688,8 +689,9 @@ void main() {
       });
     });
 
-    group('huge bfrange cap (#2317)', () {
+    group('huge bfrange cap (#2317, #1390)', () {
       test('completes quickly with an enormous bfrange', () async {
+        final logs = _captureDebugPrint();
         final stopwatch = Stopwatch()..start();
         final result = await extractor.extractFromBytes(
           _buildPdfWithHugeBfrange(),
@@ -702,6 +704,26 @@ void main() {
           stopwatch.elapsed,
           lessThan(const Duration(seconds: 10)),
           reason: 'huge bfrange expansion must be capped',
+        );
+        expect(
+          logs.any((l) => l.contains('bfrange budget')),
+          isTrue,
+          reason: 'a truncated bfrange must be logged',
+        );
+      });
+
+      test('skips a reversed bfrange (last < first) with a log', () async {
+        final logs = _captureDebugPrint();
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithReversedBfrange(),
+        );
+        expect(result.isSuccess, isTrue);
+        final data = result.fold((d) => d, (_) => null);
+        expect(data!.text, contains('Hello'));
+        expect(
+          logs.any((l) => l.contains('reversed')),
+          isTrue,
+          reason: 'a skipped reversed bfrange must be logged',
         );
       });
     });
@@ -990,7 +1012,29 @@ Uint8List _buildPdfWithObjStmAndXRefRoot() {
 /// `bfrange` (`<00000000> <FFFFFFFF> <0041>`, ~4.3B entries) alongside the
 /// real `bfchar` mappings used by the content (#2317). Extraction must
 /// cap the expansion instead of iterating billions of times.
-Uint8List _buildPdfWithHugeBfrange() {
+Uint8List _buildPdfWithHugeBfrange() =>
+    _buildPdfWithBfrange('<00000000> <FFFFFFFF> <0041>');
+
+/// Like [_buildPdfWithHugeBfrange] but the `bfrange` is reversed
+/// (`<0012> <0010> ...`, i.e. last < first) (#1390): a malformed range that
+/// must be skipped and logged, never expanded (its negative span used to
+/// grow the expansion budget).
+Uint8List _buildPdfWithReversedBfrange() =>
+    _buildPdfWithBfrange('<0012> <0010> <0041>');
+
+/// Captures [debugPrint] output for the current test and restores the
+/// original printer when the test ends.
+List<String> _captureDebugPrint() {
+  final logs = <String>[];
+  final original = debugPrint;
+  debugPrint = (String? message, {int? wrapWidth}) {
+    if (message != null) logs.add(message);
+  };
+  addTearDown(() => debugPrint = original);
+  return logs;
+}
+
+Uint8List _buildPdfWithBfrange(String rangeLine) {
   const content = 'BT /F1 24 Tf [<00010002000300040005>] TJ ET';
   final cmap = <String>[
     '/CIDInit /ProcSet findresource begin',
@@ -1007,7 +1051,7 @@ Uint8List _buildPdfWithHugeBfrange() {
     '<0005> <006F>',
     'endbfchar',
     '1 beginbfrange',
-    '<00000000> <FFFFFFFF> <0041>',
+    rangeLine,
     'endbfrange',
     'endcmap',
     'end',

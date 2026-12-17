@@ -522,7 +522,7 @@ class StudyProgressTracker {
         'id': b.id,
         'name': badgeName(b.id, l10n),
         'description': badgeDescription(b.id, l10n),
-        'unlockedAt': b.unlockedAt.toUtc().toIso8601String(),
+        'unlockedAt': b.unlockedAt.toIso8601String(),
       }).toList();
       return Result.success(result);
     } catch (e) {
@@ -652,7 +652,7 @@ class StudyProgressTracker {
       csvLines.add('"Question ID","Student ID","Correct","Time (s)","Timestamp"');
 
       for (final attempt in attempts) {
-        csvLines.add('"${attempt.questionId}","$studentId","${attempt.isCorrect}","${attempt.timeSpentMs ~/ msPerSecond}","${attempt.timestamp.toUtc().toIso8601String()}"');
+        csvLines.add('"${attempt.questionId}","$studentId","${attempt.isCorrect}","${attempt.timeSpentMs ~/ msPerSecond}","${attempt.timestamp.toIso8601String()}"');
       }
 
       return Result.success(csvLines.join('\n'));
@@ -683,14 +683,14 @@ class StudyProgressTracker {
       for (final ms in masteryStates) {
         final level = _masteryLevelLabel(ms.masteryLevel);
         final topicId = ms.topicId;
-        csvLines.add('"$topicId","${ms.totalAttempts}","${ms.correctAttempts}","${(ms.accuracy * 100).toStringAsFixed(1)}%","$level","${ms.lastAttempt.toUtc().toIso8601String()}","${(ms.reviewUrgency * 100).toStringAsFixed(0)}%"');
+        csvLines.add('"$topicId","${ms.totalAttempts}","${ms.correctAttempts}","${(ms.accuracy * 100).toStringAsFixed(1)}%","$level","${ms.lastAttempt.toIso8601String()}","${(ms.reviewUrgency * 100).toStringAsFixed(0)}%"');
       }
 
       csvLines.add('');
       csvLines.add('"All Attempts (${attempts.length} total):","","","","","",""');
       csvLines.add('"Question ID","Correct","Time (s)","Subject ID","Timestamp"');
       for (final attempt in attempts) {
-        csvLines.add('"${attempt.questionId}","${attempt.isCorrect}","${attempt.timeSpentMs ~/ 1000}","${attempt.subjectId}","${attempt.timestamp.toUtc().toIso8601String()}"');
+        csvLines.add('"${attempt.questionId}","${attempt.isCorrect}","${attempt.timeSpentMs ~/ 1000}","${attempt.subjectId}","${attempt.timestamp.toIso8601String()}"');
       }
 
       return Result.success(csvLines.join('\n'));

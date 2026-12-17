@@ -227,8 +227,11 @@ void main() {
       await tester.tapAt(const Offset(20, 20));
       await tester.pumpAndSettle();
 
-      expect(find.text(_l10n.reviewMistakes), findsNothing);
-      expect(find.text('Open Session'), findsOneWidget);
+      // #2565: a session with mistakes finalises in place and shows the
+      // results screen; it must not pop back to the caller.
+      expect(find.byType(MistakeReviewWidget), findsNothing);
+      expect(find.text(_l10n.practiceComplete), findsOneWidget);
+      expect(find.text('Open Session'), findsNothing);
       expect(sessionRepo.sessions, hasLength(1));
     });
   });

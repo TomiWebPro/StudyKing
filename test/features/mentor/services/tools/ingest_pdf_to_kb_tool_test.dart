@@ -103,6 +103,13 @@ class FakeSourceRepository extends SourceRepository {
     if (createResult.isSuccess) saved.add(source);
     return createResult;
   }
+
+  @override
+  Future<Result<List<Source>>> getByStudent(String studentId) async {
+    return Result.success(
+      saved.where((source) => source.studentId == studentId).toList(),
+    );
+  }
 }
 
 /// Hand-written fake student identity so tests never open the Hive student box.
@@ -537,6 +544,32 @@ void main() {
         // `SourceRepository.searchChunks` matches chunk text by substring, so
         // this proves the persisted material is retrievable by the mentor.
         expect(chunks.first.text, contains('Content of section 1'));
+      });
+
+      test('re-ingesting identical text reuses the existing source id',
+          () async {
+        final tool = IngestPdfToKbTool(
+          llmService: fakeLlm,
+          modelId: 'test',
+          sourceRepository: repo,
+          studentIdService: studentIds,
+        );
+
+        final first = await tool.execute({
+          'textContent': 'Organic chemistry notes',
+          'subjectId': 'chem',
+        });
+        final second = await tool.execute({
+          'textContent': 'Organic chemistry notes',
+          'subjectId': 'chem',
+        });
+
+        expect(first['success'], isTrue);
+        expect(second['success'], isTrue);
+        expect(second['sourceId'], first['sourceId'],
+            reason: 'the duplicate must resolve to the already-ingested source');
+        expect(repo.saved, hasLength(1),
+            reason: 'identical text must not create a second source');
       });
 
       test('derives the title from the first heading when none is supplied',

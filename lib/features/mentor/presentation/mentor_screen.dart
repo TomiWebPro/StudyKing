@@ -18,6 +18,7 @@ import 'package:studyking/features/mentor/providers/mentor_providers.dart'
     show mentorServiceProvider;
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -67,9 +68,15 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   MentorAction? _suggestedAction;
   bool _suggestedActionError = false;
   bool _didInit = false;
+  String _studentId = '';
   List<Session> _upcomingLessons = [];
   bool _isLoadingUpcoming = false;
   Timer? _throttleTimer;
+  // Defense-in-depth re-entrancy guard for the reschedule entry paths; the
+  // service-side idempotency in MentorScheduleHandler is authoritative.
+  final InFlightGuard _rescheduleGuard = InFlightGuard();
+
+  String _rescheduleKey(String sessionId) => 'reschedule:$sessionId';
 
   @override
   void initState() {
@@ -152,6 +159,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     try {
       final studentId =
           ref.read(studentIdServiceProvider).getStudentId().data ?? '';
+      _studentId = studentId;
       _mentorService = ref.read(mentorServiceProvider(studentId));
 
       final initResult = await _mentorService.initialize();
@@ -204,6 +212,39 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           _isRetrying = false;
         });
       }
+    }
+  }
+
+  /// Adopts a rebuilt [MentorService] (API key/provider or locale change)
+  /// without restarting the screen (#1469).
+  ///
+  /// `mentorServiceProvider` watches `llmServiceProvider` and `l10nProvider`,
+  /// so a settings change disposes the old `LlmService` and creates a new
+  /// service. Keeping the first instance would leave the screen sending
+  /// through a closed client with a stale locale; instead we switch to the
+  /// new instance, carry the in-progress conversation into its fresh memory
+  /// and initialize it.
+  Future<void> _adoptRebuiltMentorService(MentorService next) async {
+    if (identical(_mentorService, next)) return;
+    final previous = _mentorService;
+    _mentorService = next;
+    final initResult = await next.initialize();
+    if (initResult.isFailure) {
+      _logger.w('Mentor re-initialization failed', initResult.error);
+      if (mounted) {
+        setState(() => _initError = true);
+      }
+      return;
+    }
+    // The rebuilt service owns a fresh ConversationMemory; replay the
+    // conversation so the mentor keeps context across the rebuild. Skip
+    // messages already loaded from a persisted session (same id).
+    final existingIds = next.memory.messages.map((m) => m.id).toSet();
+    next.memory.messages.addAll(
+      previous.memory.getHistory().where((m) => !existingIds.contains(m.id)),
+    );
+    if (mounted) {
+      setState(() => _initError = false);
     }
   }
 
@@ -433,30 +474,37 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       } else if (rescheduleSessionId != null) {
         _mentorService.clearPendingReschedule();
         if (!mounted) return;
-        final l10n = _localizations(context);
-        final result = await _mentorService.suggestReschedule(
-          rescheduleSessionId,
-        );
-        final content = result.isSuccess
-            ? result.data!
-            : (result.error ?? l10n.errorOccurred);
-        if (mounted) {
-          setState(() {
-            _messages.add(
-              ChatMessageData(
-                message: ConversationMessage(
-                  id: 'resched_${DateTime.now().millisecondsSinceEpoch}',
-                  sessionId: 'mentor',
-                  role: MessageRole.mentor,
-                  type: MessageType.text,
-                  content: content,
-                  timestamp: DateTime.now(),
-                ),
-                isComplete: true,
-              ),
+        final key = _rescheduleKey(rescheduleSessionId);
+        if (_rescheduleGuard.tryEnter(key)) {
+          try {
+            final l10n = _localizations(context);
+            final result = await _mentorService.suggestReschedule(
+              rescheduleSessionId,
             );
-          });
-          _scrollToBottom();
+            final content = result.isSuccess
+                ? result.data!
+                : (result.error ?? l10n.errorOccurred);
+            if (mounted) {
+              setState(() {
+                _messages.add(
+                  ChatMessageData(
+                    message: ConversationMessage(
+                      id: 'resched_${DateTime.now().millisecondsSinceEpoch}',
+                      sessionId: 'mentor',
+                      role: MessageRole.mentor,
+                      type: MessageType.text,
+                      content: content,
+                      timestamp: DateTime.now(),
+                    ),
+                    isComplete: true,
+                  ),
+                );
+              });
+              _scrollToBottom();
+            }
+          } finally {
+            _rescheduleGuard.leave(key);
+          }
         }
       } else if (plan != null) {
         _mentorService.clearPendingPlan();
@@ -838,6 +886,13 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   Widget build(BuildContext context) {
     final l10n = _localizations(context);
 
+    // A locale or LLM-config change rebuilds the mentor service provider and
+    // disposes the old LlmService; adopt the rebuilt instance so later sends
+    // never use the disposed one (#1469).
+    ref.listen<MentorService>(mentorServiceProvider(_studentId), (_, next) {
+      unawaited(_adoptRebuiltMentorService(next));
+    });
+
     return Scaffold(
       appBar: ScreenAppBar(
         toolbarHeight: ScreenAppBar.heightFor(context),
@@ -1209,6 +1264,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   }
 
   Future<void> _onRescheduleLesson(Session lesson) async {
+    final key = _rescheduleKey(lesson.id);
+    // Defense-in-depth (#2299): a double tap must not reach the service
+    // twice; MentorScheduleHandler is idempotent per session regardless.
+    if (!_rescheduleGuard.tryEnter(key)) return;
+    setState(() {});
     try {
       final l10n = _localizations(context);
       final result = await _mentorService.suggestReschedule(lesson.id);
@@ -1245,6 +1305,9 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           ),
         );
       }
+    } finally {
+      _rescheduleGuard.leave(key);
+      if (mounted) setState(() {});
     }
   }
 
@@ -1299,7 +1362,12 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       TextButton.icon(
-                        onPressed: () => _onRescheduleLesson(lesson),
+                        onPressed:
+                            _rescheduleGuard.isInFlight(
+                              _rescheduleKey(lesson.id),
+                            )
+                            ? null
+                            : () => _onRescheduleLesson(lesson),
                         icon: const Icon(
                           Icons.refresh,
                           size: AppIconSize.small,

@@ -160,6 +160,41 @@ class FailureResult<T> extends Result<T> {
       : super(error: error);
 }
 
+/// Resolves a repository read without collapsing its failure into a domain
+/// value.
+///
+/// Reading [Result.data] directly makes a failed read indistinguishable from a
+/// successful empty one (`null`, `[]`, `0`), which callers then report as
+/// "not found" or "nothing to do". This helper keeps the outcomes apart:
+///
+/// - failure: the same error (and [errorKind]) is propagated, logged with
+///   [context] when a [logger] is given;
+/// - success without a value: [onMissing] is used, so a domain "not found" can
+///   only come from a read that actually succeeded;
+/// - success with a value: the value is returned.
+///
+/// Because a successful read of a nullable payload is treated as missing, only
+/// use this for reads whose [data] is optional by nature (a lookup by id), not
+/// for reads where a null payload is a legitimate value.
+extension ResultReadX<T> on Result<T> {
+  Result<T> resolveRead({
+    required String Function() onMissing,
+    Logger? logger,
+    String? context,
+  }) {
+    if (this is FailureResult<T>) {
+      final message = error ?? 'Unknown error';
+      logger?.w(context ?? 'Repository read failed', message);
+      return Result.failure(message, errorKind: errorKind);
+    }
+    final value = data;
+    if (value == null) {
+      return Result.failure(onMissing());
+    }
+    return Result.success(value);
+  }
+}
+
 /// A read that succeeded overall but could not decode every record.
 ///
 /// A plain [Result.success] cannot distinguish "no data" from "some records

@@ -196,11 +196,21 @@ class MasteryRecorder {
     StudentAttempt? attempt;
 
     try {
-      final questionResult = await _questionRepo.get(questionId);
-      final question = questionResult.data;
-      if (question == null) {
-        return Result.failure('Question_not_found: $questionId');
+      // A storage failure must never masquerade as a missing question: the
+      // repository error is propagated, and Question_not_found is only
+      // produced by a read that succeeded without a value.
+      final questionResult = (await _questionRepo.get(questionId)).resolveRead(
+        onMissing: () => 'Question_not_found: $questionId',
+        logger: _logger,
+        context: 'Failed to read question $questionId',
+      );
+      if (questionResult.isFailure) {
+        return Result.failure(
+          questionResult.error,
+          errorKind: questionResult.errorKind,
+        );
       }
+      final question = questionResult.data!;
 
       final grade = _srEngine.mapConfidenceToGrade(
         isCorrect: isCorrect,

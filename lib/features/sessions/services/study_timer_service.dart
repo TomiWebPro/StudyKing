@@ -6,8 +6,8 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/services/notification_service.dart';
-import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/settings_service.dart';
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 
 class StudyTimerService {

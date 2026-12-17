@@ -492,6 +492,110 @@ void main() {
         );
         expect(result.isFailure, isTrue);
       });
+
+      Future<File> writeEncryptedBackup(Uint8List bytes) async {
+        final file = File(path.join(
+          Directory.systemTemp.path,
+          'kdf_params_${DateTime.now().microsecondsSinceEpoch}.skbak',
+        ));
+        addTearDown(() async {
+          if (await file.exists()) await file.delete();
+        });
+        await file.writeAsBytes(bytes);
+        return file;
+      }
+
+      Uint8List gzippedBackup(Map<String, dynamic> boxes) {
+        final json = jsonEncode({
+          'version': 3,
+          'exportedAt': DateTime.now().toIso8601String(),
+          'boxes': boxes,
+        });
+        return Uint8List.fromList(GZipEncoder().encode(utf8.encode(json))!);
+      }
+
+      test(
+        'decrypts a file whose header declares a non-default iteration count (#1486)',
+        () async {
+          const password = 'correct password';
+          // 1000 iterations is far below the 600000 default: only a reader
+          // that honours the header value can derive the key.
+          final bytes = DataBackupService.encryptWithKdfParams(
+            gzippedBackup({
+              'attempts': [
+                {'id': 'a1'},
+              ],
+            }),
+            password,
+            kdfId: DataBackupService.kdfPbkdf2HmacSha256,
+            iterations: 1000,
+          );
+          final file = await writeEncryptedBackup(bytes);
+
+          final restored = await service.restoreData(
+            file.path,
+            encryptionPassword: password,
+          );
+
+          expect(restored.error, isNull);
+          expect(restored.data!['attempts'], [
+            {'id': 'a1'},
+          ]);
+        },
+      );
+
+      test('still decrypts legacy SKB3 files that record no KDF parameters (#1486)',
+          () async {
+        const password = 'correct password';
+        final skb4 = DataBackupService.encryptWithKdfParams(
+          gzippedBackup({
+            'attempts': [
+              {'id': 'a1'},
+            ],
+          }),
+          password,
+          kdfId: DataBackupService.kdfPbkdf2HmacSha256,
+          iterations: 600000,
+        );
+        // Rebuild the pre-#1486 layout: same salt/nonce/ciphertext under the
+        // SKB3 magic without the KDF fields. SKB3 implied 600000 iterations,
+        // so the derived key matches and only the fallback path can read it.
+        const kdfHeaderLength = 4 + 1 + 4;
+        final skb3 = Uint8List.fromList([
+          0x53, 0x4b, 0x42, 0x33, // SKB3
+          ...skb4.sublist(kdfHeaderLength),
+        ]);
+        final file = await writeEncryptedBackup(skb3);
+
+        final restored = await service.restoreData(
+          file.path,
+          encryptionPassword: password,
+        );
+
+        expect(restored.error, isNull);
+        expect(restored.data!['attempts'], [
+          {'id': 'a1'},
+        ]);
+      });
+
+      test('rejects a header with an unknown KDF id (#1486)', () async {
+        const password = 'correct password';
+        final bytes = DataBackupService.encryptWithKdfParams(
+          gzippedBackup({}),
+          password,
+          kdfId: DataBackupService.kdfPbkdf2HmacSha256,
+          iterations: 600000,
+        );
+        bytes[4] = 99; // kdf id byte
+        final file = await writeEncryptedBackup(bytes);
+
+        final restored = await service.restoreData(
+          file.path,
+          encryptionPassword: password,
+        );
+
+        expect(restored.error, DataBackupService.decryptionFailed);
+      });
     });
 
     group('applying backup records', () {

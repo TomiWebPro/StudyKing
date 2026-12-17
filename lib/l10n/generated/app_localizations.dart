@@ -518,6 +518,12 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{1 random question} other{{count} random questions}}'**
   String randomQuestions(int count);
 
+  /// Quick practice subtitle when the session is capped and readiness-ordered
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Up to 1 question, prioritised for you} other{Up to {count} questions, prioritised for you}}'**
+  String quickPracticeUpToQuestions(int count);
+
   /// Label for unavailable features
   ///
   /// In en, this message translates to:
@@ -800,6 +806,12 @@ abstract class AppLocalizations {
   /// **'Accuracy'**
   String get accuracy;
 
+  /// Screen-reader label for a topic's accuracy progress bar
+  ///
+  /// In en, this message translates to:
+  /// **'{percent} accuracy'**
+  String topicAccuracySemantics(String percent);
+
   /// Heading for exam configuration screen
   ///
   /// In en, this message translates to:
@@ -1043,8 +1055,8 @@ abstract class AppLocalizations {
   /// Semantic label for avatar selection
   ///
   /// In en, this message translates to:
-  /// **'Select avatar {iconKey}'**
-  String selectAvatar(String iconKey);
+  /// **'Select avatar {avatarName}'**
+  String selectAvatar(String avatarName);
 
   /// Label for full name input field
   ///
@@ -10580,6 +10592,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Leave empty for no encryption'**
   String get backupEncryptionPasswordHint;
+
+  /// Label for the backup password confirmation field
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm password'**
+  String get backupPasswordConfirm;
+
+  /// Inline error when the backup password and its confirmation differ
+  ///
+  /// In en, this message translates to:
+  /// **'Passwords do not match'**
+  String get backupPasswordMismatch;
+
+  /// Inline error when the backup encryption password is too short
+  ///
+  /// In en, this message translates to:
+  /// **'Use at least {minLength} characters'**
+  String backupPasswordTooShort(int minLength);
+
+  /// Tooltip for the button that reveals a password field
+  ///
+  /// In en, this message translates to:
+  /// **'Show password'**
+  String get showPassword;
+
+  /// Tooltip for the button that hides a password field
+  ///
+  /// In en, this message translates to:
+  /// **'Hide password'**
+  String get hidePassword;
+
+  /// Explains why backup actions are disabled on web
+  ///
+  /// In en, this message translates to:
+  /// **'Backup and restore are not available in the web app. Use the mobile or desktop app.'**
+  String get backupUnavailableOnWeb;
 
   /// Button label in lesson summary to practice lesson topics in study hub
   ///

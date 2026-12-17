@@ -355,6 +355,15 @@
       }
     }
   },
+  "quickPracticeUpToQuestions": "{count, plural, =1{Up to 1 question, prioritised for you} other{Up to {count} questions, prioritised for you}}",
+  "@quickPracticeUpToQuestions": {
+    "description": "Quick practice subtitle when the session is capped and readiness-ordered",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "comingSoon": "Coming soon",
   "@comingSoon": {
     "description": "Label for unavailable features"
@@ -537,6 +546,15 @@
   "@accuracy": {
     "description": "Label for accuracy stat"
   },
+  "topicAccuracySemantics": "{percent} accuracy",
+  "@topicAccuracySemantics": {
+    "description": "Screen-reader label for a topic's accuracy progress bar",
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
   "examConfiguration": "Exam Configuration",
   "@examConfiguration": {
     "description": "Heading for exam configuration screen"
@@ -712,11 +730,11 @@
   "@cancel": {
     "description": "Cancel button label"
   },
-  "selectAvatar": "Select avatar {iconKey}",
+  "selectAvatar": "Select avatar {avatarName}",
   "@selectAvatar": {
     "description": "Semantic label for avatar selection",
     "placeholders": {
-      "iconKey": {
+      "avatarName": {
         "type": "String"
       }
     }
@@ -8501,6 +8519,35 @@
     "backupEncryptionPasswordHint": "Leave empty for no encryption",
     "@backupEncryptionPasswordHint": {
       "description": "Hint text for encryption password field"
+    },
+    "backupPasswordConfirm": "Confirm password",
+    "@backupPasswordConfirm": {
+      "description": "Label for the backup password confirmation field"
+    },
+    "backupPasswordMismatch": "Passwords do not match",
+    "@backupPasswordMismatch": {
+      "description": "Inline error when the backup password and its confirmation differ"
+    },
+    "backupPasswordTooShort": "Use at least {minLength} characters",
+    "@backupPasswordTooShort": {
+      "description": "Inline error when the backup encryption password is too short",
+      "placeholders": {
+        "minLength": {
+          "type": "int"
+        }
+      }
+    },
+    "showPassword": "Show password",
+    "@showPassword": {
+      "description": "Tooltip for the button that reveals a password field"
+    },
+    "hidePassword": "Hide password",
+    "@hidePassword": {
+      "description": "Tooltip for the button that hides a password field"
+    },
+    "backupUnavailableOnWeb": "Backup and restore are not available in the web app. Use the mobile or desktop app.",
+    "@backupUnavailableOnWeb": {
+      "description": "Explains why backup actions are disabled on web"
     },
     "practiceTheseTopics": "Practice These Topics",
     "@practiceTheseTopics": {

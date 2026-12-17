@@ -32,6 +32,7 @@ import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/source_model.dart';
+import 'package:studyking/features/settings/presentation/widgets/backup_restore_section.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -95,6 +96,10 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticKeepAliveClientMixin {
   static final Logger _logger = const Logger('SettingsScreen');
+
+  /// Minimum length for a backup encryption password. Shorter passwords
+  /// are rejected in the export dialog before any file is written (#1503).
+  static const int _minBackupPasswordLength = 8;
 
   @override
   bool get wantKeepAlive => true;
@@ -498,18 +503,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               const _PrepBudgetSection(),
             ]),
             _section(l10n.backupAndRestore, [
-              Card(
-                margin: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(
-                  children: [
-                    _tile(l10n.exportBackup, l10n.exportAllDataDescription,
-                        Icons.backup, _exportBackup),
-                    _tile(l10n.importBackup, l10n.importFromFileDescription,
-                        Icons.restore_page, _importBackup),
-                    _tile(l10n.autoBackup, l10n.autoBackupDescription,
-                        Icons.schedule, () => _showAutoBackupDialog()),
-                  ],
-                ),
+              BackupRestoreSection(
+                isWeb: kIsWeb,
+                onExportBackup: _exportBackup,
+                onImportBackup: _importBackup,
+                onAutoBackup: _showAutoBackupDialog,
               ),
             ]),
             _section(l10n.aboutSection, [
@@ -1323,93 +1321,140 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         context: context,
         builder: (ctx) {
           var password = '';
+          var confirmation = '';
+          var revealPassword = false;
+          String? passwordError;
+          String? confirmationError;
           return StatefulBuilder(
-            builder: (ctx, setInnerState) => AlertDialog(
-              title: Text(l10n.exportBackup),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(l10n.recordCount(totalRecords)),
-                    const SizedBox(height: 8),
-                    Text(
-                      l10n.boxCountLabel(boxCount),
-                      style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    if (includeSensitive == false) ...[
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: Theme.of(ctx).colorScheme.errorContainer.withValues(alpha: 0.3),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(Icons.warning_amber, size: 16, color: Theme.of(ctx).colorScheme.error),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                l10n.apiKeyPlaintextWarning,
-                                style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                                  color: Theme.of(ctx).colorScheme.error,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    if (boxSummaries.length <= 20)
-                      ...boxSummaries.take(20).map((s) => Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 1),
-                        child: Text(s, style: Theme.of(ctx).textTheme.bodySmall),
-                      ))
-                    else ...[
-                      ...boxSummaries.take(19).map((s) => Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 1),
-                        child: Text(s, style: Theme.of(ctx).textTheme.bodySmall),
-                      )),
+            builder: (ctx, setInnerState) {
+              void clearErrors() {
+                passwordError = null;
+                confirmationError = null;
+              }
+
+              void submitPassword() {
+                final tooShort = password.isNotEmpty &&
+                    password.length < _minBackupPasswordLength;
+                final mismatch = !tooShort && password != confirmation;
+                setInnerState(() {
+                  passwordError = tooShort
+                      ? l10n.backupPasswordTooShort(_minBackupPasswordLength)
+                      : null;
+                  confirmationError =
+                      mismatch ? l10n.backupPasswordMismatch : null;
+                });
+                if (!tooShort && !mismatch) {
+                  Navigator.pop(ctx, password);
+                }
+              }
+
+              return AlertDialog(
+                title: Text(l10n.exportBackup),
+                content: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(l10n.recordCount(totalRecords)),
+                      const SizedBox(height: 8),
                       Text(
-                        l10n.andMoreCount(boxSummaries.length - 19),
+                        l10n.boxCountLabel(boxCount),
                         style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
                           color: Theme.of(ctx).colorScheme.onSurfaceVariant,
                         ),
                       ),
-                    ],
-                    const SizedBox(height: 16),
-                    const Divider(),
-                    const SizedBox(height: 8),
-                    TextField(
-                      decoration: InputDecoration(
-                        labelText: l10n.backupEncryptionPassword,
-                        hintText: l10n.backupEncryptionPasswordHint,
-                        border: const OutlineInputBorder(),
-                        suffixIcon: password.isNotEmpty
-                            ? Icon(Icons.lock, color: Theme.of(ctx).colorScheme.primary)
-                            : const Icon(Icons.lock_open),
+                      const SizedBox(height: 12),
+                      if (includeSensitive == false) ...[
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: Theme.of(ctx).colorScheme.errorContainer.withValues(alpha: 0.3),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.warning_amber, size: 16, color: Theme.of(ctx).colorScheme.error),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  l10n.apiKeyPlaintextWarning,
+                                  style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                                    color: Theme.of(ctx).colorScheme.error,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      if (boxSummaries.length <= 20)
+                        ...boxSummaries.take(20).map((s) => Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 1),
+                          child: Text(s, style: Theme.of(ctx).textTheme.bodySmall),
+                        ))
+                      else ...[
+                        ...boxSummaries.take(19).map((s) => Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 1),
+                          child: Text(s, style: Theme.of(ctx).textTheme.bodySmall),
+                        )),
+                        Text(
+                          l10n.andMoreCount(boxSummaries.length - 19),
+                          style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      const Divider(),
+                      const SizedBox(height: 8),
+                      TextField(
+                        decoration: InputDecoration(
+                          labelText: l10n.backupEncryptionPassword,
+                          hintText: l10n.backupEncryptionPasswordHint,
+                          border: const OutlineInputBorder(),
+                          errorText: passwordError,
+                          suffixIcon: IconButton(
+                            tooltip: revealPassword ? l10n.hidePassword : l10n.showPassword,
+                            icon: Icon(revealPassword ? Icons.visibility_off : Icons.visibility),
+                            onPressed: () =>
+                                setInnerState(() => revealPassword = !revealPassword),
+                          ),
+                        ),
+                        obscureText: !revealPassword,
+                        onChanged: (v) => setInnerState(() {
+                          password = v;
+                          clearErrors();
+                        }),
                       ),
-                      obscureText: true,
-                      onChanged: (v) => setInnerState(() => password = v),
-                    ),
-                  ],
+                      const SizedBox(height: 12),
+                      TextField(
+                        decoration: InputDecoration(
+                          labelText: l10n.backupPasswordConfirm,
+                          border: const OutlineInputBorder(),
+                          errorText: confirmationError,
+                        ),
+                        obscureText: !revealPassword,
+                        onChanged: (v) => setInnerState(() {
+                          confirmation = v;
+                          clearErrors();
+                        }),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: Text(l10n.cancel),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(ctx, password),
-                  child: Text(l10n.exportBackup),
-                ),
-              ],
-            ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: Text(l10n.cancel),
+                  ),
+                  FilledButton(
+                    onPressed: submitPassword,
+                    child: Text(l10n.exportBackup),
+                  ),
+                ],
+              );
+            },
           );
         },
       );
@@ -1423,18 +1468,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       );
       if (result.isSuccess) {
         final filePath = result.data!;
-        late String sizeStr;
-        if (kIsWeb) {
-          sizeStr = '0 B';
-        } else {
-          final fileSize = await XFile(filePath).length();
-          final localeName = l10n.localeName;
-          sizeStr = fileSize > 1048576
-              ? '${formatDecimal(fileSize / 1048576, localeName, maxFractionDigits: 1)} MB'
-              : fileSize > 1024
-                  ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
-                  : '$fileSize B';
-        }
+        final fileSize = await XFile(filePath).length();
+        final localeName = l10n.localeName;
+        final sizeStr = fileSize > 1048576
+            ? '${formatDecimal(fileSize / 1048576, localeName, maxFractionDigits: 1)} MB'
+            : fileSize > 1024
+                ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
+                : '$fileSize B';
         final shareText = l10n.exportBackup;
         // The export lives in the temp directory; delete it once the
         // share completes so the full backup does not linger there. A
@@ -2211,6 +2251,14 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
   }
 
   Future<void> _loadModels() async {
+    // A retry must clear the previous error first, otherwise a successful
+    // reload would still render the stale error view.
+    if (_error != null) {
+      setState(() {
+        _error = null;
+        _isLoading = true;
+      });
+    }
     try {
       final modelService = ModelListingService(
         apiKey: widget.apiKey,
@@ -2222,8 +2270,10 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
       );
       if (!mounted) return;
       if (result.isFailure) {
+        _logger.w('Failed to load model list: ${result.error}');
+        final l10n = AppLocalizations.of(context)!;
         setState(() {
-          _error = result.error ?? '';
+          _error = l10n.unableToLoadModelsTryAgain;
           _isLoading = false;
         });
         return;
@@ -2388,17 +2438,34 @@ class _AiTaskMonitorTile extends ConsumerStatefulWidget {
 class _AiTaskMonitorTileState extends ConsumerState<_AiTaskMonitorTile> {
   int _activeCount = 0;
   int _failedCount = 0;
+  late final LlmTaskManager _taskManager;
 
   @override
   void initState() {
     super.initState();
+    _taskManager = ref.read(llmTaskManagerProvider);
+    // The manager loads persisted tasks asynchronously and notifies on every
+    // task lifecycle change, so subscribing keeps the badge truthful on cold
+    // start and while tasks run or fail, instead of freezing the counts read
+    // here once (#1559).
+    _taskManager.addListener(_onTasksChanged);
     _updateCounts();
   }
 
+  @override
+  void dispose() {
+    _taskManager.removeListener(_onTasksChanged);
+    super.dispose();
+  }
+
+  void _onTasksChanged() {
+    if (!mounted) return;
+    setState(_updateCounts);
+  }
+
   void _updateCounts() {
-    final taskManager = ref.read(llmTaskManagerProvider);
-    _activeCount = taskManager.activeTasks.length;
-    _failedCount = taskManager.tasks.where((t) => t.status == LlmTaskStatus.failed).length;
+    _activeCount = _taskManager.activeTasks.length;
+    _failedCount = _taskManager.tasks.where((t) => t.status == LlmTaskStatus.failed).length;
   }
 
   @override

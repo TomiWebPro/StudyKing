@@ -145,6 +145,20 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
 
+    // One clock anchor for the picker bounds: _selectedDate comes from the
+    // injected clock (or initialDate), so firstDate/lastDate must come from
+    // that same clock instead of wall time, or showDatePicker asserts when
+    // the two disagree (pinned clock, past reschedule, sheet open across
+    // midnight) (#1587).
+    final now = (widget.clock ?? SystemClock()).now();
+    final firstDate = DateTime(now.year, now.month, now.day);
+    final lastDate = firstDate.add(Timeouts.bookingHorizon);
+    // Clamp only the picker's starting date into the valid range; the
+    // scheduled time itself is not silently changed.
+    final pickerInitialDate = _selectedDate.isBefore(firstDate)
+        ? firstDate
+        : (_selectedDate.isAfter(lastDate) ? lastDate : _selectedDate);
+
     return Padding(
       padding: EdgeInsets.only(
         bottom: MediaQuery.viewInsetsOf(context).bottom,
@@ -185,9 +199,9 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
               onPressed: () async {
                 final picked = await showDatePicker(
                   context: context,
-                  initialDate: _selectedDate,
-                  firstDate: DateTime.now(),
-                  lastDate: DateTime.now().add(Timeouts.bookingHorizon),
+                  initialDate: pickerInitialDate,
+                  firstDate: firstDate,
+                  lastDate: lastDate,
                 );
                 if (picked != null) {
                   setState(() => _selectedDate = picked);

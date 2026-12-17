@@ -384,16 +384,17 @@ class PersonalLearningPlanService {
       _logger.w('Failed to resolve subject/topics for empty mastery plan', e);
     }
 
-    // When no real subject exists, try to find a seed curriculum that
-    // matches the course name (e.g. "Chemistry" → "IB Chemistry").
-    // This lets a student start from scratch with real topics instead
-    // of placeholder titles. Per vision_next_term.md §4.3, auto-created
-    // artefacts are marked with validation status until reviewed.
+    // When no real subject exists, resolve a seed curriculum only by an
+    // exact curriculum name (e.g. "IB Chemistry"). Free text is never
+    // keyword-guessed into a curriculum (#1694): on no match the plan
+    // keeps placeholder topics and the student can pick explicitly.
+    // Per vision_next_term.md §4.3, auto-created artefacts are marked
+    // with validation status until reviewed.
     final bool useRealTopics = resolvedSubjectId != null && realTopics.isNotEmpty;
 
     CurriculumSeedEntry? seedEntry;
     if (!useRealTopics) {
-      seedEntry = findSeedEntry(courseName) ?? findSeedEntryByKeyword(courseName);
+      seedEntry = findSeedEntry(courseName);
     }
     final useSeedTopics = seedEntry != null;
 
