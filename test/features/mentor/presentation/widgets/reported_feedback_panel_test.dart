@@ -98,4 +98,44 @@ void main() {
     expect(find.text('Lesson: L-42'), findsOneWidget);
     expect(find.byIcon(Icons.star_rounded), findsNWidgets(2));
   });
+
+  testWidgets('colours each sentiment by its meaning (#2060)', (tester) async {
+    // Positive and neutral entries used to render in the error colour.
+    final items = [
+      makeReported(id: 'pos', sentiment: 'positive'),
+      makeReported(id: 'neg', sentiment: 'negative'),
+      makeReported(id: 'neutral', sentiment: 'none'),
+    ];
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          lessonFeedbackRepositoryProvider
+              .overrideWithValue(FakeLessonFeedbackRepository(items)),
+        ],
+        child: const MaterialApp(
+          locale: Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(body: ReportedFeedbackPanel()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final colorScheme = Theme.of(
+      tester.element(find.byType(ReportedFeedbackPanel)),
+    ).colorScheme;
+    expect(
+      tester.widget<Icon>(find.byIcon(Icons.thumb_up_outlined)).color,
+      colorScheme.primary,
+    );
+    expect(
+      tester.widget<Icon>(find.byIcon(Icons.thumb_down_outlined)).color,
+      colorScheme.error,
+    );
+    expect(
+      tester.widget<Icon>(find.byIcon(Icons.remove_outlined)).color,
+      colorScheme.onSurfaceVariant,
+    );
+  });
 }
