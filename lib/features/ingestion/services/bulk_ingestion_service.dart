@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:hive_flutter/hive_flutter.dart';
@@ -97,6 +99,7 @@ class BulkIngestionJob {
   BulkJobStatus status = BulkJobStatus.pending;
   String error = '';
   int retryCount = 0;
+  DateTime? retryAt;
   DateTime? startedAt;
   DateTime? completedAt;
   String? sourceId;
@@ -156,6 +159,7 @@ class BulkIngestionJob {
         'status': status.name,
         'error': error,
         'retryCount': retryCount,
+        'retryAt': retryAt?.toIso8601String(),
         'startedAt': startedAt?.toIso8601String(),
         'completedAt': completedAt?.toIso8601String(),
         'sourceId': sourceId,
@@ -193,6 +197,7 @@ class BulkIngestionJob {
       ..status = _bulkJobStatusFromName(json['status'] as String?)
       ..error = json['error'] as String? ?? ''
       ..retryCount = (json['retryCount'] as num?)?.toInt() ?? 0
+      ..retryAt = DateTime.tryParse(json['retryAt'] as String? ?? '')
       ..startedAt = json['startedAt'] != null
           ? DateTime.parse(json['startedAt'] as String)
           : null
@@ -339,6 +344,10 @@ class BulkIngestionService extends ChangeNotifier {
             job.status = BulkJobStatus.pending;
           }
           _jobs.add(job);
+          // A crash during backoff can leave no idle task to reconstruct (#485).
+          if (job.isPending && job.retryAt != null) {
+            unawaited(_resumeRetry(job));
+          }
           knownIds.add(job.id);
           restoredCount++;
         } catch (e) {
@@ -480,6 +489,7 @@ class BulkIngestionService extends ChangeNotifier {
     // was cancelled stays cancelled.
     final runToken = PipelineCancelToken();
     _runningRunTokens[job.id] = runToken;
+    job.retryAt = null;
     job.status = BulkJobStatus.running;
     job.startedAt = DateTime.now();
     job.error = '';
@@ -590,31 +600,49 @@ class BulkIngestionService extends ChangeNotifier {
         'Job "${job.fileName}" will retry in ${delaySeconds}s '
         '(attempt ${job.retryCount}/$maxRetries)',
       );
-      Future.delayed(
-        Duration(seconds: delaySeconds),
-        () async {
-          // The retry closure must not resurrect a job cancelled during
-          // the backoff window (issue #1900).
-          if (job.isCancelled) return;
-          await _idleExecutor.enqueuePrepTool(
-            'Retry "${job.fileName}"',
-            () => _processJob(job),
-            requiresHeavy: true,
-            feature: PrepCategory.pdfIngestion.taskTypeKey,
-            taskType: PrepCategory.pdfIngestion.taskTypeKey,
-            subjectId: job.subjectId.isNotEmpty ? job.subjectId : null,
-            estimatedInputTokens: estimatedIngestionInputTokens,
-            estimatedOutputTokens: estimatedIngestionOutputTokens,
-            jobId: job.id,
-          );
-        },
-      );
+      job.retryAt = DateTime.now().add(Duration(seconds: delaySeconds));
+      unawaited(_resumeRetry(job));
     } else {
       job.status = BulkJobStatus.failed;
       job.completedAt = DateTime.now();
       job.description =
           isTransient ? 'Failed after $maxRetries retries' : 'Failed';
     }
+  }
+
+  Future<void> _resumeRetry(BulkIngestionJob job) async {
+    try {
+      final delay = job.retryAt!.difference(DateTime.now());
+      if (delay > Duration.zero) await Future<void>.delayed(delay);
+      await _idleExecutor.ready;
+      if (_disposed || !job.isPending || job.retryAt == null) return;
+      // The executor may have persisted the retry just before shutdown.
+      if (_idleExecutor.queue.any((t) => t.jobId == job.id && !t.isCompleted)) return;
+      await _enqueueRetry(job);
+    } catch (e, stack) {
+      _logger.w('Could not enqueue bulk retry', e, stack);
+      if (_disposed || !job.isPending) return;
+      job.retryAt = null;
+      job.status = BulkJobStatus.failed;
+      job.error = e.toString();
+      job.completedAt = DateTime.now();
+      notifyListeners();
+      _persistJobs();
+    }
+  }
+
+  Future<void> _enqueueRetry(BulkIngestionJob job) async {
+    await _idleExecutor.enqueuePrepTool(
+      'Retry "${job.fileName}"',
+      () => _processJob(job),
+      requiresHeavy: true,
+      feature: PrepCategory.pdfIngestion.taskTypeKey,
+      taskType: PrepCategory.pdfIngestion.taskTypeKey,
+      subjectId: job.subjectId.isNotEmpty ? job.subjectId : null,
+      estimatedInputTokens: estimatedIngestionInputTokens,
+      estimatedOutputTokens: estimatedIngestionOutputTokens,
+      jobId: job.id,
+    );
   }
 
   /// Retry a previously failed job immediately.
@@ -630,17 +658,7 @@ class BulkIngestionService extends ChangeNotifier {
     job.description = '';
     notifyListeners();
 
-    await _idleExecutor.enqueuePrepTool(
-      'Retry "${job.fileName}"',
-      () => _processJob(job),
-      requiresHeavy: true,
-      feature: PrepCategory.pdfIngestion.taskTypeKey,
-      taskType: PrepCategory.pdfIngestion.taskTypeKey,
-      subjectId: job.subjectId.isNotEmpty ? job.subjectId : null,
-      estimatedInputTokens: estimatedIngestionInputTokens,
-      estimatedOutputTokens: estimatedIngestionOutputTokens,
-      jobId: job.id,
-    );
+    await _enqueueRetry(job);
     _persistJobs();
   }
 
