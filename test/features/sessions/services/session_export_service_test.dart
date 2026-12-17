@@ -13,12 +13,20 @@ import 'package:studyking/l10n/generated/app_localizations_en.dart';
 /// Captures the [ShareParams] the export service hands to share_plus.
 class _CapturingSharePlatform extends SharePlatform {
   final calls = <ShareParams>[];
+
+  /// Contents of the files handed to [share], read while they still exist:
+  /// the export service deletes its temp files as soon as sharing finishes
+  /// (#2186), so tests must not read them afterwards.
+  final sharedFileBytes = <List<int>>[];
   bool fail = false;
 
   @override
   Future<ShareResult> share(ShareParams params) async {
     calls.add(params);
     if (fail) throw Exception('share unavailable');
+    for (final file in params.files ?? const <XFile>[]) {
+      sharedFileBytes.add(await file.readAsBytes());
+    }
     return const ShareResult('shared', ShareResultStatus.success);
   }
 }
@@ -114,6 +122,7 @@ void main() {
 
   setUp(() {
     sharePlatform.calls.clear();
+    sharePlatform.sharedFileBytes.clear();
     sharePlatform.fail = false;
   });
 
@@ -804,9 +813,10 @@ void main() {
         expect(origin, isNotNull);
         expect(origin!.width, greaterThan(0));
         expect(origin.height, greaterThan(0));
-        // #2406: the shared CSV file carries the UTF-8 BOM.
-        final sharedBytes =
-            await sharePlatform.calls.single.files!.single.readAsBytes();
+        // #2406: the shared CSV file carries the UTF-8 BOM. The bytes are
+        // captured at share time because the temp file is deleted right
+        // after sharing (#2186).
+        final sharedBytes = sharePlatform.sharedFileBytes.single;
         expect(sharedBytes.take(3).toList(), [0xEF, 0xBB, 0xBF]);
         final view = PlatformDispatcher.instance.implicitView!;
         final screen = Rect.fromLTWH(
