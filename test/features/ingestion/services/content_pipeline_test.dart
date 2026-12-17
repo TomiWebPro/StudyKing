@@ -1,6 +1,6 @@
 import 'dart:async' show Completer, TimeoutException;
 import 'dart:convert' show utf8, jsonDecode, jsonEncode;
-import 'dart:io' show Directory;
+import 'dart:io' show Directory, File;
 import 'dart:typed_data' show Uint8List;
 import 'package:crypto/crypto.dart' show sha256;
 
@@ -169,6 +169,46 @@ class FakeDocumentExtractor extends DocumentExtractor {
   }) async {
     extractTextCalled = true;
     return resultToReturn;
+  }
+
+  @override
+  void dispose() {}
+}
+
+/// Extractor that actually honours `file://` content: it reads the referenced
+/// file and fails explicitly when it is gone, so tests can prove a saved
+/// source still resolves after the original picker file is deleted (#2471).
+class FileAwareDocumentExtractor extends DocumentExtractor {
+  FileAwareDocumentExtractor()
+      : super(
+          modelId: 'm',
+          localeName: 'en',
+          ocrExtractor: FakeOcrExtractor(),
+          pdfExtractor: FakePdfExtractor(),
+          transcriptionExtractor: FakeTranscriptionExtractor(),
+        );
+
+  @override
+  Future<ExtractionResult> extractText({
+    required String rawContent,
+    required SourceType sourceType,
+    String? sourceUrl,
+  }) async {
+    if (rawContent.startsWith('file://')) {
+      final file = File(rawContent.substring(7));
+      if (!file.existsSync()) {
+        return ExtractionResult(
+          text: '',
+          extractionMethod: 'file_missing',
+          errorMessage: 'The file could not be found.',
+        );
+      }
+      return ExtractionResult(
+        text: await file.readAsString(),
+        extractionMethod: 'file_read',
+      );
+    }
+    return ExtractionResult(text: rawContent, extractionMethod: 'inline');
   }
 
   @override
@@ -796,6 +836,7 @@ ContentPipeline buildPipeline({
   SlideDeckGenerator? slideDeckGenerator,
   FlashcardGenerator? flashcardGenerator,
   String localeName = 'en',
+  Future<Directory> Function()? sourceFilesDirectory,
 }) {
   return ContentPipeline(
     llmService: FakeLlmService(),
@@ -811,6 +852,7 @@ ContentPipeline buildPipeline({
     chunkedProcessor: chunked,
     transcriptionModelId: 'm',
     localeName: localeName,
+    sourceFilesDirectory: sourceFilesDirectory,
   );
 }
 
@@ -907,6 +949,110 @@ void main() {
         type: SourceType.pdf,
         studentId: 's1',
       );
+      expect(second.isFailure, isTrue);
+      expect(second.error, contains('DUPLICATE'));
+    });
+
+    test('Save Only copies a picked file into app-owned storage (#2471)',
+        () async {
+      final pickerDir = await Directory.systemTemp.createTemp('picker_cache_');
+      final storeDir = await Directory.systemTemp.createTemp('source_store_');
+      addTearDown(() async {
+        for (final dir in [pickerDir, storeDir]) {
+          if (await dir.exists()) await dir.delete(recursive: true);
+        }
+      });
+      final picked = File('${pickerDir.path}/notes.txt')
+        ..writeAsStringSync('picked notes body');
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FileAwareDocumentExtractor(),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        sourceFilesDirectory: () async => storeDir,
+      );
+
+      final saved = await pipeline.processUpload(
+        title: 'Notes',
+        content: 'file://${picked.path}',
+        type: SourceType.document,
+        studentId: 's1',
+      );
+
+      expect(saved.isSuccess, isTrue, reason: saved.error);
+      final durableContent = saved.data!.content;
+      expect(durableContent, startsWith('file://${storeDir.path}'));
+      expect(durableContent, isNot(contains(pickerDir.path)));
+      final durableFile = File(durableContent.substring(7));
+      expect(await durableFile.exists(), isTrue);
+      expect(await durableFile.readAsString(), 'picked notes body');
+
+      // The picker cache is evicted...
+      await picked.delete();
+      expect(await durableFile.exists(), isTrue);
+
+      // ...yet reprocessing the saved source still succeeds because its
+      // content points at the app-owned copy, not the cache path.
+      final reprocessed = await pipeline.reprocessSource(
+        saved.data!,
+        classificationModelId: 'c',
+        summarizationModelId: 's',
+        generationModelId: 'g',
+      );
+      expect(reprocessed.isSuccess, isTrue, reason: reprocessed.error);
+    });
+
+    test('re-picking the same file maps to the same durable path (#2471)',
+        () async {
+      final pickerDir = await Directory.systemTemp.createTemp('picker_cache_');
+      final storeDir = await Directory.systemTemp.createTemp('source_store_');
+      addTearDown(() async {
+        for (final dir in [pickerDir, storeDir]) {
+          if (await dir.exists()) await dir.delete(recursive: true);
+        }
+      });
+      final picked = File('${pickerDir.path}/notes.txt')
+        ..writeAsStringSync('same bytes');
+      final pipeline = buildPipeline(
+        docExtractor: FileAwareDocumentExtractor(),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+        sourceFilesDirectory: () async => storeDir,
+      );
+
+      final first = await pipeline.processUpload(
+        title: 'A',
+        content: 'file://${picked.path}',
+        type: SourceType.document,
+        studentId: 's1',
+      );
+      final second = await pipeline.processUpload(
+        title: 'B',
+        content: 'file://${picked.path}',
+        type: SourceType.document,
+        studentId: 's1',
+      );
+
+      expect(first.isSuccess, isTrue, reason: first.error);
+      // Deterministic durable name keeps duplicate detection working.
       expect(second.isFailure, isTrue);
       expect(second.error, contains('DUPLICATE'));
     });

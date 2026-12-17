@@ -26,6 +26,10 @@ void main() {
     test('studyMaterialsDirectoryName is studyking', () {
       expect(StorageConfig.studyMaterialsDirectoryName, 'studyking');
     });
+
+    test('sourcesDirectoryName is sources', () {
+      expect(StorageConfig.sourcesDirectoryName, 'sources');
+    });
   });
 
   group('StorageConfig async path methods', () {
@@ -73,6 +77,14 @@ void main() {
       final path = await StorageConfig.cacheDirectoryPath();
       expect(path, contains(p.join(testDirectory.path, 'app_cache')));
       expect(path, contains('cache'));
+    });
+
+    test('sourcesDirectoryPath creates sources under the documents storage',
+        () async {
+      final path = await StorageConfig.sourcesDirectoryPath();
+      expect(path, contains(p.join(testDirectory.path, 'docs')));
+      expect(path, endsWith(p.join('studyking', 'sources')));
+      expect(await Directory(path).exists(), isTrue);
     });
   });
 }
