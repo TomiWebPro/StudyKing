@@ -1224,6 +1224,17 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       final studentId = await ref.read(studentIdProvider.future);
       final activeResult =
           await db.tutorSessionRepository.getActiveSessions(studentId);
+      // A failed lookup is not an empty recovery list (#601).
+      if (activeResult.isFailure) {
+        _mainLogger.w('Failed to query active sessions: ${activeResult.error}');
+        if (!mounted) return;
+        final l10n = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(l10n.somethingWentWrong),
+          action: SnackBarAction(label: l10n.retry, onPressed: _checkOrphanedSessions),
+        ));
+        return;
+      }
       final sessions = activeResult.data ?? [];
       if (sessions.isEmpty || !mounted) return;
 

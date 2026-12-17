@@ -196,6 +196,7 @@ class _FakeAttemptRepository extends AttemptRepository {
 /// tests can prove the orphaned-session check ran (#2272).
 class _RecordingTutorSessionRepository extends TutorSessionRepository {
   int getActiveSessionsCalls = 0;
+  bool failQuery = false;
 
   String? lastActiveSessionsStudentId;
 
@@ -203,6 +204,7 @@ class _RecordingTutorSessionRepository extends TutorSessionRepository {
   Future<Result<List<TutorSession>>> getActiveSessions(String studentId) async {
     getActiveSessionsCalls++;
     lastActiveSessionsStudentId = studentId;
+    if (failQuery) return Result.failure('read failed');
     return Result.success([]);
   }
 }
@@ -526,6 +528,8 @@ void main() {
         // Hive may already be initialized by the global test bootstrap.
       }
       HiveInitializer.registerAdapters();
+      // Startup normally persists the ID before any recovery checks (#601).
+      expect((await StudentIdService.shared.init()).isSuccess, isTrue);
       await SubjectRepository().init();
       await TopicRepository().init();
       await QuestionRepository().init();
@@ -1229,6 +1233,44 @@ void main() {
         expect(planService.lastExtraDays, 10);
         expect(find.text(l10n.failedToExtendPlan), findsOneWidget);
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('active session query failure offers a working retry (#601)',
+      (tester) async {
+        final tutorRepo = _RecordingTutorSessionRepository()..failQuery = true;
+        final databaseService = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: SessionRepository(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: tutorRepo,
+        );
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            databaseService: databaseService,
+            onboardingService: OnboardingService(
+              storage: InMemoryOnboardingStorage({
+                OnboardingService.onboardingKey: true,
+              }),
+            ),
+          ),
+        );
+        await pumpAndSettleSafe(tester);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        expect(find.text(l10n.orphanedSessionFound), findsNothing);
+        expect(find.widgetWithText(SnackBar, l10n.somethingWentWrong), findsOneWidget);
+        final before = tutorRepo.getActiveSessionsCalls;
+        tutorRepo.failQuery = false;
+        await tester.tap(find.widgetWithText(SnackBarAction, l10n.retry));
+        await pumpAndSettleSafe(tester);
+        expect(tutorRepo.getActiveSessionsCalls, before + 1);
       },
     );
 
