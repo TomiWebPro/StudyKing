@@ -2,6 +2,7 @@ import '../../../core/errors/result.dart';
 import '../../../core/data/database_service.dart';
 import '../../../core/data/models/session_model.dart';
 import '../../../core/data/models/topic_model.dart';
+import '../../../core/data/repositories/session_repository.dart';
 
 class SessionQueryService {
   final DatabaseService _database;
@@ -10,8 +11,19 @@ class SessionQueryService {
     required DatabaseService database,
   }) : _database = database;
 
+  /// Whether [s] is a lesson: a tutoring session (or any session attached to
+  /// lesson ids) that was not cancelled.
+  ///
+  /// Practice/focus/manual sessions are not lessons; treating every session
+  /// as one let them dominate completion rate, remaining counts and subject
+  /// tallies (#1518).
+  static bool _isLesson(Session s) =>
+      s.status != SessionStatus.cancelled &&
+      (s.type == SessionType.tutoring || s.lessonIds.isNotEmpty);
+
   Future<Result<List<Session>>> getLessonsForStudent(String studentId) async {
-    return _database.sessionRepository.getByStudent(studentId);
+    final result = await _database.sessionRepository.getByStudent(studentId);
+    return result.map((sessions) => sessions.where(_isLesson).toList());
   }
 
   Future<Result<List<Session>>> getLessonsByTopic(
@@ -65,26 +77,18 @@ class SessionQueryService {
     final lessonsResult = await getLessonsForStudent(studentId);
     if (lessonsResult.isFailure) return Result.failure(lessonsResult.error);
     final lessons = lessonsResult.data!;
-    final totalMs = lessons.fold<int>(0, (sum, s) {
-      final int durationMs;
-      if (s.actualDurationMs > 0) {
-        durationMs = s.actualDurationMs;
-      } else if (s.endTime != null) {
-        final spanMs = s.endTime!.difference(s.startTime).inMilliseconds;
-        durationMs = spanMs < 0 ? 0 : spanMs;
-      } else {
-        durationMs = (s.plannedDurationMinutes ?? 0) * Duration.millisecondsPerMinute;
-      }
-      return sum + durationMs;
-    });
+    // Canonical study time (#2241): a not-yet-started lesson contributes 0 and
+    // a running one only its elapsed time - never its planned minutes.
+    final totalMs = lessons.fold<int>(
+        0, (sum, s) => sum + SessionRepository.studyDurationMs(s));
     return Result.success(totalMs ~/ Duration.millisecondsPerMinute);
   }
 
   Future<Result<int>> getRemainingLessonCount(
       String studentId, String subjectId) async {
-    final result = await _database.sessionRepository.getByStudent(studentId);
-    if (result.isFailure) return Result.failure(result.error);
-    final lessons = result.data!;
+    final lessonsResult = await getLessonsForStudent(studentId);
+    if (lessonsResult.isFailure) return Result.failure(lessonsResult.error);
+    final lessons = lessonsResult.data!;
     final subjectLessons = lessons.where((s) => s.subjectId == subjectId);
     final completed = subjectLessons.where((s) => s.completed).length;
     final total = subjectLessons.length;

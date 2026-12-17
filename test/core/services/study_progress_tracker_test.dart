@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -92,6 +93,7 @@ class FakeAttemptRepository extends AttemptRepository {
 
 class FakeSessionRepository extends SessionRepository {
   final List<Session> _sessions = [];
+  bool shouldFail = false;
 
   void setSessions(List<Session> sessions) {
     _sessions.clear();
@@ -100,6 +102,7 @@ class FakeSessionRepository extends SessionRepository {
 
   @override
   Future<Result<List<Session>>> getByStudent(String studentId) async {
+    if (shouldFail) return Result.failure('session_store_unavailable');
     return Result.success(
         _sessions.where((s) => s.studentId == studentId).toList());
   }
@@ -266,6 +269,18 @@ List<String> _parseCsvRow(String line) {
   return fields;
 }
 
+List<String> _capturedLogs = [];
+void _installLogCapture() {
+  _capturedLogs = [];
+  debugPrint = (String? message, {int? wrapWidth}) {
+    if (message != null) _capturedLogs.add(message);
+  };
+}
+
+void _uninstallLogCapture() {
+  debugPrint = debugPrintThrottled;
+}
+
 void main() {
   late String hivePath;
 
@@ -405,6 +420,27 @@ void main() {
         expect(stats.data!['sessionCount'], equals(2));
         expect(stats.data!['focusSessionCount'], equals(1));
         expect(stats.data!['tutorSessionCount'], equals(1));
+      });
+
+      test('a failed session read is logged while stats still succeed',
+          () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+        mockRepo.setAttempts([]);
+        mockSessionRepo.shouldFail = true;
+
+        final stats = await tracker.getOverallStats('student1');
+
+        expect(stats.isSuccess, isTrue);
+        expect(stats.data!['sessionCount'], equals(0));
+        expect(stats.data!['totalStudyTimeHours'], equals(0.0));
+        expect(
+          _capturedLogs.any((l) =>
+              l.contains('[W]') &&
+              l.contains('getByStudent sessions failed') &&
+              l.contains('session_store_unavailable')),
+          isTrue,
+        );
       });
 
       test('counts unique topics studied', () async {

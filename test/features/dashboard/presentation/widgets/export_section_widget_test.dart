@@ -39,6 +39,15 @@ class _FakeInstrumentation extends InstrumentationService {
       });
 }
 
+class _FailingInstrumentation extends InstrumentationService {
+  _FailingInstrumentation() : super(repository: null);
+
+  @override
+  Future<Result<Map<String, dynamic>>> getInstrumentationDashboard(
+          String studentId) async =>
+      Result.failure('snapshot store unavailable');
+}
+
 class _FakeProgressTracker extends StudyProgressTracker {
   _FakeProgressTracker()
       : super(
@@ -117,14 +126,14 @@ class _FailingExportService extends ProgressExportService {
       Result.failure('simulated JSON export failure');
 }
 
-Widget _buildTestApp(Widget child, {StudyProgressTracker? tracker, ProgressExportService? exportService}) {
+Widget _buildTestApp(Widget child, {StudyProgressTracker? tracker, ProgressExportService? exportService, InstrumentationService? instrumentation}) {
   return ProviderScope(
     overrides: [
       dashboardStudyProgressTrackerProvider.overrideWithValue(
         tracker ?? _FakeProgressTracker(),
       ),
       dashboardInstrumentationServiceProvider.overrideWithValue(
-        _FakeInstrumentation(),
+        instrumentation ?? _FakeInstrumentation(),
       ),
       dashboardExportServiceProvider.overrideWithValue(
         exportService ?? _FakeExportService(),
@@ -310,5 +319,49 @@ void main() {
         );
       });
     }
+
+    testWidgets(
+        'instrumentation export failure shows error SnackBar and does not share',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final shareCalls = <MethodCall>[];
+      const shareChannel = MethodChannel('dev.fluttercommunity.plus/share');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        shareChannel,
+        (call) async {
+          shareCalls.add(call);
+          return 'dev.fluttercommunity.plus/share/success';
+        },
+      );
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(shareChannel, null));
+
+      await tester.pumpWidget(_buildTestApp(
+        const ExportSection(studentId: 'test-student'),
+        instrumentation: _FailingInstrumentation(),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Progress Analytics'));
+      await tester.pumpAndSettle();
+
+      // Confirm the export in the confirmation dialog.
+      await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
+      await tester.pumpAndSettle();
+
+      // A failed mastery snapshot must surface as an error, never as a
+      // silently shared dashboard with zero topics (#1494).
+      expect(shareCalls, isEmpty);
+      expect(
+        find.text('Export failed: Something went wrong'),
+        findsOneWidget,
+      );
+    });
   });
 }
