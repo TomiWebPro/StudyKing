@@ -726,6 +726,26 @@ class MentorService {
     return result;
   }
 
+  /// Nudges the student has not acted upon yet, newest first. The Mentor
+  /// screen shows these once and marks them acted upon (#1254).
+  Future<Result<List<EngagementNudgeModel>>> getUnactedNudges() async {
+    final result = await _nudgeRepo.getUnactedByStudent(_studentId);
+    if (result.isFailure) {
+      _logger.w('Failed to load unacted nudges', result.error);
+    }
+    return result;
+  }
+
+  /// Marks a displayed nudge acted upon so it is not replayed on the next
+  /// Mentor entry (#1254).
+  Future<Result<void>> markNudgeActedUpon(String id) async {
+    final result = await _nudgeRepo.markActedUpon(id);
+    if (result.isFailure) {
+      _logger.w('Failed to mark nudge $id acted upon', result.error);
+    }
+    return result;
+  }
+
   Future<Result<List<Session>>> getUpcomingLessons() async {
     final result = await _contextBuilder.loadUpcomingLessons();
     if (result.isFailure) {
