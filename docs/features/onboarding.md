@@ -9,8 +9,7 @@ The Onboarding feature introduces new users to the app through a multi-page dial
 | Layer | Files |
 |---|---|
 | Services | `OnboardingService`, `OnboardingStorage` (abstract), `HiveOnboardingStorage`, `InMemoryOnboardingStorage` |
-| Models | `OnboardingState` |
-| Providers | `onboardingServiceProvider`, `onboardingNeededProvider`, `isFirstLaunchProvider` |
+| Providers | `onboardingServiceProvider`, `onboardingNeededProvider` |
 | Screens/Dialogs | `OnboardingDialog`, `ApiKeyBanner`, `LocalDataNotice` |
 
 ## Core Services
@@ -20,18 +19,13 @@ The Onboarding feature introduces new users to the app through a multi-page dial
 - `isOnboardingNeeded()` — Returns true if not completed and "don't show again" is unset
 - `markCompleted()` — Persist onboarding as completed
 - `markDontShowAgain()` — Persist "don't show again" preference
-- `isFirstLaunch()` — Returns true if onboarding has never been completed
 - `resetOnboarding()` — Reset both flags for testing
+
+"First launch" has exactly one definition: `isOnboardingNeeded()` (`!completed && !dontShowAgain`).
 
 ### OnboardingStorage
 
 Abstract interface with `HiveOnboardingStorage` (production, uses `HiveBoxNames.settings`) and `InMemoryOnboardingStorage` (testing).
-
-## Key Models
-
-| Model | Purpose |
-|---|---|
-| `OnboardingState` | Tracks `completed` and `dontShowAgain` boolean flags with `isNeeded` and `isFirstLaunch` computed getters |
 
 ## Workflow
 
