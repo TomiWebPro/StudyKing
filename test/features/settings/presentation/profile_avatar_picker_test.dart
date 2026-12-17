@@ -76,6 +76,7 @@ Widget buildAvatarProfileScreen({required SettingsRepository repo}) {
 Future<void> pumpAvatarProfileScreen(WidgetTester tester, {required SettingsRepository repo}) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 2000);
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(buildAvatarProfileScreen(repo: repo));
   await tester.pumpAndSettle();
 }

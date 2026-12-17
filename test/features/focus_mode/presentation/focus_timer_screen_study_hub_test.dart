@@ -477,6 +477,7 @@ Widget _buildApp({
 Future<void> pumpScreen(WidgetTester tester, Widget app) async {
   tester.view.physicalSize = const Size(800, 3000);
   tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(app);
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 100));
