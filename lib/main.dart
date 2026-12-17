@@ -25,6 +25,7 @@ import 'core/data/data.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/features/settings/services/auto_backup_settings.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -192,25 +193,34 @@ Future<void> runAutoBackupCheck({
       if (!Hive.isBoxOpen(HiveBoxNames.settings)) return;
       box = Hive.box(HiveBoxNames.settings);
     }
-    final intervalDays =
-        box.get('autoBackupIntervalDays', defaultValue: 0) as int;
+    final intervalDays = AutoBackupSettings.intervalDays(box);
     if (intervalDays <= 0) return;
-    final lastBackupStr =
-        box.get('lastAutoBackupDate', defaultValue: '') as String;
-    final lastBackup = DateTime.tryParse(lastBackupStr);
+    final lastBackup = AutoBackupSettings.lastBackupDate(box);
     final nextBackup = (lastBackup ?? DateTime.fromMillisecondsSinceEpoch(0))
         .add(Duration(days: intervalDays));
     if (DateTime.now().isAfter(nextBackup)) {
       final service = backupService ?? DataBackupService();
-      final boxData = service.collectAllBoxData();
+      final snapshot = service.collectAllBoxData();
+      if (snapshot.isFailure) {
+        _mainLogger.w('Auto-backup aborted: ${snapshot.error}');
+        return;
+      }
+      final boxData = snapshot.data!.boxData;
       boxData.remove(HiveBoxNames.settings);
       if (kIsWeb) {
         box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
         _mainLogger.i('Auto-backup skipped: not supported on web');
+      } else if (!snapshot.data!.isComplete) {
+        // A partial snapshot would overwrite the last good auto-backup with
+        // an incomplete one; keep the old file and retry on the next check.
+        _mainLogger.w(
+          'Auto-backup aborted: unavailable boxes '
+          '${snapshot.data!.skippedBoxes.join(', ')}',
+        );
       } else {
         final result = await service.exportAllData(
           boxData: boxData,
-          outputDir: 'persistent',
+          outputDir: BackupDirectory.persistent,
         );
         if (result.isSuccess) {
           box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
@@ -437,13 +447,25 @@ Future<Result<void>> _runAppInitialization({
     return Result<void>.success(null);
   } catch (e, stackTrace) {
     _mainLogger.w('Error during initialization', e, stackTrace);
-    // A key-vault failure carries a user-facing message; the startup error
-    // screen shows it with the retry action (#1698).
-    if (e is HiveKeyUnavailableException) {
-      return Result<void>.failure(e.message);
-    }
-    return Result<void>.failure(e.toString());
+    return startupFailureFor(e);
   }
+}
+
+/// Maps a startup [error] to the failure [Result] shown on the startup error
+/// screen.
+///
+/// Exceptions that already carry a user-facing message (a key-vault failure,
+/// or a database written by a newer app version) keep it verbatim; anything
+/// else falls back to its string form (#1698, #2417).
+@visibleForTesting
+Result<void> startupFailureFor(Object error) {
+  if (error is HiveKeyUnavailableException) {
+    return Result<void>.failure(error.message);
+  }
+  if (error is UnsupportedDatabaseVersionException) {
+    return Result<void>.failure(error.message);
+  }
+  return Result<void>.failure(error.toString());
 }
 
 class _CloseDialogIntent extends Intent {
@@ -732,6 +754,9 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _initialized) {
       _runAutoBackupCheck();
+      // Catch up the daily nudge batch when the app returns to the
+      // foreground after the check time on a day it has not run yet.
+      _engagementScheduler?.runDailyCheckCatchUpIfDue();
     }
   }
 

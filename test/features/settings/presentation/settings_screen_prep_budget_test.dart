@@ -212,6 +212,33 @@ void main() {
       expect(find.textContaining('50K'), findsWidgets);
     });
 
+    // Issue #2387: each category row must show its own remaining tokens and
+    // its own cost label - never the app-wide "Total Cost" string.
+    testWidgets('category row shows remaining tokens and a category cost label',
+        (tester) async {
+      final fakeMeter = FakeLlmUsageMeter(
+        perTaskTypeTokens: {'pdf_ingestion': 50000},
+        perTaskTypeCost: {'pdf_ingestion': 0.05},
+      );
+      await pumpWithSettings(
+        tester,
+        usageMeter: fakeMeter,
+      );
+
+      await scrollToWidget(tester, find.text('PDF → Knowledge base'));
+
+      // 200K cap - 50K spent = 150K remaining, rendered next to spent / cap.
+      expect(
+        find.text('50K tokens / 200K tokens · 150K remaining'),
+        findsOneWidget,
+      );
+
+      // The per-category cost is labelled as such; "Total Cost" now only
+      // labels the app-wide total tile.
+      expect(find.text('Category cost'), findsOneWidget);
+      expect(find.text('Total Cost'), findsOneWidget);
+    });
+
     // Issue #1068: a failing repository must surface the error with a retry
     // and must not present the permissive defaults (switch on).
     testWidgets(

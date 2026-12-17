@@ -162,6 +162,10 @@ class FakeLlmService extends LlmService {
 class FakeExerciseEvaluator extends ExerciseEvaluator {
   double score;
 
+  /// When true the evaluator reports a failure, which the manager records as
+  /// an unevaluable placeholder (score 0.5, `evaluable: false`).
+  bool shouldFail = false;
+
   FakeExerciseEvaluator({this.score = 0.8})
       : super(
           llmService: FakeLlmService(),
@@ -178,6 +182,7 @@ class FakeExerciseEvaluator extends ExerciseEvaluator {
     String? systemPrompt,
     String? userPrompt,
   }) async {
+    if (shouldFail) return Result.failure('Simulated evaluator failure');
     return Result.success(EvaluationResult(score: score, explanation: 'Good job.'));
   }
 }
@@ -531,6 +536,18 @@ class FailingLessonRecapRepository extends LessonRecapRepository {
   @override
   Future<Result<void>> saveRecap(LessonRecapModel recap) async {
     return Result.failure('Simulated recap persistence failure');
+  }
+}
+
+/// Hand-written fake [LessonRecapRepository] that captures saved recaps so
+/// tests can assert which lesson id a recap was stored under (#1853).
+class CapturingLessonRecapRepository extends LessonRecapRepository {
+  final List<LessonRecapModel> saved = [];
+
+  @override
+  Future<Result<void>> saveRecap(LessonRecapModel recap) async {
+    saved.add(recap);
+    return Result.success(null);
   }
 }
 
@@ -1685,6 +1702,138 @@ void main() {
       });
     });
 
+    // #1853: starting the tutor from a lesson detail screen must reuse the
+    // opened lesson (never create a duplicate), so the recap endLesson stores
+    // is keyed to the id the detail screen reads back.
+    group('startLesson with opened lesson (#1853)', () {
+      Lesson buildOpenedLesson({String id = 'opened-lesson-1'}) {
+        return Lesson(
+          id: id,
+          subjectId: 'math',
+          title: 'Algebra',
+          topicId: 'topic-1',
+          blocks: [
+            LessonBlock(
+              id: 'ob1',
+              subjectId: 'math',
+              lessonId: id,
+              type: LessonBlockType.text,
+              content: 'Opened lesson content',
+              order: 0,
+            ),
+            LessonBlock(
+              id: 'ob2',
+              subjectId: 'math',
+              lessonId: id,
+              type: LessonBlockType.exercise,
+              content: 'Opened lesson exercise',
+              answerKey: 'x = 2',
+              order: 1,
+            ),
+          ],
+          difficulty: 3,
+          generatedBy: GeneratedBy.manual,
+          createdAt: DateTime.now(),
+        );
+      }
+
+      TutorService serviceWithFakeRepo(
+        FakeLessonRepository fakeLessonRepo, {
+        LessonRecapService? recapService,
+      }) {
+        return TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          lessonRepository: fakeLessonRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          lessonRecapService: recapService,
+        );
+      }
+
+      test('reuses the opened lesson and creates no duplicate', () async {
+        final fakeLessonRepo = FakeLessonRepository();
+        final opened = buildOpenedLesson();
+        await fakeLessonRepo.create(opened);
+        final service = serviceWithFakeRepo(fakeLessonRepo);
+
+        final callsBefore = llmService.chatCalls;
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          openedLessonId: opened.id,
+          localeName: 'en',
+        )).data!;
+
+        expect(service.currentLessonBlocks, isNotNull);
+        expect(
+          service.currentLessonBlocks!.map((b) => b.id),
+          orderedEquals(['ob1', 'ob2']),
+        );
+        expect(manager.lessonPlan, isNull);
+        expect(llmService.chatCalls - callsBefore, equals(0));
+        // Only the lesson that already existed: no duplicate row created.
+        expect(fakeLessonRepo.createdLessons, hasLength(1));
+      });
+
+      test('falls back to live generation when the opened lesson is missing',
+          () async {
+        final fakeLessonRepo = FakeLessonRepository();
+        final service = serviceWithFakeRepo(fakeLessonRepo);
+
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          openedLessonId: 'does-not-exist',
+          localeName: 'en',
+        )).data!;
+
+        expect(manager.lessonPlan, isNotNull);
+        expect(service.currentLessonBlocks, isNotNull);
+        expect(service.currentLessonBlocks, isNotEmpty);
+      });
+
+      test('endLesson stores the recap under the opened lesson id', () async {
+        final fakeLessonRepo = FakeLessonRepository();
+        final opened = buildOpenedLesson();
+        await fakeLessonRepo.create(opened);
+        final recapRepo = CapturingLessonRecapRepository();
+        final service = serviceWithFakeRepo(
+          fakeLessonRepo,
+          recapService: LessonRecapService(
+            llmService: llmService,
+            modelId: 'test-model',
+            repository: recapRepo,
+            localeName: 'en',
+          ),
+        );
+
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          openedLessonId: opened.id,
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+
+        final result = await service.endLesson();
+
+        expect(result.isSuccess, isTrue);
+        expect(recapRepo.saved, hasLength(1));
+        expect(recapRepo.saved.single.lessonId, opened.id);
+      });
+    });
+
     group('endLesson', () {
       test('does nothing when no active lesson', () async {
         await tutorService.endLesson();
@@ -2062,6 +2211,36 @@ void main() {
         expect(
           learningAnalytics.blockEngagements.single['quizScore'],
           closeTo(0.6, 0.0001),
+        );
+      });
+
+      test(
+          'unevaluable exercises do not lower the recorded learning-method '
+          'outcome (#2183)', () async {
+        exerciseEvaluator.score = 0.9;
+        final manager = (await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+
+        // The second answer's evaluator fails: it is recorded with the neutral
+        // 0.5 placeholder and evaluable:false, which must not be averaged into
+        // the learning-method outcome (0.9, not 0.7).
+        exerciseEvaluator.shouldFail = true;
+        manager.transitionToExercise();
+        await manager.sendMessage('x = 2').toList();
+
+        await tutorService.endLesson();
+
+        expect(learningAnalytics.blockEngagements, hasLength(1));
+        expect(
+          learningAnalytics.blockEngagements.single['quizScore'],
+          closeTo(0.9, 0.0001),
         );
       });
 
@@ -2538,6 +2717,10 @@ void main() {
           ),
         ];
 
+        // The app locale is the source of truth at use time; the lesson below
+        // starts in `en`, then the student switches to `es` while the restored
+        // prep task is still pending (#2098).
+        var appLocale = 'en';
         final service = TutorService(
           database: database,
           llmService: llmService,
@@ -2550,6 +2733,7 @@ void main() {
           topicRepository: fakeTopicRepo,
           planOrchestrator: FakePlanAdherenceOrchestrator(),
           preGenerateLessonTool: fakeTool,
+          localeNameResolver: () => appLocale,
         );
 
         // Setting llmAgent must register the TaskReconstructor.
@@ -2579,8 +2763,11 @@ void main() {
           task.taskFn = null;
         }
 
-        // Release quiet-hours so deferred tasks can run.
+        // Release quiet-hours so deferred tasks can run, and switch the app
+        // locale after the lesson started: the restored prep task must use
+        // the current locale, not the `en` captured at startLesson.
         shouldDefer = false;
+        appLocale = 'es';
 
         // Drain the queue — each task should be reconstructed by the
         // TaskReconstructor, NOT drained as a no-op.
@@ -2601,6 +2788,9 @@ void main() {
         expect(fakeTool.executedArgs, isNotEmpty);
         expect(fakeTool.executedArgs.first['topicId'], equals('weak_topic'));
         expect(fakeTool.executedArgs.first['subjectId'], equals('math'));
+        // The restored task ran with the current app locale (`es`), not the
+        // stale `en` from the earlier startLesson (#2098).
+        expect(fakeTool.executedArgs.first['localeName'], equals('es'));
 
         executor.dispose();
       });

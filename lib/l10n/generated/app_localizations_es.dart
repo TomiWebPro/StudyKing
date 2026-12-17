@@ -12,6 +12,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get lessonsLoadFailed => 'No se pudieron cargar las lecciones.';
 
   @override
+  String get topicsLoadFailed => 'No se pudieron cargar los temas.';
+
+  @override
   String get lessonStatusesLoadFailed =>
       'No se pudo cargar el progreso de las lecciones.';
 
@@ -817,6 +820,9 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get searchModels => 'Buscar modelos';
+
+  @override
+  String get noModelsMatch => 'Ningún modelo coincide con tu búsqueda';
 
   @override
   String get modelRequestTimedOut =>
@@ -2004,6 +2010,12 @@ class AppLocalizationsEs extends AppLocalizations {
   String get performanceMetrics => 'Métricas de rendimiento';
 
   @override
+  String get studyTimeBySubject => 'Tiempo de estudio por materia';
+
+  @override
+  String get noStudyTimeRecorded => 'Aún no hay tiempo de estudio registrado';
+
+  @override
   String daysCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -2134,6 +2146,10 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get noSourcesAvailable => 'No hay fuentes disponibles';
+
+  @override
+  String get noSourcesMatchFilters =>
+      'Ninguna fuente coincide con los filtros actuales';
 
   @override
   String get howConfident => '¿Qué tan seguro está?';
@@ -4301,6 +4317,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'scheduledTime no válido. Proporciona una fecha y hora en formato ISO 8601 (p. ej. 2025-01-31T14:00:00Z).';
 
   @override
+  String get toolScheduleLessonPastTime =>
+      'scheduledTime debe estar en el futuro e incluir la hora. Proporciona una fecha y hora futuras en formato ISO 8601 (p. ej. 2025-01-31T14:00:00Z).';
+
+  @override
   String toolScheduleRestDayResult(String date) {
     return 'Día de descanso programado para $date';
   }
@@ -4704,6 +4724,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String backupExportFailedWithError(String error) {
     return 'Error al exportar la copia de seguridad: $error';
+  }
+
+  @override
+  String backupPartialWarning(String boxes) {
+    return 'No se pudieron abrir estas secciones de datos y faltarán en esta copia: $boxes. ¿Exportar de todos modos?';
   }
 
   @override
@@ -5916,6 +5941,21 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get dependencyCycleBlocked =>
+      'No se puede guardar: se crearía una dependencia circular.';
+
+  @override
+  String prerequisiteCycleHidden(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count temas están ocultos porque ya dependen de este tema.',
+      one: '1 tema está oculto porque ya depende de este tema.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get deleteTopicTitle => 'Eliminar tema';
 
   @override
@@ -6972,6 +7012,14 @@ class AppLocalizationsEs extends AppLocalizations {
   String prepCapPercent(int percent) {
     return '$percent%';
   }
+
+  @override
+  String prepRemainingTokens(String tokens) {
+    return '$tokens restantes';
+  }
+
+  @override
+  String get prepCategoryCost => 'Costo de la categoría';
 
   @override
   String get prepBudgetDisabled =>

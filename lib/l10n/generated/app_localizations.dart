@@ -104,6 +104,12 @@ abstract class AppLocalizations {
   /// **'Could not load lessons.'**
   String get lessonsLoadFailed;
 
+  /// Could not load topics.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load topics.'**
+  String get topicsLoadFailed;
+
   /// Could not load lesson progress.
   ///
   /// In en, this message translates to:
@@ -1381,6 +1387,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Search models'**
   String get searchModels;
+
+  /// Empty state shown when the model search filters out every model
+  ///
+  /// In en, this message translates to:
+  /// **'No models match your search'**
+  String get noModelsMatch;
 
   /// Error message when model request times out
   ///
@@ -3386,6 +3398,18 @@ abstract class AppLocalizations {
   /// **'Performance Metrics'**
   String get performanceMetrics;
 
+  /// Section header for per-subject study time breakdown
+  ///
+  /// In en, this message translates to:
+  /// **'Study Time by Subject'**
+  String get studyTimeBySubject;
+
+  /// Empty state for the per-subject study time breakdown
+  ///
+  /// In en, this message translates to:
+  /// **'No study time recorded yet'**
+  String get noStudyTimeRecorded;
+
   /// Number of days (e.g. for streak count)
   ///
   /// In en, this message translates to:
@@ -3607,6 +3631,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No sources available'**
   String get noSourcesAvailable;
+
+  /// Message when sources exist but none match the active filters
+  ///
+  /// In en, this message translates to:
+  /// **'No sources match the current filters'**
+  String get noSourcesMatchFilters;
 
   /// Label for confidence selector
   ///
@@ -7052,6 +7082,12 @@ abstract class AppLocalizations {
   /// **'Invalid scheduledTime. Provide an ISO 8601 datetime string (e.g. 2025-01-31T14:00:00Z).'**
   String get toolScheduleLessonInvalidTime;
 
+  /// Error message when schedule_lesson receives a past or date-only scheduledTime
+  ///
+  /// In en, this message translates to:
+  /// **'scheduledTime must be in the future and include a time of day. Provide a future ISO 8601 datetime (e.g. 2025-01-31T14:00:00Z).'**
+  String get toolScheduleLessonPastTime;
+
   /// Result message when a rest day is scheduled via tool
   ///
   /// In en, this message translates to:
@@ -7667,6 +7703,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to export backup: {error}'**
   String backupExportFailedWithError(String error);
+
+  /// Warning shown before exporting a backup that skipped unopened data boxes
+  ///
+  /// In en, this message translates to:
+  /// **'These data sections could not be opened and will be missing from this backup: {boxes}. Export anyway?'**
+  String backupPartialWarning(String boxes);
 
   /// Error message when backup file format is invalid with details
   ///
@@ -9563,6 +9605,18 @@ abstract class AppLocalizations {
   /// **'Failed to update dependencies: {error}'**
   String dependenciesUpdateFailed(String error);
 
+  /// Snackbar shown when a dependency edit would close a prerequisite cycle
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot save: this would create a circular dependency.'**
+  String get dependencyCycleBlocked;
+
+  /// Explains why some topics cannot be picked as prerequisites
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 topic is hidden because it already depends on this topic.} other{{count} topics are hidden because they already depend on this topic.}}'**
+  String prerequisiteCycleHidden(int count);
+
   /// Dialog title for topic deletion
   ///
   /// In en, this message translates to:
@@ -11234,6 +11288,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{percent}%'**
   String prepCapPercent(int percent);
+
+  /// Tokens remaining in a preparation budget category
+  ///
+  /// In en, this message translates to:
+  /// **'{tokens} remaining'**
+  String prepRemainingTokens(String tokens);
+
+  /// Label for the estimated cost of one preparation budget category
+  ///
+  /// In en, this message translates to:
+  /// **'Category cost'**
+  String get prepCategoryCost;
 
   /// Caption shown when the preparation budget master switch is off
   ///

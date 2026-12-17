@@ -524,6 +524,99 @@ void main() {
       expect(find.byType(CheckboxListTile), findsNWidgets(2));
     });
 
+    testWidgets('hides prerequisites that already depend on the edited topic',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        TopicDependencyDialog(
+          topic: topicA,
+          allTopics: allTopics,
+          // Geometry already depends on Algebra.
+          allDependencies: [
+            TopicDependency(topicId: 't-b', prerequisites: ['t-a']),
+          ],
+        ),
+      ));
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      // Geometry would close a cycle and is not offered; Calculus stays.
+      expect(find.text('Geometry'), findsNothing);
+      expect(find.text('Calculus'), findsOneWidget);
+      expect(find.byType(CheckboxListTile), findsNWidgets(1));
+      expect(
+        find.text(
+            '1 topic is hidden because it already depends on this topic.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('hides transitive dependents too', (tester) async {
+      // Calculus -> Geometry -> Algebra, so neither may become a
+      // prerequisite of Algebra.
+      await tester.pumpWidget(_buildTestApp(
+        TopicDependencyDialog(
+          topic: topicA,
+          allTopics: allTopics,
+          allDependencies: [
+            TopicDependency(topicId: 't-b', prerequisites: ['t-a']),
+            TopicDependency(topicId: 't-c', prerequisites: ['t-b']),
+          ],
+        ),
+      ));
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CheckboxListTile), findsNothing);
+      expect(
+        find.text(
+            '2 topics are hidden because they already depend on this topic.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('drops a stored cyclic prerequisite from the selection',
+        (tester) async {
+      // Legacy data: Algebra already lists Geometry while Geometry
+      // depends on Algebra. Saving must not re-persist the cycle.
+      TopicDependency? result;
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(builder: (context) {
+          return ElevatedButton(
+            onPressed: () async {
+              result = await showDialog<TopicDependency>(
+                context: context,
+                builder: (_) => TopicDependencyDialog(
+                  topic: topicA,
+                  allTopics: allTopics,
+                  dependency: TopicDependency(
+                    topicId: 't-a',
+                    prerequisites: ['t-b'],
+                  ),
+                  allDependencies: [
+                    TopicDependency(topicId: 't-b', prerequisites: ['t-a']),
+                  ],
+                ),
+              );
+            },
+            child: const Text('Open'),
+          );
+        }),
+      ));
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(result, isNotNull);
+      expect(result!.prerequisites, isEmpty);
+    });
+
     testWidgets('save with no dependency uses topic sortOrder and parentTopicId',
         (tester) async {
       TopicDependency? result;

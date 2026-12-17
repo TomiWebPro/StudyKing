@@ -190,6 +190,10 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   Future<void> _retryLoadSubjects() => _loadSubjects();
 
   Future<void> _loadDueCounts() async {
+    // #2104: callers invoke this after awaiting a pushed route
+    // (_onSessionResult, _navigateToExam); the screen may already be
+    // disposed, and the first setState below has no mounted check.
+    if (!mounted) return;
     if (_subjects.isEmpty) return;
     setState(() => _isLoadingDueCounts = true);
     try {
@@ -198,6 +202,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       setState(() {
         _dueCounts = dueCounts;
         _isLoadingDueCounts = false;
+        // #1809: a successful reload must clear a stale failure flag.
+        _dueCountsLoadFailed = false;
       });
     } catch (e) {
       _logger.w('Failed to load due counts', e);
@@ -236,6 +242,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         _customQuestionCount = allQuestions
             .where((q) => q.model == null)
             .length;
+        // #1809: a successful reload must clear a stale failure flag.
+        _questionCountLoadFailed = false;
       });
     } catch (e) {
       _logger.w('Failed to load question count', e);
@@ -298,6 +306,8 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       if (!mounted) return;
       setState(() {
         _isLoadingActivity = false;
+        // #1809: a successful reload must clear a stale failure flag.
+        _activityLoadFailed = false;
         _weeklyAccuracy = weeklyAcc;
         _weeklyActivity = weeklyAct;
         _practiceStreak = streak;
@@ -580,6 +590,9 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   void _onSessionResult(PracticeSessionResult? result) {
+    // #2104: the session route may outlive this screen; never touch
+    // state or kick a reload once disposed.
+    if (!mounted) return;
     if (result != null) {
       _questionsToday += result.questionsAnswered;
     }

@@ -162,6 +162,9 @@ class LlmTaskManager {
   // Trailing save future: serializes box writes so overlapping
   // mutations cannot interleave their clear/put sequences.
   Future<void> _saveChain = Future<void>.value();
+  // Set when the persisted history could not be read completely: a save
+  // would clear-and-rewrite the box and permanently drop the unread part.
+  bool _restoreIncomplete = false;
 
   /// [box] is a test seam: production callers leave it null and [init] opens
   /// the encrypted Hive box, while unit tests inject a hand-written fake.
@@ -173,12 +176,29 @@ class LlmTaskManager {
       _tasks.where((t) => t.status == LlmTaskStatus.running || t.status == LlmTaskStatus.queued).toList();
 
   Future<void> init() async {
-    _box ??= await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
-    final reconciled = _loadFromBox();
-    if (reconciled) {
-      // Persist the reconciliation so a second restart does not reload the
-      // ghost running/queued tasks (issue #1678).
-      await _saveToBox();
+    try {
+      _box ??= await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
+    } catch (e) {
+      // Callers (e.g. the provider) fire init() without awaiting it: a
+      // failed box open must never surface as an unhandled async error.
+      // Without a box the manager keeps working in memory and saves are
+      // no-ops (issue #2429).
+      _logger.w('Failed to open the LLM tasks box; persistence disabled', e);
+      _notify();
+      return;
+    }
+    try {
+      final reconciled = _loadFromBox();
+      if (reconciled) {
+        // Persist the reconciliation so a second restart does not reload the
+        // ghost running/queued tasks (issue #1678).
+        await _saveToBox();
+      }
+    } catch (e) {
+      // A partially restored history must never be written back over the
+      // box: the next save would clear the entries that could not be read.
+      _restoreIncomplete = true;
+      _logger.w('Failed to restore persisted LLM tasks', e);
     }
     // Consumers (e.g. the portal screen) register their listener before
     // this future completes and render once from the initially empty
@@ -192,15 +212,27 @@ class LlmTaskManager {
   /// executing them after a restart, so they become failed with an
   /// "interrupted by restart" reason instead of staying active forever
   /// (issue #1678). Returns whether any task was reconciled.
+  ///
+  /// Entries that cannot be decoded (partial write from an aborted save,
+  /// legacy shape) are logged and skipped: one malformed record must not
+  /// abort the restore of every other record (issue #2429). The decoded
+  /// list is committed only after the whole box was read, so a box-level
+  /// read failure cannot leave a partial history behind either.
   bool _loadFromBox() {
     final box = _box;
     if (box == null || !box.isOpen) return false;
-    _tasks.clear();
+    final restored = <LlmTask>[];
     for (final entry in box.values) {
-      if (entry is Map) {
-        _tasks.add(LlmTask.fromJson(Map<String, dynamic>.from(entry)));
+      if (entry is! Map) continue;
+      try {
+        restored.add(LlmTask.fromJson(Map<String, dynamic>.from(entry)));
+      } catch (e) {
+        _logger.w('Skipping malformed persisted LLM task entry', e);
       }
     }
+    _tasks
+      ..clear()
+      ..addAll(restored);
     var reconciled = false;
     for (var i = 0; i < _tasks.length; i++) {
       final task = _tasks[i];
@@ -227,6 +259,11 @@ class LlmTaskManager {
   Future<void> _saveToBox() async {
     final box = _box;
     if (box == null || !box.isOpen) return;
+    if (_restoreIncomplete) {
+      // Clearing the box now would permanently delete the history that
+      // could not be read during init (issue #2429).
+      return;
+    }
     // Snapshot the live list BEFORE the first await (issue #2170): a
     // concurrent createTask/prune mutating _tasks mid-loop would shift
     // indexes under the iterator, skipping tasks or reading past the end

@@ -537,7 +537,7 @@ class RecordingNotificationService extends NotificationService {
   final List<String> cancelled = [];
 
   @override
-  Future<Result<void>> scheduleLessonReminder({
+  Future<Result<int>> scheduleLessonReminder({
     required String sessionId,
     required String lessonTitle,
     required DateTime startTime,
@@ -545,7 +545,7 @@ class RecordingNotificationService extends NotificationService {
     scheduled.add(
       (sessionId: sessionId, lessonTitle: lessonTitle, startTime: startTime),
     );
-    return Result.success(null);
+    return Result.success(NotificationService.lessonNotificationId(sessionId));
   }
 
   @override

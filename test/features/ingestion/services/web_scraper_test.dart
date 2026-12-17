@@ -10,6 +10,31 @@ Future<List<InternetAddress>> _publicHostResolver(String host) async => [
       InternetAddress('93.184.216.34'),
     ];
 
+/// Hand-written fake that drips the body one small chunk at a time, like a
+/// slow-drip server, so the wall-clock body deadline can be exercised (#1642).
+class _SlowDripClient extends http.BaseClient {
+  _SlowDripClient({required this.chunkCount, required this.chunkInterval});
+
+  final int chunkCount;
+  final Duration chunkInterval;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    Stream<List<int>> body() async* {
+      for (var i = 0; i < chunkCount; i++) {
+        await Future<void>.delayed(chunkInterval);
+        yield '<p>chunk $i</p>'.codeUnits;
+      }
+    }
+
+    return http.StreamedResponse(
+      body(),
+      200,
+      headers: {'content-type': 'text/html; charset=utf-8'},
+    );
+  }
+}
+
 void main() {
   const htmlBody = '<html><head><title>Page</title></head>'
       '<body><p>Readable web page content used by scraper tests.</p></body></html>';
@@ -72,6 +97,45 @@ void main() {
       addTearDown(scraper.dispose);
       final result = await scraper.fetchPageContent('https://example.com');
       expect(result.error, contains('download size limit'));
+    });
+
+    test('aborts a slow-drip body at the wall-clock deadline (#1642)',
+        () async {
+      // 100 chunks x 10ms would stream for about a second; the per-event
+      // timeout never fires because each chunk arrives well within it.
+      final client = _SlowDripClient(
+        chunkCount: 100,
+        chunkInterval: const Duration(milliseconds: 10),
+      );
+      final scraper = WebScraper(
+        httpClient: client,
+        hostResolver: _publicHostResolver,
+        bodyTimeout: const Duration(milliseconds: 80),
+      );
+      addTearDown(scraper.dispose);
+
+      final stopwatch = Stopwatch()..start();
+      final result = await scraper.fetchPageContent('https://example.com');
+      stopwatch.stop();
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('timed out'));
+      // Proves the read was cut short instead of consuming the whole body.
+      expect(stopwatch.elapsed, lessThan(const Duration(milliseconds: 800)));
+    });
+
+    test('reads a normal body within the deadline', () async {
+      final client = MockClient((_) async => okResponse());
+      final scraper = WebScraper(
+        httpClient: client,
+        hostResolver: _publicHostResolver,
+        bodyTimeout: const Duration(seconds: 5),
+      );
+      addTearDown(scraper.dispose);
+
+      final result = await scraper.fetchPageContent('https://example.com');
+
+      expect(result.isSuccess, isTrue);
     });
 
     test('returns failure for a non-200 response', () async {

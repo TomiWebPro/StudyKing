@@ -17,6 +17,7 @@ import '../../../core/utils/number_format_utils.dart';
 import 'package:intl/intl.dart';
 
 import '../../../l10n/generated/app_localizations.dart';
+import '../../../core/utils/csv_encoding.dart';
 import '../../../core/utils/pdf_fonts.dart';
 import '../../../core/utils/share_origin.dart';
 import '../../../core/utils/study_utils.dart';
@@ -178,13 +179,19 @@ class SessionExportService {
 
   static String _formatTotalDuration(List<Session> sessions, AppLocalizations l10n) {
     final totalMs = sessions.fold<int>(0, (sum, s) => sum + s.actualDurationMs);
-    final minutes = totalMs ~/ msPerMinute;
-    final hours = minutes ~/ 60;
-    final remainingMin = minutes % 60;
+    // Keep every unit the total contains: truncating to whole minutes
+    // printed a 59-second total as "0m" even though the per-row durations
+    // show seconds (#1499).
+    final hours = totalMs ~/ (msPerMinute * 60);
+    final minutes = (totalMs % (msPerMinute * 60)) ~/ msPerMinute;
+    final seconds = (totalMs % msPerMinute) ~/ msPerSecond;
     if (hours > 0) {
-      return '${l10n.durationHours(hours)} ${l10n.durationMinutes(remainingMin)}';
+      return '${l10n.durationHours(hours)} ${l10n.durationMinutes(minutes)} ${l10n.durationSeconds(seconds)}';
     }
-    return l10n.durationMinutes(remainingMin);
+    if (minutes > 0) {
+      return '${l10n.durationMinutes(minutes)} ${l10n.durationSeconds(seconds)}';
+    }
+    return l10n.durationSeconds(seconds);
   }
 
   static String _formatDuration(int ms, AppLocalizations l10n) {
@@ -196,6 +203,12 @@ class SessionExportService {
     return l10n.durationSeconds(seconds);
   }
 
+  /// The bytes every CSV consumer receives: the written file and the web
+  /// share both carry a UTF-8 BOM so Excel detects the encoding (#2406).
+  @visibleForTesting
+  static Uint8List sessionsCsvBytes(List<Session> sessions) =>
+      csvBytes(sessionsToCSV(sessions));
+
   @visibleForTesting
   static Future<Result<File>> writeCSVFile(
     List<Session> sessions,
@@ -206,10 +219,9 @@ class SessionExportService {
       return Result.failure('File operations are not supported on web');
     }
     try {
-      final csv = sessionsToCSV(sessions);
       final dir = directory ?? await getTemporaryDirectory();
       final file = File('${dir.path}/$filename.csv');
-      await file.writeAsString(csv);
+      await file.writeAsBytes(sessionsCsvBytes(sessions));
       return Result.success(file);
     } catch (e) {
       _logger.w('Failed to write CSV file', e);
@@ -261,6 +273,19 @@ class SessionExportService {
     }
   }
 
+  /// Exported files carry student PII and live in shared temp storage
+  /// (e.g. /tmp on Linux), so they are removed as soon as the share sheet
+  /// completes or fails (#2186).
+  static Future<void> _deleteTempFile(File file) async {
+    try {
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (e) {
+      _logger.w('Failed to delete temporary export file', e);
+    }
+  }
+
   static Future<Result<void>> shareCSV(
     List<Session> sessions,
     String filename, {
@@ -271,11 +296,10 @@ class SessionExportService {
     final origin = sharePositionOrigin ?? defaultSharePositionOrigin();
     if (kIsWeb) {
       try {
-        final csv = sessionsToCSV(sessions);
         await SharePlus.instance.share(
           ShareParams(
             files: [
-              XFile.fromData(Uint8List.fromList(utf8.encode(csv)), name: '$filename.csv', mimeType: 'text/csv'),
+              XFile.fromData(sessionsCsvBytes(sessions), name: '$filename.csv', mimeType: 'text/csv'),
             ],
             text: l10n.shareSessionsText,
             sharePositionOrigin: origin,
@@ -291,10 +315,11 @@ class SessionExportService {
     if (writeResult.isFailure) {
       return Result.failure(writeResult.error);
     }
+    final file = writeResult.data!;
     try {
       await SharePlus.instance.share(
         ShareParams(
-          files: [XFile(writeResult.data!.path)],
+          files: [XFile(file.path)],
           text: l10n.shareSessionsText,
           sharePositionOrigin: origin,
         ),
@@ -303,6 +328,8 @@ class SessionExportService {
     } catch (e) {
       _logger.w('Failed to share CSV file', e);
       return Result.failure(e.toString());
+    } finally {
+      await _deleteTempFile(file);
     }
   }
 
@@ -340,10 +367,11 @@ class SessionExportService {
     if (writeResult.isFailure) {
       return Result.failure(writeResult.error);
     }
+    final file = writeResult.data!;
     try {
       await SharePlus.instance.share(
         ShareParams(
-          files: [XFile(writeResult.data!.path)],
+          files: [XFile(file.path)],
           text: l10n.shareSessionsText,
           sharePositionOrigin: origin,
         ),
@@ -352,6 +380,8 @@ class SessionExportService {
     } catch (e) {
       _logger.w('Failed to share JSON file', e);
       return Result.failure(e.toString());
+    } finally {
+      await _deleteTempFile(file);
     }
   }
 
@@ -391,10 +421,11 @@ class SessionExportService {
     if (writeResult.isFailure) {
       return Result.failure(writeResult.error);
     }
+    final file = writeResult.data!;
     try {
       await SharePlus.instance.share(
         ShareParams(
-          files: [XFile(writeResult.data!.path)],
+          files: [XFile(file.path)],
           text: shareL10n?.shareSessionsText ?? l10n.shareSessionsText,
           sharePositionOrigin: origin,
         ),
@@ -403,6 +434,8 @@ class SessionExportService {
     } catch (e) {
       _logger.w('Failed to share PDF file', e);
       return Result.failure(e.toString());
+    } finally {
+      await _deleteTempFile(file);
     }
   }
 }

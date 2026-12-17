@@ -221,6 +221,23 @@ void main() {
       );
       expect(args.scheduledSessionId, 'session-123');
     });
+
+    test('lessonId defaults to null and can be set', () {
+      final defaults = const TutorArgs(
+        topicId: 't1',
+        topicTitle: 'Algebra',
+        subjectId: 's1',
+      );
+      expect(defaults.lessonId, isNull);
+
+      final withLesson = const TutorArgs(
+        topicId: 't1',
+        topicTitle: 'Algebra',
+        subjectId: 's1',
+        lessonId: 'l9',
+      );
+      expect(withLesson.lessonId, 'l9');
+    });
   });
 
   group('LessonDetailArgs', () {

@@ -319,6 +319,7 @@ class _FakeTutorService extends TutorService {
   final List<LessonBlock>? lessonBlocks;
   ConversationManager? lastManager;
   final List<ConversationManager> managers = [];
+  String? lastOpenedLessonId;
   int cancelCalls = 0;
   int endLessonCalls = 0;
 
@@ -353,8 +354,10 @@ class _FakeTutorService extends TutorService {
     required String topicTitle,
     int durationMinutes = 45,
     String? scheduledSessionId,
+    String? openedLessonId,
     String localeName = 'en',
   }) async {
+    lastOpenedLessonId = openedLessonId;
     if (startDelay != null) await Future<void>.delayed(startDelay!);
     if (shouldFail) return Result.failure('LLM connection failed');
     final manager = ConversationManager(
@@ -454,6 +457,7 @@ class _FailOnceTutorService extends _FakeTutorService {
     required String topicTitle,
     int durationMinutes = 45,
     String? scheduledSessionId,
+    String? openedLessonId,
     String localeName = 'en',
   }) async {
     _startLessonCalls++;
@@ -465,6 +469,7 @@ class _FailOnceTutorService extends _FakeTutorService {
       topicTitle: topicTitle,
       durationMinutes: durationMinutes,
       scheduledSessionId: scheduledSessionId,
+      openedLessonId: openedLessonId,
       localeName: localeName,
     );
   }
@@ -524,6 +529,7 @@ class _GatedPersistTutorService extends _FakeTutorService {
     required String topicTitle,
     int durationMinutes = 45,
     String? scheduledSessionId,
+    String? openedLessonId,
     String localeName = 'en',
   }) async {
     final manager = _GatedPersistConversationManager(
@@ -702,6 +708,25 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
 
       expect(find.text('Algebra Basics'), findsAtLeast(1));
+    });
+
+    testWidgets('forwards opened lesson id to TutorService.startLesson (#1853)',
+        (tester) async {
+      final service = _FakeTutorService();
+      await tester.pumpWidget(_wrapApp(
+        TutorScreen(
+          topicId: '',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          lessonId: 'opened-lesson-42',
+          tutorService: service,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+
+      expect(service.lastOpenedLessonId, 'opened-lesson-42');
     });
 
     testWidgets('shows LessonProgressBar after initialization', (tester) async {

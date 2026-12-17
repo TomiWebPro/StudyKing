@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/progress_export_service.dart';
@@ -20,6 +21,17 @@ import 'package:studyking/features/practice/data/repositories/question_evaluatio
 import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
+
+/// Captures the [ShareParams] the export service hands to share_plus.
+class _CapturingSharePlatform extends SharePlatform {
+  final calls = <ShareParams>[];
+
+  @override
+  Future<ShareResult> share(ShareParams params) async {
+    calls.add(params);
+    return const ShareResult('shared', ShareResultStatus.success);
+  }
+}
 
 class _FakeMasteryGraphService implements MasteryGraphService {
   List<MasteryState> states = [];
@@ -433,14 +445,20 @@ void main() {
     late ProgressExportService service;
     late AppLocalizations l10n;
     late AppLocalizations esL10n;
+    late _CapturingSharePlatform sharePlatform;
 
     setUpAll(() async {
       await initializeDateFormatting();
       l10n = await AppLocalizations.delegate.load(const Locale('en'));
       esL10n = await AppLocalizations.delegate.load(const Locale('es'));
+      // SharePlus binds to the platform on first use; install the capturing
+      // fake before any test shares.
+      sharePlatform = _CapturingSharePlatform();
+      SharePlatform.instance = sharePlatform;
     });
 
     setUp(() {
+      sharePlatform.calls.clear();
       mockTracker = _FakeStudyProgressTracker();
       mockMastery = _FakeMasteryGraphService();
       mockAttemptRepo = _FakeAttemptRepository();
@@ -541,6 +559,48 @@ void main() {
         expect(csv.data, contains('Proficient'));
         expect(csv.data, isNot(contains('Novato')));
         expect(csv.data, isNot(contains('Competente')));
+      });
+    });
+
+    group('CSV share encoding (#2406)', () {
+      test('shareComprehensiveCSV emits UTF-8 with exactly one BOM',
+          () async {
+        mockTracker.overallStats = {
+          'totalAttempts': 1, 'correctAttempts': 1, 'accuracy': 1.0,
+          'avgTimePerQuestion': 5.0, 'totalStudyTimeHours': 0.1,
+          'weeklyActivity': 1, 'dailyActivity': 1, 'topicsStudied': 1,
+        };
+        mockTracker.badges = [
+          {
+            'name': 'Primera pregunta',
+            'description': '¡Respondió su primera pregunta!',
+            'unlockedAt': '2026-01-01',
+          },
+        ];
+
+        final result =
+            await service.shareComprehensiveCSV('student1', 'progress', l10n);
+
+        expect(result.isSuccess, isTrue);
+        final bytes =
+            await sharePlatform.calls.single.files!.single.readAsBytes();
+        expect(bytes.take(3).toList(), [0xEF, 0xBB, 0xBF]);
+        expect(bytes.skip(3).take(3).toList(),
+            isNot(equals([0xEF, 0xBB, 0xBF])));
+        final decoded = utf8.decode(bytes.sublist(3));
+        expect(decoded, isNot(startsWith('\uFEFF')));
+        expect(decoded, contains('¡Respondió su primera pregunta!'));
+      });
+
+      test('shareComprehensiveJSON stays BOM-free', () async {
+        final result =
+            await service.shareComprehensiveJSON('student1', 'progress', l10n);
+
+        expect(result.isSuccess, isTrue);
+        final bytes =
+            await sharePlatform.calls.single.files!.single.readAsBytes();
+        expect(bytes.take(3).toList(), isNot(equals([0xEF, 0xBB, 0xBF])));
+        expect(bytes.first, '{'.codeUnitAt(0));
       });
     });
 

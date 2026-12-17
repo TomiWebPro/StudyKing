@@ -12,6 +12,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get lessonsLoadFailed => 'Could not load lessons.';
 
   @override
+  String get topicsLoadFailed => 'Could not load topics.';
+
+  @override
   String get lessonStatusesLoadFailed => 'Could not load lesson progress.';
 
   @override
@@ -810,6 +813,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get searchModels => 'Search models';
+
+  @override
+  String get noModelsMatch => 'No models match your search';
 
   @override
   String get modelRequestTimedOut =>
@@ -1984,6 +1990,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get performanceMetrics => 'Performance Metrics';
 
   @override
+  String get studyTimeBySubject => 'Study Time by Subject';
+
+  @override
+  String get noStudyTimeRecorded => 'No study time recorded yet';
+
+  @override
   String daysCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -2113,6 +2125,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noSourcesAvailable => 'No sources available';
+
+  @override
+  String get noSourcesMatchFilters => 'No sources match the current filters';
 
   @override
   String get howConfident => 'How confident are you?';
@@ -4256,6 +4271,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Invalid scheduledTime. Provide an ISO 8601 datetime string (e.g. 2025-01-31T14:00:00Z).';
 
   @override
+  String get toolScheduleLessonPastTime =>
+      'scheduledTime must be in the future and include a time of day. Provide a future ISO 8601 datetime (e.g. 2025-01-31T14:00:00Z).';
+
+  @override
   String toolScheduleRestDayResult(String date) {
     return 'Rest day scheduled for $date';
   }
@@ -4657,6 +4676,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String backupExportFailedWithError(String error) {
     return 'Failed to export backup: $error';
+  }
+
+  @override
+  String backupPartialWarning(String boxes) {
+    return 'These data sections could not be opened and will be missing from this backup: $boxes. Export anyway?';
   }
 
   @override
@@ -5854,6 +5878,22 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get dependencyCycleBlocked =>
+      'Cannot save: this would create a circular dependency.';
+
+  @override
+  String prerequisiteCycleHidden(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count topics are hidden because they already depend on this topic.',
+      one: '1 topic is hidden because it already depends on this topic.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get deleteTopicTitle => 'Delete Topic';
 
   @override
@@ -6898,6 +6938,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String prepCapPercent(int percent) {
     return '$percent%';
   }
+
+  @override
+  String prepRemainingTokens(String tokens) {
+    return '$tokens remaining';
+  }
+
+  @override
+  String get prepCategoryCost => 'Category cost';
 
   @override
   String get prepBudgetDisabled =>
