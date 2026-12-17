@@ -57,6 +57,12 @@ class _HiveConversationRepository extends ConversationRepository {
     return Result.success(stored);
   }
 
+  @override
+  Future<Result<void>> deleteMessage(String id) async {
+    _store.remove(id);
+    return Result.success(null);
+  }
+
   int get storedMessageCount => _store.length;
 }
 
@@ -618,6 +624,61 @@ void main() {
           memory.messages.length,
           lessThanOrEqualTo(20),
         );
+      });
+
+      test('reload after compression does not resurrect summarised messages (#404)',
+          () async {
+        final repo = _HiveConversationRepository();
+        final summarised = <String>[];
+        Future<String?> summarizer(List<ConversationMessage> msgs) async {
+          summarised.addAll(msgs
+              .where((m) => m.role != MessageRole.system)
+              .map((m) => m.content));
+          return 'Summary of ${msgs.length} messages';
+        }
+
+        ConversationMemory build() => ConversationMemory(
+              maxTurns: 5,
+              sessionId: 'sess-404',
+              repository: repo,
+              summarizer: summarizer,
+            );
+
+        final memory = build();
+        for (var i = 0; i < 8; i++) {
+          await memory.addUserMessage('msg$i');
+        }
+        expect(summarised, isNotEmpty);
+
+        final reloaded = build();
+        await reloaded.loadFromRepository();
+
+        // The repository holds exactly what memory holds: no originals
+        // that were folded into the summary come back.
+        expect(
+          reloaded.messages.map((m) => m.id).toSet(),
+          memory.messages.map((m) => m.id).toSet(),
+        );
+        for (final content in summarised) {
+          expect(reloaded.messages.where((m) => m.content == content), isEmpty,
+              reason: '$content was summarised and must not reload');
+        }
+        // The summary never sorts after the messages it precedes.
+        final summary = reloaded.messages.singleWhere(
+            (m) => m.content.startsWith('[Earlier conversation summary]'));
+        for (final m in reloaded.messages.where((m) => m != summary)) {
+          expect(summary.timestamp.isAfter(m.timestamp), isFalse);
+        }
+
+        // Continuing after the reload never summarises an original twice.
+        final firstPass = summarised.toSet();
+        final firstPassCount = summarised.length;
+        for (var i = 8; i < 14; i++) {
+          await reloaded.addUserMessage('msg$i');
+        }
+        final secondPass = summarised.skip(firstPassCount).toSet();
+        expect(secondPass, isNotEmpty);
+        expect(secondPass.intersection(firstPass), isEmpty);
       });
     });
   });

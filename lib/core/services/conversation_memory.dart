@@ -104,12 +104,15 @@ class ConversationMemory {
         role: MessageRole.system,
         type: MessageType.system,
         content: '[Earlier conversation summary]\n$summary',
-        timestamp: DateTime.now(),
+        // Stamped at the last message it covers so a reload (sorted by
+        // timestamp) puts it before the kept messages, not at the end.
+        timestamp: toSummarise.last.timestamp,
       );
 
       messages.removeRange(0, countToSummarise);
       messages.insert(0, summaryMsg);
       await _persistMessage(summaryMsg);
+      await _deletePersisted(toSummarise);
 
       _logger.i('Compressed ${toSummarise.length} messages into summary');
     } catch (e) {
@@ -131,11 +134,12 @@ class ConversationMemory {
         role: MessageRole.system,
         type: MessageType.system,
         content: '[Earlier conversation summary]\n$summary',
-        timestamp: DateTime.now(),
+        timestamp: toDrop.last.timestamp,
       );
       messages.removeRange(0, kept);
       messages.insert(0, summaryMsg);
       await _persistMessage(summaryMsg);
+      await _deletePersisted(toDrop);
       _logger.i('Summarised ${toDrop.length} dropped messages into summary');
     } else {
       messages.removeRange(0, kept);
@@ -163,6 +167,24 @@ class ConversationMemory {
     } catch (e) {
       _logger.w('Failed to summarise batch: $e');
       return null;
+    }
+  }
+
+  /// Removes messages that were folded into a summary from the repository.
+  /// Without this a reload restores every original plus the summary, and
+  /// the next compression summarises the same messages again (#404). Runs
+  /// after the summary is persisted, so a failure never loses content.
+  Future<void> _deletePersisted(List<ConversationMessage> folded) async {
+    final repo = _repository;
+    if (repo == null || sessionId == null) return;
+    for (final msg in folded) {
+      final result = await repo.deleteMessage(msg.id);
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to delete summarised conversation message ${msg.id}',
+          result.error,
+        );
+      }
     }
   }
 
