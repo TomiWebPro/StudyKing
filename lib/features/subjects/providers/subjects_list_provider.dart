@@ -10,10 +10,14 @@ final subjectListProvider = FutureProvider<List<Subject>>((ref) async {
   try {
     final repo = await ref.watch(subjectsRepositoryProvider.future);
     final result = await repo.getAll();
+    if (result.isFailure) {
+      _subjectListLogger.w('Failed to load subject list: ${result.error}');
+      throw StateError(result.error ?? 'Failed to load subject list');
+    }
     return result.data ?? [];
   } catch (e, st) {
     _subjectListLogger.w('Failed to load subject list', e, st);
-    return [];
+    rethrow;
   }
 });
 

@@ -78,6 +78,13 @@ class _ErrorSubjectRepository extends SubjectRepository {
   }
 }
 
+class _ResultFailureSubjectRepository extends SubjectRepository {
+  @override
+  Future<Result<List<Subject>>> getAll() async {
+    return Result.failure('box read failed');
+  }
+}
+
 class _FailingNotifier extends SubjectsRepositoryNotifier {
   @override
   Future<SubjectRepository> build() async {
@@ -250,6 +257,20 @@ void main() {
 
       expect(find.byIcon(Icons.error_outline), findsOneWidget);
       expect(find.text('Something went wrong'), findsOneWidget);
+    });
+
+    testWidgets('shows retry widget when repository returns Result.failure',
+        (tester) async {
+      final repo = _ResultFailureSubjectRepository();
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('No subjects yet'), findsNothing);
     });
 
     testWidgets('shows subject name in card semantics', (tester) async {
