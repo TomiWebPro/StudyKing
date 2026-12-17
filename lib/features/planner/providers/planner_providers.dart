@@ -438,29 +438,40 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     String? subjectId,
   }) async {
     try {
-      await _service.updateRoadmap(
+      final result = await _service.updateRoadmap(
         roadmapId: roadmapId,
         goal: goal,
         days: days,
         l10n: l10n,
         subjectId: subjectId,
       );
+      // A successful lookup can also mean the roadmap was removed (#671).
+      if (result.isFailure || result.data == null) {
+        state = state.copyWith(
+          error: result.isFailure ? l10n.somethingWentWrong : l10n.errorApiNotFound,
+        );
+        return;
+      }
       await loadRoadmaps();
       state = state.copyWith(successMessage: l10n.roadmapUpdated);
     } catch (e) {
       _logger.w('Failed to update roadmap', e);
-      state = state.copyWith(error: l10n.failedToCreateRoadmap);
+      state = state.copyWith(error: l10n.somethingWentWrong);
     }
   }
 
   Future<void> deleteRoadmap(String roadmapId, AppLocalizations l10n) async {
     try {
-      await _service.roadmapRepo.deleteRoadmap(roadmapId);
+      final result = await _service.roadmapRepo.deleteRoadmap(roadmapId);
+      if (result.isFailure) {
+        state = state.copyWith(error: l10n.somethingWentWrong);
+        return;
+      }
       await loadRoadmaps();
       state = state.copyWith(successMessage: l10n.roadmapDeleted);
     } catch (e) {
       _logger.w('Failed to delete roadmap', e);
-      state = state.copyWith(error: l10n.failedToCreateRoadmap);
+      state = state.copyWith(error: l10n.somethingWentWrong);
     }
   }
 

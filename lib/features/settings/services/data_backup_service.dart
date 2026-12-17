@@ -215,7 +215,9 @@ class DataBackupService {
           }
           records.add({...record, '_backupKey': entry.key});
         }
-        if (records.isNotEmpty) data[boxName] = records;
+        // An explicitly empty box clears stale records on replace. Missing
+        // boxes remain distinct for partial and older backups (#558).
+        data[boxName] = records;
       } catch (e, stackTrace) {
         _logger.w('Could not read backup box $boxName', e, stackTrace);
         return Result.failure('Could not read backup box $boxName: $e');
@@ -550,6 +552,7 @@ class DataBackupService {
         ),
         HiveBoxNames.questions => _BackupBox(Hive.box<Question>(name)),
         HiveBoxNames.roadmaps => _BackupBox(Hive.box<RoadmapModel>(name)),
+        HiveBoxNames.webScraperCache ||
         HiveBoxNames.llmResponseCache => _BackupBox(Hive.box<Map>(name)),
         HiveBoxNames.sessions => _BackupBox(Hive.box<String>(name)),
         HiveBoxNames.sessionsTyped => _BackupBox(Hive.box<Session>(name)),

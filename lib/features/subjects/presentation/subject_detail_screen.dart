@@ -20,6 +20,7 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_lessons_tab.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_practice_tab.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_topics_tab.dart';
@@ -461,10 +462,18 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
       }
       // The list screen keeps the repository future it built with; drop it
       // so the next build re-reads the renamed subject.
-      ref.invalidate(subjectsRepositoryProvider);
+      if (mounted) _refreshSubjects();
     } catch (e) {
       _logger.w('Failed to edit subject: $e');
     }
+  }
+
+  void _refreshSubjects() {
+    // The list screen caches by repository identity, while dashboard and
+    // settings watch the list and its derived session counts (#373).
+    ref.invalidate(subjectsRepositoryProvider);
+    ref.invalidate(subjectListProvider);
+    ref.invalidate(subjectSessionCountsProvider);
   }
 
   Future<void> _confirmDelete() async {
@@ -500,6 +509,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
         return;
       }
       if (!mounted) return;
+      _refreshSubjects();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.deleteSubject)),
       );

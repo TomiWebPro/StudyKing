@@ -121,6 +121,7 @@ class _FakeRoadmapRepository extends RoadmapRepository {
   final Map<String, RoadmapModel> _roadmaps = {};
   bool _throwOnGetRoadmaps = false;
   bool _throwOnSaveRoadmap = false;
+  bool failWrites = false;
   bool _throwOnLoadRoadmap = false;
 
   void setThrowOnGetRoadmaps() => _throwOnGetRoadmaps = true;
@@ -142,6 +143,7 @@ class _FakeRoadmapRepository extends RoadmapRepository {
   @override
   Future<Result<void>> saveRoadmap(RoadmapModel roadmap) async {
     if (_throwOnSaveRoadmap) throw Exception('save roadmap error');
+    if (failWrites) return Result.failure('write failed');
     _roadmaps[roadmap.id] = roadmap;
     return Result.success(null);
   }
@@ -157,6 +159,7 @@ class _FakeRoadmapRepository extends RoadmapRepository {
 
   @override
   Future<Result<void>> deleteRoadmap(String id) async {
+    if (failWrites) return Result.failure('delete failed');
     _roadmaps.remove(id);
     return Result.success(null);
   }
@@ -1460,6 +1463,37 @@ void main() {
         await notifier.loadExistingPlan();
 
         expect(notifier.currentState.plan, isNull);
+      });
+    });
+
+    group('roadmap mutations (#671)', () {
+      Future<void> update() => notifier.updateRoadmap(
+        roadmapId: 'r', goal: 'Updated', days: 7, l10n: l10n,
+      );
+
+      test('reports a missing roadmap', () async {
+        await update();
+        expect(notifier.currentState.error, l10n.errorApiNotFound);
+        expect(notifier.currentState.successMessage, isNull);
+      });
+
+      test('failed update clears earlier success', () async {
+        roadmapRepo.addRoadmap(RoadmapModel(
+          id: 'r', studentId: 'test-student', goal: 'Old', createdAt: DateTime.now(),
+        ));
+        await update();
+        expect(notifier.currentState.successMessage, l10n.roadmapUpdated);
+        roadmapRepo.failWrites = true;
+        await update();
+        expect(notifier.currentState.error, l10n.somethingWentWrong);
+        expect(notifier.currentState.successMessage, isNull);
+      });
+
+      test('failed delete never announces success', () async {
+        roadmapRepo.failWrites = true;
+        await notifier.deleteRoadmap('r', l10n);
+        expect(notifier.currentState.error, l10n.somethingWentWrong);
+        expect(notifier.currentState.successMessage, isNull);
       });
     });
 

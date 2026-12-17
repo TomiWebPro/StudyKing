@@ -401,6 +401,37 @@ void main() {
       expect(find.text('Clear quiet hours'), findsOneWidget);
     });
 
+    testWidgets('hour pickers scroll on a short screen instead of overflowing (#1142)',
+        (tester) async {
+      final fakePrepRepo = FakePrepBudgetRepository();
+      await pumpWithSettings(tester, prepBudgetRepository: fakePrepRepo);
+      // The shared helper uses an 800x3500 surface, tall enough to hide
+      // the overflow; a phone-height window must still work.
+      tester.view.physicalSize = const Size(360, 640);
+      await tester.pumpAndSettle();
+
+      await scrollToWidget(tester, find.text('Set quiet hours'));
+      await tester.tap(find.text('Set quiet hours'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final sheetList = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(Scrollable),
+      );
+      for (final hour in ['23:00', '19:00']) {
+        final tile = find.descendant(of: sheetList, matching: find.text(hour));
+        await tester.scrollUntilVisible(tile, 200, scrollable: sheetList);
+        await tester.pumpAndSettle();
+        await tester.tap(tile);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+
+      expect(fakePrepRepo.current.quietHoursStart, 23);
+      expect(fakePrepRepo.current.quietHoursEnd, 19);
+    });
+
     testWidgets('clears quiet hours via clear button', (tester) async {
       final fakePrepRepo = FakePrepBudgetRepository();
       fakePrepRepo.setQuietHours(22, 8);

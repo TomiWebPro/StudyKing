@@ -7,6 +7,7 @@ class ExtractionResult {
   final String text;
   final String extractionMethod;
   final int? pageCount;
+  final List<int> pagesWithoutText;
   final double? ocrConfidence;
   final double? transcriptionConfidence;
   final int? durationSeconds;
@@ -33,6 +34,7 @@ class ExtractionResult {
     required this.text,
     this.extractionMethod = 'direct',
     this.pageCount,
+    this.pagesWithoutText = const [],
     this.ocrConfidence,
     this.transcriptionConfidence,
     this.durationSeconds,
@@ -51,6 +53,7 @@ class ExtractionResult {
       'extractionMethod': extractionMethod,
     };
     if (pageCount != null) meta['pageCount'] = pageCount;
+    if (pagesWithoutText.isNotEmpty) meta['pagesWithoutText'] = pagesWithoutText;
     if (ocrConfidence != null) meta['ocrConfidence'] = ocrConfidence;
     if (transcriptionConfidence != null) meta['transcriptionConfidence'] = transcriptionConfidence;
     if (durationSeconds != null) meta['durationSeconds'] = durationSeconds;

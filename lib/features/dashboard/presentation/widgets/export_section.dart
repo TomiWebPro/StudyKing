@@ -561,13 +561,20 @@ class ExportSection extends ConsumerWidget {
         return;
       }
       final data = result.data!;
-      final jsonString = formatInstrumentation(data, l10n);
+      // formatInstrumentation builds a localized plain-text report, so it is
+      // shared as .txt / text/plain; naming it .json made JSON tools reject
+      // it (#591).
+      final report = formatInstrumentation(data, l10n);
+      final name = 'studyking_instrumentation_${DateTime.now().millisecondsSinceEpoch}.txt';
       if (!context.mounted) return;
       await SharePlus.instance.share(
         ShareParams(
           files: [
-            XFile.fromData(Uint8List.fromList(utf8.encode(jsonString)), name: 'studyking_instrumentation_${DateTime.now().millisecondsSinceEpoch}.json', mimeType: 'application/json'),
+            XFile.fromData(Uint8List.fromList(utf8.encode(report)),
+                name: name, mimeType: 'text/plain'),
           ],
+          // Native XFile.fromData ignores name when materializing the file.
+          fileNameOverrides: [name],
           text: l10n.shareInstrumentationData,
         ),
       );

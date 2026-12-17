@@ -158,7 +158,7 @@ class _FakeStudentIdService extends StudentIdService {
   Result<String> getStudentId() => Result.success('test-student');
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 }
 
 /// In-memory Hive box for the mastery-improvement tracker: records every

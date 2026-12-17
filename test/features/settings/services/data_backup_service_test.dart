@@ -623,6 +623,23 @@ void main() {
     });
 
     group('applying backup records', () {
+      for (final merge in [false, true]) {
+        test('empty box round trip respects merge = $merge (#558)', () async {
+          final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+          final snapshot = service.collectAllBoxData().data!;
+          expect(snapshot.boxData[HiveBoxNames.sessions], isEmpty);
+          expect(snapshot.boxData.containsKey(HiveBoxNames.attempts), isFalse);
+          final file = await service.exportAllData(boxData: snapshot.boxData);
+          await sessions.put(42, 'new');
+          final restored = await service.restoreData(file.data!);
+          final applied = await service.applyRestore(
+            restored.data!, merge: merge, deserialize: (_, record) => record,
+          );
+          expect(applied.isSuccess, isTrue);
+          expect(sessions.get(42), merge ? 'new' : null);
+        });
+      }
+
       test('round trips typed Hive boxes with their original keys', () async {
         final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
         await sessions.put(42, '{"id":"session-1","duration":120}');

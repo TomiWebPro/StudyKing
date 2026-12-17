@@ -328,7 +328,7 @@ class _FakeSettingsRepository extends SettingsRepository {
 
 class _FakeStudentIdService extends StudentIdService {
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Result<String> getStudentId() => Result.success('test-student');

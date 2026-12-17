@@ -129,6 +129,25 @@ class Source extends HiveObject {
 
   static final Logger _logger = const Logger('Source');
 
+  /// Physical page numbers with no extracted text, if recorded (#359).
+  List<int> get pagesWithoutText {
+    if (extractionMeta.isEmpty) return const [];
+    try {
+      final meta = jsonDecode(extractionMeta);
+      if (meta is Map && meta['pagesWithoutText'] is List) {
+        final count = meta['pageCount'];
+        return (meta['pagesWithoutText'] as List)
+            .whereType<int>()
+            .where((page) => page > 0 && count is int && page <= count)
+            .toSet()
+            .toList();
+      }
+    } catch (e, stack) {
+      _logger.w('Failed to parse PDF page metadata', e, stack);
+    }
+    return const [];
+  }
+
   /// Reads the recorded page count from the source's `extractionMeta` JSON, if
   /// present. Returns null when the meta is absent or unparseable.
   int? get pageCount {

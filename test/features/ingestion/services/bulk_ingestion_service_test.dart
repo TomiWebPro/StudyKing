@@ -211,6 +211,7 @@ class _FakeQuestionRepo extends QuestionRepository {
 /// are fully deterministic without real time delays.
 class _SyncIdleExecutor extends IdleExecutor {
   final List<String> enqueuedDescriptions = [];
+  bool rejectEnqueue = false;
   final List<_EnqueuedPrepTool> enqueuedPrepTools = [];
 
   @override
@@ -226,6 +227,7 @@ class _SyncIdleExecutor extends IdleExecutor {
     String? jobId,
     String? payload,
   }) async {
+    if (rejectEnqueue) throw StateError('executor unavailable');
     enqueuedDescriptions.add(description);
     enqueuedPrepTools.add(_EnqueuedPrepTool(
       description: description,
@@ -683,7 +685,9 @@ void main() {
 
         final job = service.jobs.first;
         // Job failed and was retried (is pending for retry).
+        expect(job.retryAt, isNotNull);
         service.cancelJob(job.id);
+        expect(job.retryAt, isNull);
 
         expect(job.isCancelled, isTrue);
         // The job does not own an in-flight pipeline run, so the shared
@@ -1177,6 +1181,66 @@ void main() {
         }
       }
     });
+
+    test('cancel removes only the matching deferred task (#354)', () async {
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      await executor.init();
+      final pipeline = FakeContentPipeline();
+      final service = BulkIngestionService(pipeline: pipeline, idleExecutor: executor);
+      await service.init();
+      final jobs = await service.enqueueBulk(
+        files: [
+          for (final name in ['a', 'b'])
+            BulkUploadFile(filePath: '/test/$name.pdf', fileName: '$name.pdf',
+                title: name, sourceType: SourceType.pdf),
+        ],
+        studentId: 's', classificationModelId: 'c',
+        summarizationModelId: 'm', generationModelId: 'g',
+      );
+      expect(executor.queuedTasks, hasLength(2));
+      expect(service.cancelJob(jobs.first.id).isSuccess, isTrue);
+      expect(executor.queuedTasks.single.jobId, jobs.last.id);
+      expect(pipeline.callCount, 0);
+      service.dispose();
+      await service.persistenceComplete;
+      final saved = Hive.box(HiveBoxNames.bulkIngestionJobs).get(jobs.first.id);
+      expect(saved['status'], 'cancelled');
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
+
+    for (final reject in [false, true]) {
+      test('backoff survives restart, enqueue failure = $reject (#485)', () async {
+        final pipeline = FakeContentPipeline()
+          ..failCount = 1
+          ..failureError = '429 Too Many Requests';
+        final first = BulkIngestionService(
+          pipeline: pipeline, idleExecutor: _SyncIdleExecutor(),
+        );
+        await first.init();
+        await first.enqueueBulk(
+          files: [BulkUploadFile(filePath: '/test/r.pdf', fileName: 'r.pdf',
+              title: 'Retry', sourceType: SourceType.pdf)],
+          studentId: 's', classificationModelId: 'c',
+          summarizationModelId: 'm', generationModelId: 'g',
+        );
+        expect(first.jobs.single.retryAt, isNotNull);
+        first.dispose();
+        await first.persistenceComplete;
+
+        final restarted = BulkIngestionService(
+          pipeline: pipeline, idleExecutor: _SyncIdleExecutor()..rejectEnqueue = reject,
+        );
+        await restarted.init();
+        await Future<void>.delayed(const Duration(seconds: 2));
+        final job = restarted.jobs.single;
+        expect(job.status, reject ? BulkJobStatus.failed : BulkJobStatus.completed);
+        expect(pipeline.callCount, reject ? 1 : 2);
+        expect(job.retryAt, isNull);
+        restarted.dispose();
+        await restarted.persistenceComplete;
+      });
+    }
 
     test(
         'BulkIngestionJob toPersistJson/fromPersistJson round-trips all '

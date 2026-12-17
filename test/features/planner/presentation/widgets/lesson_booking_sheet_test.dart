@@ -374,10 +374,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      await tester.tap(find.byIcon(Icons.add_circle_outline));
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
-
+      // No picker interaction should be required for the initial warning (#364).
       expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
     });
 
@@ -420,10 +417,6 @@ void main() {
       await tester.tap(find.text('Open'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-
-      await tester.tap(find.byIcon(Icons.add_circle_outline));
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
 
       await tester.tap(find.text('Schedule Lesson').last);
       await tester.pump();

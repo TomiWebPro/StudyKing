@@ -9,9 +9,10 @@ class BadgeRepository extends Repository<BadgeModel> {
 
   BadgeRepository() : super(boxName: HiveBoxNames.badges);
 
-  Future<void> init() async {
-    await openBox(HiveBoxNames.badges);
-  }
+  // Keep Hive open failures on the same Result path as reads (#529).
+  Future<Result<void>> init() => Result.capture(
+    () => openBox(HiveBoxNames.badges), context: 'BadgeRepository.init',
+  );
 
   Future<Result<void>> create(BadgeModel badge) async {
     final result = await save(badge.id, badge);

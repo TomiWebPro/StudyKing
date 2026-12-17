@@ -1207,6 +1207,9 @@ void main() {
       final science = result.firstWhere((b) => b.subjectId == 'subj2');
       expect(science.totalTopics, 1);
       expect(science.studyHours, closeTo(1.0, 0.001));
+
+      final other = await container.read(dashboardSyllabusBreakdownProvider('s2').future);
+      expect(other.map((b) => b.studyHours), [0, 0]);
     });
   });
 
@@ -1274,6 +1277,9 @@ void main() {
       final result = await container.read(dashboardChecklistProgressProvider('s1').future);
       expect(result.hasSubjects, isTrue);
       expect(result.hasPracticeSessions, isTrue);
+      final other = await container.read(dashboardChecklistProgressProvider('s2').future);
+      expect(other.hasSubjects, isTrue);
+      expect(other.hasPracticeSessions, isFalse);
       expect(fakeSourceRepo.used, isTrue);
       expect(fakeSubjectRepo.used, isTrue);
       expect(fakeSessionRepo.used, isTrue);

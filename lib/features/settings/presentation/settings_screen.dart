@@ -298,7 +298,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               _tile(l10n.requestTimeout, l10n.secondsValue(settings.requestTimeoutSeconds),
                   Icons.bolt, () => _showTimeoutDialog(settings.requestTimeoutSeconds)),
               _buildHealthTile(l10n, settings),
-              _AiTaskMonitorTile(),
+              _AiTaskMonitorTile(key: ObjectKey(ref.watch(llmTaskManagerProvider))),
             ]),
             _section(l10n.ocrEngineMode, [
               ListTile(
@@ -2192,7 +2192,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
     if (result == _SignOutResult.signOutAndClear ||
         result == _SignOutResult.signOutBackupAndClear) {
-      final cleared = await ref.read(dataBackupServiceProvider).clearStudyData();
+      // Both histories rewrite their whole box. Drain queued writes before
+      // taking the clear snapshot and retire the old instances only on success (#607).
+      final meter = ref.read(llmUsageMeterProvider);
+      final manager = ref.read(llmTaskManagerProvider);
+      final backup = ref.read(dataBackupServiceProvider);
+      await Future.wait([meter.ready, manager.ready]);
+      await Future.wait([meter.persistenceComplete, manager.persistenceComplete]);
+      final cleared = await backup.clearStudyData();
+      if (cleared.isSuccess) {
+        meter.detachAfterClear();
+        manager.detachAfterClear();
+      }
       if (!mounted) return;
       if (cleared.isFailure) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -2200,6 +2211,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         );
         return;
       }
+      ref.invalidate(llmUsageMeterProvider);
+      ref.invalidate(llmTaskManagerProvider);
+      ref.invalidate(subjectListProvider);
+      ref.invalidate(masteryGraphServiceProvider);
+      ref.invalidate(studyProgressTrackerProvider);
+      ref.invalidate(mentorServiceProvider);
     }
 
     final keysCleared = await ref.read(secureApiKeyServiceProvider).clearAll();
@@ -2491,6 +2508,8 @@ class _FailedUploadsTileState extends ConsumerState<_FailedUploadsTile> {
 }
 
 class _AiTaskMonitorTile extends ConsumerStatefulWidget {
+  const _AiTaskMonitorTile({super.key});
+
   @override
   ConsumerState<_AiTaskMonitorTile> createState() => _AiTaskMonitorTileState();
 }
@@ -2819,18 +2838,28 @@ class _QuietHoursSection extends ConsumerWidget {
           value: h, child: Text('${h.toString().padLeft(2, '0')}:00')))
       .toList();
 
+  /// 24 hour tiles do not fit a bottom sheet on a phone (or at large text
+  /// scale), so the list scrolls instead of overflowing (#1142).
+  Widget _hourPickerList(BuildContext context) {
+    return SafeArea(
+      child: ListView.builder(
+        shrinkWrap: true,
+        itemCount: _hours.length,
+        itemBuilder: (_, i) {
+          final h = _hours[i];
+          return ListTile(
+            title: Text('${h.toString().padLeft(2, '0')}:00'),
+            onTap: () => Navigator.pop(context, h),
+          );
+        },
+      ),
+    );
+  }
+
   void _showStartHourPicker(BuildContext context) {
     showModalBottomSheet<int?>(
       context: context,
-      builder: (_) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: _hours
-            .map((h) => ListTile(
-                  title: Text('${h.toString().padLeft(2, '0')}:00'),
-                  onTap: () => Navigator.pop(context, h),
-                ))
-            .toList(),
-      ),
+      builder: (_) => _hourPickerList(context),
     ).then((start) {
       if (start == null) return;
       if (!context.mounted) return;
@@ -2841,15 +2870,7 @@ class _QuietHoursSection extends ConsumerWidget {
   void _showEndHourPicker(BuildContext context, int startHour) {
     showModalBottomSheet<int?>(
       context: context,
-      builder: (_) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: _hours
-            .map((h) => ListTile(
-                  title: Text('${h.toString().padLeft(2, '0')}:00'),
-                  onTap: () => Navigator.pop(context, h),
-                ))
-            .toList(),
-      ),
+      builder: (_) => _hourPickerList(context),
     ).then((end) {
       if (end == null) return;
       onQuietHoursChanged(startHour, end);
@@ -2966,10 +2987,12 @@ class _PrepCategoryRow extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(label,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: AppWeight.medium,
-                      )),
+              Flexible(
+                child: Text(label,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontWeight: AppWeight.medium,
+                        )),
+              ),
               Text(l10n.prepCapPercent(percent),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         fontWeight: AppWeight.emphasis,

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
+import 'package:studyking/core/errors/result.dart';
 import '../data/hive_box_names.dart';
 import '../theme/llm_task_status.dart';
 import '../utils/logger.dart';
@@ -335,8 +336,16 @@ class LlmTaskManager with InitGate {
   }
 
   /// Completes once every save scheduled so far has finished.
-  @visibleForTesting
   Future<void> get persistenceComplete => _saveChain;
+
+  /// Retire this instance after a successful study-data wipe (#607).
+  /// Late callbacks on old services must not rewrite the cleared box.
+  Result<void> detachAfterClear() {
+    _box = null;
+    _tasks.clear();
+    _notify();
+    return Result.success(null);
+  }
 
   String createTask({
     required String feature,
