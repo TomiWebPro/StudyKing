@@ -385,5 +385,88 @@ void main() {
 
       expect(result['totalDays'], equals(2));
     });
+
+    test('propagates a failed adherence read as an error, not "no data"',
+        () async {
+      repo = FakePlanAdherenceRepository()..failOnGetByDateRange = true;
+      orchestrator = FakePlanAdherenceOrchestrator(repo);
+
+      final tool = GetAdherenceTrendsTool(
+        orchestrator: orchestrator,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('adherence box unavailable'));
+      expect(result['trend'], isNull,
+          reason: 'a failed read must not look like insufficient data');
+      expect(result['recommendation'], isNot(contains('No adherence data')),
+          reason: 'the model must not tell the student they had no activity');
+    });
+
+    for (final badDays in [-30, 0]) {
+      test('clamps days=$badDays to a one-day window', () async {
+        final recent = _recordAt(
+          'recent',
+          DateTime.now().subtract(const Duration(hours: 3)),
+          0.9,
+        );
+        final older = _recordAt(
+          'older',
+          DateTime.now().subtract(const Duration(days: 5)),
+          0.5,
+        );
+        repo = FakePlanAdherenceRepository([recent, older]);
+        orchestrator = FakePlanAdherenceOrchestrator(repo);
+
+        final tool = GetAdherenceTrendsTool(
+          orchestrator: orchestrator,
+          studentIdService: studentIdService,
+        );
+
+        final result = await tool.execute({'days': badDays});
+
+        // Clamped to 1: the 5-day-old record is outside the window
+        // instead of the window extending into the future.
+        expect(result['totalDays'], equals(1));
+        expect(result['averageAdherence'], equals(0.9));
+      });
+    }
+
+    test('clamps days above 365 and echoes the clamped value', () async {
+      final veryOld = _recordAt(
+        'very-old',
+        DateTime.now().subtract(const Duration(days: 400)),
+        0.2,
+      );
+      final inRange = _recordAt(
+        'in-range',
+        DateTime.now().subtract(const Duration(days: 300)),
+        0.8,
+      );
+      repo = FakePlanAdherenceRepository([veryOld, inRange]);
+      orchestrator = FakePlanAdherenceOrchestrator(repo);
+
+      final tool = GetAdherenceTrendsTool(
+        orchestrator: orchestrator,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({'days': 100000});
+
+      expect(result['totalDays'], equals(1),
+          reason: 'the 400-day-old record is outside the 365-day cap');
+
+      // The empty branch must echo the clamped window, never the raw value.
+      final emptyRepo = FakePlanAdherenceRepository();
+      final emptyTool = GetAdherenceTrendsTool(
+        orchestrator: FakePlanAdherenceOrchestrator(emptyRepo),
+        studentIdService: studentIdService,
+      );
+      final empty = await emptyTool.execute({'days': 100000});
+      expect(empty['recommendation'], contains('past 365 days'));
+    });
   });
 }
