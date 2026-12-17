@@ -1296,6 +1296,37 @@ void main() {
       expect(result.figures, isEmpty);
       expect(result.text, contains('Slide with a theme rel'));
     });
+
+    test('PPTX slide rel with an absolute target resolves to a figure',
+        () async {
+      final jpegBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]);
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'ppt/slides/slide1.xml',
+        '<p:sld xmlns:p="p" xmlns:a="a">'
+        '<p:sp><a:t>Slide with absolute image target</a:t></p:sp>'
+        '<p:pic><a:blip r:embed="rId4"/></p:pic>'
+        '</p:sld>',
+      );
+      addTextFile(
+        archive,
+        'ppt/slides/_rels/slide1.xml.rels',
+        '<Relationships xmlns="r">'
+        '<Relationship Id="rId4" Type="image" Target="/ppt/media/image2.jpeg"/>'
+        '</Relationships>',
+      );
+      archive.addFile(
+        ArchiveFile('ppt/media/image2.jpeg', jpegBytes.length, jpegBytes),
+      );
+
+      final result = await extractPptx(archive);
+
+      expect(result.isError, isFalse);
+      expect(result.figures.length, 1);
+      expect(result.figures[0].bytes, jpegBytes);
+      expect(result.text, contains('Slide with absolute image target'));
+    });
   });
 
   group('DocumentExtractor ODT text completeness (#686, #687)', () {
@@ -1744,6 +1775,21 @@ void main() {
       expect(result.isError, isFalse, reason: result.errorMessage);
       expect(result.text, content);
       expect(result.text, isNot(contains('file://')));
+    });
+
+    test('unknown text extension above 50 chars is read as plain text',
+        () async {
+      const content = 'Log line one with enough characters to exceed the '
+          'fifty character threshold of the generic decode path.';
+      final result = await extractFromTextFile(
+        'trace.log',
+        content,
+        SourceType.document,
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, content);
+      expect(result.extractionMethod, 'file_read');
     });
 
     test('missing txt file returns error instead of persisting URI', () async {
@@ -2360,6 +2406,79 @@ void main() {
       });
 
       expect(text, contains('RtfChunkText'));
+    });
+
+    test('altChunk without document relationships is skipped (#2585)',
+        () async {
+      final text = await extractOffice('altchunk-norels.docx', {
+        'word/document.xml': docxDocument(
+          '<w:p><w:r><w:t>Body text</w:t></w:r></w:p>'
+          '<w:altChunk r:id="missingRels"/>',
+        ),
+      });
+
+      expect(text, contains('Body text'));
+    });
+
+    test('altChunk with an unknown relationship id is skipped (#2585)',
+        () async {
+      final text = await extractOffice('altchunk-unknown-id.docx', {
+        'word/document.xml': docxDocument(
+          '<w:p><w:r><w:t>Body text</w:t></w:r></w:p>'
+          '<w:altChunk r:id="ghost"/>',
+        ),
+        'word/_rels/document.xml.rels':
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="other" Type="aFChunk" '
+                'Target="afchunk1.html"/>'
+                '</Relationships>',
+      });
+
+      expect(text, contains('Body text'));
+    });
+
+    test('altChunk whose target part is missing is skipped (#2585)',
+        () async {
+      final text = await extractOffice('altchunk-missing-part.docx', {
+        'word/document.xml': docxDocument(
+          '<w:p><w:r><w:t>Body text</w:t></w:r></w:p>'
+          '<w:altChunk r:id="gonePart"/>',
+        ),
+        'word/_rels/document.xml.rels':
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="gonePart" Type="aFChunk" '
+                'Target="nope.html"/>'
+                '</Relationships>',
+      });
+
+      expect(text, contains('Body text'));
+    });
+
+    test('altChunk plain-text part is kept as text (#2585)', () async {
+      final text = await extractOffice('altchunk-text.docx', {
+        'word/document.xml': docxDocument('<w:altChunk r:id="txtChunk"/>'),
+        'word/_rels/document.xml.rels':
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="txtChunk" Type="aFChunk" '
+                'Target="afchunk1.txt"/>'
+                '</Relationships>',
+        'word/afchunk1.txt': 'Plain chunk text',
+      });
+
+      expect(text, contains('Plain chunk text'));
+    });
+
+    test('altChunk with malformed relationships XML does not fail (#2585)',
+        () async {
+      final text = await extractOffice('altchunk-bad-rels.docx', {
+        'word/document.xml': docxDocument(
+          '<w:p><w:r><w:t>Body text</w:t></w:r></w:p>'
+          '<w:altChunk r:id="broken"/>',
+        ),
+        'word/_rels/document.xml.rels': '<Relationships><unclosed>',
+      });
+
+      expect(text, contains('Body text'));
     });
 
     test('keeps figcaption text (#2586)', () {
