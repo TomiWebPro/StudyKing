@@ -581,6 +581,50 @@ void main() {
         expect(result.data!.keys, isNotEmpty);
         expect(result.data!.keys, everyElement(isA<String>()));
       });
+
+      test('partitions the same interval as getTodayDurationMs for '
+          'completed, running and midnight-spanning sessions', () async {
+        // clock is fixed at 2024-06-15 12:00.
+        await repo.save('done', createSession(
+          id: 'done',
+          startTime: DateTime(2024, 6, 15, 9, 0),
+          endTime: DateTime(2024, 6, 15, 10, 0),
+          actualDurationMs: const Duration(hours: 1).inMilliseconds,
+          completed: true,
+          status: SessionStatus.completed,
+          subjectId: 'math',
+        ));
+        await repo.save('running', createSession(
+          id: 'running',
+          startTime: DateTime(2024, 6, 15, 10, 0),
+          endTime: null,
+          actualDurationMs: 0,
+          status: SessionStatus.inProgress,
+          subjectId: 'physics',
+        ));
+        await repo.save('cross', createSession(
+          id: 'cross',
+          startTime: DateTime(2024, 6, 14, 23, 30),
+          endTime: DateTime(2024, 6, 15, 0, 30),
+          actualDurationMs: const Duration(hours: 1).inMilliseconds,
+          completed: true,
+          status: SessionStatus.completed,
+          subjectId: 'math',
+        ));
+
+        final bySubject = await repo.getTodayDurationBySubject('stu1');
+        final total = await repo.getTodayDurationMs('stu1');
+
+        expect(bySubject.isSuccess, isTrue);
+        expect(total.isSuccess, isTrue);
+        // completed 1h + running 2h + half of the midnight session.
+        expect(bySubject.data, containsPair('physics', const Duration(hours: 2).inMilliseconds));
+        expect(bySubject.data, containsPair('math', const Duration(minutes: 90).inMilliseconds));
+        expect(
+          bySubject.data!.values.fold<int>(0, (sum, ms) => sum + ms),
+          total.data,
+        );
+      });
     });
 
     group('hasSchedulingConflict', () {
