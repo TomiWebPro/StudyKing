@@ -430,6 +430,13 @@ Future<Result<void>> _runAppInitialization({
         // (#1602).
         settingsBox: settings,
       );
+      // Apply the persisted settings BEFORE init(): init() delivers the
+      // weekly digest and runs the first lesson check, and with no settings
+      // box every notification toggle reads as enabled, so a user who turned
+      // them off could still be notified at launch (#474).
+      if (settings != null) {
+        await schedulerRef.updateSettings(settings);
+      }
       final schedulerInitResult = await schedulerRef.init();
       if (schedulerInitResult.isFailure) {
         _mainLogger.w(
@@ -438,9 +445,6 @@ Future<Result<void>> _runAppInitialization({
         schedulerRef.dispose();
       } else {
         _engagementScheduler = schedulerRef;
-        if (settings != null) {
-          await schedulerRef.updateSettings(settings);
-        }
       }
     } catch (e, stackTrace) {
       _mainLogger.w('Failed to init EngagementScheduler', e, stackTrace);

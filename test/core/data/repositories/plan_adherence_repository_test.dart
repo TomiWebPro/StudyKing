@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/adapters/plan_adherence_model_adapter.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
@@ -606,11 +607,15 @@ void main() {
       expect(result.data!.first.id, 'd2');
     });
 
-    test('getWeekly returns last 7 days', () async {
+    test('getWeekly returns this calendar week', () async {
+      // Calendar-week relative (Monday-based), not "now minus N days": the
+      // window is now the current calendar week (#1148), so the fixtures
+      // must be positioned against its start to be stable on any weekday.
+      final weekStart = startOfWeek(DateTime.now());
       await repository.create(createTestAdherence(
-        id: 'w1', studentId: 's1', date: DateTime.now().subtract(const Duration(days: 2))));
+        id: 'w1', studentId: 's1', date: weekStart.add(const Duration(hours: 12))));
       await repository.create(createTestAdherence(
-        id: 'w2', studentId: 's1', date: DateTime.now().subtract(const Duration(days: 14))));
+        id: 'w2', studentId: 's1', date: weekStart.subtract(const Duration(days: 8))));
       final result = await repository.getWeekly('s1');
       expect(result.data!.length, 1);
       expect(result.data!.first.id, 'w1');
@@ -741,6 +746,18 @@ void main() {
     tearDown(() async {
       await repository.box.close();
       await Hive.deleteBoxFromDisk('plan_adherence');
+    });
+
+    test('getWeekly uses the calendar week of the fixed clock', () async {
+      // Clock is Monday 2026-10-26; the week is Oct 26 - Nov 2. The Sunday
+      // record is one day old but belongs to the previous week.
+      await repository.create(createTestAdherence(
+        id: 'monday', studentId: 's1', date: DateTime(2026, 10, 26, 8, 0)));
+      await repository.create(createTestAdherence(
+        id: 'sunday', studentId: 's1', date: DateTime(2026, 10, 25, 8, 0)));
+      final result = await repository.getWeekly('s1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.map((m) => m.id).toList(), ['monday']);
     });
 
     test('three low records on one day return 1', () async {

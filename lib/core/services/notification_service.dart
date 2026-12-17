@@ -661,6 +661,23 @@ class NotificationService {
     }
   }
 
+  /// IDs of the notifications the OS currently holds (pending one-shots and
+  /// repeating alarms).
+  ///
+  /// Used to reconcile persisted "armed" flags with reality: the OS silently
+  /// drops scheduled alarms on force-stop, reboot, permission revocation or
+  /// when iOS hits its 64-notification cap, and a flag that trusts the last
+  /// successful arm would then suppress the fallback forever (#476).
+  Future<Result<Set<int>>> pendingNotificationIds() async {
+    try {
+      final pending = await plugin.pendingNotificationRequests();
+      return Result.success(pending.map((p) => p.id).toSet());
+    } catch (e) {
+      _logger.w('Failed to read pending notifications', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   Future<Result<void>> cancelAll() async {
     try {
       await plugin.cancelAll();
