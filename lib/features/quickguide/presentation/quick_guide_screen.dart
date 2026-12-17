@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/utils/study_chart.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -44,13 +46,17 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
   final Uuid _uuid = const Uuid();
   static final Logger _logger = const Logger('QuickGuide');
   ConversationMemory? _memory;
+  StreamIterator<String>? _streamIterator;
 
   ConversationMemory _getMemory() {
     if (_memory != null) return _memory!;
     final llm = _getLlmService();
+    // Resolved while the State is alive: the summarizer can run after a
+    // pop, when reading providers would throw (#420).
+    final modelId = _effectiveModelId(llm);
     _memory = ConversationMemory(
       sessionId: 'quickguide',
-      summarizer: (messages) => _summarizeMessages(messages, llm),
+      summarizer: (messages) => _summarizeMessages(messages, llm, modelId),
     );
     return _memory!;
   }
@@ -99,6 +105,24 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     return ref.read(llmServiceProvider);
   }
 
+  /// Keyless local providers (Ollama) are usable without an API key,
+  /// mirroring the gate inside [LlmService] itself and
+  /// `MentorService.hasApiKey` (#419).
+  bool get _hasApiKey {
+    final config = _getLlmService().config;
+    return config.provider == LlmProvider.ollama || config.apiKey.isNotEmpty;
+  }
+
+  /// Model id shared by the chat turn and the memory summarizer so the
+  /// summarizer never calls [LlmService.chat] with an empty model id (#420).
+  String _effectiveModelId(LlmService llm) {
+    final savedModel = ref.read(selectedModelProvider);
+    if (savedModel.isNotEmpty) return savedModel;
+    if (widget.defaultModelId.isNotEmpty) return widget.defaultModelId;
+    final providerDefault = defaultModelForProvider(ref.read(llmProviderProvider));
+    return providerDefault.isNotEmpty ? providerDefault : llm.config.model;
+  }
+
   Future<void> _sendMessage() async {
     final text = _textController.text.trim();
     if (text.isEmpty || _isStreaming) return;
@@ -130,8 +154,6 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       _isStreaming = true;
     });
 
-    { final memResult = await _getMemory().addUserMessage(text); if (memResult.isFailure) _logger.w('Failed to persist quick guide message: ${memResult.error}'); }
-    if (!mounted) return;
     _scrollToBottom();
 
     final tutorMessageId = _uuid.v4();
@@ -149,7 +171,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     final buffer = StringBuffer();
     try {
       final llm = _getLlmService();
-      if (llm.config.apiKey.isEmpty) {
+      if (!_hasApiKey) {
         await _showNoApiKeyMessage(l10n, tutorMessageId);
         if (mounted) {
           final idx = _indexOfMessage(tutorMessageId);
@@ -166,38 +188,45 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       }
 
       final effectiveSystem = widget.systemPrompt ?? '${l10n.quickGuideSystemPrompt}\n$studyVisualGuide';
-      final savedModel = ref.read(selectedModelProvider);
-      final provider = ref.read(llmProviderProvider);
-      final effectiveModelId = savedModel.isNotEmpty
-          ? savedModel
-          : (widget.defaultModelId.isNotEmpty
-              ? widget.defaultModelId
-              : defaultModelForProvider(provider));
+      final effectiveModelId = _effectiveModelId(llm);
 
-      await for (final chunk in llm.chatStream(
+      // The current user turn is only passed as `message` (and added to
+      // the memory after the stream), so the composed request never
+      // contains it twice (#421). The iterator is kept on the State so
+      // dispose() and the stop action can cancel the in-flight stream
+      // (#613).
+      final iterator = StreamIterator<String>(llm.chatStream(
         message: text,
         modelId: effectiveModelId,
         memory: _getMemory(),
         systemPrompt: effectiveSystem,
         feature: 'tutor_quick_guide',
-      )) {
-        buffer.write(chunk);
-        if (!mounted) break;
-        final idx = _indexOfMessage(tutorMessageId);
-        if (idx < 0) {
-          // The tutor placeholder is gone (e.g. the conversation was
-          // cleared): never write by last-index onto the welcome
-          // message, and never persist this stale streamed answer.
-          _logger.w('QuickGuide tutor message cleared during stream; dropping chunk');
-          break;
+      ));
+      _streamIterator = iterator;
+      try {
+        while (await iterator.moveNext()) {
+          final chunk = iterator.current;
+          buffer.write(chunk);
+          if (!mounted) break;
+          final idx = _indexOfMessage(tutorMessageId);
+          if (idx < 0) {
+            // The tutor placeholder is gone (e.g. the conversation was
+            // cleared): never write by last-index onto the welcome
+            // message, and never persist this stale streamed answer.
+            _logger.w('QuickGuide tutor message cleared during stream; dropping chunk');
+            break;
+          }
+          setState(() {
+            _messages[idx] = _messages[idx].copyWith(
+              content: buffer.toString(),
+              isStreaming: true,
+            );
+          });
+          _scrollToBottom();
         }
-        setState(() {
-          _messages[idx] = _messages[idx].copyWith(
-            content: buffer.toString(),
-            isStreaming: true,
-          );
-        });
-        _scrollToBottom();
+      } finally {
+        if (identical(_streamIterator, iterator)) _streamIterator = null;
+        _cancelStreamIterator(iterator);
       }
     } catch (e) {
       _logger.w('QuickGuide error', e);
@@ -232,6 +261,10 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       }
     }
     if (persisted) {
+      final userResult = await _getMemory().addUserMessage(text);
+      if (userResult.isFailure) {
+        _logger.w('Failed to persist quick guide message: ${userResult.error}');
+      }
       await _getMemory().addAssistantMessage(buffer.toString());
     }
     _scrollToBottom();
@@ -248,6 +281,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
   static Future<String?> _summarizeMessages(
     List<ConversationMessage> messages,
     LlmService llmService,
+    String modelId,
   ) async {
     final convMaps = ConversationMemory.fromConversationMessages(messages);
     if (convMaps.isEmpty) return null;
@@ -260,7 +294,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       message: 'Summarise the key points from this conversation. '
           'Be concise: list topics, questions, and decisions made.\n\n'
           '$messagesStr',
-      modelId: '',
+      modelId: modelId,
       systemPrompt: 'You compress conversation history into a short summary '
           'that preserves context for an AI tutor. Output 1-3 sentences.',
       feature: 'conversation_memory_compression',
@@ -301,6 +335,9 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
 
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      // The callback can outlive the State (stream finalisation after a
+      // pop); never touch the disposed controller/ref in that case (#613).
+      if (!mounted) return;
       if (_scrollController.hasClients) {
         final reduceMotion = ref.read(settingsProvider).reduceMotion;
         if (reduceMotion) {
@@ -321,6 +358,24 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
   void _selectPrompt(String prompt) {
     _textController.text = prompt;
     _sendMessage();
+  }
+
+  /// Cancel the active stream turn. A provider stream may surface an
+  /// error after its subscription was cancelled (e.g. a delayed
+  /// connection drop); nobody is listening any more, so it is logged
+  /// here instead of becoming an unhandled async error (#613).
+  void _cancelStreamIterator(StreamIterator<String> iterator) {
+    unawaited(iterator.cancel().catchError((Object error) {
+      _logger.w('QuickGuide stream error after cancellation', error);
+    }));
+  }
+
+  /// Cancel the visible stream; the send loop finalises the partial
+  /// answer and re-enables the input once cancellation completes (#613).
+  void _stopStreaming() {
+    final iterator = _streamIterator;
+    if (iterator == null) return;
+    _cancelStreamIterator(iterator);
   }
 
   void _clearConversation() {
@@ -349,6 +404,11 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
 
   @override
   void dispose() {
+    final iterator = _streamIterator;
+    if (iterator != null) {
+      // Stop pulling chunks and billing tokens for a screen that is gone.
+      _cancelStreamIterator(iterator);
+    }
     _textController.dispose();
     _scrollController.dispose();
     _inputFocusNode.dispose();
@@ -391,7 +451,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
           constraints: BoxConstraints(maxWidth: ResponsiveUtils.formMaxWidth + ResponsiveUtils.screenPadding(context).horizontal),
           child: Column(
           children: [
-            if (_getLlmService().config.apiKey.isEmpty)
+            if (!_hasApiKey)
               _buildApiKeyBanner(l10n, theme),
             if (_showSuggestions && !_hasInteracted && widget.showModeNavigation)
               const ModeNavigationWidget(),
@@ -422,6 +482,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
               hintText: l10n.askAnything,
               sendTooltip: l10n.sendMessage,
               onSend: _sendMessage,
+              onStop: _isStreaming ? _stopStreaming : null,
               semanticsLabel: l10n.semanticsMessageInput,
               semanticsHint: l10n.messageInputHint,
             ),
