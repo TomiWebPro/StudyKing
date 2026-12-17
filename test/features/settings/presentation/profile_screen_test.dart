@@ -926,6 +926,68 @@ void main() {
 
         expect(find.text('English'), findsWidgets);
       });
+
+      testWidgets('backing out after changing language restores the persisted locale (#2076)',
+          (tester) async {
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'lang-back-test',
+          name: 'Back User',
+          language: 'es',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+
+        final container = ProviderContainer(overrides: [
+          localeProvider.overrideWith((ref) => const Locale('en')),
+          settingsRepositoryProvider.overrideWithValue(fakeRepo),
+          dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
+          secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
+        ]);
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: const Locale('en'),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const ProfileScreen()),
+                    ),
+                    child: const Text('open profile'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('open profile'));
+        await tester.pumpAndSettle();
+
+        // Loading the screen applies the persisted profile language.
+        expect(container.read(localeProvider).languageCode, 'es');
+
+        await tester.dragUntilVisible(find.byType(DropdownButton<String>), find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.byType(DropdownButton<String>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('English').last);
+        await tester.pumpAndSettle();
+        expect(container.read(localeProvider).languageCode, 'en');
+
+        // Leaving without Save reverts the preview to the persisted locale.
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+
+        expect(container.read(localeProvider).languageCode, 'es');
+        expect((await fakeRepo.getProfileData()).data!.language, 'es');
+      });
     });
 
     group('Notifications Toggle', () {

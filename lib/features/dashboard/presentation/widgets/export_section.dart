@@ -7,13 +7,13 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/instrumentation_service.dart';
 import 'package:studyking/core/services/progress_export_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_providers.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
+import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -418,9 +418,10 @@ class ExportSection extends ConsumerWidget {
       }
       final boxData = snapshot.data!.boxData;
 
-      // Exclude sensitive data if user chose so
+      // Exclude sensitive data if user chose so: strip only credential
+      // material, keeping the rest of the settings preferences (#2077).
       if (includeSensitive == true) {
-        boxData.remove(HiveBoxNames.settings);
+        DataBackupService.stripSensitiveSettings(boxData);
       }
 
       // Warn before sharing an incomplete backup instead of proceeding

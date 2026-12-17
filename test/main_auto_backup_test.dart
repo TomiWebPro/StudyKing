@@ -1,9 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
-import 'package:studyking/main.dart' show runAutoBackupCheck;
+import 'package:studyking/main.dart' show runAutoBackupCheck, resetAutoBackupInFlight;
 
 /// Backup service fake that records what a check asked it to export.
 class _FakeBackupService extends DataBackupService {
@@ -44,11 +46,35 @@ class _FakeBackupService extends DataBackupService {
   }
 }
 
+/// Backup service whose export stays in flight until the test releases it,
+/// so overlapping auto-backup triggers can be started deterministically.
+class _BlockingBackupService extends _FakeBackupService {
+  final Completer<void> exportStarted = Completer<void>();
+  final Completer<void> exportGate = Completer<void>();
+
+  @override
+  Future<Result<String>> exportAllData({
+    required Map<String, List<Map<String, dynamic>>> boxData,
+    String? filename,
+    BackupDirectory outputDir = BackupDirectory.temporary,
+    bool compress = true,
+    String? encryptionPassword,
+  }) async {
+    exportCalls++;
+    lastOutputDir = outputDir;
+    lastBoxData = boxData;
+    if (!exportStarted.isCompleted) exportStarted.complete();
+    await exportGate.future;
+    return Result.success('/tmp/auto_backup.skbak');
+  }
+}
+
 void main() {
   late Box settingsBox;
   late _FakeBackupService backupService;
 
   setUp(() async {
+    resetAutoBackupInFlight();
     settingsBox = await Hive.openBox(HiveBoxNames.settings);
     await settingsBox.clear();
     backupService = _FakeBackupService();
@@ -172,6 +198,54 @@ void main() {
 
       expect(backupService.exportCalls, 2);
       expect(settingsBox.get('lastAutoBackupDate'), isNotEmpty);
+    });
+  });
+
+  group('runAutoBackupCheck re-entrancy (#2085)', () {
+    test('overlapping triggers share one export', () async {
+      await settingsBox.put('autoBackupIntervalDays', 1);
+      final blocking = _BlockingBackupService();
+
+      final first = runAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: blocking,
+      );
+      await blocking.exportStarted.future;
+      // A resume/timer tick while the export is in flight must not start a
+      // second one over the same file.
+      final second = runAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: blocking,
+      );
+
+      blocking.exportGate.complete();
+      await Future.wait([first, second]);
+
+      expect(blocking.exportCalls, 1);
+      expect(settingsBox.get('lastAutoBackupDate'), isNotEmpty);
+    });
+
+    test('a later check runs once the in-flight one completes', () async {
+      await settingsBox.put('autoBackupIntervalDays', 1);
+      final blocking = _BlockingBackupService();
+      final first = runAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: blocking,
+      );
+      await blocking.exportStarted.future;
+      blocking.exportGate.complete();
+      await first;
+
+      await settingsBox.put(
+        'lastAutoBackupDate',
+        DateTime.now().subtract(const Duration(days: 2)).toIso8601String(),
+      );
+      await runAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: backupService,
+      );
+
+      expect(backupService.exportCalls, 1);
     });
   });
 }
