@@ -1,3 +1,6 @@
+import 'dart:math' show min;
+
+import 'package:characters/characters.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/source_model.dart';
@@ -95,6 +98,10 @@ class SourceRepository extends Repository<Source> {
   /// chunk so the mentor prompt stays bounded.
   static const int _maxExcerptLength = 300;
 
+  /// Leading context kept before the first match so the excerpt starts just
+  /// before the matching passage instead of at the match itself.
+  static const int _excerptLeadContext = 100;
+
   /// Searches the chunks of all of a student's ingested sources for [query].
   ///
   /// Returns bounded excerpts (source ID + page range + heading) so the mentor
@@ -172,7 +179,11 @@ class SourceRepository extends Repository<Source> {
             pageStart: chunk.pageStart,
             pageEnd: chunk.pageEnd,
             heading: chunk.heading,
-            excerpt: _boundedExcerpt(text, _maxExcerptLength),
+            excerpt: _boundedExcerpt(
+              text,
+              normalizedQuery,
+              _maxExcerptLength,
+            ),
           ));
           if (matches.length >= limit) return matches;
         }
@@ -181,10 +192,50 @@ class SourceRepository extends Repository<Source> {
     return matches;
   }
 
-  /// Truncates [text] to [maxLength] characters (trimmed) and appends an
-  /// ellipsis so chunk excerpts stay digestible for the agent prompt.
-  static String _boundedExcerpt(String text, int maxLength) {
+  /// Builds a bounded excerpt of [text] windowed around the first match of
+  /// [normalizedQuery] (already trimmed/lower-cased).
+  ///
+  /// Chunks are packed up to several thousand characters, so keeping only the
+  /// chunk's leading [maxLength] characters usually hides the passage that
+  /// matched the query (#1850). The window starts [_excerptLeadContext]
+  /// characters before the match and spans at most [maxLength] characters;
+  /// `…` marks omitted text on either side and both cuts snap to grapheme
+  /// cluster boundaries so surrogate pairs, combining marks and emoji are
+  /// never split.
+  static String _boundedExcerpt(
+    String text,
+    String normalizedQuery,
+    int maxLength,
+  ) {
     if (text.length <= maxLength) return text;
-    return '${text.substring(0, maxLength).trimRight()}…';
+
+    final matchIndex = text.toLowerCase().indexOf(normalizedQuery);
+    final start = matchIndex > _excerptLeadContext
+        ? _graphemeBoundaryBefore(text, matchIndex - _excerptLeadContext)
+        : 0;
+    var end = min(text.length, start + maxLength);
+    if (end < text.length) end = _graphemeBoundaryBefore(text, end);
+    if (end <= start) {
+      // Degenerate case: a single grapheme cluster longer than the window.
+      end = min(text.length, start + maxLength);
+    }
+
+    final prefix = start > 0 ? '…' : '';
+    final suffix = end < text.length ? '…' : '';
+    return '$prefix${text.substring(start, end).trimRight()}$suffix';
+  }
+
+  /// Returns the code-unit offset of the grapheme-cluster boundary at or
+  /// before [offset], so slicing never splits a multi-code-unit character.
+  static int _graphemeBoundaryBefore(String text, int offset) {
+    if (offset <= 0) return 0;
+    if (offset >= text.length) return text.length;
+    var boundary = 0;
+    for (final cluster in text.characters) {
+      final next = boundary + cluster.length;
+      if (next > offset) break;
+      boundary = next;
+    }
+    return boundary;
   }
 }

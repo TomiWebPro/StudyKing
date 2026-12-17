@@ -1,10 +1,14 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
+import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 
 class _MockHttpClient extends http.BaseClient {
   final Future<http.Response> Function(Uri url) _onGet;
@@ -323,6 +327,88 @@ void main() {
     test('rejects a public plain-HTTP base URL', () async {
       final url = await captureRequestUrl('http://api.example.com/v1');
       expect(url, isNull);
+    });
+
+    /// Drives [WhisperApiAsrEngine.transcribeFile] under [FakeAsync] until
+    /// [reached] turns true, then advances the fake clock past the request
+    /// timeout and asserts the timeout is surfaced. The file read is real
+    /// I/O, so its continuation is queued as a microtask in the fake zone:
+    /// pump real time, then flush.
+    Future<void> expectTimeoutResult(
+      WhisperApiAsrEngine engine,
+      String filePath,
+      bool Function() reached,
+    ) async {
+      final async = FakeAsync();
+      late Future<TranscriptionResult> future;
+      async.run((_) {
+        future = engine.transcribeFile(filePath: filePath);
+      });
+      for (var i = 0; i < 200 && !reached(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        async.flushMicrotasks();
+      }
+      expect(reached(), isTrue);
+      async.elapse(Timeouts.asrRequest + Timeouts.second);
+      final result = await future.timeout(const Duration(seconds: 5));
+      expect(result.text, '');
+      expect(result.extractionMethod, 'whisper_timeout');
+      expect(result.errorMessage, isNotEmpty);
+    }
+
+    test('times out when the Whisper endpoint never responds', () async {
+      final dir = Directory.systemTemp.createTempSync('whisper_timeout_test_');
+      try {
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        var sendCalled = false;
+        final mockClient = _MockHttpClient(
+          (_) async => http.Response('', 404),
+          onSend: (request) {
+            sendCalled = true;
+            return Completer<http.StreamedResponse>().future;
+          },
+        );
+        final engine = WhisperApiAsrEngine(
+          apiKey: 'sk-test-key',
+          httpClient: mockClient,
+        );
+
+        await expectTimeoutResult(engine, file.path, () => sendCalled);
+        engine.dispose();
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    });
+
+    test('times out when the response stream stalls', () async {
+      final dir = Directory.systemTemp.createTempSync('whisper_stream_timeout_test_');
+      final controller = StreamController<List<int>>();
+      try {
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        var streamRequested = false;
+        final mockClient = _MockHttpClient(
+          (_) async => http.Response('', 404),
+          onSend: (request) async {
+            streamRequested = true;
+            // Sends headers but never emits body bytes or closes.
+            return http.StreamedResponse(controller.stream, 200);
+          },
+        );
+        final engine = WhisperApiAsrEngine(
+          apiKey: 'sk-test-key',
+          httpClient: mockClient,
+        );
+
+        await expectTimeoutResult(engine, file.path, () => streamRequested);
+        engine.dispose();
+      } finally {
+        await controller.close();
+        dir.deleteSync(recursive: true);
+      }
     });
   });
 }

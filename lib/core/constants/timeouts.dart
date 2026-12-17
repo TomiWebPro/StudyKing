@@ -11,6 +11,12 @@ class Timeouts {
   static const Duration week = Duration(days: 7);
   static const Duration apiCall = Duration(seconds: 15);
   static const Duration apiHealthCheck = Duration(seconds: 10);
+
+  // ASR (Whisper) transcription request timeout. A stalled endpoint must fail
+  // the chunk with a surfaced error instead of hanging ingestion forever
+  // (#1851). Generous enough for a slow self-hosted Whisper server to finish
+  // a whole-file request, short enough to bound a dead connection.
+  static const Duration asrRequest = Duration(minutes: 2);
   // OpenRouter request timeouts by environment
   static const Duration openRouterTimeoutProduction = Duration(seconds: 45);
   static const Duration openRouterTimeoutStaging = Duration(seconds: 90);
