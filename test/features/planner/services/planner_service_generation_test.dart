@@ -58,6 +58,7 @@ void main() {
   late FakeSessionRepository sessionRepo;
   late FakePendingActionRepository pendingActionRepo;
   late FakePlanAdherenceOrchestrator planOrchestrator;
+  late FakeAdherenceRepo adherenceRepo;
   late AppLocalizations l10n;
 
   setUp(() {
@@ -68,15 +69,15 @@ void main() {
     sessionRepo = FakeSessionRepository();
     pendingActionRepo = FakePendingActionRepository();
     planOrchestrator = FakePlanAdherenceOrchestrator();
+    adherenceRepo = FakeAdherenceRepo();
     l10n = AppLocalizationsEn();
 
-    final fakeAdherenceRepo = FakeAdherenceRepo();
     planService = PersonalLearningPlanService(
       masteryService: MasteryGraphService(),
       repository: masteryRepo,
       topicRepository: topicRepo,
       planRepository: planRepo,
-      adherenceRepository: fakeAdherenceRepo,
+      adherenceRepository: adherenceRepo,
       roadmapRepository: roadmapRepo,
       l10n: l10n,
     );
@@ -95,7 +96,8 @@ void main() {
       pendingActionRepo: pendingActionRepo,
       planOrchestrator: planOrchestrator,
       planService: planService,
-      adherenceRepo: fakeAdherenceRepo,
+      adherenceRepo: adherenceRepo,
+      planContextRepo: FakePlanContextRepository(),
       syllabusResolver: syllabusResolver,
     );
   });
@@ -748,6 +750,177 @@ void main() {
         (d) => d.date.dateOnly == existingPlan.dailyPlans[2].date.dateOnly,
       );
       expect(completedDay.isCompleted, isTrue);
+    });
+
+    test('rejects a duplicate subject add (mentor tool path)', () async {
+      // The mentor tool builds a SyllabusGoal and calls addSubjectToPlan
+      // directly (no widget guard); pre-fix the same subject was appended
+      // again, doubling its daily hours and duplicating its sliders (#2126).
+      topicRepo.addTopic(Topic(
+        id: 'topic-math',
+        subjectId: 'sub_math',
+        title: 'Algebra',
+        description: '',
+        syllabusText: '',
+      ));
+      masteryRepo.addMasteryState(
+        MasteryState.initial(studentId: 'test-student', topicId: 'topic-math'),
+      );
+
+      final existingResult = await service.generatePlanFromSyllabus(
+        syllabusGoals: const [
+          SyllabusGoal(
+            subjectId: 'sub_math',
+            subjectTitle: 'Math',
+            targetDays: 30,
+            targetHoursPerDay: 2,
+          ),
+        ],
+        daysValue: 30,
+        hoursValue: 2,
+      );
+      expect(existingResult.data, isNotNull);
+      final existingPlan = existingResult.data!;
+      final targetBefore = existingPlan.targetMinutesPerDay;
+
+      final result = await service.addSubjectToPlan(
+        newGoal: const SyllabusGoal(
+          subjectId: 'sub_math',
+          subjectTitle: 'Math',
+          targetDays: 7,
+          targetHoursPerDay: 2,
+        ),
+        existingPlan: existingPlan,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('already part of this plan'));
+
+      // Nothing was persisted: one goal and the original daily target, so
+      // the subject's hours were not doubled.
+      final stored = (await planRepo.loadPlan('test-student')).data!;
+      expect(stored.syllabusGoals, hasLength(1));
+      expect(stored.targetMinutesPerDay, targetBefore);
+    });
+
+    test('keeps a marked rest day target-free and topic-free across a subject add',
+        () async {
+      // A rest day is target-free by definition; merging only the flag would
+      // re-attach it to the regenerated day's study targets and topics (#1472).
+      final existingResult = await service.generatePlanFromSyllabus(
+        syllabusGoals: const [
+          SyllabusGoal(
+            subjectId: 'sub_physics',
+            subjectTitle: 'IB Physics',
+            targetDays: 30,
+            targetHoursPerDay: 2,
+          ),
+        ],
+        daysValue: 30,
+        hoursValue: 2,
+      );
+      expect(existingResult.data, isNotNull);
+      final restDate = existingResult.data!.dailyPlans[5].date;
+
+      final restResult = await service.markRestDay(restDate, l10n: l10n);
+      expect(restResult.isSuccess, isTrue);
+      expect(restResult.data, isTrue);
+      final markedPlan = (await planRepo.loadPlan('test-student')).data!;
+
+      topicRepo.addTopic(Topic(
+        id: 'topic-new',
+        subjectId: 'sub_new',
+        title: 'New Subject',
+        description: '',
+        syllabusText: '',
+      ));
+      masteryRepo.addMasteryState(
+        MasteryState.initial(studentId: 'test-student', topicId: 'topic-new'),
+      );
+
+      final result = await service.addSubjectToPlan(
+        newGoal: const SyllabusGoal(
+          subjectId: 'sub_new',
+          subjectTitle: 'New Subject',
+          targetDays: 90,
+          targetHoursPerDay: 1,
+        ),
+        existingPlan: markedPlan,
+      );
+
+      expect(result.isSuccess, isTrue);
+      final restDay = result.data!.dailyPlans.firstWhere(
+        (d) => d.date.dateOnly == restDate.dateOnly,
+      );
+      expect(restDay.isRestDay, isTrue);
+      expect(restDay.targetMinutes, 0);
+      expect(restDay.targetQuestions, 0);
+      expect(restDay.priorityTopics, isEmpty);
+      expect(restDay.reviewQuestionIds, isEmpty);
+      expect(restDay.stretchGoalQuestionIds, isEmpty);
+      expect(restDay.focus, l10n.planFocusRestAndReview);
+    });
+
+    test('a rest day never produces a low-adherence record after a subject add',
+        () async {
+      // recordDailyAdherence does not exclude rest days: it scores the day
+      // against the stored targets. With the rest-day shape preserved the
+      // targets are 0/0, which scores 1.0 instead of penalizing the student.
+      final existingResult = await service.generatePlanFromSyllabus(
+        syllabusGoals: const [
+          SyllabusGoal(
+            subjectId: 'sub_physics',
+            subjectTitle: 'IB Physics',
+            targetDays: 30,
+            targetHoursPerDay: 2,
+          ),
+        ],
+        daysValue: 30,
+        hoursValue: 2,
+      );
+      expect(existingResult.data, isNotNull);
+
+      // Today is day 1, so the adherence record below targets this rest day.
+      final restResult = await service.markRestDay(DateTime.now(), l10n: l10n);
+      expect(restResult.isSuccess, isTrue);
+      expect(restResult.data, isTrue);
+      final markedPlan = (await planRepo.loadPlan('test-student')).data!;
+
+      topicRepo.addTopic(Topic(
+        id: 'topic-new',
+        subjectId: 'sub_new',
+        title: 'New Subject',
+        description: '',
+        syllabusText: '',
+      ));
+      masteryRepo.addMasteryState(
+        MasteryState.initial(studentId: 'test-student', topicId: 'topic-new'),
+      );
+
+      final addResult = await service.addSubjectToPlan(
+        newGoal: const SyllabusGoal(
+          subjectId: 'sub_new',
+          subjectTitle: 'New Subject',
+          targetDays: 90,
+          targetHoursPerDay: 1,
+        ),
+        existingPlan: markedPlan,
+      );
+      expect(addResult.isSuccess, isTrue);
+
+      final adherenceResult = await planService.recordDailyAdherence(
+        studentId: 'test-student',
+        actualQuestions: 3,
+        actualMinutes: 5,
+      );
+      expect(adherenceResult.isSuccess, isTrue);
+
+      final records =
+          (await adherenceRepo.getByStudent('test-student')).data!;
+      expect(records, hasLength(1));
+      expect(records.single.plannedQuestions, 0);
+      expect(records.single.plannedMinutes, 0);
+      expect(records.single.adherenceScore, 1.0);
     });
   });
 

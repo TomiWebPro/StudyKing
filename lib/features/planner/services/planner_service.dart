@@ -479,10 +479,25 @@ class PlannerService {
     required PersonalLearningPlan existingPlan,
   }) async {
     try {
+      final existingGoals = existingPlan.syllabusGoals;
+      // The planner widget guards duplicates, but the mentor tool path
+      // (add_subject_to_plan -> onAddSubject -> here) does not: appending the
+      // same subject twice doubles its daily hours and duplicates its sliders
+      // (#2126). Reject before touching any storage; hours for an existing
+      // subject are changed through updateSyllabusGoalHours instead.
+      if (existingGoals.any((g) => g.subjectId == newGoal.subjectId)) {
+        _logger.w(
+          'addSubjectToPlan rejected duplicate subject ${newGoal.subjectId}; '
+          'already part of plan ${existingPlan.planId}',
+        );
+        return Result.failure(
+          'Subject ${newGoal.subjectId} is already part of this plan',
+        );
+      }
+
       await planRepo.init();
       await roadmapRepo.init();
-      
-      final existingGoals = existingPlan.syllabusGoals;
+
       final combinedGoals = [...existingGoals, newGoal];
       final dims = PlannerService.computeSyllabusDimensions(combinedGoals);
 
@@ -576,33 +591,48 @@ class PlannerService {
   /// calendar dates, so a monthly subject-add does not silently reset the
   /// rest days and completion state already chosen by the student.
   ///
+  /// A rest day is kept target-free and topic-free: `markRestDay` writes zero
+  /// targets with the rest focus, and `recordDailyAdherence` does not exclude
+  /// rest days, so merging only the flag onto a regenerated day would score it
+  /// against real study targets (#1472).
+  ///
   /// Only matching calendar dates are touched; the regenerated plan's
-  /// freshly-derived topics/exercises for the added subject are preserved.
-  /// Days the student left untouched (no rest-day, not completed) are passed
-  /// through unchanged.
+  /// freshly-derived topics/exercises for the added subject are preserved on
+  /// every other day. Days the student left untouched (no rest-day, not
+  /// completed) are passed through unchanged.
   List<DailyPlan> _mergeDailyPlanState(
     List<DailyPlan> previous,
     List<DailyPlan> regenerated,
   ) {
     if (previous.isEmpty) return regenerated;
 
-    final stateByDate = <DateTime, ({bool isRestDay, bool isCompleted})>{};
-    for (final d in previous) {
-      stateByDate[d.date.dateOnly] = (
-        isRestDay: d.isRestDay,
-        isCompleted: d.isCompleted,
-      );
-    }
-    if (stateByDate.isEmpty) return regenerated;
+    final previousByDate = <DateTime, DailyPlan>{
+      for (final d in previous) d.date.dateOnly: d,
+    };
 
     return regenerated.map((d) {
-      final prev = stateByDate[d.date.dateOnly];
+      final prev = previousByDate[d.date.dateOnly];
       if (prev == null) return d;
-      if (!prev.isRestDay && !prev.isCompleted) return d;
-      return d.copyWith(
-        isRestDay: prev.isRestDay,
-        isCompleted: prev.isCompleted,
-      );
+      if (prev.isRestDay) {
+        // Rebuild the rest-day shape from the regenerated day (keeping its
+        // date/day number) instead of copying the flag alone: 0 targets,
+        // empty topic/review lists and the rest focus keep the day out of
+        // adherence scoring while preserving the student's completion state.
+        return DailyPlan(
+          date: d.date,
+          dayNumber: d.dayNumber,
+          priorityTopics: const <PlannedTopic>[],
+          reviewQuestionIds: const <String>[],
+          stretchGoalQuestionIds: const <String>[],
+          targetQuestions: 0,
+          targetMinutes: 0,
+          focus: prev.focus,
+          isRestDay: true,
+          isCompleted: prev.isCompleted,
+        );
+      }
+      if (!prev.isCompleted) return d;
+      return d.copyWith(isCompleted: prev.isCompleted);
     }).toList();
   }
 
