@@ -104,11 +104,10 @@ class _GatedSpacedRepetitionService extends _FakeSpacedRepetitionService {
 
   _GatedSpacedRepetitionService(this.gate, this._questions) : super(_questions);
 
-  @override
-  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
-      List<String> subjectIds) async {
-    throw Exception('SR unavailable');
-  }
+  // Due counts come from the base fake (one due question for s1): the
+  // Spaced Repetition hub button is disabled when no subject has due
+  // reviews, so throwing here would make the double-tap latch test
+  // vacuous. The #2708 error path has its own throwing fake.
 
   @override
   Future<Result<List<Question>>> getPracticeQuestions(String subjectId) async {
