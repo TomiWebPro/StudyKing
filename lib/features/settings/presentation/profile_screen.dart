@@ -10,6 +10,7 @@ import 'package:studyking/core/errors/result.dart' show Result;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
 import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
 import '../data/models/user_profile_model.dart';
+import 'llm_config_reset.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../core/utils/logger.dart';
 import '../../../../core/utils/string_extensions.dart';
@@ -631,6 +632,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 }
               }
               if (!context.mounted) return;
+              // Drop the in-memory LLM configuration too: the purge above
+              // deleted the keys from storage, and llmServiceProvider would
+              // otherwise keep serving them until restart (#1375).
+              resetLlmConfig(ref);
               Navigator.of(context).pop();
               if (!context.mounted) return;
               ScaffoldMessenger.of(context).showSnackBar(
