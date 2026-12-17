@@ -532,6 +532,22 @@ void main() {
       final result = await repo.deleteByStudent('student-1');
       expect(result.isFailure, isTrue);
     });
+
+    test('deleteByStudent restores records after a mid-way delete failure',
+        () async {
+      final repo = PlanAdherenceRepository();
+      final box = _PartiallyDeletingAdherenceBox([
+        createTestAdherence(id: 'a1', studentId: 'student-1'),
+        createTestAdherence(id: 'a2', studentId: 'student-1'),
+      ]);
+      repo.attachBox(box);
+
+      final result = await repo.deleteByStudent('student-1');
+
+      expect(result.isFailure, isTrue);
+      // Nothing may be erased: the failed batch is rolled back.
+      expect(box.storedIds, containsAll(['a1', 'a2']));
+    });
   });
 
   group('PlanAdherenceRepository (init with real Hive)', () {
@@ -844,7 +860,7 @@ class _ThrowingAdherenceBox implements Box<PlanAdherenceModel> {
   }
 }
 
-/// A box whose reads work but whose [delete] throws, to verify that
+/// A box whose reads work but whose [deleteAll] throws, to verify that
 /// [PlanAdherenceRepository.deleteByStudent] propagates a failed
 /// delete instead of masking it as success.
 class _DeleteFailingAdherenceBox implements Box<PlanAdherenceModel> {
@@ -853,11 +869,41 @@ class _DeleteFailingAdherenceBox implements Box<PlanAdherenceModel> {
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
-    if (invocation.memberName == #delete) {
+    if (invocation.memberName == #deleteAll) {
       throw Exception('Simulated Hive delete error');
     }
     if (invocation.memberName == #values) {
       return <PlanAdherenceModel>[model];
+    }
+    if (invocation.memberName == #isOpen) return true;
+    return null;
+  }
+}
+
+/// A box that deletes the first key of a batch and then throws, simulating a
+/// non-transactional target, plus working reads and restores.
+class _PartiallyDeletingAdherenceBox implements Box<PlanAdherenceModel> {
+  _PartiallyDeletingAdherenceBox(Iterable<PlanAdherenceModel> models)
+      : _storage = {for (final model in models) model.id: model};
+
+  final Map<String, PlanAdherenceModel> _storage;
+
+  Iterable<String> get storedIds => _storage.keys;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    if (invocation.memberName == #isOpen) return true;
+    if (invocation.memberName == #values) return _storage.values;
+    if (invocation.memberName == #deleteAll) {
+      final keys = invocation.positionalArguments.first as Iterable;
+      _storage.remove(keys.first);
+      throw Exception('Simulated partial Hive delete error');
+    }
+    if (invocation.memberName == #put) {
+      final key = invocation.positionalArguments[0] as String;
+      final value = invocation.positionalArguments[1] as PlanAdherenceModel;
+      _storage[key] = value;
+      return Future.value();
     }
     return null;
   }

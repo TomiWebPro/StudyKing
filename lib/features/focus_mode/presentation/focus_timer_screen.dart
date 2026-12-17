@@ -91,7 +91,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   int _lastMidSessionCapCheckMs = 0;
   bool _starting = false;
+  bool _cancelling = false;
   bool _capDialogOpen = false;
+  bool _hubLaunching = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -148,8 +150,17 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           studentId = await ref.read(studentIdProvider.future);
         }
         final lastSessionResult = await focusSessionRepo.getLatest(studentId);
-        if (lastSessionResult.isSuccess && lastSessionResult.data != null) {
-          _lastFocusSession = lastSessionResult.data;
+        if (lastSessionResult.isSuccess) {
+          final latest = lastSessionResult.data!;
+          if (latest.isPartial) {
+            // Some stored sessions could not be decoded, so resuming the
+            // latest readable one may skip the true latest (#2622).
+            _logger.w(
+              'Some focus sessions could not be decoded; the resumed session '
+              'may not be the latest: ${latest.failedKeys.join(', ')}',
+            );
+          }
+          _lastFocusSession = latest.data;
         }
       } catch (e) {
         _logger.w('Failed to load persisted focus session', e);
@@ -498,15 +509,40 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     if (mounted) setState(() {});
     try {
       if (!await _confirmDailyCapAllowsStart()) return;
+      // The route may be gone by now (back during the cap reads): starting
+      // a session would leave it ticking with no UI (#2377).
+      if (!mounted) return;
 
+      final effectiveSubjectId = _selectedSubjectId.isNotEmpty
+          ? _selectedSubjectId
+          : widget.preselectedSubjectId;
+      // The preselected topic belongs to the preselected subject; once the
+      // user picks another subject it must not be attached to the session
+      // (#2385).
+      final topicId = widget.preselectedTopicId != null &&
+              effectiveSubjectId == widget.preselectedSubjectId
+          ? widget.preselectedTopicId
+          : null;
       final result = await _service.startSession(
         plannedDurationMinutes: _selectedMinutes,
         type: SessionType.focus,
-        subjectId: _selectedSubjectId.isNotEmpty
-            ? _selectedSubjectId
-            : widget.preselectedSubjectId,
-        topicId: widget.preselectedTopicId,
+        subjectId: effectiveSubjectId,
+        topicId: topicId,
       );
+      if (!mounted) {
+        // The screen was popped while startSession was in flight; the
+        // service already owns a ticking session, so cancel it (#2377).
+        if (_service.hasActiveSession) {
+          final cancelResult = await _service.cancelSession();
+          if (cancelResult.isFailure) {
+            _logger.w(
+              'Failed to cancel session started after the focus screen was popped',
+              cancelResult.error,
+            );
+          }
+        }
+        return;
+      }
       if (result.isFailure) {
         _logger.w('Failed to start focus session', result.error);
         if (mounted) {
@@ -564,8 +600,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     _loadDueCounts();
   }
 
-  void _startWeakAreasPractice() async {
-    if (_subjects.isEmpty) return;
+  Future<void> _startWeakAreasPractice() async {
+    if (_hubLaunching || _subjects.isEmpty) return;
+    // Synchronous latch: both hub launchers await mastery/question reads
+    // before pushing, and a double tap would otherwise stack duplicate
+    // practice routes (#2386).
+    _hubLaunching = true;
+    if (mounted) setState(() {});
     final l10n = AppLocalizations.of(context)!;
     var studentId = ref.read(studentIdValueProvider);
     try {
@@ -623,10 +664,16 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           SnackBar(content: Text(l10n.noWeakAreasFound)),
         );
       }
+    } finally {
+      _hubLaunching = false;
+      if (mounted) setState(() {});
     }
   }
 
-  void _startSpacedRepetition(Subject subject) async {
+  Future<void> _startSpacedRepetition(Subject subject) async {
+    if (_hubLaunching) return;
+    _hubLaunching = true;
+    if (mounted) setState(() {});
     final l10n = AppLocalizations.of(context)!;
     final srService = ref.read(spacedRepetitionServiceProvider);
     try {
@@ -656,6 +703,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           SnackBar(content: Text(l10n.noQuestionsAvailable)),
         );
       }
+    } finally {
+      _hubLaunching = false;
+      if (mounted) setState(() {});
     }
   }
 
@@ -669,6 +719,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   }
 
   Future<bool> _onWillPop() async {
+    // A start is in flight: block the pop instead of tearing the screen
+    // down while the session is being created (#2377).
+    if (_starting) return false;
     if (!_service.hasActiveSession) return true;
     final l10n = AppLocalizations.of(context)!;
     final result = await showDialog<bool>(
@@ -743,7 +796,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     }
 
     return PopScope(
-      canPop: !_service.hasActiveSession,
+      // An in-flight start must not be popped: startSession would keep
+      // ticking with no UI behind the route (#2377).
+      canPop: !_starting && !_service.hasActiveSession,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
         final navigator = Navigator.of(context);
@@ -920,8 +975,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   ),
                 ),
                 Semantics(
-                  button: true,
-                  label: _studyMode ? l10n.focusMode : l10n.practice,
+                  // Announce the mode shown in the header; the old label
+                  // was swapped, and the extra button flag duplicated the
+                  // Switch's own toggle semantics (#2161).
+                  label: _studyMode ? l10n.practice : l10n.focus,
                   child: Switch(
                     value: _studyMode,
                     onChanged: (_service.hasActiveSession || _inBreak)
@@ -1059,7 +1116,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           children: [
             Expanded(
               child: OutlinedButton.icon(
-                onPressed: _subjects.any((s) => (_dueCounts[s.id] ?? 0) > 0)
+                onPressed: !_hubLaunching && _subjects.any((s) => (_dueCounts[s.id] ?? 0) > 0)
                     ? () => _startSpacedRepetition(_subjects.firstWhere((s) => (_dueCounts[s.id] ?? 0) > 0))
                     : null,
                 icon: const Icon(Icons.replay, size: 18),
@@ -1069,7 +1126,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
             const SizedBox(width: 8),
             Expanded(
               child: OutlinedButton.icon(
-                onPressed: _subjects.isNotEmpty ? _startWeakAreasPractice : null,
+                onPressed: !_hubLaunching && _subjects.isNotEmpty ? _startWeakAreasPractice : null,
                 icon: const Icon(Icons.psychology_outlined, size: 18),
                 label: Text(l10n.weakAreas, style: const TextStyle(fontSize: 13)),
               ),
@@ -1458,21 +1515,33 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   );
                 }
               },
-              onCancel: () async {
-                final result = await _service.cancelSession();
-                if (!mounted) return;
-                if (result.isFailure) {
-                  final cancelL10n = AppLocalizations.of(context)!;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                        content: Text(cancelL10n
-                            .failedToSaveSession(result.error ?? ''))),
-                  );
-                  return;
-                }
-                setState(() {});
-                _loadStats();
-              },
+              onCancel: _cancelling
+                  ? null
+                  : () async {
+                      // Synchronous latch: a second tap before the rebuild
+                      // must not re-enter while the cancel save is in
+                      // flight (#2012).
+                      if (_cancelling) return;
+                      setState(() => _cancelling = true);
+                      try {
+                        final result = await _service.cancelSession();
+                        if (!mounted) return;
+                        if (result.isFailure) {
+                          final cancelL10n = AppLocalizations.of(context)!;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                                content: Text(cancelL10n.failedToSaveSession(
+                                    result.error ?? ''))),
+                          );
+                          return;
+                        }
+                        setState(() {});
+                        _loadStats();
+                      } finally {
+                        _cancelling = false;
+                        if (mounted) setState(() {});
+                      }
+                    },
             ),
           ],
         ),
@@ -1482,6 +1551,15 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   Widget _buildInlinePracticeView(ThemeData theme, ColorScheme cs, AppLocalizations l10n) {
     final subject = _inlinePracticeSubject;
+    // Lesson practice (#2638): the preselected topic only narrows the
+    // practice when the practiced subject is the one the lesson
+    // preselected. Passing it for any other subject would silently serve
+    // questions from an unrelated topic.
+    final topicId = widget.preselectedTopicId != null &&
+            subject != null &&
+            subject.id == widget.preselectedSubjectId
+        ? widget.preselectedTopicId
+        : null;
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -1517,6 +1595,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 physics: const AlwaysScrollableScrollPhysics(),
                 child: InlinePracticeWidget(
                   subjectId: subject?.id,
+                  topicId: topicId,
                   questionCount: _inlinePracticeQuestionCount,
                   sessionType: _sessionType,
                   onComplete: _onInlinePracticeComplete,

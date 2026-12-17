@@ -1937,4 +1937,132 @@ void main() {
       expect(text.split('\n'), ['x', 'y'], reason: text);
     });
   });
+
+  // --- #2584/#2585/#2586/#2588/#2589: office/HTML format edge cases. ---
+  group('DocumentExtractor format edge cases', () {
+    Future<String> extractOffice(
+      String fileName,
+      Map<String, String> parts,
+    ) async {
+      final archive = Archive();
+      parts.forEach((name, content) {
+        archive.addFile(
+          ArchiveFile(name, utf8.encode(content).length, utf8.encode(content)),
+        );
+      });
+      final dir = await Directory.systemTemp.createTemp('sk_formats');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/$fileName';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        return result.text;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    String docxDocument(String bodyXml) =>
+        '<w:document xmlns:w="w" xmlns:r="r">'
+        '<w:body>$bodyXml</w:body></w:document>';
+
+    test('ignores tab-stop definitions in w:pPr (#2584)', () async {
+      final text = await extractOffice('tabs.docx', {
+        'word/document.xml': docxDocument(
+          '<w:p><w:r><w:t>Intro</w:t></w:r></w:p>'
+          '<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr>'
+          '<w:r><w:t>Hello</w:t></w:r></w:p>',
+        ),
+      });
+
+      expect(text, 'Intro\nHello');
+    });
+
+    test('renders w:altChunk HTML parts (#2585)', () async {
+      final text = await extractOffice('altchunk.docx', {
+        'word/document.xml': docxDocument('<w:altChunk r:id="htmlChunk"/>'),
+        'word/_rels/document.xml.rels':
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="htmlChunk" Type="aFChunk" '
+                'Target="afchunk1.html"/>'
+                '</Relationships>',
+        'word/afchunk1.html': '<html><body><p>ChunkText</p></body></html>',
+      });
+
+      expect(text, contains('ChunkText'));
+      expect('ChunkText'.allMatches(text).length, 1, reason: text);
+    });
+
+    test('renders w:altChunk RTF parts (#2585)', () async {
+      final text = await extractOffice('altchunk-rtf.docx', {
+        'word/document.xml': docxDocument('<w:altChunk r:id="rtfChunk"/>'),
+        'word/_rels/document.xml.rels':
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rtfChunk" Type="aFChunk" '
+                'Target="afchunk2.rtf"/>'
+                '</Relationships>',
+        'word/afchunk2.rtf': r'{\rtf1\ansi RtfChunkText\par}',
+      });
+
+      expect(text, contains('RtfChunkText'));
+    });
+
+    test('keeps figcaption text (#2586)', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><figure><img src="x">'
+        '<figcaption>Growth curve</figcaption></figure></body></html>',
+      );
+
+      expect(text, 'Growth curve');
+    });
+
+    test('keeps ODT columns aligned after a covered cell (#2588)', () async {
+      final text = await extractOffice('covered.odt', {
+        'content.xml':
+            '<office:document-content xmlns:office="urn:o" '
+                'xmlns:text="urn:t" xmlns:table="urn:tbl">'
+                '<office:text><table:table>'
+                '<table:table-row>'
+                '<table:table-cell><text:p>Name</text:p></table:table-cell>'
+                '<table:table-cell table:number-columns-spanned="2">'
+                '<text:p>Score</text:p></table:table-cell>'
+                '<table:covered-table-cell/>'
+                '</table:table-row>'
+                '<table:table-row>'
+                '<table:table-cell><text:p>Ann</text:p></table:table-cell>'
+                '<table:table-cell><text:p>Math</text:p></table:table-cell>'
+                '<table:table-cell><text:p>90</text:p></table:table-cell>'
+                '</table:table-row>'
+                '</table:table></office:text></office:document-content>',
+      });
+
+      final rows = text.split('\n').where((l) => l.startsWith('|')).toList();
+      expect(rows.length, 3, reason: text);
+      expect(rows[0].split('|').length, rows[2].split('|').length,
+          reason: text);
+      expect(rows[2], contains('Math'));
+      expect(rows[2], contains('90'));
+    });
+
+    test('pads DOCX cells by w:gridSpan (#2589)', () async {
+      final text = await extractOffice('span.docx', {
+        'word/document.xml': docxDocument(
+          '<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr>'
+          '<w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc>'
+          '<w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
+        ),
+      });
+
+      expect(text.split('\n').first.trim(), '| A |  | B |');
+    });
+  });
 }

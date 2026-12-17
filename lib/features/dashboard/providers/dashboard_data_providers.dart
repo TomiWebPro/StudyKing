@@ -339,7 +339,16 @@ final dashboardLastFocusSessionProvider =
   try {
     final repo = await ref.watch(focusSessionRepositoryProvider.future);
     final result = await repo.getLatest(studentId);
-    return result.data;
+    if (result.isFailure) return null;
+    final latest = result.data!;
+    if (latest.isPartial) {
+      // The latest session may be among the undecoded records (#2622).
+      _dashboardLogger.w(
+        'Some focus sessions could not be decoded; the latest focus session '
+        'may be missing: ${latest.failedKeys.join(', ')}',
+      );
+    }
+    return latest.data;
   } catch (e) {
     _dashboardLogger.w('Failed to load last focus session', e);
     return null;

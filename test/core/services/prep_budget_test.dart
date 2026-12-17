@@ -278,6 +278,83 @@ void main() {
       );
       expect(service.canSpend(PrepCategory.background, 10), isFalse);
     });
+
+    // #1933: canSpend reads recorded spend only, so two concurrent prep tasks
+    // could both pass the cap check before either recorded its usage.
+    // tryReserve holds the estimate in a ledger shared by every service
+    // metering the same LlmUsageMeter.
+    test('two services on one meter cannot both reserve past the cap (#1933)',
+        () {
+      final meter = LlmUsageMeter();
+      meter.recordUsage(
+        id: 'spent',
+        feature: 'prep',
+        modelId: 'gpt-4',
+        inputTokens: 40000,
+        outputTokens: 0,
+        taskType: 'background',
+      );
+      // Two separately constructed services (idle queue + mentor tool) over
+      // the same meter and the same 50k background cap.
+      final serviceA = PrepBudgetService(meter: meter);
+      final serviceB = PrepBudgetService(meter: meter);
+
+      expect(serviceA.canSpend(PrepCategory.background, 8000), isTrue);
+      expect(serviceB.canSpend(PrepCategory.background, 8000), isTrue,
+          reason: 'both pass the check when neither has reserved yet');
+
+      final first = serviceA.tryReserve(PrepCategory.background, 8000);
+      expect(first, isNotNull);
+
+      // The second concurrent task now sees the first one's in-flight
+      // estimate as spent: at most one of them runs.
+      expect(serviceB.tryReserve(PrepCategory.background, 8000), isNull);
+      expect(serviceB.canSpend(PrepCategory.background, 8000), isFalse);
+      expect(serviceB.remainingFor(PrepCategory.background), 2000);
+
+      // Releasing the lease returns the tokens: sequential tasks unaffected.
+      first!.release();
+      expect(serviceB.canSpend(PrepCategory.background, 8000), isTrue);
+      final second = serviceB.tryReserve(PrepCategory.background, 8000);
+      expect(second, isNotNull);
+      second!.release();
+      expect(serviceB.canSpend(PrepCategory.background, 8000), isTrue);
+    });
+
+    test('releasing a reservation is idempotent (#1933)', () {
+      final meter = LlmUsageMeter();
+      final service = PrepBudgetService(meter: meter);
+      final lease = service.tryReserve(PrepCategory.embeddings, 1000)!;
+
+      expect(service.reservations.reservedFor('embeddings'), 1000);
+      lease.release();
+      lease.release();
+      expect(service.reservations.reservedFor('embeddings'), 0);
+      expect(lease.isReleased, isTrue);
+    });
+
+    test('reservations from one service block an independent budget instance '
+        'sharing the meter (#1933)', () {
+      final meter = LlmUsageMeter();
+      meter.recordUsage(
+        id: 'spent',
+        feature: 'prep',
+        modelId: 'gpt-4',
+        inputTokens: 160000,
+        outputTokens: 0,
+        taskType: 'pdf_ingestion',
+      );
+      // Two PDF ingestions of 30k each against a 200k cap with 160k spent:
+      // both used to pass. Separate budgets, one meter.
+      final ingestion = PrepBudgetService(meter: meter);
+      final idle = PrepBudgetService(meter: meter);
+
+      final first = ingestion.tryReserve(PrepCategory.pdfIngestion, 30000);
+      expect(first, isNotNull);
+      expect(idle.tryReserve(PrepCategory.pdfIngestion, 30000), isNull);
+      first!.release();
+      expect(idle.tryReserve(PrepCategory.pdfIngestion, 30000), isNotNull);
+    });
   });
 
   // Issue #893: caps are rolling-window amounts — spend older than the

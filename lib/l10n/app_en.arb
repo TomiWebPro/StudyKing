@@ -3,6 +3,10 @@
   "@lessonsLoadFailed": {
     "description": "Could not load lessons."
   },
+  "topicsLoadFailed": "Could not load topics.",
+  "@topicsLoadFailed": {
+    "description": "Could not load topics."
+  },
   "lessonStatusesLoadFailed": "Could not load lesson progress.",
   "@lessonStatusesLoadFailed": {
     "description": "Could not load lesson progress."
@@ -1109,6 +1113,37 @@
   "importSuccess": "Data restored successfully",
   "@importSuccess": {
     "description": "Snackbar message when data restore succeeds"
+  },
+  "importRestoredRecords": "{count,plural,=1{1 record restored} other{{count} records restored}}",
+  "@importRestoredRecords": {
+    "description": "How many backup records were actually written during restore",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "importSkippedRecords": "{count,plural,=1{1 record skipped} other{{count} records skipped}}",
+  "@importSkippedRecords": {
+    "description": "How many backup records merge restore left untouched because their key already existed",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "importNothingRestored": "Nothing was restored: every selected record was skipped.",
+  "@importNothingRestored": {
+    "description": "Shown instead of the success dialog when a restore applied no records"
+  },
+  "clearStudyDataFailed": "Could not clear study data: {error}",
+  "@clearStudyDataFailed": {
+    "description": "Shown when clearing study data failed, with the boxes that could not be recovered",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
   },
   "importFailed": "Failed to restore data",
   "@importFailed": {
@@ -2513,6 +2548,14 @@
   "performanceMetrics": "Performance Metrics",
   "@performanceMetrics": {
     "description": "Section header for performance metrics"
+  },
+  "studyTimeBySubject": "Study Time by Subject",
+  "@studyTimeBySubject": {
+    "description": "Section header for per-subject study time breakdown"
+  },
+  "noStudyTimeRecorded": "No study time recorded yet",
+  "@noStudyTimeRecorded": {
+    "description": "Empty state for the per-subject study time breakdown"
   },
   "daysCount": "{count, plural, =1{1 day} other{{count} days}}",
   "@daysCount": {
@@ -6038,6 +6081,18 @@
       }
     }
   },
+  "lessonDateTime": "{date}, {time}",
+  "@lessonDateTime": {
+    "description": "Date and time of a lesson row, shared by upcoming and missed lessons",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "practiceModeWithSubject": "{mode} - {subject}",
   "@practiceModeWithSubject": {
     "description": "AppBar title combining practice mode and subject name",
@@ -6080,6 +6135,15 @@
     "description": "Error message when backup export fails with details",
     "placeholders": {
       "error": {
+        "type": "String"
+      }
+    }
+  },
+  "backupPartialWarning": "These data sections could not be opened and will be missing from this backup: {boxes}. Export anyway?",
+  "@backupPartialWarning": {
+    "description": "Warning shown before exporting a backup that skipped unopened data boxes",
+    "placeholders": {
+      "boxes": {
         "type": "String"
       }
     }
@@ -7655,6 +7719,17 @@
     "description": "Error message when dependency update fails",
     "placeholders": {
       "error": { "type": "String" }
+    }
+  },
+  "dependencyCycleBlocked": "Cannot save: this would create a circular dependency.",
+  "@dependencyCycleBlocked": {
+    "description": "Snackbar shown when a dependency edit would close a prerequisite cycle"
+  },
+  "prerequisiteCycleHidden": "{count, plural, =1{1 topic is hidden because it already depends on this topic.} other{{count} topics are hidden because they already depend on this topic.}}",
+  "@prerequisiteCycleHidden": {
+    "description": "Explains why some topics cannot be picked as prerequisites",
+    "placeholders": {
+      "count": { "type": "int" }
     }
   },
   "deleteTopicTitle": "Delete Topic",

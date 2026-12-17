@@ -109,7 +109,15 @@ class LlmUsageMeter extends ChangeNotifier {
     _records.clear();
     for (final entry in box.values) {
       if (entry is Map) {
-        _records.add(LlmUsageRecord.fromJson(Map<String, dynamic>.from(entry)));
+        // One malformed persisted record must never abort the whole restore:
+        // init() is fire-and-forget, and the next save rewrites the box from
+        // the (then partial) list, permanently deleting the remaining
+        // history (#2145).
+        try {
+          _records.add(LlmUsageRecord.fromJson(Map<String, dynamic>.from(entry)));
+        } catch (e) {
+          _logger.w('Skipping corrupt usage record', e);
+        }
       }
     }
     _notifyListeners();

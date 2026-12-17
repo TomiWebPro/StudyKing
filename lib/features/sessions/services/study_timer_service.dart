@@ -24,6 +24,7 @@ class StudyTimerService {
   int _elapsedMs = 0;
   bool _isPaused = false;
   Future<Result<Session>>? _completingFuture;
+  Future<Result<Session>>? _cancellingFuture;
   final List<void Function(Session)> _onSessionComplete = [];
   final List<void Function(int elapsedMs)> _onTick = [];
   DateTime? _lastTickTime;
@@ -274,6 +275,10 @@ class StudyTimerService {
   /// guard is cleared when that future settles, so a later retry
   /// after a failed save starts a fresh completion.
   Future<Result<Session>> completeSession() {
+    // A cancellation already owns the session: join it instead of
+    // persisting a second copy of the same session (#2012).
+    final cancelling = _cancellingFuture;
+    if (cancelling != null) return cancelling;
     final inFlight = _completingFuture;
     if (inFlight != null) return inFlight;
     if (_currentSession == null) {
@@ -401,31 +406,71 @@ class StudyTimerService {
     return Result.success(completed);
   }
 
-  Future<Result<Session>> cancelSession() async {
+  /// Cancels the active session exactly once, however many callers race
+  /// here (double-tapped End button, exit dialog, start of a new session).
+  ///
+  /// Overlapping calls coalesce onto one in-flight future, mirroring
+  /// [completeSession]. A completion already in flight owns the session,
+  /// so cancel joins it rather than racing a second save on the same key.
+  /// The guard is cleared when the future settles, so a failed save can
+  /// be retried.
+  Future<Result<Session>> cancelSession() {
+    final inFlight = _cancellingFuture;
+    if (inFlight != null) return inFlight;
+    final completing = _completingFuture;
+    if (completing != null) return completing;
     if (_currentSession == null) {
+      return Future<Result<Session>>.value(
+        Result.failure('No_active_session'),
+      );
+    }
+    late final Future<Result<Session>> future;
+    future = _cancelSession().whenComplete(() {
+      if (identical(_cancellingFuture, future)) {
+        _cancellingFuture = null;
+      }
+    });
+    _cancellingFuture = future;
+    return future;
+  }
+
+  Future<Result<Session>> _cancelSession() async {
+    // Capture the session before awaiting: never dereference
+    // `_currentSession!` after the save, it may already be cleared.
+    final session = _currentSession;
+    if (session == null) {
       return Result.failure('No_active_session');
     }
 
     _timer?.cancel();
     final now = _clock.now();
-    _currentSession = _currentSession!.copyWith(
+    final cancelled = session.copyWith(
       endTime: now,
       actualDurationMs: _elapsedMs,
       completed: false,
       status: SessionStatus.cancelled,
     );
+    _currentSession = cancelled;
 
-    final saveResult =
-        await _repository.save(_currentSession!.id, _currentSession!);
+    final Result<void> saveResult;
+    try {
+      saveResult = await _repository.save(cancelled.id, cancelled);
+    } catch (e) {
+      _logger.w('Failed to persist cancelled session', e);
+      return Result.failure(e.toString());
+    }
     if (saveResult.isFailure) {
       _logger.w('Failed to persist cancelled session', saveResult.error);
       return Result.failure(saveResult.error);
     }
 
-    final cancelled = _currentSession!;
-    _currentSession = null;
-    _elapsedMs = 0;
-    _isPaused = false;
+    // A newer session may have replaced this one while the save was in
+    // flight; never clobber it with the stale snapshot.
+    if (identical(_currentSession, cancelled)) {
+      _currentSession = null;
+      _elapsedMs = 0;
+      _isPaused = false;
+    }
 
     _logger.i('Session cancelled: ${cancelled.id}');
     return Result.success(cancelled);

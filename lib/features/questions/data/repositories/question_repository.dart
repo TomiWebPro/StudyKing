@@ -178,12 +178,23 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
   /// Returns the variant family of [questionId]: the question itself plus every
   /// other question that links to it via [Question.variantIds] or shares its
   /// [Question.variantGroupId].
+  ///
+  /// A failed read propagates its original error; `Question_not_found` is only
+  /// reported when the read succeeded and the question genuinely does not
+  /// exist.
   Future<Result<List<Question>>> getVariantFamily(String questionId) async {
     try {
       if (!isOpen) {
         return Result.failure('Question_bank_not_open');
       }
       final baseResult = await get(questionId);
+      if (baseResult.isFailure) {
+        _logger.w(
+          'getVariantFamily failed to read question $questionId',
+          baseResult.error,
+        );
+        return Result.failure(baseResult.error);
+      }
       final base = baseResult.data;
       if (base == null) {
         return Result.failure('Question_not_found: $questionId');

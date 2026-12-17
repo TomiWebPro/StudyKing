@@ -141,14 +141,27 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
   Future<Result<void>> deleteByStudent(String studentId) async {
     try {
       final metrics = filterBy((m) => m.studentId, studentId);
-      for (final m in metrics) {
-        final result = await super.delete(m.id);
-        if (result.isFailure) {
-          _logger.w('Failed to delete plan adherence ${m.id}', result.error);
-          return result;
+      if (metrics.isEmpty) return Result.success(null);
+      try {
+        // One box transaction: Hive commits every frame or none, so a
+        // failure cannot leave half the student's history erased.
+        await box.deleteAll(metrics.map((m) => m.id));
+        return Result.success(null);
+      } catch (e) {
+        // Defensive rollback for boxes that apply part of a batch before
+        // throwing: put the records we know about back.
+        for (final metric in metrics) {
+          final restore = await put(metric.id, metric);
+          if (restore.isFailure) {
+            _logger.w(
+              'Failed to restore plan adherence ${metric.id} after a '
+              'failed batch delete',
+              restore.error,
+            );
+          }
         }
+        rethrow;
       }
-      return Result.success(null);
     } catch (e) {
       _logger.w(
           'Failed to delete plan adherence records for $studentId', e);

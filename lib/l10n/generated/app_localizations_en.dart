@@ -12,6 +12,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get lessonsLoadFailed => 'Could not load lessons.';
 
   @override
+  String get topicsLoadFailed => 'Could not load topics.';
+
+  @override
   String get lessonStatusesLoadFailed => 'Could not load lesson progress.';
 
   @override
@@ -930,6 +933,37 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get importSuccess => 'Data restored successfully';
+
+  @override
+  String importRestoredRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count records restored',
+      one: '1 record restored',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String importSkippedRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count records skipped',
+      one: '1 record skipped',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get importNothingRestored =>
+      'Nothing was restored: every selected record was skipped.';
+
+  @override
+  String clearStudyDataFailed(String error) {
+    return 'Could not clear study data: $error';
+  }
 
   @override
   String get importFailed => 'Failed to restore data';
@@ -1951,6 +1985,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get performanceMetrics => 'Performance Metrics';
+
+  @override
+  String get studyTimeBySubject => 'Study Time by Subject';
+
+  @override
+  String get noStudyTimeRecorded => 'No study time recorded yet';
 
   @override
   String daysCount(int count) {
@@ -4601,6 +4641,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String lessonDateTime(String date, String time) {
+    return '$date, $time';
+  }
+
+  @override
   String practiceModeWithSubject(String mode, String subject) {
     return '$mode - $subject';
   }
@@ -4621,6 +4666,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String backupExportFailedWithError(String error) {
     return 'Failed to export backup: $error';
+  }
+
+  @override
+  String backupPartialWarning(String boxes) {
+    return 'These data sections could not be opened and will be missing from this backup: $boxes. Export anyway?';
   }
 
   @override
@@ -5815,6 +5865,22 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String dependenciesUpdateFailed(String error) {
     return 'Failed to update dependencies: $error';
+  }
+
+  @override
+  String get dependencyCycleBlocked =>
+      'Cannot save: this would create a circular dependency.';
+
+  @override
+  String prerequisiteCycleHidden(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count topics are hidden because they already depend on this topic.',
+      one: '1 topic is hidden because it already depends on this topic.',
+    );
+    return '$_temp0';
   }
 
   @override

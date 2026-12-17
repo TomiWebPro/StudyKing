@@ -22,6 +22,7 @@ class FakeLlmTaskManager extends LlmTaskManager {
     String? description,
     String? taskType,
     String? sessionId,
+    String? sourceId,
   }) {
     lastCreatedTaskFeature = feature;
     return 'fake_${++_createCounter}';
@@ -162,6 +163,9 @@ class _NeverAllowBudget extends PrepBudgetService {
 
   @override
   bool canSpend(PrepCategory category, int tokens) => false;
+
+  @override
+  PrepReservation? tryReserve(PrepCategory category, int tokens) => null;
 }
 
 // Reusable singleton instances — avoids passing function refs where PrepBudgetService? is expected.

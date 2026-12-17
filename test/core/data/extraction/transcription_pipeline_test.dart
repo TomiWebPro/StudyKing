@@ -152,6 +152,42 @@ void main() {
       pipeline.dispose();
     });
 
+    test('routes mixed-case YouTube URLs to the transcript path', () async {
+      final mockClient = _MockHttpClient((_) async => http.Response('', 404));
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: mockClient,
+      );
+      final pipeline = TranscriptionPipeline(extractor: extractor);
+
+      final result = await pipeline.transcribe(
+        rawContent: 'https://www.YouTube.com/watch?v=abc123',
+      );
+
+      // The transcript path converges on youtube_no_transcript; the download
+      // path would have returned pipeline_no_handler (no ASR/LLM configured).
+      expect(result.extractionMethod, 'youtube_no_transcript');
+      pipeline.dispose();
+    });
+
+    test('routes youtube-nocookie.com URLs to the transcript path', () async {
+      final mockClient = _MockHttpClient((_) async => http.Response('', 404));
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: mockClient,
+      );
+      final pipeline = TranscriptionPipeline(extractor: extractor);
+
+      final result = await pipeline.transcribe(
+        rawContent: 'https://www.youtube-nocookie.com/watch?v=abc123',
+      );
+
+      expect(result.extractionMethod, 'youtube_no_transcript');
+      pipeline.dispose();
+    });
+
     test('uses ASR engine for file when available', () async {
       final dir = Directory.systemTemp.createTempSync('pipeline_test_');
       try {

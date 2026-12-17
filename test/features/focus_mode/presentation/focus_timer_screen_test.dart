@@ -230,6 +230,7 @@ class FakeStudyTimerService extends StudyTimerService {
 /// so tests can dispose the screen while the cancellation is in flight.
 class _DelayedCancelService extends FakeStudyTimerService {
   final Completer<Result<Session>> cancelCompleter;
+  int cancelCallCount = 0;
   _DelayedCancelService({required this.cancelCompleter});
 
   @override
@@ -245,7 +246,10 @@ class _DelayedCancelService extends FakeStudyTimerService {
       );
 
   @override
-  Future<Result<Session>> cancelSession() => cancelCompleter.future;
+  Future<Result<Session>> cancelSession() {
+    cancelCallCount++;
+    return cancelCompleter.future;
+  }
 }
 
 /// Counts cancel attempts and can simulate the ticker auto-completing
@@ -303,6 +307,39 @@ class _DelayedStartService extends FakeStudyTimerService {
       subjectId: subjectId,
       topicId: topicId,
     );
+  }
+}
+
+/// Lets `startSession` take ownership of a session, then keeps its
+/// future pending until [gate] completes, so a test can unmount the
+/// screen while the start is in flight (#2377).
+class _GatedStartSessionService extends FakeStudyTimerService {
+  final Completer<void> gate = Completer<void>();
+  int cancelCallCount = 0;
+
+  @override
+  Future<Result<Session>> startSession({
+    required int plannedDurationMinutes,
+    SessionType type = SessionType.focus,
+    String? studentId,
+    String? subjectId,
+    String? topicId,
+  }) async {
+    final result = await super.startSession(
+      plannedDurationMinutes: plannedDurationMinutes,
+      type: type,
+      studentId: studentId,
+      subjectId: subjectId,
+      topicId: topicId,
+    );
+    await gate.future;
+    return result;
+  }
+
+  @override
+  Future<Result<Session>> cancelSession() async {
+    cancelCallCount++;
+    return super.cancelSession();
   }
 }
 
@@ -482,7 +519,10 @@ class _FakeFocusSessionRepo extends FocusSessionRepository {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<FocusSession?>> getLatest(String studentId) async => Result.success(null);
+  Future<Result<PartialResult<FocusSession?>>> getLatest(
+    String studentId,
+  ) async =>
+      Result.success(const PartialResult(null));
 
   @override
   Future<Result<void>> save(FocusSession session) async {
@@ -543,6 +583,17 @@ Future<void> _scrollTap(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
   await tester.pump(const Duration(milliseconds: 100));
   await tester.tap(finder);
+}
+
+/// Hosts [top] as a second route inside a nested [Navigator], so a pop
+/// actually removes it (unlike the single-route `home:` of [_wrapApp]).
+Widget _stackedNavigator(Widget top) {
+  return Navigator(
+    onGenerateInitialRoutes: (navigator, initialRoute) => [
+      MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('root'))),
+      MaterialPageRoute<void>(builder: (_) => top),
+    ],
+  );
 }
 
 Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigatorObserver? navigatorObserver}) {
@@ -1166,6 +1217,37 @@ void main() {
       expect(find.byType(FocusTimerWidget), findsNothing);
     });
 
+    // #2012: while the cancel save is in flight the End button is
+    // disabled, so a double tap cannot re-enter cancelSession.
+    testWidgets('rapid double tap on End cancels exactly once (#2012)', (tester) async {
+      final cancelCompleter = Completer<Result<Session>>();
+      final service = _DelayedCancelService(cancelCompleter: cancelCompleter);
+      await tester.pumpWidget(
+          _wrapApp(const FocusTimerScreen(), serviceOverride: service));
+      // Active-session view runs a repeating pulse animation: discrete
+      // pumps instead of pumpAndSettle.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final endButton = find.widgetWithText(OutlinedButton, 'End');
+      await tester.ensureVisible(endButton);
+      await tester.tap(endButton);
+      await tester.pump();
+
+      // In flight: the button is disabled and a second tap is a no-op.
+      expect(tester.widget<OutlinedButton>(endButton).onPressed, isNull);
+      await tester.tap(endButton, warnIfMissed: false);
+      await tester.pump();
+
+      cancelCompleter.complete(Result.success(service.currentSession!));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(service.cancelCallCount, 1);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('shows daily cap dialog when cap reached', (tester) async {
       final capService = _FakeCapReachedService();
       await tester.pumpWidget(_wrapApp(
@@ -1228,6 +1310,99 @@ void main() {
 
       expect(service.startCallCount, 1);
       expect(find.text('Daily Cap Warning'), findsNothing);
+    });
+
+    testWidgets('back during an in-flight start is blocked (#2377)',
+        (tester) async {
+      final capCompleter = Completer<Result<int>>();
+      final service = _DelayedStartService(capCompleter: capCompleter);
+      await tester.pumpWidget(_wrapApp(
+        _stackedNavigator(const FocusTimerScreen()),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      expect(service.startCallCount, 0);
+
+      // Back while the cap read is still pending must not pop the route.
+      final navigator =
+          Navigator.of(tester.element(find.byType(FocusTimerScreen)));
+      await navigator.maybePop();
+      await tester.pump();
+      // Give a possible pop transition time to finish, so a pop is not
+      // mistaken for a still-animating route.
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.byType(FocusTimerScreen), findsOneWidget);
+      expect(find.text('End focus session?'), findsNothing);
+
+      capCompleter.complete(Result.success(0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // The start completed on the still-mounted screen instead of
+      // ticking behind a popped route.
+      expect(service.startCallCount, 1);
+      expect(find.text('Pause'), findsOneWidget);
+    });
+
+    testWidgets(
+        'no session starts when the screen is gone before the cap read returns (#2377)',
+        (tester) async {
+      final capCompleter = Completer<Result<int>>();
+      final service = _DelayedStartService(capCompleter: capCompleter);
+      await tester.pumpWidget(
+          _wrapApp(const FocusTimerScreen(), serviceOverride: service));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+
+      // The screen is torn down while the start still awaits the cap.
+      await tester.pumpWidget(const SizedBox());
+
+      capCompleter.complete(Result.success(0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(service.startCallCount, 0);
+      expect(service.hasActiveSession, isFalse);
+    });
+
+    testWidgets('a session started while the screen is gone is cancelled (#2377)',
+        (tester) async {
+      final service = _GatedStartSessionService();
+      await tester.pumpWidget(
+          _wrapApp(const FocusTimerScreen(), serviceOverride: service));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      // startSession already owns a ticking session, its future is gated.
+      expect(service.hasActiveSession, isTrue);
+
+      await tester.pumpWidget(const SizedBox());
+      service.gate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(service.cancelCallCount, 1);
+      expect(service.hasActiveSession, isFalse);
     });
 
     testWidgets('mid-session cap dialog does not stack on later ticks (#768)',

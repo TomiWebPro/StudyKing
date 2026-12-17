@@ -125,6 +125,10 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   int _totalAvailableQuestions = 0;
+  /// A failed question read is tracked separately from an empty bank so the
+  /// config screen can offer an error + retry instead of the upload hint
+  /// (#1951).
+  bool _questionsLoadFailed = false;
 
   Future<void> _loadQuestions() async {
     try {
@@ -132,14 +136,16 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       if (!mounted) return;
       if (result.isFailure) {
         _logger.w('Failed to load exam questions', result.error);
-        _totalAvailableQuestions = 0;
-        _pool = [];
+        // Leave the pool untouched (#1951): a failed refresh must not
+        // discard the questions a previous read already produced.
         setState(() {
+          _questionsLoadFailed = true;
           _isLoadingConfig = false;
           _isReloadingQuestions = false;
         });
         _showErrorDialog();
       } else if (result.isSuccess && result.data != null && result.data!.isNotEmpty) {
+        _questionsLoadFailed = false;
         _totalAvailableQuestions = result.data!.length;
         _pool = result.data!;
         _config = _buildConfig();
@@ -153,6 +159,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
           _isReloadingQuestions = false;
         });
       } else {
+        _questionsLoadFailed = false;
         _totalAvailableQuestions = 0;
         _pool = [];
         setState(() {
@@ -164,9 +171,8 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     } catch (e) {
       _logger.w('Failed to load exam questions', e);
       if (!mounted) return;
-      _totalAvailableQuestions = 0;
-      _pool = [];
       setState(() {
+        _questionsLoadFailed = true;
         _isLoadingConfig = false;
         _isReloadingQuestions = false;
       });
@@ -174,16 +180,34 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     }
   }
 
+  /// Re-runs the question read from the error state (#1951).
+  void _retryLoadQuestions() {
+    if (!mounted || _isReloadingQuestions) return;
+    setState(() {
+      _isLoadingConfig = true;
+      _isReloadingQuestions = true;
+      _questionsLoadFailed = false;
+    });
+    _loadQuestions();
+  }
+
   void _showErrorDialog() {
     final l10n = AppLocalizations.of(context)!;
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: Text(l10n.unknownError),
         content: Text(l10n.errorOccurred),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              _retryLoadQuestions();
+            },
+            child: Text(l10n.retry),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
             child: Text(l10n.ok),
           ),
         ],
@@ -699,6 +723,19 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   Widget _buildConfigScreen(AppLocalizations l10n) {
+    if (_questionsLoadFailed) {
+      // The read failed, the bank is not empty (#1951): retry the read
+      // instead of offering Upload as if there were no questions.
+      return Scaffold(
+        appBar: AppBar(title: Text(l10n.practiceModeWithSubject(l10n.practiceMode, widget.subjectName))),
+        body: ErrorRetryWidget(
+          title: l10n.somethingWentWrong,
+          retryLabel: l10n.retry,
+          retrying: _isReloadingQuestions,
+          onRetry: _retryLoadQuestions,
+        ),
+      );
+    }
     if (_totalAvailableQuestions == 0) {
       return Scaffold(
         appBar: AppBar(title: Text(l10n.practiceModeWithSubject(l10n.practiceMode, widget.subjectName))),
