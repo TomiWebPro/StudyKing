@@ -7,6 +7,7 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -97,8 +98,14 @@ class ExamResult {
     final byTopic = <String, List<bool>>{};
     for (final r in questionResults) {
       if (r.wasSkipped) continue;
-      byTopic.putIfAbsent(r.question.topicId, () => []);
-      byTopic[r.question.topicId]!.add(r.isCorrect);
+      // Prefer the human-readable topic name; unknown topics fall back
+      // to the machine id so every answered question is still counted.
+      final topicLabel = r.question.topic;
+      final topic = (topicLabel == null || topicLabel.normalized.isEmpty)
+          ? r.question.topicId
+          : topicLabel;
+      byTopic.putIfAbsent(topic, () => []);
+      byTopic[topic]!.add(r.isCorrect);
     }
     return byTopic.map((topic, results) => MapEntry(
       topic,
@@ -107,9 +114,13 @@ class ExamResult {
   }
 
   double get averageTimePerQuestionMs {
-    if (questionResults.isEmpty) return 0.0;
-    final total = questionResults.fold<int>(0, (sum, r) => sum + r.timeSpentMs);
-    return total / questionResults.length;
+    // Skipped questions are recorded with 0 ms and would dilute the
+    // average (and make nearly every answered question look slow);
+    // average over answered results only.
+    final answered = questionResults.where((r) => !r.wasSkipped).toList();
+    if (answered.isEmpty) return 0.0;
+    final total = answered.fold<int>(0, (sum, r) => sum + r.timeSpentMs);
+    return total / answered.length;
   }
 
   Map<String, dynamic> toJson() => {

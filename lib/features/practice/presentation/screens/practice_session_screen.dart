@@ -453,11 +453,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     // UI mutation like the other async paths do.
     if (!mounted) return;
 
-    if (recordResult.isFailure) {
-      // MasteryRecorder only reports failure when nothing was persisted
-      // (a later sub-write failure is compensated by deleting the
-      // attempt and restoring the question), so re-enabling Submit for
-      // a retry cannot store a second attempt or advance SM-2 twice.
+    if (recordResult.masteryOutcome == MasteryRecordOutcome.retryableFailure) {
+      // Nothing was persisted, so re-enabling Submit for a retry cannot
+      // store a second attempt or advance SM-2 twice.
       _logger.w('Failed to record mastery attempt', recordResult.error);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -466,6 +464,18 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       );
       setState(() => _isSubmitting = false);
       return;
+    }
+    if (recordResult.masteryOutcome ==
+        MasteryRecordOutcome.partialNonRetryable) {
+      // The mastery write committed but a follow-up write failed. The answer
+      // is recorded, and retrying would advance mastery/SM-2 again, so warn
+      // and continue instead of re-enabling Submit.
+      _logger.w('Attempt partially recorded; not retrying', recordResult.error);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppLocalizations.of(context)!.somethingWentWrong),
+        ),
+      );
     }
 
     if (isCorrect) _correctAnswers++;
