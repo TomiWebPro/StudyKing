@@ -45,11 +45,15 @@ class SubjectDetailScreen extends ConsumerStatefulWidget {
 class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with SingleTickerProviderStateMixin {
   static final Logger _logger = const Logger('SubjectDetailScreen');
   late TabController _tabController;
+  // Editable copy of the subject: the widget's Subject is immutable and
+  // goes stale after an edit, so the header renders this field instead.
+  late Subject _subject;
   int _sourceCount = 0;
 
   @override
   void initState() {
     super.initState();
+    _subject = widget.subject;
     _tabController = TabController(length: 6, vsync: this);
     _loadSourceCount();
   }
@@ -79,7 +83,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = ColorUtils.stringToColor(widget.subject.color);
+    final color = ColorUtils.stringToColor(_subject.color);
     final l10n = AppLocalizations.of(context)!;
     final highContrast = MediaQuery.highContrastOf(context);
 
@@ -93,7 +97,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
             backgroundColor: color.withValues(alpha: 0.1),
             flexibleSpace: FlexibleSpaceBar(
               title: Text(
-                                    widget.subject.name,
+                                    _subject.name,
                 style: theme.textTheme.headlineMedium?.copyWith(
                   color: Theme.of(context).colorScheme.onSurface,
                   fontWeight: AppWeight.emphasis,
@@ -144,7 +148,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                                   radius: 24,
                                   backgroundColor: theme.colorScheme.surface,
                                   child: Text(
-                                    widget.subject.name.isNotEmpty ? widget.subject.name[0].toUpperCase() : '?',
+                                    _subject.name.isNotEmpty ? _subject.name[0].toUpperCase() : '?',
                                     style: TextStyle(
                                       color: color,
                                       fontSize: 24,
@@ -158,7 +162,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                widget.subject.name,
+                _subject.name,
                                         style: theme.textTheme.titleLarge?.copyWith(
                                           color: ColorUtils.contrastingTextColor(color),
                                           fontWeight: AppWeight.emphasis,
@@ -166,9 +170,9 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                                         overflow: TextOverflow.ellipsis,
                                         maxLines: 2,
                                       ),
-                                      if (widget.subject.code != null)
+                                      if (_subject.code != null)
                                         Text(
-                                          widget.subject.code!,
+                                          _subject.code!,
                                           style: theme.textTheme.bodyMedium?.copyWith(
                                             color: ColorUtils.contrastingTextColor(color).withValues(alpha: 0.8),
                                           ),
@@ -226,7 +230,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                   SubjectTopicsTab(subjectId: widget.subject.id),
                   _SubjectSourcesTab(
                     subjectId: widget.subject.id,
-                    subjectName: widget.subject.name,
+                    subjectName: _subject.name,
                     sourceRepository: widget.sourceRepository,
                   ),
                   SubjectHistoryTab(
@@ -344,13 +348,35 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     try {
       final repo = await ref.read(subjectsRepositoryProvider.future);
       final subjectResult = await repo.get(widget.subject.id);
+      if (subjectResult.isFailure) {
+        _logger.w('Failed to load subject for edit: ${subjectResult.error}');
+        return;
+      }
       final subject = subjectResult.data;
       if (subject == null || !mounted) return;
-      Navigator.pushNamed(
+      // Not pushNamed<bool>: the app router builds untyped routes, and
+      // requesting a typed route would throw on the result cast.
+      final edited = await Navigator.pushNamed(
         context,
         AppRoutes.subjectSelection,
         arguments: subject,
       );
+      if (edited != true || !mounted) return;
+      // Subject is immutable and the form saved a new instance: re-read it
+      // so the header shows the renamed subject instead of the stale one.
+      final refreshedResult = await repo.get(widget.subject.id);
+      if (refreshedResult.isFailure) {
+        _logger.w(
+            'Failed to reload subject after edit: ${refreshedResult.error}');
+      } else {
+        final refreshed = refreshedResult.data;
+        if (refreshed != null && mounted) {
+          setState(() => _subject = refreshed);
+        }
+      }
+      // The list screen keeps the repository future it built with; drop it
+      // so the next build re-reads the renamed subject.
+      ref.invalidate(subjectsRepositoryProvider);
     } catch (e) {
       _logger.w('Failed to edit subject: $e');
     }

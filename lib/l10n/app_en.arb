@@ -3,6 +3,10 @@
   "@lessonsLoadFailed": {
     "description": "Could not load lessons."
   },
+  "topicsLoadFailed": "Could not load topics.",
+  "@topicsLoadFailed": {
+    "description": "Could not load topics."
+  },
   "lessonStatusesLoadFailed": "Could not load lesson progress.",
   "@lessonStatusesLoadFailed": {
     "description": "Could not load lesson progress."
@@ -7706,6 +7710,17 @@
     "description": "Error message when dependency update fails",
     "placeholders": {
       "error": { "type": "String" }
+    }
+  },
+  "dependencyCycleBlocked": "Cannot save: this would create a circular dependency.",
+  "@dependencyCycleBlocked": {
+    "description": "Snackbar shown when a dependency edit would close a prerequisite cycle"
+  },
+  "prerequisiteCycleHidden": "{count, plural, =1{1 topic is hidden because it already depends on this topic.} other{{count} topics are hidden because they already depend on this topic.}}",
+  "@prerequisiteCycleHidden": {
+    "description": "Explains why some topics cannot be picked as prerequisites",
+    "placeholders": {
+      "count": { "type": "int" }
     }
   },
   "deleteTopicTitle": "Delete Topic",

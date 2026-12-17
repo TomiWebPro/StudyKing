@@ -5,6 +5,7 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
+import 'package:studyking/features/subjects/services/topic_dependency_graph.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
@@ -199,12 +200,39 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
         topic: topic,
         allTopics: _topics,
         dependency: dep,
+        allDependencies: _dependencies,
       ),
     );
     if (result == null || !mounted) return;
 
     try {
       final depRepo = ref.read(topicDependencyRepositoryProvider);
+      // Re-validate against the persisted graph: the dialog already hides
+      // cycle-closing candidates, but a stale dialog (or a concurrent
+      // write) must not be able to persist a cycle.
+      final persistedDeps = await depRepo.getAllDependencies();
+      if (persistedDeps.isFailure) {
+        _logger.w(
+            'Failed to load dependencies before update: ${persistedDeps.error}');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.dependenciesUpdateFailed(l10n.somethingWentWrong))),
+          );
+        }
+        return;
+      }
+      final graph = TopicDependencyGraph(persistedDeps.data ?? []);
+      if (graph
+          .cycleClosingPrerequisites(topic.id, result.prerequisites)
+          .isNotEmpty) {
+        _logger.w('Refused dependency update for ${topic.id}: cycle');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.dependencyCycleBlocked)),
+          );
+        }
+        return;
+      }
       final updateResult = await depRepo.updateTopicDependency(result);
       if (updateResult.isFailure) {
         _logger.w('Dependency update failed: ${updateResult.error}');
