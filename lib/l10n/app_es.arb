@@ -453,6 +453,10 @@
   "@noQuestionsForSelectedSubject": {
     "description": "Dialog content when no questions available"
   },
+  "failedToLoadQuestions": "No se pudieron cargar las preguntas. Verifique su conexión e inténtelo de nuevo.",
+  "@failedToLoadQuestions": {
+    "description": "Dialog content when loading questions from the repository failed (not an empty result)"
+  },
   "time": "Tiempo",
   "@time": {
     "description": "Label for time stat"

@@ -53,12 +53,18 @@ class FlashcardGenerator {
         return Result.failure('No valid flashcards could be generated');
       }
 
+      final savedCards = <Flashcard>[];
       for (final card in flashcards) {
         final saveResult = await _flashcardRepository.create(card);
         if (saveResult.isFailure) {
           _logger.w('Failed to save flashcard ${card.id}: ${saveResult.error}');
+          // Never leave a half-saved deck behind: earlier cards would stay in
+          // the box unlinked from the source, and a retry would duplicate them
+          // (#2181). Roll them back, then report the original failure.
+          await _rollbackSavedCards(savedCards);
           return Result.failure(saveResult.error!);
         }
+        savedCards.add(card);
       }
 
       _logger.d('Generated ${flashcards.length} flashcards for source $sourceId');
@@ -66,6 +72,20 @@ class FlashcardGenerator {
     } catch (e) {
       _logger.w('Flashcard generation failed', e);
       return Result.failure(e.toString());
+    }
+  }
+
+  /// Best-effort rollback of cards persisted before a mid-loop failure.
+  /// A failed delete is logged (not thrown) so the caller still surfaces the
+  /// original save error; nothing here can turn a failure into a success.
+  Future<void> _rollbackSavedCards(List<Flashcard> savedCards) async {
+    for (final card in savedCards) {
+      final deleteResult = await _flashcardRepository.delete(card.id);
+      if (deleteResult.isFailure) {
+        _logger.w(
+          'Failed to roll back flashcard ${card.id}: ${deleteResult.error}',
+        );
+      }
     }
   }
 

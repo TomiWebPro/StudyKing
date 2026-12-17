@@ -8,6 +8,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/active_elapsed.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -20,6 +21,9 @@ class PracticeSessionService {
   final String subjectId;
   Timer? _timer;
   late DateTime _sessionStartTime;
+  /// Canonical active-elapsed measurement shared with focus and tutor:
+  /// suspended app time is folded out, never saved as practice time.
+  late final ActiveElapsed _activeElapsed;
   final ValueNotifier<Duration> elapsedNotifier = ValueNotifier(Duration.zero);
 
   PracticeSessionService({
@@ -33,17 +37,34 @@ class PracticeSessionService {
        _studentIdService = studentIdService,
        _clock = clock ?? SystemClock() {
     _sessionStartTime = _clock.now();
+    _activeElapsed = ActiveElapsed(clock: _clock);
   }
 
   DateTime get sessionStartTime => _sessionStartTime;
 
+  /// Active study time of this practice session.
+  Duration get elapsed => _activeElapsed.elapsed;
+
   void startTimer() {
     _timer?.cancel();
     _sessionStartTime = _clock.now();
+    _activeElapsed.start();
     elapsedNotifier.value = Duration.zero;
     _timer = Timer.periodic(Timeouts.second, (timer) {
-      elapsedNotifier.value = _clock.now().difference(_sessionStartTime);
+      elapsedNotifier.value = _activeElapsed.elapsed;
     });
+  }
+
+  /// Folds the running segment when the app leaves the foreground.
+  void pauseTimer() {
+    _activeElapsed.pause();
+    elapsedNotifier.value = _activeElapsed.elapsed;
+  }
+
+  /// Continues accumulating when the app returns to the foreground.
+  void resumeTimer() {
+    if (_timer == null || !_timer!.isActive) return;
+    _activeElapsed.resume();
   }
 
   void cancelTimer() {
@@ -74,7 +95,10 @@ class PracticeSessionService {
       final startTime = _sessionStartTime;
       final now = _clock.now();
       final endTime = now.isBefore(startTime) ? startTime : now;
-      final duration = endTime.difference(startTime).inMilliseconds;
+      // Active elapsed time, not wall clock: background/suspended time is
+      // folded out by pauseTimer/resumeTimer (canonical-suspended-study-time,
+      // #2451).
+      final duration = _activeElapsed.elapsed.inMilliseconds;
       final id = const Uuid().v4();
 
       final session = Session(
@@ -87,6 +111,12 @@ class PracticeSessionService {
         studentId: _studentIdService.getStudentId().data ?? '',
         subjectId: subjectId,
         type: SessionType.practice,
+        // An ended practice session is finished, not merely planned: without
+        // these the model defaults (completed = false, status = planned) hide
+        // it from Recent Sessions, the practice streak and today's completed
+        // counts (#2176).
+        completed: true,
+        status: SessionStatus.completed,
       );
       final saveResult = await _sessionRepo.save(session.id, session);
       if (saveResult.isFailure) {

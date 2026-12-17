@@ -4,6 +4,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/active_elapsed.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/settings_service.dart';
@@ -21,12 +22,13 @@ class StudyTimerService {
   final String? fixedStudentId;
   Timer? _timer;
   Session? _currentSession;
-  int _elapsedMs = 0;
+  /// Canonical active-elapsed measurement shared with practice and tutor:
+  /// paused/background time is folded out, never counted as study time.
+  late final ActiveElapsed _activeElapsed;
   bool _isPaused = false;
   Future<Result<Session>>? _completingFuture;
   final List<void Function(Session)> _onSessionComplete = [];
   final List<void Function(int elapsedMs)> _onTick = [];
-  DateTime? _lastTickTime;
 
   StudyTimerService({
     required SessionRepository repository,
@@ -35,7 +37,9 @@ class StudyTimerService {
     this.fixedStudentId,
   })  : _repository = repository,
         _notificationService = notificationService,
-        _clock = clock ?? SystemClock();
+        _clock = clock ?? SystemClock() {
+    _activeElapsed = ActiveElapsed(clock: _clock);
+  }
 
   /// The profile whose sessions this timer reads and writes. Every
   /// per-student repository read is scoped to it (#2876).
@@ -44,8 +48,8 @@ class StudyTimerService {
 
   SessionRepository get repository => _repository;
   Session? get currentSession => _currentSession;
-  int get elapsedMs => _elapsedMs;
-  int get elapsedSeconds => _elapsedMs ~/ msPerSecond;
+  int get elapsedMs => _activeElapsed.elapsed.inMilliseconds;
+  int get elapsedSeconds => _activeElapsed.elapsed.inSeconds;
   bool get isPaused => _isPaused;
   bool get hasActiveSession => _currentSession != null;
 
@@ -67,14 +71,12 @@ class StudyTimerService {
 
   Result<void> reconcileElapsedMs(int expectedMs) {
     if (!hasActiveSession || _isPaused) return Result.success(null);
-    _elapsedMs += expectedMs;
-    // Reset the tick clock so the next periodic tick measures only
-    // post-reconcile time. Without this, `_lastTickTime` still points
-    // at the tick before the (suspended) background period and the
-    // next tick re-adds up to 5 s of the gap already counted here.
-    _lastTickTime = _clock.now();
+    // Explicitly credited app-active time (a tick gap while the app stayed in
+    // the foreground). Suspended time must never reach here: the lifecycle
+    // observer pauses the session instead.
+    _activeElapsed.credit(Duration(milliseconds: expectedMs));
     final plannedSeconds = (_currentSession!.plannedDurationMinutes ?? 25) * 60;
-    if (_elapsedMs ~/ msPerSecond >= plannedSeconds) {
+    if (_activeElapsed.elapsed.inSeconds >= plannedSeconds) {
       _timer?.cancel();
       _completeInBackground();
     }
@@ -144,7 +146,7 @@ class StudyTimerService {
       // Add the current session's elapsed time (mirrors isDailyCapReached's
       // `todayMinutes + additionalMinutes`) instead of subtracting it, which
       // double-removes it and delays the daily-limit dialog.
-      final withCurrent = totalMs + _elapsedMs;
+      final withCurrent = totalMs + elapsedMs;
       return Result.success((withCurrent ~/ msPerMinute) >= capMinutes);
     } catch (e) {
       _logger.w('Failed to check mid-session cap', e);
@@ -203,7 +205,7 @@ class StudyTimerService {
         status: SessionStatus.inProgress,
       );
 
-      _elapsedMs = 0;
+      _activeElapsed.start();
       _isPaused = false;
       _startTimer();
 
@@ -223,27 +225,21 @@ class StudyTimerService {
 
   void _startTimer() {
     _timer?.cancel();
-    _lastTickTime = _clock.now();
     _timer = Timer.periodic(Timeouts.second, (_) {
-      final now = _clock.now();
-      final diff = _lastTickTime != null ? now.difference(_lastTickTime!).inMilliseconds : msPerSecond;
-      _lastTickTime = now;
+      if (_isPaused) return;
+      final elapsedMs = _activeElapsed.elapsed.inMilliseconds;
 
-      if (!_isPaused) {
-        _elapsedMs += diff.clamp(500, 5000);
+      for (final cb in _onTick) {
+        cb(elapsedMs);
+      }
 
-        for (final cb in _onTick) {
-          cb(_elapsedMs);
-        }
-
-        final tickSession = _currentSession;
-        if (tickSession != null &&
-            _completingFuture == null &&
-            tickSession.plannedDurationMinutes != null &&
-            _elapsedMs ~/ msPerSecond >= tickSession.plannedDurationMinutes! * 60) {
-          _timer?.cancel();
-          _completeInBackground();
-        }
+      final tickSession = _currentSession;
+      if (tickSession != null &&
+          _completingFuture == null &&
+          tickSession.plannedDurationMinutes != null &&
+          elapsedMs ~/ msPerSecond >= tickSession.plannedDurationMinutes! * 60) {
+        _timer?.cancel();
+        _completeInBackground();
       }
     });
   }
@@ -251,7 +247,9 @@ class StudyTimerService {
   Result<void> pauseSession() {
     if (_currentSession == null) return Result.success(null);
     _isPaused = true;
-    _lastTickTime = null;
+    // Fold the running segment now: time spent after this call (background)
+    // is not study time.
+    _activeElapsed.pause();
     _logger.i('Session paused');
     return Result.success(null);
   }
@@ -259,7 +257,7 @@ class StudyTimerService {
   Result<void> resumeSession() {
     if (_currentSession == null) return Result.success(null);
     _isPaused = false;
-    _lastTickTime = _clock.now();
+    _activeElapsed.resume();
     _logger.i('Session resumed');
     return Result.success(null);
   }
@@ -325,21 +323,23 @@ class StudyTimerService {
     // in flight; never clobber it with the stale snapshot.
     if (!identical(_currentSession, completingSession)) return;
     _currentSession = session;
-    _elapsedMs = elapsedMs;
+    _activeElapsed.start(from: Duration(milliseconds: elapsedMs));
+    if (isPaused) _activeElapsed.pause();
     _isPaused = isPaused;
     _startTimer();
   }
 
   Future<Result<Session>> _completeSession() async {
     final previousSession = _currentSession!;
-    final previousElapsedMs = _elapsedMs;
+    final previousElapsedMs = elapsedMs;
     final previousIsPaused = _isPaused;
 
     _timer?.cancel();
+    _activeElapsed.pause();
     final now = _clock.now();
     final completingSession = previousSession.copyWith(
       endTime: now,
-      actualDurationMs: _elapsedMs,
+      actualDurationMs: _activeElapsed.elapsed.inMilliseconds,
       completed: true,
       status: SessionStatus.completed,
     );
@@ -373,20 +373,20 @@ class StudyTimerService {
     }
 
     final completed = completingSession;
-    final elapsedMs = completingSession.actualDurationMs;
+    final completedElapsedMs = completingSession.actualDurationMs;
     if (identical(_currentSession, completingSession)) {
       _currentSession = null;
-      _elapsedMs = 0;
+      _activeElapsed.reset();
       _isPaused = false;
     }
 
     // Sub-minute completions are not announced: the localized
     // body only carries whole minutes, so anything shorter would
     // render as "0 minutes".
-    if (elapsedMs >= msPerMinute) {
+    if (completedElapsedMs >= msPerMinute) {
       final notifResult = await _notificationService?.showSessionComplete(
         id: _clock.now().millisecondsSinceEpoch.remainder(100000),
-        minutes: elapsedMs ~/ msPerMinute,
+        minutes: completedElapsedMs ~/ msPerMinute,
       );
       if (notifResult?.isFailure ?? true) {
         _logger.w('Failed to show session complete notification');
@@ -407,10 +407,11 @@ class StudyTimerService {
     }
 
     _timer?.cancel();
+    _activeElapsed.pause();
     final now = _clock.now();
     _currentSession = _currentSession!.copyWith(
       endTime: now,
-      actualDurationMs: _elapsedMs,
+      actualDurationMs: elapsedMs,
       completed: false,
       status: SessionStatus.cancelled,
     );
@@ -424,7 +425,7 @@ class StudyTimerService {
 
     final cancelled = _currentSession!;
     _currentSession = null;
-    _elapsedMs = 0;
+    _activeElapsed.reset();
     _isPaused = false;
 
     _logger.i('Session cancelled: ${cancelled.id}');

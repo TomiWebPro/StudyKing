@@ -71,7 +71,6 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   Map<String, dynamic>? _todayStats;
   int _weeklyMs = 0;
   List<Session> _recentSessions = [];
-  int _lastTickMs = 0;
 
   List<Subject> _subjects = [];
   Map<String, int> _dueCounts = {};
@@ -111,27 +110,24 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _service.hasActiveSession) {
-      _reconcileBackgroundTime();
+    if (state == AppLifecycleState.resumed) {
+      if (_service.hasActiveSession) {
+        _service.resumeSession();
+      }
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      // One semantics for study time (canonical-suspended-study-time):
+      // leaving the foreground pauses the clock instead of letting
+      // suspended time accrue and reconciling it back on resume.
+      if (_service.hasActiveSession) {
+        _service.pauseSession();
+      }
     }
     if (state == AppLifecycleState.paused && _inBreak) {
       _breakTimer?.cancel();
     } else if (state == AppLifecycleState.resumed && _inBreak && _breakRemaining > 0) {
       _startBreakTimer();
-    }
-  }
-
-  void _reconcileBackgroundTime() {
-    if (!_service.hasActiveSession || _lastTickMs <= 0) return;
-    final expectedMs = DateTime.now().millisecondsSinceEpoch - _lastTickMs;
-    if (expectedMs > 2000) {
-      final maxPlannedMs = (_service.currentSession?.plannedDurationMinutes ?? 25) * msPerMinute;
-      final clampedMs = expectedMs > maxPlannedMs ? maxPlannedMs : expectedMs;
-      _service.reconcileElapsedMs(clampedMs);
-      if (_service.elapsedMs >= maxPlannedMs) {
-        _service.completeSession();
-      }
-      _checkMidSessionCap();
     }
   }
 
@@ -357,7 +353,6 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   void _onTick(int elapsedMs) {
     if (mounted) {
-      _lastTickMs = DateTime.now().millisecondsSinceEpoch;
       setState(() {});
       if (elapsedMs - _lastMidSessionCapCheckMs >= msPerMinute) {
         _lastMidSessionCapCheckMs = elapsedMs;

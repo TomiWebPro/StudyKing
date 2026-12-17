@@ -400,6 +400,17 @@ class FixedClock extends Clock {
   DateTime now() => fixedTime;
 }
 
+/// Mutable clock for pause/resume lifecycle tests (#2451).
+class _AdvanceableClock implements Clock {
+  DateTime _now;
+  _AdvanceableClock(this._now);
+
+  @override
+  DateTime now() => _now;
+
+  void advance(Duration duration) => _now = _now.add(duration);
+}
+
 class FakeQuestionRepository extends QuestionRepository {
   final List<Question> _createdQuestions = [];
 
@@ -2133,6 +2144,54 @@ void main() {
         // answers recorded), not the default 0 — matching the practice path.
         expect(fakePlan.lastActualQuestions, equals(3));
         expect(fakePlan.lastActualMinutes, greaterThan(0));
+      });
+
+      test('pause/resume lifecycle: background time is not lesson time',
+          () async {
+        // Same scenario in focus, practice and tutor (#2451):
+        // 5 active + 30 background + 5 active = 10 study minutes.
+        final clock = _AdvanceableClock(DateTime(2026, 1, 1, 10));
+        final fakePlan = FakePlanAdherenceOrchestrator();
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: fakePlan,
+          clock: clock,
+        );
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+
+        clock.advance(const Duration(minutes: 5));
+        expect(service.lessonElapsedMinutes, 5);
+
+        // App leaves the foreground: the screen pauses the lesson clock.
+        service.pauseLessonTimer();
+        clock.advance(const Duration(minutes: 30));
+        expect(
+          service.lessonElapsedMinutes,
+          5,
+          reason: 'suspended app time must never count as lesson time',
+        );
+
+        // App returns: resume and study five more minutes.
+        service.resumeLessonTimer();
+        clock.advance(const Duration(minutes: 5));
+
+        await service.endLesson();
+
+        expect(fakePlan.lastActualMinutes, equals(10),
+            reason: 'adherence gets active lesson minutes, not wall clock');
       });
 
       // ─────────────────────────────────────────────────────────────

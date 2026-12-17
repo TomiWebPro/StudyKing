@@ -425,6 +425,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'There are no questions for the selected subject/topic. Start creating questions!';
 
   @override
+  String get failedToLoadQuestions =>
+      'Could not load the questions. Check your connection and try again.';
+
+  @override
   String get time => 'Time';
 
   @override

@@ -52,6 +52,12 @@ class _FakeFlashcardRepository extends FlashcardRepository {
   }
 
   @override
+  Future<Result<void>> delete(String key) async {
+    _storage.remove(key);
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<void>> create(Flashcard flashcard) async {
     if (failAllSaves ||
         (failAtIndex != null && _saveCount == failAtIndex)) {
@@ -309,8 +315,9 @@ void main() {
       expect(result.error, contains('Hive write failed'));
 
       final persisted = await repo.getAll();
-      expect(persisted.data?.length, 1,
-          reason: 'only the card saved before the failure is persisted');
+      expect(persisted.data, isEmpty,
+          reason: 'cards saved before the failure must be rolled back so no '
+              'unlinked cards stay behind for a retry to duplicate');
     });
   });
 }

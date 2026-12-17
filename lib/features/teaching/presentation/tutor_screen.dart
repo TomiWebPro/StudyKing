@@ -80,7 +80,7 @@ class TutorScreen extends ConsumerStatefulWidget {
 }
 
 class _TutorScreenState extends ConsumerState<TutorScreen>
-    with AutomaticKeepAliveClientMixin {
+    with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
   static final Logger _logger = const Logger('TutorScreen');
   // Not `final`: the Retry button re-runs `_initializeTutor()` after a
   // failed init, so the field must be re-assignable (re-read from the
@@ -115,12 +115,28 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _textController = TextEditingController();
     _scrollController = ScrollController();
     _inputFocusNode = FocusNode();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _initializeTutor();
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // One semantics for study time (canonical-suspended-study-time): the
+    // lesson clock pauses while the app is not in the foreground, exactly
+    // like focus and practice (#2451).
+    if (!_isInitialized) return;
+    if (state == AppLifecycleState.resumed) {
+      _tutorService.resumeLessonTimer();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      _tutorService.pauseLessonTimer();
+    }
   }
 
   Future<void> _initializeTutor() async {
@@ -213,6 +229,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
       _timer = Timer.periodic(const Duration(minutes: 1), (_) {
         if (!mounted) return;
+        // The lesson clock is paused while the app is backgrounded: a tick
+        // that still fires (desktop) must not advance the lesson pacing or
+        // arm the closing transition (#2451).
+        if (_tutorService.isLessonTimerPaused) return;
         setState(() => _elapsedMinutes++);
         if (_elapsedMinutes >= widget.durationMinutes && _manager != null) {
           _manager!.transitionToClosing();
@@ -941,6 +961,7 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _textController.dispose();
     _scrollController.dispose();
     _inputFocusNode.dispose();

@@ -91,7 +91,7 @@ class FakeSessionRepository extends SessionRepository {
 class TestableStudyTimerService extends StudyTimerService {
   int _dailyCapMinutes = 0;
 
-  TestableStudyTimerService({required super.repository});
+  TestableStudyTimerService({required super.repository, super.clock});
 
   void setDailyCapMinutes(int value) => _dailyCapMinutes = value;
 
@@ -120,7 +120,13 @@ void main() {
 
     setUp(() async {
       repository = FakeSessionRepository();
-      service = TestableStudyTimerService(repository: repository);
+      service = TestableStudyTimerService(
+        repository: repository,
+        // Frozen clock (today, so date-scoped fixtures still match):
+        // ActiveElapsed reads the clock directly, so exact millisecond
+        // assertions must not race real time (#2451).
+        clock: _FakeClock(DateTime.now()),
+      );
     });
 
     tearDown(() async {
@@ -247,6 +253,40 @@ void main() {
         await service.startSession(plannedDurationMinutes: 25);
         service.pauseSession();
         expect(service.elapsedMs, 0);
+      });
+
+      test('pause/resume lifecycle: background time is not study time',
+          () async {
+        // Same scenario in focus, practice and tutor (#2451):
+        // 5 active + 30 background + 5 active = 10 study minutes.
+        final clock = _FakeClock(DateTime(2026, 1, 1, 10));
+        final repo = FakeSessionRepository();
+        final svc = StudyTimerService(repository: repo, clock: clock);
+        await svc.startSession(plannedDurationMinutes: 60);
+
+        clock.advance(const Duration(minutes: 5));
+        expect(svc.elapsedMs, const Duration(minutes: 5).inMilliseconds);
+
+        // App leaves the foreground: the screen pauses the session.
+        svc.pauseSession();
+        clock.advance(const Duration(minutes: 30));
+        expect(
+          svc.elapsedMs,
+          const Duration(minutes: 5).inMilliseconds,
+          reason: 'suspended app time must never count as study time',
+        );
+
+        // App returns: resume and study five more minutes.
+        svc.resumeSession();
+        clock.advance(const Duration(minutes: 5));
+        expect(svc.elapsedMs, const Duration(minutes: 10).inMilliseconds);
+
+        final result = await svc.completeSession();
+        expect(
+          result.data!.actualDurationMs,
+          const Duration(minutes: 10).inMilliseconds,
+        );
+        await svc.dispose();
       });
     });
 
@@ -423,7 +463,7 @@ void main() {
         expect(storedResult.data!.completed, isTrue);
       });
 
-      test('does not double-count a background gap on the next tick', () {
+      test('a background gap is excluded by pause/resume, not re-added on the next tick', () {
         final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
         final svc = StudyTimerService(repository: repository, clock: clock);
         fakeAsync((async) {
@@ -436,19 +476,19 @@ void main() {
           async.elapse(const Duration(seconds: 1));
           expect(svc.elapsedMs, 1000);
 
-          // Simulate the app backgrounded: the event loop (and the
-          // periodic timer) is suspended while 60 seconds pass, then
-          // the screen reconciles the gap on resume.
-          clock.advance(const Duration(seconds: 60));
-          svc.reconcileElapsedMs(60000);
-          expect(svc.elapsedMs, 61000);
+          // App backgrounded: the lifecycle observer pauses the session,
+          // folding the one active second. The suspended minute is not
+          // study time and is never reconciled back.
+          svc.pauseSession();
+          clock.advance(const Duration(minutes: 1));
+          async.elapse(const Duration(minutes: 1));
+          expect(svc.elapsedMs, 1000);
 
-          // The next tick must measure only post-resume time, not
-          // re-add the background gap via the stale tick (which
-          // would clamp to 5000 ms of extra elapsed time).
+          // Resume: the next tick measures only post-resume time.
+          svc.resumeSession();
           clock.advance(const Duration(seconds: 1));
           async.elapse(const Duration(seconds: 1));
-          expect(svc.elapsedMs, 62000);
+          expect(svc.elapsedMs, 2000);
 
           svc.dispose();
         });
@@ -1120,6 +1160,9 @@ void main() {
         failingSaveService = StudyTimerService(
           repository: failingSaveRepo,
           notificationService: fakeNotifications,
+          // Frozen clock: elapsed assertions below are exact milliseconds,
+          // and ActiveElapsed reads the clock directly (#2451).
+          clock: _FakeClock(DateTime.now()),
         );
       });
 

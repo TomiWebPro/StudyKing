@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_engine.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
@@ -58,6 +59,25 @@ class _ToggleMasteryRecorder extends MasteryRecorder {
   }) async {
     attempts++;
     if (shouldFail) return Result.failure('mastery write failed');
+    return Result.success(null);
+  }
+}
+
+/// Records what a completed practice session reports to the plan so a test
+/// can assert skipped questions are never credited to the daily target.
+class _RecordingPlanOrchestrator extends PlanAdherenceOrchestrator {
+  int? lastActualQuestions;
+  int? lastActualMinutes;
+
+  @override
+  Future<Result<void>> recordActivity({
+    required String studentId,
+    required int actualMinutes,
+    int actualQuestions = 0,
+    String? planId,
+  }) async {
+    lastActualMinutes = actualMinutes;
+    lastActualQuestions = actualQuestions;
     return Result.success(null);
   }
 }
@@ -142,6 +162,54 @@ void main() {
         expect(sessionRepo.sessions, hasLength(1));
         expect(sessionRepo.sessions.first.questionsAnswered, 2);
         expect(sessionRepo.sessions.first.correctAnswers, 1);
+      },
+    );
+
+    testWidgets(
+      'skipped questions are not persisted or credited as answered',
+      (tester) async {
+        final sessionRepo = FakeSessionRepository();
+        final orchestrator = _RecordingPlanOrchestrator();
+        final questions = [
+          question(
+            id: 'q1',
+            text: 'First question',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'a',
+          ),
+          question(
+            id: 'q2',
+            text: 'Second question',
+            type: QuestionType.typedAnswer,
+            markschemeText: 'b',
+          ),
+        ];
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.success(questions),
+          orderedQuestionIds: const ['q1', 'q2'],
+          sessionRepo: sessionRepo,
+          planOrchestrator: orchestrator,
+        ));
+        await _openSession(tester);
+
+        // Answer only the first question, then skip the second one.
+        await _answerTyped(tester, 'a');
+        await _tapNext(tester);
+        expect(find.text('Second question'), findsOneWidget);
+        await tester.ensureVisible(find.text(_l10n.skip));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_l10n.skip));
+        await tester.pumpAndSettle();
+
+        expect(sessionRepo.sessions, hasLength(1));
+        expect(
+          sessionRepo.sessions.first.questionsAnswered,
+          1,
+          reason: 'the skipped question was never answered',
+        );
+        expect(orchestrator.lastActualQuestions, 1,
+            reason: 'adherence must credit only answered questions');
       },
     );
 

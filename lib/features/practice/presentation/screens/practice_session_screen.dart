@@ -76,7 +76,7 @@ class PracticeSessionScreen extends ConsumerStatefulWidget {
   ConsumerState<PracticeSessionScreen> createState() => _PracticeSessionScreenState();
 }
 
-class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
+class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> with WidgetsBindingObserver {
   static final Logger _logger = const Logger('PracticeSessionScreen');
   late QuestionRepository _questionRepo;
   late SpacedRepetitionService _srService;
@@ -125,6 +125,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _questionRepo = ref.read(questionRepositoryProvider);
     _srService = ref.read(spacedRepetitionServiceProvider);
     _variantService = ref.read(questionVariantServiceProvider);
@@ -156,6 +157,20 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     );
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // One semantics for study time (canonical-suspended-study-time): time in
+    // the background is not practice time, so the clock is paused while the
+    // app is not in the foreground.
+    if (state == AppLifecycleState.resumed) {
+      _sessionService.resumeTimer();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      _sessionService.pauseTimer();
+    }
+  }
+
   void _onElapsedChanged() {
     if (!mounted) return;
     setState(() {
@@ -177,7 +192,13 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       }
 
       final result = await _questionRepo.getBySubject(widget.args.subjectId);
-      if (result.isFailure || result.data == null) {
+      if (result.isFailure) {
+        if (!mounted) return;
+        setState(() => _questions = []);
+        _showLoadErrorDialog();
+        return;
+      }
+      if (result.data == null) {
         if (!mounted) return;
         setState(() => _questions = []);
         _showNoQuestionsDialog();
@@ -225,7 +246,13 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   Future<void> _loadOrderedQuestions() async {
     try {
       final result = await _questionRepo.getBySubject(widget.args.subjectId);
-      if (result.isFailure || result.data == null) {
+      if (result.isFailure) {
+        if (!mounted) return;
+        setState(() => _questions = []);
+        _showLoadErrorDialog();
+        return;
+      }
+      if (result.data == null) {
         if (!mounted) return;
         setState(() => _questions = []);
         _showNoQuestionsDialog();
@@ -260,7 +287,13 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   Future<void> _loadSrDueQuestions() async {
     try {
       final result = await _srService.getPracticeQuestions(widget.args.subjectId);
-      if (result.isFailure || result.data == null || result.data!.isEmpty) {
+      if (result.isFailure) {
+        if (!mounted) return;
+        setState(() => _questions = []);
+        _showLoadErrorDialog();
+        return;
+      }
+      if (result.data == null || result.data!.isEmpty) {
         if (!mounted) return;
         setState(() => _questions = []);
         _showNoQuestionsDialog();
@@ -338,6 +371,36 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                   arguments: widget.args.subjectId);
             },
             child: Text(l10n.uploadMaterials),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(context);
+              if (mounted) Navigator.of(context).pop();
+            },
+            child: Text(l10n.ok),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// A repository failure is not an empty result: tell the student the load
+  /// failed and offer a retry instead of the "No Questions Available" empty
+  /// state, which would wrongly suggest uploading more material (#2179).
+  void _showLoadErrorDialog() {
+    final l10n = AppLocalizations.of(context)!;
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n.somethingWentWrong),
+        content: Text(l10n.failedToLoadQuestions),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(context);
+              unawaited(_retryLoadQuestions());
+            },
+            child: Text(l10n.retry),
           ),
           TextButton(
             onPressed: () {
@@ -584,7 +647,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     if (_isSavingSession) return false;
     _isSavingSession = true;
     final saveResult = await _sessionService.autoSaveSession(
-      questionsAnswered: _questions.length,
+      // Only questions that were actually answered: skipped/never-reached
+      // questions must not be persisted or credited to the daily target (#2180).
+      questionsAnswered: _answerRecords.length,
       correctAnswers: _correctAnswers,
     );
     if (!mounted) return false;
@@ -809,13 +874,15 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     // lookup re-enters _completeSession and must not double-count.
     if (_hasRecordedAdherence) return;
     _hasRecordedAdherence = true;
-    final elapsedMinutes = DateTime.now()
-        .difference(_sessionService.sessionStartTime)
-        .inMinutes;
+    // Canonical active elapsed time: suspended app time is not study time
+    // (canonical-suspended-study-time, #2451).
+    final elapsedMinutes = _sessionService.elapsed.inMinutes;
     final planOrchestrator = ref.read(planOrchestratorProvider);
     await planOrchestrator.recordActivity(
       studentId: _studentIdService.getStudentId().data ?? '',
-      actualQuestions: _questions.length,
+      // Credit only answered questions; a skipped question never contributed
+      // to the plan's daily target (#2180).
+      actualQuestions: _answerRecords.length,
       actualMinutes: elapsedMinutes.clamp(1, 480),
     );
   }
@@ -973,6 +1040,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     _voiceCaptureGeneration++;
     _voiceSubscription?.cancel();
     _voiceTimeout?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _sessionService.elapsedNotifier.removeListener(_onElapsedChanged);
     _sessionService.dispose();
     super.dispose();

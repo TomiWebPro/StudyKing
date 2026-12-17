@@ -42,6 +42,20 @@ class _ControllableQuestionRepository extends QuestionRepository {
       _completer.future;
 }
 
+class _FailThenSucceedQuestionRepository extends QuestionRepository {
+  final List<Question> questions;
+  int calls = 0;
+
+  _FailThenSucceedQuestionRepository(this.questions);
+
+  @override
+  Future<Result<List<Question>>> getBySubject(String subjectId) async {
+    calls++;
+    if (calls == 1) return Result.failure('Load error');
+    return Result.success(questions);
+  }
+}
+
 class _SessionTopics extends FakeTopicRepository {
   @override
   Future<Result<List<Topic>>> getBySubject(String subjectId) async {
@@ -635,13 +649,37 @@ void main() {
         expect(find.text(_l10n.noQuestionsAvailable), findsOneWidget);
       });
 
-      testWidgets('shows no-questions dialog on load failure', (tester) async {
+      testWidgets('shows error dialog with retry on load failure, not the empty state',
+          (tester) async {
         await tester.pumpWidget(sessionApp(result: Result.failure('Load error')));
         await tester.tap(find.text('Open Session'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
 
-        expect(find.text(_l10n.noQuestionsAvailable), findsOneWidget);
+        expect(find.text(_l10n.somethingWentWrong), findsOneWidget);
+        expect(find.text(_l10n.failedToLoadQuestions), findsOneWidget);
+        expect(find.text(_l10n.retry), findsOneWidget);
+        expect(find.text(_l10n.noQuestionsAvailable), findsNothing);
+      });
+
+      testWidgets('retry after a failed load re-reads the questions',
+          (tester) async {
+        final repo = _FailThenSucceedQuestionRepository([
+          question(id: 'q1', text: 'Recovered question', type: QuestionType.typedAnswer, markschemeText: 'a'),
+        ]);
+        await tester.pumpWidget(sessionApp(
+          result: Result.failure('Load error'),
+          questionRepository: repo,
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        await tester.tap(find.text(_l10n.retry));
+        await tester.pumpAndSettle();
+
+        expect(repo.calls, 2);
+        expect(find.text('Recovered question'), findsOneWidget);
       });
     });
 
