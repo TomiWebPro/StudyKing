@@ -399,8 +399,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
 
   Future<void> _exportQuestions() async {
     final l10n = AppLocalizations.of(context)!;
-    final filtered = _filteredQuestions;
-    if (filtered.isEmpty) {
+    // The backup action must contain the whole bank: exporting the filtered
+    // view silently dropped questions whenever a filter was active (#2458).
+    final questions = _allQuestions;
+    if (questions.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.noQuestionsAvailable)),
       );
@@ -411,7 +413,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.exportBackup),
-        content: Text(l10n.questionsCount(filtered.length)),
+        content: Text(l10n.questionsCount(questions.length)),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.cancel)),
           TextButton(onPressed: () => Navigator.pop(ctx, 'csv'), child: Text(l10n.exportCsv)),
@@ -422,8 +424,8 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     if (format == null || !mounted) return;
 
     final result = format == 'csv'
-        ? await QuestionExportUtils.exportAsCsv(filtered)
-        : await QuestionExportUtils.exportAsJson(filtered);
+        ? await QuestionExportUtils.exportAsCsv(questions)
+        : await QuestionExportUtils.exportAsJson(questions);
 
     if (!mounted) return;
     if (result.isFailure) {
@@ -656,6 +658,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     final correctAnswerController = TextEditingController();
     final acceptableAnswersController = TextEditingController();
     var answerKeyError = false;
+    var textError = false;
 
     if (question.markscheme != null) {
       final correct = question.markscheme!.correctAnswer;
@@ -691,7 +694,16 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                 children: [
                   TextField(
                     controller: textController,
-                    decoration: InputDecoration(labelText: l10n.questionText, border: const OutlineInputBorder()),
+                    onChanged: (v) {
+                      if (v.trim().isNotEmpty && textError) {
+                        setInnerState(() => textError = false);
+                      }
+                    },
+                    decoration: InputDecoration(
+                      labelText: l10n.questionText,
+                      errorText: textError ? l10n.fillRequiredFields : null,
+                      border: const OutlineInputBorder(),
+                    ),
                     maxLines: 3,
                   ),
                   const SizedBox(height: 12),
@@ -949,6 +961,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
               FilledButton(
                 onPressed: () {
                   final isMulti = selectedType == QuestionType.multiChoice.name;
+                  if (textController.text.trim().isEmpty) {
+                    setInnerState(() => textError = true);
+                    return;
+                  }
                   if (!_isChoiceType(selectedType) &&
                       correctAnswerController.text.trim().isEmpty) {
                     setInnerState(() => answerKeyError = true);
