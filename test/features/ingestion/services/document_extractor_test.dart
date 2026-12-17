@@ -494,6 +494,33 @@ void main() {
       expect(text, contains('42'));
     });
 
+    test('stripHtmlToText keeps the article when its id merely contains a '
+        'boilerplate keyword (#1855)', () {
+      const article = 'Photosynthesis converts sunlight into chemical energy '
+          'stored as glucose inside chloroplasts of green plants.';
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><div id="commentary"><p>$article</p></div></body></html>',
+      );
+
+      expect(text, contains('Photosynthesis'));
+    });
+
+    test('stripHtmlToText still drops a comments block next to real content '
+        '(#1855)', () {
+      const article = 'Kinematics describes motion using displacement, '
+          'velocity and acceleration vectors measured relative to a frame.';
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body>'
+        '<article><p>$article</p></article>'
+        '<div class="comments">'
+        '<p>Great article, thanks for sharing it with everyone here.</p>'
+        '</div></body></html>',
+      );
+
+      expect(text, contains('Kinematics'));
+      expect(text, isNot(contains('Great article')));
+    });
+
     test('extractPageMetadata parses head metadata', () {
       final meta = DocumentExtractor.extractPageMetadata(
         '<html><head><title>Page Title</title>'
@@ -1055,6 +1082,47 @@ void main() {
       );
 
       expect('CellText'.allMatches(text).length, 1, reason: text);
+    });
+
+    test('extracts mc:AlternateContent text box text once (#1856)', () async {
+      final text = await extractDocx(
+        '<w:p><w:r><w:t>Before</w:t></w:r></w:p>'
+        '<w:p><w:r><mc:AlternateContent xmlns:mc="urn:mc">'
+        '<mc:Choice Requires="wps"><w:drawing><w:txbxContent>'
+        '<w:p><w:r><w:t>BoxText</w:t></w:r></w:p>'
+        '</w:txbxContent></w:drawing></mc:Choice>'
+        '<mc:Fallback><w:pict><w:txbxContent>'
+        '<w:p><w:r><w:t>BoxText</w:t></w:r></w:p>'
+        '</w:txbxContent></w:pict></mc:Fallback>'
+        '</mc:AlternateContent></w:r></w:p>',
+      );
+
+      expect(text, contains('Before'));
+      expect('BoxText'.allMatches(text).length, 1, reason: text);
+    });
+
+    test('extracts moved text once from w:moveTo, not w:moveFrom (#1856)',
+        () async {
+      final text = await extractDocx(
+        '<w:p><w:moveFrom><w:r><w:t>MovedText</w:t></w:r></w:moveFrom>'
+        '<w:moveTo><w:r><w:t>MovedText</w:t></w:r></w:moveTo></w:p>',
+      );
+
+      expect('MovedText'.allMatches(text).length, 1, reason: text);
+    });
+
+    test('extracts a block-level mc:AlternateContent paragraph once (#1856)',
+        () async {
+      final text = await extractDocx(
+        '<mc:AlternateContent xmlns:mc="urn:mc">'
+        '<mc:Choice Requires="wps">'
+        '<w:p><w:r><w:t>BlockText</w:t></w:r></w:p></mc:Choice>'
+        '<mc:Fallback>'
+        '<w:p><w:r><w:t>BlockText</w:t></w:r></w:p></mc:Fallback>'
+        '</mc:AlternateContent>',
+      );
+
+      expect('BlockText'.allMatches(text).length, 1, reason: text);
     });
 
     test('preserves w:tab between runs (#690)', () async {
@@ -1643,6 +1711,44 @@ void main() {
           lessThanOrEqualTo(DocumentExtractor.maxCharsPerChunk),
         );
       }
+    });
+
+    test('uses the shared HTML main-content selection for EPUB chapters '
+        '(#1855)', () async {
+      final archive = Archive();
+      addTextFile(
+        archive,
+        'META-INF/container.xml',
+        '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" '
+            'version="1.0"><rootfiles>'
+            '<rootfile full-path="OEBPS/content.opf" '
+            'media-type="application/oebps-package+xml"/>'
+            '</rootfiles></container>',
+      );
+      addTextFile(
+        archive,
+        'OEBPS/content.opf',
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+            '<manifest>'
+            '<item id="c1" href="chapter1.xhtml" '
+            'media-type="application/xhtml+xml"/>'
+            '</manifest>'
+            '<spine><itemref idref="c1"/></spine></package>',
+      );
+      addTextFile(
+        archive,
+        'OEBPS/chapter1.xhtml',
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+            '<nav><p>Site navigation menu items for browsing only.</p></nav>'
+            '<p>Real chapter content that is long enough to be scored.</p>'
+            '</body></html>',
+      );
+
+      final result = await extractEpubResult(archive);
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('Real chapter content'));
+      expect(result.text, isNot(contains('Site navigation')));
     });
   });
 

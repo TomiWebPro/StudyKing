@@ -641,6 +641,53 @@ void main() {
       pipeline.dispose();
     });
 
+    test('chunk cleanup failure does not replace the ASR result (#1852)',
+        () async {
+      final dir =
+          Directory.systemTemp.createTempSync('pipeline_chunk_cleanup_test_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final largeFile = File('${dir.path}/large.mp3');
+      await largeFile.writeAsBytes(_buildSyntheticMp3(1200)); // ~31s of audio
+
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (filePath) async {
+          // Simulate a failed/partial chunk write: a file in the chunk
+          // directory that never made it into the pipeline's chunkPaths.
+          // The old non-recursive chunkDir.delete() threw "Directory not
+          // empty" from finally and masked the ASR result.
+          await File('${File(filePath).parent.path}/stray.tmp')
+              .writeAsBytes([0x00]);
+          return TranscriptionResult(
+            text: 'chunk transcript',
+            extractionMethod: 'whisper_api',
+            confidence: 0.90,
+          );
+        },
+      );
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+      );
+
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        maxFileSizeBytes: 1024,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'file://${largeFile.path}',
+      );
+
+      // The ASR result survives; the cleanup failure is only logged.
+      expect(result.extractionMethod, 'chunked_asr');
+      expect(result.text, contains('chunk transcript'));
+      pipeline.dispose();
+    });
+
     test('chunked ASR keeps segment offsets when a chunk yields no text',
         () async {
       // ~90s of audio → 3 chunks at a 30s target. The middle (2nd) chunk

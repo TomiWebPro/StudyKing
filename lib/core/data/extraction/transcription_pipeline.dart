@@ -396,14 +396,29 @@ class TranscriptionPipeline {
         errorMessage: 'Chunked ASR transcription failed: $e',
       );
     } finally {
+      // Cleanup is best-effort: a failed delete (e.g. a partially written
+      // chunk that never made it into [chunkPaths], or a locked file) must
+      // never replace the computed transcription result with a filesystem
+      // exception (#1852).
       for (final chunkPath in chunkPaths) {
-        final chunkFile = File(chunkPath);
-        if (chunkFile.existsSync()) {
-          await chunkFile.delete();
+        try {
+          final chunkFile = File(chunkPath);
+          if (chunkFile.existsSync()) {
+            await chunkFile.delete();
+          }
+        } catch (e) {
+          _logger.w('Pipeline: failed to delete chunk file $chunkPath', e);
         }
       }
-      if (chunkDir.existsSync()) {
-        await chunkDir.delete();
+      try {
+        if (chunkDir.existsSync()) {
+          await chunkDir.delete(recursive: true);
+        }
+      } catch (e) {
+        _logger.w(
+          'Pipeline: failed to delete chunk directory ${chunkDir.path}',
+          e,
+        );
       }
     }
   }

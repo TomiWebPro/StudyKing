@@ -414,6 +414,123 @@ void main() {
         expect(result.error, contains('TOC create failed'));
       });
 
+      test('rolls back persisted chapters when the TOC save fails (#1996)',
+          () async {
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            return Result.success(jsonEncode({
+              'chapters': [
+                {
+                  'title': 'Chapter 1',
+                  'sections': [],
+                  'startIndex': 0,
+                  'endIndex': 100,
+                },
+                {
+                  'title': 'Chapter 2',
+                  'sections': [],
+                  'startIndex': 100,
+                  'endIndex': 200,
+                },
+              ],
+            }));
+          }
+          if (feature == 'slide_deck_chapter') {
+            return Result.success(jsonEncode([
+              {'slideType': 'title', 'content': 'Title', 'sectionTitle': '', 'sectionOrder': 0},
+            ]));
+          }
+          return Result.success('');
+        });
+
+        fakeLessonRepo.failOnlyToc = true;
+
+        final result = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Test',
+          sourceContent: 'x' * 300,
+          localeName: 'en',
+        );
+
+        expect(result.isFailure, isTrue);
+        // Both chapters were created before the TOC failure, then rolled
+        // back: no partial deck is left behind.
+        expect(fakeLessonRepo.createCallCount, 2);
+        final remaining = await fakeLessonRepo.getAll();
+        expect(remaining.data, isEmpty);
+      });
+
+      test('re-running after a failed save does not duplicate chapters (#1996)',
+          () async {
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            return Result.success(jsonEncode({
+              'chapters': [
+                {
+                  'title': 'Chapter 1',
+                  'sections': [],
+                  'startIndex': 0,
+                  'endIndex': 100,
+                },
+              ],
+            }));
+          }
+          if (feature == 'slide_deck_chapter') {
+            return Result.success(jsonEncode([
+              {'slideType': 'title', 'content': 'Title', 'sectionTitle': '', 'sectionOrder': 0},
+            ]));
+          }
+          return Result.success('');
+        });
+
+        fakeLessonRepo.failOnlyToc = true;
+        final failed = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Test',
+          sourceContent: 'x' * 300,
+          localeName: 'en',
+        );
+        expect(failed.isFailure, isTrue);
+
+        fakeLessonRepo.failOnlyToc = false;
+        final rerun = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Test',
+          sourceContent: 'x' * 300,
+          localeName: 'en',
+        );
+        expect(rerun.isSuccess, isTrue);
+
+        final all = (await fakeLessonRepo.getAll()).data!;
+        expect(all.length, 2); // TOC + one chapter, none from the failed run
+        expect(
+          all.where((l) => l.title == 'Chapter 1').length,
+          1,
+          reason: 'the failed run must not leave a duplicate chapter',
+        );
+      });
+
       test('propagates save failure in single-chapter fallback path', () async {
         fakeLlm.setHandler(({
           required String message,
