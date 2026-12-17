@@ -5360,6 +5360,12 @@ abstract class AppLocalizations {
   /// **'No badges earned yet. Keep studying!'**
   String get pdfNoBadges;
 
+  /// Warning in the comprehensive progress PDF when one or more data sources failed to load
+  ///
+  /// In en, this message translates to:
+  /// **'Some data could not be loaded and is shown as zero or empty: {sections}'**
+  String pdfSomeDataUnavailable(String sections);
+
   /// Total attempts recorded count in PDF
   ///
   /// In en, this message translates to:

@@ -21,6 +21,30 @@ import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+/// Everything one comprehensive export reads, together with the names of
+/// the sources that failed.
+///
+/// [failedSections] lets an export distinguish a real zero from a zero
+/// produced by a failed read, instead of silently masking the failure
+/// (#2541).
+class _ComprehensiveExportData {
+  const _ComprehensiveExportData({
+    required this.overallStats,
+    required this.masteryStates,
+    required this.attempts,
+    required this.badges,
+    required this.trend,
+    required this.failedSections,
+  });
+
+  final Map<String, dynamic> overallStats;
+  final List<MasteryState> masteryStates;
+  final List<StudentAttempt> attempts;
+  final List<Map<String, dynamic>> badges;
+  final List<Map<String, dynamic>> trend;
+  final List<String> failedSections;
+}
+
 class ProgressExportService {
   static final Logger _logger = const Logger('ProgressExportService');
 
@@ -52,42 +76,100 @@ class ProgressExportService {
         _masteryService = masteryService,
         _attemptRepo = attemptRepo;
 
-  Future<Result<String>> exportComprehensiveJSON(String studentId, AppLocalizations l10n) async {
-    return Result.capture(() async {
-      final overallStatsResult = await _tracker.getOverallStats(studentId);
-      if (overallStatsResult.isFailure) {
-        _logger.w('getOverallStats failed for $studentId: ${overallStatsResult.error}');
-      }
-      final overallStats = overallStatsResult.data ?? _defaultOverallStats;
-      final masteryResult = await _masteryService.getAllTopicMastery(studentId);
-      if (masteryResult.isFailure) {
-        _logger.w('getAllTopicMastery failed for $studentId: ${masteryResult.error}');
-      }
-      final masteryStates =
-          masteryResult.isSuccess ? masteryResult.data! : <MasteryState>[];
-      final attemptsResult = await _attemptRepo.getByStudent(studentId);
-      if (attemptsResult.isFailure) {
-        _logger.w('getByStudent attempts failed for $studentId: ${attemptsResult.error}');
-      }
-      final attempts = attemptsResult.data ?? [];
-      final badgesResult = await _tracker.getBadges(studentId);
-      if (badgesResult.isFailure) {
-        _logger.w('getBadges failed for $studentId: ${badgesResult.error}');
-      }
-      final badges = badgesResult.data ?? [];
+  /// Reads every comprehensive-export source once.
+  ///
+  /// Each failed read is logged and recorded in
+  /// [_ComprehensiveExportData.failedSections]. When *every* source failed
+  /// the export is a failure: sharing zeroed statistics as if they were
+  /// real data would misrepresent the account (#2541). A partial failure
+  /// stays a success so the sections that did load are still exported,
+  /// with the failure names carried in the payload.
+  Future<Result<_ComprehensiveExportData>> _collectExportData(
+    String studentId, {
+    bool includeWeeklyTrend = false,
+  }) async {
+    final failedSections = <String>[];
+    var sourceCount = 4;
 
+    final overallStatsResult = await _tracker.getOverallStats(studentId);
+    if (overallStatsResult.isFailure) {
+      _logger.w('getOverallStats failed for $studentId: ${overallStatsResult.error}');
+      failedSections.add('overallStats');
+    }
+    final overallStats = overallStatsResult.data ?? _defaultOverallStats;
+
+    final masteryResult = await _masteryService.getAllTopicMastery(studentId);
+    if (masteryResult.isFailure) {
+      _logger.w('getAllTopicMastery failed for $studentId: ${masteryResult.error}');
+      failedSections.add('topicMastery');
+    }
+    final masteryStates = masteryResult.data ?? <MasteryState>[];
+
+    final attemptsResult = await _attemptRepo.getByStudent(studentId);
+    if (attemptsResult.isFailure) {
+      _logger.w('getByStudent attempts failed for $studentId: ${attemptsResult.error}');
+      failedSections.add('attempts');
+    }
+    final attempts = attemptsResult.data ?? [];
+
+    final badgesResult = await _tracker.getBadges(studentId);
+    if (badgesResult.isFailure) {
+      _logger.w('getBadges failed for $studentId: ${badgesResult.error}');
+      failedSections.add('badges');
+    }
+    final badges = badgesResult.data ?? [];
+
+    var trend = <Map<String, dynamic>>[];
+    if (includeWeeklyTrend) {
+      sourceCount++;
+      final trendResult = await _tracker.getWeeklyTrend(4, studentId: studentId);
+      if (trendResult.isFailure) {
+        _logger.w('getWeeklyTrend failed for $studentId: ${trendResult.error}');
+        failedSections.add('weeklyTrend');
+      }
+      trend = trendResult.data ?? [];
+    }
+
+    if (failedSections.length == sourceCount) {
+      _logger.w(
+        'All $sourceCount comprehensive-export sources failed for $studentId: '
+        '${failedSections.join(', ')}',
+      );
+      return Result.failure(
+        'All export data sources failed: ${failedSections.join(', ')}',
+      );
+    }
+
+    return Result.success(_ComprehensiveExportData(
+      overallStats: overallStats,
+      masteryStates: masteryStates,
+      attempts: attempts,
+      badges: badges,
+      trend: trend,
+      failedSections: failedSections,
+    ));
+  }
+
+  Future<Result<String>> exportComprehensiveJSON(String studentId, AppLocalizations l10n) async {
+    final dataResult = await _collectExportData(studentId);
+    if (dataResult.isFailure) {
+      return Result.failure(dataResult.error);
+    }
+    final data = dataResult.data!;
+    return Result.capture(() async {
       return jsonEncode({
         'exportDate': DateTime.now().toIso8601String(),
-        'overallStats': overallStats,
-        'topicMastery': masteryStates.map((ms) => ms.toJson()).toList(),
-        'attempts': attempts.map((a) => {
+        'failedSections': data.failedSections,
+        'overallStats': data.overallStats,
+        'topicMastery': data.masteryStates.map((ms) => ms.toJson()).toList(),
+        'attempts': data.attempts.map((a) => {
           'questionId': a.questionId,
           'subjectId': a.subjectId,
           'isCorrect': a.isCorrect,
           'timeSpentMs': a.timeSpentMs,
           'timestamp': a.timestamp.toIso8601String(),
         }).toList(),
-        'badges': badges,
+        'badges': data.badges,
       });
     }, context: 'exportComprehensiveJSON');
   }
@@ -96,34 +178,14 @@ class ProgressExportService {
     String studentId, {
     AppLocalizations? l10n,
   }) async {
+    final dataResult =
+        await _collectExportData(studentId, includeWeeklyTrend: true);
+    if (dataResult.isFailure) {
+      return Result.failure(dataResult.error);
+    }
+    final data = dataResult.data!;
     return Result.capture(() async {
-      final overallStatsResult = await _tracker.getOverallStats(studentId);
-      if (overallStatsResult.isFailure) {
-        _logger.w('getOverallStats failed for $studentId: ${overallStatsResult.error}');
-      }
-      final overallStats = overallStatsResult.data ?? _defaultOverallStats;
-      final masteryResult = await _masteryService.getAllTopicMastery(studentId);
-      if (masteryResult.isFailure) {
-        _logger.w('getAllTopicMastery failed for $studentId: ${masteryResult.error}');
-      }
-      final masteryStates =
-          masteryResult.isSuccess ? masteryResult.data! : <MasteryState>[];
-      final attemptsResult = await _attemptRepo.getByStudent(studentId);
-      if (attemptsResult.isFailure) {
-        _logger.w('getByStudent attempts failed for $studentId: ${attemptsResult.error}');
-      }
-      final attempts = attemptsResult.data ?? [];
-      final badgesResult = await _tracker.getBadges(studentId);
-      if (badgesResult.isFailure) {
-        _logger.w('getBadges failed for $studentId: ${badgesResult.error}');
-      }
-      final badges = badgesResult.data ?? [];
-      final trendResult = await _tracker.getWeeklyTrend(4, studentId: studentId);
-      if (trendResult.isFailure) {
-        _logger.w('getWeeklyTrend failed for $studentId: ${trendResult.error}');
-      }
-      final trend = trendResult.data ?? [];
-
+      final overallStats = data.overallStats;
       final buffer = StringBuffer();
 
       buffer.writeln('=== Overall Statistics ===');
@@ -136,7 +198,7 @@ class ProgressExportService {
       buffer.writeln('=== Topic Mastery ===');
       buffer.writeln(
           'Topic ID,Total Attempts,Correct,Accuracy (%),Mastery Level,Last Practiced,Review Urgency (%)');
-      for (final ms in masteryStates) {
+      for (final ms in data.masteryStates) {
         final level = _masteryLevelLabelEn(ms.masteryLevel);
         buffer.writeln(
             '${ms.topicId},${ms.totalAttempts},${ms.correctAttempts},${(ms.accuracy * 100).toStringAsFixed(1)}%,$level,${ms.lastAttempt.toIso8601String()},${(ms.reviewUrgency * 100).toStringAsFixed(0)}%');
@@ -146,7 +208,7 @@ class ProgressExportService {
       buffer.writeln('=== All Attempts ===');
       buffer.writeln(
           'Question ID,Subject ID,Correct,Time (s),Timestamp');
-      for (final a in attempts) {
+      for (final a in data.attempts) {
         buffer.writeln(
             '${a.questionId},${a.subjectId},${a.isCorrect},${a.timeSpentMs ~/ msPerSecond},${a.timestamp.toIso8601String()}');
       }
@@ -155,7 +217,7 @@ class ProgressExportService {
       buffer.writeln('=== Weekly Trend ===');
       buffer.writeln(
           'Week,Attempts,Accuracy (%),Improvement (%)');
-      for (final t in trend) {
+      for (final t in data.trend) {
         buffer.writeln(
             '${t['week']}-W${t['weekNumber']},${t['attempts']},${t['accuracy']},${t['improvement']}');
       }
@@ -164,9 +226,16 @@ class ProgressExportService {
       buffer.writeln('=== Badges ===');
       buffer.writeln(
           'Badge Name,Description,Date Unlocked');
-      for (final b in badges) {
+      for (final b in data.badges) {
         buffer.writeln(
             '"${b['name']}","${b['description']}","${b['unlockedAt']}"');
+      }
+
+      if (data.failedSections.isNotEmpty) {
+        buffer.writeln();
+        buffer.writeln('=== Data Availability ===');
+        buffer.writeln('Failed Sections');
+        buffer.writeln(data.failedSections.join('|'));
       }
 
       return buffer.toString();
@@ -206,28 +275,16 @@ class ProgressExportService {
     String studentId,
     AppLocalizations l10n,
   ) async {
+    final dataResult = await _collectExportData(studentId);
+    if (dataResult.isFailure) {
+      return Result.failure(dataResult.error);
+    }
+    final data = dataResult.data!;
     return Result.capture(() async {
-    final overallStatsResult = await _tracker.getOverallStats(studentId);
-    if (overallStatsResult.isFailure) {
-      _logger.w('getOverallStats failed for $studentId: ${overallStatsResult.error}');
-    }
-    final overallStats = overallStatsResult.data ?? _defaultOverallStats;
-    final masteryResult = await _masteryService.getAllTopicMastery(studentId);
-    if (masteryResult.isFailure) {
-      _logger.w('getAllTopicMastery failed for $studentId: ${masteryResult.error}');
-    }
-    final masteryStates =
-        masteryResult.isSuccess ? masteryResult.data! : <MasteryState>[];
-    final attemptsResult = await _attemptRepo.getByStudent(studentId);
-    if (attemptsResult.isFailure) {
-      _logger.w('getByStudent attempts failed for $studentId: ${attemptsResult.error}');
-    }
-    final attempts = attemptsResult.data ?? [];
-    final badgesResult = await _tracker.getBadges(studentId);
-    if (badgesResult.isFailure) {
-      _logger.w('getBadges failed for $studentId: ${badgesResult.error}');
-    }
-    final badges = badgesResult.data ?? [];
+    final overallStats = data.overallStats;
+    final masteryStates = data.masteryStates;
+    final attempts = data.attempts;
+    final badges = data.badges;
 
     final pdf = pw.Document(theme: await PdfFonts.theme());
 
@@ -256,6 +313,13 @@ class ProgressExportService {
             l10n.pdfStudentId(studentId),
             style: pw.TextStyle(fontSize: 11, color: PdfColors.grey600),
           ),
+          if (data.failedSections.isNotEmpty) ...[
+            pw.SizedBox(height: 8),
+            pw.Text(
+              l10n.pdfSomeDataUnavailable(data.failedSections.join(', ')),
+              style: pw.TextStyle(fontSize: 11, color: PdfColors.orange700),
+            ),
+          ],
           pw.SizedBox(height: 24),
 
           pw.Header(
@@ -443,41 +507,25 @@ class ProgressExportService {
     AppLocalizations l10n, {
     Rect? sharePositionOrigin,
   }) async {
+    final dataResult = await _collectExportData(studentId);
+    if (dataResult.isFailure) {
+      return Result.failure(dataResult.error);
+    }
+    final data = dataResult.data!;
     return Result.capture(() async {
-      final overallStatsResult = await _tracker.getOverallStats(studentId);
-      if (overallStatsResult.isFailure) {
-        _logger.w('getOverallStats failed for $studentId: ${overallStatsResult.error}');
-      }
-      final overallStats = overallStatsResult.data ?? _defaultOverallStats;
-      final masteryResult = await _masteryService.getAllTopicMastery(studentId);
-      if (masteryResult.isFailure) {
-        _logger.w('getAllTopicMastery failed for $studentId: ${masteryResult.error}');
-      }
-      final masteryStates =
-          masteryResult.isSuccess ? masteryResult.data! : <MasteryState>[];
-      final attemptsResult = await _attemptRepo.getByStudent(studentId);
-      if (attemptsResult.isFailure) {
-        _logger.w('getByStudent attempts failed for $studentId: ${attemptsResult.error}');
-      }
-      final attempts = attemptsResult.data ?? [];
-      final badgesResult = await _tracker.getBadges(studentId);
-      if (badgesResult.isFailure) {
-        _logger.w('getBadges failed for $studentId: ${badgesResult.error}');
-      }
-      final badges = badgesResult.data ?? [];
-
       final json = jsonEncode({
         'exportDate': DateTime.now().toIso8601String(),
-        'overallStats': overallStats,
-        'topicMastery': masteryStates.map((ms) => ms.toJson()).toList(),
-        'attempts': attempts.map((a) => {
+        'failedSections': data.failedSections,
+        'overallStats': data.overallStats,
+        'topicMastery': data.masteryStates.map((ms) => ms.toJson()).toList(),
+        'attempts': data.attempts.map((a) => {
           'questionId': a.questionId,
           'subjectId': a.subjectId,
           'isCorrect': a.isCorrect,
           'timeSpentMs': a.timeSpentMs,
           'timestamp': a.timestamp.toIso8601String(),
         }).toList(),
-        'badges': badges,
+        'badges': data.badges,
       });
 
       await SharePlus.instance.share(

@@ -4141,6 +4141,15 @@
   "@pdfNoBadges": {
     "description": "Empty state message when no badges have been earned in PDF"
   },
+  "pdfSomeDataUnavailable": "Some data could not be loaded and is shown as zero or empty: {sections}",
+  "@pdfSomeDataUnavailable": {
+    "description": "Warning in the comprehensive progress PDF when one or more data sources failed to load",
+    "placeholders": {
+      "sections": {
+        "type": "String"
+      }
+    }
+  },
   "pdfTotalAttemptsRecorded": "Total attempts recorded: {count}",
   "@pdfTotalAttemptsRecorded": {
     "description": "Total attempts recorded count in PDF",

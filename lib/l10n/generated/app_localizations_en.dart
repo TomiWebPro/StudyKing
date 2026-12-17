@@ -3188,6 +3188,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pdfNoBadges => 'No badges earned yet. Keep studying!';
 
   @override
+  String pdfSomeDataUnavailable(String sections) {
+    return 'Some data could not be loaded and is shown as zero or empty: $sections';
+  }
+
+  @override
   String pdfTotalAttemptsRecorded(int count) {
     return 'Total attempts recorded: $count';
   }
