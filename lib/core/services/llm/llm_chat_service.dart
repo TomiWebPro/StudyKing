@@ -1251,9 +1251,11 @@ class LlmService {
     final cost = estimatedCost > 0
         ? estimatedCost
         : UsageRecord.calculateTotalCost(inputTokens, outputTokens, 0);
-    _taskManager?.completeTask(
+    _taskManager?.completeTaskWithTokenSplit(
       taskId,
       tokensUsed: totalTokens,
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
       estimatedCost: cost,
     );
   }

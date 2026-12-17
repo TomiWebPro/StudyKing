@@ -629,5 +629,137 @@ void main() {
       expect(filtered.first.id, equals('r2'));
       expect(filtered.last.id, equals('r1'));
     });
+
+    test(
+        'reattributeUsageTaskType moves matching entries without duplicating them (#1289)',
+        () {
+      meter.recordUsage(
+        id: 'call_1',
+        feature: 'pdf_ingestion',
+        modelId: 'gpt-4',
+        inputTokens: 200,
+        outputTokens: 100,
+        taskType: 'classification',
+      );
+      meter.recordUsage(
+        id: 'call_2',
+        feature: 'pdf_ingestion',
+        modelId: 'gpt-4',
+        inputTokens: 100,
+        outputTokens: 50,
+        taskType: 'classification',
+      );
+      meter.recordUsage(
+        id: 'other',
+        feature: 'tutor',
+        modelId: 'gpt-4',
+        inputTokens: 999,
+        outputTokens: 1,
+        taskType: 'tutor',
+      );
+
+      final matched = meter.reattributeUsageTaskType(
+        taskType: 'pdf_ingestion',
+        ids: ['call_1', 'call_2'],
+      );
+
+      // Two physical entries, now under the prep category - nothing added.
+      expect(matched, equals(450));
+      expect(meter.getRecords(), hasLength(3));
+      expect(meter.getTotalTokens(), equals(1450));
+      final byType = meter.getTotalTokensPerTaskType();
+      expect(byType['classification'], isNull);
+      expect(byType['pdf_ingestion'], equals(450));
+      expect(byType['tutor'], equals(1000));
+      // The real input/output split of each entry is preserved.
+      final moved = meter.getRecords().where((r) => r.taskType == 'pdf_ingestion');
+      expect(moved.map((r) => r.inputTokens).reduce((a, b) => a + b), equals(300));
+      expect(moved.map((r) => r.outputTokens).reduce((a, b) => a + b), equals(150));
+    });
+
+    test('reattributeUsageTaskType matches entries by attribution session', () {
+      meter.recordUsage(
+        id: 'a1',
+        feature: 'pdf_ingestion',
+        modelId: 'gpt-4',
+        inputTokens: 100,
+        outputTokens: 50,
+        taskType: 'classification',
+        sessionId: 'run_1',
+      );
+      meter.recordUsage(
+        id: 'a2',
+        feature: 'pdf_ingestion',
+        modelId: 'gpt-4',
+        inputTokens: 20,
+        outputTokens: 10,
+        taskType: 'classification',
+        sessionId: 'run_2',
+      );
+
+      final matched = meter.reattributeUsageTaskType(
+        taskType: 'pdf_ingestion',
+        sessionId: 'run_1',
+      );
+
+      expect(matched, equals(150));
+      final byType = meter.getTotalTokensPerTaskType();
+      expect(byType['pdf_ingestion'], equals(150));
+      expect(byType['classification'], equals(30));
+    });
+
+    test('reattributeUsageTaskType keeps more specific prep-category entries', () {
+      meter.recordUsage(
+        id: 'a1',
+        feature: 'pdf_ingestion',
+        modelId: 'gpt-4',
+        inputTokens: 100,
+        outputTokens: 50,
+        taskType: 'lesson_prep',
+      );
+      meter.recordUsage(
+        id: 'a2',
+        feature: 'pdf_ingestion',
+        modelId: 'gpt-4',
+        inputTokens: 40,
+        outputTokens: 10,
+        taskType: 'classification',
+      );
+
+      final matched = meter.reattributeUsageTaskType(
+        taskType: 'pdf_ingestion',
+        ids: ['a1', 'a2'],
+        keepTaskTypes: {'lesson_prep'},
+      );
+
+      // Both entries count as metered, but only the non-prep one moves.
+      expect(matched, equals(200));
+      final byType = meter.getTotalTokensPerTaskType();
+      expect(byType['lesson_prep'], equals(150));
+      expect(byType['pdf_ingestion'], equals(50));
+      expect(byType['classification'], isNull);
+    });
+
+    test('reattributeUsageTaskType is a no-op when nothing matches', () {
+      meter.recordUsage(
+        id: 'a1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 10,
+        outputTokens: 5,
+        taskType: 'tutor',
+      );
+      var notified = 0;
+      meter.addListener(() => notified++);
+
+      final matched = meter.reattributeUsageTaskType(
+        taskType: 'pdf_ingestion',
+        ids: ['missing'],
+      );
+
+      expect(matched, equals(0));
+      expect(notified, equals(0));
+      expect(meter.getTotalTokensPerTaskType()['tutor'], equals(15));
+    });
   });
 }
