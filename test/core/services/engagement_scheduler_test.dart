@@ -444,6 +444,37 @@ class _LessonReminderRecordingNotificationService extends NotificationService {
   }
 }
 
+/// Notification service stub recording both startup notification paths
+/// (weekly digest and upcoming-lesson reminder), used to verify that a
+/// saved settings box with the toggles off suppresses them during init
+/// (#1602).
+class _StartupNotificationRecorder extends NotificationService {
+  final List<({int id, String body})> weeklyDigests = [];
+  final List<({int id, String lessonTitle, DateTime startTime})>
+      lessonReminders = [];
+
+  @override
+  Future<Result<void>> showWeeklyDigest({
+    required int id,
+    required String body,
+  }) async {
+    weeklyDigests.add((id: id, body: body));
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> showLessonReminder({
+    required int id,
+    required String lessonTitle,
+    required DateTime startTime,
+  }) async {
+    lessonReminders.add(
+      (id: id, lessonTitle: lessonTitle, startTime: startTime),
+    );
+    return Result.success(null);
+  }
+}
+
 /// Notification service stub whose lesson reminders are delayed, used to
 /// verify overlapping lesson checks cannot both remind for one lesson:
 /// the delay holds the first check inside `showLessonReminder` while a
@@ -2721,6 +2752,107 @@ void main() {
         // lesson inside the reminder window is still notified.
         planner.failLessons = false;
         await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+      });
+    });
+
+    group('startup applies saved settings before notifying (#1602)', () {
+      EngagementScheduler startupScheduler({
+        required NotificationService notificationService,
+        required PlannerService plannerService,
+        SettingsBox? settingsBox,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notificationService,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _FakeSessionRepo(),
+          plannerService: plannerService,
+          settingsBox: settingsBox,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      Session upcomingLesson(String id) {
+        return Session(
+          id: id,
+          studentId: 'test-student',
+          topicId: id,
+          startTime: DateTime.now().add(const Duration(minutes: 10)),
+          status: SessionStatus.planned,
+        );
+      }
+
+      /// Seeds an overdue weekly-digest baseline: with it in place, init()
+      /// composes and sends a digest on this launch unless the saved toggle
+      /// is read first.
+      Future<void> seedOverdueWeeklyDigest() async {
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        await box.put(
+          'weekly_digest_last_sent',
+          DateTime.now()
+              .subtract(const Duration(days: 8))
+              .toIso8601String(),
+        );
+        addTearDown(() => box.delete('weekly_digest_last_sent'));
+      }
+
+      test(
+          'init sends neither the weekly digest nor a lesson reminder when both toggles are off',
+          () async {
+        await seedOverdueWeeklyDigest();
+        final notif = _StartupNotificationRecorder();
+        final planner = _FakePlannerService()
+          ..lessons.add(upcomingLesson('lesson-startup'));
+        final scheduler = startupScheduler(
+          notificationService: notif,
+          plannerService: planner,
+          settingsBox: SettingsBox(
+            weeklyDigestEnabled: false,
+            lessonNotificationsEnabled: false,
+          ),
+        );
+        addTearDown(scheduler.dispose);
+
+        final result = await scheduler.init();
+        // init() starts the lesson check without awaiting it; give it a
+        // turn to run before asserting it stayed silent.
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        expect(result.isSuccess, true);
+        expect(notif.weeklyDigests, isEmpty);
+        expect(notif.lessonReminders, isEmpty);
+      });
+
+      test(
+          'control: without a settings box init notifies, so the suppression above is not vacuous',
+          () async {
+        await seedOverdueWeeklyDigest();
+        final notif = _StartupNotificationRecorder();
+        final planner = _FakePlannerService()
+          ..lessons.add(upcomingLesson('lesson-control'));
+        final scheduler = startupScheduler(
+          notificationService: notif,
+          plannerService: planner,
+        );
+        addTearDown(scheduler.dispose);
+
+        await scheduler.init();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        expect(notif.weeklyDigests, hasLength(1));
         expect(notif.lessonReminders, hasLength(1));
       });
     });
