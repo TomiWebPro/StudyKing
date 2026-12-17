@@ -136,6 +136,16 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
       Subject? subject;
       if (source.subjectId.isNotEmpty) {
         final subjectResult = await _subjectRepo.get(source.subjectId);
+        if (subjectResult.isFailure) {
+          _logger.w('Failed to load subject for source ${source.id}: ${subjectResult.error}');
+          if (mounted) {
+            setState(() {
+              _isLoading = false;
+              _error = _SourceLoadError.somethingWentWrong;
+            });
+          }
+          return;
+        }
         subject = subjectResult.data;
       }
 
