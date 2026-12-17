@@ -56,6 +56,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   bool _hasConflict = false;
   bool _conflictCheckFailed = false;
   bool _isCheckingConflict = false;
+  int _conflictRevision = 0;
 
   @override
   void initState() {
@@ -79,6 +80,8 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
     if (widget.initialDuration != null) {
       _durationMinutes = widget.initialDuration!;
     }
+    // Check the initial slot even when no controls are touched (#364).
+    _checkConflicts(_buildScheduledTime());
     _loadAvailability();
   }
 
@@ -128,6 +131,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
             _durationMinutes = availability.defaultSessionDurationMinutes;
           }
         });
+        _checkConflicts(_buildScheduledTime());
       }
     } catch (e) {
       _logger.w('Failed to load availability: $e');
@@ -331,6 +335,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
     if (!mounted) return;
     final service = widget.plannerService;
     if (service == null) return;
+    final revision = ++_conflictRevision;
     setState(() => _isCheckingConflict = true);
     try {
       final conflictResult = await service.hasSchedulingConflict(
@@ -338,6 +343,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
         durationMinutes: _durationMinutes,
         excludeSessionId: widget.excludeSessionId,
       );
+      if (revision != _conflictRevision) return;
       // Fail closed (#2033/#2048): a failed conflict read is not "no
       // conflict" — block booking until a check succeeds.
       if (conflictResult.isFailure) {
@@ -361,7 +367,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
       }
     } catch (e) {
       _logger.w('Failed to check scheduling conflict', e);
-      if (mounted) {
+      if (mounted && revision == _conflictRevision) {
         setState(() => _conflictCheckFailed = true);
         final l10n = AppLocalizations.of(context)!;
         ScaffoldMessenger.of(context).showSnackBar(
@@ -369,7 +375,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
         );
       }
     } finally {
-      if (mounted) {
+      if (mounted && revision == _conflictRevision) {
         setState(() => _isCheckingConflict = false);
       }
     }
@@ -378,13 +384,14 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   Future<void> _schedule() async {
     setState(() => _isScheduling = true);
     try {
-      final scheduledTime = DateTime(
-        _selectedDate.year,
-        _selectedDate.month,
-        _selectedDate.day,
-        _selectedTime.hour,
-        _selectedTime.minute,
-      );
+      final scheduledTime = _buildScheduledTime();
+      final duration = _durationMinutes;
+      await _checkConflicts(scheduledTime);
+      if (!mounted) return;
+      if (scheduledTime != _buildScheduledTime() || duration != _durationMinutes) {
+        setState(() => _isScheduling = false);
+        return;
+      }
       if (_conflictCheckFailed || _isCheckingConflict) {
         if (mounted) {
           final l10n = AppLocalizations.of(context)!;
