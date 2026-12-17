@@ -1142,6 +1142,41 @@ class DataBackupService {
     return MasteryImprovementMetric.fromJson(record);
   }
 
+  /// Keys holding credential material in the settings box: the legacy
+  /// `apiKey`/`backupApiKey` records and per-service `apiKey_<service>` ones.
+  static bool _isSensitiveSettingsKey(Object? key) =>
+      key is String &&
+      (key == 'apiKey' || key == 'backupApiKey' || key.startsWith('apiKey_'));
+
+  /// Strips credential material from the settings records of [boxData]
+  /// while keeping every other preference (theme, font size, accessibility
+  /// flags, prep-budget caps, quiet hours, ...).
+  ///
+  /// The "exclude sensitive data" export option used to drop the whole
+  /// settings box, so restoring such a backup silently reset every
+  /// preference (#2077). Records keyed by a sensitive name are dropped
+  /// entirely; sensitive fields inside an otherwise safe record (legacy
+  /// settings maps that merged credentials into the `settings` payload) are
+  /// removed in place.
+  static void stripSensitiveSettings(
+    Map<String, List<Map<String, dynamic>>> boxData,
+  ) {
+    final records = boxData[HiveBoxNames.settings];
+    if (records == null) return;
+    final kept = <Map<String, dynamic>>[];
+    for (final record in records) {
+      if (_isSensitiveSettingsKey(record['_backupKey'])) continue;
+      final sanitized = Map<String, dynamic>.of(record)
+        ..removeWhere((key, _) => _isSensitiveSettingsKey(key));
+      kept.add(sanitized);
+    }
+    if (kept.isEmpty) {
+      boxData.remove(HiveBoxNames.settings);
+    } else {
+      boxData[HiveBoxNames.settings] = kept;
+    }
+  }
+
   static bool _isSettingsBoxPayload(Map<String, dynamic> record) =>
       _settingsBoxSentinels.any(record.containsKey);
 }

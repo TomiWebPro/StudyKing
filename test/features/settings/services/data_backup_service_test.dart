@@ -1371,6 +1371,52 @@ void main() {
         expect(metrics.get('m2')?.metadata, isNull);
       });
 
+      test(
+          'excluding sensitive data restores preferences but no API keys '
+          '(#2077)', () async {
+        ensureBackupAdapters();
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+
+        await settings.put(
+          'settings',
+          SettingsBox(themeMode: 2, fontSize: 18.0),
+        );
+        const caps = {'lesson_prep': 900, 'pdf_ingestion': 500};
+        await settings.put('prepBudgetCaps', caps);
+        await settings.put('dailyCapMinutes', 45);
+        await settings.put('apiKey', 'sk-live-secret');
+        await settings.put('backupApiKey', 'sk-backup-secret');
+        await settings.put('apiKey_openai', 'sk-openai-secret');
+
+        final data = service.collectAllBoxData().data!.boxData;
+        DataBackupService.stripSensitiveSettings(data);
+        final exported = await service.exportAllData(boxData: data);
+        expect(exported.isSuccess, isTrue);
+
+        await settings.clear();
+
+        final restored = await service.restoreData(exported.data!);
+        expect(restored.isSuccess, isTrue);
+        final applied = await service.applyRestore(
+          restored.data!,
+          merge: false,
+          deserialize: productionDeserialize,
+        );
+        expect(applied.error, isNull);
+
+        // Credentials are gone...
+        expect(settings.get('apiKey'), isNull);
+        expect(settings.get('backupApiKey'), isNull);
+        expect(settings.get('apiKey_openai'), isNull);
+        // ...while every non-secret preference survives the round trip.
+        expect(settings.get('prepBudgetCaps'), equals(caps));
+        expect(settings.get('dailyCapMinutes'), 45);
+        final restoredSettings =
+            Map<String, dynamic>.from(settings.get('settings') as Map);
+        expect(restoredSettings['themeMode'], 2);
+        expect(restoredSettings['fontSize'], 18.0);
+      });
+
       test('handles untagged legacy backups without corrupting raw maps',
           () async {
         ensureBackupAdapters();
@@ -1486,6 +1532,71 @@ void main() {
         expect(restored['fontSize'], 22.0);
         expect(restored['weeklyDigestEnabled'], isFalse);
         expect(restored['ocrMode'], 'fast');
+      });
+    });
+
+    group('stripSensitiveSettings (#2077)', () {
+      test('keeps non-secret records and fields, drops key material', () {
+        final boxData = <String, List<Map<String, dynamic>>>{
+          HiveBoxNames.settings: [
+            {
+              '_backupKey': 'settings',
+              'themeMode': 2,
+              'fontSize': 18.0,
+              'apiKey': 'sk-inline',
+              'backupApiKey': 'sk-inline-backup',
+            },
+            {'_backupKey': 'apiKey', '_backupValue': 'sk-default'},
+            {'_backupKey': 'backupApiKey', '_backupValue': 'sk-backup'},
+            {'_backupKey': 'apiKey_openai', '_backupValue': 'sk-openai'},
+            {'_backupKey': 'prepBudgetCaps', 'lesson_prep': 900},
+          ],
+          HiveBoxNames.subjects: [
+            {'id': 'subject-1'},
+          ],
+        };
+
+        DataBackupService.stripSensitiveSettings(boxData);
+
+        final records = boxData[HiveBoxNames.settings]!;
+        expect(records, hasLength(2));
+        expect(records.first['_backupKey'], 'settings');
+        expect(records.first['themeMode'], 2);
+        expect(records.first['fontSize'], 18.0);
+        expect(records.first.containsKey('apiKey'), isFalse);
+        expect(records.first.containsKey('backupApiKey'), isFalse);
+        expect(records.last['_backupKey'], 'prepBudgetCaps');
+        // Other boxes are untouched.
+        expect(boxData[HiveBoxNames.subjects], hasLength(1));
+      });
+
+      test('removes the settings box entirely when only secrets remain', () {
+        final boxData = <String, List<Map<String, dynamic>>>{
+          HiveBoxNames.settings: [
+            {'_backupKey': 'apiKey', '_backupValue': 'sk-default'},
+            {'_backupKey': 'apiKey_ollama', '_backupValue': 'sk-ollama'},
+          ],
+          HiveBoxNames.subjects: [
+            {'id': 'subject-1'},
+          ],
+        };
+
+        DataBackupService.stripSensitiveSettings(boxData);
+
+        expect(boxData.containsKey(HiveBoxNames.settings), isFalse);
+        expect(boxData[HiveBoxNames.subjects], hasLength(1));
+      });
+
+      test('is a no-op when the export has no settings box', () {
+        final boxData = <String, List<Map<String, dynamic>>>{
+          HiveBoxNames.subjects: [
+            {'id': 'subject-1'},
+          ],
+        };
+
+        DataBackupService.stripSensitiveSettings(boxData);
+
+        expect(boxData[HiveBoxNames.subjects], hasLength(1));
       });
     });
 

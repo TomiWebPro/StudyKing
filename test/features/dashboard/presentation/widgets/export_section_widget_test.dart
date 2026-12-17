@@ -129,7 +129,14 @@ class _FakeBackupService extends DataBackupService {
         BackupSnapshot(
           boxData: {
             HiveBoxNames.settings: [
-              {'apiKey': 'secret-key'},
+              {
+                '_backupKey': 'settings',
+                'themeMode': 2,
+                'fontSize': 18.0,
+                'apiKey': 'sk-inline',
+                'backupApiKey': 'sk-inline-backup',
+              },
+              {'_backupKey': 'apiKey', '_backupValue': 'sk-default'},
             ],
             HiveBoxNames.subjects: [
               {'id': 'subject-1'},
@@ -423,14 +430,17 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(backupService.exportedBoxData, hasLength(1));
-      expect(
-        backupService.exportedBoxData.single.keys,
-        contains(HiveBoxNames.subjects),
-      );
-      expect(
-        backupService.exportedBoxData.single.keys,
-        isNot(contains(HiveBoxNames.settings)),
-      );
+      final exported = backupService.exportedBoxData.single;
+      expect(exported.keys, contains(HiveBoxNames.subjects));
+      // #2077: the settings box survives, but only credential material is
+      // stripped - preferences must remain restorable.
+      final settings = exported[HiveBoxNames.settings]!;
+      expect(settings, isNotEmpty);
+      expect(settings.first['themeMode'], 2);
+      expect(settings.first['fontSize'], 18.0);
+      expect(settings.first.containsKey('apiKey'), isFalse);
+      expect(settings.first.containsKey('backupApiKey'), isFalse);
+      expect(settings.any((r) => r['_backupKey'] == 'apiKey'), isFalse);
     });
 
     testWidgets('backup dialog includes settings box when sensitive data is kept',

@@ -188,6 +188,36 @@ Future<void> runAutoBackupCheck({
   DataBackupService? backupService,
   DateTime? now,
   bool isWeb = kIsWeb,
+}) {
+  // Startup, the hourly timer and app-resume all fire this unawaited; without
+  // a shared in-flight future two runs would race on the same backup file and
+  // `lastAutoBackupDate` (#2085). Overlapping triggers await the running one.
+  final inFlight = _autoBackupInFlight;
+  if (inFlight != null) return inFlight;
+  late final Future<void> run;
+  run = _performAutoBackupCheck(
+    settingsBox: settingsBox,
+    backupService: backupService,
+    now: now,
+    isWeb: isWeb,
+  ).whenComplete(() {
+    if (identical(_autoBackupInFlight, run)) _autoBackupInFlight = null;
+  });
+  _autoBackupInFlight = run;
+  return run;
+}
+
+Future<void>? _autoBackupInFlight;
+
+/// Clears the in-flight auto-backup future between tests (#2085).
+@visibleForTesting
+void resetAutoBackupInFlight() => _autoBackupInFlight = null;
+
+Future<void> _performAutoBackupCheck({
+  Box? settingsBox,
+  DataBackupService? backupService,
+  DateTime? now,
+  bool isWeb = kIsWeb,
 }) async {
   try {
     var box = settingsBox;

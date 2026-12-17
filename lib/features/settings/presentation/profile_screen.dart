@@ -65,6 +65,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   // so fields the form does not edit round-trip instead of being dropped.
   UserProfile? _loadedProfile;
   String _language = 'en';
+  // Language last known to be persisted in the profile, so backing out
+  // without Save can restore the app locale instead of keeping the preview
+  // (#2076).
+  String _persistedLanguage = 'en';
 
   @override
   void initState() {
@@ -129,6 +133,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           _notificationsEnabled = effectiveNotifications;
           _persistedNotificationsEnabled = effectiveNotifications;
           _language = effectiveLanguage;
+          _persistedLanguage = effectiveLanguage;
         });
         ref.read(localeProvider.notifier).state = Locale(effectiveLanguage);
       } else if (mounted) {
@@ -138,6 +143,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           _avatarIconKey = 'Icons.person';
           _notificationsEnabled = effectiveNotifications;
           _persistedNotificationsEnabled = effectiveNotifications;
+          _persistedLanguage = ref.read(localeProvider).languageCode;
         });
       }
     } catch (e) {
@@ -237,6 +243,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       }
 
       _loadedProfile = profile;
+      _persistedLanguage = _language;
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -436,7 +443,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       );
     }
 
-    return Scaffold(
+    return PopScope(
+      // The language dropdown previews instantly; without Save the persisted
+      // locale must win again when the screen is left (#2076).
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop && _language != _persistedLanguage) {
+          ref.read(localeProvider.notifier).state = Locale(_persistedLanguage);
+        }
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: Text(l10n.profile),
         actions: [
@@ -607,6 +622,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             const SizedBox(height: 24),
           ],
         ),
+      ),
       ),
     );
   }

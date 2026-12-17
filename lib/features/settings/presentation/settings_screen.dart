@@ -1268,9 +1268,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       }
       var boxData = snapshot.data!.boxData;
 
-      // If user chose to exclude sensitive data
+      // If user chose to exclude sensitive data, strip only credential
+      // material: dropping the whole settings box also lost theme, font,
+      // accessibility and prep-budget preferences on restore (#2077).
       if (includeSensitive == true) {
-        boxData.remove(HiveBoxNames.settings);
+        DataBackupService.stripSensitiveSettings(boxData);
       } else {
         final proceed = await showDialog<bool>(
           context: context,
