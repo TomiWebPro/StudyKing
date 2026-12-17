@@ -215,7 +215,9 @@ class DataBackupService {
           }
           records.add({...record, '_backupKey': entry.key});
         }
-        if (records.isNotEmpty) data[boxName] = records;
+        // An explicitly empty box clears stale records on replace. Missing
+        // boxes remain distinct for partial and older backups (#558).
+        data[boxName] = records;
       } catch (e, stackTrace) {
         _logger.w('Could not read backup box $boxName', e, stackTrace);
         return Result.failure('Could not read backup box $boxName: $e');
