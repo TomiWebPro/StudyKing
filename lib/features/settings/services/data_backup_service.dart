@@ -1,6 +1,7 @@
 import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
 import 'dart:convert';
-import 'dart:io' show File, FileSystemException;
+import 'dart:io'
+    show File, FileSystemException, Platform, Process, ProcessException;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -499,6 +500,7 @@ class DataBackupService {
           await stagingFile.writeAsString(json, flush: true);
         }
         await stagingFile.rename(file.path);
+        await _restrictToOwnerOnly(file);
       } finally {
         try {
           if (await stagingFile.exists()) await stagingFile.delete();
@@ -515,6 +517,29 @@ class DataBackupService {
     } catch (e) {
       _logger.w('Failed to export backup', e);
       return Result.failure(e.toString());
+    }
+  }
+
+  /// Restricts the finished archive to owner-only access (0600) on POSIX.
+  ///
+  /// The archive holds every backed-up box (settings with API keys, profile
+  /// PII, study history) and lives in a shared temp directory, so the default
+  /// `0644` is world-readable on multi-user desktops (#2379). Windows has no
+  /// POSIX mode, and platforms without a `chmod` binary are logged and
+  /// tolerated: the backup is already written, and deleting it over a
+  /// permission failure would be worse than a permissive mode.
+  Future<void> _restrictToOwnerOnly(File file) async {
+    if (Platform.isWindows) return;
+    try {
+      final chmod = await Process.run('chmod', ['600', file.path]);
+      if (chmod.exitCode != 0) {
+        _logger.w(
+          'Could not restrict backup permissions (chmod exit '
+          '${chmod.exitCode}): ${chmod.stderr}',
+        );
+      }
+    } on ProcessException catch (e) {
+      _logger.w('Could not restrict backup permissions', e);
     }
   }
 

@@ -936,6 +936,63 @@ void main() {
       expect(widget.obscureText, isTrue);
     });
 
+    group('Secret Field Hardening (#1878)', () {
+      List<TextField> secretFields(WidgetTester tester) => tester
+          .widgetList<TextField>(find.byType(TextField))
+          .where((f) => f.keyboardType == TextInputType.visiblePassword)
+          .toList();
+
+      testWidgets('primary and backup key fields are secret fields', (tester) async {
+        await tester.pumpWidget(buildApiConfigScreen());
+        await tester.pumpAndSettle();
+
+        expect(secretFields(tester), hasLength(2));
+      });
+
+      testWidgets('key fields disable suggestions, autocorrect and IME learning',
+          (tester) async {
+        await tester.pumpWidget(buildApiConfigScreen());
+        await tester.pumpAndSettle();
+
+        for (final field in secretFields(tester)) {
+          expect(field.autocorrect, isFalse);
+          expect(field.enableSuggestions, isFalse);
+          expect(field.enableIMEPersonalizedLearning, isFalse);
+        }
+      });
+
+      testWidgets('revealed key keeps suggestions and IME learning disabled',
+          (tester) async {
+        await tester.pumpWidget(buildApiConfigScreen(initialApiKey: 'sk-visible'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byIcon(Icons.visibility).first);
+        await tester.pumpAndSettle();
+
+        final revealed = secretFields(tester).first;
+        expect(revealed.obscureText, isFalse);
+        expect(revealed.autocorrect, isFalse);
+        expect(revealed.enableSuggestions, isFalse);
+        expect(revealed.enableIMEPersonalizedLearning, isFalse);
+      });
+
+      testWidgets('non-secret fields keep normal keyboard behaviour', (tester) async {
+        await tester.pumpWidget(buildApiConfigScreen());
+        await tester.pumpAndSettle();
+
+        final nonSecret = tester
+            .widgetList<TextField>(find.byType(TextField))
+            .where((f) => f.keyboardType != TextInputType.visiblePassword)
+            .toList();
+        expect(nonSecret, isNotEmpty);
+        for (final field in nonSecret) {
+          expect(field.autocorrect, isTrue);
+          expect(field.enableSuggestions, isTrue);
+          expect(field.enableIMEPersonalizedLearning, isTrue);
+        }
+      });
+    });
+
     testWidgets('loadCurrentValues sets initial API key', (tester) async {
       await tester.pumpWidget(buildApiConfigScreen(initialApiKey: 'sk-initial-key'));
       await tester.pumpAndSettle();

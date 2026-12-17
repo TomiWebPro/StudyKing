@@ -1,4 +1,5 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:io';
 
@@ -15,6 +16,39 @@ import 'package:studyking/features/settings/data/models/user_profile_model.dart'
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 
 final _logger = Logger('SettingsRepoHiveTest');
+
+/// Secure storage that always fails: simulates a locked Keystore.
+class _FailingSecureApiKeyService extends SecureApiKeyService {
+  int migrateCalls = 0;
+
+  @override
+  Future<Result<void>> migrateFromHive(
+    String primary,
+    String backup, {
+    Map<String, String> services = const {},
+  }) async {
+    migrateCalls++;
+    return Result.failure('Keystore unavailable');
+  }
+}
+
+/// Fails the first migration, then delegates to the real service.
+class _FlakySecureApiKeyService extends SecureApiKeyService {
+  int migrateCalls = 0;
+
+  @override
+  Future<Result<void>> migrateFromHive(
+    String primary,
+    String backup, {
+    Map<String, String> services = const {},
+  }) {
+    migrateCalls++;
+    if (migrateCalls == 1) {
+      return Future.value(Result.failure('Keystore busy'));
+    }
+    return super.migrateFromHive(primary, backup, services: services);
+  }
+}
 
 void main() {
   late String hivePath;
@@ -1059,6 +1093,73 @@ void main() {
         expect(settings.apiKey, isEmpty);
         expect((await repository.getApiKey(service:'default')).data,'sk-profile-cross');
         expect(settings.fontSize, equals(24.0));
+      });
+    });
+
+    group('un-migrated secrets survive settings writes (#1839)', () {
+      late Box<dynamic> settingsBox;
+
+      setUp(() async {
+        settingsBox = await Hive.openBox(HiveBoxNames.settings);
+      });
+
+      Future<void> seedPendingKey(String key) async {
+        await settingsBox.put('settings', <String, dynamic>{
+          ...SettingsBox().toJson(),
+          'apiKey': key,
+        });
+      }
+
+      test('a failed migration keeps the legacy key across updateSettings',
+          () async {
+        await seedPendingKey('sk-legacy-unmigrated');
+        final keys = _FailingSecureApiKeyService();
+        final repo = SettingsRepository(keys: keys);
+
+        expect((await repo.init()).isFailure, isTrue);
+
+        final update = await repo.updateSettings(SettingsUpdate(fontSize: 20.0));
+        expect(update.isSuccess, isTrue);
+
+        final stored =
+            Map<String, dynamic>.from(settingsBox.get('settings') as Map);
+        expect(stored['apiKey'], equals('sk-legacy-unmigrated'));
+        expect(stored['fontSize'], equals(20.0));
+      });
+
+      test('a failed migration keeps the legacy key across updateStats',
+          () async {
+        await seedPendingKey('sk-legacy-stats');
+        final repo = SettingsRepository(keys: _FailingSecureApiKeyService());
+        expect((await repo.init()).isFailure, isTrue);
+
+        final update = await repo.updateStats(sessionCount: 3);
+        expect(update.isSuccess, isTrue);
+
+        final stored =
+            Map<String, dynamic>.from(settingsBox.get('settings') as Map);
+        expect(stored['apiKey'], equals('sk-legacy-stats'));
+        expect(stored['totalSessionCount'], equals(3));
+      });
+
+      test('a settings write retries the failed migration', () async {
+        await seedPendingKey('sk-retry');
+        final keys = _FlakySecureApiKeyService();
+        final repo = SettingsRepository(keys: keys);
+
+        expect((await repo.init()).isFailure, isTrue);
+        expect(keys.migrateCalls, equals(1));
+
+        final update = await repo.updateSettings(SettingsUpdate(fontSize: 21.0));
+        expect(update.isSuccess, isTrue);
+        expect(keys.migrateCalls, equals(2));
+
+        // The successful retry moved the secret to secure storage and
+        // removed the plaintext copy from the settings box.
+        final stored =
+            Map<String, dynamic>.from(settingsBox.get('settings') as Map);
+        expect(stored.containsKey('apiKey'), isFalse);
+        expect((await SecureApiKeyService().getApiKey()).data, equals('sk-retry'));
       });
     });
   });
