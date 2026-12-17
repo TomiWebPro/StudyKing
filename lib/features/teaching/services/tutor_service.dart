@@ -1212,9 +1212,7 @@ class TutorService {
     final lessonPrepEstimate = TokenEstimator.estimateCall(
       input: {
         'kind': 'lesson_prep',
-        'topicTitle': session.topicTitle.isNotEmpty
-            ? session.topicTitle
-            : session.topicId,
+        'topicId': session.topicId,
         'subjectId': session.subjectId,
       },
     );

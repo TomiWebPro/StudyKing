@@ -512,6 +512,25 @@ void main() {
         studentIds = FakeStudentIdService(Result.success('student-1'));
       });
 
+      test('fails when the parsed chunks carry no usable text', () async {
+        final llm = FakeLlmService(
+          Result.success('[{"heading":"","content":""}]'),
+        );
+        final tool = IngestPdfToKbTool(
+          llmService: llm,
+          modelId: 'test',
+          sourceRepository: repo,
+          studentIdService: studentIds,
+        );
+
+        final result = await tool.execute({'textContent': 'some content'});
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('no usable chunks'));
+        expect(repo.saved, isEmpty,
+            reason: 'nothing may be persisted for an empty chunk set');
+      });
+
       test('persists chunks with subject/topic links and student ownership',
           () async {
         final tool = IngestPdfToKbTool(

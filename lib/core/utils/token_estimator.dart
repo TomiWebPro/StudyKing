@@ -33,8 +33,6 @@ class TokenEstimate {
 /// `length ~/ 4` or carry their own per-feature token constants: they
 /// describe their payload and ask this class for the price.
 class TokenEstimator {
-  TokenEstimator._();
-
   /// Characters per token used for text and JSON payloads.
   static const int charsPerToken = 4;
 

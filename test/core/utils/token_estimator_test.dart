@@ -10,6 +10,26 @@ void main() {
       expect(estimate.total, 200);
     });
 
+    test('toString describes both counts', () {
+      expect(
+        const TokenEstimate(input: 120, output: 80).toString(),
+        'TokenEstimate(input: 120, output: 80)',
+      );
+    });
+
+    test('equal estimates collapse to one entry in a set', () {
+      const first = TokenEstimate(input: 1, output: 2);
+      const second = TokenEstimate(input: 1, output: 2);
+      final collapsed = <TokenEstimate>{}
+        ..add(first)
+        ..add(second);
+      expect(
+        collapsed.length,
+        1,
+        reason: 'value equality includes hashCode',
+      );
+    });
+
     test('equality is by value', () {
       expect(
         const TokenEstimate(input: 1, output: 2),

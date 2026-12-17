@@ -323,11 +323,6 @@ class IngestPdfToKbTool extends PrepTool {
         text: heading.isEmpty ? content : '$heading\n$content',
       ));
     }
-    if (sourceChunks.isEmpty) {
-      _logger.w('Cannot persist knowledge base: no usable chunks');
-      return Result.failure('LLM returned no usable chunks to persist');
-    }
-
     final body = sourceChunks.map((chunk) => chunk.text).join('\n\n');
     final contentHash = sha256.convert(utf8.encode(rawText)).toString();
 
