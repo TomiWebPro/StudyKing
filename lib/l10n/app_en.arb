@@ -960,6 +960,10 @@
   "@searchModels": {
     "description": "Hint text for model search field"
   },
+  "noModelsMatch": "No models match your search",
+  "@noModelsMatch": {
+    "description": "Empty state shown when the model search filters out every model"
+  },
   "modelRequestTimedOut": "Model request timed out. Please try again.",
   "@modelRequestTimedOut": {
     "description": "Error message when model request times out"
@@ -8973,6 +8977,19 @@
         "type": "int"
       }
     }
+  },
+  "prepRemainingTokens": "{tokens} remaining",
+  "@prepRemainingTokens": {
+    "description": "Tokens remaining in a preparation budget category",
+    "placeholders": {
+      "tokens": {
+        "type": "String"
+      }
+    }
+  },
+  "prepCategoryCost": "Category cost",
+  "@prepCategoryCost": {
+    "description": "Label for the estimated cost of one preparation budget category"
   },
   "prepBudgetDisabled": "Preparation budget is off — prep tasks are paused",
   "@prepBudgetDisabled": {

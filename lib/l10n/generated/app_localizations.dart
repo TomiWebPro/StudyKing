@@ -1382,6 +1382,12 @@ abstract class AppLocalizations {
   /// **'Search models'**
   String get searchModels;
 
+  /// Empty state shown when the model search filters out every model
+  ///
+  /// In en, this message translates to:
+  /// **'No models match your search'**
+  String get noModelsMatch;
+
   /// Error message when model request times out
   ///
   /// In en, this message translates to:
@@ -11234,6 +11240,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{percent}%'**
   String prepCapPercent(int percent);
+
+  /// Tokens remaining in a preparation budget category
+  ///
+  /// In en, this message translates to:
+  /// **'{tokens} remaining'**
+  String prepRemainingTokens(String tokens);
+
+  /// Label for the estimated cost of one preparation budget category
+  ///
+  /// In en, this message translates to:
+  /// **'Category cost'**
+  String get prepCategoryCost;
 
   /// Caption shown when the preparation budget master switch is off
   ///

@@ -48,6 +48,7 @@ import 'package:studyking/features/questions/data/models/question_evaluation_mod
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
+import 'package:studyking/features/settings/presentation/token_usage_feature_label.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
@@ -92,16 +93,9 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticKeepAliveClientMixin {
   static final Logger _logger = const Logger('SettingsScreen');
-  final TextEditingController _modelSearchController = TextEditingController();
 
   @override
   bool get wantKeepAlive => true;
-
-  @override
-  void dispose() {
-    _modelSearchController.dispose();
-    super.dispose();
-  }
 
   Future<bool> _performAutoBackup() async {
     final l10n = AppLocalizations.of(context)!;
@@ -727,7 +721,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       builder: (_) => _AiModelLoadingSheet(
         apiKey: apiKey,
         currentModel: currentModel,
-        searchController: _modelSearchController,
         llmProvider: llmProvider,
         apiBaseUrl: apiBaseUrl,
         onModelSelected: (modelId) async {
@@ -1874,7 +1867,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(_featureLabel(e.key)),
+                      Text(tokenUsageFeatureLabel(e.key, l10n)),
                       Text(
                         l10n.tokensLabel(
                           formatDecimal(e.value.toDouble(), l10n.localeName, minFractionDigits: 0),
@@ -1895,22 +1888,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         ],
       ),
     );
-  }
-
-  String _featureLabel(String feature) {
-    final l10n = AppLocalizations.of(context)!;
-    switch (feature) {
-      case 'ocr_extraction':
-      case 'transcription':
-      case 'content_classification':
-      case 'content_summarization':
-      case 'question_generation':
-        return l10n.featureLabelIngestion;
-      case 'general':
-        return l10n.featureLabelGeneral;
-      default:
-        return l10n.unknown;
-    }
   }
 
   Future<void> _showSignOutDialog() async {
@@ -2100,7 +2077,6 @@ Future<PackageInfo> getPackageInfo() => PackageInfo.fromPlatform();
 class _AiModelLoadingSheet extends StatefulWidget {
   final String apiKey;
   final String currentModel;
-  final TextEditingController searchController;
   final LlmProvider llmProvider;
   final String apiBaseUrl;
   final Future<bool> Function(String modelId) onModelSelected;
@@ -2108,7 +2084,6 @@ class _AiModelLoadingSheet extends StatefulWidget {
   const _AiModelLoadingSheet({
     required this.apiKey,
     required this.currentModel,
-    required this.searchController,
     required this.llmProvider,
     this.apiBaseUrl = '',
     required this.onModelSelected,
@@ -2120,6 +2095,9 @@ class _AiModelLoadingSheet extends StatefulWidget {
 
 class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
   static final Logger _logger = const Logger('AiModelLoadingSheet');
+  // Owned by the sheet state so every opening starts with an empty filter
+  // instead of reusing the previous search (#2388).
+  final TextEditingController _searchController = TextEditingController();
   List<_ModelItem>? _models;
   String? _error;
   bool _isLoading = true;
@@ -2128,6 +2106,12 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
   void initState() {
     super.initState();
     _loadModels();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadModels() async {
@@ -2198,7 +2182,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
     }
 
     final filtered = _models!
-        .where((m) => m.name.normalized.contains(widget.searchController.text.normalized))
+        .where((m) => m.name.normalized.contains(_searchController.text.normalized))
         .take(100)
         .toList();
 
@@ -2208,7 +2192,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
         Padding(
           padding: const EdgeInsets.all(12),
           child: TextField(
-            controller: widget.searchController,
+            controller: _searchController,
             decoration: InputDecoration(
               hintText: l10n.searchModels,
               prefixIcon: const Icon(Icons.search),
@@ -2217,21 +2201,32 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
           ),
         ),
         Expanded(
-          child: ListView(
-            children: filtered
-                .map((m) => ListTile(
-                  title: Text(m.name),
-                  subtitle: Text(m.provider),
-                  trailing: m.id == widget.currentModel
-                      ? Icon(Icons.check_circle, color: Theme.of(context).colorScheme.primary)
-                      : null,
-                  onTap: () async {
-                    final saved = await widget.onModelSelected(m.id);
-                    if (saved && context.mounted) Navigator.pop(context);
-                  },
-                ))
-                .toList(),
-          ),
+          child: filtered.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      l10n.noModelsMatch,
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                )
+              : ListView(
+                  children: filtered
+                      .map((m) => ListTile(
+                            title: Text(m.name),
+                            subtitle: Text(m.provider),
+                            trailing: m.id == widget.currentModel
+                                ? Icon(Icons.check_circle,
+                                    color: Theme.of(context).colorScheme.primary)
+                                : null,
+                            onTap: () async {
+                              final saved = await widget.onModelSelected(m.id);
+                              if (saved && context.mounted) Navigator.pop(context);
+                            },
+                          ))
+                      .toList(),
+                ),
         ),
       ],
     );
@@ -2707,7 +2702,7 @@ class _PrepCategoryRow extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            '${l10n.tokensLabel(formatCompactNumber(spent, l10n.localeName))} / ${l10n.tokensLabel(formatCompactNumber(cap, l10n.localeName))}',
+            '${l10n.tokensLabel(formatCompactNumber(spent, l10n.localeName))} / ${l10n.tokensLabel(formatCompactNumber(cap, l10n.localeName))} · ${l10n.prepRemainingTokens(formatCompactNumber(remaining, l10n.localeName))}',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
@@ -2715,7 +2710,7 @@ class _PrepCategoryRow extends StatelessWidget {
           if (cost > 0) ...[
             const SizedBox(height: 2),
             Text(
-              l10n.totalCost,
+              l10n.prepCategoryCost,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
