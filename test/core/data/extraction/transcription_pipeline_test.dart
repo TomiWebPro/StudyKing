@@ -307,6 +307,48 @@ void main() {
       pipeline.dispose();
     });
 
+    test('URL ASR error is preserved as-is instead of LLM fallback', () async {
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (_) async => const TranscriptionResult(
+          text: '',
+          extractionMethod: 'whisper_api_error',
+          errorMessage: 'Whisper API error: 500',
+        ),
+      );
+
+      final mockClient = _StreamableMockHttpClient(
+        (request) async => http.StreamedResponse(
+          Stream.value(Uint8List.fromList([0xFF, 0xFB, 0x90, 0x00])),
+          200,
+          headers: {'content-type': 'audio/mpeg'},
+        ),
+      );
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: mockClient,
+      );
+
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        httpClient: mockClient,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'https://example.com/audio.mp3',
+      );
+
+      // The downloaded file's ASR failure is returned verbatim, not masked
+      // behind an LLM retranscription.
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'whisper_api_error');
+      expect(result.errorMessage, contains('500'));
+      pipeline.dispose();
+    });
+
     test('falls back to LLM for URL when ASR download fails', () async {
       final llm = _FakeLlmService(
         onChat: () async => Result.success('url llm transcript'),
@@ -696,6 +738,59 @@ void main() {
       // just under 60s — not 30s (which would be the drift bug).
       expect(result.segments![1].startSeconds, closeTo(60.0, 1.5));
       expect(result.segments![1].endSeconds, closeTo(90.0, 1.5));
+      pipeline.dispose();
+    });
+
+    test('chunked ASR offsets each returned segment by the chunk timeline',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('pipeline_chunk_seg_test_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final largeFile = File('${dir.path}/large.mp3');
+      await largeFile.writeAsBytes(_buildSyntheticMp3(1200)); // ~31s -> 2 chunks
+
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (_) async => const TranscriptionResult(
+          text: 'chunk text',
+          extractionMethod: 'whisper_api',
+          segments: [
+            TranscriptionSegment(
+              text: 'detailed segment',
+              startSeconds: 1.0,
+              endSeconds: 2.0,
+              confidence: 0.8,
+            ),
+          ],
+        ),
+      );
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+      );
+
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        maxFileSizeBytes: 1024,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'file://${largeFile.path}',
+      );
+
+      expect(result.extractionMethod, 'chunked_asr');
+      expect(result.segments, hasLength(2));
+      // First chunk segment keeps its in-chunk offset.
+      expect(result.segments![0].startSeconds, closeTo(1.0, 0.001));
+      // Second chunk's segment is shifted by the first chunk's duration.
+      expect(result.segments![1].startSeconds, greaterThan(25.0));
+      expect(
+        result.segments![1].endSeconds,
+        closeTo(result.segments![1].startSeconds + 1.0, 0.001),
+      );
+      expect(result.segments![1].confidence, 0.8);
       pipeline.dispose();
     });
 
