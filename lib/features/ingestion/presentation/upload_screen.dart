@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:studyking/core/utils/media_url_utils.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/youtube_url_utils.dart';
 import 'package:studyking/core/constants/app_constants.dart';
@@ -206,8 +207,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     try {
       final result = await FilePicker.pickFiles(
         type: FileType.custom,
+        // Every format DocumentExtractor can read must be selectable here:
+        // the picker used to omit xlsx/pptx/odt/pages/numbers/key/rtf even
+        // though the extractor implements them (#497).
         allowedExtensions: [
-          'pdf', 'txt', 'md', 'jpg', 'jpeg', 'png', 'docx', 'epub',
+          'pdf', 'txt', 'md', 'markdown', 'rtf',
+          'jpg', 'jpeg', 'png',
+          'docx', 'epub', 'xlsx', 'pptx', 'odt', 'pages', 'numbers', 'key',
           'mp3', 'mp4', 'wav', 'm4a', 'ogg', 'webm',
         ],
         withData: false,
@@ -758,7 +764,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }
 
   SourceType _inferSourceType(String name) {
-    if (isYouTubeUrl(name)) {
+    // Video links are not only YouTube: Vimeo/direct streams and other
+    // media URLs must reach the video extraction path too (#498).
+    if (isYouTubeUrl(name) || isVideoUrl(name)) {
       return SourceType.video;
     }
     final ext = name.split('.').last.normalized;
@@ -768,6 +776,14 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       case 'docx':
       case 'epub':
       case 'md':
+      case 'markdown':
+      case 'rtf':
+      case 'xlsx':
+      case 'pptx':
+      case 'odt':
+      case 'pages':
+      case 'numbers':
+      case 'key':
         return SourceType.document;
       case 'jpg':
       case 'jpeg':
