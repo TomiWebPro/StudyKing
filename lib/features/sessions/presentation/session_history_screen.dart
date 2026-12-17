@@ -102,6 +102,10 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
   }
 
   Future<void> _loadSessions() async {
+    // A reload can be scheduled from an async continuation (stale-session
+    // dismissal, undo) after the route was popped; setState on a disposed
+    // State throws, so bail out first (#1206).
+    if (!mounted) return;
     setState(() {
       _isLoading = true;
       _hasError = false;
@@ -307,6 +311,13 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
             final studentId = studentIdResult.data!;
             final tracker = StudyProgressTracker(
               attemptRepo: attemptRepo,
+              // Same wiring as dashboardStudyProgressTrackerProvider (#833):
+              // without the session repository the comprehensive report
+              // silently omits session time and the session/tutor/focus
+              // counts, so the same data exports differently from here and
+              // from the Dashboard.
+              sessionRepo: _sessionRepository,
+              masteryService: masteryService,
               questionRepo: questionRepo,
               l10n: l10n,
             );
@@ -789,6 +800,9 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
         }
         return;
       }
+      // The route can be popped while the save is in flight: reloading
+      // then would setState on a disposed State (#1206).
+      if (!mounted) return;
       _loadSessions();
     }
   }

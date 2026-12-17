@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -56,8 +58,13 @@ class _FakeSharePlatform extends SharePlatform {
       try {
         sharedFileContents.add(File(file.path).readAsStringSync());
       } catch (e) {
-        // Non-file payloads (web XFile.fromData) have no local path.
-        debugPrint('Could not read shared file: $e');
+        // Non-file payloads (web XFile.fromData) have no local path:
+        // read the in-memory bytes through the XFile API instead.
+        try {
+          sharedFileContents.add(await file.readAsString());
+        } catch (e2) {
+          debugPrint('Could not read shared file: $e2');
+        }
       }
     }
     if (fail) throw Exception('share unavailable');
@@ -84,6 +91,10 @@ class _FakeSessionRepository extends SessionRepository {
   final bool throwOnLoad;
   bool failOnLoad;
 
+  /// When set, [save] waits for it before writing: lets a test pop the
+  /// route while the save is still in flight (#1206).
+  Completer<void>? saveGate;
+
   @override
   Future<Result<List<Session>>> getByStudent(String studentId) async {
     if (throwOnLoad) throw Exception('load failed');
@@ -95,6 +106,8 @@ class _FakeSessionRepository extends SessionRepository {
 
   @override
   Future<Result<void>> save(String key, Session session) async {
+    final gate = saveGate;
+    if (gate != null) await gate.future;
     if (failOnSave) return Result.failure('save failed');
     sessions.removeWhere((s) => s.id == session.id);
     sessions.add(session);
@@ -1662,6 +1675,40 @@ void main() {
       expect(find.text('Comprehensive progress report exported'), findsAtLeastNWidgets(1));
       expect(find.text('Export failed: Something went wrong'), findsNothing);
     });
+
+    // #833 regression: the comprehensive export must wire the session
+    // repository (and mastery service) into the tracker like the
+    // Dashboard does, or session time and counts silently disappear.
+    testWidgets('comprehensive export includes session time and counts (#833)', (tester) async {
+      final now = DateTime.now();
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 's1', studentId: 'u1', subjectId: 'math',
+          startTime: now, actualDurationMs: 1800000, // 30 minutes
+          type: SessionType.tutoring,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      _fakeSharePlatform.sharedFileContents.clear();
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Full Progress JSON'));
+      await tester.pumpAndSettle();
+
+      final exported =
+          jsonDecode(_fakeSharePlatform.sharedFileContents.last) as Map<String, dynamic>;
+      final stats = exported['overallStats'] as Map<String, dynamic>;
+
+      // Same values dashboardStudyProgressTrackerProvider reports for the
+      // same data: 30 minutes of session time, one tutoring session.
+      expect(stats['sessionCount'], 1);
+      expect(stats['tutorSessionCount'], 1);
+      expect(stats['focusSessionCount'], 0);
+      expect((stats['totalStudyTimeHours'] as num).toDouble(), 0.5);
+    });
   });
 
   group('SessionHistoryScreen - Navigation', () {
@@ -1847,6 +1894,57 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'dismissing a stale session after the route was removed does not setState after dispose (#1206)',
+      (tester) async {
+        final repo = _FakeSessionRepository(seed: [
+          Session(
+            id: 's1',
+            studentId: 'u1',
+            subjectId: 'math',
+            // Stale: started before the recent-session window.
+            startTime: DateTime.now().subtract(const Duration(hours: 2)),
+            actualDurationMs: 600000,
+            type: SessionType.manual,
+          ),
+        ]);
+        final saveGate = Completer<void>();
+        repo.saveGate = saveGate;
+
+        await tester.pumpWidget(_buildTestApp(repo));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(TextButton, 'Dismiss All Missed'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Cancel'));
+        await tester.pumpAndSettle();
+
+        // The save is still in flight: remove the route so the State is
+        // disposed, then let the save complete.
+        final screenContext = tester.element(find.byType(SessionHistoryScreen));
+        final navigator = Navigator.of(screenContext);
+        final screenRoute = ModalRoute.of(screenContext)!;
+        // Keep the navigator history non-empty: removing the only route
+        // asserts in the framework.
+        unawaited(navigator.push(
+          MaterialPageRoute<void>(builder: (_) => const Scaffold(body: SizedBox())),
+        ));
+        await tester.pumpAndSettle();
+        navigator.removeRoute(screenRoute);
+        await tester.pump();
+        expect(find.byType(SessionHistoryScreen), findsNothing);
+
+        saveGate.complete();
+        await tester.pumpAndSettle();
+
+        // The save finished while disposed; the reload must be skipped
+        // instead of throwing "setState() called after dispose()".
+        expect(tester.takeException(), isNull);
+        final dismissed = repo.sessions.singleWhere((s) => s.id == 's1');
+        expect(dismissed.completed, isTrue);
       },
     );
   });
