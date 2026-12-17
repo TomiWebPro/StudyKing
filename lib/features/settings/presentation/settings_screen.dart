@@ -20,6 +20,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -2952,13 +2953,26 @@ class _PrepBudgetSection extends ConsumerWidget {
     // budget above stays in its fail-closed/last-known state (issue #1068).
     final loadError = ref.watch(prepBudgetLoadErrorProvider) ??
         controller.loadError;
-    // A failed save reverts the edited value in the controller; show it too so
-    // the student is not left wondering why the toggle jumped back (#1557).
+    // A failed save never publishes the edited value in the controller; show
+    // the save error too so the student knows the change was not kept (#1557/#2430).
     final saveError = ref.watch(prepBudgetSaveErrorProvider) ??
         controller.saveError;
     // Edits are refused while the load is in flight (a late load would revert
     // them), so the controls are disabled until it finishes (#1557).
     final isLoading = controller.isLoading;
+
+    // Persist edits through the controller and surface a failed save. The
+    // controller publishes a budget only after it was persisted, so a failed
+    // save leaves the visible value unchanged and shows an error instead of
+    // silently keeping an unpersisted optimistic value (#2430).
+    Future<void> persist(Future<Result<void>> saving) async {
+      final result = await saving;
+      if (result.isFailure && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
+      }
+    }
 
     final loadErrorBanner = loadError == null
         ? const SizedBox.shrink()
@@ -3014,7 +3028,8 @@ class _PrepBudgetSection extends ConsumerWidget {
             title: Text(l10n.prepareWhileAway),
             subtitle: Text(l10n.prepareWhileAwayDesc),
             value: budget.enabled,
-            onChanged: isLoading ? null : (v) => controller.setEnabled(v),
+            onChanged:
+                isLoading ? null : (v) => persist(controller.setEnabled(v)),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -3042,7 +3057,8 @@ class _PrepBudgetSection extends ConsumerWidget {
           title: Text(l10n.prepareWhileAway),
           subtitle: Text(l10n.prepareWhileAwayDesc),
           value: budget.enabled,
-          onChanged: isLoading ? null : (v) => controller.setEnabled(v),
+          onChanged:
+              isLoading ? null : (v) => persist(controller.setEnabled(v)),
         ),
         const SizedBox(height: 8),
         ...PrepCategory.values.map((category) => _PrepCategoryRow(
@@ -3055,7 +3071,7 @@ class _PrepBudgetSection extends ConsumerWidget {
               onPercentChanged: isLoading
                   ? null
                   : (value) =>
-                      controller.setCategoryPercent(category, value),
+                      persist(controller.setCategoryPercent(category, value)),
             )),
         // The five caps partition one reference budget (issue #1041), so
         // show the total allocated share next to the per-category sliders:
@@ -3076,18 +3092,18 @@ class _PrepBudgetSection extends ConsumerWidget {
         _QuietHoursSection(
           budget: budget,
           enabled: !isLoading,
-          onQuietHoursChanged: (start, end) => controller.setQuietHours(
+          onQuietHoursChanged: (start, end) => persist(controller.setQuietHours(
             startHour: start,
             endHour: end,
-          ),
+          )),
         ),
         const SizedBox(height: 8),
         _PerSubjectPrepSection(
           budget: budget,
           onSubjectToggled: isLoading
               ? null
-              : (subjectId, enabled) =>
-                  controller.setSubjectPrepEnabled(subjectId, enabled),
+              : (subjectId, enabled) => persist(
+                  controller.setSubjectPrepEnabled(subjectId, enabled)),
         ),
       ],
     );

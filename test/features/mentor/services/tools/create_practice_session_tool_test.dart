@@ -393,6 +393,132 @@ void main() {
       expect(result['message'], contains('No weak areas'));
     });
 
+    test('spaced_repetition read failure is not praised as nothing to review',
+        () async {
+      final sr = FakeSpacedRepetitionService(const [])..failure = 'sr box closed';
+      final tool = CreatePracticeSessionTool(
+        questionRepo: questionRepo,
+        srService: sr,
+        masteryService: mastery,
+        scorer: scorer,
+        examSessionService: examSession,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({
+        'mode': 'spaced_repetition',
+        'subjectId': 's1',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('sr box closed'));
+      expect(result['message'], isNull);
+    });
+
+    test('spaced_repetition empty success keeps the friendly message',
+        () async {
+      final sr = FakeSpacedRepetitionService(const []);
+      final tool = CreatePracticeSessionTool(
+        questionRepo: questionRepo,
+        srService: sr,
+        masteryService: mastery,
+        scorer: scorer,
+        examSessionService: examSession,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({
+        'mode': 'spaced_repetition',
+        'subjectId': 's1',
+      });
+
+      expect(result['success'], isTrue);
+      expect(result['message'], contains('No questions are due'));
+    });
+
+    test('weak_areas mastery read failure returns an error', () async {
+      mastery.weakTopicsFailure = 'mastery graph unavailable';
+      final tool = CreatePracticeSessionTool(
+        questionRepo: questionRepo,
+        srService: FakeSpacedRepetitionService(const []),
+        masteryService: mastery,
+        scorer: scorer,
+        examSessionService: examSession,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({
+        'mode': 'weak_areas',
+        'subjectId': 's1',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('mastery graph unavailable'));
+      expect(result['message'], isNull);
+    });
+
+    test('weak_areas question-bank read failure returns an error', () async {
+      mastery.weakTopics = [
+        MasteryState.initial(studentId: 'student-1', topicId: 't1', subjectId: 's1'),
+      ];
+      questionRepo.failure = 'questions box closed';
+      final tool = CreatePracticeSessionTool(
+        questionRepo: questionRepo,
+        srService: FakeSpacedRepetitionService(const []),
+        masteryService: mastery,
+        scorer: scorer,
+        examSessionService: examSession,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({
+        'mode': 'weak_areas',
+        'subjectId': 's1',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('questions box closed'));
+    });
+
+    test('at_risk mastery read failure returns an error', () async {
+      mastery.atRiskFailure = 'at-risk read failed';
+      final tool = CreatePracticeSessionTool(
+        questionRepo: questionRepo,
+        srService: FakeSpacedRepetitionService(const []),
+        masteryService: mastery,
+        scorer: scorer,
+        examSessionService: examSession,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({'mode': 'at_risk'});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('at-risk read failed'));
+      expect(result['message'], isNull);
+    });
+
+    test('exam question-bank read failure returns an error', () async {
+      questionRepo.failure = 'question bank read failed';
+      final tool = CreatePracticeSessionTool(
+        questionRepo: questionRepo,
+        srService: FakeSpacedRepetitionService(const []),
+        masteryService: mastery,
+        scorer: scorer,
+        examSessionService: examSession,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({
+        'mode': 'exam',
+        'subjectId': 's1',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('question bank read failed'));
+      expect(result['message'], isNull);
+    });
+
     test('reports an error when no mode is supplied', () async {
       final tool = CreatePracticeSessionTool(
         questionRepo: questionRepo,
