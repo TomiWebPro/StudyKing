@@ -583,6 +583,109 @@ void main() {
       expect(find.byType(TopicDependencyDialog), findsOneWidget);
     });
 
+    testWidgets('dependency dialog hides topics that already depend on it (#1985)',
+        (tester) async {
+      fakeTopicRepo.seedAll([
+        Topic(
+          id: 't-1',
+          subjectId: 'sub-1',
+          title: 'Algebra',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+        Topic(
+          id: 't-2',
+          subjectId: 'sub-1',
+          title: 'Geometry',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+      ]);
+      // Geometry already depends on Algebra.
+      fakeDepRepo.seed(TopicDependency(topicId: 't-2', prerequisites: ['t-1']));
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dependencies'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(
+          of: find.byType(TopicDependencyDialog),
+          matching: find.text('Geometry'),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.text(
+            '1 topic is hidden because it already depends on this topic.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('refuses to persist a cycle when the graph changed after the dialog opened (#1985)',
+        (tester) async {
+      fakeTopicRepo.seedAll([
+        Topic(
+          id: 't-1',
+          subjectId: 'sub-1',
+          title: 'Algebra',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+        Topic(
+          id: 't-2',
+          subjectId: 'sub-1',
+          title: 'Geometry',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dependencies'));
+      await tester.pumpAndSettle();
+
+      // Geometry is selectable while the graph has no edges.
+      final geometryTile = find.ancestor(
+        of: find.text('Geometry'),
+        matching: find.byType(CheckboxListTile),
+      );
+      await tester.tap(geometryTile);
+      await tester.pumpAndSettle();
+
+      // A concurrent write makes Geometry a prerequisite-holder of
+      // Algebra: saving now would close the cycle.
+      fakeDepRepo.seed(TopicDependency(topicId: 't-2', prerequisites: ['t-1']));
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Cannot save: this would create a circular dependency.'),
+        findsOneWidget,
+      );
+      expect(fakeDepRepo.stored('t-1')?.prerequisites ?? <String>[],
+          isNot(contains('t-2')));
+      expect(fakeDepRepo.stored('t-2')?.downstreamTopics ?? <String>[],
+          isNot(contains('t-1')));
+    });
+
     testWidgets('error state shows snackbar on repo create failure',
         (tester) async {
       fakeTopicRepo.throwOnCreate = true;

@@ -3,6 +3,10 @@
   "@lessonsLoadFailed": {
     "description": "Could not load lessons."
   },
+  "topicsLoadFailed": "No se pudieron cargar los temas.",
+  "@topicsLoadFailed": {
+    "description": "Could not load topics."
+  },
   "lessonStatusesLoadFailed": "No se pudo cargar el progreso de las lecciones.",
   "@lessonStatusesLoadFailed": {
     "description": "Could not load lesson progress."
@@ -7646,6 +7650,17 @@
     "description": "Error message when dependency update fails",
     "placeholders": {
       "error": { "type": "String" }
+    }
+  },
+  "dependencyCycleBlocked": "No se puede guardar: se crearía una dependencia circular.",
+  "@dependencyCycleBlocked": {
+    "description": "Snackbar shown when a dependency edit would close a prerequisite cycle"
+  },
+  "prerequisiteCycleHidden": "{count, plural, =1{1 tema está oculto porque ya depende de este tema.} other{{count} temas están ocultos porque ya dependen de este tema.}}",
+  "@prerequisiteCycleHidden": {
+    "description": "Explains why some topics cannot be picked as prerequisites",
+    "placeholders": {
+      "count": { "type": "int" }
     }
   },
   "deleteTopicTitle": "Eliminar tema",

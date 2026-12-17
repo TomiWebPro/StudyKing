@@ -12,6 +12,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get lessonsLoadFailed => 'Could not load lessons.';
 
   @override
+  String get topicsLoadFailed => 'Could not load topics.';
+
+  @override
   String get lessonStatusesLoadFailed => 'Could not load lesson progress.';
 
   @override
@@ -5846,6 +5849,22 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String dependenciesUpdateFailed(String error) {
     return 'Failed to update dependencies: $error';
+  }
+
+  @override
+  String get dependencyCycleBlocked =>
+      'Cannot save: this would create a circular dependency.';
+
+  @override
+  String prerequisiteCycleHidden(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count topics are hidden because they already depend on this topic.',
+      one: '1 topic is hidden because it already depends on this topic.',
+    );
+    return '$_temp0';
   }
 
   @override
