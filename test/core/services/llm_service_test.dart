@@ -375,7 +375,7 @@ void main() {
     });
 
     group('chatStream', () {
-      test('returns empty stream when apiKey is empty', () async {
+      test('throws a setup error when apiKey is empty', () async {
         const config = LlmConfiguration(
           provider: LlmProvider.openRouter,
           apiKey: '',
@@ -385,7 +385,7 @@ void main() {
           message: 'Hello',
           modelId: 'm',
         );
-        await expectLater(stream, emits(startsWith('API key not configured')));
+        await expectLater(stream, emitsError(isA<LlmSetupException>()));
       });
     });
 

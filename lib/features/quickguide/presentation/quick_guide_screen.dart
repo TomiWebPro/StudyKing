@@ -147,6 +147,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     setState(() => _messages.add(placeholder));
 
     final buffer = StringBuffer();
+    var setupFailure = false;
     try {
       final llm = _getLlmService();
       if (llm.config.apiKey.isEmpty) {
@@ -199,6 +200,12 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
         });
         _scrollToBottom();
       }
+    } on LlmSetupException catch (e) {
+      // Setup failures are not answers (#1824): render the localized setup
+      // prompt in the UI only, never persist it as assistant memory.
+      _logger.w('QuickGuide setup failure', e);
+      setupFailure = true;
+      buffer.write(e.localizedMessage(l10n));
     } catch (e) {
       _logger.w('QuickGuide error', e);
       buffer.write(_fallbackResponse(text, l10n));
@@ -224,7 +231,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
         setState(() => _isStreaming = false);
       }
     }
-    if (persisted) {
+    if (persisted && !setupFailure) {
       await _getMemory().addAssistantMessage(buffer.toString());
     }
     _scrollToBottom();

@@ -18,6 +18,34 @@ import 'model_router.dart' show LlmTaskType;
 
 enum LlmProvider { openRouter, ollama, openAI, custom }
 
+/// Why an LLM request could not start because setup is incomplete (#1824).
+enum LlmSetupReason { apiKeyMissing, modelMissing }
+
+/// Raised when an LLM request cannot start because the provider is not
+/// configured (missing API key for a cloud provider, or no model selected).
+///
+/// This is a real failure, never model output (#1824): streaming callers must
+/// surface it as a setup prompt in the UI and must not persist or speak it as
+/// an assistant answer. [localizedMessage] is the single mapping from
+/// [reason] to display text, so no caller ever parses [toString].
+class LlmSetupException implements Exception {
+  final LlmSetupReason reason;
+
+  const LlmSetupException(this.reason);
+
+  /// Localized setup prompt for the UI layer.
+  String localizedMessage(AppLocalizations l10n) => switch (reason) {
+        LlmSetupReason.apiKeyMissing => l10n.errorApiKeyMissing,
+        LlmSetupReason.modelMissing => l10n.modelNotConfigured,
+      };
+
+  @override
+  String toString() => switch (reason) {
+        LlmSetupReason.apiKeyMissing => 'API key not configured',
+        LlmSetupReason.modelMissing => 'No model selected',
+      };
+}
+
 class LlmConfiguration {
   final LlmProvider provider;
   final String _inlineKey;
@@ -396,13 +424,20 @@ class LlmService {
     return Duration(milliseconds: ms);
   }
 
-  /// Resolves the model id for a backup call (#1135): an empty/missing
-  /// backup model falls back to the primary model id, never `''`.
+  /// Resolves the model id for a backup call (#1135, #1920): an explicit
+  /// backup model wins; otherwise a same-provider failover may reuse the
+  /// primary id, while a cross-provider backup gets that provider's default
+  /// model id. A backup provider must never receive another provider's
+  /// model id (e.g. an OpenRouter id POSTed to Ollama → 404).
   String _resolvedBackupModelId(String primaryModelId) {
     final backupModel = config.normalizedBackupModel;
     if (backupModel != null) return backupModel;
-    if (primaryModelId.isNotEmpty) return primaryModelId;
-    return config.model;
+    final backupProvider = config.backupProvider;
+    if (backupProvider == null || backupProvider == config.provider) {
+      if (primaryModelId.isNotEmpty) return primaryModelId;
+      return config.model;
+    }
+    return defaultModelForProvider(backupProvider);
   }
 
   /// Attempt streaming with a backup provider if primary fails (B4)
@@ -485,6 +520,10 @@ class LlmService {
           );
           if (config.hasBackup) {
             onFallback?.call();
+            // Deliberate narration, not an error dressed as content: the
+            // backup stream follows and replaces the failed primary answer,
+            // so this notice is part of the successful turn. The primary's
+            // real error was logged above and is never streamed (#1824).
             yield '\n\n[Primary provider failed after retries. Trying backup provider...]\n\n';
             yield* _streamBackup(
               message: message,
@@ -914,14 +953,16 @@ class LlmService {
     String? sessionId,
   }) async* {
     // Mirrors chat(): keyless local providers (Ollama) stay usable without
-    // a key; cloud providers still surface the setup prompt.
+    // a key. Setup failures are thrown, never yielded as content (#1824):
+    // a Stream<String> consumer cannot tell a setup prompt from a model
+    // answer, so it would persist and speak the prompt as the assistant's
+    // reply. Throwing keeps the turn empty and lets the UI map the typed
+    // error to a localized setup prompt.
     if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
-      yield 'API key not configured. Please set up an API key in Settings to use AI features.';
-      return;
+      throw const LlmSetupException(LlmSetupReason.apiKeyMissing);
     }
     if (modelId.isEmpty) {
-      yield 'No model selected. Please go to Settings and select an AI model.';
-      return;
+      throw const LlmSetupException(LlmSetupReason.modelMissing);
     }
 
     final effectiveSystemPrompt =

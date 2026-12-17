@@ -181,6 +181,56 @@ class _MidStreamFailureLlmService extends LlmService {
   }
 }
 
+/// LLM whose initial greeting stream succeeds and whose next stream fails
+/// with a typed setup error (#1824), so the screen must show the setup prompt
+/// without persisting or speaking anything for the turn.
+class _SetupFailureLlmService extends LlmService {
+  _SetupFailureLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  int _streamCalls = 0;
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
+  }
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async* {
+    _streamCalls++;
+    if (_streamCalls == 1) {
+      yield 'Welcome to the lesson!';
+      return;
+    }
+    throw const LlmSetupException(LlmSetupReason.apiKeyMissing);
+  }
+}
+
 class _FakeExerciseEvaluator extends ExerciseEvaluator {
   _FakeExerciseEvaluator()
       : super(
@@ -298,6 +348,7 @@ class _FakeStudentIdService extends StudentIdService {
 }
 
 class _FakeVoiceService extends VoiceService {
+  final List<String> spoken = [];
   @override
   bool get isAvailable => true;
   @override
@@ -310,12 +361,17 @@ class _FakeVoiceService extends VoiceService {
   Future<void> stopListening() async {}
   @override
   Future<bool> requestPermission() async => true;
+  @override
+  Future<void> speak(String text, {String? localeName}) async {
+    spoken.add(text);
+  }
 }
 
 class _FakeTutorService extends TutorService {
   final bool shouldFail;
   final Duration? startDelay;
   final LlmService llm;
+  final VoiceService? voiceService;
   final List<LessonBlock>? lessonBlocks;
   ConversationManager? lastManager;
   final List<ConversationManager> managers = [];
@@ -329,6 +385,7 @@ class _FakeTutorService extends TutorService {
     this.shouldFail = false,
     this.startDelay,
     LlmService? llmService,
+    this.voiceService,
     this.lessonBlocks,
     this.endLessonFailures = 0,
   })  : llm = llmService ?? _FakeLlmService(),
@@ -367,6 +424,7 @@ class _FakeTutorService extends TutorService {
       topicId: topicId,
       exerciseEvaluator: _FakeExerciseEvaluator(),
       localeName: localeName,
+      voiceService: voiceService,
     );
     await manager.initialize();
     lastManager = manager;
@@ -580,13 +638,14 @@ Widget _wrapApp(
   TestNavigatorObserver? navigatorObserver,
   Locale? locale,
   double textScale = 1,
+  VoiceService? voiceService,
 }) {
   return ProviderScope(
     overrides: [
       studentIdValueProvider.overrideWith((ref) => 'test-student-id'),
       studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
       settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
-      voiceServiceProvider.overrideWithValue(_FakeVoiceService()),
+      voiceServiceProvider.overrideWithValue(voiceService ?? _FakeVoiceService()),
       llmAgentProvider.overrideWith((ref, studentId) => null),
     ],
     child: MaterialApp(
@@ -1306,6 +1365,56 @@ void main() {
         );
         expect(find.text('Retry'), findsNothing);
         expect(find.byIcon(Icons.error_outline), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'setup failure shows the setup prompt and persists or speaks nothing '
+      '(#1824)',
+      (tester) async {
+        final voice = _FakeVoiceService();
+        final tutorService = _FakeTutorService(
+          llmService: _SetupFailureLlmService(),
+          voiceService: voice,
+        );
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: tutorService,
+          ),
+          voiceService: voice,
+        ));
+        await tester.pump();
+        // Lesson start + greeting stream (first stream call succeeds).
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        // Enable voice output so a spoken setup prompt would be recorded.
+        await tester.tap(find.byIcon(Icons.volume_off));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField), 'Hello tutor');
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        // The setup prompt is shown as UI feedback...
+        expect(find.text(l10n.errorApiKeyMissing), findsOneWidget);
+        // ...never persisted as an assistant answer...
+        final manager = tutorService.lastManager!;
+        expect(
+          manager.messages.where(
+            (m) => m.content.toLowerCase().contains('api key'),
+          ),
+          isEmpty,
+        );
+        // ...and never spoken.
+        expect(voice.spoken, isEmpty);
         expect(tester.takeException(), isNull);
       },
     );
