@@ -1199,6 +1199,44 @@ void main() {
         expect(manager.phase, equals(ConversationPhase.teaching));
       });
 
+      test(
+          're-entering adaptiveReview starts a full 3-exchange budget (#2191)',
+          () async {
+        await manager.sendMessage('Hello').toList();
+
+        // Two wrong answers build a streak of 2 and enter adaptive review.
+        manager.phase = ConversationPhase.exercise;
+        await manager.sendMessage('wrong').toList();
+        await manager.sendMessage('ok').toList();
+        manager.phase = ConversationPhase.exercise;
+        await manager.sendMessage('wrong').toList();
+        await manager.sendMessage('ok').toList();
+        expect(manager.phase, equals(ConversationPhase.adaptiveReview));
+
+        // Two exchanges used, then an exercise request leaves the review
+        // without consuming the budget (the leftover is 2).
+        await manager.sendMessage('tell me more').toList();
+        await manager.sendMessage('Give me an exercise').toList();
+        expect(manager.phase, equals(ConversationPhase.exercise));
+
+        // Re-enter the review from feedback after two more wrong answers.
+        await manager.sendMessage('wrong').toList();
+        await manager.sendMessage('ok').toList();
+        manager.phase = ConversationPhase.exercise;
+        await manager.sendMessage('wrong').toList();
+        await manager.sendMessage('ok').toList();
+        expect(manager.phase, equals(ConversationPhase.adaptiveReview));
+
+        // The first review message must not be forced back to teaching by a
+        // stale counter; the full budget is available again.
+        await manager.sendMessage('tell me more').toList();
+        expect(manager.phase, equals(ConversationPhase.adaptiveReview));
+        await manager.sendMessage('tell me more').toList();
+        expect(manager.phase, equals(ConversationPhase.adaptiveReview));
+        await manager.sendMessage('tell me more').toList();
+        expect(manager.phase, equals(ConversationPhase.teaching));
+      });
+
       test('stays in adaptiveReview when student does not indicate understanding', () async {
         await manager.sendMessage('Hello').toList();
         manager.phase = ConversationPhase.adaptiveReview;
@@ -1571,7 +1609,19 @@ void main() {
 
         expect(chunks.isNotEmpty, isTrue);
         expect(manager.messages.length, equals(2));
-        expect(manager.messages[0].content, contains('Image submitted'));
+        // The persisted turn is exactly the outbound text, not a placeholder.
+        expect(manager.messages[0].content, contains('submitted handwritten work'));
+      });
+
+      test('sends exactly one user message to the LLM for an image turn (#2252)', () async {
+        await manager.processImage('fakeBase64Data').toList();
+
+        final history = llmService.lastStreamHistory ?? const [];
+        final userInHistory =
+            history.where((m) => m['role'] == 'user').length;
+        final asMessage = llmService.lastStreamMessage != null ? 1 : 0;
+        expect(userInHistory + asMessage, equals(1));
+        expect(llmService.lastStreamMessage, contains('submitted handwritten work'));
       });
 
       test('transitions to teaching when image is submitted during greeting', () async {

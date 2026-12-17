@@ -11,6 +11,8 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/teaching/providers/teaching_providers.dart';
 import 'package:studyking/features/teaching/services/tutor_service.dart';
+import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
+import 'package:studyking/features/teaching/data/repositories/lesson_recap_repository.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
@@ -33,6 +35,12 @@ class _FakeClock implements Clock {
 class _FakeLlmService extends LlmService {
   bool shouldThrow = false;
 
+  /// Captures the last request so provider tests can assert which model and
+  /// locale the caller used (#2255).
+  String? lastModelId;
+  String? lastMessage;
+  String? lastSystemPrompt;
+
   _FakeLlmService()
       : super(
           config: const LlmConfiguration(
@@ -53,8 +61,23 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
   }) async {
+    lastModelId = modelId;
+    lastMessage = message;
+    lastSystemPrompt = systemPrompt;
     if (shouldThrow) return Result.failure('Simulated LLM error');
     return Result.success('{"score": 0.8, "explanation": "Good job"}');
+  }
+}
+
+/// Hand-written fake [LessonRecapRepository] that captures saved recaps so
+/// provider tests can assert the clock/locale used at generation time.
+class _CapturingLessonRecapRepository extends LessonRecapRepository {
+  final List<LessonRecapModel> saved = [];
+
+  @override
+  Future<Result<void>> saveRecap(LessonRecapModel recap) async {
+    saved.add(recap);
+    return Result.success(null);
   }
 }
 
@@ -908,6 +931,66 @@ void main() {
       expect(messages.isSuccess, isTrue);
       expect(messages.data, hasLength(1));
       expect(messages.data!.first.content, 'Hello');
+    });
+
+    test('behavioral: lesson recap service is the shared provider instance', () {
+      final container = ProviderContainer(
+        overrides: [
+          llmServiceProvider.overrideWithValue(_FakeLlmService()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final service = container.read(tutorServiceProvider);
+      final recapService = container.read(lessonRecapServiceProvider);
+      expect(service.lessonRecapService, same(recapService));
+    });
+  });
+
+  group('lessonRecapServiceProvider', () {
+    test(
+        'behavioral: uses summarization model, active locale and injected clock',
+        () async {
+      final fakeClock = _FakeClock(DateTime(2024, 1, 1, 12));
+      final llm = _FakeLlmService();
+      final repo = _CapturingLessonRecapRepository();
+      final container = ProviderContainer(
+        overrides: [
+          llmServiceProvider.overrideWithValue(llm),
+          clockProvider.overrideWithValue(fakeClock),
+          localeProvider.overrideWith((ref) => const Locale('es')),
+          lessonRecapRepositoryProvider.overrideWithValue(repo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final service = container.read(lessonRecapServiceProvider);
+      final result = await service.generateAndStoreRecap(
+        session: TutorSession(
+          id: 'recap-session',
+          studentId: 'stu-1',
+          subjectId: 'math',
+          topicId: 't-1',
+          topicTitle: 'Algebra',
+          startTime: fakeClock.fixed,
+          questionsAsked: 4,
+          questionsCorrect: 3,
+          confidenceRating: 3,
+        ),
+        messages: const [],
+      );
+
+      expect(result.isSuccess, isTrue);
+      // Summarization model, not the tutor model.
+      expect(
+        llm.lastModelId,
+        equals(container.read(summarizationModelIdProvider)),
+      );
+      // The student's active locale, not a hard-coded 'en'.
+      expect(llm.lastSystemPrompt, contains('Usted es un tutor'));
+      // Recap timestamps come from the injected clock.
+      expect(repo.saved, hasLength(1));
+      expect(repo.saved.single.generatedAt, equals(fakeClock.fixed));
     });
   });
 }

@@ -414,7 +414,11 @@ class ConversationManager {
     // detection must not run on its text afterwards.
     final beganInExercisePhase = phase == ConversationPhase.exercise;
 
-    { final memResult = await _memory.addUserMessage(content); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
+    final userTurnResult = await _memory.addUserTurn(content);
+    if (userTurnResult.isFailure) {
+      _logger.w('Failed to persist message: ${userTurnResult.error}');
+    }
+    final userTurn = userTurnResult.data;
 
     if (phase == ConversationPhase.exercise) {
       final result = await _evaluateExerciseResponse(content);
@@ -450,6 +454,10 @@ class ConversationManager {
         }
         if (_consecutiveIncorrect >= 2) {
           _logTransition(phase, ConversationPhase.adaptiveReview, 'consecutive incorrect >= 2');
+          // Every entry starts a fresh 3-exchange budget: a counter left over
+          // from an earlier review would force the first message back to
+          // teaching (#2191).
+          _adaptiveReviewExchanges = 0;
           phase = ConversationPhase.adaptiveReview;
         } else {
           _logTransition(phase, ConversationPhase.teaching, 'student answered correctly');
@@ -489,6 +497,12 @@ class ConversationManager {
     if (!beganInExercisePhase) {
       _detectExerciseRequest(content);
     }
+    // The exchange budget belongs to adaptive review only. Reset it on any
+    // turn that leaves the phase (exercise request, external transition) so
+    // the next entry cannot inherit a partial budget (#2191).
+    if (phase != ConversationPhase.adaptiveReview) {
+      _adaptiveReviewExchanges = 0;
+    }
     _updateConfusionSignal(content);
     final paceFeedback = _updatePaceFeedback(content);
 
@@ -516,6 +530,7 @@ class ConversationManager {
     // explanations").
     final iterator = StreamIterator<String>(_turnStream(
       userMessage: content,
+      currentTurn: userTurn,
       systemPrompt: '${entry.systemPrompt}\n\n${entry.userPrompt}',
       // Live tutoring turns must be attributable in the LLM task-manager
       // portal (Vision Next-Term §0 thesis: students steer where tokens go).
@@ -606,7 +621,6 @@ class ConversationManager {
 
   Stream<String> processImage(String base64Image) async* {
     _stopRequested = false;
-    { final memResult = await _memory.addUserMessage('[Image submitted for analysis]'); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
 
     if (phase == ConversationPhase.greeting) {
       _logTransition(phase, ConversationPhase.teaching, 'image submitted during greeting');
@@ -616,6 +630,15 @@ class ConversationManager {
     final imageData = 'data:image/jpeg;base64,$base64Image';
     final l10n = lookupAppLocalizations(Locale(localeName));
     final message = l10n.tutorImageAnalysisUserPrompt(imageData);
+
+    // Persist exactly the outbound text, once: the request's user message and
+    // the stored turn are then the same message, and the history rule below
+    // excludes it by identity rather than by content (#2252).
+    final userTurnResult = await _memory.addUserTurn(message);
+    if (userTurnResult.isFailure) {
+      _logger.w('Failed to persist message: ${userTurnResult.error}');
+    }
+    final userTurn = userTurnResult.data;
 
     final buffer = StringBuffer();
     // If the student dynamically switched syllabi mid-lesson, make the image
@@ -642,6 +665,7 @@ class ConversationManager {
       // LlmTaskType.fromFeature('teaching'), instead of leaking into 'unknown'.
       await for (final chunk in _cancellableTurn(_turnStream(
         userMessage: message,
+        currentTurn: userTurn,
         systemPrompt: imageSystemPrompt,
         feature: 'teaching_image_analysis',
       ))) {
@@ -800,14 +824,23 @@ class ConversationManager {
     required String userMessage,
     required String systemPrompt,
     required String feature,
+    ConversationMessage? currentTurn,
   }) {
-    // #861: both downstream paths append [userMessage] to the request
+    // #861/#2252: both downstream paths append [userMessage] to the request
     // themselves (AgentLoop.runStream builds `history + userMessage`, and
     // LlmService._buildMessages appends `message` after the memory
     // history). The current student message was already persisted into
     // [_memory] at the start of the turn, so it must be dropped from the
-    // history snapshot or the LLM receives it twice on every turn.
-    final history = _historyWithoutCurrentUserMessage(userMessage);
+    // history snapshot or the LLM receives it twice on every turn. The single
+    // turn-assembly rule excludes it by identity, so image turns (whose
+    // outbound text differs from the stored placeholder) and repeated texts
+    // are handled too.
+    final history = currentTurn != null
+        ? ConversationMemory.historyForRequest(
+            _memory,
+            currentTurn: currentTurn,
+          )
+        : ConversationMemory.fromConversationMessages(_memory.getHistory());
     final agentLoop = _agentLoop;
     if (agentLoop != null) {
       return agentLoop.runStream(
@@ -828,30 +861,6 @@ class ConversationManager {
       feature: feature,
       sessionId: sessionId,
     );
-  }
-
-  /// Conversation history for one live turn with the just-persisted current
-  /// student message removed (#861), so the single `userMessage` argument
-  /// downstream is the only copy sent to the LLM.
-  ///
-  /// Scans from the end and removes only the LAST matching user entry: an
-  /// exercise-evaluation system message appended after the student message
-  /// must not hide it, and an identical message sent on an earlier turn
-  /// must be retained.
-  List<Map<String, String>> _historyWithoutCurrentUserMessage(
-    String userMessage,
-  ) {
-    final history = ConversationMemory.fromConversationMessages(
-      _memory.getHistory(),
-    );
-    for (var i = history.length - 1; i >= 0; i--) {
-      if (history[i]['role'] == 'user' &&
-          history[i]['content'] == userMessage) {
-        history.removeAt(i);
-        break;
-      }
-    }
-    return history;
   }
 
   /// Records a completed tool call as a system message in conversation memory so

@@ -217,7 +217,21 @@ class MentorService {
     final hasData = hasDataResult.data ?? true;
     final isEmptyUser = !hasData;
 
-    { final memResult = await _memory.addUserMessage(message); if (memResult.isFailure) _logger.w('Failed to persist mentor message: ${memResult.error}'); }
+    final userTurnResult = await _memory.addUserTurn(message);
+    if (userTurnResult.isFailure) {
+      _logger.w('Failed to persist mentor message: ${userTurnResult.error}');
+    }
+    // One turn-assembly rule (#2252): the current user turn is persisted once
+    // above, so every request history below excludes exactly that turn by
+    // identity - never by content equality - while later system messages
+    // (tool results, reschedule notices) still reach the model.
+    final userTurn = userTurnResult.data;
+    final requestHistory = userTurn != null
+        ? ConversationMemory.historyForRequest(
+            _memory,
+            currentTurn: userTurn,
+          )
+        : ConversationMemory.fromConversationMessages(_memory.getHistory());
 
     final memoryContext = await _buildLongTermMemoryContext();
 
@@ -237,12 +251,6 @@ class MentorService {
       }
       final context = contextResult.data ?? '';
       final systemPrompt = '${_mentorSystemPrompt()}\n\n$context\n\n$memoryContext\n\n$emptyStartContext\n\n$_agentSchedulingRule\n\n$_agentPlanMutationRule';
-      // Canonical converter: student→user, tutor/mentor→assistant,
-      // system→system (tool results, reschedule notices, compression
-      // summaries), and streaming placeholders are skipped (#1744).
-      final history = ConversationMemory.fromConversationMessages(
-        _memory.getHistory(),
-      );
 
       // Stream the agent's reply progressively so the UI shows a live,
       // word-by-word response while tool calls are executing (vision
@@ -252,7 +260,7 @@ class MentorService {
         message: message,
         systemPrompt: systemPrompt,
         feature: 'mentor',
-        history: history,
+        history: requestHistory,
         onToolCall: (call) async {
           // Tool results are persisted to conversation memory: redact any key
           // material (notably the switch_provider API key) so secrets never
@@ -309,7 +317,7 @@ class MentorService {
       await for (final chunk in _llmService.chatStream(
         message: fullPrompt,
         modelId: _modelId,
-        memory: _memory,
+        history: requestHistory,
         systemPrompt: _mentorSystemPrompt(),
         // Non-agent fallback path: attribute mentor turns so usage is not
         // hidden under 'unknown' in the task-manager portal (Vision §0).

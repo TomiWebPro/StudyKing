@@ -1679,7 +1679,7 @@ void main() {
   });
 
   group('QuickGuideScreen - memory management', () {
-    testWidgets('ConversationMemory is passed to chatStream',
+    testWidgets('current turn reaches chatStream once, outside the history',
         (tester) async {
       final llm = FakeLlmService();
       llm.chunks.add('Memory test response');
@@ -1699,10 +1699,16 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
 
-      expect(llm.capturedMemory, isNotNull);
+      // One turn-assembly rule (#2252): the outbound turn is passed as the
+      // request message, so the history must not carry it a second time.
+      expect(llm.capturedHistory, isNotNull);
+      expect(
+        llm.capturedHistory!.where((m) => m['content'] == 'Remember this'),
+        isEmpty,
+      );
     });
 
-    testWidgets('memory is cleared on conversation reset', (tester) async {
+    testWidgets('history is cleared on conversation reset', (tester) async {
       final llm = FakeLlmService();
       llm.chunks.add('Response');
 
@@ -1744,7 +1750,17 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
-      expect(llm2.capturedMemory, isNotNull);
+      // The reset cleared the stored conversation: the next request history
+      // no longer contains the pre-reset exchange.
+      expect(llm2.capturedHistory, isNotNull);
+      expect(
+        llm2.capturedHistory!.where((m) => m['content'] == 'Hello'),
+        isEmpty,
+      );
+      expect(
+        llm2.capturedHistory!.where((m) => m['content'] == 'Response'),
+        isEmpty,
+      );
     });
   });
 
