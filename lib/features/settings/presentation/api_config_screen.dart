@@ -416,7 +416,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           await service.fetchAvailableModels().timeout(Timeouts.apiCall);
       if (!mounted) return;
       if (result.isFailure) {
-        setState(() => _modelLoadError = l10n.somethingWentWrong);
+        setState(() => _modelLoadError = _modelLoadErrorMessage(l10n, result.error));
         return;
       }
       final models = List<AiModel>.from(result.data ?? [])
@@ -428,6 +428,18 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     } finally {
       if (mounted) setState(() => _isLoadingModels = false);
     }
+  }
+
+  /// Turns a model-listing failure into a user-facing message: the service's
+  /// specific reason is shown so the user can fix it, with the generic string
+  /// only as a fallback (#1379). The provider-endpoint failure is mapped to
+  /// its localized explanation.
+  static String _modelLoadErrorMessage(AppLocalizations l10n, String? error) {
+    if (error == null || error.isEmpty) return l10n.somethingWentWrong;
+    if (error.contains('Insecure or invalid provider endpoint')) {
+      return l10n.secureEndpointRequired;
+    }
+    return error;
   }
 
   Future<void> _showCustomModelDialog() async {
