@@ -763,6 +763,41 @@
   "@deleteAccountConfirmation": {
     "description": "Confirmation text for account deletion"
   },
+  "deleteAccountPurgeIncomplete": "Eliminación parcial. Ya se eliminó: {deleted}. Aún queda: {remaining}. Reintente para eliminar el resto.",
+  "@deleteAccountPurgeIncomplete": {
+    "description": "Report after a partially failed account deletion; lists what was deleted and what remains retryable",
+    "placeholders": {
+      "deleted": { "type": "String" },
+      "remaining": { "type": "String" }
+    }
+  },
+  "deleteAccountPurgeFailed": "No se eliminó nada. Aún queda: {remaining}.",
+  "@deleteAccountPurgeFailed": {
+    "description": "Report after account deletion failed before any step succeeded",
+    "placeholders": {
+      "remaining": { "type": "String" }
+    }
+  },
+  "purgeStepNotifications": "notificaciones",
+  "@purgeStepNotifications": {
+    "description": "Account deletion purge step label: scheduled notifications"
+  },
+  "purgeStepStudyData": "datos de estudio",
+  "@purgeStepStudyData": {
+    "description": "Account deletion purge step label: study data"
+  },
+  "purgeStepApiKeys": "claves de API",
+  "@purgeStepApiKeys": {
+    "description": "Account deletion purge step label: API keys"
+  },
+  "purgeStepSettings": "configuración",
+  "@purgeStepSettings": {
+    "description": "Account deletion purge step label: settings"
+  },
+  "purgeStepProfile": "perfil",
+  "@purgeStepProfile": {
+    "description": "Account deletion purge step label: profile"
+  },
   "save": "Guardar",
   "@save": {
     "description": "Save button label"

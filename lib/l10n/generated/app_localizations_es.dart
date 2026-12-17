@@ -661,6 +661,31 @@ class AppLocalizationsEs extends AppLocalizations {
       '¿Está seguro de que desea eliminar su cuenta? Esta acción no se puede deshacer y eliminará permanentemente todos sus datos de estudio.';
 
   @override
+  String deleteAccountPurgeIncomplete(String deleted, String remaining) {
+    return 'Eliminación parcial. Ya se eliminó: $deleted. Aún queda: $remaining. Reintente para eliminar el resto.';
+  }
+
+  @override
+  String deleteAccountPurgeFailed(String remaining) {
+    return 'No se eliminó nada. Aún queda: $remaining.';
+  }
+
+  @override
+  String get purgeStepNotifications => 'notificaciones';
+
+  @override
+  String get purgeStepStudyData => 'datos de estudio';
+
+  @override
+  String get purgeStepApiKeys => 'claves de API';
+
+  @override
+  String get purgeStepSettings => 'configuración';
+
+  @override
+  String get purgeStepProfile => 'perfil';
+
+  @override
   String get save => 'Guardar';
 
   @override

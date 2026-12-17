@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/config/locale_config.dart';
 import 'package:studyking/core/utils/responsive.dart';
-import 'package:studyking/core/providers/app_providers.dart' show settingsRepositoryProvider, localeProvider, settingsProvider;
+import 'package:studyking/core/providers/app_providers.dart' show settingsRepositoryProvider, localeProvider, settingsProvider, notificationServiceProvider;
 import '../data/models/settings_update.dart';
 import 'package:studyking/core/errors/result.dart' show Result;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
@@ -596,60 +596,116 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   void _showDeleteConfirmation(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final settingsRepository = ref.read(settingsRepositoryProvider);
+    // Least to most critical: cancel the OS notifications first (they point
+    // at the study data about to be deleted), then the data itself, then the
+    // identity. Every step is attempted and reported, so a mid-sequence
+    // failure can never leave the account silently half-deleted (#1816) and
+    // scheduled reminders can never survive the purge (#1837).
+    final allSteps = <String, Future<Result<void>> Function()>{
+      'notifications': () => ref.read(notificationServiceProvider).cancelAll(),
+      'studyData': () => ref.read(dataBackupServiceProvider).clearStudyData(),
+      'apiKeys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
+      'settings': settingsRepository.clearSettings,
+      'profile': settingsRepository.clearProfile,
+    };
+    String stepLabel(String step) => switch (step) {
+          'notifications' => l10n.purgeStepNotifications,
+          'studyData' => l10n.purgeStepStudyData,
+          'apiKeys' => l10n.purgeStepApiKeys,
+          'settings' => l10n.purgeStepSettings,
+          'profile' => l10n.purgeStepProfile,
+          _ => step,
+        };
+    // Retry only what failed: re-running a destructive step that already
+    // succeeded would be pointless at best.
+    var pendingSteps = allSteps.keys.toList();
+    final deletedSteps = <String>[];
+    String? purgeReport;
+
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.deleteAccount),
-        content: Text(l10n.deleteAccountConfirmation),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(l10n.cancel),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          scrollable: true,
+          title: Text(l10n.deleteAccount),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.deleteAccountConfirmation),
+              if (purgeReport != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  purgeReport!,
+                  style: TextStyle(color: Theme.of(dialogContext).colorScheme.error),
+                ),
+              ],
+            ],
           ),
-          FilledButton(
-            onPressed: () async {
-              // Match the confirmation copy: purge the same data the
-              // sign-out flow purges (study data, secure API keys, the
-              // settings box) plus the profile, before reporting success.
-              final settingsRepository = ref.read(settingsRepositoryProvider);
-              final purgeSteps = <String, Future<Result<void>> Function()>{
-                'study data': () => ref.read(dataBackupServiceProvider).clearStudyData(),
-                'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
-                'settings': settingsRepository.clearSettings,
-                'profile': settingsRepository.clearProfile,
-              };
-              for (final step in purgeSteps.entries) {
-                final result = await step.value();
-                if (result.isFailure) {
-                  _logger.w('Delete account purge failed at ${step.key}: ${result.error}');
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(l10n.cancel),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final remaining = <String>[];
+                for (final step in pendingSteps) {
+                  // Keep the identity until every data step is gone: deleting
+                  // the profile while study data could not be purged would
+                  // orphan the data behind a deleted account.
+                  if (step == 'profile' && remaining.isNotEmpty) {
+                    remaining.add(step);
+                    continue;
+                  }
+                  final result = await allSteps[step]!();
+                  if (!mounted) return;
+                  if (result.isFailure) {
+                    _logger.w('Delete account purge failed at $step: ${result.error}');
+                    remaining.add(step);
+                  } else {
+                    deletedSteps.add(step);
+                  }
+                }
+                pendingSteps = remaining;
+                if (remaining.isEmpty) {
+                  // The settings box is gone: rebuild the settings state so
+                  // the daily reminder is re-synced (and cancelled) instead
+                  // of staying armed from stale in-memory state (#1837).
+                  ref.invalidate(settingsProvider);
+                  if (!dialogContext.mounted) return;
+                  Navigator.of(dialogContext).pop();
                   if (!context.mounted) return;
-                  // Keep the dialog open so the user can retry or cancel.
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(l10n.somethingWentWrong)),
+                    SnackBar(content: Text(l10n.profileDeleted)),
                   );
+                  if (!context.mounted) return;
+                  if (Navigator.of(context).canPop()) {
+                    Navigator.of(context).pop();
+                  } else {
+                    Navigator.of(context).pushNamedAndRemoveUntil(
+                      '/dashboard',
+                      (route) => false,
+                    );
+                  }
                   return;
                 }
-              }
-              if (!context.mounted) return;
-              Navigator.of(context).pop();
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(l10n.profileDeleted)),
-              );
-              if (!context.mounted) return;
-              if (Navigator.of(context).canPop()) {
-                Navigator.of(context).pop();
-              } else {
-                Navigator.of(context).pushNamedAndRemoveUntil(
-                  '/dashboard',
-                  (route) => false,
-                );
-              }
-            },
-            style: FilledButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-            child: Text(l10n.delete),
-          ),
-        ],
+                setDialogState(() {
+                  final remainingLabels = remaining.map(stepLabel).join(', ');
+                  purgeReport = deletedSteps.isEmpty
+                      ? l10n.deleteAccountPurgeFailed(remainingLabels)
+                      : l10n.deleteAccountPurgeIncomplete(
+                          deletedSteps.map(stepLabel).join(', '),
+                          remainingLabels,
+                        );
+                });
+              },
+              style: FilledButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
+              child: Text(l10n.delete),
+            ),
+          ],
+        ),
       ),
     );
   }
