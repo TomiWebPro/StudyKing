@@ -1,3 +1,4 @@
+import 'dart:async' show Completer;
 import 'dart:convert';
 import 'package:crypto/crypto.dart' show sha256;
 
@@ -110,6 +111,30 @@ class ContentPipeline {
 
   bool _cancelled = false;
 
+  /// Tail of the run queue: completes when the currently executing
+  /// [processFullPipeline] run has finished. New runs chain onto it, so at
+  /// most one run executes at a time (#2334).
+  Future<void> _runTail = Future<void>.value();
+
+  /// Runs [action] after every previously queued run has finished.
+  ///
+  /// This pipeline holds mutable per-run state - the cooperative cancel flag
+  /// ([_cancelled]), the chunked processor's cancel flag and
+  /// `failedChunkCount`, and [_failedQuestionSaveCount]. Two concurrent runs
+  /// (e.g. a bulk-queue job and a foreground upload sharing the singleton)
+  /// would clobber each other: a second run's `reset()` zeroes the first
+  /// run's counters so it can complete as success while its chunks failed,
+  /// and its `_cancelled = false` resurrects a run its owner just cancelled
+  /// (#2334). Serialising the users removes the whole class of races.
+  Future<T> _serialised<T>(Future<T> Function() action) {
+    final released = Completer<void>();
+    final previous = _runTail;
+    _runTail = released.future;
+    return previous
+        .then((_) => action())
+        .whenComplete(released.complete);
+  }
+
   /// Generated questions whose repository create failed during the current
   /// run (#826). Reset at the start of each question-generation stage and
   /// surfaced on the source instead of silently dropping the questions.
@@ -186,6 +211,11 @@ class ContentPipeline {
     return null;
   }
 
+  /// Classifies a raw failure before localization (#1099). The returned
+  /// kind is stamped on the [Result] so retry logic downstream keys on the
+  /// structured kind, never on the localized display string.
+  ResultErrorKind errorKindFor(dynamic error) => classifyResultError(error);
+
   String userFriendlyError(dynamic error) {
     final l10n = _l10n;
     final msg = error.toString();
@@ -201,28 +231,83 @@ class ContentPipeline {
           ? l10n.pipelineErrorDuplicate
           : l10n.pipelineErrorDuplicateTitle(duplicateTitle);
     }
-    if (msg.contains('TimeoutException') || msg.contains('timed out')) {
-      return l10n.pipelineErrorTimeout;
+    switch (errorKindFor(error)) {
+      case ResultErrorKind.timeout:
+        return l10n.pipelineErrorTimeout;
+      case ResultErrorKind.rateLimited:
+        return l10n.pipelineErrorRateLimited;
+      case ResultErrorKind.auth:
+        return l10n.pipelineErrorInvalidApiKey;
+      case ResultErrorKind.modelNotFound:
+        return l10n.pipelineErrorModelNotFound;
+      case ResultErrorKind.malformedResponse:
+        return l10n.pipelineErrorMalformedResponse;
+      case ResultErrorKind.unreadableFile:
+        return l10n.pipelineErrorUnreadableFile;
+      case ResultErrorKind.network:
+      case ResultErrorKind.unknown:
+        return msg;
     }
-    if (msg.contains('429') || msg.contains('rate limit') || msg.contains('Too many requests')) {
-      return l10n.pipelineErrorRateLimited;
-    }
-    if (msg.contains('401') || msg.contains('API key') || msg.contains('auth')) {
-      return l10n.pipelineErrorInvalidApiKey;
-    }
-    if (msg.contains('404') || msg.contains('not found') || msg.contains('Model not found')) {
-      return l10n.pipelineErrorModelNotFound;
-    }
-    if (msg.contains('FormatException') || msg.contains('JSON') || msg.contains('parse')) {
-      return l10n.pipelineErrorMalformedResponse;
-    }
-    if (msg.contains('pdf') || msg.contains('Could not read')) {
-      return l10n.pipelineErrorUnreadableFile;
-    }
-    return msg;
   }
 
+  /// Processes [content] through the full ingestion pipeline.
+  ///
+  /// Runs are serialised onto this shared instance (#2334): the second
+  /// caller waits until the first run finishes, so per-run cancellation and
+  /// failure counters can never leak between runs.
   Future<Result<Source>> processFullPipeline({
+    required String title,
+    required String content,
+    required SourceType type,
+    required String studentId,
+    required String classificationModelId,
+    required String summarizationModelId,
+    required String generationModelId,
+    String subjectId = '',
+    String topicId = '',
+    String syllabusId = '',
+    String sourceUrl = '',
+    String language = '',
+    List<String> possibleTopics = const [],
+    bool generateQuestions = false,
+    bool generateLessons = false,
+    bool generateSlideDecks = false,
+    bool generateFlashcards = false,
+    QuestionDataValidator? validator,
+    List<String> allowedQuestionTypes = _defaultAllowedTypes,
+    ProcessingProgressCallback? onProgress,
+    String? existingSourceId,
+    List<String> oldQuestionIds = const [],
+  }) {
+    return _serialised(
+      () => _processFullPipeline(
+        title: title,
+        content: content,
+        type: type,
+        studentId: studentId,
+        classificationModelId: classificationModelId,
+        summarizationModelId: summarizationModelId,
+        generationModelId: generationModelId,
+        subjectId: subjectId,
+        topicId: topicId,
+        syllabusId: syllabusId,
+        sourceUrl: sourceUrl,
+        language: language,
+        possibleTopics: possibleTopics,
+        generateQuestions: generateQuestions,
+        generateLessons: generateLessons,
+        generateSlideDecks: generateSlideDecks,
+        generateFlashcards: generateFlashcards,
+        validator: validator,
+        allowedQuestionTypes: allowedQuestionTypes,
+        onProgress: onProgress,
+        existingSourceId: existingSourceId,
+        oldQuestionIds: oldQuestionIds,
+      ),
+    );
+  }
+
+  Future<Result<Source>> _processFullPipeline({
     required String title,
     required String content,
     required SourceType type,
@@ -373,8 +458,11 @@ class ContentPipeline {
           'Extraction failed for source ${source.id}: '
           '${extractionResult.errorMessage}',
         );
+        final rawExtractionError =
+            extractionResult.errorMessage ?? 'Extraction failed';
         return Result.failure(
-          userFriendlyError(extractionResult.errorMessage ?? 'Extraction failed'),
+          userFriendlyError(rawExtractionError),
+          errorKind: errorKindFor(rawExtractionError),
         );
       }
 
@@ -962,10 +1050,10 @@ class ContentPipeline {
             failedSave.error,
           );
         }
-        return Result.failure(userMsg);
+        return Result.failure(userMsg, errorKind: errorKindFor(e));
       } catch (e2) {
         _logger.w('Failed to save failed source', e2);
-        return Result.failure(userMsg);
+        return Result.failure(userMsg, errorKind: errorKindFor(e));
       }
     }
   }

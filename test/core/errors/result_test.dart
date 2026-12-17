@@ -1,3 +1,5 @@
+import 'dart:async' show TimeoutException;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 
@@ -228,6 +230,60 @@ void main() {
       final result = Result.captureSync(() => {'key': 'value'});
       expect(result.isSuccess, isTrue);
       expect(result.data, equals({'key': 'value'}));
+    });
+  });
+
+  group('ResultErrorKind classification (#1099)', () {
+    test('failure carries a structured errorKind independent of message', () {
+      final result = Result<int>.failure(
+        'localized display text',
+        errorKind: ResultErrorKind.rateLimited,
+      );
+      expect(result.errorKind, ResultErrorKind.rateLimited);
+      expect(result.errorKind!.isTransient, isTrue);
+    });
+
+    test('classifyResultError maps raw errors by type and technical markers',
+        () {
+      expect(
+        classifyResultError(TimeoutException('slow')),
+        ResultErrorKind.timeout,
+      );
+      expect(
+        classifyResultError(Exception('429 Too many requests')),
+        ResultErrorKind.rateLimited,
+      );
+      expect(
+        classifyResultError(Exception('SocketException: Failed host lookup')),
+        ResultErrorKind.network,
+      );
+      expect(
+        classifyResultError(Exception('401 invalid API key')),
+        ResultErrorKind.auth,
+      );
+      expect(
+        classifyResultError(Exception('boom')),
+        ResultErrorKind.unknown,
+      );
+      expect(ResultErrorKind.timeout.isTransient, isTrue);
+      expect(ResultErrorKind.network.isTransient, isTrue);
+      expect(ResultErrorKind.auth.isTransient, isFalse);
+      expect(ResultErrorKind.unknown.isTransient, isFalse);
+    });
+
+    test('capture stamps the classified kind on failure', () {
+      final result = Result.captureSync<int>(
+        () => throw TimeoutException('timed out'),
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.errorKind, ResultErrorKind.timeout);
+    });
+
+    test('map preserves errorKind on failure', () {
+      final result =
+          Result<int>.failure('x', errorKind: ResultErrorKind.timeout)
+              .map((v) => v.toString());
+      expect(result.errorKind, ResultErrorKind.timeout);
     });
   });
 }

@@ -202,15 +202,27 @@ Future<void> runAutoBackupCheck({
         .add(Duration(days: intervalDays));
     if (DateTime.now().isAfter(nextBackup)) {
       final service = backupService ?? DataBackupService();
-      final boxData = service.collectAllBoxData();
+      final snapshot = service.collectAllBoxData();
+      if (snapshot.isFailure) {
+        _mainLogger.w('Auto-backup aborted: ${snapshot.error}');
+        return;
+      }
+      final boxData = snapshot.data!.boxData;
       boxData.remove(HiveBoxNames.settings);
       if (kIsWeb) {
         box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
         _mainLogger.i('Auto-backup skipped: not supported on web');
+      } else if (!snapshot.data!.isComplete) {
+        // A partial snapshot would overwrite the last good auto-backup with
+        // an incomplete one; keep the old file and retry on the next check.
+        _mainLogger.w(
+          'Auto-backup aborted: unavailable boxes '
+          '${snapshot.data!.skippedBoxes.join(', ')}',
+        );
       } else {
         final result = await service.exportAllData(
           boxData: boxData,
-          outputDir: 'persistent',
+          outputDir: BackupDirectory.persistent,
         );
         if (result.isSuccess) {
           box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
@@ -732,6 +744,9 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _initialized) {
       _runAutoBackupCheck();
+      // Catch up the daily nudge batch when the app returns to the
+      // foreground after the check time on a day it has not run yet.
+      _engagementScheduler?.runDailyCheckCatchUpIfDue();
     }
   }
 

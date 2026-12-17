@@ -3,6 +3,10 @@
   "@lessonsLoadFailed": {
     "description": "Could not load lessons."
   },
+  "topicsLoadFailed": "No se pudieron cargar los temas.",
+  "@topicsLoadFailed": {
+    "description": "Could not load topics."
+  },
   "lessonStatusesLoadFailed": "No se pudo cargar el progreso de las lecciones.",
   "@lessonStatusesLoadFailed": {
     "description": "Could not load lesson progress."
@@ -2538,6 +2542,14 @@
   "performanceMetrics": "Métricas de rendimiento",
   "@performanceMetrics": {
     "description": "Section header for performance metrics"
+  },
+  "studyTimeBySubject": "Tiempo de estudio por materia",
+  "@studyTimeBySubject": {
+    "description": "Section header for per-subject study time breakdown"
+  },
+  "noStudyTimeRecorded": "Aún no hay tiempo de estudio registrado",
+  "@noStudyTimeRecorded": {
+    "description": "Empty state for the per-subject study time breakdown"
   },
   "daysCount": "{count, plural, =1{1 día} other{{count} días}}",
   "@daysCount": {
@@ -6100,6 +6112,15 @@
       }
     }
   },
+  "backupPartialWarning": "No se pudieron abrir estas secciones de datos y faltarán en esta copia: {boxes}. ¿Exportar de todos modos?",
+  "@backupPartialWarning": {
+    "description": "Warning shown before exporting a backup that skipped unopened data boxes",
+    "placeholders": {
+      "boxes": {
+        "type": "String"
+      }
+    }
+  },
   "invalidBackupFileWithError": "Archivo de copia no válido: {error}",
   "@invalidBackupFileWithError": {
     "description": "Error message when backup file format is invalid with details",
@@ -7658,6 +7679,17 @@
     "description": "Error message when dependency update fails",
     "placeholders": {
       "error": { "type": "String" }
+    }
+  },
+  "dependencyCycleBlocked": "No se puede guardar: se crearía una dependencia circular.",
+  "@dependencyCycleBlocked": {
+    "description": "Snackbar shown when a dependency edit would close a prerequisite cycle"
+  },
+  "prerequisiteCycleHidden": "{count, plural, =1{1 tema está oculto porque ya depende de este tema.} other{{count} temas están ocultos porque ya dependen de este tema.}}",
+  "@prerequisiteCycleHidden": {
+    "description": "Explains why some topics cannot be picked as prerequisites",
+    "placeholders": {
+      "count": { "type": "int" }
     }
   },
   "deleteTopicTitle": "Eliminar tema",

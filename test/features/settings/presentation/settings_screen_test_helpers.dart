@@ -195,15 +195,18 @@ class FakeSecureApiKeyService extends SecureApiKeyService {
 
 class FakeDataBackupService extends DataBackupService {
   bool exportAllDataCalled = false;
+  List<String> skippedBoxes = const [];
 
   @override
-  Map<String, List<Map<String, dynamic>>> collectAllBoxData() => {};
+  Result<BackupSnapshot> collectAllBoxData() => Result.success(
+        BackupSnapshot(boxData: {}, skippedBoxes: skippedBoxes),
+      );
 
   @override
   Future<Result<String>> exportAllData({
     required Map<String, List<Map<String, dynamic>>> boxData,
     String? filename,
-    String? outputDir,
+    BackupDirectory outputDir = BackupDirectory.temporary,
     bool compress = true,
     String? encryptionPassword,
   }) async {

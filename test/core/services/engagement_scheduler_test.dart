@@ -335,9 +335,11 @@ class _FailingWeeklyDigestNotificationService extends NotificationService {
 /// any repository/Hive dependency.
 class _FakePlannerService extends PlannerService {
   final List<Session> lessons = [];
+  bool failLessons = false;
 
   @override
   Future<Result<List<Session>>> getScheduledLessons() async {
+    if (failLessons) return Result.failure('simulated lessons read failure');
     return Result.success(lessons);
   }
 }
@@ -647,6 +649,12 @@ class _MutableClock implements Clock {
   void advance(Duration duration) {
     current = current.add(duration);
   }
+}
+
+/// Clock that always throws, driving the catch-up's failure branch.
+class _ThrowingClock implements Clock {
+  @override
+  DateTime now() => throw StateError('clock unavailable');
 }
 
 void main() {
@@ -1858,6 +1866,57 @@ void main() {
         expect(notif.weeklyDigests, hasLength(1));
         expect(notif.weeklyDigests.single.body, contains('questions answered'));
       });
+
+      test('a failed baseline read leaves the cadence untouched and retries (#1720)',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 6, 1, 9));
+        final weeklyScheduler = buildWeeklyScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        // A non-String stored value makes the `as String?` read throw: a read
+        // failure, not "no baseline yet".
+        await box.put('weekly_digest_last_sent', 42);
+
+        await weeklyScheduler.runDailyChecksNow();
+
+        expect(notif.weeklyDigests, isEmpty);
+        expect(box.get('weekly_digest_last_sent'), 42,
+            reason: 'a failed read must not overwrite the stored baseline');
+
+        // With a readable baseline the digest is retried at the next check
+        // instead of being postponed a week.
+        await box.put(
+          'weekly_digest_last_sent',
+          clock.now().subtract(const Duration(days: 7)).toIso8601String(),
+        );
+        await weeklyScheduler.runDailyChecksNow();
+        expect(notif.weeklyDigests, hasLength(1));
+      });
+
+      test('a corrupt stored baseline does not silently reset the cadence (#1720)',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 6, 1, 9));
+        final weeklyScheduler = buildWeeklyScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        await box.put('weekly_digest_last_sent', 'not-a-timestamp');
+
+        await weeklyScheduler.runDailyChecksNow();
+
+        expect(notif.weeklyDigests, isEmpty);
+        expect(box.get('weekly_digest_last_sent'), 'not-a-timestamp',
+            reason: 'an unparsable baseline is corrupt, not "no baseline"');
+      });
     });
 
     group('auto-regeneration via PlanAdherenceOrchestrator', () {
@@ -2078,6 +2137,230 @@ void main() {
     group('runDailyChecksNow', () {
       test('runs nudge checks without throwing', () async {
         await expectLater(scheduler.runDailyChecksNow(), completes);
+      });
+    });
+
+    group('daily check catch-up after 09:00', () {
+      const dailyKey = 'daily_check_last_run';
+
+      Future<void> clearDailyCheckKey() async {
+        if (Hive.isBoxOpen(HiveBoxNames.settings)) {
+          await Hive.box(HiveBoxNames.settings).delete(dailyKey);
+        }
+      }
+
+      setUp(() async {
+        await clearDailyCheckKey();
+      });
+
+      tearDown(() async {
+        await clearDailyCheckKey();
+      });
+
+      EngagementScheduler catchUpScheduler({
+        required NotificationService notificationService,
+        required Clock clock,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notificationService,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          // 5h of study time today trips the overwork signal, making the
+          // daily batch observable without repository/Hive involvement.
+          sessionRepository: _TodayDurationSessionRepo(5 * 3600000),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: clock,
+        );
+      }
+
+      test('does not run the batch on launch before the check time',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 9, 15, 8, 30));
+        final catchUp = catchUpScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+
+        final result = await catchUp.init();
+        catchUp.dispose();
+
+        expect(result.isSuccess, true);
+        expect(notif.overworkHoursStudied, isEmpty);
+      });
+
+      test('runs the batch exactly once on first launch after the check time',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 9, 15, 9, 30));
+        final catchUp = catchUpScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+
+        final result = await catchUp.init();
+        catchUp.dispose();
+
+        expect(result.isSuccess, true);
+        expect(notif.overworkHoursStudied, hasLength(1));
+      });
+
+      test('does not duplicate the batch on a same-day relaunch', () async {
+        final firstNotif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 9, 15, 10, 15));
+        final first = catchUpScheduler(
+          notificationService: firstNotif,
+          clock: clock,
+        );
+
+        await first.init();
+        first.dispose();
+        expect(firstNotif.overworkHoursStudied, hasLength(1));
+
+        // A fresh instance (new process-equivalent launch) reads the
+        // persisted per-day guard from the settings box and skips.
+        final secondNotif = _FakeNotificationService();
+        final second = catchUpScheduler(
+          notificationService: secondNotif,
+          clock: clock,
+        );
+
+        final result = await second.init();
+        second.dispose();
+
+        expect(result.isSuccess, true);
+        expect(secondNotif.overworkHoursStudied, isEmpty);
+      });
+
+      test('catches up on resume after the check time, then dedupes',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 9, 15, 8, 30));
+        final catchUp = catchUpScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+
+        await catchUp.init();
+        expect(notif.overworkHoursStudied, isEmpty);
+
+        clock.advance(const Duration(hours: 2));
+        final resumeResult = await catchUp.runDailyCheckCatchUpIfDue();
+        catchUp.dispose();
+
+        expect(resumeResult.isSuccess, true);
+        expect(notif.overworkHoursStudied, hasLength(1));
+
+        // A second resume the same day must not duplicate the batch.
+        final repeat = catchUpScheduler(
+          notificationService: _FakeNotificationService(),
+          clock: clock,
+        );
+        final repeatResult = await repeat.runDailyCheckCatchUpIfDue();
+        repeat.dispose();
+
+        expect(repeatResult.isSuccess, true);
+        expect(notif.overworkHoursStudied, hasLength(1));
+      });
+
+      test('the manual/timer path still runs after a catch-up ran the same day',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 9, 15, 9, 30));
+        final catchUp = catchUpScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+
+        await catchUp.init();
+        expect(notif.overworkHoursStudied, hasLength(1));
+
+        // The per-day guard applies to the catch-up only; an explicit run
+        // (and the 09:00 timer behind it) still executes the batch.
+        final manualResult = await catchUp.runDailyChecksNow();
+        catchUp.dispose();
+
+        expect(manualResult.isSuccess, true);
+        expect(notif.overworkHoursStudied, hasLength(2));
+      });
+
+      test('a throwing clock is contained and reported as a failure',
+          () async {
+        final catchUp = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: _FakeNotificationService(),
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _TodayDurationSessionRepo(5 * 3600000),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: _ThrowingClock(),
+        );
+
+        final result = await catchUp.runDailyCheckCatchUpIfDue();
+        catchUp.dispose();
+
+        expect(result.isFailure, true);
+      });
+
+      test('a corrupt persisted guard does not block the batch and is rewritten',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 9, 15, 9, 30));
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        // A non-String value makes the guard read throw; the catch-up must
+        // still run once and rewrite the key with a valid ISO timestamp.
+        await box.put(dailyKey, 42);
+
+        final catchUp = catchUpScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+        final result = await catchUp.runDailyCheckCatchUpIfDue();
+        catchUp.dispose();
+
+        expect(result.isSuccess, true);
+        expect(notif.overworkHoursStudied, hasLength(1));
+        expect(box.get(dailyKey), isA<String>());
+      });
+
+      test('guard access works when the settings box is not open', () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 9, 15, 9, 30));
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        await box.close();
+
+        final catchUp = catchUpScheduler(
+          notificationService: notif,
+          clock: clock,
+        );
+        final result = await catchUp.runDailyCheckCatchUpIfDue();
+        catchUp.dispose();
+
+        expect(result.isSuccess, true);
+        expect(notif.overworkHoursStudied, hasLength(1));
       });
     });
 
@@ -2327,6 +2610,39 @@ void main() {
         );
 
         // First tick: reminderScheduled is false → foreground fires.
+        await scheduler.runDailyChecksNow();
+        expect(notif.lessonReminders, hasLength(1));
+      });
+
+      test('a failed scheduled-lesson read is logged, never treated as "no lessons" (#2068)',
+          () async {
+        final planner = _FakePlannerService()
+          ..failLessons = true
+          ..lessons.add(upcomingLesson('lesson-hidden-by-failure'));
+        final notif = _LessonReminderRecordingNotificationService();
+        final scheduler = lessonScheduler(
+          plannerService: planner,
+          notificationService: notif,
+        );
+
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+
+        await scheduler.runDailyChecksNow();
+
+        expect(notif.lessonReminders, isEmpty);
+        expect(
+          _capturedLogs.where(
+            (l) => l.contains('Failed to load scheduled lessons for reminders'),
+          ),
+          isNotEmpty,
+          reason: 'a failed read must be logged instead of silently '
+              'masquerading as an empty lesson list',
+        );
+
+        // The failure does not poison later ticks: once the read recovers, a
+        // lesson inside the reminder window is still notified.
+        planner.failLessons = false;
         await scheduler.runDailyChecksNow();
         expect(notif.lessonReminders, hasLength(1));
       });

@@ -12,6 +12,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get lessonsLoadFailed => 'No se pudieron cargar las lecciones.';
 
   @override
+  String get topicsLoadFailed => 'No se pudieron cargar los temas.';
+
+  @override
   String get lessonStatusesLoadFailed =>
       'No se pudo cargar el progreso de las lecciones.';
 
@@ -2002,6 +2005,12 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get performanceMetrics => 'Métricas de rendimiento';
+
+  @override
+  String get studyTimeBySubject => 'Tiempo de estudio por materia';
+
+  @override
+  String get noStudyTimeRecorded => 'Aún no hay tiempo de estudio registrado';
 
   @override
   String daysCount(int count) {
@@ -4707,6 +4716,11 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String backupPartialWarning(String boxes) {
+    return 'No se pudieron abrir estas secciones de datos y faltarán en esta copia: $boxes. ¿Exportar de todos modos?';
+  }
+
+  @override
   String invalidBackupFileWithError(String error) {
     return 'Archivo de copia no válido: $error';
   }
@@ -5913,6 +5927,21 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String dependenciesUpdateFailed(String error) {
     return 'Error al actualizar dependencias: $error';
+  }
+
+  @override
+  String get dependencyCycleBlocked =>
+      'No se puede guardar: se crearía una dependencia circular.';
+
+  @override
+  String prerequisiteCycleHidden(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count temas están ocultos porque ya dependen de este tema.',
+      one: '1 tema está oculto porque ya depende de este tema.',
+    );
+    return '$_temp0';
   }
 
   @override

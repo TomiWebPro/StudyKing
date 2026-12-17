@@ -10,6 +10,7 @@ import 'package:studyking/features/subjects/providers/subjects_repository_provid
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/features/subjects/presentation/dialogs/topic_edit_dialog.dart';
 import 'package:studyking/features/subjects/presentation/dialogs/topic_dependency_dialog.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
@@ -243,6 +244,82 @@ void main() {
 
       expect(find.text('0 topics'), findsOneWidget);
       expect(find.byIcon(Icons.topic), findsOneWidget);
+    });
+
+    testWidgets('failed topics read shows retry instead of empty state (#2031)',
+        (tester) async {
+      fakeTopicRepo.throwOnGetBySubject = true;
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      // A failed read must not be rendered as "subject has no topics".
+      expect(find.byType(ErrorRetryWidget), findsOneWidget);
+      expect(find.text('No topics available'), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
+
+      // Retry reloads once the repository recovers.
+      fakeTopicRepo.throwOnGetBySubject = false;
+      fakeTopicRepo.seed(Topic(
+        id: 't-1',
+        subjectId: 'sub-1',
+        title: 'Algebra',
+        description: 'Algebra basics',
+        syllabusText: 'Syllabus',
+      ));
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ErrorRetryWidget), findsNothing);
+      expect(find.text('Algebra'), findsOneWidget);
+    });
+
+    testWidgets('failed reload keeps existing topics displayed (#2031)',
+        (tester) async {
+      fakeTopicRepo.seed(Topic(
+        id: 't-1',
+        subjectId: 'sub-1',
+        title: 'Algebra',
+        description: 'Algebra basics',
+        syllabusText: 'Syllabus',
+      ));
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Algebra'), findsOneWidget);
+
+      // Force the add-topic flow to reload after a failed subject link,
+      // and make that reload fail.
+      fakeSubjectRepo.addTopicReturnsFailure = true;
+      fakeTopicRepo.throwOnGetBySubject = true;
+
+      await tester.tap(find.byIcon(Icons.add_circle_outline));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'New Topic');
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      // The already displayed topic survives the failed reload and the
+      // failure is surfaced with a retry.
+      expect(find.text('Algebra'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+
+      fakeTopicRepo.throwOnGetBySubject = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Retry'), findsNothing);
+      expect(find.text('Algebra'), findsOneWidget);
+      expect(find.text('New Topic'), findsOneWidget);
     });
 
     testWidgets('renders topic list with cards', (tester) async {
@@ -581,6 +658,109 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(TopicDependencyDialog), findsOneWidget);
+    });
+
+    testWidgets('dependency dialog hides topics that already depend on it (#1985)',
+        (tester) async {
+      fakeTopicRepo.seedAll([
+        Topic(
+          id: 't-1',
+          subjectId: 'sub-1',
+          title: 'Algebra',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+        Topic(
+          id: 't-2',
+          subjectId: 'sub-1',
+          title: 'Geometry',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+      ]);
+      // Geometry already depends on Algebra.
+      fakeDepRepo.seed(TopicDependency(topicId: 't-2', prerequisites: ['t-1']));
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dependencies'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(
+          of: find.byType(TopicDependencyDialog),
+          matching: find.text('Geometry'),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.text(
+            '1 topic is hidden because it already depends on this topic.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('refuses to persist a cycle when the graph changed after the dialog opened (#1985)',
+        (tester) async {
+      fakeTopicRepo.seedAll([
+        Topic(
+          id: 't-1',
+          subjectId: 'sub-1',
+          title: 'Algebra',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+        Topic(
+          id: 't-2',
+          subjectId: 'sub-1',
+          title: 'Geometry',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dependencies'));
+      await tester.pumpAndSettle();
+
+      // Geometry is selectable while the graph has no edges.
+      final geometryTile = find.ancestor(
+        of: find.text('Geometry'),
+        matching: find.byType(CheckboxListTile),
+      );
+      await tester.tap(geometryTile);
+      await tester.pumpAndSettle();
+
+      // A concurrent write makes Geometry a prerequisite-holder of
+      // Algebra: saving now would close the cycle.
+      fakeDepRepo.seed(TopicDependency(topicId: 't-2', prerequisites: ['t-1']));
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Cannot save: this would create a circular dependency.'),
+        findsOneWidget,
+      );
+      expect(fakeDepRepo.stored('t-1')?.prerequisites ?? <String>[],
+          isNot(contains('t-2')));
+      expect(fakeDepRepo.stored('t-2')?.downstreamTopics ?? <String>[],
+          isNot(contains('t-1')));
     });
 
     testWidgets('error state shows snackbar on repo create failure',

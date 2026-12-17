@@ -26,14 +26,18 @@ void main() {
     required String id,
     required DateTime start,
     int timeSpentMs = 0,
+    String? subjectId = 'math',
+    SessionStatus status = SessionStatus.completed,
   }) {
     return Session(
       id: id,
       studentId: 'student-1',
-      subjectId: 'math',
+      subjectId: subjectId,
       type: SessionType.practice,
       startTime: start,
       actualDurationMs: timeSpentMs,
+      completed: status == SessionStatus.completed,
+      status: status,
     );
   }
 
@@ -112,10 +116,10 @@ void main() {
 
     testWidgets('bar height varies based on session count', (tester) async {
       final sessions = [
-        buildSession(id: '1', start: asOf),
-        buildSession(id: '2', start: asOf),
-        buildSession(id: '3', start: asOf),
-        buildSession(id: '4', start: asOf),
+        buildSession(id: '1', start: asOf, timeSpentMs: 600000),
+        buildSession(id: '2', start: asOf, timeSpentMs: 600000),
+        buildSession(id: '3', start: asOf, timeSpentMs: 600000),
+        buildSession(id: '4', start: asOf, timeSpentMs: 600000),
       ];
 
       await tester.pumpWidget(buildTestApp(
@@ -148,9 +152,9 @@ void main() {
 
     testWidgets('sessions on different days update bar counts', (tester) async {
       final sessions = [
-        buildSession(id: '1', start: asOf),
-        buildSession(id: '2', start: asOf.subtract(const Duration(days: 1))),
-        buildSession(id: '3', start: asOf.subtract(const Duration(days: 2))),
+        buildSession(id: '1', start: asOf, timeSpentMs: 600000),
+        buildSession(id: '2', start: asOf.subtract(const Duration(days: 1)), timeSpentMs: 600000),
+        buildSession(id: '3', start: asOf.subtract(const Duration(days: 2)), timeSpentMs: 600000),
       ];
 
       await tester.pumpWidget(buildTestApp(
@@ -254,7 +258,8 @@ void main() {
         ),
       ));
 
-      expect(find.text('1h 45m 0s'), findsOneWidget);
+      final cards = tester.widgetList<MetricCard>(find.byType(MetricCard)).toList();
+      expect(cards[3].value, '1h 45m 0s');
     });
 
     testWidgets('calculates correct avg time per session', (tester) async {
@@ -430,7 +435,7 @@ void main() {
     testWidgets('uses asOf for chart calculations when provided', (tester) async {
       final customAsOf = DateTime(2026, 3, 15);
       final sessions = [
-        buildSession(id: '1', start: customAsOf),
+        buildSession(id: '1', start: customAsOf, timeSpentMs: 600000),
       ];
 
       await tester.pumpWidget(buildTestApp(
@@ -507,7 +512,7 @@ void main() {
 
     testWidgets('sessions outside daysToShow window are excluded from counts', (tester) async {
       final sessions = [
-        buildSession(id: '1', start: asOf.subtract(const Duration(days: 10))),
+        buildSession(id: '1', start: asOf.subtract(const Duration(days: 10)), timeSpentMs: 600000),
       ];
 
       await tester.pumpWidget(buildTestApp(
@@ -698,7 +703,7 @@ void main() {
     });
   });
 
-  group('SessionAnalyticsWidget - Zero duration edge cases', () {
+  group('SessionAnalyticsWidget - Studied session filtering (#1661)', () {
     setUp(() {
       final binding = TestWidgetsFlutterBinding.ensureInitialized();
       final view = binding.platformDispatcher.implicitView!;
@@ -706,7 +711,90 @@ void main() {
       view.devicePixelRatio = 1.0;
     });
 
-    testWidgets('handles sessions with zero actualDurationMs', (tester) async {
+    testWidgets('planned lessons do not dilute the average or inflate the chart',
+        (tester) async {
+      final sessions = [
+        // One completed 25-minute session...
+        buildSession(id: 'done', start: asOf, timeSpentMs: 1500000),
+        // ...plus 9 booked lessons that never happened.
+        for (var i = 0; i < 9; i++)
+          buildSession(
+            id: 'planned-$i',
+            start: asOf,
+            timeSpentMs: 0,
+            status: SessionStatus.planned,
+          ),
+      ];
+
+      await tester.pumpWidget(buildTestApp(
+        SessionAnalyticsWidget(
+          sessions: sessions,
+          currentStreak: 1,
+          asOf: asOf,
+        ),
+      ));
+
+      final cards = tester.widgetList<MetricCard>(find.byType(MetricCard)).toList();
+      expect(cards[0].value, '25m 0s',
+          reason: 'average must count studied sessions only');
+      expect(cards[1].value, '1',
+          reason: 'total sessions must count studied sessions only');
+      expect(cards[3].value, '25m 0s');
+      final chart = tester.widget<AnimatedBarChart>(find.byType(AnimatedBarChart));
+      expect(chart.data[DateFormat('E', 'en').format(asOf)], 1,
+          reason: 'booked lessons are not sessions on the chart');
+    });
+
+    testWidgets('in-progress rows with no elapsed time are not studied sessions',
+        (tester) async {
+      final sessions = [
+        buildSession(
+          id: 'running',
+          start: asOf,
+          timeSpentMs: 0,
+          status: SessionStatus.inProgress,
+        ),
+      ];
+
+      await tester.pumpWidget(buildTestApp(
+        SessionAnalyticsWidget(
+          sessions: sessions,
+          currentStreak: 0,
+          asOf: asOf,
+        ),
+      ));
+
+      final cards = tester.widgetList<MetricCard>(find.byType(MetricCard)).toList();
+      expect(cards[0].value, '\u2014');
+      expect(cards[1].value, '0');
+    });
+
+    testWidgets('completed sessions still count', (tester) async {
+      final sessions = [
+        buildSession(
+          id: 'done',
+          start: asOf,
+          timeSpentMs: 600000,
+          status: SessionStatus.completed,
+        ),
+      ];
+
+      await tester.pumpWidget(buildTestApp(
+        SessionAnalyticsWidget(
+          sessions: sessions,
+          currentStreak: 1,
+          asOf: asOf,
+        ),
+      ));
+
+      final cards = tester.widgetList<MetricCard>(find.byType(MetricCard)).toList();
+      expect(cards[0].value, '10m 0s');
+      expect(cards[1].value, '1');
+      expect(cards[3].value, '10m 0s');
+    });
+
+    testWidgets('zero-duration sessions do not produce counts or totals',
+        (tester) async {
       final sessions = [
         buildSession(id: '1', start: asOf, timeSpentMs: 0),
         buildSession(id: '2', start: asOf, timeSpentMs: 0),
@@ -720,8 +808,103 @@ void main() {
         ),
       ));
 
-      expect(find.text('2'), findsAtLeastNWidgets(1));
-      expect(find.text('0s'), findsAtLeastNWidgets(1));
+      final cards = tester.widgetList<MetricCard>(find.byType(MetricCard)).toList();
+      expect(cards[0].value, '\u2014');
+      expect(cards[1].value, '0');
+      expect(cards[3].value, '0s');
+    });
+  });
+
+  group('SessionAnalyticsWidget - Per-subject study time (#1890)', () {
+    setUp(() {
+      final binding = TestWidgetsFlutterBinding.ensureInitialized();
+      final view = binding.platformDispatcher.implicitView!;
+      view.physicalSize = const Size(1080, 2400);
+      view.devicePixelRatio = 1.0;
+    });
+
+    testWidgets('shows per-subject study time sorted by time spent', (tester) async {
+      final sessions = [
+        buildSession(id: '1', start: asOf, timeSpentMs: 1200000, subjectId: 'math'),
+        buildSession(id: '2', start: asOf, timeSpentMs: 600000, subjectId: 'math'),
+        buildSession(id: '3', start: asOf, timeSpentMs: 2700000, subjectId: 'physics'),
+        // No subject id: omitted from the breakdown.
+        buildSession(id: '4', start: asOf, timeSpentMs: 600000, subjectId: null),
+      ];
+
+      await tester.pumpWidget(buildTestApp(
+        SessionAnalyticsWidget(
+          sessions: sessions,
+          currentStreak: 1,
+          asOf: asOf,
+          subjectNames: const {'math': 'Mathematics', 'physics': 'Physics'},
+        ),
+      ));
+
+      expect(find.text('Study Time by Subject'), findsOneWidget);
+      expect(find.text('Mathematics'), findsOneWidget);
+      expect(find.text('Physics'), findsOneWidget);
+      expect(find.text('30m 0s'), findsOneWidget);
+      expect(find.text('45m 0s'), findsOneWidget);
+      // Sorted descending by time spent: Physics (45m) before Mathematics (30m).
+      expect(
+        tester.getTopLeft(find.text('Physics')).dy,
+        lessThan(tester.getTopLeft(find.text('Mathematics')).dy),
+      );
+    });
+
+    testWidgets('falls back to the raw subject id while names are loading',
+        (tester) async {
+      final sessions = [
+        buildSession(id: '1', start: asOf, timeSpentMs: 600000, subjectId: 'chem-101'),
+      ];
+
+      await tester.pumpWidget(buildTestApp(
+        SessionAnalyticsWidget(
+          sessions: sessions,
+          currentStreak: 1,
+          asOf: asOf,
+        ),
+      ));
+
+      expect(find.text('chem-101'), findsOneWidget);
+    });
+
+    testWidgets('shows the empty state when no study time was recorded',
+        (tester) async {
+      await tester.pumpWidget(buildTestApp(
+        const SessionAnalyticsWidget(
+          sessions: [],
+          currentStreak: 0,
+        ),
+      ));
+
+      expect(find.text('Study Time by Subject'), findsOneWidget);
+      expect(find.text('No study time recorded yet'), findsOneWidget);
+    });
+
+    testWidgets('renders the per-subject section in Spanish', (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: const Locale('es'),
+        home: Scaffold(
+          body: SizedBox(
+            height: 1200,
+            child: SessionAnalyticsWidget(
+              sessions: [
+                buildSession(id: '1', start: asOf, timeSpentMs: 600000, subjectId: 'math'),
+              ],
+              currentStreak: 1,
+              asOf: asOf,
+              subjectNames: const {'math': 'Matemáticas'},
+            ),
+          ),
+        ),
+      ));
+
+      expect(find.text('Tiempo de estudio por materia'), findsOneWidget);
+      expect(find.text('Matemáticas'), findsOneWidget);
     });
   });
 

@@ -1008,16 +1008,26 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       final correctOptions = (result['correctOptions'] as List<dynamic>?)?.cast<int>();
       final sourceIds = (result['sourceIds'] as List<dynamic>?)?.cast<String>() ?? selectedSourceIds.toList();
 
+      // Edit only the fields the dialog exposes on top of the stored
+      // markscheme: rebuilding it from scratch dropped steps, points,
+      // explanation and questionId, silently degrading step-based grading
+      // (#2178). The base also carries the question id when the stored scheme
+      // is missing or was itself persisted without one.
+      final storedMarkscheme = question.markscheme ??
+          Markscheme(questionId: question.id, correctAnswer: '');
       Markscheme? markscheme;
       if (correctOption != null && correctOption < options.length) {
-        markscheme = Markscheme(correctAnswer: options[correctOption]);
+        markscheme = storedMarkscheme.copyWith(
+          correctAnswer: options[correctOption],
+          acceptableAnswers: const [],
+        );
       } else if (correctOptions != null && correctOptions.isNotEmpty) {
         final correctTexts = correctOptions
             .where((i) => i < options.length)
             .map((i) => options[i])
             .toList();
         if (correctTexts.isNotEmpty) {
-          markscheme = Markscheme(
+          markscheme = storedMarkscheme.copyWith(
             correctAnswer: correctTexts.first,
             acceptableAnswers: correctTexts.skip(1).toList(),
           );
@@ -1025,7 +1035,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       } else {
         final correctText = (result['correctAnswerText'] as String?)?.trim() ?? '';
         if (correctText.isNotEmpty) {
-          markscheme = Markscheme(
+          markscheme = storedMarkscheme.copyWith(
             correctAnswer: correctText,
             acceptableAnswers: _parseAcceptableAnswers(
               result['acceptableAnswersText'] as String?,
@@ -1120,7 +1130,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       return _allSources.where((s) => s.subjectId == selectedSubjectId).toList();
     }
 
-    Future<void> continueCreate() async {
+    // Returns whether the question was actually persisted. Callers must not
+    // clear the dialog fields when this is false (#1960): the draft would be
+    // lost even though the save failed.
+    Future<bool> continueCreate() async {
       int difficultyValue;
       switch (selectedDifficulty) {
         case 'easy':
@@ -1142,9 +1155,16 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       );
       final options = remapped.options;
 
+      // Generate the id first so the markscheme carries the same questionId
+      // as the question it belongs to (the edit path preserves it, #2178).
+      final questionId = IdGenerator.generate('question');
+
       Markscheme? markscheme;
       if (remapped.correctOption != null && remapped.correctOption! < options.length) {
-        markscheme = Markscheme(correctAnswer: options[remapped.correctOption!]);
+        markscheme = Markscheme(
+          questionId: questionId,
+          correctAnswer: options[remapped.correctOption!],
+        );
       } else if (remapped.correctOptions.isNotEmpty) {
         final correctTexts = remapped.correctOptions
             .where((i) => i < options.length)
@@ -1152,6 +1172,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
             .toList();
         if (correctTexts.isNotEmpty) {
           markscheme = Markscheme(
+            questionId: questionId,
             correctAnswer: correctTexts.first,
             acceptableAnswers: correctTexts.skip(1).toList(),
           );
@@ -1167,9 +1188,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
               SnackBar(content: Text(l10n.correctAnswerRequired)),
             );
           }
-          return;
+          return false;
         }
         markscheme = Markscheme(
+          questionId: questionId,
           correctAnswer: correctText,
           acceptableAnswers: _parseAcceptableAnswers(
             acceptableAnswersController.text,
@@ -1178,7 +1200,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       }
 
       final question = Question(
-        id: IdGenerator.generate('question'),
+        id: questionId,
         text: textController.text.trim(),
         subjectId: selectedSubjectId,
         topicId: TopicDropdown.validId(_allTopics, selectedSubjectId, selectedTopicId),
@@ -1200,23 +1222,27 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       );
 
       final saveResult = await _questionRepo.create(question);
-      if (saveResult.isSuccess && mounted) {
-        // Defer setState to next frame to avoid building dirty widget
-        // while dialog route is still deactivating (focus scope error).
-        await Future<void>.delayed(Duration.zero);
-        if (!mounted) return;
-        setState(() => _allQuestions.add(question));
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.questionCreated)),
-        );
-      } else if (saveResult.isFailure) {
-        _logger.w('Failed to create question ${question.id}', saveResult.error);
+      if (saveResult.isSuccess) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.somethingWentWrong)),
-          );
+          // Defer setState to next frame to avoid building dirty widget
+          // while dialog route is still deactivating (focus scope error).
+          await Future<void>.delayed(Duration.zero);
+          if (mounted) {
+            setState(() => _allQuestions.add(question));
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(l10n.questionCreated)),
+            );
+          }
         }
+        return true;
       }
+      _logger.w('Failed to create question ${question.id}', saveResult.error);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
+      }
+      return false;
     }
 
     try {
@@ -1531,9 +1557,15 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         if (result == null || !mounted) return;
         saveAndAddAnother = result['saveAndAddAnother'] as bool? ?? false;
 
-        await continueCreate();
+        final saved = await continueCreate();
 
         if (!saveAndAddAnother || !mounted) break;
+        if (!saved) {
+          // The save failed: keep the draft and reopen the dialog with it
+          // so the student can retry instead of losing the typed question,
+          // options and answer key (#1960).
+          continue;
+        }
 
         textController.clear();
         explanationController.clear();

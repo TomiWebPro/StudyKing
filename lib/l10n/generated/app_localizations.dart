@@ -104,6 +104,12 @@ abstract class AppLocalizations {
   /// **'Could not load lessons.'**
   String get lessonsLoadFailed;
 
+  /// Could not load topics.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load topics.'**
+  String get topicsLoadFailed;
+
   /// Could not load lesson progress.
   ///
   /// In en, this message translates to:
@@ -3385,6 +3391,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Performance Metrics'**
   String get performanceMetrics;
+
+  /// Section header for per-subject study time breakdown
+  ///
+  /// In en, this message translates to:
+  /// **'Study Time by Subject'**
+  String get studyTimeBySubject;
+
+  /// Empty state for the per-subject study time breakdown
+  ///
+  /// In en, this message translates to:
+  /// **'No study time recorded yet'**
+  String get noStudyTimeRecorded;
 
   /// Number of days (e.g. for streak count)
   ///
@@ -7668,6 +7686,12 @@ abstract class AppLocalizations {
   /// **'Failed to export backup: {error}'**
   String backupExportFailedWithError(String error);
 
+  /// Warning shown before exporting a backup that skipped unopened data boxes
+  ///
+  /// In en, this message translates to:
+  /// **'These data sections could not be opened and will be missing from this backup: {boxes}. Export anyway?'**
+  String backupPartialWarning(String boxes);
+
   /// Error message when backup file format is invalid with details
   ///
   /// In en, this message translates to:
@@ -9562,6 +9586,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to update dependencies: {error}'**
   String dependenciesUpdateFailed(String error);
+
+  /// Snackbar shown when a dependency edit would close a prerequisite cycle
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot save: this would create a circular dependency.'**
+  String get dependencyCycleBlocked;
+
+  /// Explains why some topics cannot be picked as prerequisites
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 topic is hidden because it already depends on this topic.} other{{count} topics are hidden because they already depend on this topic.}}'**
+  String prerequisiteCycleHidden(int count);
 
   /// Dialog title for topic deletion
   ///
