@@ -1,12 +1,25 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show PlatformDispatcher, Rect;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/sessions/services/session_export_service.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
+
+/// Captures the [ShareParams] the export service hands to share_plus.
+class _CapturingSharePlatform extends SharePlatform {
+  final calls = <ShareParams>[];
+
+  @override
+  Future<ShareResult> share(ShareParams params) async {
+    calls.add(params);
+    return const ShareResult('shared', ShareResultStatus.success);
+  }
+}
 
 /// Extracts the text strings rendered into a PDF document's content
 /// streams so tests can assert on what the export actually drew.
@@ -32,6 +45,31 @@ List<String> _extractPdfStrings(List<int> pdfBytes) {
     }
   }
   return strings;
+}
+
+/// Collects the Unicode code points registered in the PDF's ToUnicode
+/// CMaps. A rune drawn through an embedded TrueType font appears here;
+/// a placeholder box (unsupported rune, no fallback) emits no text at
+/// all, so it never does.
+Set<int> _extractToUnicodeCodepoints(List<int> pdfBytes) {
+  final raw = latin1.decode(pdfBytes);
+  final codepoints = <int>{};
+  final streamRegex = RegExp(r'stream\r?\n(.*?)\r?\nendstream', dotAll: true);
+  for (final match in streamRegex.allMatches(raw)) {
+    String content;
+    try {
+      content = latin1.decode(zlib.decode(latin1.encode(match.group(1)!)));
+    } catch (e) {
+      // Non-deflated streams (metadata, font binaries) carry no CMap.
+      continue;
+    }
+    if (!content.contains('beginbfchar')) continue;
+    for (final m in RegExp(r'<([0-9A-Fa-f]{4})>\s*<([0-9A-Fa-f]+)>')
+        .allMatches(content)) {
+      codepoints.add(int.parse(m.group(2)!, radix: 16));
+    }
+  }
+  return codepoints;
 }
 
 Session _createExportSession({
@@ -61,8 +99,19 @@ Session _createExportSession({
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late _CapturingSharePlatform sharePlatform;
+
   setUpAll(() async {
     await initializeDateFormatting();
+    // SharePlus.instance binds to the platform on first use; install the
+    // capturing fake before any test shares.
+    sharePlatform = _CapturingSharePlatform();
+    SharePlatform.instance = sharePlatform;
+  });
+
+  setUp(() {
+    sharePlatform.calls.clear();
   });
 
   group('SessionExportService', () {
@@ -312,6 +361,27 @@ void main() {
         final session = _createExportSession(subjectId: 'subj-uuid-math');
         final csv = SessionExportService.sessionsToCSV([session]);
         expect(csv, contains('subj-uuid-math'));
+      });
+
+      // #2000: non-Latin user content must be drawn as text instead of
+      // silently becoming placeholder boxes.
+      test('renders non-Latin subject names as text, not placeholder boxes',
+          () async {
+        const subjectName = '日本語 الرياضيات';
+        final session = _createExportSession(subjectId: 'subj-cjk');
+        final bytes = await SessionExportService.sessionsToPDF(
+          [session],
+          l10n,
+          subjectNames: const {'subj-cjk': subjectName},
+        );
+        final rendered = _extractToUnicodeCodepoints(bytes);
+        for (final rune in subjectName.runes.where((r) => r != 0x20)) {
+          expect(
+            rendered,
+            contains(rune),
+            reason: 'U+${rune.toRadixString(16).toUpperCase()} was not drawn',
+          );
+        }
       });
     });
 
@@ -668,6 +738,55 @@ void main() {
         expect(result.isSuccess, isFalse);
         expect(result.isFailure, isTrue);
         expect(result.error, isNotEmpty);
+      });
+    });
+    group('share position origin (#2205)', () {
+      final l10n = AppLocalizationsEn();
+
+      test('shareCSV passes a non-null origin inside the screen', () async {
+        final dir = await Directory.systemTemp.createTemp('share_origin_');
+        addTearDown(() => dir.delete(recursive: true));
+        final sessions = [createSession(start: startTime, end: endTime)];
+
+        final result = await SessionExportService.shareCSV(
+          sessions,
+          'origin',
+          l10n: l10n,
+          directory: dir,
+        );
+
+        expect(result.isSuccess, isTrue);
+        final origin = sharePlatform.calls.single.sharePositionOrigin;
+        expect(origin, isNotNull);
+        expect(origin!.width, greaterThan(0));
+        expect(origin.height, greaterThan(0));
+        final view = PlatformDispatcher.instance.implicitView!;
+        final screen = Rect.fromLTWH(
+          0,
+          0,
+          view.physicalSize.width / view.devicePixelRatio,
+          view.physicalSize.height / view.devicePixelRatio,
+        );
+        expect(screen.contains(origin.center), isTrue);
+      });
+
+      test('an explicit origin is forwarded unchanged', () async {
+        final dir = await Directory.systemTemp.createTemp('share_origin_');
+        addTearDown(() => dir.delete(recursive: true));
+        final sessions = [createSession(start: startTime, end: endTime)];
+
+        await SessionExportService.sharePDF(
+          sessions,
+          'origin',
+          l10n,
+          directory: dir,
+          sharePositionOrigin: const Rect.fromLTWH(5, 6, 7, 8),
+        );
+
+        expect(
+          sharePlatform.calls.single.sharePositionOrigin,
+          const Rect.fromLTWH(5, 6, 7, 8),
+        );
       });
     });
   });

@@ -48,8 +48,28 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('throwing startup reaches the error state', (tester) async {
+    testWidgets('failure detail is shown on the error screen', (tester) async {
       await tester.pumpWidget(
+        _buildApp(
+          locale: const Locale('en'),
+          initializer: () async => Result<void>.failure(
+            'Your encrypted study data cannot be opened.',
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byType(app.StartupErrorScreen), findsOneWidget);
+      expect(
+        find.text('Your encrypted study data cannot be opened.'),
+        findsOneWidget,
+      );
+      expect(find.text('Retry'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('throwing startup reaches the error state', (tester) async {      await tester.pumpWidget(
         _buildApp(
           locale: const Locale('en'),
           initializer: () async => throw StateError('hive exploded'),

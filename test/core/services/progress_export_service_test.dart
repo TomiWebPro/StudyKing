@@ -399,7 +399,33 @@ List<String> _extractPdfStrings(List<int> pdfBytes) {
   return strings;
 }
 
+/// Collects the Unicode code points registered in the PDF's ToUnicode
+/// CMaps. A rune drawn through an embedded TrueType font appears here;
+/// a placeholder box (unsupported rune, no fallback) emits no text at
+/// all, so it never does.
+Set<int> _extractToUnicodeCodepoints(List<int> pdfBytes) {
+  final raw = latin1.decode(pdfBytes);
+  final codepoints = <int>{};
+  final streamRegex = RegExp(r'stream\r?\n(.*?)\r?\nendstream', dotAll: true);
+  for (final match in streamRegex.allMatches(raw)) {
+    String content;
+    try {
+      content = latin1.decode(zlib.decode(latin1.encode(match.group(1)!)));
+    } catch (e) {
+      // Non-deflated streams (metadata, font binaries) carry no CMap.
+      continue;
+    }
+    if (!content.contains('beginbfchar')) continue;
+    for (final m
+        in RegExp(r'<([0-9A-Fa-f]{4})>\s*<([0-9A-Fa-f]+)>').allMatches(content)) {
+      codepoints.add(int.parse(m.group(2)!, radix: 16));
+    }
+  }
+  return codepoints;
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   group('ProgressExportService', () {
     late _FakeStudyProgressTracker mockTracker;
     late _FakeMasteryGraphService mockMastery;
@@ -528,6 +554,40 @@ void main() {
         final bytes = await service.exportComprehensivePDF("student1", l10n);
         expect(bytes.isSuccess, isTrue);
         expect(bytes.data, isNotEmpty);
+      });
+
+      // #2000: non-Latin topic and badge text must be drawn as text
+      // instead of silently becoming placeholder boxes.
+      test('renders non-Latin topic and badge text as text', () async {
+        const topicId = '数学';
+        const badgeName = '金牌';
+        const badgeDescription = '化学';
+        mockTracker.overallStats = {
+          'totalAttempts': 10, 'correctAttempts': 7, 'accuracy': 0.7,
+          'avgTimePerQuestion': 30.0, 'totalStudyTimeHours': 5.0,
+          'weeklyActivity': 3, 'dailyActivity': 1, 'topicsStudied': 2,
+        };
+        mockTracker.badges = [
+          {
+            'name': badgeName,
+            'description': badgeDescription,
+            'unlockedAt': '2026-01-01',
+          },
+        ];
+        mockMastery.states = [
+          MasteryState.initial(studentId: 'student1', topicId: topicId),
+        ];
+
+        final bytes = await service.exportComprehensivePDF('student1', l10n);
+        expect(bytes.isSuccess, isTrue);
+        final rendered = _extractToUnicodeCodepoints(bytes.data!);
+        for (final rune in '$topicId$badgeName$badgeDescription'.runes) {
+          expect(
+            rendered,
+            contains(rune),
+            reason: 'U+${rune.toRadixString(16).toUpperCase()} was not drawn',
+          );
+        }
       });
 
       test('avg time per question uses the locale decimal separator',
