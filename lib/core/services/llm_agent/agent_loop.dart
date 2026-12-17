@@ -110,6 +110,21 @@ class AgentLoop {
         }
 
         final response = result.data!;
+        if (_toolCallInUnclosedFenceStart(response) != null) {
+          // Architect redirect on #2212: an unclosed fence containing a
+          // line-anchored TOOL_CALL is neither an illustration (the fence
+          // never closes) nor a valid invocation (strict matching only sees
+          // it after blanking), so fail closed with a surfaced error instead
+          // of echoing marker text as the answer or executing from blanked
+          // text.
+          _logger.w(_unclosedFenceToolCallReason);
+          _taskManager?.failTask(taskId, _unclosedFenceToolCallReason);
+          return AgentResponse(
+            content: _malformedReplyMessage,
+            toolCalls: toolCalls,
+            error: _unclosedFenceToolCallReason,
+          );
+        }
         final parsed = _parseResponse(response);
 
         if (parsed == null || parsed.toolName.isEmpty) {
@@ -278,6 +293,11 @@ class AgentLoop {
         // ---- Stream one LLM turn, yielding text progressively ----
         final buffer = StringBuffer();
         var yieldedCount = 0; // chars of [buffer] already emitted to caller
+        // Start of marker text withheld because it sits after a line-anchored
+        // TOOL_CALL inside an as-yet-unclosed fence (#2212). Released if the
+        // fence closes (the marker is then an illustration); the turn fails
+        // closed if the stream ends with the fence still open.
+        int? fenceHeldFrom;
 
         await for (final chunk in _llmService.chatStream(
           message: messages.last['content']!,
@@ -289,6 +309,12 @@ class AgentLoop {
         )) {
           buffer.write(chunk);
           final current = buffer.toString();
+
+          // A TOOL_CALL inside an unclosed fence is ambiguous (#2212): hold
+          // its text until the fence closes (illustration) or the stream ends
+          // (fail closed below). Recomputing per chunk releases the text if
+          // the model does close the fence later.
+          fenceHeldFrom = _toolCallInUnclosedFenceStart(current);
 
           // Detect a strict tool-call marker first: line-anchored, outside
           // fenced/inline code, with an ARGUMENTS object that decodes to a
@@ -305,7 +331,8 @@ class AgentLoop {
             // may have yielded a partial-marker prefix (e.g. "TOOL") that
             // this chunk completes, leaving yieldedCount past the marker
             // start. min() keeps the slice safe.
-            final textBeforeMarker = current.substring(0, markerStart);
+            final textBeforeMarker =
+                current.substring(0, min(markerStart, fenceHeldFrom ?? markerStart));
             final safeYielded = min(yieldedCount, textBeforeMarker.length);
             final remaining = textBeforeMarker.substring(safeYielded);
             if (remaining.isNotEmpty) {
@@ -324,9 +351,13 @@ class AgentLoop {
             // No tool call marker — yield the new text, holding back any
             // trailing slice that could be a split `TOOL_CALL:` prefix so a
             // partial marker never leaks to the UI (and the next chunk can
-            // complete it without a RangeError).
+            // complete it without a RangeError), and never yielding past
+            // text held pending the unclosed-fence decision (#2212).
             final holdback = _trailingMarkerHoldback(current);
-            final safeEnd = current.length - holdback;
+            final safeEnd = min(
+              current.length - holdback,
+              fenceHeldFrom ?? current.length,
+            );
             final safeYielded = min(yieldedCount, safeEnd);
             if (safeEnd > safeYielded) {
               final remaining = current.substring(safeYielded, safeEnd);
@@ -338,6 +369,15 @@ class AgentLoop {
         }
 
         final response = buffer.toString();
+        if (_toolCallInUnclosedFenceStart(response) != null) {
+          // Architect redirect on #2212: never stream marker text from an
+          // unclosed fence to the student and never execute from blanked
+          // text; surface the malformed reply as an error instead. The
+          // stream-error convention (#2169) is to throw, not yield error
+          // text that would be persisted as a genuine assistant reply.
+          _logger.w(_unclosedFenceToolCallReason);
+          throw FormatException(_unclosedFenceToolCallReason);
+        }
         final parsed = _parseResponse(response);
 
         if (parsed == null || parsed.toolName.isEmpty) {
@@ -474,6 +514,18 @@ class AgentLoop {
   static const String _prepDeferredMessage =
       "I'll prepare this while you're away and have it ready before your next lesson.";
 
+  /// Reason recorded when a reply has an unclosed fence containing
+  /// `TOOL_CALL:` syntax: it is neither an illustration nor a valid
+  /// invocation, so it must never execute nor reach the student (#2212).
+  static const String _unclosedFenceToolCallReason =
+      'LLM reply has an unclosed code fence containing TOOL_CALL syntax; '
+      'refusing to execute or surface it (#2212)';
+
+  /// Safe, marker-free message shown in [run] when the reply was malformed.
+  static const String _malformedReplyMessage =
+      'I could not complete your request because my reply was malformed. '
+      'Please try again.';
+
   /// Encodes a tool result for the model observation.
   ///
   /// [AgentTool.execute] returns `dynamic` with no JSON-encodability
@@ -572,6 +624,33 @@ class AgentLoop {
           .map((ch) => ch == '\n' ? '\n' : ' ')
           .join();
     });
+  }
+
+  /// Start offset of the currently open triple-backtick fence in [text], or
+  /// null when every fence is closed (fence parity, matching the pairing of
+  /// [_codeSpanPattern]).
+  static int? _unclosedFenceStart(String text) {
+    int? openAt;
+    for (final match in RegExp(r'```').allMatches(text)) {
+      openAt = openAt == null ? match.start : null;
+    }
+    return openAt;
+  }
+
+  /// Start offset of the first line-anchored `TOOL_CALL:` marker that sits
+  /// inside an unclosed fence, or null when there is none.
+  ///
+  /// Such a marker is ambiguous: it may be an illustration whose closing
+  /// fence the model forgot, or a real invocation swallowed by the blanking
+  /// of [_codeSpanPattern] (which extends an unclosed fence to end of text).
+  /// Per the architect redirect on #2212 the turn fails closed rather than
+  /// guessing either way.
+  static int? _toolCallInUnclosedFenceStart(String text) {
+    final fenceStart = _unclosedFenceStart(text);
+    if (fenceStart == null) return null;
+    final marker =
+        _toolCallBareLinePattern.firstMatch(text.substring(fenceStart));
+    return marker == null ? null : fenceStart + marker.start;
   }
 
   /// Shared strict matcher for [run] and [runStream]: finds the first
