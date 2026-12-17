@@ -815,6 +815,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get searchModels => 'Search models';
 
   @override
+  String get noModelsMatch => 'No models match your search';
+
+  @override
   String get modelRequestTimedOut =>
       'Model request timed out. Please try again.';
 
@@ -6928,6 +6931,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String prepCapPercent(int percent) {
     return '$percent%';
   }
+
+  @override
+  String prepRemainingTokens(String tokens) {
+    return '$tokens remaining';
+  }
+
+  @override
+  String get prepCategoryCost => 'Category cost';
 
   @override
   String get prepBudgetDisabled =>
