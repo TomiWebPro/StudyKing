@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/core/providers/llm_providers.dart'
     show llmServiceProvider;
@@ -313,7 +314,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
           _messages[idx] = _messages[idx].copyWith(
             content: buffer.toString(),
             isStreaming: false,
-            tokenCount: buffer.length ~/ 4,
+            tokenCount: TokenEstimator.estimateText(buffer.toString()),
           );
           _isStreaming = false;
         });

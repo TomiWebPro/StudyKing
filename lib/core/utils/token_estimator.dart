@@ -11,6 +11,14 @@ class TokenEstimate {
 
   const TokenEstimate({required this.input, required this.output});
 
+  /// Zero estimate (save-only / no-LLM work reserves nothing).
+  static const TokenEstimate zero = TokenEstimate(input: 0, output: 0);
+
+  TokenEstimate operator +(TokenEstimate other) => TokenEstimate(
+        input: input + other.input,
+        output: output + other.output,
+      );
+
   /// Total estimated tokens.
   int get total => input + output;
 
@@ -42,6 +50,69 @@ class TokenEstimator {
   /// Estimated tokens for any JSON-encodable payload (tool arguments,
   /// schemas, model responses).
   static int estimateJson(Object? payload) => estimateText(jsonEncode(payload));
+
+  /// Characters per ingestion chunk. Mirrors the chunked processor's
+  /// per-chunk cap; a drift here only changes the estimate, never the
+  /// processing.
+  static const int chunkChars = 3000;
+
+  /// Prompt scaffolding (system prompt, instructions) per LLM call beyond
+  /// the chunk text itself.
+  static const int promptOverheadTokens = 500;
+
+  /// Per-chunk output sizes of the ingestion stages.
+  static const int classifyOutputTokens = 60;
+  static const int summarizeOutputTokensPerChunk = 400;
+  static const int consolidateOutputTokens = 600;
+
+  /// Questions per chunk cap and the tokens one generated question costs.
+  static const int maxQuestionsPerChunk = 8;
+  static const int tokensPerQuestion = 100;
+
+  /// Representative source size when a caller has nothing to measure at
+  /// enqueue time.
+  static const int defaultSourceChars = 30000;
+
+  /// Worst-case estimate for one full ingestion run over [sourceChars]
+  /// characters (#2594): characters -> chunk count -> per-stage table, so
+  /// the prep-budget gate, bulk ingestion and chat-side accounting agree.
+  /// Retries are deliberately not multiplied in.
+  static TokenEstimate ingestion(
+    int sourceChars, {
+    bool classify = true,
+    bool summarize = true,
+    bool generateQuestions = false,
+  }) {
+    if (sourceChars <= 0) return TokenEstimate.zero;
+    final chunks = (sourceChars + chunkChars - 1) ~/ chunkChars;
+    final chunkTokens = chunkChars ~/ charsPerToken;
+    var estimate = TokenEstimate.zero;
+    if (classify) {
+      estimate = estimate +
+          TokenEstimate(
+            input: chunks * (chunkTokens + promptOverheadTokens),
+            output: chunks * classifyOutputTokens,
+          );
+    }
+    if (summarize) {
+      final perChunkOutput = chunks * summarizeOutputTokensPerChunk;
+      estimate = estimate +
+          TokenEstimate(
+            input: chunks * (chunkTokens + promptOverheadTokens) +
+                perChunkOutput +
+                promptOverheadTokens,
+            output: perChunkOutput + consolidateOutputTokens,
+          );
+    }
+    if (generateQuestions) {
+      estimate = estimate +
+          TokenEstimate(
+            input: chunks * (chunkTokens + promptOverheadTokens),
+            output: chunks * maxQuestionsPerChunk * tokensPerQuestion,
+          );
+    }
+    return estimate;
+  }
 
   /// Prices one operation from its input and output payloads.
   ///

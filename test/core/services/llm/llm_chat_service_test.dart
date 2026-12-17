@@ -16,6 +16,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/core/services/llm/llm_response_cache.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
@@ -3286,7 +3287,7 @@ void main() {
         await service.chat(message: 'Hi', modelId: 'gpt-4');
 
         expect(capturedInput, 12); // reported field is kept
-        expect(capturedOutput, 'Test response'.length ~/ 4); // missing one estimated
+        expect(capturedOutput, TokenEstimator.estimateText('Test response')); // missing one estimated
       });
     });
 
@@ -3465,7 +3466,7 @@ void main() {
           (LlmService.defaultSystemPromptForLocale('en').length + 'Hi'.length) ~/
               4,
         );
-        expect(capturedOutput, 'No usage data'.length ~/ 4);
+        expect(capturedOutput, TokenEstimator.estimateText('No usage data'));
       });
     });
 
@@ -6012,7 +6013,7 @@ void main() {
       expect(records.length, 1);
       expect(records.first.feature, 'fail-meter');
       expect(records.first.success, isFalse);
-      expect(records.first.outputTokens, 'Hello'.length ~/ 4);
+      expect(records.first.outputTokens, TokenEstimator.estimateText('Hello'));
       expect(records.first.inputTokens, greaterThan(0));
     });
 
@@ -6074,7 +6075,7 @@ void main() {
         (LlmService.defaultSystemPromptForLocale('en').length + 'Hi'.length) ~/
             4,
       );
-      expect(records.first.outputTokens, content.length ~/ 4);
+      expect(records.first.outputTokens, TokenEstimator.estimateText(content));
     });
 
     test('input estimate includes history actually sent when usage absent (#897)', () async {

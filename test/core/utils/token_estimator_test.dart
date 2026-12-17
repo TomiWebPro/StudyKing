@@ -69,6 +69,16 @@ void main() {
       );
     });
 
+    test('ingestion estimate scales with source size (#2594)', () {
+      final small = TokenEstimator.ingestion(10000);
+      final large = TokenEstimator.ingestion(250000);
+      expect(large.total, greaterThan(small.total));
+      // The 250k-char ceiling is ~84 chunks; the old fixed 10k/2k
+      // reservation covered none of them.
+      expect(large.input, greaterThan(10000));
+      expect(TokenEstimator.ingestion(0), TokenEstimate.zero);
+    });
+
     test('estimateCall prices the completion at the input size by default', () {
       final estimate = TokenEstimator.estimateCall(input: {'prompt': 'abcd'});
       expect(
