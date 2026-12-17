@@ -139,11 +139,16 @@ final llmServiceProvider = Provider<LlmService>((ref) {
   // config changes rebuild this provider, instead of leaking it (#769).
   ref.onDispose(service.dispose);
   // Populate the per-user token bucket from the app's student id so the
-  // rate limiter actually engages (#386). Rebuilds once the id loads.
-  final studentId = ref.watch(studentIdValueProvider);
+  // rate limiter actually engages (#386). Read (do not watch) the id: a late
+  // load must not rebuild this provider and dispose an in-flight service
+  // (#2117). The listener forwards later values to the same instance.
+  final studentId = ref.read(studentIdValueProvider);
   if (studentId.isNotEmpty) {
     service.setStudentId(studentId);
   }
+  ref.listen(studentIdValueProvider, (_, next) {
+    if (next.isNotEmpty) service.setStudentId(next);
+  });
   return service;
 });
 

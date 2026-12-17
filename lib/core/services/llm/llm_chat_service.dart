@@ -344,6 +344,54 @@ class LlmService {
     throw _ProviderHttpError(0, '$providerName stream error: $detail');
   }
 
+  /// Feeds one SSE [line] into [pending] and returns the completed event
+  /// payload, or null while the event is still incomplete (#2115).
+  ///
+  /// Per the SSE spec the field name ends at the first colon, so
+  /// `data:payload` and `data: payload` are equivalent, and consecutive
+  /// `data:` lines belonging to one event are joined with newlines. An event
+  /// is complete at a blank line, at the `[DONE]` sentinel, or as soon as the
+  /// buffered payload decodes as a complete JSON object (some providers omit
+  /// the blank separator between events).
+  static String? _sseEventFromLine(List<String> pending, String line) {
+    if (line.startsWith(':')) return null; // comment / keep-alive
+    final colon = line.indexOf(':');
+    if (colon > 0 && line.substring(0, colon) == 'data') {
+      pending.add(line.substring(colon + 1).trimLeft());
+      final payload = pending.join('\n');
+      if (payload == '[DONE]' || _decodesAsJsonObject(payload)) {
+        pending.clear();
+        return payload;
+      }
+      return null;
+    }
+    if (line.isNotEmpty) return null; // event:/id:/retry: fields
+    // Blank line: the event is complete even when its payload is malformed.
+    // Hand it over so the caller still logs the parse failure.
+    if (pending.isEmpty) return null;
+    final payload = pending.join('\n');
+    pending.clear();
+    return payload;
+  }
+
+  static bool _decodesAsJsonObject(String payload) {
+    try {
+      return jsonDecode(payload) is Map<String, dynamic>;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  /// Releases the listener chain that every raced read attaches to
+  /// [cancelCompleter] (#2119). A successful stream never completes the
+  /// task's completer, so without this each streamed line would leave a
+  /// `.then` listener registered for the task's lifetime.
+  static void _releaseCancelCompleter(Completer<void>? cancelCompleter) {
+    if (cancelCompleter != null && !cancelCompleter.isCompleted) {
+      cancelCompleter.complete();
+    }
+  }
+
   /// Enforce minimum interval between calls (B3) using token-bucket per-user
   Future<void> _throttle() async {
     final now = _callClock.elapsed;
@@ -456,6 +504,9 @@ class LlmService {
       } catch (e) {
         // Portal cancel (#728): never retry or fail over to backup.
         if (e is _LlmTaskCancelled) rethrow;
+        // Disposed service (#2117): the http client is closed, so every
+        // retry and the backup call would fail the same way. Fail fast.
+        if (_disposed) rethrow;
         final errorStr = e.toString();
         final isTransient = e is _ProviderHttpError
             ? e.statusCode >= 500 && e.statusCode <= 599
@@ -627,6 +678,11 @@ class LlmService {
       }
 
       final errorStr = result.error ?? '';
+
+      // Disposed service (#2117): the http client is closed, so retrying
+      // (with backoff) or failing over to a backup that shares the same
+      // closed client can never succeed. Return the failure immediately.
+      if (_disposed) return result;
 
       // Non-transient errors (401, 403, 404, 429, model not found, etc.)
       // are not retried and not failed over.
@@ -1429,8 +1485,10 @@ class LlmService {
 
       // StreamIterator + raced moveNext (#728): a portal cancel must
       // interrupt an idle stream, not wait for the next SSE line, and
-      // cancelling the iterator closes the HTTP subscription.
+      // cancelling the iterator closes the HTTP subscription. Lines are
+      // grouped into spec-parsed data events (#2115).
       final lineIterator = StreamIterator<String>(lines);
+      final pendingData = <String>[];
       try {
         while (true) {
           _throwIfCancelled(cancelCompleter, taskId);
@@ -1439,36 +1497,47 @@ class LlmService {
             cancelCompleter,
             taskId,
           );
-          if (!hasLine) break;
-          final line = lineIterator.current;
-          if (line.startsWith('data: ')) {
-            final dataStr = line.substring(6);
-            if (dataStr == '[DONE]') {
-              sawTerminator = true;
-              break;
+          final String? dataStr;
+          if (!hasLine) {
+            // End of stream: flush an event that was never terminated by a
+            // blank line so its content is not silently lost. The missing
+            // [DONE] still fails the stream as truncated below.
+            if (pendingData.isEmpty) break;
+            dataStr = pendingData.join('\n');
+            pendingData.clear();
+          } else {
+            dataStr = _sseEventFromLine(pendingData, lineIterator.current);
+            if (dataStr == null) continue;
+          }
+          if (dataStr == '[DONE]') {
+            sawTerminator = true;
+            break;
+          }
+          try {
+            final data = jsonDecode(dataStr) as Map<String, dynamic>;
+            _throwIfStreamError(data, 'OpenRouter');
+            final usage = data['usage'] as Map<String, dynamic>?;
+            if (usage != null) {
+              lastUsage = usage;
             }
-            try {
-              final data = jsonDecode(dataStr) as Map<String, dynamic>;
-              _throwIfStreamError(data, 'OpenRouter');
-              final usage = data['usage'] as Map<String, dynamic>?;
-              if (usage != null) {
-                lastUsage = usage;
+            // The final include_usage chunk has an empty choices list, so
+            // index only a non-empty list (#2439).
+            final choices = data['choices'];
+            final choice =
+                choices is List && choices.isNotEmpty ? choices.first : null;
+            if (choice != null) {
+              final delta = choice['delta'] as Map<String, dynamic>?;
+              final content = delta?['content'] as String?;
+              if (content != null && content.isNotEmpty) {
+                fullContent += content;
+                yield content;
               }
-              final choice = data['choices']?[0];
-              if (choice != null) {
-                final delta = choice['delta'] as Map<String, dynamic>?;
-                final content = delta?['content'] as String?;
-                if (content != null && content.isNotEmpty) {
-                  fullContent += content;
-                  yield content;
-                }
-              }
-            } catch (e) {
-              // Provider mid-stream failures (data: {"error": ...}) must fail
-              // the call, never be logged-and-ignored as parse noise (#387).
-              if (e is _ProviderHttpError) rethrow;
-              _logger.w('Failed to parse SSE response: $e');
             }
+          } catch (e) {
+            // Provider mid-stream failures (data: {"error": ...}) must fail
+            // the call, never be logged-and-ignored as parse noise (#387).
+            if (e is _ProviderHttpError) rethrow;
+            _logger.w('Failed to parse SSE response: $e');
           }
         }
       } finally {
@@ -1538,6 +1607,10 @@ class LlmService {
       rethrow;
     } finally {
       if (taskId.isNotEmpty) _taskManager?.cancelTask(taskId);
+      // Release the per-line cancel listeners once this stream is over
+      // (#2119): a successful stream never completes the completer, which
+      // would keep every raced read registered for the task's lifetime.
+      _releaseCancelCompleter(cancelCompleter);
     }
   }
 
@@ -1814,6 +1887,10 @@ class LlmService {
       rethrow;
     } finally {
       if (taskId.isNotEmpty) _taskManager?.cancelTask(taskId);
+      // Release the per-line cancel listeners once this stream is over
+      // (#2119): a successful stream never completes the completer, which
+      // would keep every raced read registered for the task's lifetime.
+      _releaseCancelCompleter(cancelCompleter);
     }
   }
 
@@ -1963,8 +2040,10 @@ class LlmService {
           .transform(utf8.decoder)
           .transform(const LineSplitter());
 
-      // StreamIterator + raced moveNext (#728): see _streamOpenRouter.
+      // StreamIterator + raced moveNext (#728): see _streamOpenRouter. Lines
+      // are grouped into spec-parsed data events (#2115).
       final lineIterator = StreamIterator<String>(lines);
+      final pendingData = <String>[];
       try {
         while (true) {
           _throwIfCancelled(cancelCompleter, taskId);
@@ -1973,36 +2052,47 @@ class LlmService {
             cancelCompleter,
             taskId,
           );
-          if (!hasLine) break;
-          final line = lineIterator.current;
-          if (line.startsWith('data: ')) {
-            final dataStr = line.substring(6);
-            if (dataStr == '[DONE]') {
-              sawTerminator = true;
-              break;
+          final String? dataStr;
+          if (!hasLine) {
+            // End of stream: flush an event that was never terminated by a
+            // blank line so its content is not silently lost. The missing
+            // [DONE] still fails the stream as truncated below.
+            if (pendingData.isEmpty) break;
+            dataStr = pendingData.join('\n');
+            pendingData.clear();
+          } else {
+            dataStr = _sseEventFromLine(pendingData, lineIterator.current);
+            if (dataStr == null) continue;
+          }
+          if (dataStr == '[DONE]') {
+            sawTerminator = true;
+            break;
+          }
+          try {
+            final data = jsonDecode(dataStr) as Map<String, dynamic>;
+            _throwIfStreamError(data, 'OpenAI');
+            final usage = data['usage'] as Map<String, dynamic>?;
+            if (usage != null) {
+              lastUsage = usage;
             }
-            try {
-              final data = jsonDecode(dataStr) as Map<String, dynamic>;
-              _throwIfStreamError(data, 'OpenAI');
-              final usage = data['usage'] as Map<String, dynamic>?;
-              if (usage != null) {
-                lastUsage = usage;
+            // The final include_usage chunk has an empty choices list, so
+            // index only a non-empty list (#2439).
+            final choices = data['choices'];
+            final choice =
+                choices is List && choices.isNotEmpty ? choices.first : null;
+            if (choice != null) {
+              final delta = choice['delta'] as Map<String, dynamic>?;
+              final content = delta?['content'] as String?;
+              if (content != null && content.isNotEmpty) {
+                fullContent += content;
+                yield content;
               }
-              final choice = data['choices']?[0];
-              if (choice != null) {
-                final delta = choice['delta'] as Map<String, dynamic>?;
-                final content = delta?['content'] as String?;
-                if (content != null && content.isNotEmpty) {
-                  fullContent += content;
-                  yield content;
-                }
-              }
-            } catch (e) {
-              // Provider mid-stream failures (data: {"error": ...}) must fail
-              // the call, never be logged-and-ignored as parse noise (#387).
-              if (e is _ProviderHttpError) rethrow;
-              _logger.w('Failed to parse SSE response: $e');
             }
+          } catch (e) {
+            // Provider mid-stream failures (data: {"error": ...}) must fail
+            // the call, never be logged-and-ignored as parse noise (#387).
+            if (e is _ProviderHttpError) rethrow;
+            _logger.w('Failed to parse SSE response: $e');
           }
         }
       } finally {
@@ -2072,6 +2162,10 @@ class LlmService {
       rethrow;
     } finally {
       if (taskId.isNotEmpty) _taskManager?.cancelTask(taskId);
+      // Release the per-line cancel listeners once this stream is over
+      // (#2119): a successful stream never completes the completer, which
+      // would keep every raced read registered for the task's lifetime.
+      _releaseCancelCompleter(cancelCompleter);
     }
   }
 

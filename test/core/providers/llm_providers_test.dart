@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,7 +8,7 @@ import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart'
-    show studentIdValueProvider;
+    show studentIdProvider, studentIdValueProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
@@ -271,6 +273,45 @@ void main() {
         LlmService.debugBucketFor('provider-wiring-student'),
         isNotNull,
       );
+    });
+
+    test('late student id load does not rebuild or dispose the service (#2117)',
+        () async {
+      final created = <_CountingHttpClient>[];
+      final studentId = Completer<String>();
+      final container = ProviderContainer(
+        overrides: [
+          llmHttpClientFactoryProvider.overrideWith(
+            (ref) => () {
+              final client = _CountingHttpClient();
+              created.add(client);
+              return client;
+            },
+          ),
+          studentIdProvider.overrideWith((ref) => studentId.future),
+        ],
+      );
+      addTearDown(container.dispose);
+      final subscription = container.listen<LlmService>(
+        llmServiceProvider,
+        (_, __) {},
+      );
+      addTearDown(subscription.close);
+
+      final first = container.read(llmServiceProvider);
+      expect(created, hasLength(1));
+
+      studentId.complete('late-student-id');
+      await container.read(studentIdProvider.future);
+      // Let the resolved value propagate to llmServiceProvider's listener.
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      // The service is not rebuilt, so an in-flight request keeps its
+      // client: the previous behaviour disposed it when the id resolved.
+      expect(container.read(llmServiceProvider), same(first));
+      expect(created.single.closed, isFalse);
+      // The late id still reaches the per-user rate limiter.
+      expect(LlmService.debugBucketFor('late-student-id'), isNotNull);
     });
   });
 
