@@ -68,7 +68,9 @@ class StudyTimerService {
 
   Result<void> reconcileElapsedMs(int expectedMs) {
     if (!hasActiveSession || _isPaused) return Result.success(null);
-    _elapsedMs += expectedMs;
+    // A backwards clock jump computes a negative gap; never let it drive
+    // elapsed time negative (#1450).
+    if (expectedMs > 0) _elapsedMs += expectedMs;
     // Reset the tick clock so the next periodic tick measures only
     // post-reconcile time. Without this, `_lastTickTime` still points
     // at the tick before the (suspended) background period and the
@@ -153,12 +155,16 @@ class StudyTimerService {
     }
   }
 
-  Future<Result<int>> getRemainingDailyCapMinutes() async {
+  /// Remaining daily-cap minutes, or `null` when no daily cap is
+  /// configured (cap <= 0) (#1457). The remaining value can be negative
+  /// when the student is already over the cap; `null` keeps "cap
+  /// disabled" distinguishable from that.
+  Future<Result<int?>> getRemainingDailyCapMinutes() async {
     try {
       final capResult = await getDailyCapMinutes();
       if (capResult.isFailure) return Result.failure(capResult.error);
       final capMinutes = capResult.data!;
-      if (capMinutes <= 0) return Result.success(-1);
+      if (capMinutes <= 0) return Result.success(null);
       // Daily cap counts all study time: explicit all-types (type: null, #2686).
       final todayStatsResult = await _repository.getTodayStats(studentId: studentId, type: null);
       if (todayStatsResult.isFailure) return Result.failure(todayStatsResult.error);
@@ -231,7 +237,11 @@ class StudyTimerService {
       _lastTickTime = now;
 
       if (!_isPaused) {
-        _elapsedMs += diff.clamp(500, 5000);
+        // Account the true elapsed time: a stalled event loop delivers one
+        // late tick, not a burst of missed ones, so clamping would silently
+        // lose the surplus forever. A backwards clock jump (diff < 0) must
+        // never increase elapsed time (#1450).
+        if (diff > 0) _elapsedMs += diff;
 
         for (final cb in _onTick) {
           cb(_elapsedMs);
@@ -317,18 +327,18 @@ class StudyTimerService {
     );
   }
 
-  /// Restores the pre-completion state after a failed save and
-  /// restarts the tick timer, so the session is retryable instead of
-  /// stuck (timer cancelled, session already marked completed).
-  void _restoreAfterFailedComplete(
+  /// Restores the pre-transition state after a failed save (complete or
+  /// cancel) and restarts the tick timer, so the session is retryable
+  /// instead of stuck (timer cancelled, record already mutated).
+  void _restoreAfterFailedSave(
     Session session,
     int elapsedMs,
     bool isPaused,
-    Session completingSession,
+    Session mutatedSession,
   ) {
     // A newer session may have replaced this one while the save was
     // in flight; never clobber it with the stale snapshot.
-    if (!identical(_currentSession, completingSession)) return;
+    if (!identical(_currentSession, mutatedSession)) return;
     _currentSession = session;
     _elapsedMs = elapsedMs;
     _isPaused = isPaused;
@@ -358,7 +368,7 @@ class StudyTimerService {
       );
     } catch (e) {
       _logger.w('Failed to persist completed session', e);
-      _restoreAfterFailedComplete(
+      _restoreAfterFailedSave(
         previousSession,
         previousElapsedMs,
         previousIsPaused,
@@ -368,7 +378,7 @@ class StudyTimerService {
     }
     if (saveResult.isFailure) {
       _logger.w('Failed to persist completed session', saveResult.error);
-      _restoreAfterFailedComplete(
+      _restoreAfterFailedSave(
         previousSession,
         previousElapsedMs,
         previousIsPaused,
@@ -442,6 +452,9 @@ class StudyTimerService {
       return Result.failure('No_active_session');
     }
 
+    final previousElapsedMs = _elapsedMs;
+    final previousIsPaused = _isPaused;
+
     _timer?.cancel();
     final now = _clock.now();
     final cancelled = session.copyWith(
@@ -457,10 +470,22 @@ class StudyTimerService {
       saveResult = await _repository.save(cancelled.id, cancelled);
     } catch (e) {
       _logger.w('Failed to persist cancelled session', e);
+      _restoreAfterFailedSave(
+        session,
+        previousElapsedMs,
+        previousIsPaused,
+        cancelled,
+      );
       return Result.failure(e.toString());
     }
     if (saveResult.isFailure) {
       _logger.w('Failed to persist cancelled session', saveResult.error);
+      _restoreAfterFailedSave(
+        session,
+        previousElapsedMs,
+        previousIsPaused,
+        cancelled,
+      );
       return Result.failure(saveResult.error);
     }
 
