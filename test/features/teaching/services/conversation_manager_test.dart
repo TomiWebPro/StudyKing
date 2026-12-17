@@ -9,6 +9,7 @@ import 'package:studyking/core/services/llm_agent/agent_loop.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
+import 'package:studyking/features/teaching/data/models/evaluated_exercise_model.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/models/evaluation_result.dart';
 import 'package:studyking/features/teaching/services/conversation_manager.dart';
@@ -903,6 +904,60 @@ void main() {
         await manager.sendMessage("I don't get it").toList();
 
         expect(manager.evaluatedExercises, hasLength(1));
+      });
+    });
+
+    group('exercise history cap (#2572)', () {
+      ConversationManager buildCappedManager({
+        Future<void> Function(List<EvaluatedExercise> evicted)? onOverflow,
+      }) {
+        return ConversationManager(
+          llmService: llmService,
+          modelId: 'test-model',
+          sessionId: 'cap-session',
+          studentId: 'student-123',
+          topicTitle: 'Algebra Basics',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          exerciseEvaluator: exerciseEvaluator,
+          localeName: 'en',
+          onExerciseBufferOverflow: onOverflow,
+        );
+      }
+
+      Future<void> answerExercises(ConversationManager m, int count) async {
+        for (var i = 0; i < count; i++) {
+          m.transitionToExercise();
+          await m.sendMessage('answer $i').toList();
+        }
+      }
+
+      test('flushes answers past the cap through the overflow sink', () async {
+        final flushed = <EvaluatedExercise>[];
+        final capped = buildCappedManager(
+          onOverflow: (evicted) async => flushed.addAll(evicted),
+        );
+
+        await answerExercises(capped, 61);
+
+        // Memory stays bounded at the cap...
+        expect(capped.evaluatedExercises, hasLength(60));
+        // ...and the evicted answer was handed to persistence, not dropped.
+        expect(flushed, hasLength(1));
+        expect(flushed.single.studentAnswer, equals('answer 0'));
+        expect(capped.evaluatedExercises.first.studentAnswer, equals('answer 1'));
+      });
+
+      test('keeps evicted answers buffered when the overflow sink fails',
+          () async {
+        final capped = buildCappedManager(
+          onOverflow: (_) async => throw StateError('flush failed'),
+        );
+
+        await answerExercises(capped, 61);
+
+        // A failed flush must not discard answers that were never persisted.
+        expect(capped.evaluatedExercises, hasLength(61));
       });
     });
 

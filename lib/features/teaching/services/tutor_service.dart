@@ -13,6 +13,7 @@ import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
+import 'package:studyking/features/teaching/data/models/evaluated_exercise_model.dart';
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';
@@ -93,6 +94,12 @@ class TutorService {
   String? _currentLessonId;
   List<LessonBlock>? _currentLessonBlocks;
   String _localeName;
+
+  /// Question ids of missed (incorrect) exercises that were persisted early
+  /// because the manager's exercise-history cap evicted them mid-lesson.
+  /// Merged into the lesson-end missed set so they still reach priority
+  /// review (#2572).
+  final Set<String> _flushedMissedQuestionIds = {};
 
   /// Reads the current app locale at use time when wired (from
   /// `localeProvider` via `tutorServiceProvider`). Restored prep tasks run
@@ -270,6 +277,7 @@ class TutorService {
     if (_currentManager != null) {
       await cancelActiveSession();
     }
+    _flushedMissedQuestionIds.clear();
     _localeName = localeName;
     _scheduledSessionId = scheduledSessionId;
     final actualDuration = durationMinutes > 0 ? durationMinutes : _getDefaultDurationMinutes();
@@ -333,7 +341,11 @@ class TutorService {
     final learningPreferences =
         await _loadLearningPreference(studentId);
 
-    final manager = ConversationManager(
+    // late final so the overflow sink can hand evicted answers back with the
+    // manager they were evicted from (the closure runs only after this
+    // assignment, never during construction).
+    late final ConversationManager manager;
+    manager = ConversationManager(
       llmService: _llmService,
       modelId: _modelId,
       sessionId: sessionId,
@@ -357,6 +369,11 @@ class TutorService {
       // null (no API key) keeps teaching working offline via direct chat.
       agentLoop: _llmAgent?.loop,
       learningPreferences: learningPreferences,
+      // Flush answers evicted by the history cap through the lesson-end
+      // write-through instead of losing them before mastery/SM-2 sees them
+      // (#2572, architect redirect: capped-buffer-silent-drop).
+      onExerciseBufferOverflow: (evicted) =>
+          _flushExercisesPastHistoryCap(manager, session, evicted),
     );
 
     String? lessonPlanError;
@@ -610,7 +627,10 @@ class TutorService {
       subjectId: manager.effectiveSubjectId,
       topicId: manager.effectiveTopicId,
     );
-    final missedQuestionIds = <String>{};
+    // Exercises already flushed mid-lesson by the history cap contributed
+    // their missed ids earlier; merge them so priority review sees the whole
+    // lesson, not just the last 60 answers (#2572).
+    final missedQuestionIds = <String>{..._flushedMissedQuestionIds};
     final recordedPerExercise = await _persistAndRecordExerciseAttempts(
       attribution,
       missedQuestionIds: missedQuestionIds,
@@ -1243,6 +1263,7 @@ class TutorService {
     _scheduledSessionId = null;
     _currentLessonId = null;
     _currentLessonBlocks = null;
+    _flushedMissedQuestionIds.clear();
   }
 
   Future<void> _generateAndStoreSessionSummary(TutorSession session) async {
@@ -1443,51 +1464,129 @@ class TutorService {
 
     var recorded = 0;
     for (final exercise in gradable) {
-      final questionText = exercise.questionText.isNotEmpty
-          ? exercise.questionText
-          : _findExerciseQuestionFromMessages(manager, session.topicTitle);
-      final question = _buildExerciseQuestion(
-        session: session,
-        questionText: questionText,
-        evalResult: exercise.result,
-      );
-
-      final createResult =
-          await _database.questionRepository.create(question);
-      if (createResult.isFailure) {
-        _logger.w(
-          'Failed to persist lesson exercise question ${question.id}',
-          createResult.error,
-        );
-        continue;
-      }
-
-      final confidence = (exercise.result.score * 5).round().clamp(1, 5).toInt();
-      final attemptResult = await recorder.recordAttempt(
-        studentId: session.studentId,
-        questionId: question.id,
-        subjectId: session.subjectId,
-        topicId: session.topicId,
-        isCorrect: exercise.isCorrect,
+      final questionId = await _persistAndRecordExerciseAttempt(
+        manager,
+        session,
+        exercise,
         timeSpentMs: perExerciseMs,
-        confidence: confidence,
-        userAnswer: exercise.studentAnswer,
-        timestamp: exercise.evaluatedAt,
       );
-      if (attemptResult.isFailure) {
-        _logger.w(
-          'Failed to record lesson exercise attempt for ${question.id}',
-          attemptResult.error,
-        );
-        continue;
-      }
+      if (questionId == null) continue;
       if (!exercise.isCorrect) {
-        missedQuestionIds?.add(question.id);
+        missedQuestionIds?.add(questionId);
       }
       recorded++;
     }
 
     return recorded > 0;
+  }
+
+  /// Persists one evaluated exercise as a bank question and records its
+  /// [StudentAttempt] through [MasteryRecorder].
+  ///
+  /// Returns the created question id when both writes succeed, otherwise null;
+  /// each failure is logged and skipped so one bad answer never aborts the rest
+  /// of the lesson's write-through.
+  Future<String?> _persistAndRecordExerciseAttempt(
+    ConversationManager manager,
+    TutorSession session,
+    EvaluatedExercise exercise, {
+    required int timeSpentMs,
+  }) async {
+    final recorder = _masteryRecorder;
+    if (recorder == null) return null;
+    final questionText = exercise.questionText.isNotEmpty
+        ? exercise.questionText
+        : _findExerciseQuestionFromMessages(manager, session.topicTitle);
+    final question = _buildExerciseQuestion(
+      session: session,
+      questionText: questionText,
+      evalResult: exercise.result,
+    );
+
+    final createResult = await _database.questionRepository.create(question);
+    if (createResult.isFailure) {
+      _logger.w(
+        'Failed to persist lesson exercise question ${question.id}',
+        createResult.error,
+      );
+      return null;
+    }
+
+    final confidence = (exercise.result.score * 5).round().clamp(1, 5).toInt();
+    final attemptResult = await recorder.recordAttempt(
+      studentId: session.studentId,
+      questionId: question.id,
+      subjectId: session.subjectId,
+      topicId: session.topicId,
+      isCorrect: exercise.isCorrect,
+      timeSpentMs: timeSpentMs,
+      confidence: confidence,
+      userAnswer: exercise.studentAnswer,
+      timestamp: exercise.evaluatedAt,
+    );
+    if (attemptResult.isFailure) {
+      _logger.w(
+        'Failed to record lesson exercise attempt for ${question.id}',
+        attemptResult.error,
+      );
+      return null;
+    }
+    return question.id;
+  }
+
+  /// Persists exercises evicted by the manager's exercise-history cap through
+  /// the same question + attempt write-through used at lesson end, so a long
+  /// lesson never loses its earliest in-class answers before mastery/SM-2 sees
+  /// them (#2572, architect redirect `capped-buffer-silent-drop`: a trim must
+  /// never drop an unpersisted answer; logging is only the secondary signal).
+  ///
+  /// Unevaluable answers are skipped exactly like lesson end: an evaluator
+  /// failure must never mutate mastery. Per-answer failures are logged and do
+  /// not abort the rest of the batch. Missed question ids are kept so
+  /// [endLesson] still routes them to priority review.
+  Future<void> _flushExercisesPastHistoryCap(
+    ConversationManager manager,
+    TutorSession session,
+    List<EvaluatedExercise> evicted,
+  ) async {
+    if (evicted.isEmpty) return;
+    if (_masteryRecorder == null) {
+      _logger.w(
+        'Exercise history cap evicted ${evicted.length} answer(s) in '
+        'session ${session.id} but no mastery recorder is wired; they '
+        'cannot be persisted',
+      );
+      return;
+    }
+    final attribution = session.copyWith(
+      subjectId: manager.effectiveSubjectId,
+      topicId: manager.effectiveTopicId,
+    );
+    final gradable =
+        evicted.where((exercise) => exercise.evaluable).toList();
+    if (gradable.isEmpty) {
+      _logger.w(
+        'Exercise history cap evicted ${evicted.length} unevaluable '
+        'answer(s) in session ${session.id}; nothing to persist',
+      );
+      return;
+    }
+    final elapsedMs =
+        _elapsedMinutes(attribution).clamp(1, 480) * msPerMinute;
+    final perExerciseMs = (elapsedMs ~/ manager.exerciseCount)
+        .clamp(msPerMinute ~/ 10, 60 * msPerMinute)
+        .toInt();
+    for (final exercise in gradable) {
+      final questionId = await _persistAndRecordExerciseAttempt(
+        manager,
+        attribution,
+        exercise,
+        timeSpentMs: perExerciseMs,
+      );
+      if (questionId != null && !exercise.isCorrect) {
+        _flushedMissedQuestionIds.add(questionId);
+      }
+    }
   }
 
   /// Legacy fallback: persists only the most recent evaluated exercise.

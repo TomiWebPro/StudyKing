@@ -190,12 +190,31 @@ class ConversationManager {
   /// `StudentAttempt` per entry so in-class mistakes feed mastery, spaced
   /// repetition, and adaptive practice instead of vanishing
   /// (agent_must_read.md §14, §86-96).
+  ///
+  /// Entries pushed past the cap are handed to [onExerciseBufferOverflow]
+  /// (when wired) so they are persisted instead of silently discarded; only
+  /// after that flush succeeds are they trimmed (#2572).
   final List<EvaluatedExercise> _evaluatedExercises = [];
 
-  /// Hard cap so a very long lesson cannot grow this list without bound; the
-  /// oldest entries are dropped first. Well above a realistic lesson's
-  /// exercise count (one every few minutes for a 90-minute class).
+  /// Hard cap so a very long lesson cannot grow this list without bound. The
+  /// oldest entries leave the buffer first, but only after they were flushed
+  /// through [onExerciseBufferOverflow] (or dropped with a logged warning when
+  /// no sink is wired). Well above a realistic lesson's exercise count (one
+  /// every few minutes for a 90-minute class).
   static const int _maxRecordedExercises = 60;
+
+  /// Optional sink invoked with the oldest evaluated answers right before the
+  /// [_maxRecordedExercises] cap would trim them, so the caller can persist
+  /// them through the same write-through path used at lesson end instead of
+  /// losing them (#2572: a trim must never drop an unpersisted answer; a log
+  /// alone is only a secondary signal).
+  ///
+  /// Entries are trimmed only after this completes. The sink must handle its
+  /// own persistence errors and not throw; if it does throw, the entries stay
+  /// buffered for a later retry and the failure is logged, so the cap becomes
+  /// best-effort until the sink recovers rather than losing data.
+  final Future<void> Function(List<EvaluatedExercise> evicted)?
+      onExerciseBufferOverflow;
 
   /// Snapshot of the exercises answered this lesson (oldest first).
   List<EvaluatedExercise> get evaluatedExercises =>
@@ -246,6 +265,7 @@ class ConversationManager {
     VisionInterpretationService? visionInterpretationService,
     this.learningPreferences,
     AgentLoop? agentLoop,
+    this.onExerciseBufferOverflow,
   })  : _llmService = llmService,
         _modelId = modelId,
         _persistenceRepo = persistenceRepo,
@@ -702,7 +722,7 @@ class ConversationManager {
         explanation: l10n.couldNotEvaluateAnswer,
       );
       lastEvaluationResult = placeholder;
-      _recordEvaluatedExercise(
+      await _recordEvaluatedExercise(
         '[Image answer submitted]',
         placeholder,
         evaluable: false,
@@ -925,7 +945,7 @@ class ConversationManager {
     }
 
     lastEvaluationResult = result;
-    _recordEvaluatedExercise(content, result, evaluable: evaluable);
+    await _recordEvaluatedExercise(content, result, evaluable: evaluable);
 
     if (result.score >= _masteryThreshold) {
       correctCount++;
@@ -969,11 +989,11 @@ class ConversationManager {
     }
   }
 
-  void _recordEvaluatedExercise(
+  Future<void> _recordEvaluatedExercise(
     String studentAnswer,
     EvaluationResult result, {
     bool evaluable = true,
-  }) {
+  }) async {
     _evaluatedExercises.add(EvaluatedExercise(
       questionText: _lastExerciseQuestion,
       studentAnswer: studentAnswer,
@@ -981,12 +1001,32 @@ class ConversationManager {
       evaluatedAt: _clock.now(),
       evaluable: evaluable,
     ));
-    if (_evaluatedExercises.length > _maxRecordedExercises) {
-      _evaluatedExercises.removeRange(
-        0,
-        _evaluatedExercises.length - _maxRecordedExercises,
+    final overflow = _evaluatedExercises.length - _maxRecordedExercises;
+    if (overflow <= 0) return;
+    final evicted = _evaluatedExercises.sublist(0, overflow);
+    final sink = onExerciseBufferOverflow;
+    if (sink == null) {
+      _evaluatedExercises.removeRange(0, overflow);
+      _logger.w(
+        'Exercise history cap reached: dropped $overflow evaluated '
+        'answer(s) in session $sessionId (no overflow sink wired)',
       );
+      return;
     }
+    try {
+      // Flush before trimming: a failed flush must not discard answers that
+      // were never persisted, so the entries stay buffered for a later retry.
+      await sink(evicted);
+    } catch (e, st) {
+      _logger.w(
+        'Failed to flush $overflow evaluated answer(s) past the exercise '
+        'history cap in session $sessionId; keeping them buffered',
+        e,
+        st,
+      );
+      return;
+    }
+    _evaluatedExercises.removeRange(0, overflow);
   }
 
   static const Map<String, List<String>> _continueKeywordsByLocale = {

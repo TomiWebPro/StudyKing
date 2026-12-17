@@ -2079,6 +2079,40 @@ void main() {
         );
       });
 
+      test(
+          'flushes answers evicted by the history cap so all 61 reach '
+          'attempts (#2572)', () async {
+        exerciseEvaluator.score = 0.9;
+        final manager = (await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+        final questionsBefore = fakeQuestionRepo.createdQuestions.length;
+
+        for (var i = 0; i < 61; i++) {
+          manager.transitionToExercise();
+          await manager.sendMessage('answer $i').toList();
+        }
+
+        // The in-memory buffer stays bounded...
+        expect(manager.evaluatedExercises, hasLength(60));
+
+        await tutorService.endLesson();
+
+        // ...but no answer was lost before the write-through: the one evicted
+        // mid-lesson was flushed then, the other 60 at lesson end.
+        expect(fakeQuestionRepo.createdQuestions.length, questionsBefore + 61);
+        expect(masteryRecorder.recordedAttempts, hasLength(61));
+        expect(
+          masteryRecorder.recordedAttempts.map((a) => a.userAnswer).toSet(),
+          hasLength(61),
+        );
+      });
+
       test('preserves confidence rating correctly without overflow', () async {
         final manager = (await tutorService.startLesson(
           studentId: 'student-1',
