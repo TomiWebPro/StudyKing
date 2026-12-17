@@ -310,6 +310,70 @@ void main() {
         expect(periodicArgs['payload'], 'daily_reminder');
         expect(periodicArgs['payload'], zonedArgs['payload']);
       });
+
+      test('arms an exact alarm when the platform permits exact alarms',
+          () async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            notificationCalls.add(methodCall);
+            if (methodCall.method == 'initialize') return true;
+            if (methodCall.method == 'canScheduleExactNotifications') {
+              return true;
+            }
+            return null;
+          },
+        );
+        final service = serviceWithLocalizations();
+
+        final result = await service.showDailyReminder(
+          id: 4,
+          title: 'T',
+          body: 'B',
+          remindAt: const TimeOfDay(hour: 9, minute: 30),
+        );
+
+        expect(result.isSuccess, isTrue);
+        final specifics = (notificationCalls
+                .singleWhere((c) => c.method == 'zonedSchedule')
+                .arguments as Map<Object?, Object?>)['platformSpecifics']
+            as Map<Object?, Object?>;
+        expect(specifics['scheduleMode'],
+            AndroidScheduleMode.exactAllowWhileIdle.name);
+      });
+
+      test('falls back to an inexact alarm when exact alarms are denied',
+          () async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            notificationCalls.add(methodCall);
+            if (methodCall.method == 'initialize') return true;
+            if (methodCall.method == 'canScheduleExactNotifications') {
+              return false;
+            }
+            return null;
+          },
+        );
+        final service = serviceWithLocalizations();
+
+        final result = await service.showDailyReminder(
+          id: 5,
+          title: 'T',
+          body: 'B',
+          remindAt: const TimeOfDay(hour: 9, minute: 30),
+        );
+
+        expect(result.isSuccess, isTrue);
+        final specifics = (notificationCalls
+                .singleWhere((c) => c.method == 'zonedSchedule')
+                .arguments as Map<Object?, Object?>)['platformSpecifics']
+            as Map<Object?, Object?>;
+        expect(specifics['scheduleMode'],
+            AndroidScheduleMode.inexactAllowWhileIdle.name);
+      });
     });
 
     group('nextDailyOccurrence DST wall-clock stability', () {
@@ -687,6 +751,151 @@ void main() {
       });
     });
 
+    group('custom channel metadata', () {
+      final List<MethodCall> notificationCalls = [];
+
+      setUp(() async {
+        notificationCalls.clear();
+        await initializeDateFormatting();
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            notificationCalls.add(methodCall);
+            return methodCall.method == 'initialize' ? true : null;
+          },
+        );
+      });
+
+      NotificationService serviceWithLocalizations() {
+        final service = NotificationService();
+        service.setAppLocalizations(AppLocalizationsEn());
+        return service;
+      }
+
+      Map<Object?, Object?> showCallSpecifics() {
+        final showCalls =
+            notificationCalls.where((c) => c.method == 'show').toList();
+        expect(showCalls, hasLength(1));
+        return (showCalls.single.arguments as Map<Object?, Object?>)[
+            'platformSpecifics'] as Map<Object?, Object?>;
+      }
+
+      test('a notification with no channel override uses the general channel',
+          () async {
+        final l10n = AppLocalizationsEn();
+        final service = serviceWithLocalizations();
+
+        final result =
+            await service.showNotification(id: 1, title: 'T', body: 'B');
+
+        expect(result.isSuccess, isTrue);
+        final specifics = showCallSpecifics();
+        expect(specifics['channelId'], NotificationChannelIds.general);
+        expect(specifics['channelName'], l10n.notifChannelGeneral);
+        expect(specifics['channelDescription'], l10n.notifChannelGeneralDesc);
+      });
+
+      final cases = <({
+        String label,
+        Future<Result<void>> Function(NotificationService) invoke,
+        String channelId,
+        String Function(AppLocalizations) channelName,
+        String Function(AppLocalizations) channelDescription,
+      })>[
+        (
+          label: 'revision nudge',
+          invoke: (s) => s.showRevisionNudge(
+              id: 1, topicName: 'Algebra', daysSinceLastPractice: 3),
+          channelId: NotificationChannelIds.revision,
+          channelName: (l) => l.notifChannelRevision,
+          channelDescription: (l) => l.notifChannelRevisionDesc,
+        ),
+        (
+          label: 'overwork warning',
+          invoke: (s) => s.showOverworkWarning(id: 1, hoursStudied: 4.5),
+          channelId: NotificationChannelIds.wellbeing,
+          channelName: (l) => l.notifChannelWellbeing,
+          channelDescription: (l) => l.notifChannelWellbeingDesc,
+        ),
+        (
+          label: 'plan adjustment suggestion',
+          invoke: (s) =>
+              s.showPlanAdjustmentSuggestion(id: 1, consecutiveLowDays: 5),
+          channelId: NotificationChannelIds.planning,
+          channelName: (l) => l.notifChannelPlanning,
+          channelDescription: (l) => l.notifChannelPlanningDesc,
+        ),
+        (
+          label: 'lesson reminder',
+          invoke: (s) => s.showLessonReminder(
+              id: 1, lessonTitle: 'Math', startTime: DateTime.now()),
+          channelId: NotificationChannelIds.lessons,
+          channelName: (l) => l.notifChannelLessons,
+          channelDescription: (l) => l.notifChannelLessonsDesc,
+        ),
+        (
+          label: 'low mastery warning',
+          invoke: (s) =>
+              s.showLowMasteryWarning(id: 1, weakTopics: const ['Algebra']),
+          channelId: NotificationChannelIds.mastery,
+          channelName: (l) => l.notifChannelMastery,
+          channelDescription: (l) => l.notifChannelMasteryDesc,
+        ),
+        (
+          label: 'badge unlocked',
+          invoke: (s) => s.showBadgeUnlocked(
+              id: 1, badgeName: 'Test', badgeDescription: 'Desc'),
+          channelId: NotificationChannelIds.badges,
+          channelName: (l) => l.notifChannelBadges,
+          channelDescription: (l) => l.notifChannelBadgesDesc,
+        ),
+        (
+          label: 'lesson ready',
+          invoke: (s) => s.showLessonReady(
+              id: 1, topicTitle: 'Algebra', lessonId: 'lesson_1'),
+          channelId: NotificationChannelIds.lessons,
+          channelName: (l) => l.notifChannelLessons,
+          channelDescription: (l) => l.notifChannelLessonsDesc,
+        ),
+        (
+          label: 'weekly digest',
+          invoke: (s) => s.showWeeklyDigest(id: 1, body: 'digest'),
+          channelId: NotificationChannelIds.mentor,
+          channelName: (l) => l.notifChannelMentor,
+          channelDescription: (l) => l.notifChannelMentorDesc,
+        ),
+        (
+          label: 'mentor message',
+          invoke: (s) => s.showMentorMessage(id: 1, title: 'T', body: 'B'),
+          channelId: NotificationChannelIds.mentor,
+          channelName: (l) => l.notifChannelMentor,
+          channelDescription: (l) => l.notifChannelMentorDesc,
+        ),
+      ];
+
+      for (final c in cases) {
+        test('${c.label} carries its own channel name and description',
+            () async {
+          final l10n = AppLocalizationsEn();
+          final service = serviceWithLocalizations();
+
+          final result = await c.invoke(service);
+
+          expect(result.isSuccess, isTrue);
+          final specifics = showCallSpecifics();
+          expect(specifics['channelId'], c.channelId);
+          expect(specifics['channelName'], c.channelName(l10n));
+          expect(
+            specifics['channelDescription'],
+            c.channelDescription(l10n),
+            reason: 'a lazily-created channel must not inherit the general '
+                'description',
+          );
+        });
+      }
+    });
+
     test('showSessionComplete returns failure when l10n is not set',
         () async {
       final service = NotificationService();
@@ -1010,6 +1219,68 @@ void main() {
           notificationCalls.where((c) => c.method == 'zonedSchedule'),
           isEmpty,
         );
+      });
+
+      test('arms an exact alarm when the platform permits exact alarms',
+          () async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            notificationCalls.add(methodCall);
+            if (methodCall.method == 'initialize') return true;
+            if (methodCall.method == 'canScheduleExactNotifications') {
+              return true;
+            }
+            return null;
+          },
+        );
+        final service = serviceWithLocalizations();
+
+        final result = await service.scheduleLessonReminder(
+          sessionId: 'test-session',
+          lessonTitle: 'Kinematics',
+          startTime: DateTime.now().add(const Duration(hours: 2)),
+        );
+
+        expect(result.isSuccess, isTrue);
+        final specifics = (notificationCalls
+                .singleWhere((c) => c.method == 'zonedSchedule')
+                .arguments as Map<Object?, Object?>)['platformSpecifics']
+            as Map<Object?, Object?>;
+        expect(specifics['scheduleMode'],
+            AndroidScheduleMode.exactAllowWhileIdle.name);
+      });
+
+      test('falls back to an inexact alarm when exact alarms are denied',
+          () async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            notificationCalls.add(methodCall);
+            if (methodCall.method == 'initialize') return true;
+            if (methodCall.method == 'canScheduleExactNotifications') {
+              return false;
+            }
+            return null;
+          },
+        );
+        final service = serviceWithLocalizations();
+
+        final result = await service.scheduleLessonReminder(
+          sessionId: 'test-session',
+          lessonTitle: 'Kinematics',
+          startTime: DateTime.now().add(const Duration(hours: 2)),
+        );
+
+        expect(result.isSuccess, isTrue);
+        final specifics = (notificationCalls
+                .singleWhere((c) => c.method == 'zonedSchedule')
+                .arguments as Map<Object?, Object?>)['platformSpecifics']
+            as Map<Object?, Object?>;
+        expect(specifics['scheduleMode'],
+            AndroidScheduleMode.inexactAllowWhileIdle.name);
       });
     });
 

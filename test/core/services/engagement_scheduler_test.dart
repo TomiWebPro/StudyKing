@@ -3183,6 +3183,41 @@ void main() {
         );
       }
 
+      test('delivers every wellbeing message, not only the first (#1380)',
+          () async {
+        final notif = _FakeNotificationService();
+        final scheduler = mentorScheduler(
+          notificationService: notif,
+          mentorService: _FakeMentorService(
+            nudges: const [
+              'Overwork: take a study break',
+              'Late night: wind down',
+              'Revision needed: 3 topics',
+            ],
+          ),
+        );
+        await scheduler.updateLocalization(
+          lookupAppLocalizations(const Locale('en')),
+        );
+
+        await scheduler.runDailyChecksNow();
+
+        expect(
+          notif.mentorMessages.map((m) => m.body).toList(),
+          [
+            'Overwork: take a study break',
+            'Late night: wind down',
+            'Revision needed: 3 topics',
+          ],
+          reason: 'every generated nudge must reach the notification path',
+        );
+        expect(
+          notif.mentorMessages.map((m) => m.id).toSet(),
+          hasLength(3),
+          reason: 'banded ids keep the notifications from replacing each other',
+        );
+      });
+
       test('mentor pushed after startup reaches the next check without a restart (#1127)',
           () async {
         final notif = _FakeNotificationService();

@@ -40,4 +40,10 @@ class NotificationIds {
   /// Mask applied to the badge-id hash, bounding badge ids to
   /// `[badgeBase, badgeBase + badgeHashMask]` (22 bits of hash space).
   static const int badgeHashMask = 0x3FFFFF;
+
+  /// Base id for mentor wellbeing notifications. The scheduler shows one
+  /// notification per generated mentor message, offset by its index, so a
+  /// multi-message wellbeing check never collapses into a single
+  /// notification. Kept clear of the badge band above.
+  static const int mentorNudgeBase = 8000000;
 }
