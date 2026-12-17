@@ -78,10 +78,8 @@ class _FakeQuestionMasteryStateRepository extends QuestionMasteryStateRepository
     if (state != null) {
       return Result.success(state);
     }
-    final newState = QuestionMasteryState.initial(now: DateTime.now(),
-        studentId: studentId, questionId: questionId);
-    await _fakeBox.put(key, newState);
-    return Result.success(newState);
+    return Result.success(QuestionMasteryState.initial(now: DateTime.now(),
+        studentId: studentId, questionId: questionId));
   }
 
   @override
@@ -165,6 +163,7 @@ void main() {
         expect(result.data?.studentId, 's1');
         expect(result.data?.questionId, 'q1');
         expect(result.data?.correctCount, 0);
+        expect(box.isEmpty, isTrue);
       });
 
       test('returns distinct states for different pairs', () async {
@@ -314,6 +313,14 @@ void main() {
       final result = await repository.getQuestionMasteryState('s1', 'q1');
       expect(result.isSuccess, isTrue);
       expect(result.data?.questionId, 'q1');
+    });
+
+    test('a read miss leaves the box empty', () async {
+      final result = await repository.getQuestionMasteryState('s1', 'ghost');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.questionId, 'ghost');
+      expect(repository.box.isEmpty, isTrue);
     });
 
     test('getDueQuestions works after init', () async {

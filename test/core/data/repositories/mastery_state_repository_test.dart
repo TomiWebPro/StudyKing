@@ -22,15 +22,18 @@ class _FakeMasteryStateRepository extends MasteryStateRepository {
     final key = '${studentId}_$topicId';
     final state = _storage[key];
     if (state != null) {
+      if ((subjectId ?? '').isNotEmpty && state.subjectId.isEmpty) {
+        final repaired = state.copyWith(subjectId: subjectId);
+        _storage[key] = repaired;
+        return Result.success(repaired);
+      }
       return Result.success(state);
     }
-    final newState = MasteryState.initial(
+    return Result.success(MasteryState.initial(
       studentId: studentId,
       topicId: topicId,
       subjectId: subjectId ?? '',
-    );
-    _storage[key] = newState;
-    return Result.success(newState);
+    ));
   }
 
   @override
@@ -65,6 +68,7 @@ class _FakeMasteryStateRepository extends MasteryStateRepository {
   }) async {
     final states = _storage.values.where((s) =>
         s.studentId == studentId &&
+        s.totalAttempts > 0 &&
         s.accuracy < MasteryStateRepository.weakTopicAccuracyThreshold)
         .where((s) => subjectId == null || s.subjectId == subjectId)
         .toList();
@@ -87,10 +91,21 @@ class _FakeMasteryStateRepository extends MasteryStateRepository {
     final masteredTopics =
         topicStates.where((s) => s.masteryLevel.index >= 3).length;
     final weakTopics = topicStates
-        .where((s) => s.accuracy < MasteryStateRepository.weakTopicAccuracyThreshold)
+        .where((s) =>
+            s.totalAttempts > 0 &&
+            s.accuracy < MasteryStateRepository.weakTopicAccuracyThreshold)
         .length;
     final totalAttempts =
         topicStates.fold<int>(0, (sum, s) => sum + s.totalAttempts);
+
+    DateTime? lastUpdated;
+    for (final s in topicStates) {
+      final stateUpdate =
+          s.lastUpdated.isAfter(s.lastAttempt) ? s.lastUpdated : s.lastAttempt;
+      if (lastUpdated == null || stateUpdate.isAfter(lastUpdated)) {
+        lastUpdated = stateUpdate;
+      }
+    }
 
     return Result.success({
       'totalTopics': topicStates.length,
@@ -110,6 +125,7 @@ class _FakeMasteryStateRepository extends MasteryStateRepository {
                   .map((s) => s.reviewUrgency)
                   .reduce((a, b) => a + b) /
               topicStates.length,
+      'lastUpdated': lastUpdated?.toIso8601String(),
     });
   }
 }
@@ -255,13 +271,13 @@ void main() {
     group('getWeakTopics', () {
       test('returns topics with accuracy < 0.7 sorted ascending', () async {
         await repository.updateMasteryState(
-            _createState(topicId: 't1', accuracy: 0.5));
+            _createState(topicId: 't1', accuracy: 0.5, totalAttempts: 10));
         await repository.updateMasteryState(
-            _createState(topicId: 't2', accuracy: 0.8));
+            _createState(topicId: 't2', accuracy: 0.8, totalAttempts: 10));
         await repository.updateMasteryState(
-            _createState(topicId: 't3', accuracy: 0.3));
+            _createState(topicId: 't3', accuracy: 0.3, totalAttempts: 10));
         await repository.updateMasteryState(
-            _createState(topicId: 't4', accuracy: 0.6));
+            _createState(topicId: 't4', accuracy: 0.6, totalAttempts: 10));
 
         final result = await repository.getWeakTopics('s1');
         expect(result.data?.length, 3);
@@ -270,25 +286,39 @@ void main() {
         expect(result.data![2].accuracy, 0.6);
       });
 
+      test('excludes never-attempted topics', () async {
+        await repository.updateMasteryState(
+            _createState(topicId: 'untouched', accuracy: 0.0));
+        await repository.updateMasteryState(
+            _createState(topicId: 'struggling', accuracy: 0.2, totalAttempts: 5));
+
+        final result = await repository.getWeakTopics('s1');
+        expect(result.data?.map((s) => s.topicId), ['struggling']);
+      });
+
       test('returns empty when no weak topics', () async {
         await repository.updateMasteryState(
-            _createState(topicId: 't1', accuracy: 0.9));
+            _createState(topicId: 't1', accuracy: 0.9, totalAttempts: 10));
         await repository.updateMasteryState(
-            _createState(topicId: 't2', accuracy: 0.95));
+            _createState(topicId: 't2', accuracy: 0.95, totalAttempts: 10));
 
         final result = await repository.getWeakTopics('s1');
         expect(result.data, isEmpty);
       });
 
       test('scopes by subjectId when provided', () async {
-        await repository.updateMasteryState(
-            _createState(topicId: 't1', subjectId: 'math', accuracy: 0.5));
-        await repository.updateMasteryState(
-            _createState(topicId: 't2', subjectId: 'math', accuracy: 0.3));
-        await repository.updateMasteryState(
-            _createState(topicId: 't3', subjectId: 'chem', accuracy: 0.4));
-        await repository.updateMasteryState(
-            _createState(topicId: 't4', subjectId: 'chem', accuracy: 0.6));
+        await repository.updateMasteryState(_createState(
+            topicId: 't1', subjectId: 'math', accuracy: 0.5,
+            totalAttempts: 10));
+        await repository.updateMasteryState(_createState(
+            topicId: 't2', subjectId: 'math', accuracy: 0.3,
+            totalAttempts: 10));
+        await repository.updateMasteryState(_createState(
+            topicId: 't3', subjectId: 'chem', accuracy: 0.4,
+            totalAttempts: 10));
+        await repository.updateMasteryState(_createState(
+            topicId: 't4', subjectId: 'chem', accuracy: 0.6,
+            totalAttempts: 10));
 
         final all = await repository.getWeakTopics('s1');
         expect(all.data?.length, 4);
@@ -351,6 +381,7 @@ void main() {
         expect(snapshot['totalAttempts'], 0);
         expect(snapshot['avgReadiness'], 0.0);
         expect(snapshot['avgReviewUrgency'], 0.0);
+        expect(snapshot['lastUpdated'], isNull);
       });
     });
   });
@@ -454,6 +485,71 @@ void main() {
       final snapshot = await repository.getMasterySnapshot('s1');
       expect(snapshot.data!['weakTopics'], 1);
     });
+
+    test('a read miss leaves the box empty', () async {
+      final result = await repository.getMasteryState('s1', 'ghost');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.topicId, 'ghost');
+      expect(repository.box.isEmpty, isTrue);
+    });
+
+    test('a lookup that knows the subject repairs a stored state without one',
+        () async {
+      final now = DateTime.now();
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1', topicId: 't1', lastAttempt: now, lastUpdated: now));
+
+      final result =
+          await repository.getMasteryState('s1', 't1', subjectId: 'math');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.subjectId, 'math');
+      expect(repository.box.get('s1_t1')?.subjectId, 'math');
+    });
+
+    test('never-attempted topics are not weak in getWeakTopics or the snapshot',
+        () async {
+      final now = DateTime.now();
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 'untouched',
+          lastAttempt: now,
+          lastUpdated: now));
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 'struggling',
+          lastAttempt: now,
+          lastUpdated: now,
+          accuracy: 0.2,
+          totalAttempts: 5));
+
+      final weak = await repository.getWeakTopics('s1');
+      expect(weak.data!.map((s) => s.topicId), ['struggling']);
+
+      final snapshot = await repository.getMasterySnapshot('s1');
+      expect(snapshot.data!['weakTopics'], 1);
+    });
+
+    test('the snapshot age comes from the states, not the read clock',
+        () async {
+      final lastUpdate = DateTime(2025, 1, 2);
+      final olderAttempt = DateTime(2024, 12, 31);
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 't1',
+          lastAttempt: olderAttempt,
+          lastUpdated: lastUpdate,
+          totalAttempts: 2));
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 't2',
+          lastAttempt: DateTime(2024, 6, 1),
+          lastUpdated: DateTime(2024, 7, 1)));
+
+      final snapshot = await repository.getMasterySnapshot('s1');
+      expect(snapshot.data!['lastUpdated'], lastUpdate.toIso8601String());
+    });
   });
 
   group('MasteryStateRepository save-failure propagation', () {
@@ -470,13 +566,41 @@ void main() {
       expect(result.error, contains('disk full'));
     });
 
-    test('getMasteryState surfaces a failed write for a missing key', () async {
+    test('does not write on a read miss and returns a transient initial state',
+        () async {
       final repository = _FailingBoxMasteryStateRepository(
         getResult: Result.success(null),
         saveResult: Result.failure('Failed to put: disk full'),
       );
 
       final result = await repository.getMasteryState('s1', 't1');
+
+      // A miss must not save: if it did, the failing save would surface.
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.topicId, 't1');
+    });
+
+    test('backfills a missing subjectId from the caller', () async {
+      final repository = _FailingBoxMasteryStateRepository(
+        getResult: Result.success(_createState(subjectId: '')),
+        saveResult: Result.success(null),
+      );
+
+      final result =
+          await repository.getMasteryState('s1', 't1', subjectId: 'math');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.subjectId, 'math');
+    });
+
+    test('getMasteryState surfaces a failed backfill write', () async {
+      final repository = _FailingBoxMasteryStateRepository(
+        getResult: Result.success(_createState(subjectId: '')),
+        saveResult: Result.failure('Failed to put: disk full'),
+      );
+
+      final result =
+          await repository.getMasteryState('s1', 't1', subjectId: 'math');
 
       expect(result.isFailure, isTrue);
       expect(result.error, contains('disk full'));
