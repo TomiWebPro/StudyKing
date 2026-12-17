@@ -60,10 +60,11 @@ class _NonEncodableResultTool extends AgentTool {
 /// conversation history and current message seen on each call.
 class _FakeLlmService extends LlmService {
   final List<String> _scriptedResponses;
+  final String? failureMessage;
   final List<List<Map<String, String>>> historyCalls = [];
   final List<String> messageCalls = [];
 
-  _FakeLlmService(this._scriptedResponses)
+  _FakeLlmService(this._scriptedResponses, {this.failureMessage})
       : super(
           config: const LlmConfiguration(
             provider: LlmProvider.openRouter,
@@ -85,6 +86,10 @@ class _FakeLlmService extends LlmService {
   }) async {
     messageCalls.add(message);
     historyCalls.add(List<Map<String, String>>.from(history ?? []));
+    final failure = failureMessage;
+    if (failure != null) {
+      return Result.failure(failure);
+    }
     return Result.success(_scriptedResponses.removeAt(0));
   }
 }
@@ -866,7 +871,7 @@ void main() {
       expect(agentTask.tokensUsed, greaterThan(0));
     });
 
-    test('agent task is created with taskType even on LLM failure', () async {
+    test('agent task records taskType and completes on LLM success', () async {
       await Hive.openBox(HiveBoxNames.llmTasks);
       await Hive.box(HiveBoxNames.llmTasks).clear();
       final taskManager = LlmTaskManager();
@@ -890,15 +895,55 @@ void main() {
         taskManager: taskManager,
       );
 
-      await loop.run(
+      final response = await loop.run(
         userMessage: 'Tell me about photosynthesis.',
         studentId: 's1',
         systemPrompt: 'You are a tutor.',
         feature: 'mentor',
       );
 
-      final agentTask = taskManager.tasks.firstWhere((t) => t.feature == 'mentor');
+      expect(response.content, 'Here is a direct answer without tools.');
+      expect(response.error, isNull);
+
+      final agentTask =
+          taskManager.tasks.singleWhere((t) => t.isAggregatedParent);
       expect(agentTask.taskType, 'mentor');
+      expect(agentTask.status, LlmTaskStatus.done);
+    });
+
+    test('agent task is failed and the LLM error propagated on LLM failure',
+        () async {
+      await Hive.openBox(HiveBoxNames.llmTasks);
+      await Hive.box(HiveBoxNames.llmTasks).clear();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      addTearDown(() async {
+        await taskManager.persistenceComplete;
+        Hive.box(HiveBoxNames.llmTasks).clear();
+      });
+
+      final fakeLlm = _FakeLlmService(const [], failureMessage: 'boom');
+
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+        taskManager: taskManager,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Tell me about photosynthesis.',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        feature: 'mentor',
+      );
+
+      expect(response.error, 'boom');
+      final agentTask = taskManager.tasks.single;
+      expect(agentTask.taskType, 'mentor');
+      expect(agentTask.status, LlmTaskStatus.failed);
+      expect(agentTask.error, 'boom');
+      expect(agentTask.endTime, isNotNull);
     });
   });
 

@@ -229,7 +229,10 @@ void main() {
           ),
         ];
         final csv = SessionExportService.sessionsToCSV(sessions);
-        expect(csv, contains(''));
+        final dataRow = csv.trimRight().split('\n').last.split(',');
+        expect(dataRow, hasLength(greaterThanOrEqualTo(11)));
+        expect(dataRow.first, isEmpty, reason: 'empty id stays an empty field');
+        expect(dataRow[1], 'student-1');
       });
 
       test('CSV-escapes quotes in fields', () {
@@ -417,7 +420,8 @@ void main() {
         expect(file.isFailure, isTrue);
       });
 
-      test('returns failure when filename is empty', () async {
+      test('writes a hidden .csv file when filename is empty (no validation)',
+          () async {
         final dir = await Directory.systemTemp.createTemp('csv_empty_name_');
         try {
           final sessions = [
@@ -427,7 +431,13 @@ void main() {
             sessions, '',
             directory: dir,
           );
-          expect(file.data, isNotNull);
+          // writeCSVFile does not validate the filename: an empty name maps
+          // to a hidden "<dir>/.csv". Assert that concrete behavior instead
+          // of the old vacuous `file.data != null`.
+          expect(file.isSuccess, isTrue);
+          expect(file.data!.path, '${dir.path}/.csv');
+          expect(file.data!.existsSync(), isTrue);
+          expect(await file.data!.readAsString(), contains('Session ID'));
         } finally {
           await dir.delete(recursive: true);
         }

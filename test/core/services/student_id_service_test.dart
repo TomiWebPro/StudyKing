@@ -1,20 +1,27 @@
 import 'dart:io';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 
 void main() {
   group('StudentIdService singleton', () {
-    test('creates distinct instances (singleton via provider)', () {
-      final a = StudentIdService();
-      final b = StudentIdService();
-      expect(a, isA<StudentIdService>());
-      expect(b, isA<StudentIdService>());
-      expect(identical(a, b), isFalse);
+    test('provider exposes the shared singleton', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      expect(
+        identical(
+          container.read(studentIdServiceProvider),
+          StudentIdService.shared,
+        ),
+        isTrue,
+      );
     });
   });
 
@@ -216,21 +223,57 @@ void main() {
   });
 
   group('Providers', () {
-    test('studentIdServiceProvider creates a singleton', () {
-      final service = StudentIdService();
-      expect(service, isNotNull);
+    test('studentIdServiceProvider keeps returning the shared instance', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final first = container.read(studentIdServiceProvider);
+      final second = container.read(studentIdServiceProvider);
+
+      expect(identical(first, second), isTrue);
+      expect(identical(first, StudentIdService.shared), isTrue);
     });
 
-    test('studentIdValueProvider is not null', () {
-      final provider = studentIdValueProvider;
-      expect(provider, isNotNull);
+    test('studentIdProvider inits the service and resolves its id', () async {
+      final service = _FakeStudentIdService('student-42');
+      final container = ProviderContainer(
+        overrides: [studentIdServiceProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      expect(await container.read(studentIdProvider.future), 'student-42');
+      expect(service.initCalls, 1,
+          reason: 'the provider must init the service before reading the id');
     });
 
-    test('studentIdProvider is not null', () {
-      final provider = studentIdProvider;
-      expect(provider, isNotNull);
+    test('studentIdValueProvider is empty until the id future resolves',
+        () async {
+      final service = _FakeStudentIdService('student-7');
+      final container = ProviderContainer(
+        overrides: [studentIdServiceProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      expect(container.read(studentIdValueProvider), '');
+      await container.read(studentIdProvider.future);
+      expect(container.read(studentIdValueProvider), 'student-7');
     });
   });
+}
+
+class _FakeStudentIdService extends StudentIdService {
+  _FakeStudentIdService(this._id);
+
+  final String _id;
+  int initCalls = 0;
+
+  @override
+  Future<void> init() async {
+    initCalls++;
+  }
+
+  @override
+  Result<String> getStudentId() => Result.success(_id);
 }
 
 class _FixedClock implements Clock {
