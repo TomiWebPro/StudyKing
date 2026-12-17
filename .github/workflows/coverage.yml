@@ -37,6 +37,19 @@ jobs:
       - name: Run tests with coverage
         run: flutter test --coverage --file-reporter json:test-results.json
 
+      # Fails when a test block asserts nothing behavioural: the vacuous-block
+      # count is compared against the shrink-only baseline in
+      # scripts/test_assertion_baseline.json (#2683).
+      - name: Check vacuous test assertions
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check_test_assertions.py
+
+      # The Codecov upload alone never fails a PR; this parses the same lcov
+      # against the shrink-only floor in scripts/coverage_floor.json (#2202).
+      - name: Check coverage floor
+        if: ${{ !cancelled() && hashFiles('coverage/lcov.info') != '' }}
+        run: python3 scripts/check_coverage_floor.py
+
       # --base strips the checkout path so test classnames are stable
       # across runners/runs (needed for flake detection on Codecov).
       - name: Convert test results to JUnit XML

@@ -1932,10 +1932,21 @@ void main() {
       final observer = TestNavigatorObserver();
       await _pumpAndSwitchToTimer(tester, const FocusTimerScreen(), navigatorObserver: observer);
 
+      // The FocusTimerScreen itself is the root route and can never pop, so
+      // a bare handlePopRoute() proves nothing. Push a real route on top and
+      // assert the system back gesture actually pops it.
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator).first);
+      navigator.push(MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('pushed route')),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('pushed route'), findsOneWidget);
+
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
 
-      expect(observer.poppedRoutes, isEmpty);
+      expect(observer.poppedRoutes, hasLength(1));
+      expect(find.text('pushed route'), findsNothing);
     });
   });
 
