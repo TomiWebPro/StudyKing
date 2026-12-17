@@ -6,9 +6,11 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/progress_export_service.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
@@ -20,6 +22,21 @@ import 'package:studyking/features/practice/data/repositories/question_evaluatio
 import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
+
+/// Captures the [ShareParams] the export service hands to share_plus.
+class _CapturingSharePlatform extends SharePlatform {
+  final calls = <ShareParams>[];
+
+  /// What the platform reports for each share; tests override it to
+  /// simulate a dismissed sheet or a platform that cannot report.
+  ShareResultStatus status = ShareResultStatus.success;
+
+  @override
+  Future<ShareResult> share(ShareParams params) async {
+    calls.add(params);
+    return ShareResult('shared', status);
+  }
+}
 
 class _FakeMasteryGraphService implements MasteryGraphService {
   List<MasteryState> states = [];
@@ -78,7 +95,7 @@ class _FakeMasteryGraphService implements MasteryGraphService {
   Future<Result<Map<String, dynamic>>> getMasterySnapshot(String studentId) async => Result.success({});
 
   @override
-  Future<Result<void>> migrateLegacyQuestion({required String questionId, String? markscheme, String? correctAnswer, List<String>? options, String? explanation}) async =>
+  Future<Result<void>> migrateLegacyQuestion({required String questionId, String? markscheme, String? correctAnswer, String? explanation}) async =>
       Result.success(null);
 
   @override
@@ -278,7 +295,7 @@ class _FailingMasteryGraphService implements MasteryGraphService {
   Future<Result<Map<String, dynamic>>> getMasterySnapshot(String studentId) async => Result.success({});
 
   @override
-  Future<Result<void>> migrateLegacyQuestion({required String questionId, String? markscheme, String? correctAnswer, List<String>? options, String? explanation}) async => Result.success(null);
+  Future<Result<void>> migrateLegacyQuestion({required String questionId, String? markscheme, String? correctAnswer, String? explanation}) async => Result.success(null);
 
   @override
   Future<Result<void>> saveEvaluation(QuestionEvaluation evaluation) async => Result.success(null);
@@ -399,7 +416,33 @@ List<String> _extractPdfStrings(List<int> pdfBytes) {
   return strings;
 }
 
+/// Collects the Unicode code points registered in the PDF's ToUnicode
+/// CMaps. A rune drawn through an embedded TrueType font appears here;
+/// a placeholder box (unsupported rune, no fallback) emits no text at
+/// all, so it never does.
+Set<int> _extractToUnicodeCodepoints(List<int> pdfBytes) {
+  final raw = latin1.decode(pdfBytes);
+  final codepoints = <int>{};
+  final streamRegex = RegExp(r'stream\r?\n(.*?)\r?\nendstream', dotAll: true);
+  for (final match in streamRegex.allMatches(raw)) {
+    String content;
+    try {
+      content = latin1.decode(zlib.decode(latin1.encode(match.group(1)!)));
+    } catch (e) {
+      // Non-deflated streams (metadata, font binaries) carry no CMap.
+      continue;
+    }
+    if (!content.contains('beginbfchar')) continue;
+    for (final m
+        in RegExp(r'<([0-9A-Fa-f]{4})>\s*<([0-9A-Fa-f]+)>').allMatches(content)) {
+      codepoints.add(int.parse(m.group(2)!, radix: 16));
+    }
+  }
+  return codepoints;
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   group('ProgressExportService', () {
     late _FakeStudyProgressTracker mockTracker;
     late _FakeMasteryGraphService mockMastery;
@@ -407,14 +450,21 @@ void main() {
     late ProgressExportService service;
     late AppLocalizations l10n;
     late AppLocalizations esL10n;
+    late _CapturingSharePlatform sharePlatform;
 
     setUpAll(() async {
       await initializeDateFormatting();
       l10n = await AppLocalizations.delegate.load(const Locale('en'));
       esL10n = await AppLocalizations.delegate.load(const Locale('es'));
+      // SharePlus binds to the platform on first use; install the capturing
+      // fake before any test shares.
+      sharePlatform = _CapturingSharePlatform();
+      SharePlatform.instance = sharePlatform;
     });
 
     setUp(() {
+      sharePlatform.calls.clear();
+      sharePlatform.status = ShareResultStatus.success;
       mockTracker = _FakeStudyProgressTracker();
       mockMastery = _FakeMasteryGraphService();
       mockAttemptRepo = _FakeAttemptRepository();
@@ -436,6 +486,23 @@ void main() {
         expect(csv.isSuccess, isTrue);
         expect(csv.data, contains('Overall Statistics'));
         expect(csv.data, contains('10'));
+      });
+
+      test('partial overall stats map still produces a CSV with zeros',
+          () async {
+        // Regression (#2491): an unguarded `as num` cast on
+        // totalStudyTimeHours aborted the whole CSV export when the
+        // overall-stats map was missing keys.
+        mockTracker.overallStats = {};
+        final csv = await service.exportComprehensiveCSV('student1');
+        expect(csv.isSuccess, isTrue);
+        final lines = csv.data!.split('\n');
+        final headerIndex =
+            lines.indexWhere((line) => line.startsWith('Total Attempts,'));
+        expect(headerIndex, isNot(-1));
+        final statsRow = lines[headerIndex + 1].split(',');
+        expect(statsRow[3], '0.0'); // Avg Time (s)
+        expect(statsRow[4], '0.0'); // Total Hours
       });
 
       test('weekly trend section labels rows with the ISO week number, not the month', () async {
@@ -501,6 +568,75 @@ void main() {
       });
     });
 
+    group('CSV share encoding (#2406)', () {
+      test('shareComprehensiveCSV emits UTF-8 with exactly one BOM',
+          () async {
+        mockTracker.overallStats = {
+          'totalAttempts': 1, 'correctAttempts': 1, 'accuracy': 1.0,
+          'avgTimePerQuestion': 5.0, 'totalStudyTimeHours': 0.1,
+          'weeklyActivity': 1, 'dailyActivity': 1, 'topicsStudied': 1,
+        };
+        mockTracker.badges = [
+          {
+            'name': 'Primera pregunta',
+            'description': '¡Respondió su primera pregunta!',
+            'unlockedAt': '2026-01-01',
+          },
+        ];
+
+        final result =
+            await service.shareComprehensiveCSV('student1', 'progress', l10n);
+
+        expect(result.isSuccess, isTrue);
+        final bytes =
+            await sharePlatform.calls.single.files!.single.readAsBytes();
+        expect(bytes.take(3).toList(), [0xEF, 0xBB, 0xBF]);
+        expect(bytes.skip(3).take(3).toList(),
+            isNot(equals([0xEF, 0xBB, 0xBF])));
+        final decoded = utf8.decode(bytes.sublist(3));
+        expect(decoded, isNot(startsWith('\uFEFF')));
+        expect(decoded, contains('¡Respondió su primera pregunta!'));
+      });
+
+      test('shareComprehensiveJSON stays BOM-free', () async {
+        final result =
+            await service.shareComprehensiveJSON('student1', 'progress', l10n);
+
+        expect(result.isSuccess, isTrue);
+        final bytes =
+            await sharePlatform.calls.single.files!.single.readAsBytes();
+        expect(bytes.take(3).toList(), isNot(equals([0xEF, 0xBB, 0xBF])));
+        expect(bytes.first, '{'.codeUnitAt(0));
+      });
+
+      test('a dismissed share sheet is reported as dismissed (#1334)',
+          () async {
+        sharePlatform.status = ShareResultStatus.dismissed;
+
+        final result =
+            await service.shareComprehensiveJSON('student1', 'progress', l10n);
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ShareOutcome.dismissed);
+      });
+
+      test('an unavailable share result is surfaced distinctly (#1334)',
+          () async {
+        mockTracker.overallStats = {
+          'totalAttempts': 1, 'correctAttempts': 1, 'accuracy': 1.0,
+          'avgTimePerQuestion': 5.0, 'totalStudyTimeHours': 0.1,
+          'weeklyActivity': 1, 'dailyActivity': 1, 'topicsStudied': 1,
+        };
+        sharePlatform.status = ShareResultStatus.unavailable;
+
+        final result =
+            await service.shareComprehensiveCSV('student1', 'progress', l10n);
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ShareOutcome.unavailable);
+      });
+    });
+
     group('exportComprehensivePDF', () {
       test('returns non-empty bytes', () async {
         mockTracker.overallStats = {
@@ -511,6 +647,40 @@ void main() {
         final bytes = await service.exportComprehensivePDF("student1", l10n);
         expect(bytes.isSuccess, isTrue);
         expect(bytes.data, isNotEmpty);
+      });
+
+      // #2000: non-Latin topic and badge text must be drawn as text
+      // instead of silently becoming placeholder boxes.
+      test('renders non-Latin topic and badge text as text', () async {
+        const topicId = '数学';
+        const badgeName = '金牌';
+        const badgeDescription = '化学';
+        mockTracker.overallStats = {
+          'totalAttempts': 10, 'correctAttempts': 7, 'accuracy': 0.7,
+          'avgTimePerQuestion': 30.0, 'totalStudyTimeHours': 5.0,
+          'weeklyActivity': 3, 'dailyActivity': 1, 'topicsStudied': 2,
+        };
+        mockTracker.badges = [
+          {
+            'name': badgeName,
+            'description': badgeDescription,
+            'unlockedAt': '2026-01-01',
+          },
+        ];
+        mockMastery.states = [
+          MasteryState.initial(studentId: 'student1', topicId: topicId),
+        ];
+
+        final bytes = await service.exportComprehensivePDF('student1', l10n);
+        expect(bytes.isSuccess, isTrue);
+        final rendered = _extractToUnicodeCodepoints(bytes.data!);
+        for (final rune in '$topicId$badgeName$badgeDescription'.runes) {
+          expect(
+            rendered,
+            contains(rune),
+            reason: 'U+${rune.toRadixString(16).toUpperCase()} was not drawn',
+          );
+        }
       });
 
       test('avg time per question uses the locale decimal separator',

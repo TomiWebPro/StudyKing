@@ -18,6 +18,7 @@ import 'package:studyking/features/ingestion/data/repositories/source_repository
 import 'package:studyking/features/ingestion/presentation/upload_screen.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
+import 'package:studyking/features/questions/services/question_validator.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
@@ -103,6 +104,7 @@ class _FakeContentPipeline extends ContentPipeline {
   SourceType? lastSourceType;
   bool fetchAndScrapeUrlCalled = false;
   String? lastFetchUrl;
+  bool? lastGenerateSlideDecks;
   bool fetchAndScrapeReturnsSuccess = true;
   String? fetchAndScrapeContent;
   bool processUploadShouldThrow = false;
@@ -156,17 +158,19 @@ class _FakeContentPipeline extends ContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
-    QuestionValidator? validator,
+    QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     if (processUploadShouldThrow) {
       throw Exception('Network error');
     }
     processUploadCalled = true;
     processFullPipelineCalled = true;
+    lastGenerateSlideDecks = generateSlideDecks;
     lastTitle = title;
     lastContent = content;
     lastSourceType = type;
@@ -228,13 +232,125 @@ class _FailingPipeline extends _FakeContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
-    QuestionValidator? validator,
+    QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     return Result.failure('Upload failed: server error');
+  }
+}
+
+/// Pipeline fake that fails both entry points with a configurable raw
+/// error, so tests can assert the screen maps it to a friendly message
+/// (#944) instead of rendering the raw text.
+class _ErrorPipeline extends _FakeContentPipeline {
+  final String errorToReturn;
+
+  _ErrorPipeline(this.errorToReturn);
+
+  @override
+  Future<Result<Source>> processUpload({
+    required String title,
+    required String content,
+    required SourceType type,
+    required String studentId,
+    String subjectId = '',
+    String topicId = '',
+    String syllabusId = '',
+    String sourceUrl = '',
+    String language = '',
+  }) async {
+    processUploadCalled = true;
+    return Result.failure(errorToReturn);
+  }
+
+  @override
+  Future<Result<Source>> processFullPipeline({
+    required String title,
+    required String content,
+    required SourceType type,
+    required String studentId,
+    required String classificationModelId,
+    required String summarizationModelId,
+    required String generationModelId,
+    String subjectId = '',
+    String topicId = '',
+    String syllabusId = '',
+    String sourceUrl = '',
+    String language = '',
+    List<String> possibleTopics = const [],
+    bool generateQuestions = false,
+    bool generateLessons = false,
+    bool generateSlideDecks = false,
+    bool generateFlashcards = false,
+    QuestionDataValidator? validator,
+    List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
+    ProcessingProgressCallback? onProgress,
+    String? existingSourceId,
+    List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
+  }) async {
+    processUploadCalled = true;
+    return Result.failure(errorToReturn);
+  }
+}
+
+/// Pipeline that reports progress and then blocks until its run is
+/// cancelled, returning the cancellation failure the real pipeline produces
+/// (#2538, #484).
+class _CancellablePipeline extends _FakeContentPipeline {
+  final Completer<void> cancelled = Completer<void>();
+  bool cancelCalled = false;
+
+  void _recordCancel() {
+    cancelCalled = true;
+    if (!cancelled.isCompleted) cancelled.complete();
+  }
+
+  @override
+  void cancel() {
+    _recordCancel();
+  }
+
+  @override
+  void cancelRun(PipelineCancelToken token) {
+    token.cancel();
+    _recordCancel();
+  }
+
+  @override
+  Future<Result<Source>> processFullPipeline({
+    required String title,
+    required String content,
+    required SourceType type,
+    required String studentId,
+    required String classificationModelId,
+    required String summarizationModelId,
+    required String generationModelId,
+    String subjectId = '',
+    String topicId = '',
+    String syllabusId = '',
+    String sourceUrl = '',
+    String language = '',
+    List<String> possibleTopics = const [],
+    bool generateQuestions = false,
+    bool generateLessons = false,
+    bool generateSlideDecks = false,
+    bool generateFlashcards = false,
+    QuestionDataValidator? validator,
+    List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
+    ProcessingProgressCallback? onProgress,
+    String? existingSourceId,
+    List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
+  }) async {
+    processFullPipelineCalled = true;
+    onProgress?.call(ProcessingStatus.summarizing, 'Summarizing');
+    await cancelled.future;
+    return Result.failure('Pipeline cancelled');
   }
 }
 
@@ -283,14 +399,71 @@ class _DelayedPipeline extends _FakeContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
-    QuestionValidator? validator,
+    QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     processUploadCalled = true;
     await completer.future;
+    return Result.success(Source(
+      id: existingSourceId ?? 'src_test',
+      title: title,
+      type: type,
+      content: content,
+      studentId: studentId,
+    ));
+  }
+}
+
+/// Pipeline fake that emits the post-validation status sequence the real
+/// pipeline produces (#938) — validating, then lesson/flashcard stages
+/// reusing earlier statuses, then completed — pausing on a [Completer] gate
+/// after each emission so tests can read the progress bar between stages.
+class _StagedProgressPipeline extends _FakeContentPipeline {
+  final List<Completer<void>> gates =
+      List.generate(4, (_) => Completer<void>());
+
+  static const _stages = <(ProcessingStatus, String)>[
+    (ProcessingStatus.validating, 'Validating questions'),
+    (ProcessingStatus.generatingQuestions, 'Generating lesson'),
+    (ProcessingStatus.generatingFlashcards, 'Generating flashcards'),
+    (ProcessingStatus.completed, 'Complete'),
+  ];
+
+  @override
+  Future<Result<Source>> processFullPipeline({
+    required String title,
+    required String content,
+    required SourceType type,
+    required String studentId,
+    required String classificationModelId,
+    required String summarizationModelId,
+    required String generationModelId,
+    String subjectId = '',
+    String topicId = '',
+    String syllabusId = '',
+    String sourceUrl = '',
+    String language = '',
+    List<String> possibleTopics = const [],
+    bool generateQuestions = false,
+    bool generateLessons = false,
+    bool generateSlideDecks = false,
+    bool generateFlashcards = false,
+    QuestionDataValidator? validator,
+    List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
+    ProcessingProgressCallback? onProgress,
+    String? existingSourceId,
+    List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
+  }) async {
+    processUploadCalled = true;
+    for (var i = 0; i < _stages.length; i++) {
+      onProgress?.call(_stages[i].$1, _stages[i].$2);
+      await gates[i].future;
+    }
     return Result.success(Source(
       id: existingSourceId ?? 'src_test',
       title: title,
@@ -305,6 +478,19 @@ class _ThrowingFetchPipeline extends _FakeContentPipeline {
   @override
   Future<Result<String>> fetchAndScrapeUrl(String url) async {
     throw Exception('Network error');
+  }
+}
+
+/// Pipeline fake whose URL fetch stays in flight until the test completes it,
+/// so a response can arrive after the student changed the input (#2235).
+class _PendingFetchPipeline extends _FakeContentPipeline {
+  final pending = Completer<Result<String>>();
+
+  @override
+  Future<Result<String>> fetchAndScrapeUrl(String url) {
+    fetchAndScrapeUrlCalled = true;
+    lastFetchUrl = url;
+    return pending.future;
   }
 }
 
@@ -345,6 +531,18 @@ class _DelayedBulkService extends BulkIngestionService {
     enqueueCallCount++;
     return pending.future;
   }
+}
+
+/// Service fake exposing a fixed job list (e.g. a cancelled job restored
+/// from persistence) without running any pipeline work.
+class _FixedJobsBulkService extends BulkIngestionService {
+  _FixedJobsBulkService(this._fixedJobs)
+      : super(pipeline: _FakeContentPipeline(), idleExecutor: _SyncIdleExecutor());
+
+  final List<BulkIngestionJob> _fixedJobs;
+
+  @override
+  List<BulkIngestionJob> get jobs => List.unmodifiable(_fixedJobs);
 }
 
 /// A [FilePickerPlatform] fake that returns a configurable number of files.
@@ -436,12 +634,14 @@ Widget _buildWidget({
   TestNavigatorObserver? navigatorObserver,
   _Subjects? subjects,
   String? preselectedSubjectId,
+  List<Override> overrides = const [],
 }) {
   return ProviderScope(
     overrides: [
       if (subjects != null) subjectRepositoryProvider.overrideWithValue(subjects),
       whisperAsrEngineProvider.overrideWithValue(NoopAsrEngine()),
       ocrModeProvider.overrideWith((ref) => OcrMode.hybrid),
+      ...overrides,
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -491,6 +691,102 @@ void main() {
         ]);
       });
     }
+
+    testWidgets(
+        'failed subject read shows an error, preserves preselection, '
+        'and offers retry (#1847)', (tester) async {
+      final repo = _Subjects();
+      await tester.pumpWidget(_buildWidget(
+        subjects: repo,
+        preselectedSubjectId: 's1',
+      ));
+      await tester.pump();
+
+      repo.response.complete(Result.failure('Hive read failed'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      // Inline error + retry, not a silent empty picker.
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      // Preselection preserved (not reset to None).
+      final dropdown =
+          tester.widget<DropdownButton<String>>(find.byType(DropdownButton<String>).first);
+      expect(dropdown.value, 's1');
+    });
+  });
+
+  group('UploadScreen - snackbar action after leaving (#1695)', () {
+    testWidgets(
+        'tapping the success action after leaving the screen does not '
+        'throw and navigates', (tester) async {
+      final pipeline = _FakeContentPipeline();
+      final subjects = _Subjects()
+        ..response.complete(Result.success(<Subject>[]));
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          subjectRepositoryProvider.overrideWithValue(subjects),
+          whisperAsrEngineProvider.overrideWithValue(NoopAsrEngine()),
+          ocrModeProvider.overrideWith((ref) => OcrMode.hybrid),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          routes: {
+            '/content-library': (_) => const Scaffold(
+                  body: Center(child: Text('LibraryDestination')),
+                ),
+          },
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => Navigator.push<void>(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => UploadScreen(
+                      pipeline: pipeline,
+                      fixedModelId: 'test-model',
+                      fixedStudentId: 'test-student',
+                    ),
+                  ),
+                ),
+                child: const Text('open-upload'),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open-upload'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.enterText(find.byType(TextField).first, 'Title');
+      await tester.pump();
+      await tester.enterText(find.byType(TextField).last, 'Content');
+      await tester.pump();
+      final uploadButton =
+          find.widgetWithText(FilledButton, 'Upload & Analyze');
+      await tester.ensureVisible(uploadButton);
+      await tester.pump();
+      await tester.tap(uploadButton);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.text('Content Library'), findsOneWidget);
+
+      // Leave the upload screen while the snackbar is still showing.
+      Navigator.of(tester.element(find.byType(UploadScreen))).pop();
+      await tester.pumpAndSettle();
+      expect(find.byType(UploadScreen), findsNothing);
+
+      // The delayed action must not use the defunct State context.
+      await tester.tap(find.text('Content Library'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('LibraryDestination'), findsOneWidget);
+    });
   });
 
   group('UploadScreen', () {
@@ -669,6 +965,33 @@ void main() {
         expect(pipeline.lastTitle, 'Saved Notes');
       });
 
+      testWidgets('Save Only failure is surfaced, never a success state',
+          (tester) async {
+        // The plain processUpload branch (Save Only) has its own failure
+        // handler: it must show the friendly error and no success banner.
+        final pipeline = _ErrorPipeline('TimeoutException: request timed out');
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Saved Notes');
+        await tester.pump();
+        final contentFields = find.byType(TextField);
+        await tester.enterText(contentFields.last, 'Content to save only');
+        await tester.pump();
+
+        final saveOnlyButton =
+            find.widgetWithText(OutlinedButton, 'Save Only');
+        await tester.ensureVisible(saveOnlyButton);
+        await tester.pump();
+        await tester.tap(saveOnlyButton);
+        await tester.pumpAndSettle();
+
+        expect(pipeline.processUploadCalled, isTrue);
+        expect(find.textContaining('The AI service timed out'), findsOneWidget);
+        expect(find.text('Content uploaded successfully!'), findsNothing);
+      });
+
       testWidgets('shows success message after successful upload',
           (tester) async {
         final pipeline = _FakeContentPipeline();
@@ -680,7 +1003,37 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
 
-        expect(find.text('Content uploaded successfully!'), findsOneWidget);
+        expect(find.text('Content uploaded successfully!'), findsWidgets);
+      });
+
+      // #1317: the success banner was reset in the same synchronous
+      // continuation that set it, so no frame ever rendered it.
+      testWidgets('success banner survives after the snackbars are gone (#1317)',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await enterTextAndSubmit(tester, title: 'Title', content: 'Content');
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        // The transient snackbar and the in-page banner both show it.
+        expect(find.text('Content uploaded successfully!'), findsWidgets);
+
+        // Dismiss the snackbars: only the in-page banner may remain.
+        tester
+            .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+            .clearSnackBars();
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Content uploaded successfully!'),
+          findsOneWidget,
+          reason: 'the success banner must stay after the snackbar expires',
+        );
+        expect(find.byIcon(Icons.check_circle), findsOneWidget);
       });
 
       testWidgets('shows error display container when pipeline fails',
@@ -693,6 +1046,94 @@ void main() {
 
         expect(find.textContaining('Upload failed'), findsOneWidget);
         expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      });
+
+      // #944: a duplicate-upload failure must show the friendly localized
+      // message naming the existing title, never the raw
+      // `DUPLICATE:<id>:<title>` code.
+      testWidgets('duplicate upload shows friendly message, not raw code',
+          (tester) async {
+        await tester.pumpWidget(_buildWidget(
+            pipeline: _ErrorPipeline('DUPLICATE:src_1734:Chapter 5')));
+        await tester.pump();
+
+        await enterTextAndSubmit(tester, title: 'Title', content: 'Content');
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining(
+              'already uploaded as "Chapter 5"'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('DUPLICATE'), findsNothing);
+        expect(find.textContaining('src_1734'), findsNothing);
+      });
+
+      // #944: the plain-upload branch maps raw pipeline errors through
+      // `userFriendlyError` too (timeout here), not just duplicates.
+      testWidgets('plain upload failure shows friendly timeout message',
+          (tester) async {
+        await tester.pumpWidget(_buildWidget(
+            pipeline: _ErrorPipeline('TimeoutException: request timed out')));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Title');
+        await tester.enterText(find.byType(TextField).last, 'Content');
+        await tester.pump();
+
+        // Turn off the generate toggles so submission takes the plain
+        // processUpload branch.
+        await tester.ensureVisible(
+            find.text('Generate questions from this content'));
+        await tester.tap(find.text('Generate questions from this content'));
+        await tester.ensureVisible(
+            find.text('Generate flashcards from content'));
+        await tester.tap(find.text('Generate flashcards from content'));
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining('The AI service timed out'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('TimeoutException'), findsNothing);
+      });
+
+      // #2741: the slide-deck toggle must reach processFullPipeline.
+      testWidgets('slide-deck toggle forwards generateSlideDecks',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Test Title');
+        await tester.enterText(find.byType(TextField).last, 'Test Content');
+        await tester.pump();
+
+        final slideDeckToggle =
+            find.text('Generate slide deck from this content');
+        expect(slideDeckToggle, findsOneWidget);
+        await tester.ensureVisible(slideDeckToggle);
+        await tester.pump();
+        await tester.tap(slideDeckToggle);
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pumpAndSettle();
+
+        expect(pipeline.processFullPipelineCalled, isTrue);
+        expect(pipeline.lastGenerateSlideDecks, isTrue);
       });
 
       testWidgets('shows uploading state with spinner', (tester) async {
@@ -720,7 +1161,98 @@ void main() {
         pipeline.completer.complete();
         await tester.pump();
 
-        expect(find.text('Content uploaded successfully!'), findsOneWidget);
+        expect(find.text('Content uploaded successfully!'), findsWidgets);
+      });
+
+      testWidgets(
+          'cancelling an upload shows no upload-failed banner (#2538)',
+          (tester) async {
+        final pipeline = _CancellablePipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Test Title');
+        await tester.pump();
+        await tester.enterText(find.byType(TextField).last, 'Test Content');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+        await tester.pump();
+
+        // Progress was reported, so the card with Cancel is on screen.
+        expect(find.text('Cancel'), findsOneWidget);
+
+        await tester.ensureVisible(find.text('Cancel'));
+        await tester.pump();
+        await tester.tap(find.text('Cancel'));
+        await tester.pump();
+        await tester.pump();
+
+        expect(pipeline.cancelCalled, isTrue);
+        // The pipeline's cancellation failure must not render as an error.
+        expect(find.textContaining('Upload failed'), findsNothing);
+        expect(find.textContaining('Pipeline cancelled'), findsNothing);
+      });
+
+      testWidgets(
+          'progress never goes backwards after validation (#938)',
+          (tester) async {
+        final pipeline = _StagedProgressPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Test Title');
+        await tester.pump();
+        final contentFields = find.byType(TextField);
+        await tester.enterText(contentFields.last, 'Test Content');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+
+        double? progressBarValue() {
+          final bars = find.byType(LinearProgressIndicator);
+          if (bars.evaluate().isEmpty) return null;
+          return tester.widget<LinearProgressIndicator>(bars).value;
+        }
+
+        final observed = <double>[];
+        for (var i = 0; i < pipeline.gates.length; i++) {
+          await tester.pump();
+          final value = progressBarValue();
+          expect(value, isNotNull,
+              reason: 'progress bar must be visible at stage $i');
+          observed.add(value!);
+          if (i < pipeline.gates.length - 1) {
+            pipeline.gates[i].complete();
+          }
+        }
+
+        for (var i = 1; i < observed.length; i++) {
+          expect(observed[i], greaterThanOrEqualTo(observed[i - 1]),
+              reason: 'progress went backwards between stage ${i - 1} and '
+                  '$i: $observed (validating must not be followed by a '
+                  'drop when lesson/flashcard stages reuse earlier '
+                  'statuses)');
+        }
+        expect(observed.last, 1.0,
+            reason: 'completed stage must show full progress');
+
+        pipeline.gates.last.complete();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('Content uploaded successfully!'), findsWidgets);
       });
     });
 
@@ -821,6 +1353,62 @@ void main() {
           debugPrint = original;
         }
       });
+
+      testWidgets(
+          'ignores a late fetch response after switching mode and typing',
+          (tester) async {
+        final pipeline = _PendingFetchPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+        await enterTextInLastField(tester, 'https://example.com/notes');
+
+        await tester.tap(find.text('Fetch & Scrape'));
+        await tester.pump();
+
+        // While the fetch is in flight the student switches to paste mode
+        // and types their own text.
+        await tester.tap(find.text('Paste Text'));
+        await tester.pump();
+        await enterTextInLastField(tester, 'typed while fetching');
+
+        // The slow response now arrives: it must not clobber the typed text.
+        pipeline.pending.complete(Result.success('Fetched content'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(find.text('typed while fetching'), findsOneWidget);
+        expect(find.text('Fetched content'), findsNothing);
+        expect(find.text('URL content fetched successfully'), findsNothing);
+      });
+
+      testWidgets('disables Fetch & Scrape while a fetch is in flight',
+          (tester) async {
+        final pipeline = _PendingFetchPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+        await enterTextInLastField(tester, 'https://example.com/notes');
+
+        await tester.tap(find.text('Fetch & Scrape'));
+        await tester.pump();
+
+        TextButton fetchButton() => tester.widget<TextButton>(
+            find.widgetWithText(TextButton, 'Fetch & Scrape'));
+        expect(fetchButton().onPressed, isNull);
+
+        pipeline.pending.complete(Result.success('Fetched content'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(fetchButton().onPressed, isNotNull);
+      });
     });
 
     group('subject loading', () {
@@ -862,6 +1450,56 @@ void main() {
         expect(pipeline.processUploadCalled, isTrue);
         expect(pipeline.lastTitle, 'Web Notes');
         expect(pipeline.lastContent, 'https://example.com/article');
+      });
+
+      testWidgets(
+          'picking a file after a URL submits the file with an empty sourceUrl',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+        final previousPlatform = FilePickerPlatform.instance;
+        FilePickerPlatform.instance = _FakeMultiFilePicker(1);
+        addTearDown(() => FilePickerPlatform.instance = previousPlatform);
+
+        await tester.pumpWidget(_buildWidget(
+          pipeline: pipeline,
+          // Force the legacy single-file path: the background bulk service
+          // would enqueue the file without ever building a sourceUrl.
+          overrides: [
+            bulkIngestionServiceProvider.overrideWith(
+              (ref) => throw StateError('bulk service disabled in this test'),
+            ),
+          ],
+        ));
+        await tester.pump();
+
+        // Enter URL mode with a URL, then pick a file.
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+        await tester.enterText(find.byType(TextField).first, 'Web Notes');
+        await tester.pump();
+        await enterTextInLastField(tester, 'https://example.com/stale');
+        await tester.pump();
+
+        await tester.ensureVisible(find.text('File'));
+        await tester.pump();
+        await tester.tap(find.text('File'));
+        await tester.pumpAndSettle();
+
+        // URL mode is cleared, so its hidden field is gone.
+        expect(find.text('https://example.com/stale'), findsNothing);
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+
+        expect(pipeline.processUploadCalled, isTrue);
+        // The picked file is the submitted content and the stale URL is not
+        // attached as its sourceUrl.
+        expect(pipeline.lastContent, 'file:///test/file_0.pdf');
+        expect(pipeline.lastSourceUrl, '');
       });
     });
 
@@ -1364,6 +2002,34 @@ void main() {
 
         expect(find.text('Background Queue'), findsOneWidget);
         expect(find.text('provider-job.pdf'), findsOneWidget);
+      });
+
+      testWidgets('cancelled job renders cancel icon, not pending (#2812)',
+          (tester) async {
+        final cancelledJob = BulkIngestionJob(
+          id: 'job-cancelled',
+          fileName: 'cancelled.pdf',
+          title: 'Cancelled',
+          filePath: '/test/cancelled.pdf',
+          sourceType: SourceType.pdf,
+          studentId: 'test-student',
+          classificationModelId: 'test-model',
+          summarizationModelId: 'test-model',
+          generationModelId: 'test-model',
+        )..status = BulkJobStatus.cancelled;
+        final bulkService = _FixedJobsBulkService([cancelledJob]);
+
+        await tester.pumpWidget(
+            _buildWidgetWithBulkService(bulkService: bulkService));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Background Queue'), findsOneWidget);
+        expect(find.text('cancelled.pdf'), findsOneWidget);
+        expect(find.byIcon(Icons.cancel), findsOneWidget);
+        expect(find.byIcon(Icons.schedule), findsNothing);
+        expect(find.text('Cancel'), findsNothing);
+        expect(find.text('Retry'), findsNothing);
+        expect(find.byIcon(Icons.close), findsNothing);
       });
     });
   });

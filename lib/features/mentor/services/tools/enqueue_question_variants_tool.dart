@@ -85,9 +85,12 @@ class EnqueueQuestionVariantsTool extends PrepTool {
     }
 
     // Vision §4.2: respect the preparation budget before spending tokens.
+    // Atomic check-and-reserve (issue #1933): the estimate is held while the
+    // task runs so a concurrent prep task cannot pass the same cap check.
     final budget = _budgetService;
-    if (budget != null &&
-        !budget.canSpend(prepCategory, estimatedTotalTokens)) {
+    final budgetReservation =
+        budget?.tryReserve(prepCategory, estimatedTotalTokens);
+    if (budget != null && budgetReservation == null) {
       _logger.w(
         'Question variant generation denied: prep budget exhausted for ${prepCategory.taskTypeKey}',
       );
@@ -107,6 +110,7 @@ class EnqueueQuestionVariantsTool extends PrepTool {
     final question = fetchResult.data;
 
     if (question == null) {
+      budgetReservation?.release();
       return {'success': false, 'error': 'Question not found: $questionId'};
     }
 
@@ -119,6 +123,7 @@ class EnqueueQuestionVariantsTool extends PrepTool {
       _logger.d(
         'Question variant generation skipped: subject "${question.subjectId}" disabled by student',
       );
+      budgetReservation?.release();
       return {
         'success': false,
         'error': 'Subject ${question.subjectId} prep disabled by student',
@@ -156,6 +161,8 @@ class EnqueueQuestionVariantsTool extends PrepTool {
       _logger.w('Question variant generation failed: $e', e);
       if (taskId.isNotEmpty) _taskManager?.failTask(taskId, e.toString());
       return {'success': false, 'error': e.toString()};
+    } finally {
+      budgetReservation?.release();
     }
   }
 

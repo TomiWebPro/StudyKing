@@ -506,6 +506,133 @@ void main() {
       );
       expect(result.data, isNull);
     });
+
+    test('editing days 14 -> 30 moves the last milestone deadline', () async {
+      // #524: milestones kept the deadlines generated at creation, so a
+      // lengthened roadmap still ended its milestones at day 14.
+      final fixed = DateTime(2026, 1, 5, 9, 0);
+      final svc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        planService: planService,
+        adherenceRepo: FakeAdherenceRepo(),
+        syllabusResolver: SyllabusResolver(
+          topicRepository: topicRepo,
+          masteryRepository: masteryRepo,
+        ),
+        clock: _FixedClock(fixed),
+      );
+      final roadmap = await svc.createRoadmap(
+        goal: 'Learn IB Physics',
+        days: 14,
+        l10n: l10n,
+      );
+      expect(roadmap.data, isNotNull);
+
+      final updated = await svc.updateRoadmap(
+        roadmapId: roadmap.data!.id,
+        goal: 'Learn IB Physics',
+        days: 30,
+        l10n: l10n,
+      );
+
+      expect(updated.data, isNotNull);
+      expect(
+        updated.data!.milestones.last.deadline.isSameDay(
+          addCalendarDays(fixed, 30),
+        ),
+        isTrue,
+        reason: 'the last milestone must follow the edited 30-day horizon',
+      );
+    });
+
+    test('changing the subject re-resolves milestone topics', () async {
+      // #524: milestones kept covering the old subject's topics.
+      topicRepo.addTopic(Topic(
+        id: 'physics-topic',
+        subjectId: 'sub_physics',
+        title: 'Kinematics',
+        description: '',
+        syllabusText: '',
+      ));
+      topicRepo.addTopic(Topic(
+        id: 'chem-topic',
+        subjectId: 'sub_chem',
+        title: 'Bonding',
+        description: '',
+        syllabusText: '',
+      ));
+      final roadmap = await service.createRoadmap(
+        goal: 'Learn',
+        days: 14,
+        l10n: l10n,
+        subjectId: 'sub_physics',
+      );
+      expect(
+        roadmap.data!.milestones.expand((m) => m.topicsCovered),
+        contains('physics-topic'),
+      );
+
+      final updated = await service.updateRoadmap(
+        roadmapId: roadmap.data!.id,
+        goal: 'Learn',
+        days: 14,
+        l10n: l10n,
+        subjectId: 'sub_chem',
+      );
+
+      final topics = updated.data!.milestones.expand((m) => m.topicsCovered);
+      expect(topics, contains('chem-topic'));
+      expect(topics, isNot(contains('physics-topic')));
+    });
+
+    test('preserves milestone completion across a days edit', () async {
+      final roadmap = await service.createRoadmap(
+        goal: 'Learn',
+        days: 14,
+        l10n: l10n,
+      );
+      final firstId = roadmap.data!.milestones.first.id;
+      await service.toggleMilestoneCompletion(
+        roadmapId: roadmap.data!.id,
+        milestoneId: firstId,
+        isCompleted: true,
+      );
+
+      final updated = await service.updateRoadmap(
+        roadmapId: roadmap.data!.id,
+        goal: 'Learn',
+        days: 21,
+        l10n: l10n,
+      );
+
+      expect(updated.data!.milestones.first.id, firstId);
+      expect(updated.data!.milestones.first.isCompleted, isTrue);
+    });
+
+    test('propagates the roadmap save failure', () async {
+      final roadmap = await service.createRoadmap(
+        goal: 'Learn',
+        days: 7,
+        l10n: l10n,
+      );
+      roadmapRepo.failOnSave = true;
+
+      final updated = await service.updateRoadmap(
+        roadmapId: roadmap.data!.id,
+        goal: 'Updated',
+        days: 7,
+        l10n: l10n,
+      );
+
+      expect(updated.isFailure, isTrue);
+      expect(updated.error, contains('save roadmap failure'));
+    });
   });
 
   group('addSubjectToPlan', () {
@@ -610,6 +737,70 @@ void main() {
       // plan must cover the longest goal (30 days). Averaging the durations
       // would yield 18 days and silently drop the physics topics.
       expect(result.data!.planDurationDays, 30);
+    });
+
+    test('adding a subject preserves a pace change made after generation', () async {
+      // adjustPace rescales the daily targets without rewriting
+      // syllabus_goals, so the goals still say 1 h/day after the student
+      // paces the plan to 3 h/day. Adding a subject must extend the current
+      // pace, not recompute it from the stale goals (#2546).
+      topicRepo.addTopic(Topic(
+        id: 'topic-pace',
+        subjectId: 'sub_pace',
+        title: 'Pace Topic',
+        description: '',
+        syllabusText: '',
+      ));
+      masteryRepo.addMasteryState(
+        MasteryState.initial(studentId: 'test-student', topicId: 'topic-pace'),
+      );
+
+      final existingResult = await service.generatePlanFromSyllabus(
+        syllabusGoals: const [
+          SyllabusGoal(
+            subjectId: 'sub_pace',
+            subjectTitle: 'Pace Subject',
+            targetDays: 30,
+            targetHoursPerDay: 1,
+          ),
+        ],
+        daysValue: 30,
+        hoursValue: 1,
+      );
+      expect(existingResult.data, isNotNull);
+      expect(existingResult.data!.targetMinutesPerDay, 60.0);
+
+      final paceResult = await service.adjustPace(180.0);
+      expect(paceResult.isSuccess, isTrue);
+      final pacedPlan = (await planRepo.loadPlan('test-student')).data!;
+      expect(pacedPlan.targetMinutesPerDay, 180.0);
+
+      topicRepo.addTopic(Topic(
+        id: 'topic-new-2',
+        subjectId: 'sub_new_2',
+        title: 'New Subject 2',
+        description: '',
+        syllabusText: '',
+      ));
+      masteryRepo.addMasteryState(
+        MasteryState.initial(studentId: 'test-student', topicId: 'topic-new-2'),
+      );
+
+      final result = await service.addSubjectToPlan(
+        newGoal: const SyllabusGoal(
+          subjectId: 'sub_new_2',
+          subjectTitle: 'New Subject 2',
+          targetDays: 7,
+          targetHoursPerDay: 1,
+        ),
+        existingPlan: pacedPlan,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isNotNull);
+      // 3 h adjusted pace + 1 h for the new subject; pre-fix the stale 1 h
+      // goal recomputed it to (1 + 1) h and the pace change was lost.
+      expect(result.data!.targetMinutesPerDay, 240.0);
     });
 
     test('preserves rest days, completed flags and redistribution marker across regen',

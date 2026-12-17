@@ -2,6 +2,8 @@ import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/providers/secure_api_key_provider.dart';
+import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/core/providers/idle_executor_providers.dart'
     show idleExecutorProvider;
 import 'package:studyking/core/constants/llm_defaults.dart'
@@ -214,7 +216,13 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
       studentIdService: studentIdService,
     ),
     GenerateLessonBlocksTool(lessonAgentService: lessonAgentService, localeName: localeName),
-    CreatePlanTool(plannerService: plannerService, localeName: localeName),
+    // The proposal is persisted as a PendingAction the student confirms in the
+    // Planner UI; sharing the planner's repository keeps it in the same box.
+    CreatePlanTool(
+      plannerService: plannerService,
+      localeName: localeName,
+      pendingActionRepo: plannerService.pendingActionRepo,
+    ),
     ModifyPlanTool(plannerService: plannerService, localeName: localeName),
     // Vision Next-Term §3.1 (scenario_longterm_user_accelerates Step 2): add a
     // new subject to the student's existing plan. The callback loads the active
@@ -226,6 +234,14 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     AddSubjectToPlanTool(
       onAddSubject: ({required SyllabusGoal newGoal}) async {
         final existingResult = await plannerService.loadExistingPlan();
+        // A failed load is NOT an empty planner (#2131): surfacing it as
+        // "no plan" steered the agent into create_plan and would have
+        // replaced the student's active plan instead of merging into it.
+        if (existingResult.isFailure) {
+          return Result.failure(
+            existingResult.error ?? 'Failed to load existing plan',
+          );
+        }
         final existingPlan = existingResult.data;
         if (existingPlan == null) {
           return Result.failure(
@@ -248,6 +264,24 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
         String? subjectTitle,
         int? days,
       }) async {
+        // Only focus on a subject that exists in the current plan: a focus
+        // that does not resolve is stale by definition and would make the
+        // mentor (and review_mistakes) claim a syllabus that is not active
+        // (#1260).
+        final planResult = await plannerService.loadExistingPlan();
+        if (planResult.isFailure) {
+          return Result.failure(
+            planResult.error ?? 'Failed to load existing plan',
+          );
+        }
+        final goals =
+            planResult.data?.syllabusGoals ?? const <SyllabusGoal>[];
+        if (!goals.any((g) => g.subjectId == subjectId)) {
+          return Result.failure(
+            'Subject "$subjectId" is not part of the current study plan. '
+            'Use get_syllabus_structure to list valid subjectIds.',
+          );
+        }
         focusService.setFocus(
           subjectId,
           subjectTitle: subjectTitle,
@@ -257,9 +291,10 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
       },
     ),
     // Vision Next-Term §3.1 (scenario_longterm_user_accelerates Step 3):
-    // the mentor agent can switch AI provider at runtime. The callback updates
-    // the Riverpod StateProviders so the new config takes effect for subsequent
-    // LlmService reads, and persists via SettingsController.
+    // the mentor agent can switch AI provider at runtime. The callback
+    // persists the new provider/endpoint/model and API key (#2125) and then
+    // updates the Riverpod StateProviders so the switch takes effect for
+    // subsequent LlmService reads AND survives the next launch.
     SwitchProviderTool(
       onSwitch: ({
         required LlmProvider provider,
@@ -279,16 +314,48 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
                 ollama: provider == LlmProvider.ollama)) {
           return Result.failure('Insecure provider endpoint');
         }
-        // All validation passed: apply the switch atomically so the new key
-        // is only ever paired with the new endpoint.
-        ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey??'');
-        ref.read(llmProviderProvider.notifier).state = provider;
-        ref.read(apiBaseUrlProvider.notifier).state = effectiveBaseUrl;
         // Always apply the resolved model: keeping the previous provider's
         // model would send an incompatible model id to the new provider.
         final effectiveModel = (model != null && model.isNotEmpty)
             ? model
             : defaultModelForProvider(provider);
+        final newApiKey = apiKey ?? '';
+
+        // Persist BEFORE mutating the in-memory providers (#2125):
+        // main.dart seeds apiKey/llmProvider/apiBaseUrl/selectedModel from
+        // the settings box at startup, so a memory-only switch (and its key)
+        // was silently reverted on the next launch. If persistence fails,
+        // report the real failure and leave the live config untouched.
+        final settingsResult =
+            await ref.read(settingsProvider.notifier).updateSettings(
+                  SettingsUpdate(
+                    apiBaseUrl: effectiveBaseUrl,
+                    selectedModel: effectiveModel,
+                    llmProviderName: provider.name,
+                  ),
+                  llmProvider: provider,
+                );
+        if (settingsResult.isFailure) {
+          return Result.failure(
+            settingsResult.error ?? 'Failed to persist provider switch',
+          );
+        }
+        if (newApiKey.isNotEmpty) {
+          final keyResult = await ref
+              .read(secureApiKeyServiceProvider)
+              .saveApiKey(newApiKey);
+          if (keyResult.isFailure) {
+            return Result.failure(
+              keyResult.error ?? 'Failed to persist API key',
+            );
+          }
+        }
+
+        // Persistence succeeded: apply the switch atomically so the new key
+        // is only ever paired with the new endpoint.
+        ref.read(apiKeyProvider.notifier).state = ApiCredential(newApiKey);
+        ref.read(llmProviderProvider.notifier).state = provider;
+        ref.read(apiBaseUrlProvider.notifier).state = effectiveBaseUrl;
         ref.read(selectedModelProvider.notifier).state = effectiveModel;
         return Result.success(null);
       },
