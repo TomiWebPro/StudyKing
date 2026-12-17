@@ -705,7 +705,36 @@ class PlannerService {
     }
   }
 
+  /// Per-roadmap tails of in-flight milestone toggles (#2301). Each toggle
+  /// chains onto the previous one for the same roadmap, so the
+  /// load-modify-save cycle can never interleave with another toggle and
+  /// drop an update.
+  final Map<String, Future<void>> _milestoneToggleChains = {};
+
   Future<Result<RoadmapModel?>> toggleMilestoneCompletion({
+    required String roadmapId,
+    required String milestoneId,
+    required bool isCompleted,
+  }) {
+    final previous =
+        _milestoneToggleChains[roadmapId] ?? Future<void>.value();
+    final gate = Completer<void>();
+    _milestoneToggleChains[roadmapId] = gate.future;
+    return previous
+        .then((_) => _toggleMilestoneCompletionLocked(
+              roadmapId: roadmapId,
+              milestoneId: milestoneId,
+              isCompleted: isCompleted,
+            ))
+        .whenComplete(() {
+      gate.complete();
+      if (identical(_milestoneToggleChains[roadmapId], gate.future)) {
+        _milestoneToggleChains.remove(roadmapId);
+      }
+    });
+  }
+
+  Future<Result<RoadmapModel?>> _toggleMilestoneCompletionLocked({
     required String roadmapId,
     required String milestoneId,
     required bool isCompleted,
@@ -1442,6 +1471,16 @@ class PlannerService {
   }
 
   Future<Result<bool>> dismissPendingAction(String actionId) async {
+    // An accept already in flight owns this action (#2302): dismissing it
+    // would reject an action whose lesson cancellation has already run.
+    if (_acceptingPendingActionIds.contains(actionId)) {
+      _logger.w(
+        'Pending action $actionId is being accepted; refusing to dismiss it',
+      );
+      return Result.failure(
+        'Pending action $actionId is being accepted; refusing to dismiss it',
+      );
+    }
     try {
       await pendingActionRepo.init();
       final actionResult = await pendingActionRepo.get(actionId);
@@ -1453,7 +1492,9 @@ class PlannerService {
         return Result.failure(actionResult.error);
       }
       final action = actionResult.data;
-      if (action != null && action.studentId != studentId) {
+      // Nothing left to dismiss: the action is already gone.
+      if (action == null) return Result.success(true);
+      if (action.studentId != studentId) {
         _logger.w(
           'Pending action $actionId belongs to another student; '
           'refusing to dismiss it for $studentId',

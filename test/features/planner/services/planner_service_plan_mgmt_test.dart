@@ -231,6 +231,31 @@ void main() {
       expect(pending.data, isEmpty);
     });
 
+    test('dismissPendingAction refuses an executing action (#2302)',
+        () async {
+      pendingActionRepo.addAction(PendingActionModel(
+        id: 'action-exec-dismiss',
+        studentId: 'test-student',
+        actionType: 'schedule',
+        status: 'pending',
+      ));
+      expect(
+        (await pendingActionRepo.markExecuting('action-exec-dismiss'))
+            .isSuccess,
+        isTrue,
+      );
+
+      final result =
+          await service.dismissPendingAction('action-exec-dismiss');
+
+      expect(result.isFailure, isTrue);
+      expect(
+        (await pendingActionRepo.get('action-exec-dismiss')).data?.status,
+        'executing',
+        reason: 'an action claimed for execution must stay executing',
+      );
+    });
+
     test('returns false when action is null', () async {
       final result = await service.acceptPendingAction('nonexistent');
       expect(result.data, isFalse);
@@ -272,6 +297,12 @@ void main() {
     });
 
     test('returns failure when repo throws', () async {
+      pendingActionRepo.addAction(PendingActionModel(
+        id: 'action-1',
+        studentId: 'test-student',
+        actionType: 'schedule',
+        status: 'pending',
+      ));
       pendingActionRepo.throwOnMarkRejected = true;
       final result = await service.dismissPendingAction('action-1');
       expect(result.isFailure, isTrue);

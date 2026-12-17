@@ -274,9 +274,14 @@ class FakePendingActionRepository extends PendingActionRepository {
       return Result.failure('mark rejected write failed');
     }
     final action = _actions[id];
-    if (action != null) {
-      _actions[id] = action.copyWith(status: 'rejected');
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
     }
+    if (action.status != 'pending') {
+      return Result.failure(
+          'Pending action $id is not pending (status: ${action.status})');
+    }
+    _actions[id] = action.copyWith(status: 'rejected');
     return Result.success(null);
   }
 

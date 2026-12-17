@@ -426,6 +426,42 @@ void main() {
       expect(updated.data!.status, 'completed');
       expect(updated.data!.completionPercentage, 100.0);
     });
+
+    test('concurrent toggles on different milestones both persist (#2301)',
+        () async {
+      final roadmap = await service.createRoadmap(
+        goal: 'Learn Physics concurrently',
+        days: 14,
+        l10n: l10n,
+      );
+      expect(roadmap.data, isNotNull);
+      final roadmapId = roadmap.data!.id;
+      final firstId = roadmap.data!.milestones[0].id;
+      final secondId = roadmap.data!.milestones[1].id;
+
+      // Both read-modify-write cycles run before either finishes: without
+      // per-roadmap serialization both load the same snapshot and the
+      // second save drops the first update.
+      final results = await Future.wait([
+        service.toggleMilestoneCompletion(
+          roadmapId: roadmapId,
+          milestoneId: firstId,
+          isCompleted: true,
+        ),
+        service.toggleMilestoneCompletion(
+          roadmapId: roadmapId,
+          milestoneId: secondId,
+          isCompleted: true,
+        ),
+      ]);
+
+      expect(results.every((r) => r.isSuccess), isTrue);
+      final stored = await roadmapRepo.loadRoadmap(roadmapId);
+      final byId = {for (final m in stored.data!.milestones) m.id: m};
+      expect(byId[firstId]!.isCompleted, isTrue,
+          reason: 'the first toggle must not be lost to the second save');
+      expect(byId[secondId]!.isCompleted, isTrue);
+    });
   });
 
   group('updateRoadmap', () {

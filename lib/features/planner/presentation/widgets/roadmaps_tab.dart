@@ -157,16 +157,15 @@ class RoadmapsTab extends ConsumerWidget {
                   return RoadmapCard(
                     roadmap: roadmap,
                     asOf: now,
-                    onToggleMilestone: (roadmapId, milestoneId, isCompleted) {
-                      ref
-                          .read(plannerProvider.notifier)
-                          .toggleMilestoneCompletion(
-                            roadmapId: roadmapId,
-                            milestoneId: milestoneId,
-                            isCompleted: isCompleted,
-                            l10n: l10n,
-                          );
-                    },
+                    onToggleMilestone: (roadmapId, milestoneId, isCompleted) =>
+                        ref
+                            .read(plannerProvider.notifier)
+                            .toggleMilestoneCompletion(
+                              roadmapId: roadmapId,
+                              milestoneId: milestoneId,
+                              isCompleted: isCompleted,
+                              l10n: l10n,
+                            ),
                     onEdit: () => onEdit(roadmap),
                     onDelete: () => onDelete(roadmap),
                   );
