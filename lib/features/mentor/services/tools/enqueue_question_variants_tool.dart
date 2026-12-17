@@ -1,6 +1,8 @@
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/services/llm_agent/idle_executor.dart'
+    show PrepDeferralReason;
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
@@ -98,6 +100,7 @@ class EnqueueQuestionVariantsTool extends PrepTool {
         'success': false,
         'error': 'Preparation budget exhausted for question_variants',
         'deferrable': true,
+        'deferralReason': PrepDeferralReason.budgetExhausted.name,
       };
     }
 
@@ -128,6 +131,7 @@ class EnqueueQuestionVariantsTool extends PrepTool {
         'success': false,
         'error': 'Subject ${question.subjectId} prep disabled by student',
         'deferrable': true,
+        'deferralReason': PrepDeferralReason.subjectDisabled.name,
       };
     }
 

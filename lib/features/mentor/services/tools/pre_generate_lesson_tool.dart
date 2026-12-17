@@ -1,3 +1,5 @@
+import 'package:studyking/core/services/llm_agent/idle_executor.dart'
+    show PrepDeferralReason;
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/notification_service.dart';
@@ -102,6 +104,7 @@ class PreGenerateLessonTool extends PrepTool {
         'success': false,
         'error': 'Subject $subjectId prep disabled by student',
         'deferrable': true,
+        'deferralReason': PrepDeferralReason.subjectDisabled.name,
       };
     }
 
@@ -119,6 +122,7 @@ class PreGenerateLessonTool extends PrepTool {
         'success': false,
         'error': 'Preparation budget exhausted for lesson_prep',
         'deferrable': true,
+        'deferralReason': PrepDeferralReason.budgetExhausted.name,
       };
     }
 

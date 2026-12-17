@@ -11271,6 +11271,12 @@ abstract class AppLocalizations {
   /// **'Paused — this category\'s preparation budget is used up'**
   String get prepDeferredBudget;
 
+  /// Reason shown for a prep job deferred at the tool's request without a more specific gate
+  ///
+  /// In en, this message translates to:
+  /// **'Paused — the preparation tool asked to wait'**
+  String get prepDeferredToolRequested;
+
   /// Button that asks the prep queue to run a deferred job immediately
   ///
   /// In en, this message translates to:
