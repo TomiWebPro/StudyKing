@@ -143,6 +143,10 @@
   "@settings": {
     "description": "Bottom navigation label for settings"
   },
+  "settingsLoadFailedUsingDefaults": "Could not load your settings. Using defaults.",
+  "@settingsLoadFailedUsingDefaults": {
+    "description": "Banner shown when persisted settings fail to load; the app keeps running on defaults and offers a retry (#2646)"
+  },
   "studyPlannerShort": "Study Planner",
   "@studyPlannerShort": {
     "description": "Planner title for narrow screens with enlarged text"

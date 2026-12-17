@@ -1274,8 +1274,14 @@ void main() {
         expect(find.text(l10n.failedToSaveSession('disk full')), findsOneWidget);
 
         // Retry re-attempts the persisted cancel instead of pretending it
-        // succeeded.
-        await tester.tap(find.text(l10n.retry));
+        // succeeded. Scope to the SnackBar: the settings-load error banner
+        // (#2646) can also render a Retry action.
+        await tester.tap(
+          find.descendant(
+            of: find.byType(SnackBar),
+            matching: find.text(l10n.retry),
+          ),
+        );
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
         expect(tutorRepo.saveSessionCalls, 2);

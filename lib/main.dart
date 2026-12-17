@@ -62,6 +62,7 @@ import 'features/dashboard/presentation/dashboard_screen.dart';
 import 'features/focus_mode/presentation/focus_timer_screen.dart';
 import 'features/onboarding/providers/onboarding_providers.dart';
 import 'features/onboarding/presentation/onboarding_dialog.dart';
+import 'core/widgets/settings_load_error_banner.dart';
 import 'core/widgets/splash_screen.dart';
 
 final Logger _mainLogger = const Logger('App');
@@ -1398,27 +1399,42 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       ],
     );
 
+    final apiKeyBanner =
+        _apiKeyBannerEligible && !_apiKeyBannerDismissed && apiKey.isEmpty
+            ? ApiKeyBanner(
+                onDismiss: () {
+                  unawaited(
+                    _persistBannerDismissal(
+                      _bannerDismissedTimeKey,
+                      DateTime.now().millisecondsSinceEpoch,
+                    ),
+                  );
+                },
+                onDontShowAgain: () {
+                  unawaited(
+                    _persistBannerDismissal(
+                      _bannerPermanentlyDismissedKey,
+                      true,
+                    ),
+                  );
+                },
+              )
+            : null;
+
     return StudyKingShell(
       selectedIndex: _selectedIndex,
       onSelected: (index) => setState(() => _selectedIndex = index),
       bodyContent: bodyContent,
-      banner: _apiKeyBannerEligible && !_apiKeyBannerDismissed && apiKey.isEmpty
-          ? ApiKeyBanner(
-              onDismiss: () {
-                unawaited(
-                  _persistBannerDismissal(
-                    _bannerDismissedTimeKey,
-                    DateTime.now().millisecondsSinceEpoch,
-                  ),
-                );
-              },
-              onDontShowAgain: () {
-                unawaited(
-                  _persistBannerDismissal(_bannerPermanentlyDismissedKey, true),
-                );
-              },
-            )
-          : null,
+      // A failed settings load (#2646) renders above the API-key banner:
+      // running on defaults is the more fundamental problem, and both can
+      // be active at once.
+      banner: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SettingsLoadErrorBanner(),
+          if (apiKeyBanner != null) apiKeyBanner,
+        ],
+      ),
     );
   }
 }
