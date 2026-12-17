@@ -31,9 +31,6 @@ class _CapturingSharePlatform extends SharePlatform {
       }
     }
     if (fail) throw Exception('share unavailable');
-    for (final file in params.files ?? const <XFile>[]) {
-      sharedFileBytes.add(await file.readAsBytes());
-    }
     return const ShareResult('shared', ShareResultStatus.success);
   }
 }
