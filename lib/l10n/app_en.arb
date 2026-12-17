@@ -6927,6 +6927,38 @@
   "@studyGuideNoContent": {
     "description": "Guard message when a source has no text to build a study guide from"
   },
+  "conceptMapSection": "Concept Map",
+  "@conceptMapSection": {
+    "description": "Section header for the generated concept map of a source"
+  },
+  "noConceptMapYet": "No concept map yet.",
+  "@noConceptMapYet": {
+    "description": "Placeholder when a source has no generated concept map"
+  },
+  "generateConceptMap": "Generate concept map",
+  "@generateConceptMap": {
+    "description": "Button that generates a concept map from the source"
+  },
+  "regenerateConceptMap": "Regenerate concept map",
+  "@regenerateConceptMap": {
+    "description": "Button that replaces the concept map with a freshly generated one"
+  },
+  "conceptMapGenerating": "Generating concept map…",
+  "@conceptMapGenerating": {
+    "description": "Progress label while the LLM builds a concept map"
+  },
+  "conceptMapReady": "Concept map ready",
+  "@conceptMapReady": {
+    "description": "Confirmation when a concept map was generated and saved"
+  },
+  "conceptMapGenerationFailed": "Could not generate a concept map. Please try again.",
+  "@conceptMapGenerationFailed": {
+    "description": "Error when concept map generation fails"
+  },
+  "conceptMapNoContent": "This source has no extracted text yet, so a concept map cannot be generated.",
+  "@conceptMapNoContent": {
+    "description": "Guard message when a source has no text to build a concept map from"
+  },
   "extractedText": "Extracted Text",
   "@extractedText": {
     "description": "Section header for extracted text"
@@ -9138,6 +9170,10 @@
   "backgroundQueue": "Background Queue",
   "@backgroundQueue": {
     "description": "Section heading for background ingestion jobs"
+  },
+  "clearFinishedJobs": "Clear finished",
+  "@clearFinishedJobs": {
+    "description": "Button that removes completed, failed and cancelled bulk ingestion jobs from the queue"
   },
   "noBackgroundJobs": "No background jobs in progress",
   "@noBackgroundJobs": {

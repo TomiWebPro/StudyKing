@@ -110,17 +110,29 @@ class _FakeLessonRepository extends LessonRepository {
 
   @override
   Future<Result<void>> addBlock(LessonBlock block) async {
+    final lesson = _storage[block.lessonId];
+    if (lesson == null) {
+      return Result.failure('Lesson_not_found: ${block.lessonId}');
+    }
+    _storage[lesson.id] = lesson.copyWith(
+      blocks: [...lesson.blocks, block],
+    );
     return Result.success(null);
   }
 
   @override
   Future<Result<List<LessonBlock>>> getBlocksForLesson(String lessonId) async {
-    return Result.success([]);
+    return Result.success(_storage[lessonId]?.blocks ?? []);
   }
 
   @override
   Future<Result<List<LessonBlock>>> getBlocksBySubject(String subjectId) async {
-    return Result.success([]);
+    return Result.success(
+      _storage.values
+          .expand((l) => l.blocks)
+          .where((b) => b.subjectId == subjectId)
+          .toList(),
+    );
   }
 
   @override
@@ -323,6 +335,78 @@ void main() {
         expect(chapterLesson.blocks.first.chapterTitle, 'Chapter 1');
         expect(chapterLesson.blocks.first.slideType, SlideType.title);
         expect(chapterLesson.blocks.first.chapterOrder, 0);
+      });
+
+      test(
+          'stamps every block with its owning lesson and subject so it stays '
+          'reachable (#1988)', () async {
+        fakeLlm.setHandler(({
+          required String message,
+          required String modelId,
+          String? systemPrompt,
+          String localeName = 'en',
+          ConversationMemory? memory,
+          List<Map<String, String>>? history,
+          String feature = 'general',
+          String? taskType,
+        }) async {
+          if (feature == 'slide_deck_structure') {
+            return Result.success(jsonEncode({
+              'chapters': [
+                {
+                  'title': 'Chapter 1',
+                  'sections': [],
+                  'startIndex': 0,
+                  'endIndex': 100,
+                },
+              ],
+            }));
+          }
+          if (feature == 'slide_deck_chapter') {
+            return Result.success(jsonEncode([
+              {'slideType': 'title', 'content': 'Title', 'sectionTitle': '', 'sectionOrder': 0},
+              {'slideType': 'concept', 'content': 'Concept', 'sectionTitle': '', 'sectionOrder': 1},
+            ]));
+          }
+          return Result.success('');
+        });
+
+        final result = await generator.generateSlideDeck(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Test Topic',
+          sourceContent: 'Content',
+          localeName: 'en',
+        );
+        expect(result.isSuccess, isTrue);
+        final lessons = result.data!;
+
+        for (final lesson in lessons) {
+          expect(lesson.blocks, isNotEmpty);
+          for (final block in lesson.blocks) {
+            expect(block.lessonId, lesson.id);
+            expect(block.subjectId, 'sub-1');
+          }
+        }
+
+        // The TOC block belongs to the TOC lesson, never to the topic.
+        final tocLesson =
+            lessons.firstWhere((l) => l.title.startsWith('Table of Contents'));
+        expect(tocLesson.blocks.single.lessonId, tocLesson.id);
+        expect(tocLesson.blocks.single.lessonId, isNot('topic-1'));
+
+        // Acceptance: subject lookup returns the chapter blocks and they can
+        // be appended back to their owning lesson.
+        final bySubject = await fakeLessonRepo.getBlocksBySubject('sub-1');
+        expect(bySubject.isSuccess, isTrue);
+        final blocks = bySubject.data!;
+        expect(blocks.length, lessons.expand((l) => l.blocks).length);
+        expect(
+          blocks.where((b) => b.slideType == SlideType.concept),
+          isNotEmpty,
+        );
+        final addResult = await fakeLessonRepo.addBlock(blocks.first);
+        expect(addResult.isSuccess, isTrue);
       });
 
       test('propagates repository save failure instead of reporting success', () async {

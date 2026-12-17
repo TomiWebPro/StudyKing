@@ -190,6 +190,21 @@ void main() {
       expect(result.data, isEmpty);
     });
 
+    test('dedups duplicate ids within one JSON string (#2457)', () async {
+      final json = '''
+      [
+        {"id": "q_dup", "text": "First", "type": 0, "difficulty": 1, "subjectId": "", "topicId": "", "options": [], "createdAt": "2026-01-01T00:00:00.000", "updatedAt": "2026-01-01T00:00:00.000"},
+        {"id": "q_dup", "text": "Second", "type": 0, "difficulty": 1, "subjectId": "", "topicId": "", "options": [], "createdAt": "2026-01-01T00:00:00.000", "updatedAt": "2026-01-01T00:00:00.000"},
+        {"id": "q_other", "text": "Other", "type": 0, "difficulty": 1, "subjectId": "", "topicId": "", "options": [], "createdAt": "2026-01-01T00:00:00.000", "updatedAt": "2026-01-01T00:00:00.000"}
+      ]
+      ''';
+      final result = await QuestionImportUtils.importFromJsonString(json);
+      expect(result.isSuccess, true);
+      expect(result.data!.length, 2);
+      expect(result.data!.map((q) => q.id), ['q_dup', 'q_other']);
+      expect(result.data!.first.text, 'First');
+    });
+
     test('rejects invalid JSON', () async {
       final result = await QuestionImportUtils.importFromJsonString('not json');
       expect(result.isSuccess, false);
@@ -362,6 +377,23 @@ q_dup,Import duplicate,0,1,subj_1,topic_1,,src_1,opt1|opt2,text,opt1,Exp,tag1,,e
       final report = result.data!;
       expect(report.questions.length, 1);
       expect(report.questions[0].id, 'q_keep');
+      expect(report.skippedDueToConflict, 1);
+
+      await file.delete();
+    });
+
+    test('duplicate ids within one CSV file yield one question and one skip (#2457)', () async {
+      final csv = '''id,text,type,difficulty,subjectId,topicId,variantIds,sourceIds,options,allowedAnswerTypes,correctAnswer,explanation,tags,model,difficultyText,nextReview,createdAt,updatedAt
+q_dup_in_file,First version,0,1,subj_1,topic_1,,src_1,opt1|opt2,text,opt1,Exp,tag1,,easy,2026-06-01T00:00:00.000,2026-01-01T00:00:00.000,2026-05-20T00:00:00.000
+q_dup_in_file,Second version,0,1,subj_1,topic_1,,src_1,opt1|opt2,text,opt1,Exp,tag1,,easy,2026-06-01T00:00:00.000,2026-01-01T00:00:00.000,2026-05-20T00:00:00.000''';
+      final file = File('${Directory.systemTemp.path}/test_import_dup_ids_${DateTime.now().millisecondsSinceEpoch}.csv');
+      await file.writeAsString(csv);
+
+      final result = await QuestionImportUtils.importFromCsv(file.path);
+      expect(result.isSuccess, true);
+      final report = result.data!;
+      expect(report.questions.length, 1);
+      expect(report.questions.single.text, 'First version');
       expect(report.skippedDueToConflict, 1);
 
       await file.delete();

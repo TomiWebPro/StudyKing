@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1013,6 +1014,50 @@ void main() {
       expect(find.text('Chart B'), findsOneWidget);
       expect(find.text('p. 1'), findsOneWidget);
       expect(find.text('p. 3'), findsOneWidget);
+    });
+
+    testWidgets(
+        'typing in the search field does not re-parse figures (#2151)',
+        (tester) async {
+      // Parsing figures base64-decodes the image bytes; those bytes must be
+      // the same instances before and after a keystroke, i.e. parsed once per
+      // loaded source instead of once per build.
+      final figuresJson =
+          '[{"pageNumber":1,"bytes":"iVBORw0KGgo=","caption":"Chart A","mimeType":"image/png","source":"pdf"}]';
+      final sourceWithFigures = Source(
+        id: 'src1',
+        title: 'Textbook',
+        type: SourceType.pdf,
+        processingStatus: 'completed',
+        figuresJson: figuresJson,
+        chunks: '[{"chunkIndex":0,"text":"Intro content"}]',
+        extractedText: 'some text about motion',
+      );
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo({'src1': sourceWithFigures}),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      Uint8List figureBytes() {
+        final image = tester
+            .widgetList<Image>(find.byType(Image))
+            .firstWhere((i) => i.image is MemoryImage);
+        return (image.image as MemoryImage).bytes;
+      }
+
+      final before = figureBytes();
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), 'motion');
+      await tester.pump();
+      final after = figureBytes();
+
+      expect(identical(before, after), isTrue,
+          reason: 'figure bytes must be parsed once per load, not per build');
     });
   });
 

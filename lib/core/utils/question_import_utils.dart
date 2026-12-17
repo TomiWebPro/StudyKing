@@ -43,6 +43,10 @@ class QuestionImportUtils {
       final List<dynamic> jsonList = jsonDecode(jsonStr) as List<dynamic>;
       final questions = <Question>[];
       var skipped = 0;
+      // Ids already produced by this file: a duplicate row would silently
+      // overwrite the first one in Hive while both are reported as saved
+      // (#2457), so the second occurrence is skipped and counted instead.
+      final seenIds = <String>{};
       for (final json in jsonList) {
         final q = Question.fromJson(json as Map<String, dynamic>);
         if (existingIds.contains(q.id)) {
@@ -50,6 +54,10 @@ class QuestionImportUtils {
             skipped++;
             continue;
           }
+        }
+        if (!seenIds.add(q.id)) {
+          skipped++;
+          continue;
         }
         questions.add(q);
       }
@@ -78,6 +86,10 @@ class QuestionImportUtils {
       final questions = <Question>[];
       var skipped = 0;
       final malformedRows = <String>[];
+      // Ids already produced by this file: a duplicate row would silently
+      // overwrite the first one in Hive while both are reported as saved
+      // (#2457), so the second occurrence is skipped and counted instead.
+      final seenIds = <String>{};
       for (var i = 1; i < lines.length; i++) {
         final line = lines[i].trim();
         if (line.isEmpty) continue;
@@ -91,6 +103,10 @@ class QuestionImportUtils {
             skipped++;
             continue;
           }
+        }
+        if (!seenIds.add(q.id)) {
+          skipped++;
+          continue;
         }
         questions.add(q);
       }
@@ -387,6 +403,8 @@ class QuestionImportUtils {
       final List<dynamic> jsonList = jsonDecode(jsonStr) as List<dynamic>;
       final questions = <Question>[];
       var skipped = 0;
+      // Same within-file duplicate guard as the file imports (#2457).
+      final seenIds = <String>{};
       for (final json in jsonList) {
         final q = Question.fromJson(json as Map<String, dynamic>);
         if (existingIds.contains(q.id)) {
@@ -394,6 +412,10 @@ class QuestionImportUtils {
             skipped++;
             continue;
           }
+        }
+        if (!seenIds.add(q.id)) {
+          skipped++;
+          continue;
         }
         questions.add(q);
       }

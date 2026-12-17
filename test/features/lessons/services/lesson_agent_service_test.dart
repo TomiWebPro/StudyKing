@@ -175,6 +175,11 @@ void main() {
         expect(lesson.blocks[1].type, LessonBlockType.slide);
         expect(lesson.blocks[1].content, 'Key concepts');
         expect(lesson.blocks[1].order, 1);
+        // Every persisted block carries its owning lesson and subject (#1988).
+        for (final block in lesson.blocks) {
+          expect(block.lessonId, lesson.id);
+          expect(block.subjectId, 'sub-1');
+        }
       });
 
       test('a JSON wrapper preserves the chart fence inside a slide', () async {
