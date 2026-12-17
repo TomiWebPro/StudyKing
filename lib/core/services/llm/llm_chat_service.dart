@@ -361,6 +361,15 @@ class LlmService {
   }
 
   String _baseUrl(String defaultUrl) {
+    // Fail closed for a custom provider with no base URL (#2419): there
+    // is no safe default host for a custom endpoint, and substituting
+    // another provider's default (e.g. api.openai.com) would send the
+    // custom API key to a third-party endpoint. Throw before any HTTP
+    // request can be built from this URL. Never log the API key.
+    if (config.provider == LlmProvider.custom &&
+        config.baseUrl.trim().isEmpty) {
+      throw const FormatException('Base URL required for custom provider');
+    }
     final url=config.baseUrl.isEmpty?defaultUrl:config.baseUrl;
     if(!isAllowedEndpoint(url,ollama:config.provider==LlmProvider.ollama)){
       throw const FormatException('Insecure or invalid provider endpoint');
@@ -860,6 +869,18 @@ class LlmService {
         'No model selected. Please go to Settings and select an AI model.',
       );
     }
+    // Fail closed (#2419): a custom provider without a base URL must not
+    // fall back to another provider's host (which would leak the custom
+    // key there) and must not trigger backup failover. No HTTP call is
+    // made in this state. Never log the API key.
+    if (config.provider == LlmProvider.custom &&
+        config.baseUrl.trim().isEmpty) {
+      _logger.w(
+        'Base URL required for custom provider; refusing to fall back '
+        'to another provider host',
+      );
+      return Result.failure('Base URL required for custom provider');
+    }
 
     final effectiveSystemPrompt =
         systemPrompt ?? defaultSystemPromptForLocale(localeName);
@@ -986,6 +1007,21 @@ class LlmService {
     if (modelId.isEmpty) {
       yield 'No model selected. Please go to Settings and select an AI model.';
       return;
+    }
+    // Fail closed (#2419), mirroring _chat: a custom provider without a
+    // base URL must never POST to another provider's default host with
+    // the custom key. Surface it as a stream error (never streamed as
+    // model content) and make no HTTP call. Never log the API key.
+    if (config.provider == LlmProvider.custom &&
+        config.baseUrl.trim().isEmpty) {
+      _logger.w(
+        'Base URL required for custom provider; refusing to fall back '
+        'to another provider host',
+      );
+      throw const _ProviderHttpError(
+        0,
+        'Base URL required for custom provider',
+      );
     }
 
     final effectiveSystemPrompt =

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -12,6 +13,8 @@ import 'package:studyking/core/services/llm_answer_evaluator.dart';
 class _StubLlmClient extends MultimodalLlmClient {
   Result<LlmEvaluation>? nextResult;
   int callCount = 0;
+  String? lastMediaBase64;
+  String? lastMediaType;
 
   _StubLlmClient({this.nextResult});
 
@@ -22,9 +25,23 @@ class _StubLlmClient extends MultimodalLlmClient {
     required String mediaType,
   }) async {
     callCount++;
+    lastMediaBase64 = mediaBase64;
+    lastMediaType = mediaType;
     return nextResult ??
         Result.success(const LlmEvaluation(isCorrect: true, score: 1.0, feedback: 'ok', confidence: 1.0));
   }
+}
+
+/// Writes [bytes] to a real temp file and registers its cleanup, so
+/// file-upload tests exercise the evaluator's real file reading (#2143).
+Future<File> _tempUploadFile(List<int> bytes, {String name = 'essay.pdf'}) async {
+  final dir = await Directory.systemTemp.createTemp('llm_answer_evaluator_test_');
+  addTearDown(() async {
+    if (await dir.exists()) await dir.delete(recursive: true);
+  });
+  final file = File('${dir.path}/$name');
+  await file.writeAsBytes(bytes, flush: true);
+  return file;
 }
 
 class _StubTranscription extends TranscriptionService {
@@ -141,21 +158,84 @@ void main() {
         )),
       );
       final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+      final file = await _tempUploadFile(utf8.encode('real essay bytes'));
 
-      final result = await evaluator.evaluateFileUpload('filebytes', _markscheme('answer'));
+      final result = await evaluator.evaluateFileUpload(
+        '${file.uri.pathSegments.last}||${file.path}',
+        _markscheme('answer'),
+      );
 
       expect(result.data!.isCorrect, isTrue);
       expect(result.data!.needsManualReview, isFalse);
     });
 
+    test('sends real file bytes (not name||path) as base64 media', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+      final bytes = utf8.encode('%PDF-1.4 fake essay content for grading');
+      final file = await _tempUploadFile(bytes);
+
+      final result = await evaluator.evaluateFileUpload(
+        'essay.pdf||${file.path}',
+        _markscheme('answer'),
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(llm.callCount, 1);
+      // The payload must decode back to the file's exact bytes and must
+      // not be the widget's `name||path` answer string (#2143).
+      expect(llm.lastMediaBase64, isNot(contains('||')));
+      expect(base64Decode(llm.lastMediaBase64!), bytes);
+      expect(llm.lastMediaType, 'application/pdf');
+    });
+
+    test('accepts a bare file path with no name||path separator', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+      final bytes = utf8.encode('bare path essay');
+      final file = await _tempUploadFile(bytes, name: 'notes.pdf');
+
+      final result = await evaluator.evaluateFileUpload(file.path, _markscheme('answer'));
+
+      expect(result.isSuccess, isTrue);
+      expect(base64Decode(llm.lastMediaBase64!), bytes);
+    });
+
+    test('returns failure without calling the LLM for an unreadable path', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+
+      final result = await evaluator.evaluateFileUpload(
+        'essay.pdf||/nonexistent/studyKing-test/essay.pdf',
+        _markscheme('answer'),
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('could not be read'));
+      expect(llm.callCount, 0);
+    });
+
+    test('returns failure without calling the LLM for an empty file', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+      final file = await _tempUploadFile(const []);
+
+      final result = await evaluator.evaluateFileUpload(file.path, _markscheme('answer'));
+
+      expect(result.isFailure, isTrue);
+      expect(llm.callCount, 0);
+    });
+
     test('flags manual review when LLM client fails', () async {
       final llm = _StubLlmClient(nextResult: Result.failure('boom'));
       final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+      final file = await _tempUploadFile(utf8.encode('essay bytes'));
 
-      final result = await evaluator.evaluateFileUpload('filebytes', _markscheme('answer'));
+      final result = await evaluator.evaluateFileUpload(file.path, _markscheme('answer'));
 
       expect(result.data!.needsManualReview, isTrue);
       expect(result.data!.isCorrect, isFalse);
+      expect(llm.callCount, 1);
     });
   });
 
