@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/llm_defaults.dart' show defaultModelForProvider;
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_response_cache.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
@@ -12,16 +13,29 @@ import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart'
     show studentIdValueProvider;
+import 'package:studyking/core/utils/logger.dart';
+
+final _llmProvidersLogger = const Logger('LlmProviders');
+
+/// Handles the [Result] of a fire-and-forget service init: the service
+/// reports failure instead of swallowing it, and the caller (here) is
+/// responsible for surfacing it, so it can never become an unhandled async
+/// error.
+void _logInitFailure(String service, Result<void> result) {
+  if (result.isFailure) {
+    _llmProvidersLogger.w('$service init failed: ${result.error}');
+  }
+}
 
 final llmTaskManagerProvider = Provider<LlmTaskManager>((ref) {
   final manager = LlmTaskManager();
-  manager.init();
+  manager.init().then((result) => _logInitFailure('LlmTaskManager', result));
   return manager;
 });
 
 final llmUsageMeterProvider = Provider<LlmUsageMeter>((ref) {
   final meter = LlmUsageMeter();
-  meter.init();
+  meter.init().then((result) => _logInitFailure('LlmUsageMeter', result));
   ref.onDispose(meter.dispose);
   return meter;
 });

@@ -3,6 +3,8 @@ import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/json_decode.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/settings/data/models/settings_model.dart';
 
@@ -56,17 +58,23 @@ class LlmUsageRecord {
     'sessionId': sessionId,
   };
 
+  /// Decodes one persisted usage record through the shared [JsonDecode]
+  /// policy.
+  ///
+  /// Throws [JsonDecodeException] (a [FormatException]) with the offending
+  /// field name on corrupt data; `_loadFromBox` catches it per entry so one
+  /// bad record never aborts the rest of the restore.
   factory LlmUsageRecord.fromJson(Map<String, dynamic> json) => LlmUsageRecord(
-    id: json['id'] as String,
-    feature: json['feature'] as String,
-    modelId: json['modelId'] as String,
-    inputTokens: (json['inputTokens'] as num).toInt(),
-    outputTokens: (json['outputTokens'] as num).toInt(),
-    cost: (json['cost'] as num).toDouble(),
-    timestamp: DateTime.parse(json['timestamp'] as String),
-    success: json['success'] as bool? ?? true,
-    taskType: json['taskType'] as String?,
-    sessionId: json['sessionId'] as String?,
+    id: JsonDecode.requireString(json['id'], 'id'),
+    feature: JsonDecode.requireString(json['feature'], 'feature'),
+    modelId: JsonDecode.requireString(json['modelId'], 'modelId'),
+    inputTokens: JsonDecode.toInt(json['inputTokens'], 'inputTokens'),
+    outputTokens: JsonDecode.toInt(json['outputTokens'], 'outputTokens'),
+    cost: JsonDecode.toDouble(json['cost'], 'cost'),
+    timestamp: JsonDecode.toDateTime(json['timestamp'], 'timestamp'),
+    success: JsonDecode.toBool(json['success'], 'success', fallback: true),
+    taskType: JsonDecode.nullableString(json['taskType'], 'taskType'),
+    sessionId: JsonDecode.nullableString(json['sessionId'], 'sessionId'),
   );
 }
 
@@ -98,9 +106,32 @@ class LlmUsageMeter extends ChangeNotifier {
   // mutations cannot interleave their clear/put sequences.
   Future<void> _saveChain = Future<void>.value();
 
-  Future<void> init() async {
-    _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmUsageRecords);
+  /// [box] is a test seam: production callers leave it null and [init] opens
+  /// the encrypted Hive box, while unit tests inject a hand-written fake.
+  LlmUsageMeter({@visibleForTesting Box<dynamic>? box}) : _box = box;
+
+  /// Opens the usage box and restores persisted records.
+  ///
+  /// Returns a [Result] instead of throwing: a box-open failure is the
+  /// caller's to surface (`llm_providers.dart` logs it), so the failure is
+  /// never silently swallowed here as an "empty start" and the
+  /// fire-and-forget `init()` can never become an unhandled async error.
+  /// A single malformed record never aborts loading of the rest: each entry
+  /// is parsed in its own try/catch and only the bad entry is skipped
+  /// (logged at `.w`).
+  Future<Result<void>> init() async {
+    try {
+      final box = _box ?? await HiveInitializer.box<dynamic>(HiveBoxNames.llmUsageRecords);
+      if (!box.isOpen) {
+        throw HiveError('LLM usage box is closed');
+      }
+      _box = box;
+    } catch (e) {
+      _logger.w('LlmUsageMeter.init could not open the usage box', e);
+      return Result.failure('could not open usage box: $e');
+    }
     _loadFromBox();
+    return Result.success(null);
   }
 
   void _loadFromBox() {
@@ -118,6 +149,8 @@ class LlmUsageMeter extends ChangeNotifier {
         } catch (e) {
           _logger.w('Skipping corrupt usage record', e);
         }
+      } else {
+        _logger.w('Skipping non-map usage record');
       }
     }
     _notifyListeners();

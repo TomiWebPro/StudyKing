@@ -49,7 +49,7 @@ class _FakeMeter extends LlmUsageMeter {
   _FakeMeter(this._perTaskTypeTokens);
 
   @override
-  Future<void> init() async {}
+  Future<Result<void>> init() async => Result.success(null);
 
   @override
   Map<String, int> getTotalTokensPerTaskType() => _perTaskTypeTokens;

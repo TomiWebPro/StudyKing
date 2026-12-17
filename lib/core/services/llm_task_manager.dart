@@ -4,7 +4,9 @@ import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 import '../data/hive_box_names.dart';
+import '../errors/result.dart';
 import '../theme/llm_task_status.dart';
+import '../utils/json_decode.dart';
 import '../utils/logger.dart';
 export '../theme/llm_task_status.dart';
 
@@ -82,24 +84,31 @@ class LlmTask {
     'sourceId': sourceId,
   };
 
+  /// Decodes one persisted task through the shared [JsonDecode] policy.
+  ///
+  /// Throws [JsonDecodeException] (a [FormatException]) with the offending
+  /// field name on corrupt data; `_loadFromBox` catches it per entry so one
+  /// bad record never aborts the rest of the restore.
   factory LlmTask.fromJson(Map<String, dynamic> json) => LlmTask(
-    id: json['id'] as String,
-    feature: json['feature'] as String,
-    modelId: json['modelId'] as String,
-    status: LlmTaskStatus.values.firstWhere(
-      (s) => s.name == json['status'],
-      orElse: () => LlmTaskStatus.queued,
+    id: JsonDecode.requireString(json['id'], 'id'),
+    feature: JsonDecode.requireString(json['feature'], 'feature'),
+    modelId: JsonDecode.requireString(json['modelId'], 'modelId'),
+    status: JsonDecode.toEnum(
+      json['status'],
+      'status',
+      LlmTaskStatus.values,
+      fallback: LlmTaskStatus.queued,
     ),
-    startTime: DateTime.parse(json['startTime'] as String),
-    endTime: json['endTime'] != null ? DateTime.parse(json['endTime'] as String) : null,
-    tokensUsed: (json['tokensUsed'] as num?)?.toInt() ?? 0,
-    estimatedCost: (json['estimatedCost'] as num?)?.toDouble() ?? 0.0,
-    error: json['error'] as String?,
-    description: json['description'] as String?,
-    taskType: json['taskType'] as String?,
-    sessionId: json['sessionId'] as String?,
-    isAggregatedParent: json['isAggregatedParent'] as bool? ?? false,
-    sourceId: json['sourceId'] as String?,
+    startTime: JsonDecode.toDateTime(json['startTime'], 'startTime'),
+    endTime: JsonDecode.nullableDateTime(json['endTime'], 'endTime'),
+    tokensUsed: JsonDecode.toInt(json['tokensUsed'], 'tokensUsed', fallback: 0),
+    estimatedCost: JsonDecode.toDouble(json['estimatedCost'], 'estimatedCost', fallback: 0.0),
+    error: JsonDecode.nullableString(json['error'], 'error'),
+    description: JsonDecode.nullableString(json['description'], 'description'),
+    taskType: JsonDecode.nullableString(json['taskType'], 'taskType'),
+    sessionId: JsonDecode.nullableString(json['sessionId'], 'sessionId'),
+    isAggregatedParent: JsonDecode.toBool(json['isAggregatedParent'], 'isAggregatedParent', fallback: false),
+    sourceId: JsonDecode.nullableString(json['sourceId'], 'sourceId'),
   );
 
   LlmTask copyWith({
@@ -164,8 +173,26 @@ class LlmTaskManager {
   List<LlmTask> get activeTasks =>
       _tasks.where((t) => t.status == LlmTaskStatus.running || t.status == LlmTaskStatus.queued).toList();
 
-  Future<void> init() async {
-    _box ??= await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
+  /// Opens the tasks box and restores persisted tasks.
+  ///
+  /// Returns a [Result] instead of throwing: a box-open failure is the
+  /// caller's to surface (`llm_providers.dart` logs it), so the failure is
+  /// never silently swallowed here as an "empty start" and the
+  /// fire-and-forget `init()` can never become an unhandled async error.
+  /// A single malformed record never aborts loading of the rest: each entry
+  /// is parsed in its own try/catch and only the bad entry is skipped
+  /// (logged at `.w` with its box key).
+  Future<Result<void>> init() async {
+    try {
+      final box = _box ?? await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
+      if (!box.isOpen) {
+        throw HiveError('LLM tasks box is closed');
+      }
+      _box = box;
+    } catch (e) {
+      _logger.w('LlmTaskManager.init could not open the tasks box', e);
+      return Result.failure('could not open tasks box: $e');
+    }
     final reconciled = _loadFromBox();
     if (reconciled) {
       // Persist the reconciliation so a second restart does not reload the
@@ -177,6 +204,7 @@ class LlmTaskManager {
     // list; notify exactly once so persisted tasks appear on cold start
     // without waiting for the next task mutation (#1040).
     _notify();
+    return Result.success(null);
   }
 
   /// Loads persisted tasks and reconciles tasks that were still
@@ -188,9 +216,16 @@ class LlmTaskManager {
     final box = _box;
     if (box == null || !box.isOpen) return false;
     _tasks.clear();
-    for (final entry in box.values) {
-      if (entry is Map) {
-        _tasks.add(LlmTask.fromJson(Map<String, dynamic>.from(entry)));
+    for (final key in box.keys) {
+      try {
+        final entry = box.get(key);
+        if (entry is Map) {
+          _tasks.add(LlmTask.fromJson(Map<String, dynamic>.from(entry)));
+        } else {
+          _logger.w('Skipping non-map LLM task for key=$key');
+        }
+      } catch (e) {
+        _logger.w('Skipping malformed LLM task for key=$key', e);
       }
     }
     var reconciled = false;
