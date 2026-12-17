@@ -4364,6 +4364,30 @@ abstract class AppLocalizations {
   /// **'Personal study assistant & planner'**
   String get personalStudyAssistantPlanner;
 
+  /// Mode card subtitle for Practice
+  ///
+  /// In en, this message translates to:
+  /// **'Adaptive question practice'**
+  String get quickGuidePracticeSubtitle;
+
+  /// Mode card subtitle for Lessons
+  ///
+  /// In en, this message translates to:
+  /// **'Guided lessons by topic'**
+  String get quickGuideLessonsSubtitle;
+
+  /// Mode card subtitle for Planner
+  ///
+  /// In en, this message translates to:
+  /// **'Plan and schedule study'**
+  String get quickGuidePlannerSubtitle;
+
+  /// Mode card subtitle for Focus
+  ///
+  /// In en, this message translates to:
+  /// **'Timed focus sessions'**
+  String get quickGuideFocusSubtitle;
+
   /// Heading for mode selection cards
   ///
   /// In en, this message translates to:

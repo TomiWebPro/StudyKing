@@ -2592,6 +2592,19 @@ class AppLocalizationsEs extends AppLocalizations {
       'Asistente personal de estudio y planificador';
 
   @override
+  String get quickGuidePracticeSubtitle => 'Práctica adaptativa de preguntas';
+
+  @override
+  String get quickGuideLessonsSubtitle => 'Lecciones guiadas por tema';
+
+  @override
+  String get quickGuidePlannerSubtitle => 'Planifique y programe su estudio';
+
+  @override
+  String get quickGuideFocusSubtitle =>
+      'Sesiones de concentración cronometradas';
+
+  @override
   String get chooseStudyMode => 'Elija un modo de estudio';
 
   @override

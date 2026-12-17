@@ -3282,6 +3282,22 @@
   "@personalStudyAssistantPlanner": {
     "description": "Mode card subtitle for Mentor"
   },
+  "quickGuidePracticeSubtitle": "Adaptive question practice",
+  "@quickGuidePracticeSubtitle": {
+    "description": "Mode card subtitle for Practice"
+  },
+  "quickGuideLessonsSubtitle": "Guided lessons by topic",
+  "@quickGuideLessonsSubtitle": {
+    "description": "Mode card subtitle for Lessons"
+  },
+  "quickGuidePlannerSubtitle": "Plan and schedule study",
+  "@quickGuidePlannerSubtitle": {
+    "description": "Mode card subtitle for Planner"
+  },
+  "quickGuideFocusSubtitle": "Timed focus sessions",
+  "@quickGuideFocusSubtitle": {
+    "description": "Mode card subtitle for Focus"
+  },
   "chooseStudyMode": "Choose a study mode",
   "@chooseStudyMode": {
     "description": "Heading for mode selection cards"
