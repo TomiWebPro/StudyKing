@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'settings_screen_test_helpers.dart';
 
@@ -338,6 +339,58 @@ void main() {
 
       expect(find.text('No models match your search'), findsOneWidget);
       expect(find.widgetWithText(ListTile, 'GPT-4'), findsNothing);
+    });
+  });
+
+  group('SettingsScreen - AI task monitor (#1559)', () {
+    testWidgets('badge and subtitle follow task lifecycle changes',
+        (tester) async {
+      final taskManager = FakeLlmTaskManager();
+      await pumpWithSettings(tester, taskManager: taskManager);
+
+      await scrollToWidget(tester, find.text('AI Task Monitor'));
+      final tile = find.widgetWithText(ListTile, 'AI Task Monitor');
+      expect(find.text('No active AI tasks'), findsOneWidget);
+      expect(
+        find.descendant(of: tile, matching: find.byType(Badge)),
+        findsNothing,
+      );
+
+      // A task starts: the tile must react without reopening Settings.
+      final started = LlmTask(
+        id: 'task_1',
+        feature: 'tutor',
+        modelId: 'test-model',
+        status: LlmTaskStatus.running,
+        startTime: DateTime(2026, 1, 1),
+      );
+      taskManager.setTasks(activeTasks: [started]);
+      await tester.pump();
+
+      expect(
+        find.text('View active AI inference tasks and token usage'),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: tile, matching: find.text('1')),
+        findsOneWidget,
+      );
+
+      // The task fails: still one problem to surface, no longer active.
+      taskManager.setTasks(
+        tasks: [started.copyWith(status: LlmTaskStatus.failed, error: 'boom')],
+        activeTasks: [],
+      );
+      await tester.pump();
+
+      expect(
+        find.text('View active AI inference tasks and token usage'),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: tile, matching: find.text('1')),
+        findsOneWidget,
+      );
     });
   });
 }
