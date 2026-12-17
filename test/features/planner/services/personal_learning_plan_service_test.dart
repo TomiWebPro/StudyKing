@@ -2649,6 +2649,27 @@ void main() {
           expect(result.error, contains('no daily plans'));
         });
 
+        test('rejects non-positive extraDays without writing the plan (#1346)',
+            () async {
+          final now = DateTime.now();
+          await planRepo.savePlan(_testPlan(now, dayCount: 2));
+          final before = planRepo.storedPlan!;
+          final savesBefore = planRepo.saveCallCount;
+
+          for (final extraDays in [0, -3]) {
+            final result = await svc.extendPlan('student1', extraDays);
+            expect(result.isFailure, isTrue,
+                reason: 'extraDays=$extraDays must be rejected');
+            expect(result.error, contains('at least 1'));
+          }
+
+          // Nothing was re-saved and the stored plan is untouched: no
+          // phantom duration adjustment for days that were never added.
+          expect(planRepo.saveCallCount, savesBefore);
+          expect(planRepo.storedPlan!.dailyPlans, hasLength(before.dailyPlans.length));
+          expect(planRepo.storedPlan!.planDurationDays, before.planDurationDays);
+        });
+
         test('returns failure when error occurs', () async {
           final throwingSvc = PersonalLearningPlanService(
             planRepository: planRepo,

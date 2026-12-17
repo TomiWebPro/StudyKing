@@ -203,6 +203,9 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
                   firstDate: firstDate,
                   lastDate: lastDate,
                 );
+                // The sheet route can be removed while the picker is open;
+                // resuming after that must not setState on a disposed State.
+                if (!mounted) return;
                 if (picked != null) {
                   setState(() => _selectedDate = picked);
                   _checkConflicts(_buildScheduledTime());
@@ -221,6 +224,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
                   context: context,
                   initialTime: _selectedTime,
                 );
+                if (!mounted) return;
                 if (picked != null) {
                   setState(() => _selectedTime = picked);
                   _checkConflicts(_buildScheduledTime());
@@ -324,6 +328,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   }
 
   Future<void> _checkConflicts(DateTime time) async {
+    if (!mounted) return;
     final service = widget.plannerService;
     if (service == null) return;
     setState(() => _isCheckingConflict = true);
