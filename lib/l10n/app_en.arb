@@ -5601,6 +5601,10 @@
   "@toolScheduleLessonInvalidTime": {
     "description": "Error message when schedule_lesson receives an unparseable scheduledTime"
   },
+  "toolScheduleLessonPastTime": "scheduledTime must be in the future and include a time of day. Provide a future ISO 8601 datetime (e.g. 2025-01-31T14:00:00Z).",
+  "@toolScheduleLessonPastTime": {
+    "description": "Error message when schedule_lesson receives a past or date-only scheduledTime"
+  },
   "toolScheduleRestDayResult": "Rest day scheduled for {date}",
   "@toolScheduleRestDayResult": {
     "description": "Result message when a rest day is scheduled via tool",

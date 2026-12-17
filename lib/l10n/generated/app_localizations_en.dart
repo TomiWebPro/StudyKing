@@ -4265,6 +4265,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Invalid scheduledTime. Provide an ISO 8601 datetime string (e.g. 2025-01-31T14:00:00Z).';
 
   @override
+  String get toolScheduleLessonPastTime =>
+      'scheduledTime must be in the future and include a time of day. Provide a future ISO 8601 datetime (e.g. 2025-01-31T14:00:00Z).';
+
+  @override
   String toolScheduleRestDayResult(String date) {
     return 'Rest day scheduled for $date';
   }
