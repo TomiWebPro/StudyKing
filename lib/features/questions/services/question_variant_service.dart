@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:math';
 
 import 'package:studyking/core/data/models/markscheme_model.dart';
@@ -7,6 +6,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/id_generator.dart';
+import 'package:studyking/core/utils/llm_json.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -194,20 +194,24 @@ class QuestionVariantService {
     }
   }
 
+  /// Decodes the variant list from an untrusted LLM reply through the shared
+  /// [LlmJson] decoder, so prose/fences around the payload and one malformed
+  /// element never discard the rest of a valid batch.
   List<Map<String, dynamic>> _parseVariantList(String response) {
-    try {
-      final arrayMatch = RegExp(r'\[.*\]', dotAll: true).firstMatch(response);
-      final raw = arrayMatch != null ? arrayMatch.group(0)! : response.trim();
-      final decoded = jsonDecode(raw);
-      if (decoded is! List) return const [];
-      return decoded
-          .whereType<Map>()
-          .map((m) => Map<String, dynamic>.from(m))
-          .toList();
-    } catch (e) {
-      _logger.w('Failed to parse variant JSON from LLM response', e);
-      return const [];
-    }
+    final itemsResult = LlmJson.decodeItems(
+      response,
+      itemsKey: 'variants',
+      context: 'QuestionVariantService',
+    );
+    if (itemsResult.isFailure) return const [];
+
+    final mapped = LlmJson.mapItems<Map<String, dynamic>>(
+      itemsResult.data!,
+      context: 'QuestionVariantService',
+      parse: (item) =>
+          item is Map ? Map<String, dynamic>.from(item) : null,
+    );
+    return mapped.data ?? const [];
   }
 
   /// Builds a variant from untrusted LLM JSON, or returns `null` when the

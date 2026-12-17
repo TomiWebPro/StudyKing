@@ -3804,6 +3804,10 @@
       }
     }
   },
+  "markschemeSteps": "Pasos de calificación",
+  "@markschemeSteps": {
+    "description": "Expandable header for the detailed markscheme steps in answer feedback"
+  },
   "allStepsFormat": "¡Los {count} pasos se han identificado correctamente!",
   "@allStepsFormat": {
     "description": "Feedback when all required steps are identified",

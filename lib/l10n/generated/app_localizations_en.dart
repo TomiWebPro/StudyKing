@@ -2961,6 +2961,9 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get markschemeSteps => 'Marking steps';
+
+  @override
   String allStepsFormat(int count) {
     return 'All $count steps identified correctly!';
   }
