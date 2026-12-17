@@ -802,7 +802,7 @@ void main() {
       test('reads stored duration from Hive', () async {
         Hive.init(Directory.systemTemp.path);
         final box = await Hive.openBox(HiveBoxNames.settings);
-        await box.put('defaultScheduleDuration', 45);
+        await box.put('settings', {'sessionDurationMinutes': 45});
 
         final handler = _createHandler();
         final proposal = handler.extractScheduleProposal('Math', 0);
@@ -815,7 +815,7 @@ void main() {
       test('clamps duration exceeding 480 to default', () async {
         Hive.init(Directory.systemTemp.path);
         final box = await Hive.openBox(HiveBoxNames.settings);
-        await box.put('defaultScheduleDuration', 500);
+        await box.put('settings', {'sessionDurationMinutes': 500});
 
         final handler = _createHandler();
         final proposal = handler.extractScheduleProposal('Math', 0);
@@ -828,7 +828,7 @@ void main() {
       test('clamps non-positive duration to default', () async {
         Hive.init(Directory.systemTemp.path);
         final box = await Hive.openBox(HiveBoxNames.settings);
-        await box.put('defaultScheduleDuration', 0);
+        await box.put('settings', {'sessionDurationMinutes': 0});
 
         final handler = _createHandler();
         final proposal = handler.extractScheduleProposal('Math', 0);
