@@ -10,6 +10,7 @@ import 'package:studyking/features/subjects/providers/subjects_repository_provid
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/features/subjects/presentation/dialogs/topic_edit_dialog.dart';
 import 'package:studyking/features/subjects/presentation/dialogs/topic_dependency_dialog.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
@@ -243,6 +244,82 @@ void main() {
 
       expect(find.text('0 topics'), findsOneWidget);
       expect(find.byIcon(Icons.topic), findsOneWidget);
+    });
+
+    testWidgets('failed topics read shows retry instead of empty state (#2031)',
+        (tester) async {
+      fakeTopicRepo.throwOnGetBySubject = true;
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      // A failed read must not be rendered as "subject has no topics".
+      expect(find.byType(ErrorRetryWidget), findsOneWidget);
+      expect(find.text('No topics available'), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
+
+      // Retry reloads once the repository recovers.
+      fakeTopicRepo.throwOnGetBySubject = false;
+      fakeTopicRepo.seed(Topic(
+        id: 't-1',
+        subjectId: 'sub-1',
+        title: 'Algebra',
+        description: 'Algebra basics',
+        syllabusText: 'Syllabus',
+      ));
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ErrorRetryWidget), findsNothing);
+      expect(find.text('Algebra'), findsOneWidget);
+    });
+
+    testWidgets('failed reload keeps existing topics displayed (#2031)',
+        (tester) async {
+      fakeTopicRepo.seed(Topic(
+        id: 't-1',
+        subjectId: 'sub-1',
+        title: 'Algebra',
+        description: 'Algebra basics',
+        syllabusText: 'Syllabus',
+      ));
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Algebra'), findsOneWidget);
+
+      // Force the add-topic flow to reload after a failed subject link,
+      // and make that reload fail.
+      fakeSubjectRepo.addTopicReturnsFailure = true;
+      fakeTopicRepo.throwOnGetBySubject = true;
+
+      await tester.tap(find.byIcon(Icons.add_circle_outline));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'New Topic');
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      // The already displayed topic survives the failed reload and the
+      // failure is surfaced with a retry.
+      expect(find.text('Algebra'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+
+      fakeTopicRepo.throwOnGetBySubject = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Retry'), findsNothing);
+      expect(find.text('Algebra'), findsOneWidget);
+      expect(find.text('New Topic'), findsOneWidget);
     });
 
     testWidgets('renders topic list with cards', (tester) async {
