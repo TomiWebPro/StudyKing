@@ -1029,6 +1029,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         child: PracticeResultsScreen(
           totalQuestions: _questions.length,
           correctAnswers: _correctAnswers,
+          answeredQuestions: _answerRecords.length,
           onPracticeAgain: _restartSession,
           topicBreakdown: _computeTopicBreakdown(),
           reviewQuestions: _buildReviewData(),

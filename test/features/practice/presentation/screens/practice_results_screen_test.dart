@@ -1,10 +1,36 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_results_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
+
+/// Hand-written fake for the share_plus platform interface.
+///
+/// [SharePlatform.instance] is swapped before the first `SharePlus.instance`
+/// access (the singleton captures the platform lazily), so widget tests can
+/// capture the shared text and simulate a platform failure without any
+/// plugin channel or mocking library.
+class _FakeSharePlatform extends SharePlatform {
+  final List<ShareParams> sharedParams = [];
+  bool fail = false;
+
+  void reset() {
+    sharedParams.clear();
+    fail = false;
+  }
+
+  @override
+  Future<ShareResult> share(ShareParams params) async {
+    if (fail) throw Exception('share unavailable');
+    sharedParams.add(params);
+    return const ShareResult('ok', ShareResultStatus.success);
+  }
+}
+
+final _fakeSharePlatform = _FakeSharePlatform();
 
 TestNavigatorObserver? testNavigatorObserver;
 
@@ -492,6 +518,118 @@ void main() {
         expect(find.text('Pregunta 1'), findsOneWidget);
         expect(find.text('Respuestas correctas 1'), findsNothing);
       });
+    });
+  });
+
+  group('share and layout robustness', () {
+    setUpAll(() {
+      // Must happen before the first `SharePlus.instance` access: the
+      // singleton captures the platform lazily.
+      SharePlatform.instance = _fakeSharePlatform;
+    });
+
+    setUp(() {
+      _fakeSharePlatform.reset();
+    });
+
+    Future<void> pumpScreen(WidgetTester tester, PracticeResultsScreen screen) async {
+      await tester.pumpWidget(_buildTestApp(screen));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> tapShare(WidgetTester tester) async {
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('shared results include every topic with its percentage (#2088)', (tester) async {
+      await pumpScreen(
+        tester,
+        PracticeResultsScreen(
+          totalQuestions: 10,
+          correctAnswers: 7,
+          onPracticeAgain: () {},
+          topicBreakdown: {'Algebra': 0.8, 'Geometry': 0.6},
+        ),
+      );
+
+      await tapShare(tester);
+
+      expect(_fakeSharePlatform.sharedParams, hasLength(1));
+      final text = _fakeSharePlatform.sharedParams.single.text!;
+      expect(text, contains('Topic Breakdown'));
+      expect(text, contains('Algebra: 80%'));
+      expect(text, contains('Geometry: 60%'));
+    });
+
+    testWidgets('empty topic breakdown adds no section to the shared text (#2088)', (tester) async {
+      await pumpScreen(
+        tester,
+        PracticeResultsScreen(
+          totalQuestions: 10,
+          correctAnswers: 7,
+          onPracticeAgain: () {},
+        ),
+      );
+
+      await tapShare(tester);
+
+      final text = _fakeSharePlatform.sharedParams.single.text!;
+      expect(text, isNot(contains('Topic Breakdown')));
+    });
+
+    testWidgets('skipped questions do not lower the accuracy (#2106)', (tester) async {
+      await pumpScreen(
+        tester,
+        PracticeResultsScreen(
+          totalQuestions: 10,
+          answeredQuestions: 2,
+          correctAnswers: 2,
+          onPracticeAgain: () {},
+        ),
+      );
+
+      // Both answered questions were correct: 100%, not 2/10 = 20%.
+      expect(find.text('100%'), findsOneWidget);
+      expect(find.text('20%'), findsNothing);
+      expect(find.text('10'), findsOneWidget);
+    });
+
+    testWidgets('share failure shows a snackbar and does not throw (#2460)', (tester) async {
+      _fakeSharePlatform.fail = true;
+      await pumpScreen(
+        tester,
+        PracticeResultsScreen(
+          totalQuestions: 5,
+          correctAnswers: 3,
+          onPracticeAgain: () {},
+        ),
+      );
+
+      await tapShare(tester);
+
+      expect(find.text('Could not share the results.'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('long topic name at 2.0x text scale does not overflow (#2461)', (tester) async {
+      final longTopic = 'Topic_${'x' * 54}';
+      expect(longTopic.length, 60);
+      await tester.pumpWidget(_buildTestApp(
+        MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
+          child: PracticeResultsScreen(
+            totalQuestions: 1,
+            correctAnswers: 1,
+            onPracticeAgain: () {},
+            topicBreakdown: {longTopic: 1.0},
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text(longTopic), findsOneWidget);
     });
   });
 }

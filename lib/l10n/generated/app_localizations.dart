@@ -9773,6 +9773,12 @@ abstract class AppLocalizations {
   /// **'Share'**
   String get share;
 
+  /// Snackbar shown when sharing the practice results fails
+  ///
+  /// In en, this message translates to:
+  /// **'Could not share the results.'**
+  String get shareFailed;
+
   /// Share text for backup file
   ///
   /// In en, this message translates to:

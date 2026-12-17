@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -27,8 +28,16 @@ class QuestionReviewData {
 }
 
 class PracticeResultsScreen extends StatelessWidget {
+  static final Logger _logger = const Logger('PracticeResultsScreen');
+
   final int totalQuestions;
   final int correctAnswers;
+
+  /// Number of questions the student actually answered. Skipped or
+  /// never-reached questions are excluded from the accuracy denominator,
+  /// matching the exam result accuracy. Defaults to [totalQuestions] when
+  /// the caller has no answered count (e.g. a plain results preview).
+  final int? answeredQuestions;
   final VoidCallback onPracticeAgain;
   final Map<String, double> topicBreakdown;
   final List<QuestionReviewData>? reviewQuestions;
@@ -38,6 +47,7 @@ class PracticeResultsScreen extends StatelessWidget {
     required this.totalQuestions,
     required this.correctAnswers,
     required this.onPracticeAgain,
+    this.answeredQuestions,
     this.topicBreakdown = const {},
     this.reviewQuestions,
   });
@@ -47,12 +57,18 @@ class PracticeResultsScreen extends StatelessWidget {
           .where((r) => r.isAnswered)
           .toList();
 
+  int get _accuracyDenominator => answeredQuestions ?? totalQuestions;
+
+  double get _accuracy {
+    final denominator = _accuracyDenominator;
+    if (denominator <= 0) return 0.0;
+    return (correctAnswers / denominator) * 100;
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final accuracy = totalQuestions == 0
-        ? 0.0
-        : (correctAnswers / totalQuestions) * 100;
+    final accuracy = _accuracy;
 
     return Scaffold(
       appBar: AppBar(
@@ -61,7 +77,9 @@ class PracticeResultsScreen extends StatelessWidget {
           IconButton(
             icon: const Icon(Icons.share),
             tooltip: l10n.share,
-            onPressed: () => _shareResults(context),
+            onPressed: () async {
+              await _shareResults(context);
+            },
           ),
         ],
       ),
@@ -251,12 +269,19 @@ class PracticeResultsScreen extends StatelessWidget {
 
   Future<void> _shareResults(BuildContext context) async {
     final l10n = AppLocalizations.of(context)!;
-    final accuracy = totalQuestions == 0 ? 0.0 : (correctAnswers / totalQuestions) * 100;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final accuracy = _accuracy;
     final buffer = StringBuffer();
     buffer.writeln(l10n.sessionResults);
     buffer.writeln('${l10n.totalQuestions}: $totalQuestions');
     buffer.writeln('${l10n.correctAnswers}: ${l10n.correctOf(correctAnswers, totalQuestions)}');
     buffer.writeln('${l10n.accuracy}: ${formatPercentWhole(accuracy, l10n.localeName)}');
+    if (topicBreakdown.isNotEmpty) {
+      buffer.writeln(l10n.topicBreakdown);
+      for (final entry in topicBreakdown.entries) {
+        buffer.writeln('${entry.key}: ${formatPercentWhole(entry.value * 100, l10n.localeName)}');
+      }
+    }
     final answeredReviews = _answeredReviewQuestions;
     if (answeredReviews.isNotEmpty) {
       final manualQs = answeredReviews.where((r) => r.isManual).toList();
@@ -268,17 +293,42 @@ class PracticeResultsScreen extends StatelessWidget {
         buffer.writeln('${l10n.aiGenerated}: ${aiQs.where((r) => r.isCorrect).length}/${aiQs.length}');
       }
     }
-    await SharePlus.instance.share(
-      ShareParams(text: buffer.toString(), subject: l10n.sessionResults),
-    );
+    try {
+      final result = await SharePlus.instance.share(
+        ShareParams(text: buffer.toString(), subject: l10n.sessionResults),
+      );
+      // `unavailable` means the platform shared the content but cannot
+      // report what the user did with it - not a failure.
+      _logger.d('Share finished with status ${result.status.name}');
+    } catch (error, stack) {
+      _logger.w('Failed to share practice results', error, stack);
+      if (!context.mounted) return;
+      messenger?.showSnackBar(SnackBar(content: Text(l10n.shareFailed)));
+    }
   }
 
   Widget _buildStatRow(BuildContext context, String label, String value) {
+    final textStyle = Theme.of(context).textTheme.bodyLarge;
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: Theme.of(context).textTheme.bodyLarge),
-        Text(value, style: Theme.of(context).textTheme.bodyLarge?.copyWith(fontWeight: AppWeight.emphasis)),
+        Expanded(
+          child: Text(
+            label,
+            style: textStyle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Flexible(
+          child: Text(
+            value,
+            style: textStyle?.copyWith(fontWeight: AppWeight.emphasis),
+            textAlign: TextAlign.end,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
       ],
     );
   }
