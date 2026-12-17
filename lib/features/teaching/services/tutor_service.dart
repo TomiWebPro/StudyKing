@@ -144,6 +144,13 @@ class TutorService {
 
   List<LessonBlock>? get currentLessonBlocks => _currentLessonBlocks;
 
+  /// Id of the lesson currently being taught, or null when none is active.
+  ///
+  /// Cleared by the end-of-lesson reset, so callers that need it after
+  /// [endLesson] (e.g. the summary dialog's feedback widget) must capture it
+  /// before ending.
+  String? get currentLessonId => _currentLessonId;
+
   LlmAgent? get llmAgent => _llmAgent;
 
   set llmAgent(LlmAgent? agent) => _attachLlmAgent(agent);
