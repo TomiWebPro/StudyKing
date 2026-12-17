@@ -4898,6 +4898,54 @@ abstract class AppLocalizations {
   /// **'Progress Analytics: plan adherence and mastery improvement metrics for analysis.'**
   String get exportInstrumentationDetail;
 
+  /// Confirm button label in export confirmation dialogs
+  ///
+  /// In en, this message translates to:
+  /// **'Export'**
+  String get exportAction;
+
+  /// Imperative description for CSV export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your full progress report as CSV.'**
+  String get exportCsvPrompt;
+
+  /// Imperative description for PDF export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your full progress report as PDF.'**
+  String get exportPdfPrompt;
+
+  /// Imperative description for JSON export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your full progress report as JSON.'**
+  String get exportJsonPrompt;
+
+  /// Imperative description for progress CSV export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your progress statistics as CSV.'**
+  String get exportProgressCsvPrompt;
+
+  /// Imperative description for instrumentation export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your progress analytics data.'**
+  String get exportInstrumentationPrompt;
+
+  /// Neutral message when the share sheet is dismissed without sharing
+  ///
+  /// In en, this message translates to:
+  /// **'Export cancelled'**
+  String get exportCancelled;
+
+  /// Message when the platform cannot report the share outcome
+  ///
+  /// In en, this message translates to:
+  /// **'Shared, but this device cannot confirm the result'**
+  String get shareResultUnavailable;
+
   /// Hint text suggesting to use Settings for full data backup
   ///
   /// In en, this message translates to:

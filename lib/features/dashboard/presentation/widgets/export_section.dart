@@ -17,6 +17,7 @@ import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/csv_encoding.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class ExportSection extends ConsumerWidget {
@@ -136,7 +137,13 @@ class ExportSection extends ConsumerWidget {
     );
   }
 
-  Future<bool> _showExportConfirmation(BuildContext context, String title, String description, String details) async {
+  Future<bool> _showExportConfirmation(
+    BuildContext context,
+    String title,
+    String description,
+    String details,
+    String confirmLabel,
+  ) async {
     final l10n = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -171,7 +178,7 @@ class ExportSection extends ConsumerWidget {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(l10n.exportBackup),
+            child: Text(confirmLabel),
           ),
         ],
       ),
@@ -184,8 +191,9 @@ class ExportSection extends ConsumerWidget {
     final confirmed = await _showExportConfirmation(
       context,
       l10n.exportCsv,
-      l10n.comprehensiveReportExported,
+      l10n.exportCsvPrompt,
       l10n.exportCsvDetail,
+      l10n.exportAction,
     );
     if (!confirmed || !context.mounted) return;
     try {
@@ -221,8 +229,9 @@ class ExportSection extends ConsumerWidget {
     final confirmed = await _showExportConfirmation(
       context,
       l10n.exportPdf,
-      l10n.comprehensiveReportExported,
+      l10n.exportPdfPrompt,
       l10n.exportPdfDetail,
+      l10n.exportAction,
     );
     if (!confirmed || !context.mounted) return;
     try {
@@ -258,8 +267,9 @@ class ExportSection extends ConsumerWidget {
     final confirmed = await _showExportConfirmation(
       context,
       l10n.labelJson,
-      l10n.comprehensiveReportExported,
+      l10n.exportJsonPrompt,
       l10n.exportJsonDetail,
+      l10n.exportAction,
     );
     if (!confirmed || !context.mounted) return;
     try {
@@ -296,8 +306,9 @@ class ExportSection extends ConsumerWidget {
     final confirmed = await _showExportConfirmation(
       context,
       l10n.exportProgressCsv,
-      l10n.shareProgressReport,
+      l10n.exportProgressCsvPrompt,
       l10n.exportProgressCsvDetail,
+      l10n.exportAction,
     );
     if (!confirmed || !context.mounted) return;
     try {
@@ -483,8 +494,16 @@ class ExportSection extends ConsumerWidget {
             );
           }
         } else if (context.mounted) {
+          // Only a confirmed share is a completed backup; a dismissed sheet
+          // or a platform that cannot report the outcome must not claim the
+          // backup was exported (#1334).
+          final message = switch (shareResult.data!) {
+            ShareOutcome.shared => l10n.backupExported,
+            ShareOutcome.dismissed => l10n.exportCancelled,
+            ShareOutcome.unavailable => l10n.shareResultUnavailable,
+          };
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.backupExported)),
+            SnackBar(content: Text(message)),
           );
         }
       }
@@ -504,8 +523,9 @@ class ExportSection extends ConsumerWidget {
     final confirmed = await _showExportConfirmation(
       context,
       l10n.instrumentation,
-      l10n.shareInstrumentationData,
+      l10n.exportInstrumentationPrompt,
       l10n.exportInstrumentationDetail,
+      l10n.exportAction,
     );
     if (!confirmed || !context.mounted) return;
     try {

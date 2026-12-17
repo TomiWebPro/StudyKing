@@ -2965,6 +2965,36 @@ class AppLocalizationsEs extends AppLocalizations {
       'Analíticas de Progreso: métricas de adherencia al plan y mejora de dominio para análisis.';
 
   @override
+  String get exportAction => 'Exportar';
+
+  @override
+  String get exportCsvPrompt =>
+      'Exporte su informe de progreso completo como CSV.';
+
+  @override
+  String get exportPdfPrompt =>
+      'Exporte su informe de progreso completo como PDF.';
+
+  @override
+  String get exportJsonPrompt =>
+      'Exporte su informe de progreso completo como JSON.';
+
+  @override
+  String get exportProgressCsvPrompt =>
+      'Exporte sus estadísticas de progreso como CSV.';
+
+  @override
+  String get exportInstrumentationPrompt =>
+      'Exporte sus datos de análisis de progreso.';
+
+  @override
+  String get exportCancelled => 'Exportación cancelada';
+
+  @override
+  String get shareResultUnavailable =>
+      'Se compartió, pero este dispositivo no puede confirmar el resultado';
+
+  @override
   String get backupRestoreHint =>
       'Para una copia de seguridad completa (materias, preguntas, configuraciones), vaya a Ajustes → Copia de seguridad y Restauración.';
 
