@@ -937,6 +937,100 @@ void main() {
       expect(result.isFailure, isTrue);
       expect(result.error, contains('save plan failure'));
     });
+
+    test('recomputes the summary totals from the rescaled daily plans',
+        () async {
+      // #544: summary was only built at generation, so pace changes left
+      // PlanSummaryCard totals stale.
+      final now = DateTime(2026, 1, 1);
+      await planRepo.savePlan(PersonalLearningPlan(
+        studentId: 'test-student',
+        planId: 'summary-pace',
+        generatedAt: now,
+        dailyPlans: [
+          for (var i = 0; i < 2; i++)
+            DailyPlan(
+              date: DateTime(now.year, now.month, now.day + i),
+              dayNumber: i + 1,
+              priorityTopics: [],
+              reviewQuestionIds: [],
+              stretchGoalQuestionIds: [],
+              targetQuestions: 10,
+              targetMinutes: 60,
+            ),
+        ],
+        summary: PlanSummary(
+          totalQuestions: 20,
+          totalMinutes: 120,
+          newTopics: 2,
+          reviewTopics: 0,
+          estimatedCoverage: 0.5,
+          focusAreas: [],
+        ),
+        recommendations: [],
+        targetMinutesPerDay: 60,
+        targetQuestionsPerDay: 10,
+      ));
+
+      final result = await service.adjustPace(120.0);
+      expect(result.isSuccess, isTrue);
+
+      final saved = (await service.loadExistingPlan()).data!;
+      expect(
+        saved.summary.totalMinutes,
+        saved.dailyPlans.fold<int>(0, (sum, d) => sum + d.targetMinutes),
+      );
+      expect(
+        saved.summary.totalQuestions,
+        saved.dailyPlans.fold<int>(0, (sum, d) => sum + d.targetQuestions),
+      );
+    });
+
+    test('recalculateDuration compresses from the daily plans, not the '
+        'stale summary', () async {
+      // #544: the compression day count was derived from
+      // summary.totalMinutes, so a stale summary compressed to the wrong
+      // duration. Here the summary claims 999 minutes but the two days
+      // only hold 120, so 120/day must compress to a single day.
+      final now = DateTime(2026, 1, 1);
+      await planRepo.savePlan(PersonalLearningPlan(
+        studentId: 'test-student',
+        planId: 'stale-summary-pace',
+        generatedAt: now,
+        dailyPlans: [
+          for (var i = 0; i < 2; i++)
+            DailyPlan(
+              date: DateTime(now.year, now.month, now.day + i),
+              dayNumber: i + 1,
+              priorityTopics: [],
+              reviewQuestionIds: [],
+              stretchGoalQuestionIds: [],
+              targetQuestions: 10,
+              targetMinutes: 60,
+            ),
+        ],
+        summary: PlanSummary(
+          totalQuestions: 20,
+          totalMinutes: 999,
+          newTopics: 2,
+          reviewTopics: 0,
+          estimatedCoverage: 0.5,
+          focusAreas: [],
+        ),
+        recommendations: [],
+        targetMinutesPerDay: 60,
+        targetQuestionsPerDay: 10,
+      ));
+
+      await service.adjustPace(120.0, recalculateDuration: true);
+
+      final saved = (await service.loadExistingPlan()).data!;
+      expect(saved.dailyPlans, hasLength(1));
+      expect(
+        saved.summary.totalMinutes,
+        saved.dailyPlans.fold<int>(0, (sum, d) => sum + d.targetMinutes),
+      );
+    });
   });
 
   group('updateTargetQuestionsPerDay (#1864)', () {
@@ -1360,6 +1454,31 @@ void main() {
           .dailyPlans
           .firstWhere((d) => d.date.dateOnly == DateTime(2026, 1, 11).dateOnly);
       expect(day.isRestDay, isTrue);
+    });
+
+    test('recomputes the summary totals after a rest day', () async {
+      // #544: zeroing a day's targets left PlanSummary at the old totals.
+      await planRepo.savePlan(planWithDays(DateTime(2026, 1, 10)));
+
+      final result = await service.markRestDay(
+        DateTime(2026, 1, 12),
+        l10n: l10n,
+      );
+      expect(result.data, isTrue);
+
+      final saved = (await service.loadExistingPlan()).data!;
+      expect(
+        saved.summary.totalMinutes,
+        saved.dailyPlans.fold<int>(0, (sum, d) => sum + d.targetMinutes),
+      );
+      expect(
+        saved.summary.totalQuestions,
+        saved.dailyPlans.fold<int>(0, (sum, d) => sum + d.targetQuestions),
+      );
+      expect(saved.summary.totalMinutes, 240);
+      // Content fields are preserved, not regenerated.
+      expect(saved.summary.newTopics, 5);
+      expect(saved.summary.estimatedCoverage, 1.0);
     });
 
     test('returns failure when no plan exists', () async {
