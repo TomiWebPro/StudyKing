@@ -31,7 +31,7 @@ import 'package:studyking/l10n/generated/app_localizations_es.dart';
 void main() {
   group('defaultModelForProvider', () {
     test('returns correct default models', () {
-      expect(defaultModelForProvider(LlmProvider.openRouter), equals('gemini-2.0-flash'));
+      expect(defaultModelForProvider(LlmProvider.openRouter), equals('google/gemini-3.5-flash'));
       expect(defaultModelForProvider(LlmProvider.ollama), equals('llama3'));
       expect(defaultModelForProvider(LlmProvider.openAI), equals('gpt-4o-mini'));
     });

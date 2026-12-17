@@ -270,6 +270,7 @@ class AgentLoop {
     final toolCalls = <AgentToolCall>[];
     var finalContent = '';
     var iteration = 0;
+    var taskSettled = false;
 
     try {
       while (iteration < _maxIterations) {
@@ -455,12 +456,26 @@ class AgentLoop {
         tokensUsed: totalTokens,
         estimatedCost: totalCost,
       );
+      taskSettled = true;
     } catch (e) {
       _logger.w('Agent loop stream error', e);
       if (_taskManager != null) {
         _taskManager.failTask(taskId, e.toString());
       }
+      taskSettled = true;
       yield 'An error occurred during processing.';
+    } finally {
+      // A cancelled subscription leaves the generator at a yield: the code
+      // after the loop never runs and `catch` is never entered, so the
+      // agent-turn task would stay `running` forever with unaggregated
+      // tokens (#2135). Settle it here instead.
+      if (!taskSettled && taskId.isNotEmpty) {
+        _logger.w(
+          'Agent stream cancelled before its task settled; '
+          'failing task $taskId',
+        );
+        _taskManager?.failTask(taskId, 'stream cancelled');
+      }
     }
   }
 
