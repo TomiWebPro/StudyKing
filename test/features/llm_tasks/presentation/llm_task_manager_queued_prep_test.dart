@@ -149,6 +149,21 @@ void main() {
     );
   });
 
+  // #1685: a task retried after crashes must show HOW MANY attempts it has
+  // burned in the portal, so a poisoned job is diagnosable before the retry
+  // cap gives up on it.
+  testWidgets('shows the attempt count for a retried queued prep job',
+      (tester) async {
+    final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+    addTearDown(executor.dispose);
+    await executor.enqueue('flaky chemistry pdf parse', () async {});
+    executor.queue.first.attempts = 2;
+
+    await tester.pumpWidget(_app(executor: executor));
+
+    expect(find.text('2 attempts'), findsOneWidget);
+  });
+
   // #2002: the queued-prep header stack must be bounded/scrollable on
   // phone sizes instead of overflowing the fixed-height Expanded.
   testWidgets(

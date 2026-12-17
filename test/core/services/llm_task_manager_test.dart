@@ -866,6 +866,95 @@ void main() {
         );
       }
     });
+
+    // #2401: Hive iterates string keys lexicographically, so a restored list
+    // comes back as task_10 < task_1000 < task_11 < task_2 < task_9 instead of
+    // append order. The portal renders newest-first from the END of the list
+    // and the cap pruner treats the HEAD as oldest, so restore must sort.
+    test('restore sorts tasks chronologically, not by lexicographic id',
+        () async {
+      final box = _RecordingBox();
+      final tasks = [
+        LlmTask(
+          id: 'task_10_4000',
+          feature: 'f',
+          modelId: 'm',
+          status: LlmTaskStatus.done,
+          startTime: DateTime(2026, 1, 4),
+        ),
+        LlmTask(
+          id: 'task_1000_1000',
+          feature: 'f',
+          modelId: 'm',
+          status: LlmTaskStatus.done,
+          startTime: DateTime(2026, 1, 1),
+        ),
+        LlmTask(
+          id: 'task_2_2000',
+          feature: 'f',
+          modelId: 'm',
+          status: LlmTaskStatus.done,
+          startTime: DateTime(2026, 1, 2),
+        ),
+        LlmTask(
+          id: 'task_9_3000',
+          feature: 'f',
+          modelId: 'm',
+          status: LlmTaskStatus.done,
+          startTime: DateTime(2026, 1, 3),
+        ),
+      ];
+      // Insert in Hive's lexicographic key order to simulate a real box.
+      final lexicographic = tasks.map((t) => t.id).toList()..sort();
+      for (final id in lexicographic) {
+        box.store[id] = tasks.firstWhere((t) => t.id == id).toJson();
+      }
+
+      final restored = LlmTaskManager(box: box);
+      await restored.init();
+
+      expect(
+        restored.tasks.map((t) => t.id).toList(),
+        ['task_1000_1000', 'task_2_2000', 'task_9_3000', 'task_10_4000'],
+        reason: 'restored tasks must be chronological so the portal\'s '
+            'newest-first rendering is correct',
+      );
+    });
+
+    test('restore ordering keeps cap pruning on the oldest terminal task',
+        () async {
+      final box = _RecordingBox();
+      final seeded = [
+        for (var i = 1; i <= 1001; i++)
+          LlmTask(
+            id: 'task_${i}_${i * 10}',
+            feature: 'seed',
+            modelId: 'm',
+            status: LlmTaskStatus.done,
+            startTime: DateTime(2026, 1, 1).add(Duration(minutes: i)),
+          ),
+      ];
+      // Lexicographic key order: task_1000 lands first even though it is one
+      // of the NEWEST tasks by startTime.
+      final lexicographic = seeded.map((t) => t.id).toList()..sort();
+      for (final id in lexicographic) {
+        box.store[id] = seeded.firstWhere((t) => t.id == id).toJson();
+      }
+
+      final manager = LlmTaskManager(box: box);
+      await manager.init();
+      expect(manager.tasks.length, 1001);
+      expect(manager.tasks.first.id, 'task_1_10',
+          reason: 'the oldest task must be at the head');
+
+      // Creating one more task prunes two terminal tasks (1002 -> 1000).
+      manager.createTask(feature: 'late', modelId: 'm');
+
+      expect(manager.tasks.any((t) => t.id == 'task_1_10'), isFalse,
+          reason: 'the OLDEST terminal task must be evicted');
+      expect(manager.tasks.any((t) => t.id == 'task_1000_10000'), isTrue,
+          reason: 'a lexicographic accident must not evict a newer task');
+    });
   });
 }
 

@@ -606,6 +606,25 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                     color: cs.onSurfaceVariant,
                   ),
             ),
+            // #1685: attempts are persisted across restarts; surfacing them
+            // makes a repeatedly crashing job diagnosable before the retry
+            // cap gives up on it.
+            if (task.attempts > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Row(
+                  children: [
+                    Icon(Icons.replay, size: 14, color: cs.onSurfaceVariant),
+                    const SizedBox(width: 4),
+                    Text(
+                      l10n.attemptsCount(task.attempts),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
             Align(
               alignment: AlignmentDirectional.centerEnd,
               child: Wrap(

@@ -2596,6 +2596,233 @@ void main() {
       executor.dispose();
     });
   });
+
+  group('IdleExecutor save snapshot (issue #2399)', () {
+    test('a queue mutation during an in-progress save cannot abort it',
+        () async {
+      final box = _RecordingIdleBox();
+      final executor = IdleExecutor(
+        box: box,
+        // Defer everything so enqueued tasks stay in the queue unexecuted.
+        shouldDeferForQuietHours: (_) => true,
+      );
+      await executor.init();
+
+      for (var i = 0; i < 5; i++) {
+        await executor.enqueuePrepTool(
+          'task $i',
+          () async => {'success': true},
+          requiresHeavy: true,
+          feature: 'pdf_ingestion',
+          taskType: 'pdf_ingestion',
+        );
+      }
+      await executor.persistenceComplete;
+      final idsBeforeMutation = executor.queue.map((t) => t.id).toList();
+      expect(idsBeforeMutation, hasLength(5));
+
+      var mutated = false;
+      box.onPut = (_) {
+        if (mutated) return;
+        mutated = true;
+        // Runs between two `await box.put(...)` calls of the save loop:
+        // structurally modifying _queue used to abort the for-in iterator
+        // right after box.clear(), leaving the save half-written.
+        executor.removeTasksWhere((t) => t.description == 'task 4');
+        // The repair save this schedules clears the box next; capture what
+        // the in-progress save managed to write before that overwrite.
+        box.armCapture();
+      };
+
+      // A no-op mutation schedules a fresh save over the full 5-task queue.
+      executor.removeTasksWhere((_) => false);
+      await executor.persistenceComplete; // the racing save
+      await executor.persistenceComplete; // the repair save it scheduled
+
+      expect(mutated, isTrue);
+      final writtenByFirstSave = box.storeAtNextClear;
+      expect(writtenByFirstSave, isNotNull,
+          reason: 'the second save must have started');
+      for (final id in idsBeforeMutation) {
+        expect(
+          writtenByFirstSave!.containsKey(id),
+          isTrue,
+          reason: 'task $id was in the queue when the save started '
+              'but was skipped by the in-progress save',
+        );
+      }
+      // The mutation itself is only dropped by the repair save.
+      expect(box.store.containsKey(idsBeforeMutation.last), isFalse);
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
+  });
+
+  group('IdleExecutor retry cap (issue #1685)', () {
+    test('a restored task at the retry cap is marked failed instead of re-run',
+        () async {
+      final box = _RecordingIdleBox();
+      final poisoned = IdleTask(
+        id: 'idle_5_1000',
+        description: 'poisoned prep task',
+        createdAt: DateTime(2024, 1, 1),
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        attempts: IdleExecutor.maxAttempts,
+      );
+      box.store[poisoned.id] = poisoned.toPersistJson();
+
+      final executor = IdleExecutor(box: box);
+      var ran = false;
+      executor.addTaskReconstructor((_) => () async {
+            ran = true;
+            return Result.success(null);
+          });
+
+      await executor.init();
+      await executor.processNext();
+
+      expect(ran, isFalse,
+          reason: 'a task past the retry cap must not run again');
+      final task = executor.queue.first;
+      expect(task.isCompleted, isTrue);
+      expect(task.error, contains('attempts'));
+      expect(executor.hasPendingTasks, isFalse);
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
+
+    test('a live task below the cap runs and counts its attempt', () async {
+      final executor = IdleExecutor();
+      var runs = 0;
+      await executor.enqueue('retryable task', () async {
+        runs++;
+      });
+
+      expect(runs, 1);
+      expect(executor.queue.first.attempts, 1);
+      expect(executor.queue.first.isCompleted, isTrue);
+
+      executor.dispose();
+    });
+
+    test('a deferrable outcome does not burn the retry budget', () async {
+      final executor = IdleExecutor();
+      await executor.enqueuePrepTool(
+        'gated prep job',
+        () async => {'success': false, 'deferrable': true, 'error': 'budget low'},
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      // Consecutive deferrals would hit maxAttempts and kill the task if they
+      // counted as failed attempts.
+      for (var i = 0; i < IdleExecutor.maxAttempts + 2; i++) {
+        await executor.processNext();
+      }
+
+      final task = executor.queue.first;
+      expect(task.isCompleted, isFalse,
+          reason: 'deferrals are gates, not failed attempts');
+      expect(task.attempts, 0);
+
+      executor.dispose();
+    });
+  });
+}
+
+/// Hand-written fake Hive box for the idle-executor save/restore tests.
+///
+/// [put] records every write and lets the test run code exactly between two of
+/// the save loop's awaits; [clear] captures the box contents when the second
+/// save starts, so a test can inspect what the first save wrote before the
+/// repair save overwrites it (mirrors `_RecordingBox` in
+/// llm_task_manager_test.dart).
+class _RecordingIdleBox implements Box<dynamic> {
+  final Map<dynamic, dynamic> store = {};
+  void Function(int putNumber)? onPut;
+  Map<dynamic, dynamic>? storeAtNextClear;
+  bool _captureNextClear = false;
+  int _putsSinceClear = 0;
+
+  /// Captures the box contents at the NEXT [clear] (used to inspect what an
+  /// in-progress save wrote before the repair save overwrites it).
+  void armCapture() => _captureNextClear = true;
+
+  @override
+  String get name => 'recording-idle-box';
+
+  @override
+  bool get isOpen => true;
+
+  @override
+  String? get path => null;
+
+  @override
+  bool get lazy => false;
+
+  @override
+  Iterable<dynamic> get keys => store.keys;
+
+  @override
+  int get length => store.length;
+
+  @override
+  bool get isEmpty => store.isEmpty;
+
+  @override
+  bool get isNotEmpty => store.isNotEmpty;
+
+  @override
+  dynamic keyAt(int index) => store.keys.elementAt(index);
+
+  @override
+  Stream<BoxEvent> watch({dynamic key}) => const Stream<BoxEvent>.empty();
+
+  @override
+  bool containsKey(dynamic key) => store.containsKey(key);
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    _putsSinceClear++;
+    store[key] = value;
+    onPut?.call(_putsSinceClear);
+  }
+
+  @override
+  Future<int> clear() async {
+    if (_captureNextClear) {
+      _captureNextClear = false;
+      storeAtNextClear = Map<dynamic, dynamic>.of(store);
+    }
+    final removed = store.length;
+    store.clear();
+    _putsSinceClear = 0;
+    return removed;
+  }
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) =>
+      store[key] ?? defaultValue;
+
+  @override
+  dynamic getAt(int index) => store.values.elementAt(index);
+
+  @override
+  Iterable<dynamic> get values => store.values;
+
+  @override
+  Iterable<dynamic> valuesBetween({dynamic startKey, dynamic endKey}) =>
+      const [];
+
+  @override
+  Map<dynamic, dynamic> toMap() => Map<dynamic, dynamic>.of(store);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// Hand-written, mutable fake [SystemMonitorService] for deterministic testing
