@@ -140,6 +140,14 @@ class ContentPipeline {
   /// surfaced on the source instead of silently dropping the questions.
   int _failedQuestionSaveCount = 0;
 
+  /// LLM calls that failed in the single-chunk helpers ([_classifyTopic],
+  /// [_generateSummary], [_generateQuestions]) during the current run
+  /// (#2530). The helpers return a `Result` instead of silently returning
+  /// empty data, and every failure is counted here so the completion gate
+  /// sees it alongside [ChunkedContentProcessor.failedChunkCount]. Reset at
+  /// the start of each run.
+  int _failedSingleCallCount = 0;
+
   void cancel() {
     _cancelled = true;
     _chunkedProcessor.cancel();
@@ -332,6 +340,7 @@ class ContentPipeline {
     List<String> oldQuestionIds = const [],
   }) async {
     _cancelled = false;
+    _failedSingleCallCount = 0;
     final sourceId = existingSourceId ?? IdGenerator.generate('src');
     Source source;
     try {
@@ -547,12 +556,24 @@ class ContentPipeline {
           matchedTopicConfidence = classificationResult.confidence.toStringAsFixed(2);
           _logger.d('Chunked classification: topic="${classificationResult.topicId}" confidence=${classificationResult.confidence.toStringAsFixed(2)}');
         } else {
-          matchedTopicId = await _classifyTopic(
+          final classifyResult = await _classifyTopic(
             textToClassify,
             possibleTopics,
             classificationModelId,
             subjectId,
           );
+          if (classifyResult.isFailure) {
+            // #2530: a failed classify call must reach the completion gate,
+            // not be masked as "no topic matched".
+            _failedSingleCallCount++;
+            _logger.w(
+              'Classification failed for source $sourceId: '
+              '${classifyResult.error}',
+            );
+            matchedTopicId = '';
+          } else {
+            matchedTopicId = classifyResult.data!;
+          }
           matchedTopicConfidence = '';
         }
 
@@ -601,7 +622,18 @@ class ContentPipeline {
           summary = summaryResult.data ?? '';
         }
       } else {
-        summary = await _generateSummary(textToClassify, summarizationModelId);
+        final summaryResult =
+            await _generateSummary(textToClassify, summarizationModelId);
+        if (summaryResult.isFailure) {
+          // #2530: count a failed summarize call into the same gate.
+          _failedSingleCallCount++;
+          _logger.w(
+            'Failed to generate summary for source $sourceId: '
+            '${summaryResult.error}',
+          );
+        } else {
+          summary = summaryResult.data!;
+        }
       }
 
       if (summary.isNotEmpty) {
@@ -632,7 +664,7 @@ class ContentPipeline {
             allowedTypes: allowedQuestionTypes,
           );
         } else {
-          questionIds = await _generateQuestions(
+          final questionsResult = await _generateQuestions(
             textToClassify,
             subjectId,
             updated.topicId,
@@ -642,6 +674,17 @@ class ContentPipeline {
             validator: validator,
             allowedTypes: allowedQuestionTypes,
           );
+          if (questionsResult.isFailure) {
+            // #2530: a failed generation call must reach the gate too.
+            _failedSingleCallCount++;
+            _logger.w(
+              'Question generation failed for source $sourceId: '
+              '${questionsResult.error}',
+            );
+            questionIds = [];
+          } else {
+            questionIds = questionsResult.data!;
+          }
         }
 
         // Surface failed question persists (#826): a discarded create
@@ -983,7 +1026,10 @@ class ContentPipeline {
       // failing LLM still completed with no topic, summary or error.
       // Partial failures keep the failure count in extractionMeta and
       // complete; when nothing was produced at all, refuse to complete.
-      final failedChunks = _chunkedProcessor.failedChunkCount;
+      // #2530: single-chunk helper failures are part of the same count, so
+      // a total outage on one chunk can no longer complete as success.
+      final failedChunks =
+          _chunkedProcessor.failedChunkCount + _failedSingleCallCount;
       if (failedChunks > 0) {
         final currentMeta = jsonDecode(updated.extractionMeta.isNotEmpty
             ? updated.extractionMeta
@@ -1495,7 +1541,7 @@ class ContentPipeline {
       }
     } catch (e) {
       _logger.w('Chunked question generation failed, falling back to single-call', e);
-      return _generateQuestions(
+      final fallback = await _generateQuestions(
         chunks.map((c) => c.text).join('\n\n'),
         subjectId,
         topicId,
@@ -1505,17 +1551,34 @@ class ContentPipeline {
         validator: validator,
         allowedTypes: allowedTypes,
       );
+      if (fallback.isFailure) {
+        // #2530: the fallback is one more LLM call whose failure must reach
+        // the completion gate instead of silently yielding no questions.
+        _failedSingleCallCount++;
+        _logger.w(
+          'Fallback single-call question generation failed for source '
+          '$sourceId: ${fallback.error}',
+        );
+        return [];
+      }
+      return fallback.data!;
     }
     return questionIds;
   }
 
-  Future<String> _classifyTopic(
+  /// Classifies [content] against [possibleTopics].
+  ///
+  /// Returns a failed [Result] when the LLM call fails (so the caller can
+  /// count it into the completion gate, #2530) and a successful `Result`
+  /// with the matched topic id - possibly empty when nothing matched - when
+  /// the call itself succeeded.
+  Future<Result<String>> _classifyTopic(
     String content,
     List<String> possibleTopics,
     String classificationModelId,
     String subjectId,
   ) async {
-    if (possibleTopics.isEmpty) return '';
+    if (possibleTopics.isEmpty) return Result.success('');
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
       final prompt = l10n.classifyUserPrompt(possibleTopics.join(', '), content);
@@ -1527,21 +1590,25 @@ class ContentPipeline {
         feature: _feature,
         taskType: _feature,
       );
-      if (result.isFailure) return '';
+      if (result.isFailure) {
+        return Result.failure(
+          result.error ?? 'Classification LLM call failed',
+        );
+      }
       final response = result.data!;
 
       final cleaned = response.trim();
       final topicTitle = _bestMatchingTitle(cleaned, possibleTopics);
-      if (topicTitle == null) return '';
+      if (topicTitle == null) return Result.success('');
 
-      return await _findOrCreateTopicId(
+      return Result.success(await _findOrCreateTopicId(
         topicTitle,
         subjectId,
         'Auto-created from syllabus upload',
-      );
+      ));
     } catch (e) {
       _logger.w('Classification failed', e);
-      return '';
+      return Result.failure(e.toString());
     }
   }
 
@@ -1672,7 +1739,11 @@ class ContentPipeline {
     }
   }
 
-  Future<String> _generateSummary(
+  /// Generates a summary of [content].
+  ///
+  /// Returns a failed [Result] when the LLM call fails or throws (#2530) so
+  /// the caller can feed it into the completion gate.
+  Future<Result<String>> _generateSummary(
     String content,
     String summarizationModelId,
   ) async {
@@ -1687,13 +1758,15 @@ class ContentPipeline {
         feature: _feature,
         taskType: _feature,
       );
-      if (result.isFailure) return '';
+      if (result.isFailure) {
+        return Result.failure(result.error ?? 'Summary LLM call failed');
+      }
       final response = result.data!;
 
-      return response.trim();
+      return Result.success(response.trim());
     } catch (e) {
       _logger.w('Summary generation failed', e);
-      return '';
+      return Result.failure(e.toString());
     }
   }
 
@@ -1703,7 +1776,14 @@ class ContentPipeline {
   static const List<String> _defaultAllowedTypes =
       QuestionValidator.defaultAllowedTypes;
 
-  Future<List<String>> _generateQuestions(
+  /// Generates and persists questions for [content].
+  ///
+  /// Returns a failed [Result] when the LLM call fails or throws (#2530) so
+  /// the caller can feed it into the completion gate; a successful `Result`
+  /// carries the persisted question ids (possibly empty when every generated
+  /// question was invalid or failed to persist - those are surfaced
+  /// separately via [_failedQuestionSaveCount]).
+  Future<Result<List<String>>> _generateQuestions(
     String content,
     String subjectId,
     String topicId,
@@ -1725,7 +1805,9 @@ class ContentPipeline {
         feature: _feature,
         taskType: _feature,
       );
-      if (result.isFailure) return [];
+      if (result.isFailure) {
+        return Result.failure(result.error ?? 'Question generation LLM call failed');
+      }
       final response = result.data!;
 
       final parsed = _parseQuestionResponse(response);
@@ -1792,8 +1874,9 @@ class ContentPipeline {
       }
     } catch (e) {
       _logger.w('Question generation failed', e);
+      return Result.failure(e.toString());
     }
-    return questionIds;
+    return Result.success(questionIds);
   }
 
   /// Generation-time structural check (#2746): delegates to the shared

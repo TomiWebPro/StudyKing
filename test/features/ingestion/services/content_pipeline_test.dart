@@ -98,6 +98,39 @@ class ModelCapturingLlmService extends FakeLlmService {
   }
 }
 
+/// Hand-written fake that replays a script of chat results in call order and
+/// repeats the last entry once the script is exhausted. Lets single-chunk
+/// failure-path tests (#2530) fail specific stages deterministically.
+class ScriptedLlmService extends LlmService {
+  final List<Result<String>> script;
+  int calls = 0;
+
+  ScriptedLlmService(this.script)
+      : super(config: const LlmConfiguration(
+          provider: LlmProvider.ollama,
+          apiKey: 'k',
+          baseUrl: '',
+          model: 'm',
+        ));
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    final index = calls < script.length ? calls : script.length - 1;
+    calls++;
+    return script[index];
+  }
+}
+
 class FakeOcrEngine implements OcrEngine {
   @override
   String get name => 'fake';
@@ -795,10 +828,11 @@ ContentPipeline buildPipeline({
   LessonAgentService? lessonAgentService,
   SlideDeckGenerator? slideDeckGenerator,
   FlashcardGenerator? flashcardGenerator,
+  LlmService? llmService,
   String localeName = 'en',
 }) {
   return ContentPipeline(
-    llmService: FakeLlmService(),
+    llmService: llmService ?? FakeLlmService(),
     sourceRepository: sourceRepo,
     topicRepository: topicRepo,
     questionRepository: questionRepository ?? FakeQuestionRepository(),
@@ -2017,6 +2051,112 @@ void main() {
       expect(stored.processingStatus, ProcessingStatus.completed.name);
       expect(stored.summary, 'fake summary');
       expect(stored.errorMessage, contains('chunk(s) failed'));
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['failedChunkCount'], greaterThan(0));
+    });
+  });
+
+  // --- single-chunk LLM failure gate (issue #2530) ---
+  // With one chunk the pipeline uses the single-call helpers; a total LLM
+  // outage there must end failed, and a partial outage must still complete
+  // with the failure recorded.
+  group('ContentPipeline single-chunk failure gate (#2530)', () {
+    List<SourceChunk> oneChunk() => [
+          SourceChunk(chunkIndex: 0, text: 'single chunk text'),
+        ];
+
+    test('fails the source when every single-chunk LLM call fails', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: oneChunk(),
+          ),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+        llmService: ScriptedLlmService([
+          Result.failure('simulated LLM outage'),
+        ]),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+        generateQuestions: true,
+      );
+
+      expect(result.isFailure, isTrue);
+      final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!)!;
+      expect(stored.processingStatus, ProcessingStatus.failed.name);
+      expect(stored.errorMessage, isNotEmpty);
+      expect(stored.topicId, isEmpty);
+      expect(stored.summary, isEmpty);
+      expect(stored.generatedQuestionIds, isEmpty);
+      final meta = jsonDecode(stored.extractionMeta);
+      expect(meta['failedChunkCount'], greaterThan(0));
+    });
+
+    test('completes and records the failure when a single-chunk stage '
+        'still succeeds', () async {
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: oneChunk(),
+          ),
+        ),
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+        // First call (classification) fails, second (summary) succeeds.
+        llmService: ScriptedLlmService([
+          Result.failure('simulated classify failure'),
+          Result.success('partial summary'),
+        ]),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology'],
+      );
+
+      expect(result.isSuccess, isTrue);
+      final stored = sourceRepo.getStored(result.data!.id)!;
+      expect(stored.processingStatus, ProcessingStatus.completed.name);
+      expect(stored.summary, 'partial summary');
+      expect(stored.errorMessage, contains('partial results generated'));
       final meta = jsonDecode(stored.extractionMeta);
       expect(meta['failedChunkCount'], greaterThan(0));
     });

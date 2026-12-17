@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/models/study_guide_model.dart';
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart';
@@ -114,6 +115,40 @@ void main() {
       expect(restored.mastery, card.mastery);
       expect(restored.srDataJson, card.srDataJson);
       expect(restored.createdAt, card.createdAt);
+    });
+
+    test('defaults to manual / pending and round-trips the AI markers', () {
+      final now = DateTime(2026, 7, 23);
+      final manual = Flashcard(
+        id: 'fc_1',
+        sourceId: 'src_1',
+        topicId: 'topic_1',
+        subjectId: 'sub_1',
+        front: 'Q1',
+        back: 'A1',
+        createdAt: now,
+        updatedAt: now,
+      );
+      expect(manual.generatedBy, GeneratedBy.manual);
+      expect(manual.validationStatus, ValidationStatus.pending);
+
+      final generated = manual.copyWith(
+        generatedBy: GeneratedBy.ai,
+        validationStatus: ValidationStatus.approved,
+      );
+      final restored = Flashcard.fromJson(generated.toJson());
+      expect(restored.generatedBy, GeneratedBy.ai);
+      expect(restored.validationStatus, ValidationStatus.approved);
+    });
+
+    test('fromJson of a legacy record defaults to manual / pending', () {
+      final restored = Flashcard.fromJson({
+        'id': 'fc_legacy',
+        'createdAt': DateTime(2026, 7, 23).toIso8601String(),
+        'updatedAt': DateTime(2026, 7, 23).toIso8601String(),
+      });
+      expect(restored.generatedBy, GeneratedBy.manual);
+      expect(restored.validationStatus, ValidationStatus.pending);
     });
   });
 

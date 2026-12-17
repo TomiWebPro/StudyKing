@@ -1,3 +1,4 @@
+import 'package:studyking/core/services/llm/token_estimator.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
@@ -58,11 +59,13 @@ class RefreshMasteryTool extends PrepTool {
         'required': [],
       };
 
+  // This tool makes no LLM call; the shared estimator reserves nothing
+  // (#2594) instead of the old 500/500 constant.
   @override
-  int get estimatedInputTokens => 500;
+  int get estimatedInputTokens => TokenEstimator.masteryRefresh().inputTokens;
 
   @override
-  int get estimatedOutputTokens => 500;
+  int get estimatedOutputTokens => TokenEstimator.masteryRefresh().outputTokens;
 
   @override
   PrepCpuClass get cpuClass => PrepCpuClass.light;

@@ -47,14 +47,14 @@ void main() {
         expect(params['required'], isEmpty);
       });
 
-      test('estimated tokens are small (light prep)', () {
+      test('estimated tokens are zero (no LLM call)', () {
         final tool = RefreshMasteryTool(
           masteryService: mastery,
           studentIdService: studentIdService,
         );
-        expect(tool.estimatedInputTokens, 500);
-        expect(tool.estimatedOutputTokens, 500);
-        expect(tool.estimatedTotalTokens, 1000);
+        expect(tool.estimatedInputTokens, 0);
+        expect(tool.estimatedOutputTokens, 0);
+        expect(tool.estimatedTotalTokens, 0);
       });
 
       test('cpuClass is light and needsNetwork is false', () {

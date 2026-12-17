@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart';
 
 void main() {
@@ -49,6 +50,24 @@ void main() {
       expect(restored.createdAt, map.createdAt);
     });
 
+    test('round-trips generatedBy and validationStatus', () {
+      final map = ConceptMap(
+        id: 'cm1',
+        sourceId: 's1',
+        topicId: 't1',
+        subjectId: 'sub1',
+        title: 'Concept Map',
+        nodes: [ConceptNode(id: 'n1', label: 'A')],
+        edges: [],
+        createdAt: DateTime(2026, 7, 23),
+        generatedBy: GeneratedBy.ai,
+        validationStatus: ValidationStatus.approved,
+      );
+      final restored = ConceptMap.fromJson(map.toJson());
+      expect(restored.generatedBy, GeneratedBy.ai);
+      expect(restored.validationStatus, ValidationStatus.approved);
+    });
+
     test('fromJson handles missing nodes/edges', () {
       final restored = ConceptMap.fromJson({
         'id': 'cm2',
@@ -57,6 +76,8 @@ void main() {
       expect(restored.id, 'cm2');
       expect(restored.nodes, isEmpty);
       expect(restored.edges, isEmpty);
+      expect(restored.generatedBy, GeneratedBy.manual);
+      expect(restored.validationStatus, ValidationStatus.pending);
     });
 
     test('ConceptNode round-trip', () {

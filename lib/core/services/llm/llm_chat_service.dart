@@ -8,6 +8,7 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../errors/result.dart';
+import 'token_estimator.dart';
 import '../conversation_memory.dart';
 export '../conversation_memory.dart' show ConversationMemory;
 import '../llm_task_manager.dart';
@@ -257,7 +258,7 @@ class LlmService {
   /// (streaming + non-streaming) converges on, so the callback fires exactly
   /// once per completed LLM call. When the provider does not return usage
   /// data, the estimated counts from [_estimateInputTokens] /
-  /// `content.length ~/ 4` are passed instead — still more accurate than the
+  /// [TokenEstimator] are passed instead — still more accurate than the
   /// previous approach of always using `chars/4` on the assembled response.
   void Function(int inputTokens, int outputTokens, String model)? onTokenUsage;
 
@@ -1333,7 +1334,7 @@ class LlmService {
     final outputTokens =
         (usage?['completion_tokens'] as int?) ??
         evalCount ??
-        partialContent.length ~/ 4;
+        TokenEstimator.estimateTokens(partialContent);
     _recordCompletion(
       taskId: taskId,
       feature: feature,
@@ -1571,7 +1572,7 @@ class LlmService {
       final (inputTokens, outputTokens) = _usageTokens(
         lastUsage,
         estimatedInput: _estimateInputTokens(message, systemPrompt),
-        estimatedOutput: fullContent.length ~/ 4,
+        estimatedOutput: TokenEstimator.estimateTokens(fullContent),
       );
       _recordCompletion(
         taskId: taskId,
@@ -1695,7 +1696,7 @@ class LlmService {
             data['prompt_eval_count'] as int? ??
             _estimateInputTokens(message, systemPrompt);
         final outputTokens =
-            data['eval_count'] as int? ?? (content?.length ?? 0) ~/ 4;
+            data['eval_count'] as int? ?? TokenEstimator.estimateTokens(content);
         _recordCompletion(
           taskId: taskId,
           feature: feature,
@@ -1852,7 +1853,7 @@ class LlmService {
       final (inputTokens, outputTokens) = _usageTokens(
         lastUsage,
         estimatedInput: _estimateInputTokens(message, systemPrompt),
-        estimatedOutput: fullContent.length ~/ 4,
+        estimatedOutput: TokenEstimator.estimateTokens(fullContent),
         promptEvalCount: promptEvalCount,
         evalCount: evalCount,
       );
@@ -2130,7 +2131,7 @@ class LlmService {
       final (inputTokens, outputTokens) = _usageTokens(
         lastUsage,
         estimatedInput: _estimateInputTokens(message, systemPrompt),
-        estimatedOutput: fullContent.length ~/ 4,
+        estimatedOutput: TokenEstimator.estimateTokens(fullContent),
       );
       _recordCompletion(
         taskId: taskId,
@@ -2182,7 +2183,8 @@ class LlmService {
   }
 
   int _estimateInputTokens(String message, String systemPrompt) {
-    return (systemPrompt.length + message.length) ~/ 4;
+    return TokenEstimator.estimateTokens(systemPrompt) +
+        TokenEstimator.estimateTokens(message);
   }
 
   /// Resolves input/output token counts from an optional provider usage map
@@ -2226,7 +2228,7 @@ class LlmService {
       // No usage block (or missing completion_tokens): estimate instead of
       // completing the task with 0/0 tokens so usage-less replies are still
       // metered (#389, #1686).
-      estimatedOutput: content.length ~/ 4,
+      estimatedOutput: TokenEstimator.estimateTokens(content),
     );
     // _recordCompletion now invokes onTokenUsage internally, so we no
     // longer call config.onTokenUsage here — that would double-count on the

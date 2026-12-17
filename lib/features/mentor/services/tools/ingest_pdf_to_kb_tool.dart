@@ -5,6 +5,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm/token_estimator.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
@@ -98,11 +99,18 @@ class IngestPdfToKbTool extends PrepTool {
         'required': ['textContent'],
       };
 
+  // Enqueue-time estimates come from the shared estimator (#2594): the
+  // document length is only known when the tool executes, so these use its
+  // representative source size.
   @override
-  int get estimatedInputTokens => 10000;
+  int get estimatedInputTokens =>
+      TokenEstimator.knowledgeBaseParse(TokenEstimator.defaultSourceChars)
+          .inputTokens;
 
   @override
-  int get estimatedOutputTokens => 2000;
+  int get estimatedOutputTokens =>
+      TokenEstimator.knowledgeBaseParse(TokenEstimator.defaultSourceChars)
+          .outputTokens;
 
   @override
   PrepCpuClass get cpuClass => PrepCpuClass.heavy;
@@ -121,6 +129,10 @@ class IngestPdfToKbTool extends PrepTool {
     if (textContent.trim().isEmpty) {
       return {'success': false, 'error': 'textContent is required'};
     }
+
+    // #2594: the document is known at execution, so the prep-budget
+    // estimate scales with its size instead of a fixed constant.
+    final estimate = TokenEstimator.knowledgeBaseParse(textContent.length);
 
     // Vision Next-Term §4.3: this is a heavy (CPU + LLM) prep tool. The
     // [IdleExecutor] gates enqueued tasks on [SystemMonitorService.canRunHeavyPrepNow],
@@ -163,7 +175,7 @@ class IngestPdfToKbTool extends PrepTool {
     // task runs so a concurrent prep task cannot pass the same cap check.
     final budget = _budgetService;
     final budgetReservation =
-        budget?.tryReserve(prepCategory, estimatedTotalTokens);
+        budget?.tryReserve(prepCategory, estimate.totalTokens);
     if (budget != null && budgetReservation == null) {
       _logger.w(
         'PDF ingestion denied: prep budget exhausted for ${prepCategory.taskTypeKey}',
@@ -240,7 +252,7 @@ class IngestPdfToKbTool extends PrepTool {
       if (taskId.isNotEmpty) {
         _taskManager?.completeTask(
           taskId,
-          tokensUsed: estimatedInputTokens + estimatedOutputTokens,
+          tokensUsed: estimate.totalTokens,
         );
       }
 

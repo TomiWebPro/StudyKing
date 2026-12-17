@@ -1,3 +1,4 @@
+import 'package:studyking/core/services/llm/token_estimator.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/notification_service.dart';
@@ -60,11 +61,14 @@ class PreGenerateLessonTool extends PrepTool {
         'required': ['subjectId', 'topicId', 'topicTitle'],
       };
 
+  // Enqueue-time estimates come from the shared estimator (#2594).
   @override
-  int get estimatedInputTokens => 8000;
+  int get estimatedInputTokens =>
+      TokenEstimator.lessonGeneration().inputTokens;
 
   @override
-  int get estimatedOutputTokens => 3000;
+  int get estimatedOutputTokens =>
+      TokenEstimator.lessonGeneration().outputTokens;
 
   @override
   PrepCpuClass get cpuClass => PrepCpuClass.heavy;

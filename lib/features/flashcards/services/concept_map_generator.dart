@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -116,6 +117,9 @@ class ConceptMapGenerator {
         nodes: nodes,
         edges: edges,
         createdAt: DateTime.now(),
+        // #2529: mark LLM-created maps as AI-generated and unvalidated
+        // until a human/validator reviews them (vision_next_term.md §4.3).
+        generatedBy: GeneratedBy.ai,
       );
     } catch (e) {
       _logger.w('Failed to parse concept map response', e);
