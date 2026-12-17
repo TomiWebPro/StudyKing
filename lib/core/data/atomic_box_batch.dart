@@ -12,12 +12,21 @@ abstract interface class AtomicBoxTarget {
 
 /// One step of an atomic multi-box batch.
 class AtomicBoxStep {
-  const AtomicBoxStep(this.boxName, this.target, this.run);
+  const AtomicBoxStep(this.boxName, this.target, this.run, {this.writtenKeys});
 
   /// Box name used in failure messages.
   final String boxName;
   final AtomicBoxTarget target;
   final Future<void> Function() run;
+
+  /// Keys this step may write or delete, when known.
+  ///
+  /// When every step touching a box provides it, a rollback undoes only
+  /// changes to those keys (deleting the ones the step added and writing the
+  /// snapshot values back where they differ) instead of deleting every key
+  /// missing from the snapshot. A record another async writer added while the
+  /// batch was in flight then survives the rollback (#1483).
+  final Set<dynamic>? writtenKeys;
 }
 
 /// Structured failure of an atomic batch: the originating error, the box
@@ -63,11 +72,21 @@ Future<AtomicBoxBatchFailure?> runAtomicBoxBatch(
   List<AtomicBoxStep> steps,
 ) async {
   final snapshots = <AtomicBoxTarget, Map<dynamic, dynamic>>{};
+  final writtenKeys = <AtomicBoxTarget, Set<dynamic>?>{};
   final order = <({String boxName, AtomicBoxTarget target})>[];
   for (final step in steps) {
-    if (snapshots.containsKey(step.target)) continue;
-    snapshots[step.target] = Map<dynamic, dynamic>.from(step.target.readAll());
-    order.add((boxName: step.boxName, target: step.target));
+    if (!snapshots.containsKey(step.target)) {
+      snapshots[step.target] = Map<dynamic, dynamic>.from(step.target.readAll());
+      order.add((boxName: step.boxName, target: step.target));
+    }
+    final keys = step.writtenKeys;
+    final previous = writtenKeys[step.target];
+    if (keys == null) {
+      // One open-ended step forces the full rollback for the whole box.
+      writtenKeys[step.target] = null;
+    } else if (!writtenKeys.containsKey(step.target) || previous != null) {
+      writtenKeys[step.target] = {...?previous, ...keys};
+    }
   }
   AtomicBoxStep? failing;
   try {
@@ -81,7 +100,11 @@ Future<AtomicBoxBatchFailure?> runAtomicBoxBatch(
     final unrecovered = <String>[];
     for (final entry in order) {
       try {
-        await _rollback(entry.target, snapshots[entry.target]!);
+        await _rollback(
+          entry.target,
+          snapshots[entry.target]!,
+          writtenKeys: writtenKeys[entry.target],
+        );
       } catch (rollbackError, rollbackStack) {
         unrecovered.add(entry.boxName);
         _logger.w(
@@ -100,15 +123,33 @@ Future<AtomicBoxBatchFailure?> runAtomicBoxBatch(
   }
 }
 
-/// Restores a single box to [before]: removes keys added by the failed
-/// operation, then writes back the original entries (including ones the
-/// failed operation deleted or overwrote).
+/// Restores a single box to [before].
+///
+/// Without [writtenKeys] every key added by the failed operation is removed
+/// and the whole snapshot is written back. With [writtenKeys] only the keys
+/// the operation could have touched are undone: keys it added are deleted and
+/// snapshot entries that differ from the current value are written back, so
+/// concurrent writes to other keys are left intact (#1483).
 Future<void> _rollback(
   AtomicBoxTarget target,
-  Map<dynamic, dynamic> before,
-) async {
+  Map<dynamic, dynamic> before, {
+  Set<dynamic>? writtenKeys,
+}) async {
   final current = target.readAll();
-  final added = current.keys.where((key) => !before.containsKey(key)).toList();
+  if (writtenKeys == null) {
+    final added = current.keys.where((key) => !before.containsKey(key)).toList();
+    if (added.isNotEmpty) await target.deleteKeys(added);
+    if (before.isNotEmpty) await target.writeAll(before);
+    return;
+  }
+  final added = writtenKeys
+      .where((key) => !before.containsKey(key) && current.containsKey(key))
+      .toList();
   if (added.isNotEmpty) await target.deleteKeys(added);
-  if (before.isNotEmpty) await target.writeAll(before);
+  final overwritten = <dynamic, dynamic>{
+    for (final key in writtenKeys)
+      if (before.containsKey(key) && current[key] != before[key])
+        key: before[key],
+  };
+  if (overwritten.isNotEmpty) await target.writeAll(overwritten);
 }

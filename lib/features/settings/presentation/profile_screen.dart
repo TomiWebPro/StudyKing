@@ -614,6 +614,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               final settingsRepository = ref.read(settingsRepositoryProvider);
               final purgeSteps = <String, Future<Result<void>> Function()>{
                 'study data': () => ref.read(dataBackupServiceProvider).clearStudyData(),
+                // Delete Account clears the settings box that remembers the
+                // backup path, so the auto-backup file itself must be deleted
+                // here or a readable copy stays on disk forever (#1482).
+                'auto-backup files': () => ref.read(dataBackupServiceProvider).deleteAutoBackupFiles(),
                 'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
                 'settings': settingsRepository.clearSettings,
                 'profile': settingsRepository.clearProfile,

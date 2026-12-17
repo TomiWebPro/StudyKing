@@ -293,6 +293,17 @@ class DataBackupService {
             continue;
           }
           if (records.containsKey(key)) {
+            // Two records of the same backup collapse to one storage key
+            // (e.g. planContext is always re-keyed to the current student).
+            // Merge keeps the first and skips the second; overwrite treats
+            // the ambiguous input as a failure (#1485).
+            if (merge) {
+              _logger.w(
+                'Skipping duplicate backup key in ${entry.key} ($key)',
+              );
+              skippedRecords++;
+              continue;
+            }
             return Result.failure('Duplicate backup key in ${entry.key}');
           }
           Object? value;
@@ -411,23 +422,43 @@ class DataBackupService {
   /// mode. The whole batch is atomic: every touched box is snapshotted
   /// before the first write and all touched boxes are restored from their
   /// snapshots if any step throws.
+  ///
+  /// Stale keys are computed from the snapshot taken before the writes, never
+  /// from a post-write read: a record another async writer added while the
+  /// restore was in flight is not part of the backup and must not be deleted
+  /// as stale (#1483).
   static Future<void> _applyRestoreWrites(
     List<_RestoreWrite> writes, {
     required bool merge,
   }) async {
-    final failure = await runAtomicBoxBatch([
-      for (final write in writes)
-        AtomicBoxStep(write.boxName, write.target, () =>
-            write.target.writeAll(write.records)),
+    final before = <String, Map<dynamic, dynamic>>{
+      for (final write in writes) write.boxName: write.target.readAll(),
+    };
+    final staleByBox = <String, List<dynamic>>{
       if (!merge)
         for (final write in writes)
-          AtomicBoxStep(write.boxName, write.target, () async {
-            final current = write.target.readAll();
-            final stale = current.keys
-                .where((key) => !write.records.containsKey(key))
-                .toList();
-            if (stale.isNotEmpty) await write.target.deleteKeys(stale);
-          }),
+          write.boxName: before[write.boxName]!
+              .keys
+              .where((key) => !write.records.containsKey(key))
+              .toList(),
+    };
+    final failure = await runAtomicBoxBatch([
+      for (final write in writes)
+        AtomicBoxStep(
+          write.boxName,
+          write.target,
+          () => write.target.writeAll(write.records),
+          writtenKeys: write.records.keys.toSet(),
+        ),
+      if (!merge)
+        for (final write in writes)
+          if (staleByBox[write.boxName]!.isNotEmpty)
+            AtomicBoxStep(
+              write.boxName,
+              write.target,
+              () => write.target.deleteKeys(staleByBox[write.boxName]!),
+              writtenKeys: staleByBox[write.boxName]!.toSet(),
+            ),
     ]);
     if (failure != null) throw _AtomicBatchException(failure);
   }
@@ -681,6 +712,66 @@ class DataBackupService {
     }
   }
 
+  /// Prefix of the automatic backup files: the default export slot
+  /// (`studyking_backup.skbak`) plus the generation slots
+  /// (`studyking_backup.1.skbak`, ...).
+  static const autoBackupFilePrefix = 'studyking_backup';
+
+  /// Deletes every automatic backup file (`studyking_backup*.skbak`,
+  /// including the generation slots) from the application documents
+  /// directory.
+  ///
+  /// Delete Account clears the settings box that remembers the backup path
+  /// but used to leave the readable backup itself on disk forever (#1482).
+  /// A file that cannot be deleted fails the whole cleanup with its name, so
+  /// the caller surfaces an error instead of claiming success.
+  Future<Result<void>> deleteAutoBackupFiles() async {
+    if (kIsWeb) return Result.success(null);
+    final Directory dir;
+    try {
+      dir = await getApplicationDocumentsDirectory();
+    } catch (e, stackTrace) {
+      _logger.w(
+        'Could not resolve the documents directory for auto-backup cleanup',
+        e,
+        stackTrace,
+      );
+      return Result.failure('Could not resolve documents directory: $e');
+    }
+    final failed = <String>[];
+    try {
+      if (!await dir.exists()) return Result.success(null);
+      await for (final entity in dir.list()) {
+        if (entity is! File) continue;
+        final name = path.basename(entity.path);
+        if (!name.startsWith(autoBackupFilePrefix) ||
+            !name.endsWith('.skbak')) {
+          continue;
+        }
+        try {
+          await deleteAutoBackupFile(entity);
+        } on FileSystemException catch (e) {
+          _logger.w('Could not delete auto-backup file ${entity.path}', e);
+          failed.add(name);
+        }
+      }
+    } on FileSystemException catch (e) {
+      _logger.w('Could not list the documents directory for backup cleanup', e);
+      return Result.failure('Could not delete auto-backup files: $e');
+    }
+    if (failed.isNotEmpty) {
+      return Result.failure(
+        'Could not delete auto-backup files: ${failed.join(', ')}',
+      );
+    }
+    return Result.success(null);
+  }
+
+  /// Deletes one auto-backup file. Overridable so tests can inject a deletion
+  /// failure without relying on filesystem permissions.
+  @visibleForTesting
+  Future<void> deleteAutoBackupFile(File file) => file.delete();
+
   /// Removes staging directories left behind by a killed export.
   ///
   /// Every export stages its payload in a `.studyking-backup-*` directory
@@ -758,6 +849,35 @@ class DataBackupService {
     );
   }
 
+  /// Whether [data] matches the documented legacy backup shape: version 1 or
+  /// 2 (the only versions the CBC format ever wrote), a string `exportedAt`
+  /// and a `boxes` map whose values are lists of records.
+  static bool _isLegacyBackupShape(Map<String, dynamic> data) {
+    final version = data['version'];
+    if (version != 1 && version != 2) return false;
+    if (data['exportedAt'] is! String) return false;
+    final boxes = data['boxes'];
+    if (boxes is! Map<String, dynamic>) return false;
+    return boxes.values.every(
+      (records) =>
+          records is List && records.every((record) => record is Map),
+    );
+  }
+
+  /// Decrypts a pre-SKB3 backup: AES-256-CBC with a key derived from the first
+  /// 32 hex characters of `sha256(password)` and the file's first 16 bytes as
+  /// IV.
+  ///
+  /// This format has no MAC, so a corrupt or tampered file cannot be
+  /// distinguished from a genuine one. It is kept only as a migration path
+  /// (#1428): [restoreData] refuses its output unless it matches
+  /// [_isLegacyBackupShape], and a successful restore logs that the backup
+  /// should be re-exported in the authenticated SKB3 format.
+  ///
+  /// Removal plan: delete this method and the non-gzip fallback in
+  /// [restoreData] once backups written before SKB3 are no longer expected;
+  /// the shape check above is the guard that keeps the path from accepting
+  /// arbitrary unauthenticated ciphertext until then.
   static Uint8List _decryptLegacyData(Uint8List data, String password) {
     if (data.length < 16) {
       throw ArgumentError('Encrypted data too short');
@@ -799,10 +919,12 @@ class DataBackupService {
       }
 
       late Map<String, dynamic> data;
+      var legacyCbc = false;
       if (filePath.toLowerCase().endsWith('.skbak')) {
         var bytes = await file.readAsBytes();
         final isGzip =
             bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
+        legacyCbc = !_isEncryptedV3(bytes) && !isGzip;
         if (_isEncryptedV3(bytes) || !isGzip) {
           final password = encryptionPassword;
           if (password == null || password.isEmpty) {
@@ -828,6 +950,25 @@ class DataBackupService {
           data['exportedAt'] is! String ||
           data['boxes'] is! Map<String, dynamic>) {
         return Result.failure('Invalid_backup_format');
+      }
+
+      // Legacy AES-CBC has no MAC: a wrong password or a tampered file is
+      // only detectable by the payload shape. Accept it solely as a
+      // migration format, i.e. when it matches the documented legacy
+      // envelope, and refuse everything else (#1428).
+      if (legacyCbc && !_isLegacyBackupShape(data)) {
+        _logger.w(
+          'Refusing legacy CBC backup: payload does not match the documented '
+          'version 1/2 envelope with a boxes map',
+        );
+        return Result.failure('Invalid_backup_format');
+      }
+      if (legacyCbc) {
+        _logger.w(
+          'Restored a legacy unauthenticated AES-CBC backup from $filePath; '
+          're-export it as an encrypted SKB3 backup (see the removal plan in '
+          'DataBackupService._decryptLegacyData)',
+        );
       }
 
       // Migration state is device-local, so an older backup may still carry

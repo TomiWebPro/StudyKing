@@ -115,12 +115,23 @@ class _FakeSettingsRepository extends SettingsRepository {
 /// Hand-written fake for the study-data purge step of delete-account (#763).
 class _FakeDataBackupService extends DataBackupService {
   bool clearStudyDataCalled = false;
+  bool deleteAutoBackupFilesCalled = false;
   bool shouldFail = false;
+  bool shouldFailDeleteAutoBackupFiles = false;
 
   @override
   Future<Result<void>> clearStudyData() async {
     clearStudyDataCalled = true;
     if (shouldFail) return Result.failure('Simulated clear study data error');
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> deleteAutoBackupFiles() async {
+    deleteAutoBackupFilesCalled = true;
+    if (shouldFailDeleteAutoBackupFiles) {
+      return Result.failure('Simulated auto-backup delete error');
+    }
     return Result.success(null);
   }
 }
@@ -815,6 +826,7 @@ void main() {
 
         // Every promised purge step ran, not just the profile clear.
         expect(_fakeBackupService.clearStudyDataCalled, isTrue);
+        expect(_fakeBackupService.deleteAutoBackupFilesCalled, isTrue);
         expect(_fakeSecureApiKeyService.clearAllCalled, isTrue);
         expect(fakeRepo.clearSettingsCalled, isTrue);
         final profileResult = await fakeRepo.getProfileData();
@@ -851,6 +863,36 @@ void main() {
         final profileResult = await fakeRepo.getProfileData();
         expect(profileResult.data!.name, equals('Purge Fail Test'),
             reason: 'profile is untouched when an earlier purge step fails');
+      });
+
+      testWidgets('failed auto-backup file deletion surfaces an error (#1482)', (tester) async {
+        _fakeBackupService.shouldFailDeleteAutoBackupFiles = true;
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'backup-delete-fail-test',
+          name: 'Backup Delete Fail Test',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pumpAndSettle();
+
+        expect(_fakeBackupService.deleteAutoBackupFilesCalled, isTrue);
+        // A failed file deletion is reported, not treated as a successful
+        // account deletion, and the remaining purge steps do not run.
+        expect(find.text('Something went wrong'), findsOneWidget);
+        expect(find.textContaining('Are you sure'), findsOneWidget,
+            reason: 'dialog stays open when the backup files cannot be deleted');
+        expect(fakeRepo.clearSettingsCalled, isFalse,
+            reason: 'purge stops at the failing step');
+        expect(find.text('Profile deleted successfully'), findsNothing);
       });
 
       testWidgets('failing clearProfile shows localized error and keeps dialog open (#858)', (tester) async {
