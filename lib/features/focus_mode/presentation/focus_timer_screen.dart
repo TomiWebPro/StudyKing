@@ -11,7 +11,7 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
-import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, planOrchestratorProvider, badgeServiceProvider;
+import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, planOrchestratorProvider;
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
@@ -20,7 +20,7 @@ import 'package:studyking/features/focus_mode/presentation/widgets/inline_practi
 import 'package:studyking/features/focus_mode/presentation/widgets/session_summary_card.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_type.dart';
-import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusSessionRepositoryProvider, studyTimerServiceProvider;
+import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusCompletionEffectsProvider, focusSessionRepositoryProvider, studyTimerServiceProvider;
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
@@ -80,6 +80,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   bool _inlinePracticeActive = false;
   bool _savingSummary = false;
+  /// Once-flag for the inline-practice adherence record: a retry or a
+  /// re-entrant completion must never record the same practice twice.
+  bool _hasRecordedInlineActivity = false;
   Subject? _inlinePracticeSubject;
   DateTime? _inlinePracticeStartedAt;
   FocusSession? _lastFocusSession;
@@ -140,6 +143,10 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     try {
       _service.addOnSessionComplete(_onSessionComplete);
       _service.addOnTick(_onTick);
+      // Keep the root-scoped completion listener alive: it owns the
+      // adherence/badge side effects so they survive this screen being
+      // unmounted while the timer keeps running (issue #2197).
+      ref.read(focusCompletionEffectsProvider);
       await _loadStats();
 
       try {
@@ -260,49 +267,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       _startBreakTimer();
     });
     unawaited(_loadStats());
-    _recordAdherence(session);
-    _checkBadges(session);
-  }
-
-  Future<void> _checkBadges(Session session) async {
-    try {
-      // The sync id is empty until the async load resolves; awaiting the
-      // provider guarantees the badge is stored under the real student id,
-      // never under ''.
-      var studentId = ref.read(studentIdValueProvider);
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
-      if (studentId.isEmpty) {
-        _logger.w('Badge check skipped: student id not resolved');
-        return;
-      }
-      final badgeService = ref.read(badgeServiceProvider);
-      await badgeService.checkAndUnlockBadges(studentId);
-    } catch (e) {
-      _logger.w('Badge check failed', e);
-    }
-  }
-
-  Future<void> _recordAdherence(Session session) async {
-    try {
-      final planAdapter = ref.read(planOrchestratorProvider);
-      final elapsedSeconds = session.actualDurationMs ~/ msPerSecond;
-      final actualMinutes = (elapsedSeconds / 60).ceil().clamp(1, 480);
-      // studentIdValueProvider is '' until the async load resolves on a
-      // fresh launch; await the future so the first action is attributed
-      // to the real student id, never '' (#765).
-      var studentId = ref.read(studentIdValueProvider);
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
-      await planAdapter.recordActivity(
-        studentId: studentId,
-        actualMinutes: actualMinutes,
-      );
-    } catch (e) {
-      _logger.w('Failed to record focus-mode adherence', e);
-    }
+    // Adherence recording and badge checks are owned by the root-scoped
+    // focusCompletionEffectsProvider so they also run when this screen is
+    // unmounted while the timer keeps running (issue #2197).
   }
 
   void _dismissOnboarding() {
@@ -1262,6 +1229,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     if (!mounted) return;
     setState(() {
       _savingSummary = false;
+      _hasRecordedInlineActivity = false;
       _inlinePracticeActive = true;
       _inlinePracticeSubject = subject;
       _inlinePracticeStartedAt = DateTime.now();
@@ -1273,6 +1241,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     if (!mounted) return;
     setState(() {
       _savingSummary = false;
+      _hasRecordedInlineActivity = false;
       _inlinePracticeActive = true;
       _inlinePracticeSubject = null;
       _inlinePracticeStartedAt = DateTime.now();
@@ -1368,6 +1337,11 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         _logger.w('Failed to persist focus session', e);
       }
 
+      // Inline practice is plan activity too: the same questions answered in
+      // the regular practice flow count toward adherence, so focus-mode
+      // practice must not silently disappear from it (#2158).
+      await _recordInlinePracticeActivity(studentId, total, startedAt, now);
+
       if (mounted) {
         setState(() {
           _inlinePracticeActive = false;
@@ -1379,6 +1353,37 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     }
     _savingSummary = false;
     _loadDueCounts();
+  }
+
+  /// Records an inline-practice window as plan activity exactly once,
+  /// mirroring the regular practice flow (which records actualQuestions and
+  /// actualMinutes for the same work). Failures are logged, never swallowed.
+  Future<void> _recordInlinePracticeActivity(
+    String studentId,
+    int totalQuestions,
+    DateTime startedAt,
+    DateTime endedAt,
+  ) async {
+    if (_hasRecordedInlineActivity) return;
+    // Set before the first await: a retry/re-entry cannot double-record.
+    _hasRecordedInlineActivity = true;
+    if (studentId.isEmpty) {
+      _logger.w('Inline practice adherence skipped: student id not resolved');
+      return;
+    }
+    try {
+      final elapsedMinutes = endedAt.difference(startedAt).inMinutes;
+      final result = await ref.read(planOrchestratorProvider).recordActivity(
+            studentId: studentId,
+            actualMinutes: elapsedMinutes < 1 ? 1 : elapsedMinutes,
+            actualQuestions: totalQuestions,
+          );
+      if (result.isFailure) {
+        _logger.w('Failed to record inline practice adherence: ${result.error}');
+      }
+    } catch (e) {
+      _logger.w('Failed to record inline practice adherence', e);
+    }
   }
 
   Widget _buildBreakView(ThemeData theme, ColorScheme cs, AppLocalizations l10n) {

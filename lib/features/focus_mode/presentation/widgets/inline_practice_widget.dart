@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,7 +9,6 @@ import 'package:studyking/features/focus_mode/data/models/focus_session_type.dar
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/practice/services/mastery_recorder.dart';
-import 'package:studyking/features/practice/data/models/practice_models.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_session_question_card.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_feedback_widget.dart';
 import 'package:studyking/features/practice/presentation/widgets/confidence_selector.dart';
@@ -68,7 +69,12 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   final _perTopicCorrect = <String, int>{};
   final _perTopicTotal = <String, int>{};
   int _selectedConfidence = 3;
-  final _answerRecords = <PracticeAnswerRecord>[];
+  /// Submitted-but-not-yet-recorded attempt: Next records it, and a close
+  /// before Next flushes it in [dispose] so the answer is never lost (#2159).
+  _PendingAttempt? _pendingAttempt;
+  /// Student id resolved while loading questions; [dispose] cannot await the
+  /// provider, so the flush reuses the resolved value.
+  String _studentId = '';
   late AnswerValidationService _validationService;
   late final MasteryRecorder _masteryRecorder;
 
@@ -88,6 +94,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
       if (studentId.isEmpty) {
         studentId = await ref.read(studentIdProvider.future);
       }
+      _studentId = studentId;
       final focusPracticeService = ref.read(focusPracticeServiceProvider);
       final subjectIds = widget.subjectId != null && widget.subjectId!.isNotEmpty
           ? [widget.subjectId!]
@@ -160,13 +167,39 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
     _perTopicCorrect[topicId] = (_perTopicCorrect[topicId] ?? 0) + (isCorrect ? 1 : 0);
     _perTopicTotal[topicId] = (_perTopicTotal[topicId] ?? 0) + 1;
 
-    _answerRecords.add(PracticeAnswerRecord(
-      questionId: question.id,
-      questionType: question.type,
-      userAnswer: _currentAnswer!,
+    _pendingAttempt = _PendingAttempt(
+      question: question,
       isCorrect: isCorrect,
-      timeSpent: Duration.zero,
-    ));
+      userAnswer: _currentAnswer!,
+    );
+  }
+
+  /// Records the submitted attempt exactly once: clears it before the await
+  /// so a dispose flush or a second Next cannot double-record. Confidence is
+  /// read at record time because the selector stays editable until Next.
+  Future<void> _recordPendingAttempt() async {
+    final pending = _pendingAttempt;
+    if (pending == null) return;
+    _pendingAttempt = null;
+    final studentId = _studentId;
+    if (studentId.isEmpty) {
+      _logger.w('Attempt not recorded: student id not resolved');
+      return;
+    }
+    try {
+      await _masteryRecorder.recordAttempt(
+        questionId: pending.question.id,
+        studentId: studentId,
+        subjectId: pending.question.subjectId,
+        topicId: pending.question.topicId,
+        isCorrect: pending.isCorrect,
+        timeSpentMs: 0,
+        confidence: _selectedConfidence,
+        userAnswer: pending.userAnswer,
+      );
+    } catch (e) {
+      _logger.w('Failed to record attempt in inline practice', e);
+    }
   }
 
   Future<void> _nextQuestion() async {
@@ -178,24 +211,8 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
     if (mounted) setState(() {});
 
     final index = _currentIndex;
-    final question = _questions[index];
     try {
-      var studentId = ref.read(studentIdValueProvider);
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
-      await _masteryRecorder.recordAttempt(
-        questionId: question.id,
-        studentId: studentId,
-        subjectId: question.subjectId,
-        topicId: question.topicId,
-        isCorrect: _isCorrect,
-        timeSpentMs: 0,
-        confidence: _selectedConfidence,
-        userAnswer: _currentAnswer ?? '',
-      );
-    } catch (e) {
-      _logger.w('Failed to record attempt in inline practice', e);
+      await _recordPendingAttempt();
     } finally {
       _advancing = false;
       if (mounted) setState(() {});
@@ -231,6 +248,16 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
     _isCompleting = true;
     if (mounted) setState(() {});
     widget.onComplete(_correctCount, _questions.length, _perTopicAccuracies);
+  }
+
+  @override
+  void dispose() {
+    // Closing the practice before Next must not drop a submitted answer:
+    // flush it fire-and-forget. _recordPendingAttempt clears the attempt
+    // before awaiting and touches no State afterwards (no setState, no ref),
+    // so it is safe past dispose.
+    unawaited(_recordPendingAttempt());
+    super.dispose();
   }
 
   @override
@@ -376,4 +403,17 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
     }
     return result;
   }
+}
+
+/// A submitted answer waiting to be written to mastery/spaced repetition.
+class _PendingAttempt {
+  final Question question;
+  final bool isCorrect;
+  final String userAnswer;
+
+  const _PendingAttempt({
+    required this.question,
+    required this.isCorrect,
+    required this.userAnswer,
+  });
 }

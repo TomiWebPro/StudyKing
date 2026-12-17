@@ -546,13 +546,40 @@ class _FakePlanOrchestrator extends PlanAdherenceOrchestrator {
       Result.success(null);
 }
 
+class _CountingPlanOrchestrator extends PlanAdherenceOrchestrator {
+  int recordCalls = 0;
+
+  @override
+  Future<Result<void>> recordActivity({
+    required String studentId,
+    required int actualMinutes,
+    int actualQuestions = 0,
+    String? planId,
+  }) async {
+    recordCalls++;
+    return Result.success(null);
+  }
+}
+
+class _CountingBadgeService extends BadgeService {
+  _CountingBadgeService() : super();
+
+  int checkCalls = 0;
+
+  @override
+  Future<Result<List<BadgeModel>>> checkAndUnlockBadges(String studentId) async {
+    checkCalls++;
+    return Result.success([]);
+  }
+}
+
 Future<void> _scrollTap(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
   await tester.pump(const Duration(milliseconds: 100));
   await tester.tap(finder);
 }
 
-Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigatorObserver? navigatorObserver}) {
+Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigatorObserver? navigatorObserver, PlanAdherenceOrchestrator? planOrchestrator, BadgeService? badgeService}) {
   return ProviderScope(
     overrides: [
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
@@ -562,10 +589,10 @@ Widget _wrapApp(Widget widget, {StudyTimerService? serviceOverride, TestNavigato
         studyTimerServiceProvider.overrideWithValue(FakeStudyTimerService()),
       subjectsRepositoryProvider.overrideWith(() => _TestSubjectsNotifier(_FakeSubjectRepo())),
       focusSessionRepositoryProvider.overrideWith((ref) async => _FakeFocusSessionRepo()),
-      badgeServiceProvider.overrideWithValue(_FakeBadgeService()),
+      badgeServiceProvider.overrideWithValue(badgeService ?? _FakeBadgeService()),
       settingsRepositoryProvider.overrideWithValue(_FakeSettingsRepository()),
       masteryGraphServiceProvider.overrideWith((ref) => _FakeMasteryGraphService()),
-      planOrchestratorProvider.overrideWith((ref) => _FakePlanOrchestrator()),
+      planOrchestratorProvider.overrideWith((ref) => planOrchestrator ?? _FakePlanOrchestrator()),
       // Async callbacks resolve the real id via studentIdProvider.future
       // when the synchronous value is empty (#765); the fake service
       // resolves immediately so timer flows never touch real Hive.
@@ -1400,6 +1427,51 @@ void main() {
       // The stale End action must not complete() a second time.
       expect(service.completeCallCount, 1);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'completion while the screen is unmounted still records adherence and badges once (#2197)',
+        (tester) async {
+      final service = FakeStudyTimerService();
+      final orchestrator = _CountingPlanOrchestrator();
+      final badgeService = _CountingBadgeService();
+      final visible = ValueNotifier<bool>(true);
+      addTearDown(visible.dispose);
+
+      await tester.pumpWidget(_wrapApp(
+        ValueListenableBuilder<bool>(
+          valueListenable: visible,
+          builder: (_, show, __) =>
+              show ? const FocusTimerScreen() : const SizedBox.shrink(),
+        ),
+        serviceOverride: service,
+        planOrchestrator: orchestrator,
+        badgeService: badgeService,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Switch to another tab: the Focus screen is unmounted, the root-scoped
+      // timer service keeps running.
+      visible.value = false;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await service.completeSession();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(orchestrator.recordCalls, 1);
+      expect(badgeService.checkCalls, 1);
+
+      // Re-entering the tab must not replay the side effects.
+      visible.value = true;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(orchestrator.recordCalls, 1);
+      expect(badgeService.checkCalls, 1);
     });
 
     testWidgets('shows error snackbar when start fails (#1759)', (tester) async {

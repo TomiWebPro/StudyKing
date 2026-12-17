@@ -1,8 +1,14 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
-import 'package:studyking/core/providers/app_providers.dart' show notificationServiceProvider;
+import 'package:studyking/core/providers/app_providers.dart'
+    show badgeServiceProvider, notificationServiceProvider, planOrchestratorProvider;
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdProvider, studentIdValueProvider;
+import 'package:studyking/features/focus_mode/services/focus_completion_effects.dart';
 import 'package:studyking/features/focus_mode/services/focus_practice_service.dart';
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart' show spacedRepetitionServiceProvider, masteryGraphServiceProvider;
@@ -15,6 +21,58 @@ final studyTimerServiceProvider = Provider<StudyTimerService>((ref) {
   final notificationService = ref.watch(notificationServiceProvider);
   return StudyTimerService(repository: repository, notificationService: notificationService);
 });
+
+/// Root-scoped completion side effects for the shared timer (issue #2197).
+///
+/// Non-autoDispose on purpose: once the Focus screen has read it, the
+/// listener it registered on [studyTimerServiceProvider] stays alive for the
+/// app lifetime, so a session completing while the Focus tab is unmounted
+/// still records plan adherence and checks badges. Each completed session is
+/// handled exactly once by [FocusCompletionEffects].
+final focusCompletionEffectsProvider = Provider<FocusCompletionEffects>((ref) {
+  final effects = FocusCompletionEffects(
+    timerService: ref.watch(studyTimerServiceProvider),
+    recordAdherence: (session) => _recordFocusAdherence(ref, session),
+    checkBadges: () => _checkFocusBadges(ref),
+  );
+  ref.onDispose(effects.dispose);
+  return effects;
+});
+
+Future<void> _recordFocusAdherence(Ref ref, Session session) async {
+  // Read every dependency before the first await: a container disposed
+  // mid-flight must not be touched afterwards.
+  final planOrchestrator = ref.read(planOrchestratorProvider);
+  final elapsedSeconds = session.actualDurationMs ~/ msPerSecond;
+  final actualMinutes = (elapsedSeconds / 60).ceil().clamp(1, 480);
+  var studentId = ref.read(studentIdValueProvider);
+  if (studentId.isEmpty) {
+    studentId = await ref.read(studentIdProvider.future);
+  }
+  final result = await planOrchestrator.recordActivity(
+    studentId: studentId,
+    actualMinutes: actualMinutes,
+  );
+  if (result.isFailure) {
+    _focusModeLogger.w('Failed to record focus-mode adherence: ${result.error}');
+  }
+}
+
+Future<void> _checkFocusBadges(Ref ref) async {
+  final badgeService = ref.read(badgeServiceProvider);
+  var studentId = ref.read(studentIdValueProvider);
+  if (studentId.isEmpty) {
+    studentId = await ref.read(studentIdProvider.future);
+  }
+  if (studentId.isEmpty) {
+    _focusModeLogger.w('Badge check skipped: student id not resolved');
+    return;
+  }
+  final result = await badgeService.checkAndUnlockBadges(studentId);
+  if (result.isFailure) {
+    _focusModeLogger.w('Badge check failed: ${result.error}');
+  }
+}
 
 final focusPracticeServiceProvider = Provider<FocusPracticeService>((ref) {
   return FocusPracticeService(
