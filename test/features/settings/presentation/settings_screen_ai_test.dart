@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'settings_screen_test_helpers.dart';
 
@@ -136,6 +137,37 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets('retry leaves the error view and shows the model list (#2693)',
+        (tester) async {
+      final httpOverride = RetrySettingsHttpOverride();
+      HttpOverrides.global = httpOverride;
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(find.text('Retry'), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+
+      // The retry shows a spinner instead of the stale error view.
+      expect(find.text('Retry'), findsNothing);
+      expect(find.byType(LoadingIndicator), findsOneWidget);
+
+      httpOverride.releaseSuccess();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+
+      expect(find.text('GPT-4o'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
     });
   });
 

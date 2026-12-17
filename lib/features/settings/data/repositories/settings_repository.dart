@@ -75,6 +75,35 @@ class SettingsRepository {
     return _keys.saveForService(service,key);
   }
 
+  /// Persists the daily study cap in minutes (0 = no limit).
+  Future<Result<void>> setDailyCapMinutes(int minutes) =>
+      _putScalarSetting('dailyCapMinutes', minutes);
+
+  /// Persists the auto-backup interval in days (0 = never).
+  Future<Result<void>> setAutoBackupIntervalDays(int days) =>
+      _putScalarSetting('autoBackupIntervalDays', days);
+
+  /// Persists a spaced-repetition tuning value (keys in SrConfig).
+  Future<Result<void>> setSpacedRepetitionValue(String key, int value) =>
+      _putScalarSetting(key, value);
+
+  /// Writes a scalar setting stored as a top-level key in the settings box.
+  ///
+  /// These keys predate the SettingsBox JSON map, but the UI must still go
+  /// through the repository (not Hive directly) so it gets a [Result] it can
+  /// check before closing a sheet as if the write succeeded (#2694).
+  Future<Result<void>> _putScalarSetting(String key, int value) async {
+    final boxResult = _requireSettingsBox();
+    if (boxResult.isFailure) return Result.failure(boxResult.error);
+    try {
+      await boxResult.data!.put(key, value);
+      return Result.success(null);
+    } catch (e) {
+      _logger.w('Failed to persist settings value "$key"', e);
+      return Result.failure('Failed to persist settings value "$key": $e');
+    }
+  }
+
   Future<Result<String?>> getApiKey({required String service}) async {
     final ready=_requireSettingsBox();
     if(ready.isFailure) return Result.failure(ready.error);
@@ -210,6 +239,20 @@ class SettingsRepository {
     final boxResult = _requireSettingsBox();
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     final box = boxResult.data!;
+    final requestTimeout = update.requestTimeoutSeconds;
+    if (requestTimeout != null &&
+        (requestTimeout < SettingsBox.minRequestTimeoutSeconds ||
+            requestTimeout > SettingsBox.maxRequestTimeoutSeconds)) {
+      // The request-timeout control can only represent this range; reject
+      // out-of-range writes at the boundary instead of persisting them
+      // (#2705). Out-of-range stored values stay readable as data.
+      return Result.failure(
+        'requestTimeoutSeconds must be between '
+        '${SettingsBox.minRequestTimeoutSeconds} and '
+        '${SettingsBox.maxRequestTimeoutSeconds} (got $requestTimeout)',
+        errorKind: ResultErrorKind.invalidValue,
+      );
+    }
     try {
       final currentResult = await getSettings();
       if (currentResult.isFailure) return Result.failure(currentResult.error);

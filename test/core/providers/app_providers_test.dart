@@ -401,6 +401,16 @@ class _FakeSettingsRepository implements SettingsRepository {
     return Result.success(null);
   }
 
+  @override
+  Future<Result<void>> setDailyCapMinutes(int minutes) async => Result.success(null);
+
+  @override
+  Future<Result<void>> setAutoBackupIntervalDays(int days) async => Result.success(null);
+
+  @override
+  Future<Result<void>> setSpacedRepetitionValue(String key, int value) async =>
+      Result.success(null);
+
   SettingsBox get currentSettings => _settings;
 }
 

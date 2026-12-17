@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/shared_providers.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
@@ -64,6 +65,34 @@ class _ControlledSettingsRepository extends SettingsRepository {
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    return Result.success(null);
+  }
+}
+
+/// Repository whose write succeeds but whose follow-up reload (and/or
+/// provider save) can fail, to exercise the degraded outcome (#2679).
+class _WriteThenFailRepository extends SettingsRepository {
+  _WriteThenFailRepository(this._settings);
+
+  SettingsBox _settings;
+  bool failReload = false;
+  bool failProviderSave = false;
+
+  @override
+  Future<Result<SettingsBox>> getSettings() async {
+    if (failReload) return Result.failure('reload failed');
+    return Result.success(_settings);
+  }
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    _settings = _settings.copyWith(boldText: update.boldText);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> saveProvider(LlmProvider provider) async {
+    if (failProviderSave) return Result.failure('provider save failed');
     return Result.success(null);
   }
 }
@@ -160,8 +189,7 @@ void main() {
       });
     });
 
-    group('SettingsController load retry (#2017)', () {
-      test('a failed initial load is retried by the next loadSettings()',
+    group('SettingsController load retry (#2017)', () {      test('a failed initial load is retried by the next loadSettings()',
           () async {
         final repo =
             _FlakySettingsRepository(SettingsBox(selectedModel: 'recovered'));
@@ -199,6 +227,55 @@ void main() {
         await controller.loadSettings();
         await controller.loadSettings();
         expect(repo.getSettingsCallCount, 1);
+      });
+    });
+
+    group('SettingsController update outcome (#2679)', () {
+      test('a failed reload keeps the persisted value and reports the reload failure',
+          () async {
+        final repo = _WriteThenFailRepository(SettingsBox(boldText: false));
+        final controller = SettingsController(repo);
+        await controller.loadSettings();
+        expect(controller.state.boldText, isFalse);
+
+        repo.failReload = true;
+        final result =
+            await controller.updateSettings(const SettingsUpdate(boldText: true));
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.reloadError, isNotNull);
+        expect(result.data!.isFullyApplied, isFalse);
+        // The saved value stays on screen instead of snapping back.
+        expect(controller.state.boldText, isTrue);
+      });
+
+      test('a successful reload reports a fully applied outcome', () async {
+        final repo = _WriteThenFailRepository(SettingsBox(boldText: false));
+        final controller = SettingsController(repo);
+        await controller.loadSettings();
+
+        final result =
+            await controller.updateSettings(const SettingsUpdate(boldText: true));
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.isFullyApplied, isTrue);
+        expect(controller.state.boldText, isTrue);
+      });
+
+      test('a failed provider save is surfaced in the outcome', () async {
+        final repo = _WriteThenFailRepository(SettingsBox());
+        final controller = SettingsController(repo);
+        await controller.loadSettings();
+
+        repo.failProviderSave = true;
+        final result = await controller.updateSettings(
+          const SettingsUpdate(boldText: true),
+          llmProvider: LlmProvider.openAI,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.providerSaveError, isNotNull);
+        expect(result.data!.isFullyApplied, isFalse);
       });
     });
   });

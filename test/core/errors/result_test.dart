@@ -141,6 +141,17 @@ void main() {
       expect(value, -1);
     });
 
+    test('fold maps a null error to the generic message', () {
+      final result = Result<int>.failure(null);
+
+      final value = result.fold(
+        (data) => 'ok:$data',
+        (error) => 'err:$error',
+      );
+
+      expect(value, 'err:Unknown error');
+    });
+
     test('a failure can never reach the success branch', () {
       final result = Result<List<int>>.failure('read failed');
 

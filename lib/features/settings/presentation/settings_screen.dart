@@ -106,7 +106,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         _logger.w('Auto-backup failed to read boxes', snapshot.error);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(l10n.backupExportFailedWithError(snapshot.error!)),
+            content: Text(l10n.backupExportFailedWithError(
+              snapshot.error ?? l10n.somethingWentWrong,
+            )),
           ));
         }
         return false;
@@ -190,6 +192,39 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       }
       return false;
     }
+    final outcome = result.data;
+    if (outcome != null && !outcome.isFullyApplied) {
+      // The write succeeded and the UI keeps the new value, but a follow-up
+      // step failed; report it instead of presenting a clean success.
+      _logger.w(
+        'Settings saved with degraded outcome: '
+        'providerSaveError=${outcome.providerSaveError}, '
+        'reloadError=${outcome.reloadError}',
+      );
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(failureText)));
+      }
+    }
+    return true;
+  }
+
+  /// Runs a scalar settings write through the settings API, reporting a
+  /// failure instead of closing the sheet as if it had been saved (#2694).
+  Future<bool> _persistScalarSetting(
+    Future<Result<void>> Function() write,
+    AppLocalizations l10n,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final failureText = l10n.somethingWentWrong;
+    final result = await write();
+    if (result.isFailure) {
+      _logger.w('Failed to persist settings value', result.error);
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(failureText)));
+      }
+      return false;
+    }
+    ref.invalidate(settingsProvider);
     return true;
   }
 
@@ -762,7 +797,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   void _showTimeoutDialog(int currentTimeout) {
     final l10n = AppLocalizations.of(context)!;
-    double selected = currentTimeout.clamp(30, 300).toDouble();
+    const min = SettingsBox.minRequestTimeoutSeconds;
+    const max = SettingsBox.maxRequestTimeoutSeconds;
+    // The stored timeout is data; the slider range is presentation. Never
+    // clamp it on display and then persist the clamp: an out-of-range value
+    // is shown as-is with a warning and Save stays disabled until the user
+    // actually moves the slider (#2705).
+    double selected = currentTimeout.toDouble();
+    var sliderTouched = false;
+    final isOutOfRange = currentTimeout < min || currentTimeout > max;
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -770,29 +813,42 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           title: Text(l10n.requestTimeout),
           content: Column(mainAxisSize: MainAxisSize.min, children: [
             Text(l10n.secondsValue(selected.round())),
+            if (isOutOfRange && !sliderTouched)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  l10n.requestTimeoutOutOfRange(min, max),
+                  style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                ),
+              ),
             Semantics(
               label: l10n.requestTimeout,
               slider: true,
               value: selected.round().toString(),
               child: Slider(
-                value: selected,
-                min: 30,
-                max: 300,
+                value: selected.clamp(min, max).toDouble(),
+                min: min.toDouble(),
+                max: max.toDouble(),
                 divisions: 27,
-                onChanged: (value) => setInnerState(() => selected = value),
+                onChanged: (value) => setInnerState(() {
+                  selected = value;
+                  sliderTouched = true;
+                }),
               ),
             ),
           ]),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.cancel)),
             FilledButton(
-              onPressed: () async {
-                final saved = await _persistSettings(
-                  SettingsUpdate(requestTimeoutSeconds: selected.round()),
-                  l10n,
-                );
-                if (saved && ctx.mounted) Navigator.pop(ctx);
-              },
+              onPressed: isOutOfRange && !sliderTouched
+                  ? null
+                  : () async {
+                      final saved = await _persistSettings(
+                        SettingsUpdate(requestTimeoutSeconds: selected.round()),
+                        l10n,
+                      );
+                      if (saved && ctx.mounted) Navigator.pop(ctx);
+                    },
               child: Text(l10n.save),
             ),
           ],
@@ -826,22 +882,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                         ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                         : null,
                   onTap: () async {
-                      final messenger = ScaffoldMessenger.of(context);
-                      final failureText = l10n.somethingWentWrong;
-                      try {
-                        if (!Hive.isBoxOpen(HiveBoxNames.settings)) {
-                          throw StateError('Settings box is not open');
-                        }
-                        await Hive.box(HiveBoxNames.settings).put('dailyCapMinutes', m);
-                      } catch (e) {
-                        _logger.w('Failed to set daily cap', e);
-                        if (mounted) {
-                          messenger.showSnackBar(SnackBar(content: Text(failureText)));
-                        }
-                        return;
-                      }
-                      ref.invalidate(settingsProvider);
-                      if (mounted) Navigator.pop(context);
+                      final saved = await _persistScalarSetting(
+                        () => ref.read(settingsProvider.notifier).setDailyCapMinutes(m),
+                        l10n,
+                      );
+                      if (saved && mounted) Navigator.pop(context);
                     },
                   ))
               .toList(),
@@ -917,19 +962,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
                     : null,
                 onTap: () async {
-                  final messenger = ScaffoldMessenger.of(ctx);
-                  final failureText = l10n.somethingWentWrong;
-                  try {
-                    await box.put('autoBackupIntervalDays', days);
-                  } catch (e) {
-                    _logger.w('Failed to set auto-backup interval', e);
-                    if (ctx.mounted) {
-                      messenger.showSnackBar(SnackBar(content: Text(failureText)));
-                    }
-                    return;
-                  }
-                  ref.invalidate(settingsProvider);
-                  if (ctx.mounted) Navigator.pop(ctx);
+                  final saved = await _persistScalarSetting(
+                    () => ref.read(settingsProvider.notifier).setAutoBackupIntervalDays(days),
+                    l10n,
+                  );
+                  if (saved && ctx.mounted) Navigator.pop(ctx);
                 },
               );
             }),
@@ -1006,21 +1043,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     }
   }
 
-  Future<bool> _setSrValue(String key, int value, AppLocalizations l10n) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final failureText = l10n.somethingWentWrong;
-    try {
-      final box = Hive.box(HiveBoxNames.settings);
-      await box.put(key, value);
-    } catch (e) {
-      _logger.w('Failed to set SR config', e);
-      if (mounted) {
-        messenger.showSnackBar(SnackBar(content: Text(failureText)));
-      }
-      return false;
-    }
-    ref.invalidate(settingsProvider);
-    return true;
+  Future<bool> _setSrValue(String key, int value, AppLocalizations l10n) {
+    return _persistScalarSetting(
+      () => ref.read(settingsProvider.notifier).setSpacedRepetitionValue(key, value),
+      l10n,
+    );
   }
 
   void _showSrMinIntervalDialog() {
@@ -1216,7 +1243,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                l10n.backupExportFailedWithError(snapshot.error!),
+                l10n.backupExportFailedWithError(
+                  snapshot.error ?? l10n.somethingWentWrong,
+                ),
               ),
             ),
           );
@@ -1449,7 +1478,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-                content: Text(l10n.backupExportFailedWithError(result.error!))),
+                content: Text(l10n.backupExportFailedWithError(
+                  result.error ?? l10n.somethingWentWrong,
+                ))),
           );
         }
       }
@@ -1559,7 +1590,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       if (result.isFailure) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.invalidBackupFileWithError(result.error!))),
+            SnackBar(content: Text(l10n.invalidBackupFileWithError(
+              result.error ?? l10n.somethingWentWrong,
+            ))),
           );
         }
         return;
@@ -1684,7 +1717,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       if (restore.isFailure) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(l10n.importFailedWithError(restore.error!)),
+            content: Text(l10n.importFailedWithError(
+              restore.error ?? l10n.somethingWentWrong,
+            )),
           ));
         }
         return;
@@ -2073,7 +2108,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       if (!mounted) return;
       if (cleared.isFailure) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.clearStudyDataFailed(cleared.error!))),
+          SnackBar(content: Text(l10n.clearStudyDataFailed(
+            cleared.error ?? l10n.somethingWentWrong,
+          ))),
         );
         return;
       }
@@ -2191,6 +2228,14 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
   }
 
   Future<void> _loadModels() async {
+    if (_error != null) {
+      // Retry: clear the previous failure and show the spinner again,
+      // otherwise a successful retry keeps rendering the error view.
+      setState(() {
+        _error = null;
+        _isLoading = true;
+      });
+    }
     try {
       final modelService = ModelListingService(
         apiKey: widget.apiKey,
@@ -2202,8 +2247,9 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
       );
       if (!mounted) return;
       if (result.isFailure) {
+        final l10n = AppLocalizations.of(context)!;
         setState(() {
-          _error = result.error ?? '';
+          _error = result.error ?? l10n.unableToLoadModelsTryAgain;
           _isLoading = false;
         });
         return;
@@ -2243,13 +2289,14 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
       );
     }
 
-    if (_error != null) {
+    final error = _error;
+    if (error != null) {
       return Container(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            Text(error, style: TextStyle(color: Theme.of(context).colorScheme.error)),
             const SizedBox(height: 16),
             TextButton(onPressed: _loadModels, child: Text(l10n.retry)),
           ],

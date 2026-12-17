@@ -6,6 +6,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
@@ -33,6 +35,7 @@ class FakeSettingsRepository implements SettingsRepository {
   SettingsBox settings = SettingsBox();
   bool _shouldThrow = false;
   bool failUpdateSettings = false;
+  String? updateFailureError = 'Simulated update failure';
 
   void setThrowOnGetSettings(bool shouldThrow) {
     _shouldThrow = shouldThrow;
@@ -46,7 +49,7 @@ class FakeSettingsRepository implements SettingsRepository {
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
-    if (failUpdateSettings) return Result.failure('Simulated update failure');
+    if (failUpdateSettings) return Result.failure(updateFailureError);
     settings = SettingsBox(
       apiKey: update.apiKey ?? settings.apiKey,
       apiBaseUrl: update.apiBaseUrl ?? settings.apiBaseUrl,
@@ -100,6 +103,31 @@ class FakeSettingsRepository implements SettingsRepository {
   Future<Result<void>> saveProvider(LlmProvider provider) async => Result.success(null);
   @override
   Future<Result<LlmProvider>> getProvider() async => Result.success(LlmProvider.openRouter);
+
+  /// Simulates a failure of the scalar settings writes (#2694).
+  bool failScalarWrites = false;
+  final Map<String, int> scalarValues = {};
+
+  Future<Result<void>> _setScalar(String key, int value) async {
+    if (failScalarWrites) return Result.failure('Simulated scalar write failure');
+    scalarValues[key] = value;
+    // Mirror the real repository into an open Hive box so tests that check
+    // the persisted value keep exercising the same storage.
+    if (Hive.isBoxOpen(HiveBoxNames.settings)) {
+      await Hive.box(HiveBoxNames.settings).put(key, value);
+    }
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> setDailyCapMinutes(int minutes) =>
+      _setScalar('dailyCapMinutes', minutes);
+  @override
+  Future<Result<void>> setAutoBackupIntervalDays(int days) =>
+      _setScalar('autoBackupIntervalDays', days);
+  @override
+  Future<Result<void>> setSpacedRepetitionValue(String key, int value) =>
+      _setScalar(key, value);
 }
 
 final fakeRepo = FakeSettingsRepository();
@@ -679,4 +707,43 @@ class TimeoutSettingsHttpOverride extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) =>
       _FakeHttpClient(200, '', hang: true);
+}
+
+/// Fails the first model-list request and succeeds afterwards, so a Retry
+/// can be driven from failure to success in one test (#2693).
+class RetrySettingsHttpOverride extends HttpOverrides {
+  final _RetryOnceHttpClient _client = _RetryOnceHttpClient();
+
+  /// Lets the successful retry response complete, so the in-flight spinner
+  /// can be observed deterministically.
+  void releaseSuccess() => _client.releaseSuccess();
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) => _client;
+}
+
+class _RetryOnceHttpClient extends _FakeHttpClient {
+  _RetryOnceHttpClient()
+      : super(
+          200,
+          '{"data": [{"id": "openai/gpt-4o", "name": "GPT-4o", '
+          '"providers": {"openrouter": {"id": "openrouter"}}}]}',
+        );
+
+  int requests = 0;
+  final Completer<void> _successGate = Completer<void>();
+
+  void releaseSuccess() {
+    if (!_successGate.isCompleted) _successGate.complete();
+  }
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    requests++;
+    if (requests == 1) {
+      throw const SocketException('Connection refused (first attempt)');
+    }
+    await _successGate.future;
+    return super.openUrl(method, url);
+  }
 }

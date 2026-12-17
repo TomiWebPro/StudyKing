@@ -37,6 +37,32 @@ void main() {
     });
 
     testWidgets(
+        'null-error failure shows the generic message instead of crashing (#2381)',
+        (tester) async {
+      fakeRepo.failUpdateSettings = true;
+      fakeRepo.updateFailureError = null;
+      addTearDown(() {
+        fakeRepo.failUpdateSettings = false;
+        fakeRepo.updateFailureError = 'Simulated update failure';
+      });
+
+      await pumpWithSettings(
+        tester,
+        initialSettings: SettingsBox(boldText: false),
+      );
+
+      final tile = find.widgetWithText(SwitchListTile, 'Bold Text');
+      expect(tile, findsOneWidget);
+      await tester.tap(tile);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(fakeRepo.settings.boldText, isFalse);
+    });
+
+    testWidgets(
         'failing theme write is surfaced and dialog does not close as saved (#2261)',
         (tester) async {
       fakeRepo.failUpdateSettings = true;
@@ -63,11 +89,10 @@ void main() {
     });
 
     testWidgets(
-        'closed settings box daily-cap write is surfaced and sheet stays open (#2265)',
+        'failed daily-cap write through the settings API is surfaced and sheet stays open (#2694)',
         (tester) async {
-      if (Hive.isBoxOpen(HiveBoxNames.settings)) {
-        await tester.runAsync(() => Hive.box(HiveBoxNames.settings).close());
-      }
+      fakeRepo.failScalarWrites = true;
+      addTearDown(() => fakeRepo.failScalarWrites = false);
 
       await pumpWithSettings(tester, initialSettings: SettingsBox());
 
@@ -83,7 +108,7 @@ void main() {
       expect(find.text('Something went wrong'), findsOneWidget);
       // Sheet did not close as if saved.
       expect(find.text('90 minutes'), findsOneWidget);
-      expect(Hive.isBoxOpen(HiveBoxNames.settings), isFalse);
+      expect(fakeRepo.scalarValues['dailyCapMinutes'], isNull);
     });
 
     testWidgets(
@@ -108,8 +133,9 @@ void main() {
         expect(find.text('90 minutes'), findsOneWidget);
 
         await tester.tap(find.text('30 minutes').last);
-        // The handler awaits a real Hive put: pump and run the real
-        // event loop until the write lands and the sheet closes.
+        // The handler awaits the repository write (mirrored into the open
+        // Hive box by the fake): pump and run the real event loop until the
+        // write lands and the sheet closes.
         for (
           var i = 0;
           i < 600 &&
@@ -125,8 +151,10 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(box.get('dailyCapMinutes'), 30);
-        // Sheet closed: its options are gone.
+        expect(fakeRepo.scalarValues['dailyCapMinutes'], 30);
+        // Sheet closed and the tile shows the persisted cap.
         expect(find.text('90 minutes'), findsNothing);
+        expect(find.text('30 minutes'), findsOneWidget);
       } finally {
         // Best-effort cleanup. Hive.close() does not complete inside
         // the widget-test zone, so just remove the temp directory

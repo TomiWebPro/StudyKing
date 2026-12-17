@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
@@ -583,6 +584,47 @@ void main() {
         expect((await repository.getApiKey(service:'default')).data,'sk-existing');
         expect(settings.fontSize, equals(18.0));
         expect(settings.themeMode, equals(ThemeMode.dark.index));
+      });
+
+      test('rejects an out-of-range request timeout without persisting it (#2705)', () async {
+        await repository.updateSettings(const SettingsUpdate(requestTimeoutSeconds: 300));
+
+        final rejected = await repository.updateSettings(
+          const SettingsUpdate(requestTimeoutSeconds: 600),
+        );
+        expect(rejected.isFailure, isTrue);
+        expect(rejected.errorKind, ResultErrorKind.invalidValue);
+
+        // The stored value is untouched: 600 was never written.
+        final settings = (await repository.getSettings()).data!;
+        expect(settings.requestTimeoutSeconds, equals(300));
+      });
+    });
+
+    group('scalar settings writes (#2694)', () {
+      setUp(() async {
+        await repository.init();
+      });
+
+      test('daily cap, auto-backup interval and SR values persist through the repository',
+          () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+
+        expect((await repository.setDailyCapMinutes(45)).isSuccess, isTrue);
+        expect((await repository.setAutoBackupIntervalDays(7)).isSuccess, isTrue);
+        expect((await repository.setSpacedRepetitionValue('srDailyReviewLimit', 20)).isSuccess,
+            isTrue);
+
+        expect(box.get('dailyCapMinutes'), equals(45));
+        expect(box.get('autoBackupIntervalDays'), equals(7));
+        expect(box.get('srDailyReviewLimit'), equals(20));
+      });
+
+      test('returns failure instead of throwing when the box is unavailable', () async {
+        final uninitialized = SettingsRepository();
+        final result = await uninitialized.setDailyCapMinutes(30);
+        expect(result.isFailure, isTrue);
+        expect(result.error, isNotNull);
       });
     });
 

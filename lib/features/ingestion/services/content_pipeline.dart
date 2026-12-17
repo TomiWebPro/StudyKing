@@ -245,6 +245,7 @@ class ContentPipeline {
       case ResultErrorKind.unreadableFile:
         return l10n.pipelineErrorUnreadableFile;
       case ResultErrorKind.network:
+      case ResultErrorKind.invalidValue:
       case ResultErrorKind.unknown:
         return msg;
     }

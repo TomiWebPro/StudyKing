@@ -182,7 +182,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           _logger.w('Error saving notifications setting: ${updateResult.error}');
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(l10n.errorSavingProfile(updateResult.error!))),
+              SnackBar(content: Text(l10n.errorSavingProfile(
+                updateResult.error ?? l10n.somethingWentWrong,
+              ))),
             );
           }
           return;
@@ -214,7 +216,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       if (saveResult.isFailure) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.errorSavingProfile(saveResult.error!))),
+            SnackBar(content: Text(l10n.errorSavingProfile(
+              saveResult.error ?? l10n.somethingWentWrong,
+            ))),
           );
         }
         return;
@@ -402,7 +406,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 32),
                 child: Text(
-                  _errorIsLocalized ? l10n.somethingWentWrong : _error!,
+                  _error ?? l10n.somethingWentWrong,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
                   textAlign: TextAlign.center,
                 ),

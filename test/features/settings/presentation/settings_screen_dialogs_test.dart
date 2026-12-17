@@ -205,6 +205,35 @@ void main() {
       expect(saveButton, findsOneWidget);
     });
 
+    testWidgets(
+        'out-of-range stored timeout is shown as-is with a warning and Save disabled (#2705)',
+        (tester) async {
+      await pumpWithSettings(tester, initialSettings: SettingsBox(requestTimeoutSeconds: 600));
+
+      await scrollToWidget(tester, find.text('Request Timeout'));
+      await tester.tap(find.text('Request Timeout'));
+      await tester.pumpAndSettle();
+
+      // The real stored value is displayed, never the slider clamp.
+      expect(find.text('600 seconds'), findsWidgets);
+      expect(find.textContaining('outside the supported'), findsOneWidget);
+
+      final saveButton = find.widgetWithText(FilledButton, 'Save');
+      expect(tester.widget<FilledButton>(saveButton).onPressed, isNull);
+
+      // The slider itself stays within its own range.
+      final slider = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(Slider),
+      );
+      expect(tester.widget<Slider>(slider).value, 300);
+
+      // Moving the slider is an explicit choice and re-enables Save.
+      await tester.drag(slider, const Offset(-100, 0));
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(saveButton).onPressed, isNotNull);
+    });
+
     testWidgets('opens min interval dialog with correct options', (tester) async {
       await pumpWithSettings(tester);
       await scrollToWidget(tester, find.text('Min interval'));

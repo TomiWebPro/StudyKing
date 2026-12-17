@@ -1274,6 +1274,12 @@ abstract class AppLocalizations {
   /// **'Request Timeout'**
   String get requestTimeout;
 
+  /// Warning shown when the stored request timeout cannot be represented by the slider
+  ///
+  /// In en, this message translates to:
+  /// **'The saved timeout is outside the supported {min}-{max} second range. Move the slider to choose a new value.'**
+  String requestTimeoutOutOfRange(int min, int max);
+
   /// Duration in seconds
   ///
   /// In en, this message translates to:

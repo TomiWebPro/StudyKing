@@ -739,6 +739,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get requestTimeout => 'Tiempo de espera';
 
   @override
+  String requestTimeoutOutOfRange(int min, int max) {
+    return 'El tiempo de espera guardado está fuera del rango admitido de $min a $max segundos. Mueva el control deslizante para elegir otro valor.';
+  }
+
+  @override
   String secondsValue(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

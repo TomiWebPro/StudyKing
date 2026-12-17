@@ -16,6 +16,8 @@ enum ResultErrorKind {
   modelNotFound,
   malformedResponse,
   unreadableFile,
+  /// A value was well-formed but outside the range the writer accepts.
+  invalidValue,
   unknown,
 }
 

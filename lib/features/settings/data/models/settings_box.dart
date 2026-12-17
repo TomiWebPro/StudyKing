@@ -9,6 +9,12 @@ part 'settings_box.g.dart';
 class SettingsBox {
   static const double defaultFontSize = 16.0;
   static const int defaultRequestTimeoutSeconds = 120;
+
+  /// Inclusive range the request-timeout control can represent. Stored
+  /// values outside it are kept as data (never silently clamped on save)
+  /// and rejected by the settings repository on write (#2705).
+  static const int minRequestTimeoutSeconds = 30;
+  static const int maxRequestTimeoutSeconds = 300;
   static const int defaultSessionDurationMinutes = 30;
   static const int defaultBreakDurationSeconds = 300;
   static const int defaultDailyReminderHour = 9;
