@@ -336,6 +336,18 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     if (!_service.hasActiveSession || _capDialogOpen) return;
     try {
       final exceededResult = await _service.isDailyCapExceededMidSession();
+      if (exceededResult.isFailure) {
+        // A failed cap read is not "no cap": the daily limit is a safety
+        // limit, so the failure is surfaced and the student decides to
+        // retry or end the session instead of silently continuing past it
+        // (#1288).
+        _logger.w(
+          'Failed to check mid-session daily cap; failing closed',
+          exceededResult.error,
+        );
+        await _showCapCheckFailedDialog();
+        return;
+      }
       final exceeded = exceededResult.data ?? false;
       // The session may have ended while the cap check was in flight
       // (tick auto-complete / background reconciliation); showing the
@@ -383,9 +395,60 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         }
       }
     } catch (e) {
-      _logger.w('Failed to complete session', e);
+      _logger.w('Failed to check mid-session daily cap', e);
       _capDialogOpen = false;
     }
+  }
+
+  /// The cap state is unknown because the read failed. Fail closed: warn
+  /// and offer Retry (re-run the check) or End Session, rather than
+  /// assuming there is no limit (#1288).
+  Future<void> _showCapCheckFailedDialog() async {
+    if (!mounted || _capDialogOpen || !_service.hasActiveSession) return;
+    _capDialogOpen = true;
+    bool retry = false;
+    try {
+      final l10n = AppLocalizations.of(context)!;
+      retry = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(l10n.somethingWentWrong),
+              content: Text(l10n.errorOccurred),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text(l10n.endSession),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(l10n.retry),
+                ),
+              ],
+            ),
+          ) ??
+          false;
+    } finally {
+      _capDialogOpen = false;
+    }
+    if (!mounted) return;
+    if (retry) {
+      if (_service.hasActiveSession) await _checkMidSessionCap();
+      return;
+    }
+    // The session may have ended while the dialog was open.
+    if (!_service.hasActiveSession) return;
+    final endResult = await _service.completeSession();
+    if (endResult.isFailure) {
+      _logger.w('Failed to end session after cap check failure', endResult.error);
+      if (mounted) {
+        final l10n = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.failedToSaveSession(endResult.error ?? ''))),
+        );
+      }
+      return;
+    }
+    if (mounted) setState(() {});
   }
 
   void _onTick(int elapsedMs) {
