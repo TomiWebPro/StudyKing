@@ -3782,6 +3782,38 @@
   "@exportInstrumentationDetail": {
     "description": "Detail description for instrumentation export confirmation dialog"
   },
+  "exportAction": "Export",
+  "@exportAction": {
+    "description": "Confirm button label in export confirmation dialogs"
+  },
+  "exportCsvPrompt": "Export your full progress report as CSV.",
+  "@exportCsvPrompt": {
+    "description": "Imperative description for CSV export confirmation dialog"
+  },
+  "exportPdfPrompt": "Export your full progress report as PDF.",
+  "@exportPdfPrompt": {
+    "description": "Imperative description for PDF export confirmation dialog"
+  },
+  "exportJsonPrompt": "Export your full progress report as JSON.",
+  "@exportJsonPrompt": {
+    "description": "Imperative description for JSON export confirmation dialog"
+  },
+  "exportProgressCsvPrompt": "Export your progress statistics as CSV.",
+  "@exportProgressCsvPrompt": {
+    "description": "Imperative description for progress CSV export confirmation dialog"
+  },
+  "exportInstrumentationPrompt": "Export your progress analytics data.",
+  "@exportInstrumentationPrompt": {
+    "description": "Imperative description for instrumentation export confirmation dialog"
+  },
+  "exportCancelled": "Export cancelled",
+  "@exportCancelled": {
+    "description": "Neutral message when the share sheet is dismissed without sharing"
+  },
+  "shareResultUnavailable": "Shared, but this device cannot confirm the result",
+  "@shareResultUnavailable": {
+    "description": "Message when the platform cannot report the share outcome"
+  },
   "backupRestoreHint": "For a full data backup (subjects, questions, settings), go to Settings → Backup & Restore.",
   "@backupRestoreHint": {
     "description": "Hint text suggesting to use Settings for full data backup"

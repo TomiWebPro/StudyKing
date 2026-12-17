@@ -3763,6 +3763,38 @@
   "@exportInstrumentationDetail": {
     "description": "Detail description for instrumentation export confirmation dialog"
   },
+  "exportAction": "Exportar",
+  "@exportAction": {
+    "description": "Confirm button label in export confirmation dialogs"
+  },
+  "exportCsvPrompt": "Exporte su informe de progreso completo como CSV.",
+  "@exportCsvPrompt": {
+    "description": "Imperative description for CSV export confirmation dialog"
+  },
+  "exportPdfPrompt": "Exporte su informe de progreso completo como PDF.",
+  "@exportPdfPrompt": {
+    "description": "Imperative description for PDF export confirmation dialog"
+  },
+  "exportJsonPrompt": "Exporte su informe de progreso completo como JSON.",
+  "@exportJsonPrompt": {
+    "description": "Imperative description for JSON export confirmation dialog"
+  },
+  "exportProgressCsvPrompt": "Exporte sus estadísticas de progreso como CSV.",
+  "@exportProgressCsvPrompt": {
+    "description": "Imperative description for progress CSV export confirmation dialog"
+  },
+  "exportInstrumentationPrompt": "Exporte sus datos de análisis de progreso.",
+  "@exportInstrumentationPrompt": {
+    "description": "Imperative description for instrumentation export confirmation dialog"
+  },
+  "exportCancelled": "Exportación cancelada",
+  "@exportCancelled": {
+    "description": "Neutral message when the share sheet is dismissed without sharing"
+  },
+  "shareResultUnavailable": "Se compartió, pero este dispositivo no puede confirmar el resultado",
+  "@shareResultUnavailable": {
+    "description": "Message when the platform cannot report the share outcome"
+  },
   "backupRestoreHint": "Para una copia de seguridad completa (materias, preguntas, configuraciones), vaya a Ajustes → Copia de seguridad y Restauración.",
   "@backupRestoreHint": {
     "description": "Hint text suggesting to use Settings for full data backup"

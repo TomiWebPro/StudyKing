@@ -17,6 +17,7 @@ import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/csv_encoding.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class ExportSection extends ConsumerWidget {
@@ -483,8 +484,16 @@ class ExportSection extends ConsumerWidget {
             );
           }
         } else if (context.mounted) {
+          // Only a confirmed share is a completed backup; a dismissed sheet
+          // or a platform that cannot report the outcome must not claim the
+          // backup was exported (#1334).
+          final message = switch (shareResult.data!) {
+            ShareOutcome.shared => l10n.backupExported,
+            ShareOutcome.dismissed => l10n.exportCancelled,
+            ShareOutcome.unavailable => l10n.shareResultUnavailable,
+          };
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.backupExported)),
+            SnackBar(content: Text(message)),
           );
         }
       }

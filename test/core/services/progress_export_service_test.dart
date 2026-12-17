@@ -10,6 +10,7 @@ import 'package:share_plus_platform_interface/share_plus_platform_interface.dart
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/progress_export_service.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
@@ -26,10 +27,14 @@ import 'package:studyking/core/data/repositories/attempt_repository.dart';
 class _CapturingSharePlatform extends SharePlatform {
   final calls = <ShareParams>[];
 
+  /// What the platform reports for each share; tests override it to
+  /// simulate a dismissed sheet or a platform that cannot report.
+  ShareResultStatus status = ShareResultStatus.success;
+
   @override
   Future<ShareResult> share(ShareParams params) async {
     calls.add(params);
-    return const ShareResult('shared', ShareResultStatus.success);
+    return ShareResult('shared', status);
   }
 }
 
@@ -459,6 +464,7 @@ void main() {
 
     setUp(() {
       sharePlatform.calls.clear();
+      sharePlatform.status = ShareResultStatus.success;
       mockTracker = _FakeStudyProgressTracker();
       mockMastery = _FakeMasteryGraphService();
       mockAttemptRepo = _FakeAttemptRepository();
@@ -601,6 +607,33 @@ void main() {
             await sharePlatform.calls.single.files!.single.readAsBytes();
         expect(bytes.take(3).toList(), isNot(equals([0xEF, 0xBB, 0xBF])));
         expect(bytes.first, '{'.codeUnitAt(0));
+      });
+
+      test('a dismissed share sheet is reported as dismissed (#1334)',
+          () async {
+        sharePlatform.status = ShareResultStatus.dismissed;
+
+        final result =
+            await service.shareComprehensiveJSON('student1', 'progress', l10n);
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ShareOutcome.dismissed);
+      });
+
+      test('an unavailable share result is surfaced distinctly (#1334)',
+          () async {
+        mockTracker.overallStats = {
+          'totalAttempts': 1, 'correctAttempts': 1, 'accuracy': 1.0,
+          'avgTimePerQuestion': 5.0, 'totalStudyTimeHours': 0.1,
+          'weeklyActivity': 1, 'dailyActivity': 1, 'topicsStudied': 1,
+        };
+        sharePlatform.status = ShareResultStatus.unavailable;
+
+        final result =
+            await service.shareComprehensiveCSV('student1', 'progress', l10n);
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ShareOutcome.unavailable);
       });
     });
 
