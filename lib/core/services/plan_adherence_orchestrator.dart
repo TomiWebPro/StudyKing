@@ -1,5 +1,6 @@
 import '../errors/result.dart';
 import '../utils/logger.dart';
+import '../utils/study_utils.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import '../utils/time_utils.dart';
@@ -292,7 +293,7 @@ class PlanAdherenceOrchestrator {
       }
 
       final avgAdherence = metrics.fold<double>(0.0, (s, m) => s + m.adherenceScore) / metrics.length;
-      final lowDays = metrics.where((m) => m.adherenceScore < 0.5).length;
+      final lowDays = metrics.where((m) => m.adherenceScore < lowAdherenceThreshold).length;
       final weeklyResult = await _adherenceRepository.getWeekly(studentId);
       final weekly = weeklyResult.data ?? [];
       final weeklyTrend = weekly.map((m) => m.adherenceScore).toList();
@@ -364,7 +365,7 @@ class PlanAdherenceOrchestrator {
           : 1.0;
       final overallRatio = (minRatio * 0.6 + qRatio * 0.4).clamp(0.0, 1.5);
 
-      if (overallRatio < 0.3) {
+      if (overallRatio < criticalAdherenceThreshold) {
         return Result.success(_l10n?.adherenceLowToday(actualMinutes, plannedMinutes)
             ?? 'You studied $actualMinutes min today vs $plannedMinutes min planned. '
                'Consider redistributing the remaining workload.');

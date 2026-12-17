@@ -309,6 +309,53 @@ void main() {
 
         expect(questions, isEmpty);
       });
+
+      test(
+          'includes questions from a 65%-accuracy topic, which is below the shared 70% weak threshold',
+          () async {
+        // 0.65 < MasteryStateRepository.weakTopicAccuracyThreshold (0.7),
+        // the same threshold the mastery snapshot uses (#1077). The real
+        // MasteryGraphService fake here returns this topic as weak; the
+        // threshold itself is asserted against the real repository in
+        // mastery_state_repository_test.dart.
+        final weak65Service = _FakeMasteryGraphService(
+          weakTopics: [
+            MasteryState(
+              studentId: 'student-1',
+              topicId: 't65',
+              accuracy: 0.65,
+              lastAttempt: DateTime.now(),
+              lastUpdated: DateTime.now(),
+            ),
+          ],
+        );
+        final service65 = FocusPracticeService(
+          srService: srService,
+          masteryGraphService: weak65Service,
+          questionRepository: fakeQuestionRepo,
+        );
+        fakeQuestionRepo.seed(_q(
+          id: 'q65',
+          text: 'Weak 65 Q',
+          type: QuestionType.typedAnswer,
+          difficulty: 1,
+          subjectId: 'sub-1',
+          topicId: 't65',
+        ));
+        fakeQuestionRepo.seed(_q(
+          id: 'q75',
+          text: 'Strong Q',
+          type: QuestionType.typedAnswer,
+          difficulty: 1,
+          subjectId: 'sub-1',
+          topicId: 't75',
+        ));
+
+        final result =
+            await service65.getWeakAreaQuestions(studentId: 'student-1');
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.map((q) => q.id), ['q65']);
+      });
     });
 
     group('error-state: getQuestionsForSessionType', () {

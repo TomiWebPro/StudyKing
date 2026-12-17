@@ -7,6 +7,7 @@ import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/settings_service.dart';
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 
 class StudyTimerService {
@@ -14,11 +15,16 @@ class StudyTimerService {
   final SessionRepository _repository;
   final NotificationService? _notificationService;
   final Clock _clock;
+  /// Explicit student id for tests/embeddable callers; production resolves
+  /// the current profile from [StudentIdService.shared] (same pattern as
+  /// `PlannerService.fixedStudentId`).
+  final String? fixedStudentId;
   Timer? _timer;
   Session? _currentSession;
   int _elapsedMs = 0;
   bool _isPaused = false;
   Future<Result<Session>>? _completingFuture;
+  Future<Result<Session>>? _cancellingFuture;
   final List<void Function(Session)> _onSessionComplete = [];
   final List<void Function(int elapsedMs)> _onTick = [];
   DateTime? _lastTickTime;
@@ -27,9 +33,15 @@ class StudyTimerService {
     required SessionRepository repository,
     NotificationService? notificationService,
     Clock? clock,
+    this.fixedStudentId,
   })  : _repository = repository,
         _notificationService = notificationService,
         _clock = clock ?? SystemClock();
+
+  /// The profile whose sessions this timer reads and writes. Every
+  /// per-student repository read is scoped to it (#2876).
+  String get studentId =>
+      fixedStudentId ?? (StudentIdService.shared.getStudentId().data ?? '');
 
   SessionRepository get repository => _repository;
   Session? get currentSession => _currentSession;
@@ -85,7 +97,7 @@ class StudyTimerService {
   /// sessions are excluded: their actual minutes already count via
   /// [SessionRepository.getTodayStats] and must not be double-counted.
   Future<Result<int>> _todayPlannedMinutes() async {
-    final todayResult = await _repository.getByDate(_clock.now());
+    final todayResult = await _repository.getByDate(studentId, _clock.now());
     if (todayResult.isFailure) return Result.failure(todayResult.error);
     var total = 0;
     for (final s in todayResult.data ?? const <Session>[]) {
@@ -102,7 +114,7 @@ class StudyTimerService {
       final capMinutes = capResult.data!;
       if (capMinutes <= 0) return Result.success(false);
       // Daily cap counts all study time: explicit all-types (type: null, #2686).
-      final todayStatsResult = await _repository.getTodayStats(type: null);
+      final todayStatsResult = await _repository.getTodayStats(studentId: studentId, type: null);
       if (todayStatsResult.isFailure) return Result.failure(todayStatsResult.error);
       final todayMinutes = (todayStatsResult.data!['totalMs'] as int? ?? 0) ~/ msPerMinute;
       final plannedResult = await _todayPlannedMinutes();
@@ -124,7 +136,7 @@ class StudyTimerService {
       final capMinutes = capResult.data!;
       if (capMinutes <= 0) return Result.success(false);
       // Daily cap counts all study time: explicit all-types (type: null, #2686).
-      final todayStatsResult = await _repository.getTodayStats(type: null);
+      final todayStatsResult = await _repository.getTodayStats(studentId: studentId, type: null);
       if (todayStatsResult.isFailure) return Result.failure(todayStatsResult.error);
       final totalMs = (todayStatsResult.data!['totalMs'] as int? ?? 0);
       // getTodayStats sums actualDurationMs of persisted sessions; the
@@ -148,7 +160,7 @@ class StudyTimerService {
       final capMinutes = capResult.data!;
       if (capMinutes <= 0) return Result.success(-1);
       // Daily cap counts all study time: explicit all-types (type: null, #2686).
-      final todayStatsResult = await _repository.getTodayStats(type: null);
+      final todayStatsResult = await _repository.getTodayStats(studentId: studentId, type: null);
       if (todayStatsResult.isFailure) return Result.failure(todayStatsResult.error);
       final todayMinutes = (todayStatsResult.data!['totalMs'] as int? ?? 0) ~/ msPerMinute;
       final plannedResult = await _todayPlannedMinutes();
@@ -263,6 +275,10 @@ class StudyTimerService {
   /// guard is cleared when that future settles, so a later retry
   /// after a failed save starts a fresh completion.
   Future<Result<Session>> completeSession() {
+    // A cancellation already owns the session: join it instead of
+    // persisting a second copy of the same session (#2012).
+    final cancelling = _cancellingFuture;
+    if (cancelling != null) return cancelling;
     final inFlight = _completingFuture;
     if (inFlight != null) return inFlight;
     if (_currentSession == null) {
@@ -390,31 +406,71 @@ class StudyTimerService {
     return Result.success(completed);
   }
 
-  Future<Result<Session>> cancelSession() async {
+  /// Cancels the active session exactly once, however many callers race
+  /// here (double-tapped End button, exit dialog, start of a new session).
+  ///
+  /// Overlapping calls coalesce onto one in-flight future, mirroring
+  /// [completeSession]. A completion already in flight owns the session,
+  /// so cancel joins it rather than racing a second save on the same key.
+  /// The guard is cleared when the future settles, so a failed save can
+  /// be retried.
+  Future<Result<Session>> cancelSession() {
+    final inFlight = _cancellingFuture;
+    if (inFlight != null) return inFlight;
+    final completing = _completingFuture;
+    if (completing != null) return completing;
     if (_currentSession == null) {
+      return Future<Result<Session>>.value(
+        Result.failure('No_active_session'),
+      );
+    }
+    late final Future<Result<Session>> future;
+    future = _cancelSession().whenComplete(() {
+      if (identical(_cancellingFuture, future)) {
+        _cancellingFuture = null;
+      }
+    });
+    _cancellingFuture = future;
+    return future;
+  }
+
+  Future<Result<Session>> _cancelSession() async {
+    // Capture the session before awaiting: never dereference
+    // `_currentSession!` after the save, it may already be cleared.
+    final session = _currentSession;
+    if (session == null) {
       return Result.failure('No_active_session');
     }
 
     _timer?.cancel();
     final now = _clock.now();
-    _currentSession = _currentSession!.copyWith(
+    final cancelled = session.copyWith(
       endTime: now,
       actualDurationMs: _elapsedMs,
       completed: false,
       status: SessionStatus.cancelled,
     );
+    _currentSession = cancelled;
 
-    final saveResult =
-        await _repository.save(_currentSession!.id, _currentSession!);
+    final Result<void> saveResult;
+    try {
+      saveResult = await _repository.save(cancelled.id, cancelled);
+    } catch (e) {
+      _logger.w('Failed to persist cancelled session', e);
+      return Result.failure(e.toString());
+    }
     if (saveResult.isFailure) {
       _logger.w('Failed to persist cancelled session', saveResult.error);
       return Result.failure(saveResult.error);
     }
 
-    final cancelled = _currentSession!;
-    _currentSession = null;
-    _elapsedMs = 0;
-    _isPaused = false;
+    // A newer session may have replaced this one while the save was in
+    // flight; never clobber it with the stale snapshot.
+    if (identical(_currentSession, cancelled)) {
+      _currentSession = null;
+      _elapsedMs = 0;
+      _isPaused = false;
+    }
 
     _logger.i('Session cancelled: ${cancelled.id}');
     return Result.success(cancelled);
@@ -422,7 +478,7 @@ class StudyTimerService {
 
   Future<Result<int>> getTodayDurationMs() async {
     try {
-      final result = await _repository.getTodayDurationMs();
+      final result = await _repository.getTodayDurationMs(studentId);
       if (result.isFailure) {
         _logger.w('getTodayDurationMs failed', result.error);
         return Result.failure(result.error);
@@ -439,7 +495,7 @@ class StudyTimerService {
   /// (#2686, canonical-study-time redirect).
   Future<Result<int>> getWeeklyDurationMs({required SessionType? type}) async {
     try {
-      final result = await _repository.getWeeklyDurationMs(type: type);
+      final result = await _repository.getWeeklyDurationMs(studentId: studentId, type: type);
       if (result.isFailure) {
         _logger.w('getWeeklyDurationMs failed', result.error);
         return Result.failure(result.error);
@@ -453,7 +509,7 @@ class StudyTimerService {
 
   Future<Result<int>> getTodaySessionCount() async {
     try {
-      final result = await _repository.getTodaySessionCount();
+      final result = await _repository.getTodaySessionCount(studentId);
       if (result.isFailure) {
         _logger.w('getTodaySessionCount failed', result.error);
         return Result.failure(result.error);
@@ -467,7 +523,7 @@ class StudyTimerService {
 
   Future<Result<int>> getTodayCompletedSessionCount() async {
     try {
-      final result = await _repository.getTodayCompletedSessionCount();
+      final result = await _repository.getTodayCompletedSessionCount(studentId);
       if (result.isFailure) {
         _logger.w('getTodayCompletedSessionCount failed', result.error);
         return Result.failure(result.error);
@@ -485,7 +541,7 @@ class StudyTimerService {
   Future<Result<Map<String, dynamic>>> getTodayStats(
       {required SessionType? type}) async {
     try {
-      final result = await _repository.getTodayStats(type: type);
+      final result = await _repository.getTodayStats(studentId: studentId, type: type);
       if (result.isFailure) {
         _logger.w('getTodayStats failed', result.error);
         return Result.failure(result.error);

@@ -1,3 +1,5 @@
+import 'dart:ui' show CheckedState;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -200,6 +202,25 @@ void main() {
       await tester.pumpWidget(_buildTestApp(const OnboardingDialog()));
       await tester.pump();
       expect(find.text('Subjects'), findsOneWidget);
+    });
+
+    testWidgets('dont-show-again checkbox is a single checkbox node',
+        (tester) async {
+      final semanticsHandle = tester.ensureSemantics();
+
+      await tester.pumpWidget(_buildTestApp(const OnboardingDialog()));
+      await tester.pump();
+
+      final data = tester
+          .getSemantics(find.byType(CheckboxListTile))
+          .getSemanticsData();
+      expect(data.label, "Don't show again");
+      expect(data.flagsCollection.isChecked, CheckedState.isFalse);
+      // CheckboxListTile already represents itself: no wrapping node may
+      // add a button role or a second copy of the label.
+      expect(data.flagsCollection.isButton, isFalse);
+
+      semanticsHandle.dispose();
     });
 
     testWidgets('renders first page description', (tester) async {
@@ -948,6 +969,44 @@ void main() {
       expect(find.text('Configure Now'), findsOneWidget);
       expect(find.text('Dismiss'), findsOneWidget);
     });
+    testWidgets(
+      'actions do not overflow at 320dp with Spanish labels',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        var overflow = false;
+        final original = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null && message.contains('overflowed')) {
+            overflow = true;
+          }
+          original(message, wrapWidth: wrapWidth);
+        };
+        try {
+          await tester.pumpWidget(MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: const Locale('es'),
+            home: Scaffold(
+              body: ApiKeyBanner(onDismiss: () {}, onDontShowAgain: () {}),
+            ),
+          ));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+        } finally {
+          debugPrint = original;
+        }
+
+        expect(overflow, isFalse,
+            reason: 'the action row must wrap instead of overflowing');
+        expect(find.text('Configurar ahora'), findsOneWidget);
+        expect(find.text('No mostrar de nuevo'), findsOneWidget);
+        expect(find.text('Descartar'), findsOneWidget);
+      },
+    );
   });
 
   group('LocalDataNotice', () {
@@ -1194,6 +1253,77 @@ void main() {
         expect((await service.isOnboardingNeeded()).data, isFalse);
       },
     );
+  });
+
+  group('page transition honours reduce motion (#2496)', () {
+    Widget buildApp({
+      bool reduceMotion = false,
+      bool disableAnimations = false,
+    }) {
+      return ProviderScope(
+        overrides: [
+          settingsProvider.overrideWith(
+            (ref) => _FakeSettingsController(reduceMotion: reduceMotion),
+          ),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              disableAnimations: disableAnimations,
+            ),
+            child: child!,
+          ),
+          home: const Scaffold(body: OnboardingDialog()),
+        ),
+      );
+    }
+
+    PageController pageController(WidgetTester tester) =>
+        tester.widget<PageView>(find.byType(PageView)).controller!;
+
+    Future<void> tapNext(WidgetTester tester) async {
+      await tester.tap(find.text('Next'));
+      await tester.pump();
+    }
+
+    testWidgets(
+      'OS disableAnimations jumps to the next page without animating',
+      (tester) async {
+        await tester.pumpWidget(buildApp(disableAnimations: true));
+        await tester.pumpAndSettle();
+
+        await tapNext(tester);
+
+        expect(pageController(tester).page, 1.0);
+      },
+    );
+
+    testWidgets(
+      'in-app reduceMotion setting jumps to the next page without animating',
+      (tester) async {
+        await tester.pumpWidget(buildApp(reduceMotion: true));
+        await tester.pumpAndSettle();
+
+        await tapNext(tester);
+
+        expect(pageController(tester).page, 1.0);
+      },
+    );
+
+    testWidgets('default motion animates the page transition', (tester) async {
+      await tester.pumpWidget(buildApp());
+      await tester.pumpAndSettle();
+
+      await tapNext(tester);
+
+      // One frame in, the 300 ms animation is still in flight.
+      expect(pageController(tester).page, lessThan(1.0));
+      await tester.pumpAndSettle();
+      expect(pageController(tester).page, 1.0);
+    });
   });
 }
 

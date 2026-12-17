@@ -26,6 +26,7 @@ import 'package:studyking/features/mentor/services/tools/switch_provider_tool.da
 import 'package:studyking/features/questions/services/question_variant_service.dart';
 import 'package:studyking/features/mentor/services/tools/get_syllabus_structure_tool.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
@@ -181,6 +182,17 @@ class _FakeQuestionRepository extends QuestionRepository {
       result;
 }
 
+/// Hand-written planner fake whose active-plan read fails, so the
+/// add_subject_to_plan callback must surface the real error (#2131)
+/// instead of reporting "No existing plan found".
+class _FailingPlanLoadPlannerService extends PlannerService {
+  _FailingPlanLoadPlannerService() : super(localeName: 'en');
+
+  @override
+  Future<Result<PersonalLearningPlan?>> loadExistingPlan() async =>
+      Result.failure('plan storage unavailable');
+}
+
 class _FakePrepBudgetRepository extends PrepBudgetRepository {
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -208,12 +220,15 @@ ProviderContainer _createContainer({
   LlmProvider provider = LlmProvider.openRouter,
   MasteryGraphService? masteryService,
   QuestionRepository? questionRepository,
+  PlannerService? plannerService,
 }) {
   final mastery = masteryService ?? _buildMasteryGraphService();
   final questions = questionRepository ?? QuestionRepository();
   return ProviderContainer(
     overrides: [
-      plannerServiceProvider.overrideWith((ref) => _buildPlannerService(mastery)),
+      plannerServiceProvider.overrideWith(
+        (ref) => plannerService ?? _buildPlannerService(mastery),
+      ),
       questionRepositoryProvider.overrideWith((ref) => questions),
       mentorProgressTrackerProvider.overrideWith(
         (ref) => _buildProgressTracker(mastery),
@@ -776,6 +791,34 @@ void main() {
       expect(container.read(apiBaseUrlProvider),
           ApiConfig.openRouterBaseUrlString);
       expect(container.read(apiKeyProvider).reveal(), 'old-key');
+    });
+  });
+
+  group('add_subject_to_plan callback', () {
+    test('surfaces a plan-load failure instead of reporting no plan',
+        () async {
+      final container = _createContainer(
+        plannerService: _FailingPlanLoadPlannerService(),
+      );
+      addTearDown(() => container.dispose());
+
+      final tool = container
+          .read(llmAgentToolsProvider)
+          .where((t) => t.name == 'add_subject_to_plan')
+          .cast<AddSubjectToPlanTool>()
+          .single;
+
+      final proposal = await tool.execute({'subjectId': 'biology'});
+      expect(proposal['requiresConfirmation'], isTrue);
+
+      final result = await tool.execute({
+        'subjectId': 'biology',
+        'confirmationToken': proposal['confirmationToken'],
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], 'plan storage unavailable');
+      expect(result['error'], isNot(contains('No existing plan')));
     });
   });
 }

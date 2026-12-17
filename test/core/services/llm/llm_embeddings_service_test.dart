@@ -7,6 +7,7 @@ import 'package:studyking/core/services/llm/llm_embeddings_service.dart';
 
 class _FakeHttpClient extends http.BaseClient {
   Future<http.Response> Function(http.Request)? handler;
+  final List<http.Request> requests = [];
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -14,6 +15,7 @@ class _FakeHttpClient extends http.BaseClient {
         ? request
         : http.Request(request.method, request.url)
           ..headers.addAll(request.headers);
+    requests.add(req);
     final response = await handler!(req);
     return http.StreamedResponse(
       Stream.fromIterable([utf8.encode(response.body)]),
@@ -391,6 +393,56 @@ void main() {
         final result = await service.embed(text: 'Hi', modelId: 'm');
         expect(result.isSuccess, isTrue);
         expect(result.data, [0.3, 0.6, 0.9]);
+      });
+    });
+
+    group('Custom provider', () {
+      test('fails closed without sending the key when baseUrl is empty',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler =
+            (_) async => http.Response('must never be called', 500);
+
+        final service = EmbeddingService(
+          apiKey: 'custom-secret',
+          provider: LlmProvider.custom,
+          httpClient: client,
+        );
+        final result = await service.embed(text: 'Hi', modelId: 'm');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'Base URL required for custom provider');
+        expect(client.requests, isEmpty,
+            reason: 'the custom key must never be sent to a substituted host');
+      });
+
+      test('uses the explicit custom baseUrl', () async {
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          expect(request.url.host, 'my-custom.local');
+          expect(request.url.path, '/v1/embeddings');
+          expect(request.headers['Authorization'], 'Bearer custom-secret');
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {'embedding': [1.0, 2.0]}
+              ],
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final service = EmbeddingService(
+          apiKey: 'custom-secret',
+          provider: LlmProvider.custom,
+          baseUrl: 'https://my-custom.local/v1',
+          httpClient: client,
+        );
+        final result = await service.embed(text: 'Hi', modelId: 'm');
+        expect(result.isSuccess, isTrue);
+        expect(result.data, [1.0, 2.0]);
+        expect(client.requests, hasLength(1));
       });
     });
   });

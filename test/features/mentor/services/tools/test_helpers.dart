@@ -36,10 +36,16 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class FakeStudentIdService extends StudentIdService {
   final String _id;
-  FakeStudentIdService([this._id = 'student-1']);
+
+  /// When non-null, [getStudentId] returns this failure instead of an id.
+  final String? failure;
+
+  FakeStudentIdService([this._id = 'student-1', this.failure]);
 
   @override
-  Result<String> getStudentId() => Result.success(_id);
+  Result<String> getStudentId() => failure != null
+      ? Result.failure(failure)
+      : Result.success(_id);
 }
 
 class FakePlanAdherenceRepository extends PlanAdherenceRepository {
@@ -79,11 +85,19 @@ class FakeMasteryGraphService extends MasteryGraphService {
   List<MasteryState> allMastery;
   MasteryState? topicMastery;
 
+  /// When non-null, the matching read returns this failure.
+  String? weakTopicsFailure;
+  String? atRiskFailure;
+  int weakTopicsCallCount = 0;
+  int atRiskCallCount = 0;
+
   FakeMasteryGraphService({
     List<MasteryState>? weakTopics,
     this.atRisk = const [],
     this.allMastery = const [],
     this.topicMastery,
+    this.weakTopicsFailure,
+    this.atRiskFailure,
   })  : weakTopics = weakTopics ?? const [],
         super();
 
@@ -95,6 +109,9 @@ class FakeMasteryGraphService extends MasteryGraphService {
     String studentId, {
     String? subjectId,
   }) async {
+    weakTopicsCallCount++;
+    final failure = weakTopicsFailure;
+    if (failure != null) return Result.failure(failure);
     if (subjectId == null || subjectId.isEmpty) {
       return Result.success(weakTopics);
     }
@@ -107,8 +124,12 @@ class FakeMasteryGraphService extends MasteryGraphService {
   Future<Result<List<QuestionMasteryState>>> getAtRiskQuestions(
     String studentId, {
     double threshold = 0.5,
-  }) async =>
-      Result.success(atRisk);
+  }) async {
+    atRiskCallCount++;
+    final failure = atRiskFailure;
+    if (failure != null) return Result.failure(failure);
+    return Result.success(atRisk);
+  }
 
   @override
   Future<Result<List<MasteryState>>> getAllTopicMastery(
@@ -172,43 +193,69 @@ class FakeStudyProgressTracker extends StudyProgressTracker {
 
 class FakeLessonRepository extends LessonRepository {
   final List<Lesson> _all;
-  FakeLessonRepository([this._all = const []]);
+
+  /// When non-null, every lesson read returns this failure.
+  String? failure;
+
+  FakeLessonRepository([this._all = const [], this.failure]);
 
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<List<Lesson>>> getBySubject(String subjectId) async =>
-      Result.success(_all.where((l) => l.subjectId == subjectId).toList());
+  Future<Result<List<Lesson>>> getBySubject(String subjectId) async {
+    final failure = this.failure;
+    if (failure != null) return Result.failure(failure);
+    return Result.success(_all.where((l) => l.subjectId == subjectId).toList());
+  }
 
   @override
-  Future<Result<List<Lesson>>> getByTopic(String topicId) async =>
-      Result.success(_all.where((l) => l.topicId == topicId).toList());
+  Future<Result<List<Lesson>>> getByTopic(String topicId) async {
+    final failure = this.failure;
+    if (failure != null) return Result.failure(failure);
+    return Result.success(_all.where((l) => l.topicId == topicId).toList());
+  }
 
   @override
   Future<Result<List<Lesson>>> getBySubjectAndTopic(
     String subjectId,
     String topicId,
-  ) async =>
-      Result.success(_all
-          .where((l) => l.subjectId == subjectId && l.topicId == topicId)
-          .toList());
+  ) async {
+    final failure = this.failure;
+    if (failure != null) return Result.failure(failure);
+    return Result.success(_all
+        .where((l) => l.subjectId == subjectId && l.topicId == topicId)
+        .toList());
+  }
 
   @override
-  Future<Result<List<Lesson>>> getAll() async => Result.success(_all);
+  Future<Result<List<Lesson>>> getAll() async {
+    final failure = this.failure;
+    if (failure != null) return Result.failure(failure);
+    return Result.success(_all);
+  }
 }
 
 class FakeTutorSessionRepository extends TutorSessionRepository {
   final List<TutorSession> sessions;
-  FakeTutorSessionRepository([this.sessions = const []]);
+
+  /// When non-null, [getStudentSessions] returns this failure.
+  String? failure;
+  int getStudentSessionsCallCount = 0;
+
+  FakeTutorSessionRepository([this.sessions = const [], this.failure]);
 
   @override
   Future<Result<List<TutorSession>>> getStudentSessions(
     String studentId,
-  ) async =>
-      Result.success(
-        sessions.where((s) => s.studentId == studentId).toList(),
-      );
+  ) async {
+    getStudentSessionsCallCount++;
+    final failure = this.failure;
+    if (failure != null) return Result.failure(failure);
+    return Result.success(
+      sessions.where((s) => s.studentId == studentId).toList(),
+    );
+  }
 }
 
 class FakeSubjectRepository extends SubjectRepository {

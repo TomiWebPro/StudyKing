@@ -104,6 +104,12 @@ abstract class AppLocalizations {
   /// **'Could not load lessons.'**
   String get lessonsLoadFailed;
 
+  /// Could not load topics.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load topics.'**
+  String get topicsLoadFailed;
+
   /// Could not load lesson progress.
   ///
   /// In en, this message translates to:
@@ -1382,6 +1388,12 @@ abstract class AppLocalizations {
   /// **'Search models'**
   String get searchModels;
 
+  /// Empty state shown when the model search filters out every model
+  ///
+  /// In en, this message translates to:
+  /// **'No models match your search'**
+  String get noModelsMatch;
+
   /// Error message when model request times out
   ///
   /// In en, this message translates to:
@@ -1579,6 +1591,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Data restored successfully'**
   String get importSuccess;
+
+  /// How many backup records were actually written during restore
+  ///
+  /// In en, this message translates to:
+  /// **'{count,plural,=1{1 record restored} other{{count} records restored}}'**
+  String importRestoredRecords(int count);
+
+  /// How many backup records merge restore left untouched because their key already existed
+  ///
+  /// In en, this message translates to:
+  /// **'{count,plural,=1{1 record skipped} other{{count} records skipped}}'**
+  String importSkippedRecords(int count);
+
+  /// Shown instead of the success dialog when a restore applied no records
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing was restored: every selected record was skipped.'**
+  String get importNothingRestored;
+
+  /// Shown when clearing study data failed, with the boxes that could not be recovered
+  ///
+  /// In en, this message translates to:
+  /// **'Could not clear study data: {error}'**
+  String clearStudyDataFailed(String error);
 
   /// Error message when data restore fails
   ///
@@ -2786,6 +2822,12 @@ abstract class AppLocalizations {
   /// **'Session deleted'**
   String get sessionDeleted;
 
+  /// Snackbar shown when deleting a session whose timer is still running
+  ///
+  /// In en, this message translates to:
+  /// **'This session is still running. Stop the timer before deleting it.'**
+  String get sessionRunningCannotDelete;
+
   /// Undo action label
   ///
   /// In en, this message translates to:
@@ -3356,6 +3398,18 @@ abstract class AppLocalizations {
   /// **'Performance Metrics'**
   String get performanceMetrics;
 
+  /// Section header for per-subject study time breakdown
+  ///
+  /// In en, this message translates to:
+  /// **'Study Time by Subject'**
+  String get studyTimeBySubject;
+
+  /// Empty state for the per-subject study time breakdown
+  ///
+  /// In en, this message translates to:
+  /// **'No study time recorded yet'**
+  String get noStudyTimeRecorded;
+
   /// Number of days (e.g. for streak count)
   ///
   /// In en, this message translates to:
@@ -3577,6 +3631,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No sources available'**
   String get noSourcesAvailable;
+
+  /// Message when sources exist but none match the active filters
+  ///
+  /// In en, this message translates to:
+  /// **'No sources match the current filters'**
+  String get noSourcesMatchFilters;
 
   /// Label for confidence selector
   ///
@@ -7022,6 +7082,12 @@ abstract class AppLocalizations {
   /// **'Invalid scheduledTime. Provide an ISO 8601 datetime string (e.g. 2025-01-31T14:00:00Z).'**
   String get toolScheduleLessonInvalidTime;
 
+  /// Error message when schedule_lesson receives a past or date-only scheduledTime
+  ///
+  /// In en, this message translates to:
+  /// **'scheduledTime must be in the future and include a time of day. Provide a future ISO 8601 datetime (e.g. 2025-01-31T14:00:00Z).'**
+  String get toolScheduleLessonPastTime;
+
   /// Result message when a rest day is scheduled via tool
   ///
   /// In en, this message translates to:
@@ -7602,6 +7668,12 @@ abstract class AppLocalizations {
   /// **'{topicId}, {time}{completedSuffix}'**
   String lessonTimeStatus(String topicId, String time, String completedSuffix);
 
+  /// Date and time of a lesson row, shared by upcoming and missed lessons
+  ///
+  /// In en, this message translates to:
+  /// **'{date}, {time}'**
+  String lessonDateTime(String date, String time);
+
   /// AppBar title combining practice mode and subject name
   ///
   /// In en, this message translates to:
@@ -7631,6 +7703,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to export backup: {error}'**
   String backupExportFailedWithError(String error);
+
+  /// Warning shown before exporting a backup that skipped unopened data boxes
+  ///
+  /// In en, this message translates to:
+  /// **'These data sections could not be opened and will be missing from this backup: {boxes}. Export anyway?'**
+  String backupPartialWarning(String boxes);
 
   /// Error message when backup file format is invalid with details
   ///
@@ -9527,6 +9605,18 @@ abstract class AppLocalizations {
   /// **'Failed to update dependencies: {error}'**
   String dependenciesUpdateFailed(String error);
 
+  /// Snackbar shown when a dependency edit would close a prerequisite cycle
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot save: this would create a circular dependency.'**
+  String get dependencyCycleBlocked;
+
+  /// Explains why some topics cannot be picked as prerequisites
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 topic is hidden because it already depends on this topic.} other{{count} topics are hidden because they already depend on this topic.}}'**
+  String prerequisiteCycleHidden(int count);
+
   /// Dialog title for topic deletion
   ///
   /// In en, this message translates to:
@@ -11198,6 +11288,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{percent}%'**
   String prepCapPercent(int percent);
+
+  /// Tokens remaining in a preparation budget category
+  ///
+  /// In en, this message translates to:
+  /// **'{tokens} remaining'**
+  String prepRemainingTokens(String tokens);
+
+  /// Label for the estimated cost of one preparation budget category
+  ///
+  /// In en, this message translates to:
+  /// **'Category cost'**
+  String get prepCategoryCost;
 
   /// Caption shown when the preparation budget master switch is off
   ///

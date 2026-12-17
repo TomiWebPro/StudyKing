@@ -1,7 +1,7 @@
-import 'dart:convert';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/id_generator.dart';
+import 'package:studyking/core/utils/llm_json.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
@@ -42,13 +42,18 @@ class FlashcardGenerator {
         return Result.failure(result.error!);
       }
 
-      final flashcards = _parseFlashcards(
+      final parseResult = _parseFlashcards(
         result.data!,
         sourceId: sourceId,
         topicId: topicId,
         subjectId: subjectId,
       );
+      if (parseResult.isFailure) {
+        _logger.w('Flashcard response could not be parsed: ${parseResult.error}');
+        return Result.failure(parseResult.error);
+      }
 
+      final flashcards = parseResult.data!;
       if (flashcards.isEmpty) {
         return Result.failure('No valid flashcards could be generated');
       }
@@ -69,67 +74,60 @@ class FlashcardGenerator {
     }
   }
 
-  List<Flashcard> _parseFlashcards(
+  /// Parses the LLM response into flashcards.
+  ///
+  /// A malformed wrapper is a [Result] failure - it is never collapsed into an
+  /// empty batch, which the caller could not distinguish from "the model
+  /// returned no cards". Individual bad items are skipped and counted.
+  Result<List<Flashcard>> _parseFlashcards(
     String response, {
     required String sourceId,
     required String topicId,
     required String subjectId,
   }) {
-    try {
-      final cleaned = response
-          .replaceAll(RegExp(r'^```(?:json)?\s*', multiLine: true), '')
-          .replaceAll(RegExp(r'\s*```$', multiLine: true), '')
-          .trim();
-
-      final decoded = jsonDecode(cleaned);
-
-      List<dynamic> flashcardsList;
-      if (decoded is List) {
-        flashcardsList = decoded;
-      } else if (decoded is Map && decoded.containsKey('flashcards')) {
-        flashcardsList = decoded['flashcards'] as List;
-      } else {
-        _logger.w('Unexpected flashcard response structure');
-        return [];
-      }
-
-      final now = DateTime.now();
-      final flashcards = <Flashcard>[];
-
-      for (final item in flashcardsList) {
-        try {
-          final map = item as Map<String, dynamic>;
-          final front = map['front'] as String? ?? '';
-          final back = map['back'] as String? ?? '';
-
-          if (front.isEmpty || back.isEmpty) continue;
-
-          final tags = (map['tags'] as List<dynamic>?)
-                  ?.whereType<String>()
-                  .toList() ??
-              [];
-
-          flashcards.add(Flashcard(
-            id: IdGenerator.generate('fc'),
-            sourceId: sourceId,
-            topicId: topicId,
-            subjectId: subjectId,
-            front: front,
-            back: back,
-            tags: tags,
-            createdAt: now,
-            updatedAt: now,
-          ));
-        } catch (e) {
-          _logger.w('Skipping malformed flashcard item: $item', e);
-        }
-      }
-
-      return flashcards;
-    } catch (e) {
-      _logger.w('Failed to parse flashcard response', e);
-      return [];
+    final itemsResult = LlmJson.decodeItems(
+      response,
+      itemsKey: 'flashcards',
+      context: 'FlashcardGenerator',
+    );
+    if (itemsResult.isFailure) {
+      return Result.failure(itemsResult.error);
     }
+
+    final now = DateTime.now();
+    return LlmJson.mapItems<Flashcard>(
+      itemsResult.data!,
+      context: 'FlashcardGenerator',
+      parse: (item) {
+        if (item is! Map<String, dynamic>) return null;
+
+        final front = switch (item['front']) {
+          final String value => value,
+          _ => '',
+        };
+        final back = switch (item['back']) {
+          final String value => value,
+          _ => '',
+        };
+        if (front.isEmpty || back.isEmpty) return null;
+
+        final rawTags = item['tags'];
+        final tags =
+            rawTags is List ? rawTags.whereType<String>().toList() : <String>[];
+
+        return Flashcard(
+          id: IdGenerator.generate('fc'),
+          sourceId: sourceId,
+          topicId: topicId,
+          subjectId: subjectId,
+          front: front,
+          back: back,
+          tags: tags,
+          createdAt: now,
+          updatedAt: now,
+        );
+      },
+    );
   }
 
   String _buildFlashcardPrompt(String content, int maxCards) {

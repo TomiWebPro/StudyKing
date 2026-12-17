@@ -5,6 +5,7 @@ import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
+import 'package:studyking/features/subjects/services/topic_dependency_graph.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
@@ -28,6 +29,7 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
   List<Topic> _topics = [];
   List<TopicDependency> _dependencies = [];
   bool _isLoading = true;
+  bool _loadFailed = false;
 
   @override
   void initState() {
@@ -43,6 +45,16 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
       final topicsResult = await topicRepo.getBySubject(widget.subjectId);
       if (topicsResult.isFailure) {
         _logger.w('Failed to load topics: ${topicsResult.error}');
+        // #2031: keep the topics already on screen and surface the
+        // failure with a retry instead of replacing them with an empty
+        // list (indistinguishable from a subject with no topics).
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+            _loadFailed = true;
+          });
+        }
+        return;
       }
       final rawTopics = topicsResult.data ?? [];
       // Stable sort by sortOrder: List.sort is not stable, so decorate
@@ -72,11 +84,17 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
           _topics = topics;
           _dependencies = deps;
           _isLoading = false;
+          _loadFailed = false;
         });
       }
     } catch (e) {
       _logger.w('Failed to load topics: $e');
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _loadFailed = true;
+        });
+      }
     }
   }
 
@@ -199,12 +217,39 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
         topic: topic,
         allTopics: _topics,
         dependency: dep,
+        allDependencies: _dependencies,
       ),
     );
     if (result == null || !mounted) return;
 
     try {
       final depRepo = ref.read(topicDependencyRepositoryProvider);
+      // Re-validate against the persisted graph: the dialog already hides
+      // cycle-closing candidates, but a stale dialog (or a concurrent
+      // write) must not be able to persist a cycle.
+      final persistedDeps = await depRepo.getAllDependencies();
+      if (persistedDeps.isFailure) {
+        _logger.w(
+            'Failed to load dependencies before update: ${persistedDeps.error}');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.dependenciesUpdateFailed(l10n.somethingWentWrong))),
+          );
+        }
+        return;
+      }
+      final graph = TopicDependencyGraph(persistedDeps.data ?? []);
+      if (graph
+          .cycleClosingPrerequisites(topic.id, result.prerequisites)
+          .isNotEmpty) {
+        _logger.w('Refused dependency update for ${topic.id}: cycle');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.dependencyCycleBlocked)),
+          );
+        }
+        return;
+      }
       final updateResult = await depRepo.updateTopicDependency(result);
       if (updateResult.isFailure) {
         _logger.w('Dependency update failed: ${updateResult.error}');
@@ -530,8 +575,16 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
 
-    if (_isLoading) {
+    if (_isLoading && _topics.isEmpty) {
       return const LoadingIndicator();
+    }
+
+    if (_loadFailed && _topics.isEmpty) {
+      return ErrorRetryWidget(
+        message: l10n.somethingWentWrong,
+        retryLabel: l10n.retry,
+        onRetry: _loadTopics,
+      );
     }
 
     return Column(
@@ -556,6 +609,17 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
             ],
           ),
         ),
+        if (_loadFailed)
+          MaterialBanner(
+            content: Text(l10n.somethingWentWrong),
+            leading: Icon(Icons.error_outline, color: theme.colorScheme.error),
+            actions: [
+              TextButton(
+                onPressed: _isLoading ? null : _loadTopics,
+                child: Text(l10n.retry),
+              ),
+            ],
+          ),
         if (_topics.isEmpty)
           Expanded(
             child: Center(
