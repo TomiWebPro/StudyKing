@@ -145,6 +145,7 @@ class MasteryRecorder {
     required String userAnswer,
     required int timeSpentMs,
     required int confidence,
+    String? mediaType,
     DateTime? timestamp,
   }) async {
     final type = question.type;
@@ -154,7 +155,7 @@ class MasteryRecorder {
 
     EvaluationResult evaluation;
     if (_evaluator != null) {
-      final evalResult = await _evaluateRich(question, userAnswer);
+      final evalResult = await _evaluateRich(question, userAnswer, mediaType: mediaType);
       if (evalResult.isSuccess) {
         evaluation = evalResult.data!;
       } else {
@@ -225,8 +226,9 @@ class MasteryRecorder {
 
   Future<Result<EvaluationResult>> _evaluateRich(
     Question question,
-    String userAnswer,
-  ) {
+    String userAnswer, {
+    String? mediaType,
+  }) {
     switch (question.type) {
       case QuestionType.graphDrawing:
         // Typed graph descriptions (keyboard path) must not be sent to the
@@ -251,9 +253,10 @@ class MasteryRecorder {
         return _evaluator!.evaluateGraphDrawing(
           userAnswer,
           question.markscheme,
+          questionText: question.text,
         );
       case QuestionType.fileUpload:
-        return _evaluator!.evaluateFileUpload(userAnswer, question.markscheme);
+        return _evaluator!.evaluateFileUpload(userAnswer, question.markscheme, mediaType: mediaType, questionText: question.text);
       case QuestionType.audioRecording:
         return _evaluator!.evaluateAudioRecording(
           userAnswer,

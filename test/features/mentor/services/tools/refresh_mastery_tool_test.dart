@@ -44,7 +44,8 @@ void main() {
         final params = tool.parameters;
         expect(params['type'], 'object');
         final props = params['properties'] as Map;
-        expect(props.keys, contains('studentId'));
+        // Student scope is never an LLM-supplied argument (#2021).
+        expect(props, isEmpty);
         expect(params['required'], isEmpty);
       });
 
@@ -119,16 +120,21 @@ void main() {
         );
       });
 
-      test('uses explicit studentId when provided', () async {
+      test('ignores an LLM-supplied studentId and reads the session student',
+          () async {
         final tool = RefreshMasteryTool(
           masteryService: mastery,
           studentIdService: studentIdService,
         );
 
-        final result = await tool.execute({'studentId': 'explicit-student'});
+        final result = await tool.execute({'studentId': 'other-student'});
 
         expect(result['success'], isTrue);
-        expect(result['studentId'], 'explicit-student');
+        expect(result['studentId'], 'student-1');
+        expect(mastery.weakTopicStudentIds, ['student-1']);
+        expect(mastery.atRiskStudentIds, ['student-1']);
+        expect(mastery.weakTopicStudentIds, isNot(contains('other-student')));
+        expect(mastery.atRiskStudentIds, isNot(contains('other-student')));
       });
 
       test('falls back to StudentIdService when studentId is omitted',

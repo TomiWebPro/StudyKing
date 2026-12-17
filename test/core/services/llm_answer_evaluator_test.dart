@@ -15,6 +15,7 @@ class _StubLlmClient extends MultimodalLlmClient {
   Result<LlmEvaluation>? nextResult;
   int callCount = 0;
 
+  String? lastPrompt;
   String? media;
   String? mimeType;
   String? displayName;
@@ -25,6 +26,7 @@ class _StubLlmClient extends MultimodalLlmClient {
     required String prompt,
     required GradingMedia media,
   }) async {
+    lastPrompt = prompt;
     this.media = media.base64;
     mimeType = media.mimeType;
     displayName = media.displayName;
@@ -148,6 +150,31 @@ void main() {
       expect(result.data!.needsManualReview, isTrue);
       expect(result.data!.isCorrect, isFalse);
     });
+
+    test('flags manual review without calling the LLM when no markscheme is available (#1937)', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+
+      final result = await evaluator.evaluateGraphDrawing('base64data', null);
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.needsManualReview, isTrue);
+      expect(result.data!.isCorrect, isFalse);
+      expect(llm.callCount, 0);
+    });
+
+    test('includes the question text in the grading prompt (#1937)', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+
+      await evaluator.evaluateGraphDrawing(
+        'base64data',
+        _markscheme('y=2x'),
+        questionText: 'Sketch the graph of y = 2x',
+      );
+
+      expect(llm.lastPrompt, contains('Sketch the graph of y = 2x'));
+    });
   });
 
   group('LlmAnswerEvaluator - file upload', () {
@@ -215,6 +242,87 @@ void main() {
 
       expect(result.data!.needsManualReview, isTrue);
       expect(result.data!.isCorrect, isFalse);
+    });
+
+    test('flags manual review without calling the LLM when no markscheme is available (#1937)', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+
+      final result = await evaluator.evaluateFileUpload('filebytes', null);
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.needsManualReview, isTrue);
+      expect(result.data!.isCorrect, isFalse);
+      expect(llm.callCount, 0);
+    });
+
+    test('picker MIME type is authoritative for images (#1676)', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+
+      await evaluator.evaluateFileUpload(
+        'diagram.png||iVBORw0KGgo=',
+        _markscheme('answer'),
+        mediaType: 'image/png',
+      );
+
+      expect(llm.callCount, 1);
+      expect(llm.mimeType, 'image/png');
+    });
+
+    test('only images reach the media model; pdf and docx flag manual review (#1676)', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+
+      for (final type in const [
+        'application/pdf',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      ]) {
+        final result = await evaluator.evaluateFileUpload(
+          'filebytes',
+          _markscheme('answer'),
+          mediaType: type,
+        );
+        expect(result.data!.needsManualReview, isTrue, reason: 'upload $type');
+      }
+      expect(llm.callCount, 0);
+    });
+
+    test('a PDF file name is not mislabelled as octet-stream or sent as an image (#1676)', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+
+      final result = await evaluator.evaluateFileUpload('notes.pdf||aGVsbG8=', _markscheme('answer'));
+
+      expect(result.data!.needsManualReview, isTrue);
+      expect(llm.callCount, 0);
+    });
+
+    test('a payload mentioning pdf is not treated as PDF without picker info (#1676)', () async {
+      final llm = _StubLlmClient();
+      final evaluator = _evaluator(llm: llm, transcription: _StubTranscription());
+
+      final payload = base64Encode(utf8.encode('this is not a pdf, just notes'));
+      final result = await evaluator.evaluateFileUpload(payload, _markscheme('answer'));
+
+      expect(result.data!.needsManualReview, isTrue);
+      expect(llm.callCount, 0);
+    });
+
+    test('never infers the MIME type from base64 payload substrings (#1676)', () async {
+      final vision = _StubLlmClient();
+      final text = _StubTextLlmClient();
+      final evaluator = _evaluator(llm: vision, transcription: _StubTranscription(), textLlm: text);
+
+      final payload = base64Encode(utf8.encode('fake png doc content'));
+      await evaluator.evaluateFileUpload(
+        payload,
+        _markscheme('answer'),
+        mediaType: 'text/plain',
+      );
+
+      expect(vision.callCount, 0);
+      expect(text.lastPrompt, contains('fake png doc content'));
     });
   });
 
