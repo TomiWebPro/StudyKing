@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -207,11 +208,21 @@ PersonalLearningPlan _twoSubjectPlan({int mathHours = 2, int physicsHours = 1}) 
   );
 }
 
+class _FixedClock implements Clock {
+  _FixedClock(this._now);
+
+  final DateTime _now;
+
+  @override
+  DateTime now() => _now;
+}
+
 Widget buildApp(Widget widget, PlannerService service,
-    {Locale locale = const Locale('en')}) {
+    {Locale locale = const Locale('en'), Clock? clock}) {
   return ProviderScope(
     overrides: [
       plannerServiceProvider.overrideWithValue(service),
+      if (clock != null) clockProvider.overrideWithValue(clock),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -332,7 +343,11 @@ void main() {
       );
 
       await tester.pumpWidget(
-        buildApp(const PaceAdjustmentCard(), _FakePlannerService(plan: plan)),
+        buildApp(
+          const PaceAdjustmentCard(),
+          _FakePlannerService(plan: plan),
+          clock: _FixedClock(DateTime(2026, 3, 7, 23, 30)),
+        ),
       );
       final container = ProviderScope.containerOf(
         tester.element(find.byType(PaceAdjustmentCard)),
@@ -349,6 +364,96 @@ void main() {
       final mar9 = DateFormat.yMd('en').format(DateTime(2026, 3, 9));
       expect(find.textContaining(mar8), findsOneWidget);
       expect(find.textContaining(mar9), findsNothing);
+    });
+
+    testWidgets('estimated finish counts remaining work from today, so a '
+        'partially elapsed plan never shows a past date', (tester) async {
+      // 30-day, 60-min/day plan that started 20 days ago; the student now
+      // drags the pace to 8h/day. Anchoring at the plan start and dividing
+      // the full 1800 min would show plan day 4 (2026-05-30) - 16 days in
+      // the past.
+      final today = DateTime(2026, 6, 15, 10, 0);
+      final plan = PersonalLearningPlan(
+        studentId: 'student-1',
+        planId: 'plan-elapsed',
+        generatedAt: DateTime(2026, 5, 26),
+        dailyPlans: List.generate(
+          30,
+          (i) => DailyPlan(
+            date: DateTime(2026, 5, 26 + i),
+            dayNumber: i + 1,
+            priorityTopics: [],
+            reviewQuestionIds: [],
+            stretchGoalQuestionIds: [],
+            targetQuestions: 5,
+            targetMinutes: 60,
+          ),
+        ),
+        summary: PlanSummary(
+          totalQuestions: 150,
+          totalMinutes: 1800,
+          newTopics: 30,
+          reviewTopics: 0,
+          estimatedCoverage: 0.5,
+          focusAreas: [],
+        ),
+        recommendations: [],
+        targetMinutesPerDay: 480.0,
+        targetQuestionsPerDay: 5,
+        metadata: {
+          'syllabus_goals': [
+            {
+              'subjectId': 'math',
+              'subjectTitle': 'Math',
+              'targetDays': 30,
+              'targetHoursPerDay': 8,
+            },
+          ],
+        },
+      );
+
+      await tester.pumpWidget(
+        buildApp(
+          const PaceAdjustmentCard(),
+          _FakePlannerService(plan: plan),
+          clock: _FixedClock(today),
+        ),
+      );
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PaceAdjustmentCard)),
+        listen: false,
+      );
+      await container.read(plannerProvider.notifier).loadExistingPlan();
+      await tester.pumpAndSettle();
+
+      // Remaining: 2026-06-15 .. 2026-06-24 = 10 days * 60 min = 600 min.
+      // At 8h/day: ceil(600 / 480) = 2 days -> 2026-06-17.
+      final jun17 = DateFormat.yMd('en').format(DateTime(2026, 6, 17));
+      final oldPastResult = DateFormat.yMd('en').format(DateTime(2026, 5, 30));
+      expect(find.textContaining(jun17), findsOneWidget);
+      expect(find.textContaining(oldPastResult), findsNothing);
+    });
+
+    testWidgets('estimated finish is today when the whole plan has elapsed',
+        (tester) async {
+      final today = DateTime(2026, 6, 15, 10, 0);
+      final plan = _singleSubjectPlan();
+      await tester.pumpWidget(
+        buildApp(
+          const PaceAdjustmentCard(),
+          _FakePlannerService(plan: plan),
+          clock: _FixedClock(today),
+        ),
+      );
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PaceAdjustmentCard)),
+        listen: false,
+      );
+      await container.read(plannerProvider.notifier).loadExistingPlan();
+      await tester.pumpAndSettle();
+
+      final todayLabel = DateFormat.yMd('en').format(today);
+      expect(find.textContaining(todayLabel), findsOneWidget);
     });
 
     testWidgets('dragging a per-subject slider updates that subject goal, '

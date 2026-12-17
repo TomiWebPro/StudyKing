@@ -61,9 +61,7 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
 
     final goals = state.plan!.syllabusGoals;
     final hasMultipleSubjects = goals.length > 1;
-    final firstPlanDate = state.plan!.dailyPlans.isNotEmpty
-        ? state.plan!.dailyPlans.first.date
-        : state.plan!.generatedAt;
+    final today = DateUtils.dateOnly(ref.watch(clockProvider).now());
 
     Widget buildPaceRow(double hours) {
       return Row(
@@ -84,7 +82,11 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
       // _paceHours is re-seeded only when the active plan changes (see the
       // plan-id guard above); rebuilding must not clobber it, or the slider
       // snaps back to the persisted pace on every drag.
-      final estEndDate = _estimateCompletionDate(firstPlanDate, _paceHours, state.plan!.summary.totalMinutes);
+      final estEndDate = _estimateCompletionDate(
+        today,
+        _paceHours,
+        _remainingMinutes(state.plan!, today),
+      );
 
       return _buildPaceAdjustmentCard(
         onApply: () {
@@ -199,9 +201,21 @@ class _PaceAdjustmentCardState extends ConsumerState<PaceAdjustmentCard> {
     );
   }
 
-  DateTime _estimateCompletionDate(DateTime startDate, double hoursPerDay, int totalMinutes) {
+  /// Minutes still scheduled from [today] onward. Days before today are
+  /// already spent, so dividing the *whole* plan's minutes by the new pace
+  /// from the plan start can put the estimated finish in the past (#2136).
+  /// With every day elapsed the estimate clamps to today instead of a date
+  /// behind it.
+  int _remainingMinutes(PersonalLearningPlan plan, DateTime today) {
+    if (plan.dailyPlans.isEmpty) return plan.summary.totalMinutes;
+    return plan.dailyPlans
+        .where((day) => !DateUtils.dateOnly(day.date).isBefore(today))
+        .fold<int>(0, (sum, day) => sum + day.targetMinutes);
+  }
+
+  DateTime _estimateCompletionDate(DateTime startDate, double hoursPerDay, int remainingMinutes) {
     if (hoursPerDay <= 0) return startDate;
-    final daysNeeded = (totalMinutes / (hoursPerDay * 60)).ceil();
+    final daysNeeded = (remainingMinutes / (hoursPerDay * 60)).ceil();
     // Calendar-day arithmetic, not elapsed 24h Durations: across a DST
     // transition a local calendar day is 23h/25h, so
     // `startDate.add(Duration(days: n))` drifts off the calendar day

@@ -32,9 +32,13 @@ class _FakeMasteryService extends MasteryGraphService {
 
   _FakeMasteryService({this.weakTopics = const []});
 
-
   @override
   Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async {
+    return Result.success(weakTopics);
+  }
 
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
@@ -71,6 +75,7 @@ Widget _buildTestApp({
 }) {
   return ProviderScope(
     overrides: [
+      dashboardInitProvider.overrideWith((ref) => Future.value()),
       subjectRepositoryProvider.overrideWith((ref) => _FakeSubjectRepo(subjects)),
       masteryGraphServiceProvider.overrideWithValue(
         _FakeMasteryService(weakTopics: weakTopics),
@@ -187,6 +192,7 @@ void main() {
         navigatorObservers: [observer],
         home: ProviderScope(
           overrides: [
+            dashboardInitProvider.overrideWith((ref) => Future.value()),
             subjectRepositoryProvider.overrideWith(
               (ref) => _FakeSubjectRepo([Subject(id: 's1', name: 'Math', topicIds: [])]),
             ),

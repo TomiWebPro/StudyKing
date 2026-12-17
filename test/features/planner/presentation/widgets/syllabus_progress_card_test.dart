@@ -1,21 +1,91 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
-import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.dart';
-import 'package:studyking/features/practice/data/adapters/question_mastery_state_adapter.dart';
-import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart'
+    show masteryGraphServiceProvider;
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/presentation/widgets/syllabus_progress_card.dart';
-import 'package:studyking/features/questions/data/adapters/question_evaluation_adapter.dart';
-import 'package:studyking/features/subjects/data/adapters/topic_adapter.dart';
-import 'package:studyking/features/subjects/data/adapters/topic_dependency_adapter.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart'
+    show topicRepositoryProvider;
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 import '../../../../helpers/navigator_observer_helper.dart';
+
+/// Hand-written topic repository fake: the card must receive its
+/// repositories from Riverpod instead of opening Hive itself (#1474).
+class _FakeTopicRepo extends TopicRepository {
+  _FakeTopicRepo(this._topics);
+
+  final List<Topic> _topics;
+  int getBySubjectCalls = 0;
+  bool fail = false;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async {
+    getBySubjectCalls++;
+    if (fail) return Result.failure('topics unavailable');
+    return Result.success(
+      _topics.where((t) => t.subjectId == subjectId).toList(),
+    );
+  }
+}
+
+class _FakeMasteryService extends MasteryGraphService {
+  _FakeMasteryService(this._states);
+
+  final List<MasteryState> _states;
+  int getAllCalls = 0;
+  bool fail = false;
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async {
+    getAllCalls++;
+    if (fail) return Result.failure('mastery unavailable');
+    return Result.success(
+      _states.where((s) => s.studentId == studentId).toList(),
+    );
+  }
+}
+
+/// Rebuilds its child with a fresh widget instance, like a parent setState.
+class _RebuildProbe extends StatefulWidget {
+  final Widget child;
+
+  const _RebuildProbe({required this.child});
+
+  @override
+  State<_RebuildProbe> createState() => _RebuildProbeState();
+}
+
+class _RebuildProbeState extends State<_RebuildProbe> {
+  int _generation = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        TextButton(
+          onPressed: () => setState(() => _generation++),
+          child: const Text('rebuild'),
+        ),
+        Text('generation $_generation'),
+        widget.child,
+      ],
+    );
+  }
+}
 
 void main() {
   final goal = SyllabusGoal(
@@ -23,53 +93,37 @@ void main() {
     subjectTitle: 'Mathematics',
   );
 
-  Widget buildApp(Widget widget, {Locale locale = const Locale('en')}) {
-    return MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      locale: locale,
-      home: Scaffold(body: widget),
+  Widget buildApp(
+    Widget widget, {
+    Locale locale = const Locale('en'),
+    TopicRepository? topicRepo,
+    MasteryGraphService? masteryService,
+    TestNavigatorObserver? observer,
+  }) {
+    return ProviderScope(
+      overrides: [
+        topicRepositoryProvider.overrideWithValue(
+          topicRepo ?? _FakeTopicRepo(_seedTopics()),
+        ),
+        masteryGraphServiceProvider.overrideWithValue(
+          masteryService ?? _FakeMasteryService(_seedMasteryStates()),
+        ),
+      ],
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: locale,
+        navigatorObservers: observer != null ? [observer] : [],
+        onGenerateRoute: observer == null
+            ? null
+            : (settings) => MaterialPageRoute<void>(
+                settings: settings,
+                builder: (_) => const Scaffold(body: Text('pushed-route')),
+              ),
+        home: Scaffold(body: widget),
+      ),
     );
   }
-
-  // Seed the Hive boxes before ANY test runs. The card's _loadProgress
-  // opens the topics/mastery boxes directly, and opening a Hive box
-  // before its type adapter is registered hangs the tester process (and
-  // deadlocks every later openBox of the same box via Hive's internal
-  // opening-box lock). Registering adapters and opening the boxes up
-  // front keeps every test on the fast path.
-  setUpAll(() async {
-    if (!Hive.isAdapterRegistered(0)) {
-      Hive.registerAdapter(TopicAdapter());
-    }
-    if (!Hive.isAdapterRegistered(16)) {
-      Hive.registerAdapter(MasteryStateAdapter());
-    }
-    if (!Hive.isAdapterRegistered(18)) {
-      Hive.registerAdapter(QuestionMasteryStateAdapter());
-    }
-    if (!Hive.isAdapterRegistered(17)) {
-      Hive.registerAdapter(TopicDependencyAdapter());
-    }
-    if (!Hive.isAdapterRegistered(14)) {
-      Hive.registerAdapter(QuestionEvaluationAdapter());
-    }
-
-    final topicRepo = TopicRepository();
-    await topicRepo.init();
-    for (final topic in _seedTopics()) {
-      final existing = await topicRepo.get(topic.id);
-      if (existing.data == null) {
-        await topicRepo.create(topic);
-      }
-    }
-
-    final masteryRepo = MasteryGraphRepository();
-    await masteryRepo.init();
-    for (final state in _seedMasteryStates()) {
-      await masteryRepo.updateMasteryState(state);
-    }
-  });
 
   group('SyllabusProgressCard', () {
     testWidgets('shows loading state when no overrides provided', (tester) async {
@@ -240,20 +294,6 @@ void main() {
   });
 
   group('SyllabusProgressCard action chips (#971)', () {
-    Widget buildRoutedApp(Widget widget, TestNavigatorObserver observer) {
-      return MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        locale: const Locale('en'),
-        navigatorObservers: [observer],
-        onGenerateRoute: (settings) => MaterialPageRoute<void>(
-          settings: settings,
-          builder: (_) => const Scaffold(body: Text('pushed-route')),
-        ),
-        home: Scaffold(body: widget),
-      );
-    }
-
     SyllabusProgressCard cardWithChips({required bool withTopic}) {
       final now = DateTime.now();
       return SyllabusProgressCard(
@@ -278,7 +318,8 @@ void main() {
         (tester) async {
       final observer = TestNavigatorObserver();
       await tester.pumpWidget(
-        buildRoutedApp(cardWithChips(withTopic: true), observer),
+        buildApp(cardWithChips(withTopic: true),
+            observer: observer),
       );
       await tester.pumpAndSettle();
 
@@ -293,7 +334,8 @@ void main() {
         (tester) async {
       final observer = TestNavigatorObserver();
       await tester.pumpWidget(
-        buildRoutedApp(cardWithChips(withTopic: true), observer),
+        buildApp(cardWithChips(withTopic: true),
+            observer: observer),
       );
       await tester.pumpAndSettle();
 
@@ -313,7 +355,8 @@ void main() {
         (tester) async {
       final observer = TestNavigatorObserver();
       await tester.pumpWidget(
-        buildRoutedApp(cardWithChips(withTopic: true), observer),
+        buildApp(cardWithChips(withTopic: true),
+            observer: observer),
       );
       await tester.pumpAndSettle();
 
@@ -332,7 +375,8 @@ void main() {
         'is known, while upload/practice stay enabled', (tester) async {
       final observer = TestNavigatorObserver();
       await tester.pumpWidget(
-        buildRoutedApp(cardWithChips(withTopic: false), observer),
+        buildApp(cardWithChips(withTopic: false),
+            observer: observer),
       );
       await tester.pumpAndSettle();
 
@@ -412,6 +456,59 @@ void main() {
       expect(find.text('50%'), findsOneWidget);
       expect(find.textContaining('2 / 2'), findsNothing);
       expect(find.text('100%'), findsNothing);
+    });
+  });
+
+  group('SyllabusProgressCard cached reads (#1474)', () {
+    testWidgets('a parent rebuild does not re-run topic/mastery queries',
+        (tester) async {
+      final topicRepo = _FakeTopicRepo(_seedTopics());
+      final masteryService = _FakeMasteryService(_seedMasteryStates());
+
+      await tester.pumpWidget(buildApp(
+        _RebuildProbe(
+          child: SyllabusProgressCard(studentId: 'student-1', goal: goal),
+        ),
+        topicRepo: topicRepo,
+        masteryService: masteryService,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('generation 0'), findsOneWidget);
+      expect(topicRepo.getBySubjectCalls, 1);
+      expect(masteryService.getAllCalls, 1);
+
+      await tester.tap(find.text('rebuild'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('generation 1'), findsOneWidget);
+      expect(topicRepo.getBySubjectCalls, 1);
+      expect(masteryService.getAllCalls, 1);
+    });
+
+    testWidgets('read failures show an error with retry instead of 0%',
+        (tester) async {
+      final topicRepo = _FakeTopicRepo(_seedTopics())..fail = true;
+      final masteryService = _FakeMasteryService(_seedMasteryStates());
+
+      await tester.pumpWidget(buildApp(
+        SyllabusProgressCard(studentId: 'student-1', goal: goal),
+        topicRepo: topicRepo,
+        masteryService: masteryService,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('0%'), findsNothing);
+
+      topicRepo.fail = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('50%'), findsOneWidget);
+      expect(find.text('Something went wrong'), findsNothing);
+      expect(topicRepo.getBySubjectCalls, 2);
     });
   });
 }
