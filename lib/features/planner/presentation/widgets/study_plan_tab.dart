@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/n77_style.dart';
 import 'package:studyking/core/widgets/n77/n77_parts.dart';
@@ -658,6 +660,23 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
                     ),
                   ),
                 ),
+                if (state.error == 'failedToLoadPlan' ||
+                    state.error == 'failedToLoadRoadmaps')
+                  TextButton(
+                    onPressed: () {
+                      final notifier = ref.read(plannerProvider.notifier);
+                      if (state.error == 'failedToLoadRoadmaps') {
+                        unawaited(notifier.loadRoadmaps());
+                      } else {
+                        unawaited(notifier.loadExistingPlan());
+                      }
+                    },
+                    style: TextButton.styleFrom(
+                      foregroundColor:
+                          Theme.of(context).colorScheme.onErrorContainer,
+                    ),
+                    child: Text(l10n.retry),
+                  ),
                 // The banner outlives its source (an error set while this tab
                 // was unmounted is never consumed by the screen listener), so
                 // it must be dismissable (#3675).
