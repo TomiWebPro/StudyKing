@@ -392,6 +392,83 @@ void main() {
       });
     });
 
+    group('content scanner edge cases', () {
+      Future<String> extractText(String content) async {
+        final result = await extractor.extractFromBytes(
+          _buildPdfWithContent(content),
+        );
+        expect(result.isSuccess, isTrue);
+        return result.fold((d) => d.text, (_) => '');
+      }
+
+      test('unterminated literal string is skipped, later text extracts',
+          () async {
+        final text = await extractText(
+          'BT /F1 12 Tf (unterminated ET (Hello) Tj ET',
+        );
+        expect(text, contains('Hello'));
+      });
+
+      test('dictionary delimiters in content are skipped', () async {
+        final text = await extractText(
+          'BT /F1 12 Tf << /Foo (Hello) Tj ET',
+        );
+        expect(text, contains('Hello'));
+      });
+
+      test('hex string without closing angle is skipped', () async {
+        final text = await extractText(
+          'BT /F1 12 Tf <4142 (Hello) Tj ET',
+        );
+        expect(text, contains('Hello'));
+      });
+
+      test('hex string not followed by Tj is ignored', () async {
+        final text = await extractText(
+          'BT /F1 12 Tf <414243> ET (Hello) Tj ET',
+        );
+        expect(text, contains('Hello'));
+        expect(text, isNot(contains('ABC')));
+      });
+
+      test('unterminated array is skipped, later text still extracts',
+          () async {
+        final text = await extractText('BT /F1 12 Tf [(Hello) Tj ET');
+        expect(text, contains('Hello'));
+      });
+
+      test('array not followed by TJ is ignored', () async {
+        final text = await extractText(
+          'BT /F1 12 Tf [(Hello)] (World) Tj ET',
+        );
+        expect(text, contains('World'));
+        expect(text, isNot(contains('Hello')));
+      });
+
+      test('lone slash name delimiter is skipped', () async {
+        final text = await extractText(
+          'BT /F1 12 Tf / (Hello) Tj ET',
+        );
+        expect(text, contains('Hello'));
+      });
+
+      test('TJ array with dictionary opener and unterminated string',
+          () async {
+        final text = await extractText(
+          'BT /F1 12 Tf [<<(a >] TJ (Hello) Tj ET',
+        );
+        expect(text, contains('Hello'));
+      });
+
+      test('sign without digits in a TJ array is skipped', () async {
+        final text = await extractText(
+          'BT /F1 12 Tf [(Hello) - (World)] TJ ET',
+        );
+        expect(text, contains('Hello'));
+        expect(text, contains('World'));
+      });
+    });
+
     group('encrypted PDFs (#1087)', () {
       test(
         'trailer /Encrypt yields pdf_encrypted, not no_text_found',
