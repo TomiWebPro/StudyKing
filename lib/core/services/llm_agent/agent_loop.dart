@@ -83,6 +83,10 @@ class AgentLoop {
     final toolCalls = <AgentToolCall>[];
     var finalContent = '';
     var iteration = 0;
+    // True when the last model turn was a tool call whose ARGUMENTS could not
+    // be used: if the iteration cap is hit, end with an explicit error
+    // instead of the generic completion line (#2434).
+    var lastArgumentError = false;
 
     try {
       while (iteration < _maxIterations) {
@@ -113,24 +117,27 @@ class AgentLoop {
         final parsed = _parseResponse(response);
 
         if (parsed == null || parsed.toolName.isEmpty) {
+          lastArgumentError = false;
           finalContent = response;
           break;
         }
+
+        final decoded = _resolveToolArguments(parsed);
+        if (decoded.error != null) {
+          _logger.w(
+            'Invalid tool arguments for "${parsed.toolName}": ${decoded.error}',
+          );
+          _recordInvalidArguments(messages, parsed, decoded.error!);
+          lastArgumentError = true;
+          continue;
+        }
+        final toolArgs = decoded.args!;
+        lastArgumentError = false;
 
         final tool = _toolRegistry.get(parsed.toolName);
         if (tool == null) {
           finalContent = 'I tried to use a tool "${parsed.toolName}" but it is not available.';
           break;
-        }
-
-        Map<String, dynamic> toolArgs = {};
-        try {
-          toolArgs = parsed.toolArguments.isNotEmpty
-              ? jsonDecode(parsed.toolArguments) as Map<String, dynamic>
-              : {};
-        } catch (e) {
-          _logger.w('Failed to parse tool arguments JSON: $e');
-          toolArgs = {};
         }
 
         final toolCallId = const Uuid().v4();
@@ -186,7 +193,11 @@ class AgentLoop {
       }
 
       if (iteration >= _maxIterations && finalContent.isEmpty) {
-        finalContent = 'I completed the required actions. Is there anything else you need help with?';
+        finalContent = lastArgumentError
+            ? _invalidArgumentsFinalMessage
+            : 'I completed the required actions. Is there anything else you need help with?';
+      } else if (iteration >= _maxIterations && lastArgumentError) {
+        finalContent = '$finalContent\n$_invalidArgumentsFinalMessage';
       }
 
       // Aggregate tokens from LLM-service per-call tasks created during this
@@ -270,6 +281,10 @@ class AgentLoop {
     final toolCalls = <AgentToolCall>[];
     var finalContent = '';
     var iteration = 0;
+    // True when the last model turn was a tool call whose ARGUMENTS could not
+    // be used: if the iteration cap is hit, end with an explicit error
+    // instead of the generic completion line (#2434).
+    var lastArgumentError = false;
 
     try {
       while (iteration < _maxIterations) {
@@ -297,7 +312,7 @@ class AgentLoop {
           // text from the marker onward to avoid leaking tool-call syntax
           // to the UI. A TOOL_CALL merely quoted in prose or a code fence
           // has no strict match here and is streamed as ordinary text.
-          final strict = _strictToolCallMatch(_blankQuotedCode(current));
+          final strict = _strictToolCallMatch(_blankQuotedCode(current), current);
           final markerStart = strict.markerStart;
 
           if (markerStart != null) {
@@ -341,6 +356,7 @@ class AgentLoop {
         final parsed = _parseResponse(response);
 
         if (parsed == null || parsed.toolName.isEmpty) {
+          lastArgumentError = false;
           // No tool call in this turn — streaming is complete. Flush any
           // trailing text withheld by the partial-marker holdback (the stream
           // is over, so it cannot complete a marker). A partial marker, if
@@ -357,21 +373,23 @@ class AgentLoop {
           break;
         }
 
+        final decoded = _resolveToolArguments(parsed);
+        if (decoded.error != null) {
+          _logger.w(
+            'Invalid tool arguments for "${parsed.toolName}": ${decoded.error}',
+          );
+          _recordInvalidArguments(messages, parsed, decoded.error!);
+          lastArgumentError = true;
+          continue;
+        }
+        final toolArgs = decoded.args!;
+        lastArgumentError = false;
+
         final tool = _toolRegistry.get(parsed.toolName);
         if (tool == null) {
           finalContent = 'I tried to use a tool "${parsed.toolName}" but it is not available.';
           yield finalContent;
           break;
-        }
-
-        Map<String, dynamic> toolArgs = {};
-        try {
-          toolArgs = parsed.toolArguments.isNotEmpty
-              ? jsonDecode(parsed.toolArguments) as Map<String, dynamic>
-              : {};
-        } catch (e) {
-          _logger.w('Failed to parse tool arguments JSON: $e');
-          toolArgs = {};
         }
 
         final toolCallId = const Uuid().v4();
@@ -432,8 +450,12 @@ class AgentLoop {
       }
 
       if (iteration >= _maxIterations && finalContent.isEmpty) {
-        finalContent = 'I completed the required actions. Is there anything else you need help with?';
+        finalContent = lastArgumentError
+            ? _invalidArgumentsFinalMessage
+            : 'I completed the required actions. Is there anything else you need help with?';
         yield finalContent;
+      } else if (iteration >= _maxIterations && lastArgumentError) {
+        yield _invalidArgumentsFinalMessage;
       }
 
       // Aggregate tokens from LLM-service per-call tasks created during this
@@ -473,6 +495,81 @@ class AgentLoop {
   /// [IdleExecutor] for off-period execution (Vision Next-Term §4.1–§4.2).
   static const String _prepDeferredMessage =
       "I'll prepare this while you're away and have it ready before your next lesson.";
+
+  /// Correction fed back to the model when its TOOL_CALL ARGUMENTS could not
+  /// be used, so it can retry instead of the loop executing the tool on
+  /// defaults or leaking the raw marker as the answer (#2137, #2434).
+  static const String _invalidArgumentsRetryHint =
+      'ARGUMENTS was not valid JSON; retry with a JSON object';
+
+  /// Explicit end-of-turn error when the iteration cap is reached while the
+  /// model keeps producing unusable tool arguments (#2434). Never a generic
+  /// success line in that case.
+  static const String _invalidArgumentsFinalMessage =
+      'I could not complete that request: the tool arguments I generated '
+      'were not valid JSON.';
+
+  /// Decodes the ARGUMENTS payload of [parsed] into a map, or reports why it
+  /// cannot be used.
+  ///
+  /// A malformed strict call carries its own error. Otherwise the payload
+  /// must still decode to a JSON object: the inline-JSON fallback can hand
+  /// back a string, list or number, and casting that to a Map would throw
+  /// (#2137).
+  static ({Map<String, dynamic>? args, String? error}) _resolveToolArguments(
+    _ParsedResponse parsed,
+  ) {
+    if (parsed.argumentError != null) {
+      return (args: null, error: parsed.argumentError);
+    }
+    if (parsed.toolArguments.isEmpty) {
+      return (args: <String, dynamic>{}, error: null);
+    }
+    try {
+      final decoded = jsonDecode(parsed.toolArguments);
+      if (decoded is! Map<String, dynamic>) {
+        return (
+          args: null,
+          error: 'ARGUMENTS must be a JSON object, '
+              'got ${decoded.runtimeType}',
+        );
+      }
+      return (args: decoded, error: null);
+    } catch (e) {
+      return (args: null, error: e.toString());
+    }
+  }
+
+  /// Appends the corrective observation for a tool call whose ARGUMENTS
+  /// could not be used.
+  ///
+  /// The tool never executes with empty defaults (#2137) and the raw marker
+  /// is never surfaced as assistant content (#2434): the model sees the
+  /// error in the same transcript shape as a real tool result and gets a
+  /// chance to retry. Key material in the recorded payload is redacted.
+  void _recordInvalidArguments(
+    List<Map<String, String>> messages,
+    _ParsedResponse parsed,
+    String error,
+  ) {
+    final toolCallId = const Uuid().v4();
+    final recordedArguments = redactApiKeyValues(parsed.toolArguments);
+    final payload = redactApiKeyValues(
+      jsonEncode({'error': 'invalid arguments: $error'}),
+    );
+    messages.add({
+      'role': 'assistant',
+      'content': jsonEncode({
+        'tool_call': parsed.toolName,
+        'tool_call_id': toolCallId,
+        'arguments': recordedArguments,
+      }),
+    });
+    messages.add({
+      'role': 'user',
+      'content': 'Tool result for ${parsed.toolName}: $payload',
+    });
+  }
 
   /// Encodes a tool result for the model observation.
   ///
@@ -581,18 +678,27 @@ class AgentLoop {
   /// line-anchored marker is present — even when incomplete/invalid — so
   /// streaming can hold back tool-call syntax; [parsed] is set only for a
   /// complete, valid call.
-  static _StrictToolCallMatch _strictToolCallMatch(String sanitized) {
+  ///
+  /// [sanitized] is only used to LOCATE the marker: blanking replaces code
+  /// spans with spaces but keeps offsets, so the payload is sliced from
+  /// [original] and backticks/fenced blocks inside ARGUMENTS survive intact
+  /// (#1924).
+  static _StrictToolCallMatch _strictToolCallMatch(
+    String sanitized,
+    String original,
+  ) {
     final toolMatch = _toolCallLinePattern.firstMatch(sanitized);
     if (toolMatch == null) {
       return const _StrictToolCallMatch.none();
     }
     final markerStart = toolMatch.start;
+    final toolName = toolMatch.group(1)!;
     final afterTool = toolMatch.end;
 
     final argsLabel =
         _argumentsLabelPattern.firstMatch(sanitized.substring(afterTool));
     if (argsLabel == null) {
-      return _StrictToolCallMatch.markerOnly(markerStart);
+      return _StrictToolCallMatch.markerOnly(markerStart, toolName);
     }
     var i = afterTool + argsLabel.end;
     while (i < sanitized.length &&
@@ -603,26 +709,26 @@ class AgentLoop {
       i++;
     }
     if (i >= sanitized.length || sanitized[i] != '{') {
-      return _StrictToolCallMatch.markerOnly(markerStart);
+      return _StrictToolCallMatch.markerOnly(markerStart, toolName);
     }
-    final payloadEnd = _balancedJsonObjectEnd(sanitized, i);
+    final payloadEnd = _balancedJsonObjectEnd(original, i);
     if (payloadEnd == null) {
-      return _StrictToolCallMatch.markerOnly(markerStart);
+      return _StrictToolCallMatch.markerOnly(markerStart, toolName);
     }
-    final payload = sanitized.substring(i, payloadEnd);
+    final payload = original.substring(i, payloadEnd);
     Object? decoded;
     try {
       decoded = jsonDecode(payload);
     } catch (e) {
       _logger.w('TOOL_CALL ARGUMENTS payload is not valid JSON: $e');
-      return _StrictToolCallMatch.markerOnly(markerStart);
+      return _StrictToolCallMatch.markerOnly(markerStart, toolName);
     }
     if (decoded is! Map<String, dynamic>) {
-      return _StrictToolCallMatch.markerOnly(markerStart);
+      return _StrictToolCallMatch.markerOnly(markerStart, toolName);
     }
     return _StrictToolCallMatch.complete(
       _ParsedResponse(
-        toolName: toolMatch.group(1)!,
+        toolName: toolName,
         toolArguments: payload,
       ),
       markerStart,
@@ -697,16 +803,33 @@ class AgentLoop {
     // Strict TOOL_CALL path: code fences / inline-code quotes are blanked
     // and the marker must be line-anchored with a decodable ARGUMENTS
     // object, so an illustrative TOOL_CALL in prose or a code fence is
-    // ordinary text, never an invocation.
-    final strict = _strictToolCallMatch(_blankQuotedCode(response));
+    // ordinary text, never an invocation. The sanitized text only locates
+    // the marker; the ARGUMENTS payload is sliced from [response] (#1924).
+    final sanitized = _blankQuotedCode(response);
+    final strict = _strictToolCallMatch(sanitized, response);
     if (strict.parsed != null) {
       return strict.parsed;
     }
     if (strict.markerStart != null) {
+      // A real marker with unusable ARGUMENTS: never hand the raw marker
+      // back as assistant content. The caller feeds a corrective observation
+      // to the model instead (#2434).
       _logger.w(
-        'Ignoring line-anchored TOOL_CALL without a valid ARGUMENTS object',
+        'TOOL_CALL with invalid ARGUMENTS; asking the model to retry',
       );
-      return null;
+      return _ParsedResponse(
+        toolName: strict.toolName ?? 'unknown',
+        toolArguments: '',
+        argumentError: _invalidArgumentsRetryHint,
+      );
+    }
+    if (_toolCallBareLinePattern.hasMatch(sanitized)) {
+      _logger.w('TOOL_CALL without a tool name; asking the model to retry');
+      return _ParsedResponse(
+        toolName: 'unknown',
+        toolArguments: '',
+        argumentError: _invalidArgumentsRetryHint,
+      );
     }
 
     try {
@@ -732,7 +855,17 @@ class AgentLoop {
 class _ParsedResponse {
   final String toolName;
   final String toolArguments;
-  _ParsedResponse({required this.toolName, required this.toolArguments});
+
+  /// Non-null when a line-anchored TOOL_CALL marker was seen but its
+  /// ARGUMENTS could not be used (missing, not JSON, or not an object).
+  /// Such a call must never execute; the error is fed back to the model.
+  final String? argumentError;
+
+  _ParsedResponse({
+    required this.toolName,
+    required this.toolArguments,
+    this.argumentError,
+  });
 }
 
 /// Outcome of the strict tool-call scan in [AgentLoop._strictToolCallMatch].
@@ -745,13 +878,20 @@ class _StrictToolCallMatch {
   /// null (incomplete or invalid arguments).
   final int? markerStart;
 
+  /// Tool name of the line-anchored marker, set even when [parsed] is null,
+  /// so a malformed call can be reported back to the model by name.
+  final String? toolName;
+
   const _StrictToolCallMatch.none()
       : parsed = null,
-        markerStart = null;
+        markerStart = null,
+        toolName = null;
 
-  const _StrictToolCallMatch.markerOnly(this.markerStart) : parsed = null;
+  const _StrictToolCallMatch.markerOnly(this.markerStart, this.toolName)
+      : parsed = null;
 
-  const _StrictToolCallMatch.complete(this.parsed, this.markerStart);
+  const _StrictToolCallMatch.complete(this.parsed, this.markerStart)
+      : toolName = null;
 }
 
 class AgentToolCall {

@@ -26,6 +26,25 @@ class _SearchTool extends AgentTool {
   }
 }
 
+/// Tool that records every invocation's arguments, so tests can assert what
+/// the model's ARGUMENTS payload actually delivered.
+class _RecordingTool extends AgentTool {
+  final List<Map<String, dynamic>> receivedArgs = [];
+
+  @override
+  String get name => 'record';
+  @override
+  String get description => 'Records arguments';
+  @override
+  Map<String, dynamic> get parameters => {};
+
+  @override
+  Future<dynamic> execute(Map<String, dynamic> args) async {
+    receivedArgs.add(Map<String, dynamic>.from(args));
+    return {'success': true};
+  }
+}
+
 class _BrokenTool extends AgentTool {
   @override
   String get name => 'broken';
@@ -629,6 +648,7 @@ void main() {
         () async {
       final fakeLlm = _FakeLlmService([
         'TOOL_CALL: searchQuestions\nARGUMENTS: {not json}',
+        'Here are the results.',
       ]);
       final loop = buildLoop(fakeLlm);
 
@@ -639,6 +659,9 @@ void main() {
       );
 
       expect(response.toolCalls, isEmpty);
+      // The malformed call is corrected, never returned as the answer.
+      expect(response.content, 'Here are the results.');
+      expect(fakeLlm.messageCalls[1], contains('ARGUMENTS was not valid JSON'));
     });
 
     test('run: real line-anchored TOOL_CALL after a preamble still executes',
@@ -682,6 +705,227 @@ void main() {
 
       expect(calls, isEmpty);
       expect(chunks.join(), contains('TOOL_CALL: searchQuestions'));
+    });
+  });
+
+  group('ARGUMENTS payload preservation (#1924)', () {
+    // Raw JSON: the `\n` escapes are two characters in the response text,
+    // exactly as an LLM emits them inside a JSON string.
+    const scriptedArgs = r'{"topic": "the `for` loop", '
+        r'"snippet": "```dart\nfinal x = 1;\n```"}';
+
+    test('run: inline code and fenced block in ARGUMENTS reach the tool intact',
+        () async {
+      final tool = _RecordingTool();
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: record\nARGUMENTS: $scriptedArgs',
+        'Done.',
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry()..register(tool),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Use code in the arguments',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.content, 'Done.');
+      expect(tool.receivedArgs, hasLength(1));
+      expect(tool.receivedArgs.single['topic'], 'the `for` loop');
+      expect(
+        tool.receivedArgs.single['snippet'],
+        '```dart\nfinal x = 1;\n```',
+      );
+    });
+
+    test('runStream: inline code and fenced block in ARGUMENTS reach the tool intact',
+        () async {
+      final tool = _RecordingTool();
+      final fakeLlm = _StreamingFakeLlmService([
+        'TOOL_CALL: record\nARGUMENTS: $scriptedArgs',
+        'Done.',
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry()..register(tool),
+      );
+
+      await loop.runStream(
+        userMessage: 'Use code in the arguments',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      ).toList();
+
+      expect(tool.receivedArgs, hasLength(1));
+      expect(tool.receivedArgs.single['topic'], 'the `for` loop');
+      expect(
+        tool.receivedArgs.single['snippet'],
+        '```dart\nfinal x = 1;\n```',
+      );
+    });
+  });
+
+  group('invalid tool arguments are not executed (#2137)', () {
+    test('run: non-JSON arguments from the inline fallback feed back an error',
+        () async {
+      final tool = _RecordingTool();
+      final fakeLlm = _FakeLlmService([
+        '{"tool": "record", "arguments": "not json"}',
+        'Retried with valid arguments.',
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry()..register(tool),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Run the tool',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(tool.receivedArgs, isEmpty);
+      expect(response.content, 'Retried with valid arguments.');
+      expect(fakeLlm.messageCalls, hasLength(2));
+      expect(fakeLlm.messageCalls[1], contains('invalid arguments'));
+    });
+
+    test('run: non-map arguments from the inline fallback feed back an error',
+        () async {
+      final tool = _RecordingTool();
+      final fakeLlm = _FakeLlmService([
+        '{"tool": "record", "arguments": [1, 2]}',
+        'Retried with valid arguments.',
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry()..register(tool),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Run the tool',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(tool.receivedArgs, isEmpty);
+      expect(response.content, 'Retried with valid arguments.');
+      expect(fakeLlm.messageCalls[1], contains('JSON object'));
+    });
+
+    test('runStream: non-JSON arguments from the inline fallback are not executed',
+        () async {
+      final tool = _RecordingTool();
+      final fakeLlm = _StreamingFakeLlmService([
+        '{"tool": "record", "arguments": "not json"}',
+        'Retried with valid arguments.',
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry()..register(tool),
+      );
+
+      final chunks = await loop.runStream(
+        userMessage: 'Run the tool',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      ).toList();
+
+      expect(tool.receivedArgs, isEmpty);
+      expect(chunks.join(), contains('Retried with valid arguments.'));
+    });
+  });
+
+  group('malformed ARGUMENTS are corrected, never leaked (#2434)', () {
+    test('run: corrective turn instead of returning TOOL_CALL syntax', () async {
+      final tool = _RecordingTool();
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: record\nARGUMENTS: {not json}',
+        'Retrying with a JSON object.',
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry()..register(tool),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Run the tool',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(tool.receivedArgs, isEmpty);
+      expect(response.content, 'Retrying with a JSON object.');
+      expect(response.content, isNot(contains('TOOL_CALL')));
+      expect(response.content, isNot(contains('ARGUMENTS')));
+      expect(fakeLlm.messageCalls, hasLength(2));
+      expect(fakeLlm.messageCalls[1], contains('ARGUMENTS was not valid JSON'));
+    });
+
+    test('runStream: corrective turn, never a silent empty end', () async {
+      final tool = _RecordingTool();
+      final fakeLlm = _StreamingFakeLlmService([
+        'TOOL_CALL: record\nARGUMENTS: {not json}',
+        'Retrying with a JSON object.',
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry()..register(tool),
+      );
+
+      final chunks = await loop.runStream(
+        userMessage: 'Run the tool',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      ).toList();
+
+      expect(tool.receivedArgs, isEmpty);
+      expect(chunks, isNotEmpty);
+      expect(chunks.join(), isNot(contains('TOOL_CALL')));
+      expect(chunks.join(), isNot(contains('ARGUMENTS')));
+      expect(chunks.join(), contains('Retrying with a JSON object.'));
+    });
+
+    test('runStream: iteration cap with only malformed calls surfaces an explicit error',
+        () async {
+      final tool = _RecordingTool();
+      final fakeLlm = _StreamingFakeLlmService(
+        List.generate(
+          AgentLoop.maxIterations,
+          (_) => 'TOOL_CALL: record\nARGUMENTS: {not json}',
+        ),
+      );
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry()..register(tool),
+      );
+
+      final chunks = await loop.runStream(
+        userMessage: 'Run the tool',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      ).toList();
+
+      expect(tool.receivedArgs, isEmpty);
+      // Never silent: an explicit error is surfaced instead of the generic
+      // "completed the required actions" success line.
+      expect(chunks.join(), contains('could not complete'));
+      expect(
+        chunks.join(),
+        isNot(contains('completed the required actions')),
+      );
+      expect(chunks.join(), isNot(contains('TOOL_CALL')));
     });
   });
 

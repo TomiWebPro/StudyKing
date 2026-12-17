@@ -95,7 +95,9 @@ abstract class AgentTool {
   static int? intArg(Map<String, dynamic> args, String key) {
     final value = args[key];
     if (value == null) return null;
-    if (value is num) return value.toInt();
+    // `double.infinity`/`double.nan` are `num`s but `toInt()` throws on them;
+    // an absurd LLM exponent (`1e999`) must degrade to the null fallback.
+    if (value is num) return value.isFinite ? value.toInt() : null;
     return int.tryParse(value.toString());
   }
 
