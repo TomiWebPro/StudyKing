@@ -20,6 +20,13 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
+import 'package:studyking/features/subjects/services/subject_deletion_service.dart';
+import 'package:studyking/features/lessons/providers/lesson_providers.dart';
+import 'package:studyking/features/questions/providers/question_providers.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart'
+    show masteryStateRepositoryProvider;
+import 'package:studyking/features/sessions/providers/session_providers.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_lessons_tab.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_practice_tab.dart';
 import 'package:studyking/features/subjects/presentation/widgets/subject_topics_tab.dart';
@@ -31,11 +38,16 @@ class SubjectDetailScreen extends ConsumerStatefulWidget {
   final SessionRepository? sessionRepository;
   final SourceRepository? sourceRepository;
 
+  /// Overrides the cascade cleanup used when the subject is deleted
+  /// (tests inject a fake; production resolves the Hive-backed one).
+  final SubjectDeletionService? deletionService;
+
   const SubjectDetailScreen({
     super.key,
     required this.subject,
     this.sessionRepository,
     this.sourceRepository,
+    this.deletionService,
   });
 
   @override
@@ -52,6 +64,19 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
   // Distinguishes "the subject has no sources" from "the source read
   // failed": a failed read must never be rendered as zero sources (#2246).
   bool _sourceCountLoadFailed = false;
+
+  late final SubjectDeletionService _deletionService =
+      widget.deletionService ??
+          HiveSubjectDeletionService(
+            topicRepository: ref.read(topicRepositoryProvider),
+            lessonRepository: ref.read(lessonRepositoryProvider),
+            questionRepository: ref.read(questionRepositoryProvider),
+            sourceRepository:
+                widget.sourceRepository ?? ref.read(sourceRepositoryProvider),
+            masteryStateRepository: ref.read(masteryStateRepositoryProvider),
+            sessionRepository:
+                widget.sessionRepository ?? ref.read(sessionRepositoryProvider),
+          );
 
   @override
   void initState() {
@@ -472,6 +497,20 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     );
     if (confirmed != true || !mounted) return;
     try {
+      // The confirmation promises lessons and questions are deleted too;
+      // removing the dependents first keeps the subject from being deleted
+      // while its data survives keyed to a dangling id (#1322).
+      final cascadeResult = await _deletionService.deleteDependents(_subject);
+      if (cascadeResult.isFailure) {
+        _logger.w(
+          'Delete subject dependents failed: ${cascadeResult.error}',
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
+        return;
+      }
       final repo = await ref.read(subjectsRepositoryProvider.future);
       final deleteResult = await repo.delete(widget.subject.id);
       if (deleteResult.isFailure) {
