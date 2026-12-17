@@ -94,6 +94,24 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
   }
 }
 
+/// Keeps `getPracticeQuestions` pending until [gate] completes, so a
+/// test can double-tap Spaced Repetition while the read is in flight
+/// (#2386).
+class _GatedSpacedRepetitionService extends _FakeSpacedRepetitionService {
+  final Completer<void> gate;
+  final List<Question> _questions;
+  int practiceCallCount = 0;
+
+  _GatedSpacedRepetitionService(this.gate, this._questions) : super(_questions);
+
+  @override
+  Future<Result<List<Question>>> getPracticeQuestions(String subjectId) async {
+    practiceCallCount++;
+    await gate.future;
+    return Result.success(List.from(_questions));
+  }
+}
+
 /// SR load always throws, driving `_loadDueCounts` into its error
 /// branch (#2708). `_loadDueCounts` reads the grouped counts (#2673),
 /// so the failure must be injected there.
@@ -102,20 +120,6 @@ class _ThrowingSpacedRepetitionService extends _FakeSpacedRepetitionService {
 
   // #2673 moved `_loadDueCounts` to the single-pass grouped query, so the
   // error-path test (#2708) must inject the failure here.
-  @override
-  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
-      List<String> subjectIds) async {
-    throw Exception('SR unavailable');
-  }
-
-  @override
-  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
-      List<String> subjectIds) async {
-    throw Exception('SR unavailable');
-  }
-
-  // `_loadDueCounts` loads counts through the grouped pass (#2673), so the
-  // fake must throw there too for the error branch to be exercised.
   @override
   Future<Result<Map<String, int>>> getPracticeCountsBySubject(
       List<String> subjectIds) async {
@@ -199,6 +203,23 @@ class _MutableMasteryGraphService extends MasteryGraphService {
   @override
   Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async =>
       Result.success(List.from(weakTopics));
+}
+
+/// Keeps `getWeakTopics` pending until [gate] completes, so a test can
+/// double-tap Weak Areas while the read is in flight (#2386).
+class _GatedMasteryGraphService extends MasteryGraphService {
+  final Completer<void> gate;
+  final List<MasteryState> weakTopics;
+  int callCount = 0;
+
+  _GatedMasteryGraphService(this.gate, this.weakTopics);
+
+  @override
+  Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async {
+    callCount++;
+    await gate.future;
+    return Result.success(List.from(weakTopics));
+  }
 }
 
 // ── Fake PlanAdherenceOrchestrator ───────────────────────────────────────────────────
@@ -556,6 +577,35 @@ void main() {
       expect(find.byType(Switch), findsOneWidget);
     });
 
+    testWidgets('mode switch announces the visible mode (#2161)', (tester) async {
+      final handle = tester.ensureSemantics();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([]),
+      ));
+
+      // The toggle card merges header text, switch announcement and
+      // subtitle into one semantics node. Study hub: the header shows
+      // Practice, so the switch must announce Practice, not Study.
+      expect(find.text('Practice'), findsOneWidget);
+      var lines = tester.getSemantics(find.byType(Switch)).label.split('\n');
+      expect(lines[0], 'Practice', reason: 'visible header');
+      expect(lines[1], 'Practice',
+          reason: 'switch announcement must match the visible mode');
+
+      await tester.tap(find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Timer mode: header and announcement both read Study.
+      lines = tester.getSemantics(find.byType(Switch)).label.split('\n');
+      expect(lines[0], 'Study', reason: 'visible header');
+      expect(lines[1], 'Study',
+          reason: 'switch announcement must match the visible mode');
+
+      handle.dispose();
+    });
+
     testWidgets('displays no subjects state in study hub', (tester) async {
       await pumpScreen(tester, _buildApp(
         child: const FocusTimerScreen(),
@@ -839,6 +889,81 @@ void main() {
     });
   });
 
+  group('FocusTimerScreen - Hub launch guards (#2386)', () {
+    testWidgets('double tap on Weak Areas pushes exactly one practice route',
+        (tester) async {
+      final gate = Completer<void>();
+      final observer = TestNavigatorObserver();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService:
+            _GatedMasteryGraphService(gate, [_makeWeakState(topicId: 't1')]),
+        questionRepo: _FakeQuestionRepository([
+          _makeQuestion(id: 'q1', subjectId: 's1', topicId: 't1'),
+        ]),
+        navigatorObserver: observer,
+      ));
+      observer.reset();
+
+      final weakAreas = find.widgetWithText(OutlinedButton, 'Weak Areas');
+      // Two taps before any rebuild: only the in-flight latch can stop
+      // the second launch from stacking another route.
+      await tester.tap(weakAreas);
+      await tester.tap(weakAreas);
+      await tester.pump();
+
+      expect(tester.widget<OutlinedButton>(weakAreas).onPressed, isNull);
+
+      gate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(
+        observer.pushedRoutes
+            .where((r) => r.settings.name == AppRoutes.practiceSession),
+        hasLength(1),
+      );
+    });
+
+    testWidgets('double tap on Spaced Repetition pushes exactly one practice route',
+        (tester) async {
+      final gate = Completer<void>();
+      final observer = TestNavigatorObserver();
+      final srService = _GatedSpacedRepetitionService(gate, [
+        _makeQuestion(id: 'q1', subjectId: 's1', topicId: 't1'),
+      ]);
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        srService: srService,
+        navigatorObserver: observer,
+      ));
+      observer.reset();
+
+      final srButton = find.widgetWithText(OutlinedButton, 'Spaced Repetition');
+      await tester.ensureVisible(srButton);
+      await tester.tap(srButton);
+      await tester.tap(srButton);
+      await tester.pump();
+
+      expect(tester.widget<OutlinedButton>(srButton).onPressed, isNull);
+
+      gate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(srService.practiceCallCount, 1);
+      expect(
+        observer.pushedRoutes
+            .where((r) => r.settings.name == AppRoutes.practiceSession),
+        hasLength(1),
+      );
+    });
+  });
+
   group('FocusTimerScreen - Daily Cap', () {
     testWidgets('shows daily cap warning with cancel and continue', (tester) async {
       final timerService = _FakeStudyTimerService(
@@ -950,6 +1075,66 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       expect(timerService.currentSession?.subjectId, 'subj-1');
+    });
+
+    testWidgets('preselected topic is kept while the subject is unchanged (#2385)',
+        (tester) async {
+      final timerService = _FakeStudyTimerService();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(
+          preselectedSubjectId: 's1',
+          preselectedTopicId: 't1',
+        ),
+        subjectRepo: _FakeSubjectRepository([
+          Subject(id: 's1', name: 'Math'),
+          Subject(id: 's2', name: 'Physics'),
+        ]),
+        timerService: timerService,
+      ));
+
+      await tester.tap(find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(timerService.currentSession?.subjectId, 's1');
+      expect(timerService.currentSession?.topicId, 't1');
+    });
+
+    testWidgets('switching subject drops the preselected topic from the started session (#2385)',
+        (tester) async {
+      final timerService = _FakeStudyTimerService();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(
+          preselectedSubjectId: 's1',
+          preselectedTopicId: 't1',
+        ),
+        subjectRepo: _FakeSubjectRepository([
+          Subject(id: 's1', name: 'Math'),
+          Subject(id: 's2', name: 'Physics'),
+        ]),
+        timerService: timerService,
+      ));
+
+      await tester.tap(find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Pick another subject than the one the lesson preselected.
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Physics').last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(timerService.currentSession?.subjectId, 's2');
+      expect(timerService.currentSession?.topicId, isNull);
     });
   });
 
