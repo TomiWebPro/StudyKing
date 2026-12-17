@@ -1468,13 +1468,17 @@ class LlmService {
     String fullContent = '';
     Map<String, dynamic>? lastUsage;
     var sawTerminator = false;
+    // Declared before the try (#897) so the catch can estimate with the
+    // payload actually sent; assigned inside the try so a build failure is
+    // still caught and fails the persisted task (#887).
+    List<Map<String, dynamic>>? messages;
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final url = _openRouterUrl;
-      final messages = _buildMessages(
+      messages = _buildMessages(
         message: message,
         systemPrompt: systemPrompt,
         memory: memory,
@@ -1752,13 +1756,17 @@ class LlmService {
     int? promptEvalCount;
     int? evalCount;
     var sawTerminator = false;
+    // Declared before the try (#897) so the catch can estimate with the
+    // payload actually sent; assigned inside the try so a build failure is
+    // still caught and fails the persisted task (#887).
+    List<Map<String, String>>? ollamaMessages;
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
-      final ollamaMessages = <Map<String, String>>[
+      ollamaMessages = <Map<String, String>>[
         {'role': 'system', 'content': systemPrompt},
       ];
       if (memory != null) {
@@ -2026,13 +2034,17 @@ class LlmService {
     String fullContent = '';
     Map<String, dynamic>? lastUsage;
     var sawTerminator = false;
+    // Declared before the try (#897) so the catch can estimate with the
+    // payload actually sent; assigned inside the try so a build failure is
+    // still caught and fails the persisted task (#887).
+    List<Map<String, dynamic>>? messages;
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
-      final messages = _buildMessages(
+      messages = _buildMessages(
         message: message,
         systemPrompt: systemPrompt,
         memory: memory,
