@@ -14,6 +14,10 @@ import 'package:studyking/core/services/handwriting_recognition_service.dart';
 class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
   EvaluationResult? nextResult;
   bool shouldFail = false;
+  int graphCalls = 0;
+  int fileCalls = 0;
+  int audioCalls = 0;
+  String? lastAudioData;
 
   _FakeLlmAnswerEvaluator()
       : super(
@@ -27,6 +31,7 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
     String drawingBase64,
     Markscheme? markscheme,
   ) async {
+    graphCalls++;
     if (shouldFail) return Result.failure('eval failed');
     return Result.success(nextResult ??
         const EvaluationResult(isCorrect: true, score: 1.0, feedback: 'ok'));
@@ -37,6 +42,7 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
     String fileData,
     Markscheme? markscheme,
   ) async {
+    fileCalls++;
     if (shouldFail) return Result.failure('eval failed');
     return Result.success(nextResult ??
         const EvaluationResult(isCorrect: true, score: 1.0, feedback: 'ok'));
@@ -47,6 +53,8 @@ class _FakeLlmAnswerEvaluator extends LlmAnswerEvaluator {
     String audioData,
     Markscheme? markscheme,
   ) async {
+    audioCalls++;
+    lastAudioData = audioData;
     if (shouldFail) return Result.failure('eval failed');
     return Result.success(nextResult ??
         const EvaluationResult(isCorrect: true, score: 1.0, feedback: 'ok'));
@@ -339,6 +347,22 @@ void main() {
       // Only step 'a' (2 points) matched: score is the sum of matched
       // step points, not a step-count ratio of the total.
       expect(result.score, closeTo(2.0, 1e-9));
+    });
+
+    test('validateWithEvaluation step based with zero-point steps falls back to step ratio', () {
+      final evaluation = QuestionEvaluation(
+        questionId: 'q1', correctAnswer: 'steps',
+        evaluationType: EvaluationType.stepBased,
+        steps: [
+          EvaluationStep(stepNumber: '1', requiredAnswer: 'a', points: 0.0),
+          EvaluationStep(stepNumber: '2', requiredAnswer: 'b', points: 0.0),
+        ],
+      );
+      // All steps carry zero points: no total to scale by, so the score
+      // is the matched-step ratio (1 of 2) instead of a division by zero.
+      final result = service.validateWithEvaluation(evaluation, 'a only');
+      expect(result.isCorrect, isFalse);
+      expect(result.score, closeTo(0.5, 1e-9));
     });
 
     test('validateWithEvaluation stepBased scales matched points to maxPoints', () {
@@ -659,6 +683,26 @@ void main() {
       expect(result.isCorrect, isFalse);
     });
 
+    test('validateStepByStep with empty steps does not auto-grade a wrong answer', () {
+      // Regression: `steps.every(...)` is vacuously true for an empty
+      // steps list, so any answer previously graded correct here.
+      final markscheme = Markscheme(questionId: 'q1', correctAnswer: 'Paris');
+      final result = QuestionAnswerValidator.validateStepByStep('gibberish nonsense', markscheme, messages: ValidationMessages.english);
+      expect(result.isCorrect, isFalse);
+    });
+
+    test('validateStepByStep with empty steps still accepts the correct answer', () {
+      final markscheme = Markscheme(questionId: 'q1', correctAnswer: 'Paris');
+      final result = QuestionAnswerValidator.validateStepByStep('Paris', markscheme, messages: ValidationMessages.english);
+      expect(result.isCorrect, isTrue);
+    });
+
+    test('validateStepByStep with empty steps rejects an empty answer', () {
+      final markscheme = Markscheme(questionId: 'q1', correctAnswer: 'Paris');
+      final result = QuestionAnswerValidator.validateStepByStep('', markscheme, messages: ValidationMessages.english);
+      expect(result.isCorrect, isFalse);
+    });
+
     test('validateWithEvaluation with correctLabel shows correct label', () {
       final evaluation = QuestionEvaluation(
         questionId: 'q1', correctAnswer: '42',
@@ -739,6 +783,19 @@ void main() {
       expect(result.explanation, contains('Invalid drawing'));
     });
 
+    test('graphDrawing question type returns incorrect for a decodable but empty drawing payload', () {
+      final markscheme = Markscheme(questionId: 'q1', correctAnswer: '');
+      // Valid base64 of an empty JSON list: decodes, but carries no drawing.
+      final result = QuestionAnswerValidator.validateStatic(
+        base64Encode(utf8.encode('[]')),
+        QuestionType.graphDrawing,
+        markscheme,
+        messages: ValidationMessages.english,
+      );
+      expect(result.isCorrect, isFalse);
+      expect(result.explanation, contains('No drawing'));
+    });
+
     test('canvas question type validates a decoded drawing payload', () {
       final markscheme = Markscheme(questionId: 'q1', correctAnswer: '');
       final payload = base64Encode(utf8.encode(jsonEncode([
@@ -814,15 +871,18 @@ void main() {
       expect(result.explanation, contains('Drawing detected'));
     });
 
-    test('graphDrawing question with PNG image payload is recognised as a valid drawing', () {
+    test('graphDrawing question with PNG image payload needs manual review, not auto-correct', () {
+      // Regression: the sync stub marked any decodable drawing correct.
+      // It cannot judge the drawing, so it must defer to the evaluator.
       final markscheme = Markscheme(questionId: 'q1', correctAnswer: '');
       final png = base64Encode([
         0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
         1, 2, 3, 4, 5, 6,
       ]);
       final result = QuestionAnswerValidator.validateStatic(png, QuestionType.graphDrawing, markscheme, messages: ValidationMessages.english);
-      expect(result.isCorrect, isTrue);
-      expect(result.explanation, contains('Drawing detected'));
+      expect(result.isCorrect, isFalse);
+      expect(result.needsManualReview, isTrue);
+      expect(result.explanation, contains('special handling'));
     });
 
     test('fileUpload question type returns incorrect for empty answer', () {
@@ -831,10 +891,12 @@ void main() {
       expect(result.isCorrect, isFalse);
     });
 
-    test('fileUpload question type returns correct when answer contains expected filename', () {
+    test('fileUpload question type needs manual review instead of grading the file name', () {
       final markscheme = Markscheme(questionId: 'q1', correctAnswer: 'notes.pdf');
       final result = QuestionAnswerValidator.validateStatic('notes.pdf||/tmp/notes.pdf', QuestionType.fileUpload, markscheme, messages: ValidationMessages.english);
-      expect(result.isCorrect, isTrue);
+      expect(result.isCorrect, isFalse);
+      expect(result.needsManualReview, isTrue);
+      expect(result.explanation, contains('special handling'));
     });
 
     test('fileUpload question type flags manual review when no markscheme comparison possible', () {
@@ -850,10 +912,12 @@ void main() {
       expect(result.isCorrect, isFalse);
     });
 
-    test('audioRecording question type returns correct when answer matches expected reference', () {
+    test('audioRecording question type needs manual review instead of comparing the file path', () {
       final markscheme = Markscheme(questionId: 'q1', correctAnswer: 'recording_123.m4a');
       final result = QuestionAnswerValidator.validateStatic('/tmp/recording_123.m4a', QuestionType.audioRecording, markscheme, messages: ValidationMessages.english);
-      expect(result.isCorrect, isTrue);
+      expect(result.isCorrect, isFalse);
+      expect(result.needsManualReview, isTrue);
+      expect(result.explanation, contains('special handling'));
     });
 
     test('audioRecording question type flags manual review when no markscheme comparison possible', () {
@@ -1077,6 +1141,29 @@ void main() {
       );
       expect(result.isSuccess, isTrue);
       expect(result.data!.needsManualReview, isTrue);
+    });
+
+    test('evaluateRichAnswer routes audio to transcription-based evaluation', () async {
+      final evaluator = _FakeLlmAnswerEvaluator();
+      evaluator.nextResult = const EvaluationResult(
+        isCorrect: false,
+        score: 0.0,
+        feedback: 'Transcript does not match',
+      );
+      final service = AnswerValidationService(
+        messages: ValidationMessages.english,
+        evaluator: evaluator,
+      );
+      final result = await service.evaluateRichAnswer(
+        buildRichQuestion(QuestionType.audioRecording),
+        '/tmp/recording_123.m4a',
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.isCorrect, isFalse);
+      expect(evaluator.audioCalls, 1);
+      expect(evaluator.lastAudioData, '/tmp/recording_123.m4a');
+      expect(evaluator.graphCalls, 0);
+      expect(evaluator.fileCalls, 0);
     });
   });
 }
