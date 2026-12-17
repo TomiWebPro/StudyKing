@@ -19,6 +19,14 @@ import 'package:studyking/core/utils/csv_encoding.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+/// What the backup export dialog promised the user (#1597).
+///
+/// The dialog copy is driven by this choice, so the exported box set always
+/// matches what was promised: the settings box (API keys, model
+/// configuration) is left out for [excludeSensitiveData] and kept for
+/// [includeSensitiveData].
+enum BackupSensitiveDataScope { excludeSensitiveData, includeSensitiveData }
+
 class ExportSection extends ConsumerWidget {
   static final Logger _logger = const Logger('ExportSection');
   final String studentId;
@@ -331,78 +339,91 @@ class ExportSection extends ConsumerWidget {
   Future<void> _exportBackupDirect(BuildContext context, WidgetRef ref) async {
     final l10n = AppLocalizations.of(context)!;
 
-    // Show sensitive data dialog before backup
+    // Ask what the backup should contain before collecting any box data.
+    // The copy follows the selection so it never promises exclusion while
+    // the chosen action would include the settings box (#1597).
     if (!context.mounted) return;
-    final includeSensitive = await showDialog<bool>(
+    final scope = await showDialog<BackupSensitiveDataScope>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.exportBackup),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(l10n.backupContainsSensitiveData),
-            const SizedBox(height: 8),
-            Text(
-              l10n.sensitiveDataWillBeExcluded,
-              style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Theme.of(ctx).colorScheme.errorContainer.withValues(alpha: 0.3),
-                borderRadius: BorderRadius.circular(AppRadius.sm),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.warning_amber_rounded, size: AppIconSize.inline, color: Theme.of(ctx).colorScheme.error),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          l10n.sensitiveDataWillBeExcluded,
-                          style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                            color: Theme.of(ctx).colorScheme.error,
+      builder: (ctx) {
+        var excludeSensitive = true;
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: Text(l10n.exportBackup),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(l10n.backupContainsSensitiveData),
+                CheckboxListTile(
+                  value: excludeSensitive,
+                  onChanged: (value) => setDialogState(
+                    () => excludeSensitive = value ?? true,
+                  ),
+                  title: Text(l10n.excludeSensitiveData),
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                ),
+                if (excludeSensitive)
+                  Text(
+                    l10n.sensitiveDataWillBeExcluded,
+                    style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                    ),
+                  )
+                else
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Theme.of(ctx)
+                          .colorScheme
+                          .errorContainer
+                          .withValues(alpha: 0.3),
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.warning_amber_rounded,
+                          size: AppIconSize.inline,
+                          color: Theme.of(ctx).colorScheme.error,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            l10n.apiKeyPlaintextWarning,
+                            style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                              color: Theme.of(ctx).colorScheme.error,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    l10n.apiKeyPlaintextWarning,
-                    style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(ctx).colorScheme.error,
+                      ],
                     ),
                   ),
-                ],
-              ),
+              ],
             ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, null),
-            child: Text(l10n.cancel),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(
+                  ctx,
+                  excludeSensitive
+                      ? BackupSensitiveDataScope.excludeSensitiveData
+                      : BackupSensitiveDataScope.includeSensitiveData,
+                ),
+                child: Text(l10n.exportBackup),
+              ),
+            ],
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(l10n.excludeSensitiveData),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(l10n.exportBackup),
-          ),
-        ],
-      ),
+        );
+      },
     );
 
-    if (includeSensitive == null || !context.mounted) return;
+    if (scope == null || !context.mounted) return;
 
     try {
       final backupService = ref.read(dataBackupServiceProvider);
@@ -419,8 +440,8 @@ class ExportSection extends ConsumerWidget {
       }
       final boxData = snapshot.data!.boxData;
 
-      // Exclude sensitive data if user chose so
-      if (includeSensitive == true) {
+      // Leave the settings box out when the dialog promised exclusion.
+      if (scope == BackupSensitiveDataScope.excludeSensitiveData) {
         boxData.remove(HiveBoxNames.settings);
       }
 

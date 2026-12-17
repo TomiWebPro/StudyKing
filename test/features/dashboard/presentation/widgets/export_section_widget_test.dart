@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
@@ -12,6 +13,8 @@ import 'package:studyking/core/services/progress_export_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_providers.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/export_section.dart';
+import 'package:studyking/features/settings/providers/settings_providers.dart';
+import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class _FakeAttemptRepo extends AttemptRepository {
@@ -117,7 +120,45 @@ class _FailingExportService extends ProgressExportService {
       Result.failure('simulated JSON export failure');
 }
 
-Widget _buildTestApp(Widget child, {StudyProgressTracker? tracker, ProgressExportService? exportService}) {
+/// Records the box set the backup widget decided to export (#1597).
+class _FakeBackupService extends DataBackupService {
+  final exportedBoxData = <Map<String, List<Map<String, dynamic>>>>[];
+
+  @override
+  Result<BackupSnapshot> collectAllBoxData() => Result.success(
+        BackupSnapshot(
+          boxData: {
+            HiveBoxNames.settings: [
+              {'apiKey': 'secret-key'},
+            ],
+            HiveBoxNames.subjects: [
+              {'id': 'subject-1'},
+            ],
+          },
+          skippedBoxes: const [],
+        ),
+      );
+
+  @override
+  Future<Result<String>> exportAllData({
+    required Map<String, List<Map<String, dynamic>>> boxData,
+    String? filename,
+    BackupDirectory outputDir = BackupDirectory.temporary,
+    bool compress = true,
+    String? encryptionPassword,
+  }) async {
+    // Record what was chosen, then stop before any file or share I/O.
+    exportedBoxData.add(Map.of(boxData));
+    return Result.failure('stopped by fake');
+  }
+}
+
+Widget _buildTestApp(
+  Widget child, {
+  StudyProgressTracker? tracker,
+  ProgressExportService? exportService,
+  DataBackupService? backupService,
+}) {
   return ProviderScope(
     overrides: [
       dashboardStudyProgressTrackerProvider.overrideWithValue(
@@ -129,6 +170,8 @@ Widget _buildTestApp(Widget child, {StudyProgressTracker? tracker, ProgressExpor
       dashboardExportServiceProvider.overrideWithValue(
         exportService ?? _FakeExportService(),
       ),
+      if (backupService != null)
+        dataBackupServiceProvider.overrideWithValue(backupService),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -310,5 +353,93 @@ void main() {
         );
       });
     }
+
+    // #1597: the dialog copy must match the box set actually exported.
+    testWidgets('backup dialog excludes settings box when exclusion is kept',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final backupService = _FakeBackupService();
+      await tester.pumpWidget(_buildTestApp(
+        const ExportSection(studentId: 'test-student'),
+        backupService: backupService,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Export Backup'));
+      await tester.pumpAndSettle();
+
+      // Default choice promises exclusion, so no plaintext-key warning.
+      expect(
+        find.text(
+          'Sensitive data will be excluded. You will need to re-enter your API key after restore.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'Your API keys will be readable as plaintext in the backup file. Anyone with access to this file can use your API keys.',
+        ),
+        findsNothing,
+      );
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
+      await tester.pumpAndSettle();
+
+      expect(backupService.exportedBoxData, hasLength(1));
+      expect(
+        backupService.exportedBoxData.single.keys,
+        contains(HiveBoxNames.subjects),
+      );
+      expect(
+        backupService.exportedBoxData.single.keys,
+        isNot(contains(HiveBoxNames.settings)),
+      );
+    });
+
+    testWidgets('backup dialog includes settings box when sensitive data is kept',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final backupService = _FakeBackupService();
+      await tester.pumpWidget(_buildTestApp(
+        const ExportSection(studentId: 'test-student'),
+        backupService: backupService,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Export Backup'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Exclude sensitive data'));
+      await tester.pumpAndSettle();
+
+      // Copy now warns about plaintext API keys instead of promising exclusion.
+      expect(
+        find.text(
+          'Sensitive data will be excluded. You will need to re-enter your API key after restore.',
+        ),
+        findsNothing,
+      );
+      expect(
+        find.text(
+          'Your API keys will be readable as plaintext in the backup file. Anyone with access to this file can use your API keys.',
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
+      await tester.pumpAndSettle();
+
+      expect(backupService.exportedBoxData, hasLength(1));
+      expect(
+        backupService.exportedBoxData.single.keys,
+        contains(HiveBoxNames.settings),
+      );
+    });
   });
 }
