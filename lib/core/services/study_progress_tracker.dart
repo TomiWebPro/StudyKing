@@ -85,6 +85,11 @@ class StudyProgressTracker {
             }
             sessionTimeMs += s.actualDurationMs;
           }
+        } else {
+          // Dropping a failed session read would silently remove session time
+          // and counts from the stats (and every export built on them), which
+          // is indistinguishable from a student who studied nothing (#1495).
+          _logger.w('getByStudent sessions failed', sessionsResult.error);
         }
       }
 

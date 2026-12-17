@@ -1267,4 +1267,88 @@ void main() {
       expect(result.data, 1);
     });
   });
+
+  group('SessionRepository canonical study time (#2241)', () {
+    final now = DateTime(2024, 6, 15, 21, 0);
+
+    test('completed session counts its recorded duration', () {
+      final s = createSession(
+        id: 'completed',
+        startTime: DateTime(2024, 6, 15, 10, 0),
+        endTime: DateTime(2024, 6, 15, 11, 0),
+        actualDurationMs: const Duration(minutes: 45).inMilliseconds,
+        completed: true,
+        status: SessionStatus.completed,
+      );
+      expect(
+        SessionRepository.studyDurationMs(s, now: now),
+        const Duration(minutes: 45).inMilliseconds,
+      );
+    });
+
+    test('completed session without a recorded duration counts its span', () {
+      final s = createSession(
+        id: 'completed-span',
+        startTime: DateTime(2024, 6, 15, 10, 0),
+        endTime: DateTime(2024, 6, 15, 11, 0),
+        completed: true,
+        status: SessionStatus.completed,
+      );
+      expect(
+        SessionRepository.studyDurationMs(s, now: now),
+        const Duration(hours: 1).inMilliseconds,
+      );
+    });
+
+    test('running session counts only elapsed time, never a planned length', () {
+      final s = createSession(
+        id: 'running',
+        startTime: DateTime(2024, 6, 15, 20, 0),
+        plannedDurationMinutes: 90,
+        status: SessionStatus.inProgress,
+      );
+      expect(
+        SessionRepository.studyDurationMs(s, now: now),
+        const Duration(hours: 1).inMilliseconds,
+      );
+    });
+
+    test('future planned lesson counts nothing', () {
+      final s = createSession(
+        id: 'future',
+        startTime: DateTime(2024, 6, 16, 10, 0),
+        plannedDurationMinutes: 90,
+      );
+      expect(SessionRepository.studyDurationMs(s, now: now), 0);
+    });
+
+    test('cancelled session counts nothing even with an end time', () {
+      final s = createSession(
+        id: 'cancelled',
+        startTime: DateTime(2024, 6, 15, 10, 0),
+        endTime: DateTime(2024, 6, 15, 11, 0),
+        status: SessionStatus.cancelled,
+      );
+      expect(SessionRepository.studyDurationMs(s, now: now), 0);
+    });
+
+    test('midnight-spanning session is split across days and sums to its total',
+        () {
+      final s = createSession(
+        id: 'cross',
+        startTime: DateTime(2024, 6, 15, 23, 0),
+        endTime: DateTime(2024, 6, 16, 2, 0),
+        actualDurationMs: const Duration(hours: 3).inMilliseconds,
+        completed: true,
+        status: SessionStatus.completed,
+      );
+      final day1 = SessionRepository.studyDurationMsOnDay(
+          s, DateTime(2024, 6, 15), DateTime(2024, 6, 16), now);
+      final day2 = SessionRepository.studyDurationMsOnDay(
+          s, DateTime(2024, 6, 16), DateTime(2024, 6, 17), now);
+      expect(day1, const Duration(hours: 1).inMilliseconds);
+      expect(day2, const Duration(hours: 2).inMilliseconds);
+      expect(day1 + day2, SessionRepository.studyDurationMs(s, now: now));
+    });
+  });
 }

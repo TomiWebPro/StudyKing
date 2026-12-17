@@ -147,7 +147,7 @@ class SessionRepository extends Repository<Session> {
     var totalMs = 0;
     for (final s in allResult.data!) {
       if (s.studentId != studentId) continue;
-      totalMs += _durationMsOnDay(s, dayStart, dayEnd, now);
+      totalMs += studyDurationMsOnDay(s, dayStart, dayEnd, now);
     }
     return Result.success(totalMs);
   }
@@ -171,8 +171,46 @@ class SessionRepository extends Repository<Session> {
             s.status != SessionStatus.cancelled);
   }
 
-  /// Milliseconds of [s] falling inside `[dayStart, dayEnd)`.
-  static int _durationMsOnDay(
+  /// Canonical study duration of [s] in milliseconds.
+  ///
+  /// Every study-time fold must use this instead of re-deriving its own
+  /// duration semantics (#2241, canonical-study-time): a recorded
+  /// [Session.actualDurationMs] wins for a finished session (capped by its
+  /// wall-clock span), a running session counts only the time elapsed since
+  /// it started, and planned/not-started/cancelled sessions count nothing.
+  static int studyDurationMs(Session s, {DateTime? now}) {
+    if (!sessionActuallyHappened(s)) return 0;
+    final n = now ?? DateTime.now();
+    final start = s.startTime;
+    final end = s.endTime;
+    if (end != null) {
+      final spanMs = end.difference(start).inMilliseconds;
+      if (spanMs <= 0) return s.actualDurationMs > 0 ? s.actualDurationMs : 0;
+      if (s.actualDurationMs > 0) {
+        return s.actualDurationMs < spanMs ? s.actualDurationMs : spanMs;
+      }
+      return spanMs;
+    }
+    if (s.status == SessionStatus.inProgress) {
+      // Running session: count [startTime, now]. A persisted
+      // actualDurationMs ahead of the wall clock (clock skew only) wins.
+      var effectiveEnd = n;
+      if (s.actualDurationMs > 0) {
+        final actualEnd = start.add(Duration(milliseconds: s.actualDurationMs));
+        if (actualEnd.isAfter(effectiveEnd)) effectiveEnd = actualEnd;
+      }
+      final elapsedMs = effectiveEnd.difference(start).inMilliseconds;
+      return elapsedMs < 0 ? 0 : elapsedMs;
+    }
+    // Legacy record that happened (actualDurationMs > 0) but never stored
+    // an endTime: its interval is [startTime, startTime + actualDurationMs].
+    return s.actualDurationMs;
+  }
+
+  /// Milliseconds of [s] falling inside `[dayStart, dayEnd)`, per the same
+  /// canonical semantics as [studyDurationMs] (a midnight-spanning session is
+  /// split between the days it actually covers).
+  static int studyDurationMsOnDay(
     Session s,
     DateTime dayStart,
     DateTime dayEnd,

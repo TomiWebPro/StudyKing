@@ -121,6 +121,12 @@ class _ThrowingSnapshotRepository extends FakeMasteryGraphRepository {
   }
 }
 
+class _FailingSnapshotRepository extends FakeMasteryGraphRepository {
+  @override
+  Future<Result<Map<String, dynamic>>> getMasterySnapshot(String studentId) async =>
+      Result.failure('snapshot store unavailable');
+}
+
 class FakeFailingPlanAdherenceRepository extends PlanAdherenceRepository {
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -266,6 +272,35 @@ void main() {
         );
         expect(result.isSuccess, isTrue);
       });
+
+      test('fails when no adherence repository is configured', () async {
+        final noRepoService =
+            InstrumentationService(repository: FakeMasteryGraphRepository());
+        final result = await noRepoService.recordPlanAdherence(
+          studentId: 'student1',
+          plannedQuestions: 10,
+          actualQuestions: 8,
+          plannedMinutes: 30,
+          actualMinutes: 25,
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'Adherence repository not initialized');
+      });
+
+      test('persists exactly one record through the supplied repository',
+          () async {
+        final result = await service.recordPlanAdherence(
+          studentId: 'student1',
+          plannedQuestions: 10,
+          actualQuestions: 8,
+          plannedMinutes: 30,
+          actualMinutes: 25,
+        );
+        expect(result.isSuccess, isTrue);
+        final stored = await adherenceRepo.getByStudent('student1');
+        expect(stored.isSuccess, isTrue);
+        expect(stored.data, hasLength(1));
+      });
     });
 
     group('trackMasteryImprovement', () {
@@ -330,6 +365,29 @@ void main() {
         expect(
           _capturedLogs.any((l) =>
               l.contains('[W]') && l.contains('getInstrumentationDashboard')),
+          isTrue,
+        );
+      });
+
+      test('propagates a failed mastery snapshot instead of reporting zero topics',
+          () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+
+        final failingService = InstrumentationService(
+          repository: _FailingSnapshotRepository(),
+          adherenceRepository: adherenceRepo,
+        );
+        await failingService.init();
+
+        final result = await failingService.getInstrumentationDashboard('student1');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'snapshot store unavailable');
+        expect(
+          _capturedLogs.any((l) =>
+              l.contains('[W]') &&
+              l.contains('getMasterySnapshot failed for student1')),
           isTrue,
         );
       });
