@@ -424,6 +424,11 @@ Future<Result<void>> _runAppInitialization({
         plannerService: PlannerService(l10n: defaultL10n),
         config: EngagementSchedulerConfig(studentId: schedulerStudentId),
         l10n: defaultL10n,
+        // Hand the already-loaded settings over at construction time:
+        // init() immediately evaluates lesson reminders and the weekly
+        // digest, and without the box it treats every toggle as enabled
+        // (#1602).
+        settingsBox: settings,
       );
       final schedulerInitResult = await schedulerRef.init();
       if (schedulerInitResult.isFailure) {
