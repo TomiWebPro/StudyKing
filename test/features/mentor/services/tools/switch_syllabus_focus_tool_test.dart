@@ -258,7 +258,7 @@ void main() {
       );
     });
 
-    test('sets active syllabus via tool callback', () {
+    test('sets active syllabus via tool callback', () async {
       final tool = SwitchSyllabusFocusTool(
         onFocusChanged: ({
           required String subjectId,
@@ -270,10 +270,10 @@ void main() {
         },
       );
 
-      expectLater(tool.execute({'subjectId': 'subj2'}), completes);
-      // Verify the callback wiring: the tool delegates to the focus service.
-      // (The actual callback execution is verified by the tool unit tests above;
-      // here we confirm the wiring pattern used in production.)
+      await expectLater(tool.execute({'subjectId': 'subj2'}), completes);
+      // The named behavior: the tool delegates to the focus-service callback.
+      // This fails if SwitchSyllabusFocusTool stops invoking onFocusChanged.
+      expect(focusService.subjectId, 'subj2');
     });
 
     test('explicit focus overrides implicit upcoming-lesson resolution', () {

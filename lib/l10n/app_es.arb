@@ -7787,737 +7787,737 @@
   "@addTopicTooltip": {
     "description": "Tooltip for add topic button"
   },
-   "downstreamTopicWarning": "⚠ {count, plural, =1{1 tema dependiente depende} other{{count} temas dependientes dependen}} de este tema y pueden necesitar actualización.",
-   "@downstreamTopicWarning": {
-     "description": "Warning about downstream dependencies when deleting a topic",
-     "placeholders": {
-       "count": { "type": "int" }
-     }
-   },
-   "prerequisitesNotMet": "Prerrequisitos no cumplidos",
-   "@prerequisitesNotMet": {
-     "description": "Dialog title when prerequisites are not met"
-   },
-   "practicePrerequisites": "Practicar prerrequisitos",
-   "@practicePrerequisites": {
-     "description": "Button to practice prerequisite topics"
-   },
-   "prerequisiteMasteryRequired": "Este tema requiere dominio de: {topicNames}. ¿Desea practicar esos primero?",
-   "@prerequisiteMasteryRequired": {
-     "description": "Body text for prerequisite dialog",
-     "placeholders": {
-       "topicNames": { "type": "String" }
-     }
-   },
-   "inlinePracticeSubtitle": "Practique directamente en modo de enfoque — el temporizador sigue corriendo",
-   "@inlinePracticeSubtitle": {
-     "description": "Subtitle for inline practice option in focus mode"
-   },
-    "fullPracticeSubtitle": "Navegar a la pantalla de práctica completa",
-    "@fullPracticeSubtitle": {
-      "description": "Subtitle for full practice session option in focus mode"
-    },
-    "timerOnlyDescription": "El modo temporizador es un temporizador de enfoque silencioso. Las preguntas y la práctica están disponibles en la pestaña Práctica.",
-    "@timerOnlyDescription": {
-      "description": "Description shown in the mode toggle when timer mode is selected"
-    },
-   "generateLessonFromContent": "Generar lección desde este material",
-   "@generateLessonFromContent": {
-     "description": "Checkbox label to generate AI lesson from uploaded content"
-   },
-   "generateLessonFromContentHint": "Crea una lección generada por IA con diapositivas, ejercicios y bloques de resumen",
-   "@generateLessonFromContentHint": {
-     "description": "Hint text for generate lesson checkbox"
-   },
-   "subjectNoTopics": "{subjectName} no tiene temas. Agregue temas primero o suba un programa de estudios.",
-   "@subjectNoTopics": {
-     "description": "Error message when a subject has no topics",
-     "placeholders": {
-       "subjectName": { "type": "String" }
-     }
-   },
-    "noActivityShort": "—",
-    "@noActivityShort": {
-      "description": "Visual placeholder for weeks with no activity in bar chart"
-    },
-    "courseNotFound": "Curso '{courseName}' no encontrado. Créelo primero en la pestaña Temas, o seleccione de las materias existentes usando el modo multi-programa.",
-    "@courseNotFound": {
-      "description": "Error message when a course/subject name typed by the user does not match any existing subject",
-      "placeholders": {
-        "courseName": { "type": "String" }
+  "downstreamTopicWarning": "⚠ {count, plural, =1{1 tema dependiente depende} other{{count} temas dependientes dependen}} de este tema y pueden necesitar actualización.",
+  "@downstreamTopicWarning": {
+    "description": "Warning about downstream dependencies when deleting a topic",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "prerequisitesNotMet": "Prerrequisitos no cumplidos",
+  "@prerequisitesNotMet": {
+    "description": "Dialog title when prerequisites are not met"
+  },
+  "practicePrerequisites": "Practicar prerrequisitos",
+  "@practicePrerequisites": {
+    "description": "Button to practice prerequisite topics"
+  },
+  "prerequisiteMasteryRequired": "Este tema requiere dominio de: {topicNames}. ¿Desea practicar esos primero?",
+  "@prerequisiteMasteryRequired": {
+    "description": "Body text for prerequisite dialog",
+    "placeholders": {
+      "topicNames": { "type": "String" }
+    }
+  },
+  "inlinePracticeSubtitle": "Practique directamente en modo de enfoque — el temporizador sigue corriendo",
+  "@inlinePracticeSubtitle": {
+    "description": "Subtitle for inline practice option in focus mode"
+  },
+  "fullPracticeSubtitle": "Navegar a la pantalla de práctica completa",
+  "@fullPracticeSubtitle": {
+    "description": "Subtitle for full practice session option in focus mode"
+  },
+  "timerOnlyDescription": "El modo temporizador es un temporizador de enfoque silencioso. Las preguntas y la práctica están disponibles en la pestaña Práctica.",
+  "@timerOnlyDescription": {
+    "description": "Description shown in the mode toggle when timer mode is selected"
+  },
+  "generateLessonFromContent": "Generar lección desde este material",
+  "@generateLessonFromContent": {
+    "description": "Checkbox label to generate AI lesson from uploaded content"
+  },
+  "generateLessonFromContentHint": "Crea una lección generada por IA con diapositivas, ejercicios y bloques de resumen",
+  "@generateLessonFromContentHint": {
+    "description": "Hint text for generate lesson checkbox"
+  },
+  "subjectNoTopics": "{subjectName} no tiene temas. Agregue temas primero o suba un programa de estudios.",
+  "@subjectNoTopics": {
+    "description": "Error message when a subject has no topics",
+    "placeholders": {
+      "subjectName": { "type": "String" }
+    }
+  },
+  "noActivityShort": "—",
+  "@noActivityShort": {
+    "description": "Visual placeholder for weeks with no activity in bar chart"
+  },
+  "courseNotFound": "Curso '{courseName}' no encontrado. Créelo primero en la pestaña Temas, o seleccione de las materias existentes usando el modo multi-programa.",
+  "@courseNotFound": {
+    "description": "Error message when a course/subject name typed by the user does not match any existing subject",
+    "placeholders": {
+      "courseName": { "type": "String" }
+    }
+  },
+  "planSubjectHint": "Ingrese el nombre de una materia existente para basar el plan en su programa de estudios",
+  "@planSubjectHint": {
+    "description": "Helper text explaining that the user should enter a subject name that already exists"
+  },
+  "chat": "Chat",
+  "@chat": {
+    "description": "Tooltip label for chat view in tutor screen"
+  },
+  "slides": "Diapositivas",
+  "@slides": {
+    "description": "Tooltip label for slides view in tutor screen"
+  },
+  "connectionHealth": "Estado de la conexión",
+  "@connectionHealth": {
+    "description": "Tile title for API connection health indicator in settings"
+  },
+  "notTested": "No probado",
+  "@notTested": {
+    "description": "Label when connection has not been tested yet"
+  },
+  "messageFailedRetry": "Mensaje fallido. Toque para reintentar.",
+  "@messageFailedRetry": {
+    "description": "Label on retry banner for failed chat messages"
+  },
+  "share": "Compartir",
+  "@share": {
+    "description": "SnackBarAction label for sharing backup"
+  },
+  "backupShareText": "Copia de seguridad de StudyKing — {date}",
+  "@backupShareText": {
+    "description": "Share text for backup file",
+    "placeholders": {
+      "date": { "type": "String" }
+    }
+  },
+  "backupNow": "Hacer copia ahora",
+  "@backupNow": {
+    "description": "FilledButton label for manual backup"
+  },
+  "shareLastBackup": "Compartir última copia",
+  "@shareLastBackup": {
+    "description": "TextButton label to share the last backup"
+  },
+  "exportReports": "Exportar informes",
+  "@exportReports": {
+    "description": "Semantics label and tooltip for export reports button"
+  },
+  "readAloud": "Leer en voz alta",
+  "@readAloud": {
+    "description": "Tooltip for read aloud button on chat bubble"
+  },
+  "uploadFile": "Subir archivo",
+  "@uploadFile": {
+    "description": "Semantics label and button label for file upload"
+  },
+  "fileAttached": "Archivo adjunto",
+  "@fileAttached": {
+    "description": "Button label when a file is attached"
+  },
+  "recordAudio": "Grabar audio",
+  "@recordAudio": {
+    "description": "Semantics label for audio recording button"
+  },
+  "recordingComplete": "Grabación completa",
+  "@recordingComplete": {
+    "description": "Button label when recording is complete"
+  },
+  "recordingInProgress": "Grabación en curso",
+  "@recordingInProgress": {
+    "description": "Label shown while audio recording is active"
+  },
+  "startRecording": "Iniciar grabación",
+  "@startRecording": {
+    "description": "Button label for idle recording state"
+  },
+  "lessonSystemPrompt": "Eres una IA de planificación de lecciones. Genera contenido educativo en {localeName}. Tu respuesta debe ser JSON válido.",
+  "@lessonSystemPrompt": {
+    "description": "System prompt for lesson generation LLM",
+    "placeholders": {
+      "localeName": { "type": "String" }
+    }
+  },
+  "lessonBuildPrompt": "Genera un plan de lección estructurado para el tema: \"{topicTitle}\". Incluye diapositivas (conceptos clave), ejemplos, ejercicios y un resumen. Responde en {localeName}. Formatea tu respuesta como un arreglo JSON de bloques, cada uno con campos \"type\" (slide, text, example, exercise, quiz, summary) y \"content\".",
+  "@lessonBuildPrompt": {
+    "description": "Prompt for generating lesson blocks from LLM",
+    "placeholders": {
+      "topicTitle": { "type": "String" },
+      "localeName": { "type": "String" }
+    }
+  },
+  "lessonBuildPromptFromSource": "Basado en el siguiente material fuente, genera una lección estructurada:\n\n{sourceContent}\n\nTema: {topicTitle}\nGenera diapositivas, ejemplos, ejercicios y un resumen. Responde en {localeName} como un arreglo JSON de bloques.",
+  "@lessonBuildPromptFromSource": {
+    "description": "Prompt for generating lesson from source material",
+    "placeholders": {
+      "sourceContent": { "type": "String" },
+      "topicTitle": { "type": "String" },
+      "localeName": { "type": "String" }
+    }
+  },
+  "mentorCheckIn": "Control del mentor",
+  "@mentorCheckIn": {
+    "description": "Title for mentor check-in notification"
+  },
+  "nextUp": "Próximo",
+  "@nextUp": {
+    "description": "Dashboard card title for next upcoming items"
+  },
+  "scheduledLesson": "Lección programada",
+  "@scheduledLesson": {
+    "description": "Fallback text for a scheduled lesson with no topic title"
+  },
+  "upcomingLessonsCount": "{count,plural, =1{1 lección próxima} other{{count} lecciones próximas}}",
+  "@upcomingLessonsCount": {
+    "description": "Number of upcoming lessons",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "reviewsDueCount": "{count,plural, =1{1 revisión pendiente} other{{count} revisiones pendientes}}",
+  "@reviewsDueCount": {
+    "description": "Number of reviews due for spaced repetition",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "dueForReviewSubtitle": "Pendiente de revisión por repaso espaciado",
+  "@dueForReviewSubtitle": {
+    "description": "Subtitle for due review items"
+  },
+  "weakTopicsCount": "{count,plural, =1{1 tema débil} other{{count} temas débiles}}",
+  "@weakTopicsCount": {
+    "description": "Number of weak topics needing practice",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "practiceWeakAreas": "Practicar áreas débiles",
+  "@practiceWeakAreas": {
+    "description": "Subtitle for practicing weak topic areas"
+  },
+  "lessonsCount": "{count,plural, =1{~{count} lección} other{~{count} lecciones}}",
+  "@lessonsCount": {
+    "description": "Number of estimated lessons remaining with tilde prefix",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "topicsNeedAttention": "{count,plural, =1{1 tema necesita atención} other{{count} temas necesitan atención}}",
+  "@topicsNeedAttention": {
+    "description": "Number of topics that need attention in workload card",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "stopRecording": "Detener grabación",
+  "@stopRecording": {
+    "description": "Tooltip for voice input button when recording"
+  },
+  "incorrectAnswer": "Respuesta incorrecta",
+  "@incorrectAnswer": {
+    "description": "Feedback shown when quiz answer is incorrect"
+  },
+  "loadingWithEllipsis": "Cargando...",
+  "@loadingWithEllipsis": {
+    "description": "Accessible label for shimmer loading state"
+  },
+  "whileYouWereAway": "--- Mientras estabas ausente ---",
+  "@whileYouWereAway": {
+    "description": "Section header for mentor messages received while away"
+  },
+  "endOfPendingMessages": "--- Fin de mensajes pendientes ---",
+  "@endOfPendingMessages": {
+    "description": "Section footer for end of pending mentor messages"
+  },
+  "lessonPractice": "Práctica de lección",
+  "@lessonPractice": {
+    "description": "Label shown during focus mode indicating lesson practice"
+  },
+  "lessonPracticeWithTopic": "Práctica de lección: {topic}",
+  "@lessonPracticeWithTopic": {
+    "description": "Label shown during focus mode with topic name",
+    "placeholders": {
+      "topic": {
+        "type": "String"
       }
-    },
-    "planSubjectHint": "Ingrese el nombre de una materia existente para basar el plan en su programa de estudios",
-    "@planSubjectHint": {
-      "description": "Helper text explaining that the user should enter a subject name that already exists"
-    },
-    "chat": "Chat",
-    "@chat": {
-      "description": "Tooltip label for chat view in tutor screen"
-    },
-    "slides": "Diapositivas",
-    "@slides": {
-      "description": "Tooltip label for slides view in tutor screen"
-    },
-    "connectionHealth": "Estado de la conexión",
-    "@connectionHealth": {
-      "description": "Tile title for API connection health indicator in settings"
-    },
-    "notTested": "No probado",
-    "@notTested": {
-      "description": "Label when connection has not been tested yet"
-    },
-    "messageFailedRetry": "Mensaje fallido. Toque para reintentar.",
-    "@messageFailedRetry": {
-      "description": "Label on retry banner for failed chat messages"
-    },
-    "share": "Compartir",
-    "@share": {
-      "description": "SnackBarAction label for sharing backup"
-    },
-    "backupShareText": "Copia de seguridad de StudyKing — {date}",
-    "@backupShareText": {
-      "description": "Share text for backup file",
-      "placeholders": {
-        "date": { "type": "String" }
+    }
+  },
+  "mentorMessages": "Mensajes del mentor",
+  "@mentorMessages": {
+    "description": "Notification channel name for mentor messages"
+  },
+  "readyToContinueLearning": "¿Listo para seguir aprendiendo?",
+  "@readyToContinueLearning": {
+    "description": "Notification text to nudge the student to resume learning"
+  },
+  "graphCanvas": "Lienzo de gráficos",
+  "@graphCanvas": {
+    "description": "Accessibility label for graph drawing canvas"
+  },
+  "drawYourGraphHere": "Dibuja tu gráfico aquí",
+  "@drawYourGraphHere": {
+    "description": "Hint text for graph drawing area"
+  },
+  "strokesCountPoints": "{strokes} trazos, {points} puntos",
+  "@strokesCountPoints": {
+    "description": "Count of strokes and points in drawing",
+    "placeholders": {
+      "strokes": { "type": "int" },
+      "points": { "type": "int" }
+    }
+  },
+  "toolFreehand": "Mano alzada",
+  "@toolFreehand": {
+    "description": "Tool name for freehand drawing tool"
+  },
+  "toolLine": "Línea",
+  "@toolLine": {
+    "description": "Tool name for line drawing tool"
+  },
+  "toolRectangle": "Rectángulo",
+  "@toolRectangle": {
+    "description": "Tool name for rectangle drawing tool"
+  },
+  "toolCircle": "Círculo",
+  "@toolCircle": {
+    "description": "Tool name for circle drawing tool"
+  },
+  "toolText": "Texto",
+  "@toolText": {
+    "description": "Tool name for text drawing tool"
+  },
+  "toolPlotPoint": "Punto",
+  "@toolPlotPoint": {
+    "description": "Tool name for plot point drawing tool"
+  },
+  "toolEraser": "Borrador",
+  "@toolEraser": {
+    "description": "Tool name for eraser drawing tool"
+  },
+  "unableToDisplayEvaluation": "No se puede mostrar el resultado de la evaluación",
+  "@unableToDisplayEvaluation": {
+    "description": "Fallback message when evaluation JSON cannot be parsed"
+  },
+  "micPermissionDenied": "Acceso al micrófono denegado. Actívalo en Ajustes para usar la entrada de voz.",
+  "@micPermissionDenied": {
+    "description": "Snackbar message when microphone permission is denied"
+  },
+  "focusTimerLabel": "(Enfoque)",
+  "@focusTimerLabel": {
+    "description": "Label appended to subject name in focus timer title"
+  },
+  "voiceListeningHint": "Escuchando. Hable ahora.",
+  "@voiceListeningHint": {
+    "description": "Semantics label for voice bar when actively listening"
+  },
+  "boldText": "Texto en negrita",
+  "@boldText": {
+    "description": "Accessibility setting: bold font weight toggle label"
+  },
+  "boldTextDescription": "Usar fuente en negrita para el texto en toda la aplicación",
+  "@boldTextDescription": {
+    "description": "Description for bold text accessibility setting"
+  },
+  "voiceInputNotAvailable": "Entrada de voz no disponible",
+  "@voiceInputNotAvailable": {
+    "description": "Tooltip for voice input button when speech recognition is unavailable"
+  },
+  "microphonePermissionRequired": "Permiso de micrófono requerido",
+  "@microphonePermissionRequired": {
+    "description": "Dialog title when microphone permission is needed"
+  },
+  "pageIndicator": "{current} / {total}",
+  "@pageIndicator": {
+    "description": "Indicador de número de página que muestra la página actual del total",
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
       }
-    },
-    "backupNow": "Hacer copia ahora",
-    "@backupNow": {
-      "description": "FilledButton label for manual backup"
-    },
-    "shareLastBackup": "Compartir última copia",
-    "@shareLastBackup": {
-      "description": "TextButton label to share the last backup"
-    },
-    "exportReports": "Exportar informes",
-    "@exportReports": {
-      "description": "Semantics label and tooltip for export reports button"
-    },
-    "readAloud": "Leer en voz alta",
-    "@readAloud": {
-      "description": "Tooltip for read aloud button on chat bubble"
-    },
-    "uploadFile": "Subir archivo",
-    "@uploadFile": {
-      "description": "Semantics label and button label for file upload"
-    },
-    "fileAttached": "Archivo adjunto",
-    "@fileAttached": {
-      "description": "Button label when a file is attached"
-    },
-    "recordAudio": "Grabar audio",
-    "@recordAudio": {
-      "description": "Semantics label for audio recording button"
-    },
-    "recordingComplete": "Grabación completa",
-    "@recordingComplete": {
-      "description": "Button label when recording is complete"
-    },
-    "recordingInProgress": "Grabación en curso",
-    "@recordingInProgress": {
-      "description": "Label shown while audio recording is active"
-    },
-    "startRecording": "Iniciar grabación",
-    "@startRecording": {
-      "description": "Button label for idle recording state"
-    },
-    "lessonSystemPrompt": "Eres una IA de planificación de lecciones. Genera contenido educativo en {localeName}. Tu respuesta debe ser JSON válido.",
-    "@lessonSystemPrompt": {
-      "description": "System prompt for lesson generation LLM",
-      "placeholders": {
-        "localeName": { "type": "String" }
+    }
+  },
+  "showOnboardingTour": "Mostrar tour de introducción",
+  "@showOnboardingTour": {
+    "description": "Opción de configuración para volver a mostrar el tour de introducción"
+  },
+  "saveOnly": "Solo guardar",
+  "@saveOnly": {
+    "description": "Button label to save content without AI processing"
+  },
+  "saveAndAddAnother": "Guardar y agregar otro",
+  "@saveAndAddAnother": {
+    "description": "Checkbox label to save and reopen the create dialog for another question"
+  },
+  "proceedAnyway": "Continuar de todos modos",
+  "@proceedAnyway": {
+    "description": "Button label to proceed despite a warning"
+  },
+  "modelCapabilityWarningTitle": "Aviso de capacidad del modelo",
+  "@modelCapabilityWarningTitle": {
+    "description": "Dialog title when model may not support image/audio content"
+  },
+  "modelCapabilityWarningBody": "Es posible que su modelo seleccionado no admita el análisis de imágenes o audio. ¿Continuar de todos modos?",
+  "@modelCapabilityWarningBody": {
+    "description": "Dialog body warning about model capability for image/audio"
+  },
+  "ocrEngineMode": "Modo del motor OCR",
+  "@ocrEngineMode": {
+    "description": "Settings title for choosing the OCR engine strategy"
+  },
+  "ocrEngineModeDescription": "Cómo se procesan las imágenes y PDF escaneados. Rápido usa OCR en el dispositivo (sin conexión, instantáneo). Preciso usa el modelo de IA. Híbrido usa primero el OCR en el dispositivo y recurre a la IA solo cuando la confianza es baja.",
+  "@ocrEngineModeDescription": {
+    "description": "Settings description explaining the OCR mode options"
+  },
+  "ocrModeFast": "Rápido (en dispositivo)",
+  "@ocrModeFast": {
+    "description": "Label for Fast OCR mode"
+  },
+  "ocrModeAccurate": "Preciso (IA)",
+  "@ocrModeAccurate": {
+    "description": "Label for Accurate OCR mode"
+  },
+  "ocrModeHybrid": "Híbrido (recomendado)",
+  "@ocrModeHybrid": {
+    "description": "Label for Hybrid OCR mode"
+  },
+  "processingElapsed": "Procesando... {seconds}s transcurridos",
+  "@processingElapsed": {
+    "description": "Elapsed time during processing",
+    "placeholders": {
+      "seconds": {
+        "type": "int"
       }
-    },
-    "lessonBuildPrompt": "Genera un plan de lección estructurado para el tema: \"{topicTitle}\". Incluye diapositivas (conceptos clave), ejemplos, ejercicios y un resumen. Responde en {localeName}. Formatea tu respuesta como un arreglo JSON de bloques, cada uno con campos \"type\" (slide, text, example, exercise, quiz, summary) y \"content\".",
-    "@lessonBuildPrompt": {
-      "description": "Prompt for generating lesson blocks from LLM",
-      "placeholders": {
-        "topicTitle": { "type": "String" },
-        "localeName": { "type": "String" }
+    }
+  },
+  "progressStageLabel": "Etapa {current} de {total}",
+  "@progressStageLabel": {
+    "description": "Progress stage counter label",
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
       }
-    },
-    "lessonBuildPromptFromSource": "Basado en el siguiente material fuente, genera una lección estructurada:\n\n{sourceContent}\n\nTema: {topicTitle}\nGenera diapositivas, ejemplos, ejercicios y un resumen. Responde en {localeName} como un arreglo JSON de bloques.",
-    "@lessonBuildPromptFromSource": {
-      "description": "Prompt for generating lesson from source material",
-      "placeholders": {
-        "sourceContent": { "type": "String" },
-        "topicTitle": { "type": "String" },
-        "localeName": { "type": "String" }
+    }
+  },
+  "practiceAllQuestions": "Practicar todas las preguntas",
+  "@practiceAllQuestions": {
+    "description": "Button label to practice all questions from a source"
+  },
+  "noQuestionsToPractice": "Sin preguntas para practicar",
+  "@noQuestionsToPractice": {
+    "description": "Disabled button hint when no questions are available"
+  },
+  "questionsWithoutTopicWarning": "Estas preguntas no están vinculadas a ningún tema. Use el clasificador de temas o edite el tema de la fuente para habilitar la práctica específica de temas.",
+  "@questionsWithoutTopicWarning": {
+    "description": "Warning when generated questions have no topic assigned"
+  },
+  "keepOldQuestionsLabel": "Conservar preguntas antiguas",
+  "@keepOldQuestionsLabel": {
+    "description": "Checkbox label to keep old questions during reprocess"
+  },
+  "keepOldQuestionsHint": "Las preguntas antiguas se conservarán junto con las nuevas",
+  "@keepOldQuestionsHint": {
+    "description": "Hint text for keep old questions checkbox"
+  },
+  "postUploadGuidance": "¡Ahora puede practicar las preguntas generadas en la pestaña de Práctica!",
+  "@postUploadGuidance": {
+    "description": "Guidance message shown after successful upload"
+  },
+  "uploadInProgressTitle": "Subida en progreso",
+  "@uploadInProgressTitle": {
+    "description": "Dialog title when user tries to navigate away during upload"
+  },
+  "uploadInProgressBody": "Hay una subida en progreso. ¿Cancelar y volver atrás?",
+  "@uploadInProgressBody": {
+    "description": "Dialog body when user tries to navigate away during upload"
+  },
+  "selected": "seleccionado(s)",
+  "@selected": {
+    "description": "Label indicating items are selected"
+  },
+  "syllabusUploadToggle": "Subir como plan de estudios",
+  "@syllabusUploadToggle": {
+    "description": "Checkbox label to upload content as a syllabus"
+  },
+  "syllabusUploadToggleHint": "Marca esta carga como un plan de estudios para la generación estructurada de temas",
+  "@syllabusUploadToggleHint": {
+    "description": "Hint text for syllabus upload checkbox"
+  },
+  "backupProvider": "Proveedor de respaldo",
+  "@backupProvider": {
+    "description": "Section title for backup AI provider configuration"
+  },
+  "backupProviderDescription": "Proveedor de IA secundario opcional para conmutación por error",
+  "@backupProviderDescription": {
+    "description": "Description text for backup provider"
+  },
+  "backupApiKey": "Clave API de respaldo",
+  "@backupApiKey": {
+    "description": "Label for backup API key field"
+  },
+  "backupApiKeyDescription": "Clave API para el proveedor de respaldo",
+  "@backupApiKeyDescription": {
+    "description": "Description text for backup API key"
+  },
+  "backupBaseUrl": "URL base de respaldo",
+  "@backupBaseUrl": {
+    "description": "Label for backup API base URL field"
+  },
+  "backupModel": "Modelo de respaldo",
+  "@backupModel": {
+    "description": "Label for backup AI model field"
+  },
+  "backupModelHint": "p. ej., gpt-4o-mini",
+  "@backupModelHint": {
+    "description": "Hint text for backup model input"
+  },
+  "backupModelDescription": "ID del modelo para el proveedor de respaldo",
+  "@backupModelDescription": {
+    "description": "Description text for backup model"
+  },
+  "providerTimedOut": "{providerName} superó el tiempo de espera. Intente de nuevo.",
+  "@providerTimedOut": {
+    "description": "Error message when provider times out",
+    "placeholders": {
+      "providerName": {
+        "type": "String"
       }
-    },
-    "mentorCheckIn": "Control del mentor",
-    "@mentorCheckIn": {
-      "description": "Title for mentor check-in notification"
-    },
-    "nextUp": "Próximo",
-    "@nextUp": {
-      "description": "Dashboard card title for next upcoming items"
-    },
-    "scheduledLesson": "Lección programada",
-    "@scheduledLesson": {
-      "description": "Fallback text for a scheduled lesson with no topic title"
-    },
-    "upcomingLessonsCount": "{count,plural, =1{1 lección próxima} other{{count} lecciones próximas}}",
-    "@upcomingLessonsCount": {
-      "description": "Number of upcoming lessons",
-      "placeholders": {
-        "count": { "type": "int" }
+    }
+  },
+  "providerConnectionFailed": "Conexión a {providerName} fallida. Verifique su red y clave API.",
+  "@providerConnectionFailed": {
+    "description": "Error message when provider connection fails",
+    "placeholders": {
+      "providerName": {
+        "type": "String"
       }
-    },
-    "reviewsDueCount": "{count,plural, =1{1 revisión pendiente} other{{count} revisiones pendientes}}",
-    "@reviewsDueCount": {
-      "description": "Number of reviews due for spaced repetition",
-      "placeholders": {
-        "count": { "type": "int" }
+    }
+  },
+  "responseInterrupted": "Respuesta interrumpida. Intente de nuevo.",
+  "@responseInterrupted": {
+    "description": "Error message when response is interrupted"
+  },
+  "whatIsApiKey": "¿Qué es una clave API?",
+  "@whatIsApiKey": {
+    "description": "Expandable section title in onboarding asking what an API key is"
+  },
+  "whatIsApiKeyDescription": "Una clave API permite a StudyKing usar servicios de IA como generar preguntas y tutoría. Puede obtener una gratis de proveedores como OpenRouter u OpenAI, o ejecutar un modelo local con Ollama.",
+  "@whatIsApiKeyDescription": {
+    "description": "Explanation of what an API key is for onboarding"
+  },
+  "statsAppearAfterLearning": "¡Verás tus estadísticas aquí una vez que empieces a aprender!",
+  "@statsAppearAfterLearning": {
+    "description": "Placeholder shown in empty dashboard cards for first-time users"
+  },
+  "topicsCreatedTitle": "Temas creados",
+  "@topicsCreatedTitle": {
+    "description": "Dialog title showing auto-created topics"
+  },
+  "topicsCreatedDescription": "Los temas se crearon automáticamente según nuestro plan de estudios estándar. Puede revisarlos y editarlos en cualquier momento.",
+  "@topicsCreatedDescription": {
+    "description": "Dialog description for auto-created topics"
+  },
+  "reviewAndEdit": "Revisar y editar",
+  "@reviewAndEdit": {
+    "description": "Button label to review and edit auto-created topics"
+  },
+  "topicSubtopicsCount": "{count} subtemas",
+  "@topicSubtopicsCount": {
+    "description": "Label showing count of subtopics for a topic",
+    "placeholders": {
+      "count": {
+        "type": "int"
       }
-    },
-    "dueForReviewSubtitle": "Pendiente de revisión por repaso espaciado",
-    "@dueForReviewSubtitle": {
-      "description": "Subtitle for due review items"
-    },
-    "weakTopicsCount": "{count,plural, =1{1 tema débil} other{{count} temas débiles}}",
-    "@weakTopicsCount": {
-      "description": "Number of weak topics needing practice",
-      "placeholders": {
-        "count": { "type": "int" }
+    }
+  },
+  "apiKeyRequiredForUploadTitle": "Clave API requerida",
+  "@apiKeyRequiredForUploadTitle": {
+    "description": "Dialog title when API key is needed for upload"
+  },
+  "apiKeyRequiredForUpload": "Necesitará configurar una clave API primero para cargar y procesar contenido. ¿Desea configurarla ahora?",
+  "@apiKeyRequiredForUpload": {
+    "description": "Dialog message when user tries to upload without API key"
+  },
+  "configureApiKey": "Configurar clave API",
+  "@configureApiKey": {
+    "description": "Button label to go to API configuration"
+  },
+  "maybeLater": "Quizás después",
+  "@maybeLater": {
+    "description": "Button label to postpone an action"
+  },
+  "recommended": "Recomendado",
+  "@recommended": {
+    "description": "Badge label for recommended option"
+  },
+  "openRouterSetupGuide": "Visite openrouter.ai/keys → Cree una cuenta → Copie la clave API → Péguela aquí",
+  "@openRouterSetupGuide": {
+    "description": "Setup guide for OpenRouter API key"
+  },
+  "ollamaSetupGuide": "Descargue Ollama de ollama.ai → Ejecútelo localmente → Use la URL predeterminada",
+  "@ollamaSetupGuide": {
+    "description": "Setup guide for Ollama"
+  },
+  "openAiSetupGuide": "Visite platform.openai.com/api-keys → Cree una nueva clave → Cópiela aquí",
+  "@openAiSetupGuide": {
+    "description": "Setup guide for OpenAI API key"
+  },
+  "firstPracticeBanner": "¿Es la primera vez que practicas? ¡Practica Rápida es un excelente lugar para comenzar!",
+  "@firstPracticeBanner": {
+    "description": "Hint banner shown on practice screen for new users"
+  },
+  "recommendedForBeginners": "Recomendado para principiantes",
+  "@recommendedForBeginners": {
+    "description": "Badge text for beginner-friendly options"
+  },
+  "letsCreatePlanTitle": "¡Creemos tu plan de estudio!",
+  "@letsCreatePlanTitle": {
+    "description": "Welcome card title on planner for first-time visitors"
+  },
+  "letsCreatePlanDesc": "Dime qué quieres aprender y por cuánto tiempo. Crearé un plan personalizado.",
+  "@letsCreatePlanDesc": {
+    "description": "Welcome card description on planner"
+  },
+  "quickPlan": "Plan rápido",
+  "@quickPlan": {
+    "description": "Button to auto-generate a study plan with defaults"
+  },
+  "startPracticing": "Comenzar a practicar",
+  "@startPracticing": {
+    "description": "Checklist item label for taking a practice quiz"
+  },
+  "setupCompleteTitle": "¡Gran trabajo de configuración!",
+  "@setupCompleteTitle": {
+    "description": "Celebration title when checklist completes"
+  },
+  "setupCompleteDesc": "Estás listo para empezar a aprender. Esto es lo que puedes hacer a continuación:",
+  "@setupCompleteDesc": {
+    "description": "Celebration description when checklist completes"
+  },
+  "suggestedNextActions": "Acciones sugeridas",
+  "@suggestedNextActions": {
+    "description": "Label for suggested next actions after setup"
+  },
+  "providerSetupGuide": "Cómo comenzar con {providerName}:",
+  "@providerSetupGuide": {
+    "description": "Provider-specific setup guide header",
+    "placeholders": {
+      "providerName": {
+        "type": "String"
       }
-    },
-    "practiceWeakAreas": "Practicar áreas débiles",
-    "@practiceWeakAreas": {
-      "description": "Subtitle for practicing weak topic areas"
-    },
-    "lessonsCount": "{count,plural, =1{~{count} lección} other{~{count} lecciones}}",
-    "@lessonsCount": {
-      "description": "Number of estimated lessons remaining with tilde prefix",
-      "placeholders": {
-        "count": { "type": "int" }
+    }
+  },
+  "curriculumBasedTopics": "Estos temas se basan en nuestro plan de estudios estándar. Puedes editarlos en cualquier momento.",
+  "@curriculumBasedTopics": {
+    "description": "Hint text shown with auto-created topics"
+  },
+  "pleaseWait": "Espera un momento…",
+  "@pleaseWait": {
+    "description": "Transient indicator shown when a message was rate-limited"
+  },
+  "difficultyRandomDistribution": "Las preguntas se distribuirán aleatoriamente por dificultad",
+  "@difficultyRandomDistribution": {
+    "description": "Hint shown when no difficulty counts are specified for exam"
+  },
+  "questionsRemainingCount": "Restantes: {count}",
+  "@questionsRemainingCount": {
+    "description": "Count of questions still needing difficulty assignment",
+    "placeholders": {
+      "count": {
+        "type": "String"
       }
-    },
-    "topicsNeedAttention": "{count,plural, =1{1 tema necesita atención} other{{count} temas necesitan atención}}",
-    "@topicsNeedAttention": {
-      "description": "Number of topics that need attention in workload card",
-      "placeholders": {
-        "count": { "type": "int" }
-      }
-    },
-    "stopRecording": "Detener grabación",
-    "@stopRecording": {
-      "description": "Tooltip for voice input button when recording"
-    },
-    "incorrectAnswer": "Respuesta incorrecta",
-    "@incorrectAnswer": {
-      "description": "Feedback shown when quiz answer is incorrect"
-    },
-    "loadingWithEllipsis": "Cargando...",
-    "@loadingWithEllipsis": {
-      "description": "Accessible label for shimmer loading state"
-    },
-    "whileYouWereAway": "--- Mientras estabas ausente ---",
-    "@whileYouWereAway": {
-      "description": "Section header for mentor messages received while away"
-    },
-    "endOfPendingMessages": "--- Fin de mensajes pendientes ---",
-    "@endOfPendingMessages": {
-      "description": "Section footer for end of pending mentor messages"
-    },
-    "lessonPractice": "Práctica de lección",
-    "@lessonPractice": {
-      "description": "Label shown during focus mode indicating lesson practice"
-    },
-    "lessonPracticeWithTopic": "Práctica de lección: {topic}",
-    "@lessonPracticeWithTopic": {
-      "description": "Label shown during focus mode with topic name",
-      "placeholders": {
-        "topic": {
-          "type": "String"
-        }
-      }
-    },
-    "mentorMessages": "Mensajes del mentor",
-    "@mentorMessages": {
-      "description": "Notification channel name for mentor messages"
-    },
-    "readyToContinueLearning": "¿Listo para seguir aprendiendo?",
-    "@readyToContinueLearning": {
-      "description": "Notification text to nudge the student to resume learning"
-    },
-    "graphCanvas": "Lienzo de gráficos",
-    "@graphCanvas": {
-      "description": "Accessibility label for graph drawing canvas"
-    },
-    "drawYourGraphHere": "Dibuja tu gráfico aquí",
-    "@drawYourGraphHere": {
-      "description": "Hint text for graph drawing area"
-    },
-    "strokesCountPoints": "{strokes} trazos, {points} puntos",
-    "@strokesCountPoints": {
-      "description": "Count of strokes and points in drawing",
-      "placeholders": {
-        "strokes": { "type": "int" },
-        "points": { "type": "int" }
-      }
-    },
-    "toolFreehand": "Mano alzada",
-    "@toolFreehand": {
-      "description": "Tool name for freehand drawing tool"
-    },
-    "toolLine": "Línea",
-    "@toolLine": {
-      "description": "Tool name for line drawing tool"
-    },
-    "toolRectangle": "Rectángulo",
-    "@toolRectangle": {
-      "description": "Tool name for rectangle drawing tool"
-    },
-    "toolCircle": "Círculo",
-    "@toolCircle": {
-      "description": "Tool name for circle drawing tool"
-    },
-    "toolText": "Texto",
-    "@toolText": {
-      "description": "Tool name for text drawing tool"
-    },
-    "toolPlotPoint": "Punto",
-    "@toolPlotPoint": {
-      "description": "Tool name for plot point drawing tool"
-    },
-    "toolEraser": "Borrador",
-    "@toolEraser": {
-      "description": "Tool name for eraser drawing tool"
-    },
-    "unableToDisplayEvaluation": "No se puede mostrar el resultado de la evaluación",
-    "@unableToDisplayEvaluation": {
-      "description": "Fallback message when evaluation JSON cannot be parsed"
-    },
-    "micPermissionDenied": "Acceso al micrófono denegado. Actívalo en Ajustes para usar la entrada de voz.",
-    "@micPermissionDenied": {
-      "description": "Snackbar message when microphone permission is denied"
-    },
-    "focusTimerLabel": "(Enfoque)",
-    "@focusTimerLabel": {
-      "description": "Label appended to subject name in focus timer title"
-    },
-    "voiceListeningHint": "Escuchando. Hable ahora.",
-    "@voiceListeningHint": {
-      "description": "Semantics label for voice bar when actively listening"
-    },
-    "boldText": "Texto en negrita",
-    "@boldText": {
-      "description": "Accessibility setting: bold font weight toggle label"
-    },
-    "boldTextDescription": "Usar fuente en negrita para el texto en toda la aplicación",
-    "@boldTextDescription": {
-      "description": "Description for bold text accessibility setting"
-    },
-    "voiceInputNotAvailable": "Entrada de voz no disponible",
-    "@voiceInputNotAvailable": {
-      "description": "Tooltip for voice input button when speech recognition is unavailable"
-    },
-    "microphonePermissionRequired": "Permiso de micrófono requerido",
-    "@microphonePermissionRequired": {
-      "description": "Dialog title when microphone permission is needed"
-    },
-    "pageIndicator": "{current} / {total}",
-    "@pageIndicator": {
-      "description": "Indicador de número de página que muestra la página actual del total",
-      "placeholders": {
-        "current": {
-          "type": "int"
-        },
-        "total": {
-          "type": "int"
-        }
-      }
-    },
-    "showOnboardingTour": "Mostrar tour de introducción",
-    "@showOnboardingTour": {
-      "description": "Opción de configuración para volver a mostrar el tour de introducción"
-    },
-    "saveOnly": "Solo guardar",
-    "@saveOnly": {
-      "description": "Button label to save content without AI processing"
-    },
-    "saveAndAddAnother": "Guardar y agregar otro",
-    "@saveAndAddAnother": {
-      "description": "Checkbox label to save and reopen the create dialog for another question"
-    },
-    "proceedAnyway": "Continuar de todos modos",
-    "@proceedAnyway": {
-      "description": "Button label to proceed despite a warning"
-    },
-    "modelCapabilityWarningTitle": "Aviso de capacidad del modelo",
-    "@modelCapabilityWarningTitle": {
-      "description": "Dialog title when model may not support image/audio content"
-    },
-    "modelCapabilityWarningBody": "Es posible que su modelo seleccionado no admita el análisis de imágenes o audio. ¿Continuar de todos modos?",
-    "@modelCapabilityWarningBody": {
-      "description": "Dialog body warning about model capability for image/audio"
-    },
-    "ocrEngineMode": "Modo del motor OCR",
-    "@ocrEngineMode": {
-      "description": "Settings title for choosing the OCR engine strategy"
-    },
-    "ocrEngineModeDescription": "Cómo se procesan las imágenes y PDF escaneados. Rápido usa OCR en el dispositivo (sin conexión, instantáneo). Preciso usa el modelo de IA. Híbrido usa primero el OCR en el dispositivo y recurre a la IA solo cuando la confianza es baja.",
-    "@ocrEngineModeDescription": {
-      "description": "Settings description explaining the OCR mode options"
-    },
-    "ocrModeFast": "Rápido (en dispositivo)",
-    "@ocrModeFast": {
-      "description": "Label for Fast OCR mode"
-    },
-    "ocrModeAccurate": "Preciso (IA)",
-    "@ocrModeAccurate": {
-      "description": "Label for Accurate OCR mode"
-    },
-    "ocrModeHybrid": "Híbrido (recomendado)",
-    "@ocrModeHybrid": {
-      "description": "Label for Hybrid OCR mode"
-    },
-    "processingElapsed": "Procesando... {seconds}s transcurridos",
-    "@processingElapsed": {
-      "description": "Elapsed time during processing",
-      "placeholders": {
-        "seconds": {
-          "type": "int"
-        }
-      }
-    },
-    "progressStageLabel": "Etapa {current} de {total}",
-    "@progressStageLabel": {
-      "description": "Progress stage counter label",
-      "placeholders": {
-        "current": {
-          "type": "int"
-        },
-        "total": {
-          "type": "int"
-        }
-      }
-    },
-    "practiceAllQuestions": "Practicar todas las preguntas",
-    "@practiceAllQuestions": {
-      "description": "Button label to practice all questions from a source"
-    },
-    "noQuestionsToPractice": "Sin preguntas para practicar",
-    "@noQuestionsToPractice": {
-      "description": "Disabled button hint when no questions are available"
-    },
-    "questionsWithoutTopicWarning": "Estas preguntas no están vinculadas a ningún tema. Use el clasificador de temas o edite el tema de la fuente para habilitar la práctica específica de temas.",
-    "@questionsWithoutTopicWarning": {
-      "description": "Warning when generated questions have no topic assigned"
-    },
-    "keepOldQuestionsLabel": "Conservar preguntas antiguas",
-    "@keepOldQuestionsLabel": {
-      "description": "Checkbox label to keep old questions during reprocess"
-    },
-    "keepOldQuestionsHint": "Las preguntas antiguas se conservarán junto con las nuevas",
-    "@keepOldQuestionsHint": {
-      "description": "Hint text for keep old questions checkbox"
-    },
-    "postUploadGuidance": "¡Ahora puede practicar las preguntas generadas en la pestaña de Práctica!",
-    "@postUploadGuidance": {
-      "description": "Guidance message shown after successful upload"
-    },
-    "uploadInProgressTitle": "Subida en progreso",
-    "@uploadInProgressTitle": {
-      "description": "Dialog title when user tries to navigate away during upload"
-    },
-    "uploadInProgressBody": "Hay una subida en progreso. ¿Cancelar y volver atrás?",
-    "@uploadInProgressBody": {
-      "description": "Dialog body when user tries to navigate away during upload"
-    },
-    "selected": "seleccionado(s)",
-    "@selected": {
-      "description": "Label indicating items are selected"
-    },
-    "syllabusUploadToggle": "Subir como plan de estudios",
-    "@syllabusUploadToggle": {
-      "description": "Checkbox label to upload content as a syllabus"
-    },
-    "syllabusUploadToggleHint": "Marca esta carga como un plan de estudios para la generación estructurada de temas",
-    "@syllabusUploadToggleHint": {
-      "description": "Hint text for syllabus upload checkbox"
-    },
-    "backupProvider": "Proveedor de respaldo",
-    "@backupProvider": {
-      "description": "Section title for backup AI provider configuration"
-    },
-    "backupProviderDescription": "Proveedor de IA secundario opcional para conmutación por error",
-    "@backupProviderDescription": {
-      "description": "Description text for backup provider"
-    },
-    "backupApiKey": "Clave API de respaldo",
-    "@backupApiKey": {
-      "description": "Label for backup API key field"
-    },
-    "backupApiKeyDescription": "Clave API para el proveedor de respaldo",
-    "@backupApiKeyDescription": {
-      "description": "Description text for backup API key"
-    },
-    "backupBaseUrl": "URL base de respaldo",
-    "@backupBaseUrl": {
-      "description": "Label for backup API base URL field"
-    },
-    "backupModel": "Modelo de respaldo",
-    "@backupModel": {
-      "description": "Label for backup AI model field"
-    },
-    "backupModelHint": "p. ej., gpt-4o-mini",
-    "@backupModelHint": {
-      "description": "Hint text for backup model input"
-    },
-    "backupModelDescription": "ID del modelo para el proveedor de respaldo",
-    "@backupModelDescription": {
-      "description": "Description text for backup model"
-    },
-    "providerTimedOut": "{providerName} superó el tiempo de espera. Intente de nuevo.",
-    "@providerTimedOut": {
-      "description": "Error message when provider times out",
-      "placeholders": {
-        "providerName": {
-          "type": "String"
-        }
-      }
-    },
-    "providerConnectionFailed": "Conexión a {providerName} fallida. Verifique su red y clave API.",
-    "@providerConnectionFailed": {
-      "description": "Error message when provider connection fails",
-      "placeholders": {
-        "providerName": {
-          "type": "String"
-        }
-      }
-    },
-    "responseInterrupted": "Respuesta interrumpida. Intente de nuevo.",
-    "@responseInterrupted": {
-      "description": "Error message when response is interrupted"
-    },
-    "whatIsApiKey": "¿Qué es una clave API?",
-    "@whatIsApiKey": {
-      "description": "Expandable section title in onboarding asking what an API key is"
-    },
-    "whatIsApiKeyDescription": "Una clave API permite a StudyKing usar servicios de IA como generar preguntas y tutoría. Puede obtener una gratis de proveedores como OpenRouter u OpenAI, o ejecutar un modelo local con Ollama.",
-    "@whatIsApiKeyDescription": {
-      "description": "Explanation of what an API key is for onboarding"
-    },
-    "statsAppearAfterLearning": "¡Verás tus estadísticas aquí una vez que empieces a aprender!",
-    "@statsAppearAfterLearning": {
-      "description": "Placeholder shown in empty dashboard cards for first-time users"
-    },
-    "topicsCreatedTitle": "Temas creados",
-    "@topicsCreatedTitle": {
-      "description": "Dialog title showing auto-created topics"
-    },
-    "topicsCreatedDescription": "Los temas se crearon automáticamente según nuestro plan de estudios estándar. Puede revisarlos y editarlos en cualquier momento.",
-    "@topicsCreatedDescription": {
-      "description": "Dialog description for auto-created topics"
-    },
-    "reviewAndEdit": "Revisar y editar",
-    "@reviewAndEdit": {
-      "description": "Button label to review and edit auto-created topics"
-    },
-    "topicSubtopicsCount": "{count} subtemas",
-    "@topicSubtopicsCount": {
-      "description": "Label showing count of subtopics for a topic",
-      "placeholders": {
-        "count": {
-          "type": "int"
-        }
-      }
-    },
-    "apiKeyRequiredForUploadTitle": "Clave API requerida",
-    "@apiKeyRequiredForUploadTitle": {
-      "description": "Dialog title when API key is needed for upload"
-    },
-    "apiKeyRequiredForUpload": "Necesitará configurar una clave API primero para cargar y procesar contenido. ¿Desea configurarla ahora?",
-    "@apiKeyRequiredForUpload": {
-      "description": "Dialog message when user tries to upload without API key"
-    },
-    "configureApiKey": "Configurar clave API",
-    "@configureApiKey": {
-      "description": "Button label to go to API configuration"
-    },
-    "maybeLater": "Quizás después",
-    "@maybeLater": {
-      "description": "Button label to postpone an action"
-    },
-    "recommended": "Recomendado",
-    "@recommended": {
-      "description": "Badge label for recommended option"
-    },
-    "openRouterSetupGuide": "Visite openrouter.ai/keys → Cree una cuenta → Copie la clave API → Péguela aquí",
-    "@openRouterSetupGuide": {
-      "description": "Setup guide for OpenRouter API key"
-    },
-    "ollamaSetupGuide": "Descargue Ollama de ollama.ai → Ejecútelo localmente → Use la URL predeterminada",
-    "@ollamaSetupGuide": {
-      "description": "Setup guide for Ollama"
-    },
-    "openAiSetupGuide": "Visite platform.openai.com/api-keys → Cree una nueva clave → Cópiela aquí",
-    "@openAiSetupGuide": {
-      "description": "Setup guide for OpenAI API key"
-    },
-    "firstPracticeBanner": "¿Es la primera vez que practicas? ¡Practica Rápida es un excelente lugar para comenzar!",
-    "@firstPracticeBanner": {
-      "description": "Hint banner shown on practice screen for new users"
-    },
-    "recommendedForBeginners": "Recomendado para principiantes",
-    "@recommendedForBeginners": {
-      "description": "Badge text for beginner-friendly options"
-    },
-    "letsCreatePlanTitle": "¡Creemos tu plan de estudio!",
-    "@letsCreatePlanTitle": {
-      "description": "Welcome card title on planner for first-time visitors"
-    },
-    "letsCreatePlanDesc": "Dime qué quieres aprender y por cuánto tiempo. Crearé un plan personalizado.",
-    "@letsCreatePlanDesc": {
-      "description": "Welcome card description on planner"
-    },
-    "quickPlan": "Plan rápido",
-    "@quickPlan": {
-      "description": "Button to auto-generate a study plan with defaults"
-    },
-    "startPracticing": "Comenzar a practicar",
-    "@startPracticing": {
-      "description": "Checklist item label for taking a practice quiz"
-    },
-    "setupCompleteTitle": "¡Gran trabajo de configuración!",
-    "@setupCompleteTitle": {
-      "description": "Celebration title when checklist completes"
-    },
-    "setupCompleteDesc": "Estás listo para empezar a aprender. Esto es lo que puedes hacer a continuación:",
-    "@setupCompleteDesc": {
-      "description": "Celebration description when checklist completes"
-    },
-    "suggestedNextActions": "Acciones sugeridas",
-    "@suggestedNextActions": {
-      "description": "Label for suggested next actions after setup"
-    },
-    "providerSetupGuide": "Cómo comenzar con {providerName}:",
-    "@providerSetupGuide": {
-      "description": "Provider-specific setup guide header",
-      "placeholders": {
-        "providerName": {
-          "type": "String"
-        }
-      }
-    },
-    "curriculumBasedTopics": "Estos temas se basan en nuestro plan de estudios estándar. Puedes editarlos en cualquier momento.",
-    "@curriculumBasedTopics": {
-      "description": "Hint text shown with auto-created topics"
-    },
-    "pleaseWait": "Espera un momento…",
-    "@pleaseWait": {
-      "description": "Transient indicator shown when a message was rate-limited"
-    },
-    "difficultyRandomDistribution": "Las preguntas se distribuirán aleatoriamente por dificultad",
-    "@difficultyRandomDistribution": {
-      "description": "Hint shown when no difficulty counts are specified for exam"
-    },
-    "questionsRemainingCount": "Restantes: {count}",
-    "@questionsRemainingCount": {
-      "description": "Count of questions still needing difficulty assignment",
-      "placeholders": {
-        "count": {
-          "type": "String"
-        }
-      }
-    },
-    "profileDeleted": "Perfil eliminado exitosamente",
-    "@profileDeleted": {
-      "description": "Snackbar message after profile deletion"
-    },
-    "restoreBackupPassword": "Contraseña de la copia de seguridad",
-    "backupEncryptionPassword": "Contraseña de cifrado (opcional)",
-    "@backupEncryptionPassword": {
-      "description": "Label for optional encryption password field in backup dialog"
-    },
-    "backupEncryptionPasswordHint": "Dejar vacío sin cifrado",
-    "@backupEncryptionPasswordHint": {
-      "description": "Hint text for encryption password field"
-    },
-    "practiceTheseTopics": "Practicar estos temas",
-    "@practiceTheseTopics": {
-      "description": "Button label in lesson summary to practice lesson topics in study hub"
-    },
-    "practiceLessonBlocks": "Repasar bloques de lección",
-    "@practiceLessonBlocks": {
-      "description": "Button label in lesson summary to replay lesson blocks as quiz questions"
-    },
-    "tutorInitFailedGeneric": "Error al iniciar el tutor. Verifique su configuración de API en Ajustes e intente de nuevo.",
-    "@tutorInitFailedGeneric": {
-      "description": "Generic error message when tutor initialization fails (no error details exposed to user)"
-    },
-    "mentorInitFailedGeneric": "Error al iniciar el mentor. Verifique su configuración de API en Ajustes e intente de nuevo.",
-    "@mentorInitFailedGeneric": {
-      "description": "Generic error message when mentor initialization fails (no error details exposed to user)"
-    },
-    "tagline": "Compañero de aprendizaje con IA",
-    "@tagline": {
-      "description": "Tagline shown on splash screen"
-    },
-    "preparingTutorLesson": "Preparando tu lección...",
-    "@preparingTutorLesson": {
-      "description": "Loading message shown while tutor initializes"
-    },
+    }
+  },
+  "profileDeleted": "Perfil eliminado exitosamente",
+  "@profileDeleted": {
+    "description": "Snackbar message after profile deletion"
+  },
+  "restoreBackupPassword": "Contraseña de la copia de seguridad",
+  "backupEncryptionPassword": "Contraseña de cifrado (opcional)",
+  "@backupEncryptionPassword": {
+    "description": "Label for optional encryption password field in backup dialog"
+  },
+  "backupEncryptionPasswordHint": "Dejar vacío sin cifrado",
+  "@backupEncryptionPasswordHint": {
+    "description": "Hint text for encryption password field"
+  },
+  "practiceTheseTopics": "Practicar estos temas",
+  "@practiceTheseTopics": {
+    "description": "Button label in lesson summary to practice lesson topics in study hub"
+  },
+  "practiceLessonBlocks": "Repasar bloques de lección",
+  "@practiceLessonBlocks": {
+    "description": "Button label in lesson summary to replay lesson blocks as quiz questions"
+  },
+  "tutorInitFailedGeneric": "Error al iniciar el tutor. Verifique su configuración de API en Ajustes e intente de nuevo.",
+  "@tutorInitFailedGeneric": {
+    "description": "Generic error message when tutor initialization fails (no error details exposed to user)"
+  },
+  "mentorInitFailedGeneric": "Error al iniciar el mentor. Verifique su configuración de API en Ajustes e intente de nuevo.",
+  "@mentorInitFailedGeneric": {
+    "description": "Generic error message when mentor initialization fails (no error details exposed to user)"
+  },
+  "tagline": "Compañero de aprendizaje con IA",
+  "@tagline": {
+    "description": "Tagline shown on splash screen"
+  },
+  "preparingTutorLesson": "Preparando tu lección...",
+  "@preparingTutorLesson": {
+    "description": "Loading message shown while tutor initializes"
+  },
 
-    "mentorStartPracticing": "¡Empieza una sesión de práctica para ver tus estadísticas!",
-    "@mentorStartPracticing": {
-      "description": "Mentor suggestion action for new users with no practice data"
-    },
-    "mentorNoPracticeData": "Aún no hay datos de práctica? ¡empieza a practicar para desbloquear información personalizada!",
-    "@mentorNoPracticeData": {
-      "description": "Mentor onboarding message shown when user has no practice attempts"
-    },
-    "mentorNoPracticeDataShort": "Aún no hay datos de práctica.",
-    "@mentorNoPracticeDataShort": {
-      "description": "Short label for accuracy section when user has no practice data"
-    },
-    "mentorHelpTitle": "Lo que puedo hacer",
-    "@mentorHelpTitle": {
-      "description": "Title for the mentor capabilities help dialog"
-    },
-    "mentorCapabilitiesIntro": "Soy tu asistente académico IA. Esto es en lo que puedo ayudarte:",
-    "@mentorCapabilitiesIntro": {
-      "description": "Intro text for the mentor help capabilities dialog"
-    },
-    "mentorCapabilityProgress": "Revisar su progreso de estudio y precisión",
-    "@mentorCapabilityProgress": {
-      "description": "Mentor capability: progress review"
-    },
-    "mentorCapabilitySchedule": "Programar y reprogramar lecciones",
-    "@mentorCapabilitySchedule": {
-      "description": "Mentor capability: scheduling"
-    },
-    "mentorCapabilityPlan": "Crear planes de estudio y hojas de ruta a largo plazo",
-    "@mentorCapabilityPlan": {
-      "description": "Mentor capability: study planning"
-    },
-    "mentorCapabilityMotivate": "Mantenerte motivado y encaminado",
-    "@mentorCapabilityMotivate": {
-      "description": "Mentor capability: motivation"
-    },
-    "mentorCapabilityTopics": "Ayudarle a decidir qué estudiar a continuación",
-    "@mentorCapabilityTopics": {
-      "description": "Mentor capability: topic decisions"
-    },
-    "mentorCapabilityNudge": "Enviar recordatorios y controles de bienestar",
-    "@mentorCapabilityNudge": {
-      "description": "Mentor capability: reminders and nudges"
-    },
-    "mentorCapabilityProgressShort": "Ver progreso",
-    "@mentorCapabilityProgressShort": {
-      "description": "Short label for progress chip in mentor empty state"
-    },
-    "mentorHelpScheduleHint": "Ayúdame a programar una sesión de estudio",
-    "@mentorHelpScheduleHint": {
-      "description": "Pre-filled text shown when user taps Schedule chip in mentor empty state"
-    },
-    "mentorHelpTopicsHint": "¿Qué debería estudiar a continuación?",
-    "@mentorHelpTopicsHint": {
-      "description": "Pre-filled text shown when user taps Topics chip in mentor empty state"
-    },
+  "mentorStartPracticing": "¡Empieza una sesión de práctica para ver tus estadísticas!",
+  "@mentorStartPracticing": {
+    "description": "Mentor suggestion action for new users with no practice data"
+  },
+  "mentorNoPracticeData": "Aún no hay datos de práctica? ¡empieza a practicar para desbloquear información personalizada!",
+  "@mentorNoPracticeData": {
+    "description": "Mentor onboarding message shown when user has no practice attempts"
+  },
+  "mentorNoPracticeDataShort": "Aún no hay datos de práctica.",
+  "@mentorNoPracticeDataShort": {
+    "description": "Short label for accuracy section when user has no practice data"
+  },
+  "mentorHelpTitle": "Lo que puedo hacer",
+  "@mentorHelpTitle": {
+    "description": "Title for the mentor capabilities help dialog"
+  },
+  "mentorCapabilitiesIntro": "Soy tu asistente académico IA. Esto es en lo que puedo ayudarte:",
+  "@mentorCapabilitiesIntro": {
+    "description": "Intro text for the mentor help capabilities dialog"
+  },
+  "mentorCapabilityProgress": "Revisar su progreso de estudio y precisión",
+  "@mentorCapabilityProgress": {
+    "description": "Mentor capability: progress review"
+  },
+  "mentorCapabilitySchedule": "Programar y reprogramar lecciones",
+  "@mentorCapabilitySchedule": {
+    "description": "Mentor capability: scheduling"
+  },
+  "mentorCapabilityPlan": "Crear planes de estudio y hojas de ruta a largo plazo",
+  "@mentorCapabilityPlan": {
+    "description": "Mentor capability: study planning"
+  },
+  "mentorCapabilityMotivate": "Mantenerte motivado y encaminado",
+  "@mentorCapabilityMotivate": {
+    "description": "Mentor capability: motivation"
+  },
+  "mentorCapabilityTopics": "Ayudarle a decidir qué estudiar a continuación",
+  "@mentorCapabilityTopics": {
+    "description": "Mentor capability: topic decisions"
+  },
+  "mentorCapabilityNudge": "Enviar recordatorios y controles de bienestar",
+  "@mentorCapabilityNudge": {
+    "description": "Mentor capability: reminders and nudges"
+  },
+  "mentorCapabilityProgressShort": "Ver progreso",
+  "@mentorCapabilityProgressShort": {
+    "description": "Short label for progress chip in mentor empty state"
+  },
+  "mentorHelpScheduleHint": "Ayúdame a programar una sesión de estudio",
+  "@mentorHelpScheduleHint": {
+    "description": "Pre-filled text shown when user taps Schedule chip in mentor empty state"
+  },
+  "mentorHelpTopicsHint": "¿Qué debería estudiar a continuación?",
+  "@mentorHelpTopicsHint": {
+    "description": "Pre-filled text shown when user taps Topics chip in mentor empty state"
+  },
   "srSectionTitle": "Repetición espaciada",
   "@srSectionTitle": {
     "description": "Section title for Spaced Repetition settings"
