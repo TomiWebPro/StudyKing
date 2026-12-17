@@ -40,6 +40,7 @@ class FakeLlmTaskManager extends LlmTaskManager {
     String? taskType,
     String? sessionId,
     String? sourceId,
+    String? parentTaskId,
   }) {
     final id = 'task_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
     _tasks.add(LlmTask(

@@ -44,26 +44,34 @@ class LlmTaskService {
     return tasks;
   }
 
-  /// Tasks whose spend counts toward portal totals (#889). Aggregated
-  /// parent tasks (agent turns and idle prep runs) carry the sum of their
-  /// per-call child tasks, which remain in [LlmTaskManager.tasks]; counting
-  /// both would double-count the same physical spend. Parents keep their
-  /// summed tokens for per-task display but are excluded here.
+  /// Tasks whose spend counts toward portal totals (#889/#2780). Every
+  /// spend has exactly one owner: a task that was rolled into a parent is
+  /// excluded while that parent exists (the parent carries the total,
+  /// including spend from children the task cap already evicted), while a
+  /// parent-less task - a leaf, an owner whose parent was evicted, or an
+  /// aggregated parent - is counted once.
   List<LlmTask> get _tasksCountedInTotals {
-    final aggregateIds = _aggregatedParentIds(_manager.tasks);
-    return _manager.tasks
-        .where((t) => !aggregateIds.contains(t.id))
-        .toList();
-  }
-
-  static Set<String> _aggregatedParentIds(List<LlmTask> tasks) {
-    final ids = <String>{};
-    for (final task in tasks) {
-      if (task.isAggregatedParent || _isLegacyAggregatedParent(task, tasks)) {
-        ids.add(task.id);
+    final tasks = _manager.tasks;
+    final ids = {for (final t in tasks) t.id};
+    final explicitParentIds = <String>{
+      for (final t in tasks)
+        if (t.parentTaskId != null && ids.contains(t.parentTaskId))
+          t.parentTaskId!,
+    };
+    return tasks.where((t) {
+      final parentId = t.parentTaskId;
+      if (parentId != null && explicitParentIds.contains(parentId)) {
+        return false; // owned by a live parent
       }
-    }
-    return ids;
+      // Legacy parents (persisted before parent links existed) are still
+      // recognised by the heuristic: their unlinked children are counted
+      // instead of the parent, so they are not excluded twice.
+      if (!explicitParentIds.contains(t.id) &&
+          _isLegacyAggregatedParent(t, tasks)) {
+        return false;
+      }
+      return true;
+    }).toList();
   }
 
   /// Heuristic for parents persisted before the [LlmTask.isAggregatedParent]
@@ -155,14 +163,11 @@ class LlmTaskService {
     _manager.completeTask(taskId, tokensUsed: tokensUsed, estimatedCost: estimatedCost);
   }
 
-  /// Completes a parent task whose totals aggregate its per-call children
-  /// and flags it so portal totals count the children once (#889).
-  void completeAggregatedTask(String taskId, {int tokensUsed = 0, double estimatedCost = 0.0}) {
-    _manager.completeAggregatedTask(
-      taskId,
-      tokensUsed: tokensUsed,
-      estimatedCost: estimatedCost,
-    );
+  /// Completes a parent task whose spend was already rolled up from its
+  /// children and flags it as the owner so portal totals count it once
+  /// (#889/#2780).
+  void completeAggregatedTask(String taskId) {
+    _manager.completeAggregatedTask(taskId);
   }
 
   void failTask(String taskId, String error) => _manager.failTask(taskId, error);
