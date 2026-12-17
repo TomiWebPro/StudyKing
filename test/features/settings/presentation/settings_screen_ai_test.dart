@@ -91,6 +91,61 @@ void main() {
       expect(find.byType(TextButton), findsWidgets);
     });
 
+    testWidgets('401 from the models endpoint shows an error with Retry', (tester) async {
+      HttpOverrides.global = FakeSettingsHttpOverride(
+        responseStatusCode: 401,
+        responseBody: 'Unauthorized',
+      );
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Unable to load models. Please try again.'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets('Retry after a failed model load recovers the list', (tester) async {
+      HttpOverrides.global = SequenceSettingsHttpOverride([
+        const MapEntry(401, 'Unauthorized'),
+        MapEntry(
+          200,
+          jsonEncode({
+            'data': [
+              {'id': 'recovered/model', 'name': 'Recovered Model'},
+            ],
+          }),
+        ),
+      ]);
+      addTearDown(() => HttpOverrides.global = null);
+
+      await pumpWithSettings(tester, apiKey: 'sk-test-key');
+
+      await scrollToWidget(tester, find.text('AI Model'));
+      await tester.tap(find.text('AI Model'));
+      await tester.pumpAndSettle();
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Retry'), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Recovered Model'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+    });
+
     testWidgets('shows timeout error message after network timeout', (tester) async {
       HttpOverrides.global = TimeoutSettingsHttpOverride();
       addTearDown(() => HttpOverrides.global = null);

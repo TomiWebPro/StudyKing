@@ -715,3 +715,21 @@ class TimeoutSettingsHttpOverride extends HttpOverrides {
   HttpClient createHttpClient(SecurityContext? context) =>
       _FakeHttpClient(200, '', hang: true);
 }
+
+/// Serves [responses] in order, one per created [HttpClient], repeating the
+/// last response once exhausted. Useful for testing retry flows where the
+/// first request fails and the next one must succeed.
+class SequenceSettingsHttpOverride extends HttpOverrides {
+  SequenceSettingsHttpOverride(this.responses);
+
+  final List<MapEntry<int, String>> responses;
+  int _next = 0;
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    final index = _next < responses.length ? _next : responses.length - 1;
+    final response = responses[index];
+    _next++;
+    return _FakeHttpClient(response.key, response.value);
+  }
+}
