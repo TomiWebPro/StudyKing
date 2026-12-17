@@ -53,9 +53,12 @@ class PracticeDataService {
     if (questions.isEmpty) return {};
     final topicMap = <String, String>{};
     for (final q in questions) {
-      if (q.topicId.isNotEmpty && (q.topic?.isNotEmpty == true)) {
-        topicMap.putIfAbsent(q.topicId, () => q.topic!);
-      }
+      if (q.topicId.isEmpty) continue;
+      // `Question.topic` is a denormalized display name that ingestion and
+      // the question bank never populate; only `topicId` is guaranteed.
+      // Fall back to the id so an ingested bank still lists topics (#2444).
+      final label = q.topic?.isNotEmpty == true ? q.topic! : q.topicId;
+      topicMap.putIfAbsent(q.topicId, () => label);
     }
     return topicMap;
   }

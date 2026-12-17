@@ -17,6 +17,12 @@ class _FixedClock implements Clock {
 }
 
 class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
+  // Fixed "today" (2024-06-03) so the inherited real
+  // getConsecutiveLowAdherenceDays calendar-day logic runs against
+  // the 2024-06-01..03 fixtures below instead of a stale copy.
+  _FakePlanAdherenceRepository({DateTime? fixedNow})
+      : super(clock: _FixedClock(fixedNow ?? DateTime(2024, 6, 3)));
+
   final Map<String, PlanAdherenceModel> _storage = {};
 
   @override
@@ -73,23 +79,6 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
     if (metrics.isEmpty) return Result.success(0.0);
     return Result.success(metrics.fold<double>(0.0, (sum, m) => sum + m.adherenceScore) /
         metrics.length);
-  }
-
-  @override
-  Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId,
-      {double threshold = 0.5}) async {
-    final result = await getByStudent(studentId);
-    if (result.isFailure) return Result.success(0);
-    final metrics = result.data!;
-    int consecutive = 0;
-    for (final metric in metrics) {
-      if (metric.adherenceScore < threshold) {
-        consecutive++;
-      } else {
-        break;
-      }
-    }
-    return Result.success(consecutive);
   }
 
   @override
@@ -273,33 +262,150 @@ void main() {
 
     group('getConsecutiveLowAdherenceDays', () {
       test('counts consecutive low adherence days', () async {
+        final today = DateTime(2024, 6, 3);
         await repository.create(createTestAdherence(
-          id: 'a1', studentId: 's1', date: DateTime(2024, 6, 3),
+          id: 'a1', studentId: 's1', date: today,
           adherenceScore: 0.3));
         await repository.create(createTestAdherence(
-          id: 'a2', studentId: 's1', date: DateTime(2024, 6, 2),
+          id: 'a2', studentId: 's1',
+          date: DateTime(today.year, today.month, today.day - 1),
           adherenceScore: 0.4));
         await repository.create(createTestAdherence(
-          id: 'a3', studentId: 's1', date: DateTime(2024, 6, 1),
+          id: 'a3', studentId: 's1',
+          date: DateTime(today.year, today.month, today.day - 2),
           adherenceScore: 0.9));
         expect(
           (await repository.getConsecutiveLowAdherenceDays('s1')).data, 2);
       });
 
       test('stops counting at first non-low day', () async {
+        final today = DateTime(2024, 6, 3);
         await repository.create(createTestAdherence(
-          id: 'a1', studentId: 's1', date: DateTime(2024, 6, 3),
+          id: 'a1', studentId: 's1', date: today,
           adherenceScore: 0.9));
         await repository.create(createTestAdherence(
-          id: 'a2', studentId: 's1', date: DateTime(2024, 6, 2),
+          id: 'a2', studentId: 's1',
+          date: DateTime(today.year, today.month, today.day - 1),
           adherenceScore: 0.3));
         expect(
           (await repository.getConsecutiveLowAdherenceDays('s1')).data, 0);
       });
 
+      test('counts several same-day records as one day', () async {
+        final today = DateTime(2024, 6, 3);
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1',
+          date: DateTime(today.year, today.month, today.day, 9, 0),
+          adherenceScore: 0.2));
+        await repository.create(createTestAdherence(
+          id: 'a2', studentId: 's1',
+          date: DateTime(today.year, today.month, today.day, 14, 0),
+          adherenceScore: 0.1));
+        await repository.create(createTestAdherence(
+          id: 'a3', studentId: 's1',
+          date: DateTime(today.year, today.month, today.day, 20, 0),
+          adherenceScore: 0.3));
+        expect(
+          (await repository.getConsecutiveLowAdherenceDays('s1')).data, 1);
+      });
+
+      test('low days separated by a gap do not chain', () async {
+        final today = DateTime(2024, 6, 3);
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', date: today,
+          adherenceScore: 0.2));
+        await repository.create(createTestAdherence(
+          id: 'a2', studentId: 's1',
+          date: DateTime(today.year, today.month, today.day - 10),
+          adherenceScore: 0.1));
+        expect(
+          (await repository.getConsecutiveLowAdherenceDays('s1')).data, 1);
+      });
+
+      test('stale low records with no recent activity return 0', () async {
+        final today = DateTime(2024, 6, 3);
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1',
+          date: DateTime(today.year, today.month, today.day - 5),
+          adherenceScore: 0.1));
+        expect(
+          (await repository.getConsecutiveLowAdherenceDays('s1')).data, 0);
+      });
+
+      test('a high day breaks the run', () async {
+        final today = DateTime(2024, 6, 3);
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', date: today,
+          adherenceScore: 0.2));
+        await repository.create(createTestAdherence(
+          id: 'a2', studentId: 's1',
+          date: DateTime(today.year, today.month, today.day - 1),
+          adherenceScore: 0.9));
+        await repository.create(createTestAdherence(
+          id: 'a3', studentId: 's1',
+          date: DateTime(today.year, today.month, today.day - 2),
+          adherenceScore: 0.1));
+        expect(
+          (await repository.getConsecutiveLowAdherenceDays('s1')).data, 1);
+      });
+
       test('returns 0 when no records', () async {
         expect(
           (await repository.getConsecutiveLowAdherenceDays('none')).data, 0);
+      });
+
+      test('three bad sessions on one day count as 1 day', () async {
+        for (final id in ['a1', 'a2', 'a3']) {
+          await repository.create(createTestAdherence(
+            id: id, studentId: 's1', date: DateTime(2024, 6, 3, 9),
+            adherenceScore: 0.2));
+        }
+        await repository.create(createTestAdherence(
+          id: 'a4', studentId: 's1', date: DateTime(2024, 6, 2, 9),
+          adherenceScore: 0.3));
+        // 2 calendar days, not 4 session records.
+        expect(
+          (await repository.getConsecutiveLowAdherenceDays('s1')).data, 2);
+      });
+
+      test('a gap day breaks the chain', () async {
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', date: DateTime(2024, 6, 3),
+          adherenceScore: 0.3));
+        // 2024-06-02 has no record.
+        await repository.create(createTestAdherence(
+          id: 'a2', studentId: 's1', date: DateTime(2024, 6, 1),
+          adherenceScore: 0.2));
+        expect(
+          (await repository.getConsecutiveLowAdherenceDays('s1')).data, 1);
+      });
+
+      test('uses the mean score per calendar day', () async {
+        // Today mean (0.9 + 0.1) / 2 = 0.5, which is not below the
+        // 0.5 threshold, so the streak breaks today despite one very
+        // low session.
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', date: DateTime(2024, 6, 3, 8),
+          adherenceScore: 0.9));
+        await repository.create(createTestAdherence(
+          id: 'a2', studentId: 's1', date: DateTime(2024, 6, 3, 20),
+          adherenceScore: 0.1));
+        await repository.create(createTestAdherence(
+          id: 'a3', studentId: 's1', date: DateTime(2024, 6, 2),
+          adherenceScore: 0.1));
+        expect(
+          (await repository.getConsecutiveLowAdherenceDays('s1')).data, 0);
+      });
+
+      test('stale low days with no record today do not count', () async {
+        await repository.create(createTestAdherence(
+          id: 'a1', studentId: 's1', date: DateTime(2024, 6, 1),
+          adherenceScore: 0.2));
+        await repository.create(createTestAdherence(
+          id: 'a2', studentId: 's1', date: DateTime(2024, 5, 31),
+          adherenceScore: 0.2));
+        expect(
+          (await repository.getConsecutiveLowAdherenceDays('s1')).data, 0);
       });
     });
 
@@ -395,12 +501,14 @@ void main() {
       expect(result.data, 0.0);
     });
 
-    test('getConsecutiveLowAdherenceDays returns 0 when box throws', () async {
+    test('getConsecutiveLowAdherenceDays returns failure when box throws',
+        () async {
       final repo = PlanAdherenceRepository();
       repo.attachBox(_ThrowingAdherenceBox());
       final result = await repo.getConsecutiveLowAdherenceDays('test');
-      expect(result.isSuccess, isTrue);
-      expect(result.data, 0);
+      // Distinguishable from a genuine 0-day streak.
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
     });
 
     test('getToday returns failure when box throws', () async {
@@ -423,6 +531,22 @@ void main() {
           _DeleteFailingAdherenceBox(createTestAdherence(id: 'a1')));
       final result = await repo.deleteByStudent('student-1');
       expect(result.isFailure, isTrue);
+    });
+
+    test('deleteByStudent restores records after a mid-way delete failure',
+        () async {
+      final repo = PlanAdherenceRepository();
+      final box = _PartiallyDeletingAdherenceBox([
+        createTestAdherence(id: 'a1', studentId: 'student-1'),
+        createTestAdherence(id: 'a2', studentId: 'student-1'),
+      ]);
+      repo.attachBox(box);
+
+      final result = await repo.deleteByStudent('student-1');
+
+      expect(result.isFailure, isTrue);
+      // Nothing may be erased: the failed batch is rolled back.
+      expect(box.storedIds, containsAll(['a1', 'a2']));
     });
   });
 
@@ -511,6 +635,21 @@ void main() {
       expect(consecutive.data, 2);
     });
 
+    test('getConsecutiveLowAdherenceDays collapses same-day sessions',
+        () async {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day, 9);
+      final yesterday = DateTime(now.year, now.month, now.day - 1, 9);
+      for (final id in ['c1', 'c2', 'c3']) {
+        await repository.create(createTestAdherence(
+          id: id, studentId: 's1', date: today, adherenceScore: 0.2));
+      }
+      await repository.create(createTestAdherence(
+        id: 'c4', studentId: 's1', date: yesterday, adherenceScore: 0.3));
+      final consecutive = await repository.getConsecutiveLowAdherenceDays('s1');
+      expect(consecutive.data, 2);
+    });
+
     test('getToday returns today record', () async {
       await repository.create(createTestAdherence(id: 'td1', studentId: 's1', date: DateTime.now()));
       final today = await repository.getToday('s1');
@@ -577,6 +716,141 @@ void main() {
       expect((await repository.getToday('s1')).data, isNull);
     });
   });
+
+  group('PlanAdherenceRepository.getConsecutiveLowAdherenceDays (Hive-backed, fixed clock)', () {
+    late PlanAdherenceRepository repository;
+
+    setUpAll(() {
+      if (!Hive.isAdapterRegistered(33)) {
+        Hive.registerAdapter(PlanAdherenceModelAdapter());
+      }
+    });
+
+    setUp(() async {
+      final dir = await Directory.systemTemp.createTemp('adherence_streak_test_');
+      Hive.init(dir.path);
+      // 2026-10-25 is the EU fall-back day (25h long in DST-observing
+      // zones). The clock sits just after the transition so every
+      // walk below spans it; calendar construction (not Duration
+      // arithmetic) keeps the dates on the intended calendar days.
+      repository = PlanAdherenceRepository(
+          clock: _FixedClock(DateTime(2026, 10, 26, 12, 0)));
+      await repository.init();
+    });
+
+    tearDown(() async {
+      await repository.box.close();
+      await Hive.deleteBoxFromDisk('plan_adherence');
+    });
+
+    test('three low records on one day return 1', () async {
+      for (var i = 0; i < 3; i++) {
+        await repository.create(createTestAdherence(
+          id: 'same-day-$i', studentId: 's1',
+          date: DateTime(2026, 10, 26, 9 + i * 4, 0),
+          adherenceScore: 0.2));
+      }
+      final result = await repository.getConsecutiveLowAdherenceDays('s1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 1);
+    });
+
+    test('counts consecutive low days across a fall-back transition',
+        () async {
+      await repository.create(createTestAdherence(
+        id: 'd26', studentId: 's1', date: DateTime(2026, 10, 26, 10, 0),
+        adherenceScore: 0.2));
+      await repository.create(createTestAdherence(
+        id: 'd25', studentId: 's1', date: DateTime(2026, 10, 25, 10, 0),
+        adherenceScore: 0.3));
+      await repository.create(createTestAdherence(
+        id: 'd24', studentId: 's1', date: DateTime(2026, 10, 24, 10, 0),
+        adherenceScore: 0.1));
+      final result = await repository.getConsecutiveLowAdherenceDays('s1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 3);
+    });
+
+    test('low days separated by a 10-day gap do not return 2', () async {
+      await repository.create(createTestAdherence(
+        id: 'recent', studentId: 's1', date: DateTime(2026, 10, 26, 10, 0),
+        adherenceScore: 0.2));
+      await repository.create(createTestAdherence(
+        id: 'old', studentId: 's1', date: DateTime(2026, 10, 16, 10, 0),
+        adherenceScore: 0.1));
+      final result = await repository.getConsecutiveLowAdherenceDays('s1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 1);
+    });
+
+    test('a high-adherence day breaks the run', () async {
+      await repository.create(createTestAdherence(
+        id: 'today', studentId: 's1', date: DateTime(2026, 10, 26, 10, 0),
+        adherenceScore: 0.2));
+      await repository.create(createTestAdherence(
+        id: 'yesterday', studentId: 's1', date: DateTime(2026, 10, 25, 10, 0),
+        adherenceScore: 0.9));
+      await repository.create(createTestAdherence(
+        id: 'day-before', studentId: 's1', date: DateTime(2026, 10, 24, 10, 0),
+        adherenceScore: 0.1));
+      final result = await repository.getConsecutiveLowAdherenceDays('s1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 1);
+    });
+
+    test('stale low records with no recent activity return 0', () async {
+      await repository.create(createTestAdherence(
+        id: 'stale', studentId: 's1', date: DateTime(2026, 10, 16, 10, 0),
+        adherenceScore: 0.1));
+      final result = await repository.getConsecutiveLowAdherenceDays('s1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 0);
+    });
+  });
+
+  group('PlanAdherenceRepository.getConsecutiveLowAdherenceDays across spring-forward', () {
+    late PlanAdherenceRepository repository;
+
+    setUpAll(() {
+      if (!Hive.isAdapterRegistered(33)) {
+        Hive.registerAdapter(PlanAdherenceModelAdapter());
+      }
+    });
+
+    setUp(() async {
+      final dir = await Directory.systemTemp.createTemp('adherence_spring_test_');
+      Hive.init(dir.path);
+      // 2026-03-29 is the EU spring-forward day (23h long in
+      // DST-observing zones); the walk below spans the transition.
+      repository = PlanAdherenceRepository(
+          clock: _FixedClock(DateTime(2026, 3, 31, 12, 0)));
+      await repository.init();
+    });
+
+    tearDown(() async {
+      await repository.box.close();
+      await Hive.deleteBoxFromDisk('plan_adherence');
+    });
+
+    test('counts consecutive low days across a spring-forward transition',
+        () async {
+      await repository.create(createTestAdherence(
+        id: 'd31', studentId: 's1', date: DateTime(2026, 3, 31, 10, 0),
+        adherenceScore: 0.2));
+      await repository.create(createTestAdherence(
+        id: 'd30', studentId: 's1', date: DateTime(2026, 3, 30, 10, 0),
+        adherenceScore: 0.3));
+      await repository.create(createTestAdherence(
+        id: 'd29', studentId: 's1', date: DateTime(2026, 3, 29, 10, 0),
+        adherenceScore: 0.1));
+      await repository.create(createTestAdherence(
+        id: 'd28', studentId: 's1', date: DateTime(2026, 3, 28, 10, 0),
+        adherenceScore: 0.9));
+      final result = await repository.getConsecutiveLowAdherenceDays('s1');
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 3);
+    });
+  });
 }
 
 class _ThrowingAdherenceBox implements Box<PlanAdherenceModel> {
@@ -586,7 +860,7 @@ class _ThrowingAdherenceBox implements Box<PlanAdherenceModel> {
   }
 }
 
-/// A box whose reads work but whose [delete] throws, to verify that
+/// A box whose reads work but whose [deleteAll] throws, to verify that
 /// [PlanAdherenceRepository.deleteByStudent] propagates a failed
 /// delete instead of masking it as success.
 class _DeleteFailingAdherenceBox implements Box<PlanAdherenceModel> {
@@ -595,11 +869,41 @@ class _DeleteFailingAdherenceBox implements Box<PlanAdherenceModel> {
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
-    if (invocation.memberName == #delete) {
+    if (invocation.memberName == #deleteAll) {
       throw Exception('Simulated Hive delete error');
     }
     if (invocation.memberName == #values) {
       return <PlanAdherenceModel>[model];
+    }
+    if (invocation.memberName == #isOpen) return true;
+    return null;
+  }
+}
+
+/// A box that deletes the first key of a batch and then throws, simulating a
+/// non-transactional target, plus working reads and restores.
+class _PartiallyDeletingAdherenceBox implements Box<PlanAdherenceModel> {
+  _PartiallyDeletingAdherenceBox(Iterable<PlanAdherenceModel> models)
+      : _storage = {for (final model in models) model.id: model};
+
+  final Map<String, PlanAdherenceModel> _storage;
+
+  Iterable<String> get storedIds => _storage.keys;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    if (invocation.memberName == #isOpen) return true;
+    if (invocation.memberName == #values) return _storage.values;
+    if (invocation.memberName == #deleteAll) {
+      final keys = invocation.positionalArguments.first as Iterable;
+      _storage.remove(keys.first);
+      throw Exception('Simulated partial Hive delete error');
+    }
+    if (invocation.memberName == #put) {
+      final key = invocation.positionalArguments[0] as String;
+      final value = invocation.positionalArguments[1] as PlanAdherenceModel;
+      _storage[key] = value;
+      return Future.value();
     }
     return null;
   }

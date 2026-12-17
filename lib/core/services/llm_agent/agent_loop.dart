@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show min;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
@@ -162,11 +164,21 @@ class AgentLoop {
           toolResult = {'error': e.toString()};
         }
 
-        final resultStr = toolResult is String ? toolResult : jsonEncode(toolResult);
+        var resultStr = _encodeToolResult(toolResult, parsed.toolName);
+        var recordArguments = parsed.toolArguments;
+        if (parsed.toolName == 'switch_provider') {
+          // The new provider's key travels in this tool's arguments. It must
+          // reach the secure credential store via the tool callback, but it
+          // must never be echoed to the (previous) provider's model in the
+          // follow-up turn, so redact it from every recorded copy.
+          resultStr = redactApiKeyValues(resultStr);
+          recordArguments = redactApiKeyValues(recordArguments);
+          redactApiKeyInArgs(toolArgs);
+        }
         messages.add({'role': 'assistant', 'content': jsonEncode({
           'tool_call': parsed.toolName,
           'tool_call_id': toolCallId,
-          'arguments': parsed.toolArguments,
+          'arguments': recordArguments,
         })});
         messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
 
@@ -179,7 +191,9 @@ class AgentLoop {
 
       // Aggregate tokens from LLM-service per-call tasks created during this
       // run, so the agent-turn task carries real token usage instead of 0
-      // (vision next-term §4.2 token transparency).
+      // (vision next-term §4.2 token transparency). The parent is flagged
+      // as aggregated (#889) so portal totals count the children once
+      // instead of parent + children.
       var totalTokens = 0;
       var totalCost = 0.0;
       if (_taskManager != null) {
@@ -190,7 +204,7 @@ class AgentLoop {
         }
       }
 
-      _taskManager?.completeTask(
+      _taskManager?.completeAggregatedTask(
         taskId,
         tokensUsed: totalTokens,
         estimatedCost: totalCost,
@@ -276,48 +290,50 @@ class AgentLoop {
           buffer.write(chunk);
           final current = buffer.toString();
 
-          // Detect the bare `TOOL_CALL:` marker first. A partial marker may
-          // appear before the tool name and ARGUMENTS arrive, so we hold back
-          // any text from the marker onward to avoid leaking tool-call syntax
-          // to the UI.
-          final markerMatch = RegExp(r'TOOL_CALL:').firstMatch(current);
+          // Detect a strict tool-call marker first: line-anchored, outside
+          // fenced/inline code, with an ARGUMENTS object that decodes to a
+          // Map (see [_strictToolCallMatch]). A partial marker may appear
+          // before the tool name and ARGUMENTS arrive, so we hold back any
+          // text from the marker onward to avoid leaking tool-call syntax
+          // to the UI. A TOOL_CALL merely quoted in prose or a code fence
+          // has no strict match here and is streamed as ordinary text.
+          final strict = _strictToolCallMatch(_blankQuotedCode(current));
+          final markerStart = strict.markerStart;
 
-          if (markerMatch != null) {
-            final toolMatch = RegExp(r'TOOL_CALL:\s*(\S+)').firstMatch(current);
-            final argsMatch = toolMatch != null
-                ? RegExp(r'ARGUMENTS:\s*(\{.*\})', dotAll: true).firstMatch(current)
-                : null;
-
-            if (toolMatch != null && argsMatch != null) {
-              // Complete tool call — yield only text before the marker, then
-              // break to execute the tool.
-              final textBeforeTool = current.substring(0, markerMatch.start);
-              final remaining = textBeforeTool.substring(yieldedCount);
-              if (remaining.isNotEmpty) {
-                yield remaining;
-                finalContent += remaining;
-              }
-              yieldedCount = current.length;
-              break;
-            } else {
-              // Partial tool call (marker seen but ARGUMENTS incomplete or no
-              // tool name yet). Yield text up to the marker, hold the rest.
-              final textBeforeMarker = current.substring(0, markerMatch.start);
-              final remaining = textBeforeMarker.substring(yieldedCount);
-              if (remaining.isNotEmpty) {
-                yield remaining;
-                finalContent += remaining;
-              }
-              yieldedCount = markerMatch.start;
-            }
-          } else {
-            // No tool call marker — yield the new text.
-            final remaining = current.substring(yieldedCount);
+          if (markerStart != null) {
+            // Yield only text before the marker. Clamp: a previous chunk
+            // may have yielded a partial-marker prefix (e.g. "TOOL") that
+            // this chunk completes, leaving yieldedCount past the marker
+            // start. min() keeps the slice safe.
+            final textBeforeMarker = current.substring(0, markerStart);
+            final safeYielded = min(yieldedCount, textBeforeMarker.length);
+            final remaining = textBeforeMarker.substring(safeYielded);
             if (remaining.isNotEmpty) {
               yield remaining;
               finalContent += remaining;
             }
-            yieldedCount = current.length;
+            if (strict.parsed != null) {
+              // Complete tool call — break to execute the tool.
+              yieldedCount = current.length;
+              break;
+            }
+            // Partial/invalid tool call (marker seen but ARGUMENTS not yet
+            // a decodable object). Hold text from the marker onward.
+            yieldedCount = markerStart;
+          } else {
+            // No tool call marker — yield the new text, holding back any
+            // trailing slice that could be a split `TOOL_CALL:` prefix so a
+            // partial marker never leaks to the UI (and the next chunk can
+            // complete it without a RangeError).
+            final holdback = _trailingMarkerHoldback(current);
+            final safeEnd = current.length - holdback;
+            final safeYielded = min(yieldedCount, safeEnd);
+            if (safeEnd > safeYielded) {
+              final remaining = current.substring(safeYielded, safeEnd);
+              yield remaining;
+              finalContent += remaining;
+              yieldedCount = safeEnd;
+            }
           }
         }
 
@@ -325,7 +341,19 @@ class AgentLoop {
         final parsed = _parseResponse(response);
 
         if (parsed == null || parsed.toolName.isEmpty) {
-          // No tool call in this turn — streaming is complete.
+          // No tool call in this turn — streaming is complete. Flush any
+          // trailing text withheld by the partial-marker holdback (the stream
+          // is over, so it cannot complete a marker). A partial marker, if
+          // any, stays held back and is never surfaced.
+          final endMarker =
+              _toolCallBareLinePattern.firstMatch(_blankQuotedCode(response));
+          final flushEnd = endMarker?.start ?? response.length;
+          final safeYielded = min(yieldedCount, flushEnd);
+          if (flushEnd > safeYielded) {
+            final tail = response.substring(safeYielded, flushEnd);
+            yield tail;
+            finalContent += tail;
+          }
           break;
         }
 
@@ -380,7 +408,15 @@ class AgentLoop {
           toolResult = {'error': e.toString()};
         }
 
-        final resultStr = toolResult is String ? toolResult : jsonEncode(toolResult);
+        var resultStr = _encodeToolResult(toolResult, parsed.toolName);
+        var recordArguments = parsed.toolArguments;
+        if (parsed.toolName == 'switch_provider') {
+          // Same redaction as [run]: never echo the new provider's key to
+          // the previous provider's model or persist it via [onToolCall].
+          resultStr = redactApiKeyValues(resultStr);
+          recordArguments = redactApiKeyValues(recordArguments);
+          redactApiKeyInArgs(toolArgs);
+        }
         toolCall.result = resultStr;
         toolCalls.add(toolCall);
 
@@ -390,7 +426,7 @@ class AgentLoop {
         messages.add({'role': 'assistant', 'content': jsonEncode({
           'tool_call': parsed.toolName,
           'tool_call_id': toolCallId,
-          'arguments': parsed.toolArguments,
+          'arguments': recordArguments,
         })});
         messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
       }
@@ -402,7 +438,8 @@ class AgentLoop {
 
       // Aggregate tokens from LLM-service per-call tasks created during this
       // run, so the agent-turn task carries real token usage instead of 0
-      // (vision next-term §4.2 token transparency).
+      // (vision next-term §4.2 token transparency). Flagged as aggregated
+      // (#889) so portal totals count the children once.
       var totalTokens = 0;
       var totalCost = 0.0;
       if (_taskManager != null) {
@@ -413,7 +450,7 @@ class AgentLoop {
         }
       }
 
-      _taskManager?.completeTask(
+      _taskManager?.completeAggregatedTask(
         taskId,
         tokensUsed: totalTokens,
         estimatedCost: totalCost,
@@ -423,7 +460,12 @@ class AgentLoop {
       if (_taskManager != null) {
         _taskManager.failTask(taskId, e.toString());
       }
-      yield 'An error occurred during processing.';
+      // Propagate the failure instead of yielding it as assistant text
+      // (issue #2169): callers already handle stream errors and show the
+      // error in the UI, while a yielded error string would be buffered and
+      // persisted as a genuine assistant reply (MentorService writes it to
+      // conversation memory and the session summary).
+      rethrow;
     }
   }
 
@@ -431,6 +473,191 @@ class AgentLoop {
   /// [IdleExecutor] for off-period execution (Vision Next-Term §4.1–§4.2).
   static const String _prepDeferredMessage =
       "I'll prepare this while you're away and have it ready before your next lesson.";
+
+  /// Encodes a tool result for the model observation.
+  ///
+  /// [AgentTool.execute] returns `dynamic` with no JSON-encodability
+  /// contract, so a tool can legitimately produce a value `jsonEncode`
+  /// rejects (e.g. `double.nan`, a `DateTime`, a model object). Encoding
+  /// must never abort the whole turn: the tool's side effects are already
+  /// committed and the model would never receive the observation (#1925).
+  /// Falls back to [Object.toString] and logs instead.
+  String _encodeToolResult(dynamic toolResult, String toolName) {
+    if (toolResult is String) return toolResult;
+    try {
+      return jsonEncode(toolResult);
+    } on JsonUnsupportedObjectError catch (e) {
+      _logger.w(
+        'Tool "$toolName" returned a non-encodable result; '
+        'falling back to toString()',
+        e,
+      );
+      return toolResult.toString();
+    }
+  }
+
+  /// Bare tool-call marker. `chatStream` yields per-SSE-delta content, so a
+  /// token-level split can deliver e.g. `"TOOL"` in one chunk and
+  /// `"_CALL: …"` in the next. The streaming loop must never emit a chunk
+  /// that could be a partial marker, and must never slice already-yielded
+  /// text out of a shorter pre-marker prefix (RangeError).
+  static const String _toolMarker = 'TOOL_CALL:';
+
+  /// Length of the longest trailing slice of [text] that is a strict prefix
+  /// of [_toolMarker] (e.g. `"TOOL"` → 4). That slice is held back from the
+  /// caller until the next chunk proves whether it completes the marker.
+  /// Returns 0 when no holdback is needed.
+  static int _markerPrefixHoldback(String text) {
+    final maxLen = min(text.length, _toolMarker.length - 1);
+    for (var len = maxLen; len > 0; len--) {
+      if (_toolMarker.startsWith(text.substring(text.length - len))) {
+        return len;
+      }
+    }
+    return 0;
+  }
+
+  /// Holdback for a trailing line that could still become a strict marker:
+  /// a prefix of `TOOL_CALL:` at a line start, or `TOOL_CALL:` plus blanks
+  /// with the tool name not yet arrived (e.g. a chunk ending exactly at
+  /// `"TOOL_CALL: "`). Falls back to [_markerPrefixHoldback] otherwise.
+  static int _trailingMarkerHoldback(String text) {
+    final lineStart = text.lastIndexOf('\n') + 1;
+    final tail = text.substring(lineStart);
+    final stripped = tail.replaceFirst(RegExp(r'^[ \t]{0,3}'), '');
+    if (stripped.isNotEmpty && _toolMarker.startsWith(stripped)) {
+      return tail.length;
+    }
+    if (RegExp(r'^TOOL_CALL:[ \t]*$').hasMatch(stripped)) {
+      return tail.length;
+    }
+    return _markerPrefixHoldback(text);
+  }
+
+  /// A tool-call marker counts as an invocation only at the start of a line
+  /// (up to three leading spaces, matching the "respond with exactly:"
+  /// format in [_buildAgentSystemPrompt]).
+  static final RegExp _toolCallLinePattern = RegExp(
+    r'^[ \t]{0,3}TOOL_CALL:[ \t]*([A-Za-z_][A-Za-z0-9_]*)',
+    multiLine: true,
+  );
+
+  /// Line-anchored marker without requiring the tool name: used at end of
+  /// stream so a trailing partial marker is never surfaced.
+  static final RegExp _toolCallBareLinePattern = RegExp(
+    r'^[ \t]{0,3}TOOL_CALL:',
+    multiLine: true,
+  );
+
+  static final RegExp _argumentsLabelPattern = RegExp(
+    r'^[ \t]{0,3}ARGUMENTS:[ \t]*',
+    multiLine: true,
+  );
+
+  /// Fenced code blocks (closed, or to end of text when unclosed) and
+  /// inline-code spans. Tool-call text inside these is an illustration the
+  /// model is showing the student, not an invocation.
+  static final RegExp _codeSpanPattern = RegExp(
+    r'```[\s\S]*?(?:```|$)|``[\s\S]*?``|`[^`\n]*`',
+  );
+
+  /// Returns [text] with every fenced/inline code span blanked to spaces
+  /// (newlines preserved, length unchanged) so scanning offsets still map
+  /// onto the original text.
+  static String _blankQuotedCode(String text) {
+    return text.replaceAllMapped(_codeSpanPattern, (match) {
+      return match
+          .group(0)!
+          .split('')
+          .map((ch) => ch == '\n' ? '\n' : ' ')
+          .join();
+    });
+  }
+
+  /// Shared strict matcher for [run] and [runStream]: finds the first
+  /// line-anchored `TOOL_CALL:` in sanitized text (code spans already
+  /// blanked by [_blankQuotedCode]) followed by an `ARGUMENTS:` payload
+  /// that decodes to a JSON object. [markerStart] is set whenever a
+  /// line-anchored marker is present — even when incomplete/invalid — so
+  /// streaming can hold back tool-call syntax; [parsed] is set only for a
+  /// complete, valid call.
+  static _StrictToolCallMatch _strictToolCallMatch(String sanitized) {
+    final toolMatch = _toolCallLinePattern.firstMatch(sanitized);
+    if (toolMatch == null) {
+      return const _StrictToolCallMatch.none();
+    }
+    final markerStart = toolMatch.start;
+    final afterTool = toolMatch.end;
+
+    final argsLabel =
+        _argumentsLabelPattern.firstMatch(sanitized.substring(afterTool));
+    if (argsLabel == null) {
+      return _StrictToolCallMatch.markerOnly(markerStart);
+    }
+    var i = afterTool + argsLabel.end;
+    while (i < sanitized.length &&
+        (sanitized[i] == ' ' ||
+            sanitized[i] == '\t' ||
+            sanitized[i] == '\n' ||
+            sanitized[i] == '\r')) {
+      i++;
+    }
+    if (i >= sanitized.length || sanitized[i] != '{') {
+      return _StrictToolCallMatch.markerOnly(markerStart);
+    }
+    final payloadEnd = _balancedJsonObjectEnd(sanitized, i);
+    if (payloadEnd == null) {
+      return _StrictToolCallMatch.markerOnly(markerStart);
+    }
+    final payload = sanitized.substring(i, payloadEnd);
+    Object? decoded;
+    try {
+      decoded = jsonDecode(payload);
+    } catch (e) {
+      _logger.w('TOOL_CALL ARGUMENTS payload is not valid JSON: $e');
+      return _StrictToolCallMatch.markerOnly(markerStart);
+    }
+    if (decoded is! Map<String, dynamic>) {
+      return _StrictToolCallMatch.markerOnly(markerStart);
+    }
+    return _StrictToolCallMatch.complete(
+      _ParsedResponse(
+        toolName: toolMatch.group(1)!,
+        toolArguments: payload,
+      ),
+      markerStart,
+    );
+  }
+
+  /// Index just past the balanced `{...}` object starting at [start]
+  /// (string- and escape-aware), or null when it never closes.
+  static int? _balancedJsonObjectEnd(String text, int start) {
+    var depth = 0;
+    var inString = false;
+    var escaped = false;
+    for (var i = start; i < text.length; i++) {
+      final ch = text[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch == r'\') {
+          escaped = true;
+        } else if (ch == '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch == '"') {
+        inString = true;
+      } else if (ch == '{') {
+        depth++;
+      } else if (ch == '}') {
+        depth--;
+        if (depth == 0) return i + 1;
+      }
+    }
+    return null;
+  }
 
   /// Enqueues a [PrepTool] into the [_idleExecutor] for off-period execution,
   /// passing the tool's token estimates, CPU class, feature, and subject scope
@@ -467,12 +694,19 @@ class AgentLoop {
   }
 
   _ParsedResponse? _parseResponse(String response) {
-    final toolMatch = RegExp(r'TOOL_CALL:\s*(\S+)').firstMatch(response);
-    if (toolMatch != null) {
-      final toolName = toolMatch.group(1)!.trim();
-      final argsMatch = RegExp(r'ARGUMENTS:\s*(\{.*\})', dotAll: true).firstMatch(response);
-      final args = argsMatch != null ? argsMatch.group(1)!.trim() : '{}';
-      return _ParsedResponse(toolName: toolName, toolArguments: args);
+    // Strict TOOL_CALL path: code fences / inline-code quotes are blanked
+    // and the marker must be line-anchored with a decodable ARGUMENTS
+    // object, so an illustrative TOOL_CALL in prose or a code fence is
+    // ordinary text, never an invocation.
+    final strict = _strictToolCallMatch(_blankQuotedCode(response));
+    if (strict.parsed != null) {
+      return strict.parsed;
+    }
+    if (strict.markerStart != null) {
+      _logger.w(
+        'Ignoring line-anchored TOOL_CALL without a valid ARGUMENTS object',
+      );
+      return null;
     }
 
     try {
@@ -499,6 +733,25 @@ class _ParsedResponse {
   final String toolName;
   final String toolArguments;
   _ParsedResponse({required this.toolName, required this.toolArguments});
+}
+
+/// Outcome of the strict tool-call scan in [AgentLoop._strictToolCallMatch].
+class _StrictToolCallMatch {
+  /// The executable call, set only when a line-anchored marker has an
+  /// ARGUMENTS payload decoding to a `Map<String, dynamic>`.
+  final _ParsedResponse? parsed;
+
+  /// Start offset of a line-anchored marker, set even when [parsed] is
+  /// null (incomplete or invalid arguments).
+  final int? markerStart;
+
+  const _StrictToolCallMatch.none()
+      : parsed = null,
+        markerStart = null;
+
+  const _StrictToolCallMatch.markerOnly(this.markerStart) : parsed = null;
+
+  const _StrictToolCallMatch.complete(this.parsed, this.markerStart);
 }
 
 class AgentToolCall {

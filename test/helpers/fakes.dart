@@ -120,6 +120,8 @@ class FakeTopicRepository extends TopicRepository {
 
   void addTopic(Topic topic) => _topics[topic.id] = topic;
 
+  void removeTopic(String id) => _topics.remove(id);
+
   @override
   Future<Result<void>> init() async {
     return Result.success(null);
@@ -134,6 +136,23 @@ class FakeTopicRepository extends TopicRepository {
   @override
   Future<Result<List<Topic>>> getAll() async =>
       Result.success(_topics.values.toList());
+}
+
+/// A [FakeTopicRepository] pre-seeded with `topicId -> subjectId` entries, so
+/// tools that resolve LLM-supplied topic ids (e.g. ScheduleLessonTool) can be
+/// wired in integration tests without repeating [Topic] boilerplate.
+FakeTopicRepository seededTopicRepository(Map<String, String> topicToSubject) {
+  final repo = FakeTopicRepository();
+  topicToSubject.forEach((topicId, subjectId) {
+    repo.addTopic(Topic(
+      id: topicId,
+      subjectId: subjectId,
+      title: topicId,
+      description: '',
+      syllabusText: '',
+    ));
+  });
+  return repo;
 }
 
 class FakeRoadmapRepository extends RoadmapRepository {
@@ -245,6 +264,34 @@ class FakePendingActionRepository extends PendingActionRepository {
   }
 
   @override
+  Future<Result<void>> markExecuting(String id) async {
+    final action = _storage[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'pending') {
+      return Result.failure(
+          'Pending action $id is not pending (status: ${action.status})');
+    }
+    _storage[id] = action.copyWith(status: 'executing');
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> markPending(String id) async {
+    final action = _storage[id];
+    if (action == null) {
+      return Result.failure('Pending action $id not found');
+    }
+    if (action.status != 'executing') {
+      return Result.failure(
+          'Pending action $id is not executing (status: ${action.status})');
+    }
+    _storage[id] = action.copyWith(status: 'pending');
+    return Result.success(null);
+  }
+
+  @override
   Future<Result<void>> markRejected(String id) async {
     final action = _storage[id];
     if (action != null) {
@@ -328,7 +375,7 @@ class FakeSessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     final allResult = await getAll();
     if (allResult.isFailure) return Result.failure(allResult.error);
     final start = DateTime(date.year, date.month, date.day);
@@ -350,8 +397,8 @@ class FakeSessionRepository extends SessionRepository {
   }
 
   @override
-  Future<Result<int>> getTodayDurationMs() async {
-    final todayResult = await getByDate(DateTime.now());
+  Future<Result<int>> getTodayDurationMs(String studentId) async {
+    final todayResult = await getByDate(studentId, DateTime.now());
     if (todayResult.isFailure) return Result.failure(todayResult.error);
     return Result.success(
       todayResult.data!.fold<int>(0, (sum, s) => sum + s.actualDurationMs),
@@ -570,7 +617,7 @@ class FakePlannerService {
     return Result.success([]);
   }
 
-  Future<Result<List<Session>>> getScheduledLessons(String studentId) async {
+  Future<Result<List<Session>>> getScheduledLessons() async {
     getScheduledLessonsCalled = true;
     return Result.success([]);
   }

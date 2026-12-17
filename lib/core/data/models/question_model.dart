@@ -132,7 +132,9 @@ class Question extends HiveObject {
 
   factory Question.fromJson(Map<String, dynamic> json) {
     final typeIndex = json['type'];
-    final type = typeIndex != null && typeIndex is int
+    final type = typeIndex is int &&
+            typeIndex >= 0 &&
+            typeIndex < QuestionType.values.length
         ? QuestionType.values[typeIndex]
         : QuestionType.singleChoice;
     
@@ -209,7 +211,11 @@ class Question extends HiveObject {
     DateTime? nextReview,
     String? srDataJson,
     String? variantGroupId,
+    bool clearNextReview = false,
     bool clearSrData = false,
+    bool clearExplanation = false,
+    bool clearMarkscheme = false,
+    bool clearDifficultyText = false,
     ValidationStatus? validationStatus,
   }) {
     return Question(
@@ -223,13 +229,13 @@ class Question extends HiveObject {
       sourceIds: sourceIds ?? this.sourceIds,
       options: options ?? this.options,
       allowedAnswerTypes: allowedAnswerTypes ?? this.allowedAnswerTypes,
-      markscheme: markscheme ?? this.markscheme,
+      markscheme: clearMarkscheme ? null : (markscheme ?? this.markscheme),
       model: model ?? this.model,
       topic: topic ?? this.topic,
       tags: tags ?? this.tags,
-      explanation: explanation ?? this.explanation,
-      difficultyText: difficultyText ?? this.difficultyText,
-      nextReview: nextReview ?? this.nextReview,
+      explanation: clearExplanation ? null : (explanation ?? this.explanation),
+      difficultyText: clearDifficultyText ? null : (difficultyText ?? this.difficultyText),
+      nextReview: clearNextReview ? null : (nextReview ?? this.nextReview),
       variantGroupId: variantGroupId ?? this.variantGroupId,
       srDataJson: clearSrData ? null : (srDataJson ?? this.srDataJson),
       createdAt: createdAt ?? this.createdAt,

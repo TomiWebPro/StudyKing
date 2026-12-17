@@ -27,12 +27,16 @@ class TutorSessionRepository extends Repository<TutorSession> {
   }
 
   Future<Result<List<TutorSession>>> getAllSessions() async {
-    return Result.capture(() async {
-      final getAllResult = await getAll();
-      final all = getAllResult.data ?? [];
-      all.sort((a, b) => b.startTime.compareTo(a.startTime));
-      return all;
-    }, context: 'getAllSessions');
+    final getAllResult = await getAll();
+    if (getAllResult.isFailure) {
+      _logger.w('Failed to load tutor sessions: ${getAllResult.error}');
+      return Result.failure(
+        getAllResult.error ?? 'Failed to load tutor sessions',
+      );
+    }
+    final all = getAllResult.data ?? [];
+    all.sort((a, b) => b.startTime.compareTo(a.startTime));
+    return Result.success(all);
   }
 
   Future<Result<List<TutorSession>>> getStudentSessions(
@@ -54,11 +58,24 @@ class TutorSessionRepository extends Repository<TutorSession> {
     }, context: 'getSubjectSessions');
   }
 
-  Future<Result<List<TutorSession>>> getActiveSessions() async {
-    return Result.capture(
-      () async => filterBy((s) => s.status, SessionStatus.inProgress),
-      context: 'getActiveSessions',
-    );
+  /// In-progress tutor sessions for one [studentId], newest first.
+  ///
+  /// Student-scoped like its siblings ([getStudentSessions],
+  /// [getSubjectSessions], [getCompletedSessions]): the box holds every
+  /// profile's rows, and callers resume/cancel `.first`, so an unscoped,
+  /// unsorted list could show, resume or cancel another student's session
+  /// (#2659). Sorted by [TutorSession.startTime] descending so `.first` is
+  /// the most recent active session deterministically.
+  Future<Result<List<TutorSession>>> getActiveSessions(
+      String studentId) async {
+    return Result.capture(() async {
+      final byStudent = filterBy((s) => s.studentId, studentId);
+      final active = byStudent
+          .where((s) => s.status == SessionStatus.inProgress)
+          .toList()
+        ..sort((a, b) => b.startTime.compareTo(a.startTime));
+      return active;
+    }, context: 'getActiveSessions');
   }
 
   Future<Result<List<TutorSession>>> getCompletedSessions(

@@ -12,6 +12,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get lessonsLoadFailed => 'Could not load lessons.';
 
   @override
+  String get topicsLoadFailed => 'Could not load topics.';
+
+  @override
+  String get lessonStatusesLoadFailed => 'Could not load lesson progress.';
+
+  @override
   String get roadmapsEmptyHelp =>
       'Create a learning roadmap to organize your goals and track milestones.';
 
@@ -324,6 +330,17 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String quickPracticeUpToQuestions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Up to $count questions, prioritised for you',
+      one: 'Up to 1 question, prioritised for you',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get comingSoon => 'Coming soon';
 
   @override
@@ -466,6 +483,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get correctAnswers => 'Correct Answers';
 
   @override
+  String questionNumber(int number) {
+    return 'Question $number';
+  }
+
+  @override
   String get accuracy => 'Accuracy';
 
   @override
@@ -602,8 +624,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get cancel => 'Cancel';
 
   @override
-  String selectAvatar(String iconKey) {
-    return 'Select avatar $iconKey';
+  String selectAvatar(String avatarName) {
+    return 'Select avatar $avatarName';
   }
 
   @override
@@ -804,6 +826,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get searchModels => 'Search models';
 
   @override
+  String get noModelsMatch => 'No models match your search';
+
+  @override
   String get modelRequestTimedOut =>
       'Model request timed out. Please try again.';
 
@@ -922,6 +947,37 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get importSuccess => 'Data restored successfully';
+
+  @override
+  String importRestoredRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count records restored',
+      one: '1 record restored',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String importSkippedRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count records skipped',
+      one: '1 record skipped',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get importNothingRestored =>
+      'Nothing was restored: every selected record was skipped.';
+
+  @override
+  String clearStudyDataFailed(String error) {
+    return 'Could not clear study data: $error';
+  }
 
   @override
   String get importFailed => 'Failed to restore data';
@@ -1586,6 +1642,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sessionDeleted => 'Session deleted';
 
   @override
+  String get sessionRunningCannotDelete =>
+      'This session is still running. Stop the timer before deleting it.';
+
+  @override
   String get undo => 'Undo';
 
   @override
@@ -1941,6 +2001,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get performanceMetrics => 'Performance Metrics';
 
   @override
+  String get studyTimeBySubject => 'Study Time by Subject';
+
+  @override
+  String get noStudyTimeRecorded => 'No study time recorded yet';
+
+  @override
   String daysCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -2070,6 +2136,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noSourcesAvailable => 'No sources available';
+
+  @override
+  String get noSourcesMatchFilters => 'No sources match the current filters';
 
   @override
   String get howConfident => 'How confident are you?';
@@ -2598,6 +2667,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get mentorReschedulePrompt =>
       '\nWould you like to reschedule any of these?';
+
+  @override
+  String get mentorPlanningWhichLesson =>
+      'Which lesson do you mean? Please tell me the topic or time of the lesson you want to change:';
 
   @override
   String mentorRecentSessionOnDate(String date) {
@@ -3214,6 +3287,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get regeneratePlan => 'Regenerate Plan';
 
   @override
+  String get regeneratePlanConfirm =>
+      'Regenerate this plan? Your current schedule and pace will be replaced and this cannot be undone.';
+
+  @override
   String get viewAllLessons => 'View All Lessons';
 
   @override
@@ -3773,6 +3850,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get redistribute => 'Redistribute';
 
   @override
+  String get redistributeConfirm =>
+      'Redistribute your missed workload? This will change your upcoming schedule.';
+
+  @override
   String topicCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -4152,6 +4233,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get dismissAllMissed => 'Dismiss All Missed';
 
   @override
+  String get dismissSession => 'Dismiss session';
+
+  @override
+  String get dismissStaleSessionConfirmation =>
+      'Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.';
+
+  @override
+  String get keepSession => 'Keep session';
+
+  @override
   String missedLessonsCount(int count) {
     return 'Missed Lessons ($count)';
   }
@@ -4171,6 +4262,24 @@ class AppLocalizationsEn extends AppLocalizations {
       'I was unable to schedule the lesson. Please try again or check your planner.';
 
   @override
+  String mentorScheduleFailWithReason(String reason) {
+    return 'I couldn\'t schedule the lesson: $reason';
+  }
+
+  @override
+  String mentorScheduleCapExceeded(int cap, int planned) {
+    return 'I couldn\'t book the lesson: it would exceed your $cap-minute daily study cap ($planned minutes are already planned for that day). Try a shorter lesson or another day.';
+  }
+
+  @override
+  String get mentorSchedulePickTopic => 'Topic for this lesson';
+
+  @override
+  String mentorScheduleTopicNotFound(String topic) {
+    return 'I couldn\'t find a topic called \"$topic\", so I haven\'t booked anything. Please pick one of your existing topics and try again.';
+  }
+
+  @override
   String toolScheduleLessonResult(String topicTitle) {
     return 'Lesson scheduled: $topicTitle';
   }
@@ -4181,6 +4290,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get toolScheduleLessonInvalidTime =>
       'Invalid scheduledTime. Provide an ISO 8601 datetime string (e.g. 2025-01-31T14:00:00Z).';
+
+  @override
+  String get toolScheduleLessonPastTime =>
+      'scheduledTime must be in the future and include a time of day. Provide a future ISO 8601 datetime (e.g. 2025-01-31T14:00:00Z).';
 
   @override
   String toolScheduleRestDayResult(String date) {
@@ -4559,6 +4672,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String lessonDateTime(String date, String time) {
+    return '$date, $time';
+  }
+
+  @override
   String practiceModeWithSubject(String mode, String subject) {
     return '$mode - $subject';
   }
@@ -4579,6 +4697,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String backupExportFailedWithError(String error) {
     return 'Failed to export backup: $error';
+  }
+
+  @override
+  String backupPartialWarning(String boxes) {
+    return 'These data sections could not be opened and will be missing from this backup: $boxes. Export anyway?';
   }
 
   @override
@@ -5224,6 +5347,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get searchInText => 'Search in text';
 
   @override
+  String get noSearchMatches => 'No matches found in this source';
+
+  @override
   String get noExtractedText => 'No extracted text available';
 
   @override
@@ -5237,6 +5363,17 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get noChunksAvailable =>
       'No structured content available for this source';
+
+  @override
+  String unreadableChunks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count stored chunks could not be read',
+      one: '1 stored chunk could not be read',
+    );
+    return '$_temp0';
+  }
 
   @override
   String chunkLabel(int number) {
@@ -5435,7 +5572,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String mentorContextPlanAdherence(String percent) {
-    return 'Plan adherence: $percent%';
+    return 'Plan adherence: $percent';
   }
 
   @override
@@ -5770,6 +5907,22 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String dependenciesUpdateFailed(String error) {
     return 'Failed to update dependencies: $error';
+  }
+
+  @override
+  String get dependencyCycleBlocked =>
+      'Cannot save: this would create a circular dependency.';
+
+  @override
+  String prerequisiteCycleHidden(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count topics are hidden because they already depend on this topic.',
+      one: '1 topic is hidden because it already depends on this topic.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -6143,6 +6296,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get saveOnly => 'Save Only';
 
   @override
+  String get saveAndAddAnother => 'Save and add another';
+
+  @override
   String get proceedAnyway => 'Proceed Anyway';
 
   @override
@@ -6370,6 +6526,27 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get backupEncryptionPasswordHint => 'Leave empty for no encryption';
+
+  @override
+  String get backupPasswordConfirm => 'Confirm password';
+
+  @override
+  String get backupPasswordMismatch => 'Passwords do not match';
+
+  @override
+  String backupPasswordTooShort(int minLength) {
+    return 'Use at least $minLength characters';
+  }
+
+  @override
+  String get showPassword => 'Show password';
+
+  @override
+  String get hidePassword => 'Hide password';
+
+  @override
+  String get backupUnavailableOnWeb =>
+      'Backup and restore are not available in the web app. Use the mobile or desktop app.';
 
   @override
   String get practiceTheseTopics => 'Practice These Topics';
@@ -6737,6 +6914,15 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not read this file. Make sure it\'s a valid PDF or document.';
 
   @override
+  String get pipelineErrorDuplicate =>
+      'This content was already uploaded. It was not uploaded again.';
+
+  @override
+  String pipelineErrorDuplicateTitle(String title) {
+    return 'This content was already uploaded as \"$title\". It was not uploaded again.';
+  }
+
+  @override
   String get pipelineStageExtracting => 'Extracting text from content...';
 
   @override
@@ -6805,6 +6991,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String prepCapPercent(int percent) {
     return '$percent%';
   }
+
+  @override
+  String prepRemainingTokens(String tokens) {
+    return '$tokens remaining';
+  }
+
+  @override
+  String get prepCategoryCost => 'Category cost';
 
   @override
   String get prepBudgetDisabled =>
@@ -6961,6 +7155,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Create flip cards for spaced-repetition review';
 
   @override
+  String get generateSlideDecksFromContent =>
+      'Generate slide deck from this content';
+
+  @override
+  String get generateSlideDecksFromContentHint =>
+      'Creates a chapter-by-chapter slide deck from this material';
+
+  @override
   String get aiProvider => 'AI Provider';
 
   @override
@@ -7000,4 +7202,28 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get webSessionKeys =>
       'In a browser, API keys are kept only for this session.';
+
+  @override
+  String get acceptableAnswersLabel =>
+      'Acceptable answers (comma-separated, optional)';
+
+  @override
+  String get correctAnswerRequired => 'Enter the correct answer';
+
+  @override
+  String questionsSavedFailedCount(int saved, int failed) {
+    String _temp0 = intl.Intl.pluralLogic(
+      saved,
+      locale: localeName,
+      other: '$saved questions saved',
+      one: '1 question saved',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      failed,
+      locale: localeName,
+      other: '$failed failed to save',
+      one: '1 failed to save',
+    );
+    return '$_temp0 — $_temp1';
+  }
 }

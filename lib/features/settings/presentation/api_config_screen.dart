@@ -345,6 +345,19 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       };
       final endpoint = (baseUrl.isEmpty ? defaultUrl : baseUrl)
           .replaceFirst(RegExp(r'/+$'), '');
+      // Never send the API key to an endpoint that fails the shared guard.
+      // Mirrors the enforcement in LlmService._baseUrl and ModelListingService.
+      if (!isAllowedEndpoint(endpoint, ollama: isOllama)) {
+        _logger.w('Connection test blocked: disallowed endpoint', endpoint);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.connectionFailed(l10n.somethingWentWrong)),
+            backgroundColor: errorColor,
+          ),
+        );
+        return;
+      }
       final model = _selectedModel;
       final response = await http.post(
         Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
@@ -626,6 +639,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     VoidCallback? onToggleVisibility,
   }) {
     final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final hintStyle = theme.textTheme.bodyLarge?.copyWith(
+      color: theme.inputDecorationTheme.hintStyle?.color ??
+          theme.colorScheme.onSurfaceVariant,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -639,23 +657,30 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           ),
         ),
         const SizedBox(height: 8),
-        TextField(
-          controller: controller,
-          obscureText: obscureText,
-          decoration: InputDecoration(
-            hintText: hint,
-            border: const OutlineInputBorder(),
-            suffixIcon: onToggleVisibility == null
-                ? null
-                : IconButton(
-                    icon: Icon(
-                      obscureText ? Icons.visibility : Icons.visibility_off,
+        // The heading above is a separate node, so the field itself carries
+        // the accessible name; the example hint stays visual only (#2710).
+        Semantics(
+          label: title,
+          child: TextField(
+            controller: controller,
+            obscureText: obscureText,
+            decoration: InputDecoration(
+              hint: ExcludeSemantics(
+                child: Text(hint, style: hintStyle),
+              ),
+              border: const OutlineInputBorder(),
+              suffixIcon: onToggleVisibility == null
+                  ? null
+                  : IconButton(
+                      icon: Icon(
+                        obscureText ? Icons.visibility : Icons.visibility_off,
+                      ),
+                      tooltip: l10n.toggleVisibility,
+                      onPressed: onToggleVisibility,
                     ),
-                    tooltip: l10n.toggleVisibility,
-                    onPressed: onToggleVisibility,
-                  ),
+            ),
+            textInputAction: TextInputAction.next,
           ),
-          textInputAction: TextInputAction.next,
         ),
         const SizedBox(height: 4),
         Text(

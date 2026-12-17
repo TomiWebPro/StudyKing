@@ -47,11 +47,18 @@ class PrepQueueService extends ChangeNotifier {
   }
 
   /// Removes a waiting prep job from its queue (student pressed cancel).
-  /// Returns false when no executor owns an id that is still waiting - e.g. the
-  /// job already started running and can no longer be cancelled here.
-  bool cancel(String taskId) {
+  /// Returns false when no executor still owns [task] - e.g. the job already
+  /// started running and can no longer be cancelled here.
+  ///
+  /// Matches by object identity, mirroring [queuedTasks]' dedupe: ids are only
+  /// unique per executor (both counters start at 1), so cancelling by id alone
+  /// could remove a different executor's task that happens to share the id
+  /// (issue #2008).
+  bool cancel(IdleTask task) {
     for (final executor in _executors) {
-      if (executor.cancelQueuedTask(taskId)) return true;
+      final ownsTask =
+          executor.queuedTasks.any((queued) => identical(queued, task));
+      if (ownsTask) return executor.cancelQueuedTask(task.id);
     }
     return false;
   }

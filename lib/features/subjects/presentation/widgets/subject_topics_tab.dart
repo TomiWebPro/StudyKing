@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
+import 'package:studyking/features/subjects/services/topic_dependency_graph.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
@@ -27,6 +29,7 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
   List<Topic> _topics = [];
   List<TopicDependency> _dependencies = [];
   bool _isLoading = true;
+  bool _loadFailed = false;
 
   @override
   void initState() {
@@ -40,7 +43,31 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
       final topicRepo = ref.read(topicRepositoryProvider);
       await topicRepo.init();
       final topicsResult = await topicRepo.getBySubject(widget.subjectId);
-      final topics = topicsResult.data ?? [];
+      if (topicsResult.isFailure) {
+        _logger.w('Failed to load topics: ${topicsResult.error}');
+        // #2031: keep the topics already on screen and surface the
+        // failure with a retry instead of replacing them with an empty
+        // list (indistinguishable from a subject with no topics).
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+            _loadFailed = true;
+          });
+        }
+        return;
+      }
+      final rawTopics = topicsResult.data ?? [];
+      // Stable sort by sortOrder: List.sort is not stable, so decorate
+      // with the original index as tie-breaker to preserve insertion
+      // order for equal sortOrder values.
+      final indexed = [
+        for (var i = 0; i < rawTopics.length; i++) (i, rawTopics[i]),
+      ];
+      indexed.sort((a, b) {
+        final byOrder = a.$2.sortOrder.compareTo(b.$2.sortOrder);
+        return byOrder != 0 ? byOrder : a.$1.compareTo(b.$1);
+      });
+      final topics = [for (final entry in indexed) entry.$2];
 
       List<TopicDependency> deps = [];
       final depRepo = ref.read(topicDependencyRepositoryProvider);
@@ -57,25 +84,36 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
           _topics = topics;
           _dependencies = deps;
           _isLoading = false;
+          _loadFailed = false;
         });
       }
     } catch (e) {
       _logger.w('Failed to load topics: $e');
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _loadFailed = true;
+        });
+      }
     }
   }
 
   Future<void> _addTopic() async {
     final l10n = AppLocalizations.of(context)!;
-    final result = await showDialog<Topic>(
+    final dialogResult = await showDialog<Topic>(
       context: context,
       builder: (ctx) => TopicEditDialog(
         title: l10n.addTopicTitle,
+        subjectId: widget.subjectId,
         existingTopics: _topics,
         existingDependencies: _dependencies,
       ),
     );
-    if (result == null || !mounted) return;
+    if (dialogResult == null || !mounted) return;
+    // Defensive: the dialog already stamps the subject id, but copying
+    // here guarantees a subject-scoped topic can never be persisted
+    // with an empty subjectId and vanish from getBySubject().
+    final result = dialogResult.copyWith(subjectId: widget.subjectId);
 
     try {
       final topicRepo = ref.read(topicRepositoryProvider);
@@ -93,7 +131,21 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
       }
 
       final subjectRepoResult = await ref.read(subjectsRepositoryProvider.future);
-      await subjectRepoResult.addTopicToSubject(widget.subjectId, result.id);
+      final linkResult = await subjectRepoResult.addTopicToSubject(
+          widget.subjectId, result.id);
+      if (linkResult.isFailure) {
+        _logger.w(
+            'Failed to link topic ${result.id} to subject: ${linkResult.error}');
+        await _loadTopics();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.topicCreateFailed(l10n.somethingWentWrong)),
+            ),
+          );
+        }
+        return;
+      }
 
       await _loadTopics();
       if (mounted) {
@@ -113,16 +165,18 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
 
   Future<void> _editTopic(Topic topic) async {
     final l10n = AppLocalizations.of(context)!;
-    final result = await showDialog<Topic>(
+    final dialogResult = await showDialog<Topic>(
       context: context,
       builder: (ctx) => TopicEditDialog(
         title: l10n.editTopicTitle,
         topic: topic,
+        subjectId: widget.subjectId,
         existingTopics: _topics,
         existingDependencies: _dependencies,
       ),
     );
-    if (result == null || !mounted) return;
+    if (dialogResult == null || !mounted) return;
+    final result = dialogResult.copyWith(subjectId: widget.subjectId);
 
     try {
       final topicRepo = ref.read(topicRepositoryProvider);
@@ -163,14 +217,64 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
         topic: topic,
         allTopics: _topics,
         dependency: dep,
+        allDependencies: _dependencies,
       ),
     );
     if (result == null || !mounted) return;
 
     try {
       final depRepo = ref.read(topicDependencyRepositoryProvider);
-      await depRepo.updateTopicDependency(result);
-      _updateDownstreamDeps(topic.id, result.prerequisites);
+      // Re-validate against the persisted graph: the dialog already hides
+      // cycle-closing candidates, but a stale dialog (or a concurrent
+      // write) must not be able to persist a cycle.
+      final persistedDeps = await depRepo.getAllDependencies();
+      if (persistedDeps.isFailure) {
+        _logger.w(
+            'Failed to load dependencies before update: ${persistedDeps.error}');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.dependenciesUpdateFailed(l10n.somethingWentWrong))),
+          );
+        }
+        return;
+      }
+      final graph = TopicDependencyGraph(persistedDeps.data ?? []);
+      if (graph
+          .cycleClosingPrerequisites(topic.id, result.prerequisites)
+          .isNotEmpty) {
+        _logger.w('Refused dependency update for ${topic.id}: cycle');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.dependencyCycleBlocked)),
+          );
+        }
+        return;
+      }
+      final updateResult = await depRepo.updateTopicDependency(result);
+      if (updateResult.isFailure) {
+        _logger.w('Dependency update failed: ${updateResult.error}');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.dependenciesUpdateFailed(l10n.somethingWentWrong))),
+          );
+        }
+        return;
+      }
+      final downstreamResult =
+          await _updateDownstreamDeps(topic.id, result.prerequisites);
+      if (downstreamResult.isFailure) {
+        _logger.w(
+            'Downstream dependency update failed: ${downstreamResult.error}');
+        // Reload so the list shows the persisted graph, but do not
+        // claim full success when a downstream write failed.
+        await _loadTopics();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.dependenciesUpdateFailed(l10n.somethingWentWrong))),
+          );
+        }
+        return;
+      }
       await _loadTopics();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -187,21 +291,28 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
     }
   }
 
-  Future<void> _updateDownstreamDeps(String topicId, List<String> newPrereqs) async {
+  Future<Result<void>> _updateDownstreamDeps(
+      String topicId, List<String> newPrereqs) async {
     final depRepo = ref.read(topicDependencyRepositoryProvider);
     final depsResult = await depRepo.getAllDependencies();
+    if (depsResult.isFailure) {
+      _logger.w(
+          'Failed to load dependencies for downstream update: ${depsResult.error}');
+      return Result.failure(depsResult.error);
+    }
     final existingDeps = depsResult.data ?? [];
+    String? firstFailure;
 
     for (final otherId in _topics.map((t) => t.id)) {
       if (otherId == topicId) continue;
       final existingDep = existingDeps.where((d) => d.topicId == otherId).firstOrNull;
-      if (existingDep == null) {
-        final defaultDep = TopicDependency(topicId: otherId);
-        await depRepo.updateTopicDependency(defaultDep);
-        continue;
-      }
+      // Start from the existing row, or a fresh in-memory default when
+      // none exists yet, then run the add/remove logic on it. Persist
+      // only when the downstream edge actually changed, so unrelated
+      // topics never gain an empty dependency row.
+      final dep = existingDep ?? TopicDependency(topicId: otherId);
 
-      List<String> updatedDownstream = existingDep.downstreamTopics;
+      List<String> updatedDownstream = dep.downstreamTopics;
       if (newPrereqs.contains(otherId)) {
         if (!updatedDownstream.contains(topicId)) {
           updatedDownstream = [...updatedDownstream, topicId];
@@ -209,13 +320,36 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
       } else {
         updatedDownstream = updatedDownstream.where((id) => id != topicId).toList();
       }
-      if (updatedDownstream.length != existingDep.downstreamTopics.length ||
-          !updatedDownstream.every((id) => existingDep.downstreamTopics.contains(id))) {
-        await depRepo.updateTopicDependency(
-          existingDep.copyWith(downstreamTopics: updatedDownstream),
+      if (updatedDownstream.length != dep.downstreamTopics.length ||
+          !updatedDownstream.every((id) => dep.downstreamTopics.contains(id))) {
+        final updateResult = await depRepo.updateTopicDependency(
+          dep.copyWith(downstreamTopics: updatedDownstream),
         );
+        if (updateResult.isFailure) {
+          firstFailure ??= updateResult.error;
+          _logger.w(
+              'Failed to update downstream topics for $otherId: ${updateResult.error}');
+        }
       }
     }
+    return firstFailure == null
+        ? Result.success(null)
+        : Result.failure(firstFailure);
+  }
+
+  Topic? _cleanupTopicAfterDelete(Topic other, Topic deleted) {
+    final isChild = other.parentId == deleted.id;
+    final scrubbedChildTopicIds =
+        other.childTopicIds.where((id) => id != deleted.id).toList();
+    if (!isChild &&
+        scrubbedChildTopicIds.length == other.childTopicIds.length) {
+      return null;
+    }
+    return other.copyWith(
+      parentId: isChild ? deleted.parentId : other.parentId,
+      clearParentId: isChild && deleted.parentId == null,
+      childTopicIds: scrubbedChildTopicIds,
+    );
   }
 
   Future<void> _deleteTopic(Topic topic) async {
@@ -267,18 +401,97 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
       }
 
       final depRepo = ref.read(topicDependencyRepositoryProvider);
+
+      // Remove the deleted topic's own dependency record; previously
+      // it was orphaned forever because the repository had no delete.
+      final depDeleteResult = await depRepo.delete(topic.id);
+      if (depDeleteResult.isFailure) {
+        _logger.w(
+            'Failed to delete dependency for topic ${topic.id}: ${depDeleteResult.error}');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.topicDeleteFailed(l10n.somethingWentWrong)),
+            ),
+          );
+        }
+        return;
+      }
+
       final depsResult = await depRepo.getAllDependencies();
+      if (depsResult.isFailure) {
+        _logger.w(
+            'Failed to load dependencies during topic delete: ${depsResult.error}');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.topicDeleteFailed(l10n.somethingWentWrong)),
+            ),
+          );
+        }
+        return;
+      }
       final existingDeps = depsResult.data ?? [];
+
+      var cleanupFailed = false;
 
       for (final other in _topics) {
         if (other.id == topic.id) continue;
-        final existingDep = existingDeps.where((d) => d.topicId == other.id).firstOrNull;
-        if (existingDep == null) continue;
-        final updated = existingDep.copyWith(
-          prerequisites: existingDep.prerequisites.where((id) => id != topic.id).toList(),
-          downstreamTopics: existingDep.downstreamTopics.where((id) => id != topic.id).toList(),
-        );
-        await depRepo.updateTopicDependency(updated);
+        final existingDep =
+            existingDeps.where((d) => d.topicId == other.id).firstOrNull;
+        if (existingDep != null) {
+          final scrubbedPrereqs =
+              existingDep.prerequisites.where((id) => id != topic.id).toList();
+          final scrubbedDownstream = existingDep.downstreamTopics
+              .where((id) => id != topic.id)
+              .toList();
+          final parentIsDeleted = existingDep.parentTopicId == topic.id;
+          final depChanged = scrubbedPrereqs.length !=
+                  existingDep.prerequisites.length ||
+              scrubbedDownstream.length != existingDep.downstreamTopics.length ||
+              parentIsDeleted;
+          if (depChanged) {
+            final updated = existingDep.copyWith(
+              prerequisites: scrubbedPrereqs,
+              downstreamTopics: scrubbedDownstream,
+              parentTopicId:
+                  parentIsDeleted ? topic.parentId : existingDep.parentTopicId,
+              clearParentTopicId: parentIsDeleted && topic.parentId == null,
+            );
+            final depUpdateResult =
+                await depRepo.updateTopicDependency(updated);
+            if (depUpdateResult.isFailure) {
+              cleanupFailed = true;
+              _logger.w(
+                  'Failed to scrub dependency for ${other.id} during topic delete: ${depUpdateResult.error}');
+            }
+          }
+        }
+
+        // Reparent children of the deleted topic to its own parent
+        // (or to the root when it had none) so no dangling parentId
+        // remains, and scrub the deleted id from childTopicIds.
+        final updatedTopic = _cleanupTopicAfterDelete(other, topic);
+        if (updatedTopic != null) {
+          final topicUpdateResult = await topicRepo.create(updatedTopic);
+          if (topicUpdateResult.isFailure) {
+            cleanupFailed = true;
+            _logger.w(
+                'Failed to reparent topic ${other.id} during topic delete: ${topicUpdateResult.error}');
+          }
+        }
+      }
+
+      if (cleanupFailed) {
+        await _loadTopics();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.topicDeleteFailed(l10n.somethingWentWrong)),
+            ),
+          );
+        }
+        return;
       }
 
       final subjectRepoResult = await ref.read(subjectsRepositoryProvider.future);
@@ -313,25 +526,45 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
     }
   }
 
+  /// Serializes reorder saves: a later drag waits for the in-flight save
+  /// instead of racing it over the same mutable list (#2356).
+  Future<void> _orderSaveQueue = Future<void>.value();
+
   void _onReorderItem(int oldIndex, int newIndex) {
     setState(() {
       final topic = _topics.removeAt(oldIndex);
       _topics.insert(newIndex, topic);
     });
-    _saveTopicOrder();
+    _orderSaveQueue = _orderSaveQueue.then((_) => _saveTopicOrder());
   }
 
   Future<void> _saveTopicOrder() async {
+    // Snapshot the order this save is responsible for: a later drag (or a
+    // topic add/delete) may mutate [_topics] while the writes below are
+    // awaited, so indexes into the live list cannot be trusted.
+    final ordered = List<Topic>.of(_topics);
     var failed = false;
     try {
       final topicRepo = ref.read(topicRepositoryProvider);
-      for (var i = 0; i < _topics.length; i++) {
-        final updated = _topics[i].copyWith(sortOrder: i);
+      // Assign sortOrder per sibling group (parentId), not as a flat
+      // global index, so siblings under different parents do not
+      // interleave each other's ordering.
+      final counters = <String?, int>{};
+      for (final topic in ordered) {
+        final order = counters[topic.parentId] ?? 0;
+        counters[topic.parentId] = order + 1;
+        final updated = topic.copyWith(sortOrder: order);
         final result = await topicRepo.create(updated);
         if (result.isFailure) {
           failed = true;
           _logger.w(
               'Failed to persist topic order for ${updated.id}: ${result.error}');
+        } else {
+          // Apply by id: the topic may have moved while the write awaited.
+          final index = _topics.indexWhere((t) => t.id == updated.id);
+          if (index != -1) {
+            _topics[index] = updated;
+          }
         }
       }
     } catch (e) {
@@ -353,8 +586,16 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
 
-    if (_isLoading) {
+    if (_isLoading && _topics.isEmpty) {
       return const LoadingIndicator();
+    }
+
+    if (_loadFailed && _topics.isEmpty) {
+      return ErrorRetryWidget(
+        message: l10n.somethingWentWrong,
+        retryLabel: l10n.retry,
+        onRetry: _loadTopics,
+      );
     }
 
     return Column(
@@ -379,6 +620,17 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
             ],
           ),
         ),
+        if (_loadFailed)
+          MaterialBanner(
+            content: Text(l10n.somethingWentWrong),
+            leading: Icon(Icons.error_outline, color: theme.colorScheme.error),
+            actions: [
+              TextButton(
+                onPressed: _isLoading ? null : _loadTopics,
+                child: Text(l10n.retry),
+              ),
+            ],
+          ),
         if (_topics.isEmpty)
           Expanded(
             child: Center(

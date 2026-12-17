@@ -8,13 +8,13 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 class PracticeSessionStatsBar extends StatelessWidget {
   final String? elapsedTime;
   final int correctAnswers;
-  final int currentIndex;
+  final int answeredCount;
 
   const PracticeSessionStatsBar({
     super.key,
     required this.elapsedTime,
     required this.correctAnswers,
-    required this.currentIndex,
+    required this.answeredCount,
   });
 
   Color _getColorForScore(BuildContext context, double score) {
@@ -35,6 +35,13 @@ class PracticeSessionStatsBar extends StatelessWidget {
             fontWeight: AppWeight.emphasis,
           ),
         ),
+        const SizedBox(height: 2),
+        Text(
+          label,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
       ],
     );
   }
@@ -42,7 +49,8 @@ class PracticeSessionStatsBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final scoreValue = currentIndex > 0 ? formatPercentWhole(correctAnswers / (currentIndex + 1) * 100, l10n.localeName) : formatPercentWhole(0, l10n.localeName);
+    final score = answeredCount > 0 ? correctAnswers / answeredCount : 0.0;
+    final scoreValue = formatPercentWhole(score * 100, l10n.localeName);
     return Container(
       padding: ResponsiveUtils.cardPadding(context),
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
@@ -55,7 +63,7 @@ class PracticeSessionStatsBar extends StatelessWidget {
           ),
           Semantics(
             label: '${l10n.score}: $scoreValue',
-            child: _buildMiniStat(context, l10n.score, scoreValue, Icons.star, _getColorForScore(context, currentIndex > 0 ? correctAnswers / (currentIndex + 1) : 0)),
+            child: _buildMiniStat(context, l10n.score, scoreValue, Icons.star, _getColorForScore(context, score)),
           ),
           Semantics(
             label: '${l10n.correct}: ${formatDecimal(correctAnswers.toDouble(), l10n.localeName)}',

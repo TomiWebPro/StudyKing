@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
@@ -28,6 +29,9 @@ class FakeSettingsRepository implements SettingsRepository {
   /// first (mirroring the real repository), so secure-storage failures
   /// propagate as `Result.failure` instead of thrown exceptions.
   SecureApiKeyService? keysService;
+
+  @override
+  void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
 
   void setThrowOnSave(bool shouldThrow) {
     _shouldThrowOnSave = shouldThrow;
@@ -146,14 +150,10 @@ class _TestSettingsNotifier extends SettingsController {
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
-    try {
-      final result = await fakeApiRepo.updateSettings(update);
-      if (result.isFailure) return result;
-      state = fakeApiRepo._settings;
-      return Result.success(null);
-    } catch (e) {
-      return Result.failure('Test failed to update settings: $e');
-    }
+    final result = await fakeApiRepo.updateSettings(update);
+    if (result.isFailure) return result;
+    state = fakeApiRepo._settings;
+    return Result.success(null);
   }
 }
 
@@ -406,7 +406,14 @@ class _FakeHttpClientResponse implements HttpClientResponse {
   @override
   StreamSubscription<List<int>> listen(void Function(List<int> event)? onData,
       {Function? onError, void Function()? onDone, bool? cancelOnError}) {
-    return const Stream.empty().cast<List<int>>().listen((_) {});
+    // Forward completion so package:http can finish reading the body;
+    // swallowing onDone hangs Response.fromStream until .timeout() fires.
+    return const Stream<List<int>>.empty().listen(
+      onData,
+      onError: onError,
+      onDone: onDone,
+      cancelOnError: cancelOnError,
+    );
   }
 
   @override
@@ -607,6 +614,33 @@ class _FakeHttpHeaders implements HttpHeaders {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _CountingHttpOverride extends HttpOverrides {
+  int requestCount = 0;
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    return _CountingHttpClient(this);
+  }
+}
+
+class _CountingHttpClient extends _FakeHttpClient {
+  final _CountingHttpOverride overrides;
+
+  _CountingHttpClient(this.overrides);
+
+  @override
+  Future<HttpClientRequest> postUrl(Uri url) {
+    overrides.requestCount++;
+    return super.postUrl(url);
+  }
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) {
+    overrides.requestCount++;
+    return super.openUrl(method, url);
+  }
 }
 
 class _FakeNon200HttpOverride extends HttpOverrides {
@@ -891,6 +925,22 @@ void main() {
       final textField = find.byType(TextField).first;
       final widget = tester.widget<TextField>(textField);
       expect(widget.obscureText, isTrue);
+    });
+
+    testWidgets('API fields expose their purpose as the accessible name', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(buildApiConfigScreen());
+      await tester.pumpAndSettle();
+
+      final apiKey = tester.getSemantics(find.byType(TextField).first);
+      expect(apiKey.label, 'OpenRouter API Key');
+      expect(apiKey.label, isNot(contains('sk-or-v1')));
+
+      final baseUrl = tester.getSemantics(find.byType(TextField).at(1));
+      expect(baseUrl.label, 'API Base URL');
+      expect(baseUrl.label, isNot(contains('openrouter.ai')));
+
+      handle.dispose();
     });
 
     testWidgets('shows visibility toggle button for API key', (tester) async {
@@ -1666,6 +1716,81 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(navigatorObserver.poppedRoutes, isNotEmpty);
+      });
+    });
+    group('Test Connection Endpoint Validation', () {
+      testWidgets('blocked http endpoint sends no request and shows error', (tester) async {
+        final counting = _CountingHttpOverride();
+        HttpOverrides.global = counting;
+        addTearDown(() => HttpOverrides.global = null);
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-test-key',
+          initialBaseUrl: 'http://example.com',
+          initialSelectedModel: 'gpt-4o-mini',
+        ));
+        await tester.pumpAndSettle();
+
+        await scrollToWidget(tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pumpAndSettle();
+
+        expect(counting.requestCount, 0);
+        expect(find.textContaining('Connection failed'), findsOneWidget);
+      });
+
+      testWidgets('https endpoint still tests successfully', (tester) async {
+        final counting = _CountingHttpOverride();
+        HttpOverrides.global = counting;
+        addTearDown(() => HttpOverrides.global = null);
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'sk-test-key',
+          initialBaseUrl: 'https://example.com/v1',
+          initialSelectedModel: 'gpt-4o-mini',
+        ));
+        await tester.pumpAndSettle();
+
+        await scrollToWidget(tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pumpAndSettle();
+
+        expect(counting.requestCount, 1);
+        expect(find.textContaining('Connection successful'), findsOneWidget);
+      });
+
+      testWidgets('ollama localhost endpoint is still allowed', (tester) async {
+        final counting = _CountingHttpOverride();
+        HttpOverrides.global = counting;
+        addTearDown(() => HttpOverrides.global = null);
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: '',
+          initialBaseUrl: 'http://localhost:11434',
+          initialProvider: LlmProvider.ollama,
+          initialSelectedModel: 'llama3',
+        ));
+        await tester.pumpAndSettle();
+
+        await scrollToWidget(tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pumpAndSettle();
+
+        expect(counting.requestCount, 1);
+        expect(find.textContaining('Connection successful'), findsOneWidget);
       });
     });
   });

@@ -41,6 +41,8 @@ class _FakeSubjectRepository extends SubjectRepository {
 
 class _FakeSessionRepository extends SessionRepository {
   final Map<String, Session> _storage = {};
+  bool failOnRead = false;
+  int getBySubjectCalls = 0;
 
   @override
   Future<Result<List<Session>>> getAll() async =>
@@ -48,6 +50,8 @@ class _FakeSessionRepository extends SessionRepository {
 
   @override
   Future<Result<List<Session>>> getBySubject(String subjectId) async {
+    getBySubjectCalls++;
+    if (failOnRead) return Result.failure('box read failed');
     final sessions =
         _storage.values.where((s) => s.subjectId == subjectId).toList();
     return Result.success(sessions);
@@ -284,6 +288,62 @@ void main() {
 
       expect(subjects, hasLength(1));
       expect(counts.keys, equals(subjects.map((s) => s.id).toSet()));
+    });
+
+    test('read failure surfaces as error, not a zero count (#953)', () async {
+      final fakeRepo = _FakeSubjectRepository();
+      await fakeRepo.put('s1', _subject(id: 's1', name: 'Math'));
+
+      final fakeSessionRepo = _FakeSessionRepository()..failOnRead = true;
+
+      final container = ProviderContainer(overrides: [
+        subjectsRepositoryProvider.overrideWith(
+          () => _TestNotifier(fakeRepo),
+        ),
+        sessionRepositoryProvider.overrideWith((ref) => fakeSessionRepo),
+      ]);
+      addTearDown(container.dispose);
+
+      await expectLater(
+        container.read(subjectSessionCountsProvider.future),
+        throwsA(isA<StateError>()),
+      );
+      expect(
+        container.read(subjectSessionCountsProvider).hasError,
+        isTrue,
+      );
+    });
+
+    test('single shared session repo serves every subject (#953)', () async {
+      final fakeRepo = _FakeSubjectRepository();
+      await fakeRepo.put('s1', _subject(id: 's1', name: 'Math'));
+      await fakeRepo.put('s2', _subject(id: 's2', name: 'Physics'));
+      await fakeRepo.put('s3', _subject(id: 's3', name: 'Chemistry'));
+
+      var overrideBuilds = 0;
+      final fakeSessionRepo = _FakeSessionRepository();
+      fakeSessionRepo.seed(_session(id: 'sess1', subjectId: 's2'));
+
+      final container = ProviderContainer(overrides: [
+        subjectsRepositoryProvider.overrideWith(
+          () => _TestNotifier(fakeRepo),
+        ),
+        sessionRepositoryProvider.overrideWith((ref) {
+          overrideBuilds++;
+          return fakeSessionRepo;
+        }),
+      ]);
+      addTearDown(container.dispose);
+
+      final counts = await container.read(subjectSessionCountsProvider.future);
+
+      expect(counts, {'s1': 0, 's2': 1, 's3': 0});
+      expect(fakeSessionRepo.getBySubjectCalls, 3);
+      expect(overrideBuilds, 1);
+      expect(
+        identical(container.read(sessionRepositoryProvider), fakeSessionRepo),
+        isTrue,
+      );
     });
 
     test('handles multiple sessions for the same subject', () async {

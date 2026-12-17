@@ -3,7 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart' show localeProvider, settingsRepositoryProvider;
+import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
+import 'package:studyking/core/services/secure_api_key_service.dart' show SecureApiKeyService;
+import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
+import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
+import 'package:studyking/features/settings/services/data_backup_service.dart' show DataBackupService;
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/settings/presentation/profile_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -11,6 +18,36 @@ import '../../../helpers/navigator_observer_helper.dart';
 
 class _FakeSettingsRepository extends SettingsRepository {
   UserProfile? _currentProfile;
+  SettingsBox _currentSettings = SettingsBox();
+  bool _updateSettingsReturnsFailure = false;
+
+  UserProfile? get currentProfile => _currentProfile;
+  SettingsBox get currentSettings => _currentSettings;
+
+  void seedStudyRemindersEnabled(bool val) {
+    _currentSettings = _currentSettings.copyWith(studyRemindersEnabled: val);
+  }
+
+  void setUpdateSettingsReturnsFailure(bool val) => _updateSettingsReturnsFailure = val;
+
+  @override
+  Future<Result<SettingsBox>> getSettings() async => Result.success(_currentSettings.copyWith());
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    if (_updateSettingsReturnsFailure) return Result.failure('Simulated update settings failure');
+    _currentSettings = _currentSettings.copyWith(
+      studyRemindersEnabled: update.studyRemindersEnabled,
+      dailyReminderEnabled: update.dailyReminderEnabled,
+      revisionRemindersEnabled: update.revisionRemindersEnabled,
+      lessonNotificationsEnabled: update.lessonNotificationsEnabled,
+      overworkAlertsEnabled: update.overworkAlertsEnabled,
+      planAdjustmentNotificationsEnabled: update.planAdjustmentNotificationsEnabled,
+      weeklyDigestEnabled: update.weeklyDigestEnabled,
+    );
+    return Result.success(null);
+  }
+
   bool _shouldThrowOnGet = false;
   bool _shouldThrowOnSave = false;
   bool _shouldThrowOnClear = false;
@@ -59,7 +96,50 @@ class _FakeSettingsRepository extends SettingsRepository {
     _currentProfile = null;
     return Result.success(null);
   }
+
+  bool clearSettingsCalled = false;
+  bool _shouldFailOnClearSettings = false;
+
+  void setFailOnClearSettings(bool val) => _shouldFailOnClearSettings = val;
+
+  @override
+  Future<Result<void>> clearSettings() async {
+    clearSettingsCalled = true;
+    if (_shouldFailOnClearSettings) {
+      return Result.failure('Simulated clear settings error');
+    }
+    return Result.success(null);
+  }
 }
+
+/// Hand-written fake for the study-data purge step of delete-account (#763).
+class _FakeDataBackupService extends DataBackupService {
+  bool clearStudyDataCalled = false;
+  bool shouldFail = false;
+
+  @override
+  Future<Result<void>> clearStudyData() async {
+    clearStudyDataCalled = true;
+    if (shouldFail) return Result.failure('Simulated clear study data error');
+    return Result.success(null);
+  }
+}
+
+/// Hand-written fake for the secure-storage purge step of delete-account (#763).
+class _FakeSecureApiKeyService extends SecureApiKeyService {
+  bool clearAllCalled = false;
+  bool shouldFail = false;
+
+  @override
+  Future<Result<void>> clearAll() async {
+    clearAllCalled = true;
+    if (shouldFail) return Result.failure('Simulated clear API keys error');
+    return Result.success(null);
+  }
+}
+
+late _FakeDataBackupService _fakeBackupService;
+late _FakeSecureApiKeyService _fakeSecureApiKeyService;
 
 Widget buildProfileScreen({
   TestNavigatorObserver? navigatorObserver,
@@ -69,6 +149,8 @@ Widget buildProfileScreen({
     overrides: [
       localeProvider.overrideWith((ref) => const Locale('en')),
       if (repo != null) settingsRepositoryProvider.overrideWithValue(repo),
+      dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
+      secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -102,6 +184,8 @@ Widget buildLocaleAwareProfileScreen({SettingsRepository? repo}) {
     overrides: [
       localeProvider.overrideWith((ref) => const Locale('en')),
       if (repo != null) settingsRepositoryProvider.overrideWithValue(repo),
+      dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
+      secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
     ],
     child: Consumer(
       builder: (context, ref, _) {
@@ -129,6 +213,8 @@ void main() {
 
   setUp(() {
     fakeRepo = _FakeSettingsRepository();
+    _fakeBackupService = _FakeDataBackupService();
+    _fakeSecureApiKeyService = _FakeSecureApiKeyService();
   });
 
   group('ProfileScreen', () {
@@ -166,6 +252,22 @@ void main() {
       expect(find.text('Full Name'), findsOneWidget);
       expect(find.text('*'), findsOneWidget);
       expect(find.text('Enter your name'), findsOneWidget);
+    });
+
+    testWidgets('text fields expose their labels as accessible names', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+      await tester.pumpAndSettle();
+
+      final name = tester.getSemantics(find.byType(TextField).first);
+      expect(name.label, 'Full Name');
+      expect(name.label, isNot(contains('Enter your name')));
+
+      final goal = tester.getSemantics(find.byType(TextField).at(1));
+      expect(goal.label, 'Learning Goal');
+      expect(goal.label, isNot(contains('Final Exams')));
+
+      handle.dispose();
     });
 
     testWidgets('shows student ID field as optional', (tester) async {
@@ -244,25 +346,25 @@ void main() {
       expect(find.text('Cancel'), findsOneWidget);
       // Each avatar option is exposed with a distinct semantics label and is
       // centered/tappable.
-      for (final iconKey in const [
-        'Icons.person',
-        'Icons.face',
-        'Icons.school',
-        'Icons.local_hospital',
-        'Icons.leaderboard',
-        'Icons.emoji_events',
-        'Icons.sports_tennis',
-        'Icons.coffee',
-        'Icons.pets',
-        'Icons.science',
-        'Icons.music_note',
-        'Icons.book',
-        'Icons.computer',
-        'Icons.favorite',
-        'Icons.star',
-        'Icons.work',
+      for (final avatarName in const [
+        'Person',
+        'Face',
+        'School',
+        'Local hospital',
+        'Leaderboard',
+        'Emoji events',
+        'Sports tennis',
+        'Coffee',
+        'Pets',
+        'Science',
+        'Music note',
+        'Book',
+        'Computer',
+        'Favorite',
+        'Star',
+        'Work',
       ]) {
-        expect(find.bySemanticsLabel('Select avatar $iconKey'), findsOneWidget);
+        expect(find.bySemanticsLabel('Select avatar $avatarName'), findsOneWidget);
       }
     });
 
@@ -310,7 +412,7 @@ void main() {
       await tester.tap(find.byIcon(Icons.person).first);
       await tester.pumpAndSettle();
 
-      await tester.tap(find.bySemanticsLabel('Select avatar Icons.school'));
+      await tester.tap(find.bySemanticsLabel('Select avatar School'));
       await tester.pumpAndSettle();
 
       expect(find.text('Choose Avatar'), findsNothing);
@@ -692,6 +794,92 @@ void main() {
         expect(profileResult.data!.name, equals('Cancel Delete Test'));
       });
 
+      testWidgets('confirming delete purges study data, API keys, settings and profile (#763)', (tester) async {
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'purge-test',
+          name: 'Purge Test',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Every promised purge step ran, not just the profile clear.
+        expect(_fakeBackupService.clearStudyDataCalled, isTrue);
+        expect(_fakeSecureApiKeyService.clearAllCalled, isTrue);
+        expect(fakeRepo.clearSettingsCalled, isTrue);
+        final profileResult = await fakeRepo.getProfileData();
+        expect(profileResult.data!.id, equals('default_profile'),
+            reason: 'profile was cleared (fake falls back to the default profile)');
+        expect(find.text('Profile deleted successfully'), findsOneWidget);
+        await tester.pumpAndSettle();
+      });
+
+      testWidgets('failed purge keeps the dialog open and shows an error (#763)', (tester) async {
+        _fakeBackupService.shouldFail = true;
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'purge-fail-test',
+          name: 'Purge Fail Test',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('Are you sure'), findsOneWidget,
+            reason: 'dialog stays open on purge failure');
+        expect(find.text('Something went wrong'), findsOneWidget);
+        expect(_fakeSecureApiKeyService.clearAllCalled, isFalse,
+            reason: 'purge stops at the first failing step');
+        final profileResult = await fakeRepo.getProfileData();
+        expect(profileResult.data!.name, equals('Purge Fail Test'),
+            reason: 'profile is untouched when an earlier purge step fails');
+      });
+
+      testWidgets('failing clearProfile shows localized error and keeps dialog open (#858)', (tester) async {
+        fakeRepo.setThrowOnClear(true);
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'clear-fail-test',
+          name: 'Clear Fail Test',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pumpAndSettle();
+
+        // Localized error feedback (not silent), dialog stays open so the
+        // tap does not look like a successful delete.
+        expect(find.text('Something went wrong'), findsOneWidget);
+        expect(find.text('Profile deleted successfully'), findsNothing);
+        expect(find.textContaining('Are you sure'), findsOneWidget,
+            reason: 'dialog stays open on clearProfile failure');
+      });
+
       testWidgets('delete button has danger styling', (tester) async {
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
@@ -747,6 +935,8 @@ void main() {
           name: 'Notif User',
           notificationsEnabled: false,
         ));
+        // The switch reflects the effective SettingsBox gate (#2644).
+        fakeRepo.seedStudyRemindersEnabled(false);
 
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
@@ -771,7 +961,7 @@ void main() {
         await tester.tap(find.byIcon(Icons.person).first);
         await tester.pumpAndSettle();
 
-        await tester.tap(find.bySemanticsLabel('Select avatar Icons.school'));
+        await tester.tap(find.bySemanticsLabel('Select avatar School'));
         await tester.pumpAndSettle();
 
         expect(find.text('Choose Avatar'), findsNothing);
@@ -781,31 +971,31 @@ void main() {
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
-        final avatarIconKeys = [
-          'Icons.person',
-          'Icons.face',
-          'Icons.school',
-          'Icons.local_hospital',
-          'Icons.leaderboard',
-          'Icons.emoji_events',
-          'Icons.sports_tennis',
-          'Icons.coffee',
-          'Icons.pets',
-          'Icons.science',
-          'Icons.music_note',
-          'Icons.book',
-          'Icons.computer',
-          'Icons.favorite',
-          'Icons.star',
-          'Icons.work',
+        final avatarNames = [
+          'Person',
+          'Face',
+          'School',
+          'Local hospital',
+          'Leaderboard',
+          'Emoji events',
+          'Sports tennis',
+          'Coffee',
+          'Pets',
+          'Science',
+          'Music note',
+          'Book',
+          'Computer',
+          'Favorite',
+          'Star',
+          'Work',
         ];
 
-        for (final iconKey in avatarIconKeys) {
+        for (final avatarName in avatarNames) {
           // Open via the dedicated trigger key (the body avatar changes after
           // each selection, so it is not a stable finder).
           await tester.tap(find.byKey(const Key('avatarPickerTrigger')));
           await tester.pumpAndSettle();
-          await tester.tap(find.bySemanticsLabel('Select avatar $iconKey'));
+          await tester.tap(find.bySemanticsLabel('Select avatar $avatarName'));
           await tester.pumpAndSettle();
         }
       });
@@ -815,7 +1005,7 @@ void main() {
 
         await tester.tap(find.byKey(const Key('avatarPickerTrigger')));
         await tester.pumpAndSettle();
-        await tester.tap(find.bySemanticsLabel('Select avatar Icons.school'));
+        await tester.tap(find.bySemanticsLabel('Select avatar School'));
         await tester.pumpAndSettle();
 
         // Reopen and assert the previously selected option shows a checkmark
@@ -825,7 +1015,7 @@ void main() {
 
         expect(
           find.descendant(
-            of: find.bySemanticsLabel('Select avatar Icons.school'),
+            of: find.bySemanticsLabel('Select avatar School'),
             matching: find.byIcon(Icons.check),
           ),
           findsOneWidget,
@@ -833,7 +1023,7 @@ void main() {
 
         expect(
           find.descendant(
-            of: find.bySemanticsLabel('Select avatar Icons.star'),
+            of: find.bySemanticsLabel('Select avatar Star'),
             matching: find.byIcon(Icons.check),
           ),
           findsNothing,
@@ -845,7 +1035,7 @@ void main() {
 
         await tester.tap(find.byKey(const Key('avatarPickerTrigger')));
         await tester.pumpAndSettle();
-        await tester.tap(find.bySemanticsLabel('Select avatar Icons.coffee'));
+        await tester.tap(find.bySemanticsLabel('Select avatar Coffee'));
         await tester.pumpAndSettle();
 
         // Preview reflects the chosen avatar icon.
@@ -1292,6 +1482,8 @@ void main() {
             overrides: [
               localeProvider.overrideWith((ref) => const Locale('en')),
               settingsRepositoryProvider.overrideWithValue(fakeRepo),
+              dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
+              secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
             ],
             child: MaterialApp(
               localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1485,6 +1677,159 @@ void main() {
       // ...while the repository-provided detail (data, not a localized
       // string) is unchanged.
       expect(find.text('Test failure'), findsOneWidget);
+    });
+  });
+
+  group('profile-save-drops-fields (#2260) and notifications wiring (#2644)', () {
+    testWidgets('saving preserves studentId, preferredStudyTime and accessibilityPrefs while applying edits', (tester) async {
+      await fakeRepo.saveProfileData(UserProfile(
+        id: 'full-profile',
+        name: 'Old Name',
+        studentId: 'stu-42',
+        avatarIcon: 'Icons.person',
+        learningGoal: 'Old goal',
+        preferredStudyTime: '08:00',
+        notificationsEnabled: true,
+        language: 'en',
+        accessibilityPrefs: AccessibilityPreferences(
+          boldText: true,
+          highContrast: true,
+          reduceMotion: false,
+          largeTouchTargets: true,
+        ),
+      ));
+      fakeRepo.seedStudyRemindersEnabled(true);
+
+      await pumpProfileScreen(tester, repo: fakeRepo);
+
+      await tester.enterText(find.byType(TextField).first, 'New Name');
+      await tester.enterText(find.byType(TextField).at(1), 'New goal');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.save));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      final saved = fakeRepo.currentProfile;
+      expect(saved, isNotNull);
+      expect(saved!.id, 'full-profile');
+      expect(saved.name, 'New Name');
+      expect(saved.learningGoal, 'New goal');
+      // Unedited fields must round-trip, not be dropped (#2260).
+      expect(saved.studentId, 'stu-42');
+      expect(saved.preferredStudyTime, '08:00');
+      expect(saved.accessibilityPrefs, isNotNull);
+      expect(saved.accessibilityPrefs!.boldText, isTrue);
+      expect(saved.accessibilityPrefs!.highContrast, isTrue);
+      expect(saved.accessibilityPrefs!.reduceMotion, isFalse);
+      expect(saved.accessibilityPrefs!.largeTouchTargets, isTrue);
+    });
+
+    testWidgets('clearing the learning goal saves null and still preserves unedited fields', (tester) async {
+      await fakeRepo.saveProfileData(UserProfile(
+        id: 'goal-profile',
+        name: 'Goal User',
+        studentId: 'stu-7',
+        learningGoal: 'Old goal',
+        preferredStudyTime: '21:30',
+        language: 'en',
+      ));
+
+      await pumpProfileScreen(tester, repo: fakeRepo);
+
+      await tester.enterText(find.byType(TextField).at(1), '');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.save));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      final saved = fakeRepo.currentProfile;
+      expect(saved, isNotNull);
+      expect(saved!.learningGoal, isNull);
+      expect(saved.studentId, 'stu-7');
+      expect(saved.preferredStudyTime, '21:30');
+    });
+
+    testWidgets('toggling Notifications off flips the effective studyRemindersEnabled setting', (tester) async {
+      await fakeRepo.saveProfileData(UserProfile(
+        id: 'notif-wiring',
+        name: 'Notif Wiring',
+        notificationsEnabled: true,
+        language: 'en',
+      ));
+      fakeRepo.seedStudyRemindersEnabled(true);
+
+      await pumpProfileScreen(tester, repo: fakeRepo);
+
+      final switchTile = find.widgetWithText(SwitchListTile, 'Notifications');
+      expect(tester.widget<SwitchListTile>(switchTile).value, isTrue);
+      expect(fakeRepo.currentSettings.studyRemindersEnabled, isTrue);
+
+      await tester.tap(switchTile);
+      await tester.pumpAndSettle();
+
+      // The effective gate EngagementScheduler reads must flip (#2644).
+      expect(tester.widget<SwitchListTile>(switchTile).value, isFalse);
+      expect(fakeRepo.currentSettings.studyRemindersEnabled, isFalse);
+
+      await tester.tap(switchTile);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(switchTile).value, isTrue);
+      expect(fakeRepo.currentSettings.studyRemindersEnabled, isTrue);
+    });
+
+    testWidgets('toggle then save keeps the effective setting off and syncs the profile field', (tester) async {
+      await fakeRepo.saveProfileData(UserProfile(
+        id: 'notif-save',
+        name: 'Notif Save',
+        notificationsEnabled: true,
+        language: 'en',
+      ));
+      fakeRepo.seedStudyRemindersEnabled(true);
+
+      await pumpProfileScreen(tester, repo: fakeRepo);
+
+      await tester.tap(find.widgetWithText(SwitchListTile, 'Notifications'));
+      await tester.pumpAndSettle();
+      expect(fakeRepo.currentSettings.studyRemindersEnabled, isFalse);
+
+      await tester.enterText(find.byType(TextField).first, 'Sync User');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.save));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(fakeRepo.currentSettings.studyRemindersEnabled, isFalse);
+      expect(fakeRepo.currentProfile!.name, 'Sync User');
+      expect(fakeRepo.currentProfile!.notificationsEnabled, isFalse);
+    });
+
+    testWidgets('failed notifications update reverts the switch', (tester) async {
+      await fakeRepo.saveProfileData(UserProfile(
+        id: 'notif-fail',
+        name: 'Notif Fail',
+        notificationsEnabled: true,
+        language: 'en',
+      ));
+      fakeRepo.seedStudyRemindersEnabled(true);
+      fakeRepo.setUpdateSettingsReturnsFailure(true);
+
+      await pumpProfileScreen(tester, repo: fakeRepo);
+
+      final switchTile = find.widgetWithText(SwitchListTile, 'Notifications');
+      await tester.tap(switchTile);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(switchTile).value, isTrue);
+      expect(fakeRepo.currentSettings.studyRemindersEnabled, isTrue);
+      expect(find.text('Something went wrong'), findsOneWidget);
+
+      // Let the snackbar timer expire so no timer is left pending.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
     });
   });
 }

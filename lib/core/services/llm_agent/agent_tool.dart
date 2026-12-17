@@ -1,13 +1,89 @@
 import 'dart:async';
 
+import '../../errors/result.dart';
+import '../../utils/logger.dart';
 import '../prep_budget.dart';
 
 abstract class AgentTool {
+  static final Logger _logger = const Logger('AgentTool');
+
   String get name;
   String get description;
   Map<String, dynamic> get parameters;
 
   Future<dynamic> execute(Map<String, dynamic> args);
+
+  /// Structured failure payload for an agent tool.
+  ///
+  /// Agent tools are the model's only view of the repositories, so a failed
+  /// read must never look like an empty one. Returns `success: false` plus a
+  /// contextual [error] message, and logs it once here so every tool reports
+  /// failures the same way instead of hand-rolling a silent `.data ??`
+  /// default.
+  static Map<String, dynamic> errorPayload({
+    required String tool,
+    required String context,
+    required Object? error,
+  }) {
+    final message = '$context failed: ${error ?? 'unknown error'}';
+    _logger.w('$tool: $message');
+    return {'success': false, 'error': message};
+  }
+
+  /// Maps a repository [Result] to either its value or a structured tool
+  /// error.
+  ///
+  /// Exactly one field of the returned record is non-null. Callers must return
+  /// [error] to the model instead of continuing with an empty value:
+  ///
+  /// ```dart
+  /// final (:value: lessons, :error: lessonError) = AgentTool.readResult(
+  ///   await _lessonRepository.getAll(),
+  ///   tool: name,
+  ///   context: 'loading lessons',
+  /// );
+  /// if (lessonError != null) return lessonError;
+  /// // `lessons` is the real read result here.
+  /// ```
+  static ({T? value, Map<String, dynamic>? error}) readResult<T>(
+    Result<T> result, {
+    required String tool,
+    required String context,
+  }) {
+    if (result.isSuccess) return (value: result.data, error: null);
+    return (
+      value: null,
+      error: errorPayload(tool: tool, context: context, error: result.error),
+    );
+  }
+
+  /// Reads the current student id for a tool call: the id, or a structured
+  /// tool error when the read failed or returned an empty id.
+  ///
+  /// An empty id must never be used as a query id: repositories would answer
+  /// for a nonexistent student and the model would present that as truth.
+  static ({String? studentId, Map<String, dynamic>? error}) readStudentId(
+    Result<String> result, {
+    required String tool,
+  }) {
+    final (value: id, error: readError) = readResult(
+      result,
+      tool: tool,
+      context: 'reading student id',
+    );
+    if (readError != null) return (studentId: null, error: readError);
+    if (id == null || id.trim().isEmpty) {
+      return (
+        studentId: null,
+        error: errorPayload(
+          tool: tool,
+          context: 'reading student id',
+          error: 'student id was empty',
+        ),
+      );
+    }
+    return (studentId: id, error: null);
+  }
 
   /// Tolerantly parse an integer tool argument.
   ///
@@ -21,6 +97,25 @@ abstract class AgentTool {
     if (value == null) return null;
     if (value is num) return value.toInt();
     return int.tryParse(value.toString());
+  }
+
+  /// Parse an integer tool argument and clamp it to [[min], [max]].
+  ///
+  /// LLM-emitted numbers are untrusted: a negative `limit` makes
+  /// `Iterable.take` throw `RangeError`, and a huge one bypasses the
+  /// intended cap. Returns [fallback] (also clamped) when the argument
+  /// is absent or unparseable, so defaults are unchanged.
+  static int boundedIntArg(
+    Map<String, dynamic> args,
+    String key, {
+    required int fallback,
+    required int min,
+    required int max,
+  }) {
+    final value = intArg(args, key) ?? fallback;
+    if (value < min) return min;
+    if (value > max) return max;
+    return value;
   }
 }
 

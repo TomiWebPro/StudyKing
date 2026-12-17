@@ -3,6 +3,14 @@
   "@lessonsLoadFailed": {
     "description": "Could not load lessons."
   },
+  "topicsLoadFailed": "Could not load topics.",
+  "@topicsLoadFailed": {
+    "description": "Could not load topics."
+  },
+  "lessonStatusesLoadFailed": "Could not load lesson progress.",
+  "@lessonStatusesLoadFailed": {
+    "description": "Could not load lesson progress."
+  },
   "roadmapsEmptyHelp": "Create a learning roadmap to organize your goals and track milestones.",
   "@roadmapsEmptyHelp": {
     "description": "Create a learning roadmap to organize your goals and track milestones."
@@ -347,6 +355,15 @@
       }
     }
   },
+  "quickPracticeUpToQuestions": "{count, plural, =1{Up to 1 question, prioritised for you} other{Up to {count} questions, prioritised for you}}",
+  "@quickPracticeUpToQuestions": {
+    "description": "Quick practice subtitle when the session is capped and readiness-ordered",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "comingSoon": "Coming soon",
   "@comingSoon": {
     "description": "Label for unavailable features"
@@ -515,6 +532,15 @@
   "correctAnswers": "Correct Answers",
   "@correctAnswers": {
     "description": "Label for correct answers stat in results"
+  },
+  "questionNumber": "Question {number}",
+  "@questionNumber": {
+    "description": "Review card header for a question, regardless of correctness",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
   },
   "accuracy": "Accuracy",
   "@accuracy": {
@@ -695,11 +721,11 @@
   "@cancel": {
     "description": "Cancel button label"
   },
-  "selectAvatar": "Select avatar {iconKey}",
+  "selectAvatar": "Select avatar {avatarName}",
   "@selectAvatar": {
     "description": "Semantic label for avatar selection",
     "placeholders": {
-      "iconKey": {
+      "avatarName": {
         "type": "String"
       }
     }
@@ -947,6 +973,10 @@
   "@searchModels": {
     "description": "Hint text for model search field"
   },
+  "noModelsMatch": "No models match your search",
+  "@noModelsMatch": {
+    "description": "Empty state shown when the model search filters out every model"
+  },
   "modelRequestTimedOut": "Model request timed out. Please try again.",
   "@modelRequestTimedOut": {
     "description": "Error message when model request times out"
@@ -1096,6 +1126,37 @@
   "importSuccess": "Data restored successfully",
   "@importSuccess": {
     "description": "Snackbar message when data restore succeeds"
+  },
+  "importRestoredRecords": "{count,plural,=1{1 record restored} other{{count} records restored}}",
+  "@importRestoredRecords": {
+    "description": "How many backup records were actually written during restore",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "importSkippedRecords": "{count,plural,=1{1 record skipped} other{{count} records skipped}}",
+  "@importSkippedRecords": {
+    "description": "How many backup records merge restore left untouched because their key already existed",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "importNothingRestored": "Nothing was restored: every selected record was skipped.",
+  "@importNothingRestored": {
+    "description": "Shown instead of the success dialog when a restore applied no records"
+  },
+  "clearStudyDataFailed": "Could not clear study data: {error}",
+  "@clearStudyDataFailed": {
+    "description": "Shown when clearing study data failed, with the boxes that could not be recovered",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
   },
   "importFailed": "Failed to restore data",
   "@importFailed": {
@@ -1992,6 +2053,10 @@
   "@sessionDeleted": {
     "description": "Snackbar message when session is deleted"
   },
+  "sessionRunningCannotDelete": "This session is still running. Stop the timer before deleting it.",
+  "@sessionRunningCannotDelete": {
+    "description": "Snackbar shown when deleting a session whose timer is still running"
+  },
   "undo": "Undo",
   "@undo": {
     "description": "Undo action label"
@@ -2497,6 +2562,14 @@
   "@performanceMetrics": {
     "description": "Section header for performance metrics"
   },
+  "studyTimeBySubject": "Study Time by Subject",
+  "@studyTimeBySubject": {
+    "description": "Section header for per-subject study time breakdown"
+  },
+  "noStudyTimeRecorded": "No study time recorded yet",
+  "@noStudyTimeRecorded": {
+    "description": "Empty state for the per-subject study time breakdown"
+  },
   "daysCount": "{count, plural, =1{1 day} other{{count} days}}",
   "@daysCount": {
     "description": "Number of days (e.g. for streak count)",
@@ -2662,6 +2735,10 @@
   "noSourcesAvailable": "No sources available",
   "@noSourcesAvailable": {
     "description": "Message when no sources are available"
+  },
+  "noSourcesMatchFilters": "No sources match the current filters",
+  "@noSourcesMatchFilters": {
+    "description": "Message when sources exist but none match the active filters"
   },
   "howConfident": "How confident are you?",
   "@howConfident": {
@@ -3330,6 +3407,10 @@
   "mentorReschedulePrompt": "\nWould you like to reschedule any of these?",
   "@mentorReschedulePrompt": {
     "description": "Prompt asking if user wants to reschedule"
+  },
+  "mentorPlanningWhichLesson": "Which lesson do you mean? Please tell me the topic or time of the lesson you want to change:",
+  "@mentorPlanningWhichLesson": {
+    "description": "Clarification question when a planning request does not resolve to a specific scheduled lesson"
   },
   "mentorRecentSessionOnDate": "Your most recent study session was on {date}. Would you like to schedule a new lesson?",
   "@mentorRecentSessionOnDate": {
@@ -4185,6 +4266,10 @@
   "@regeneratePlan": {
     "description": "Button label to regenerate study plan"
   },
+  "regeneratePlanConfirm": "Regenerate this plan? Your current schedule and pace will be replaced and this cannot be undone.",
+  "@regeneratePlanConfirm": {
+    "description": "Confirmation message before regenerating (overwriting) the current study plan"
+  },
   "viewAllLessons": "View All Lessons",
   "@viewAllLessons": {
     "description": "Button to view all scheduled lessons"
@@ -4952,6 +5037,10 @@
   "@redistribute": {
     "description": "Button label to redistribute workload"
   },
+  "redistributeConfirm": "Redistribute your missed workload? This will change your upcoming schedule.",
+  "@redistributeConfirm": {
+    "description": "Confirmation message before redistributing missed workload over the upcoming schedule"
+  },
   "topicCount": "{count, plural, =1{1 topic} other{{count} topics}}",
   "@topicCount": {
     "description": "Pluralized topic count",
@@ -5464,6 +5553,22 @@
   "@dismissAllMissed": {
     "description": "Button to dismiss all missed lessons"
   },
+  "dismissSession": "Dismiss session",
+  "@dismissSession": {
+    "description": "Row action to dismiss a single stale session"
+  },
+  "dismissStaleSessionConfirmation": "Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.",
+  "@dismissStaleSessionConfirmation": {
+    "description": "Confirmation body when dismissing a stale session"
+  },
+  "dismiss": "Dismiss",
+  "@dismiss": {
+    "description": "Affirmative button that dismisses the stale session"
+  },
+  "keepSession": "Keep session",
+  "@keepSession": {
+    "description": "Negative button that keeps the stale session"
+  },
   "missedLessonsCount": "Missed Lessons ({count})",
   "@missedLessonsCount": {
     "description": "Section header for missed lessons with count",
@@ -5491,6 +5596,29 @@
   "@mentorScheduleFail": {
     "description": "Message when scheduling a lesson fails"
   },
+  "mentorScheduleFailWithReason": "I couldn't schedule the lesson: {reason}",
+  "@mentorScheduleFailWithReason": {
+    "description": "Message when scheduling a lesson fails with an actionable reason from the planner",
+    "placeholders": {
+      "reason": { "type": "String" }
+    }
+  },
+  "mentorScheduleCapExceeded": "I couldn't book the lesson: it would exceed your {cap}-minute daily study cap ({planned} minutes are already planned for that day). Try a shorter lesson or another day.",
+  "@mentorScheduleCapExceeded": {
+    "description": "Message when a lesson booking is refused because of the daily study cap",
+    "placeholders": {
+      "cap": { "type": "int" },
+      "planned": { "type": "int" }
+    }
+  },
+  "mentorSchedulePickTopic": "Topic for this lesson",
+  "mentorScheduleTopicNotFound": "I couldn't find a topic called \"{topic}\", so I haven't booked anything. Please pick one of your existing topics and try again.",
+  "@mentorScheduleTopicNotFound": {
+    "description": "Message when a confirmed lesson's topic cannot be resolved to an existing topic",
+    "placeholders": {
+      "topic": { "type": "String" }
+    }
+  },
   "toolScheduleLessonResult": "Lesson scheduled: {topicTitle}",
   "@toolScheduleLessonResult": {
     "description": "Result message when a lesson is scheduled via tool",
@@ -5505,6 +5633,10 @@
   "toolScheduleLessonInvalidTime": "Invalid scheduledTime. Provide an ISO 8601 datetime string (e.g. 2025-01-31T14:00:00Z).",
   "@toolScheduleLessonInvalidTime": {
     "description": "Error message when schedule_lesson receives an unparseable scheduledTime"
+  },
+  "toolScheduleLessonPastTime": "scheduledTime must be in the future and include a time of day. Provide a future ISO 8601 datetime (e.g. 2025-01-31T14:00:00Z).",
+  "@toolScheduleLessonPastTime": {
+    "description": "Error message when schedule_lesson receives a past or date-only scheduledTime"
   },
   "toolScheduleRestDayResult": "Rest day scheduled for {date}",
   "@toolScheduleRestDayResult": {
@@ -5986,6 +6118,18 @@
       }
     }
   },
+  "lessonDateTime": "{date}, {time}",
+  "@lessonDateTime": {
+    "description": "Date and time of a lesson row, shared by upcoming and missed lessons",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "practiceModeWithSubject": "{mode} - {subject}",
   "@practiceModeWithSubject": {
     "description": "AppBar title combining practice mode and subject name",
@@ -6028,6 +6172,15 @@
     "description": "Error message when backup export fails with details",
     "placeholders": {
       "error": {
+        "type": "String"
+      }
+    }
+  },
+  "backupPartialWarning": "These data sections could not be opened and will be missing from this backup: {boxes}. Export anyway?",
+  "@backupPartialWarning": {
+    "description": "Warning shown before exporting a backup that skipped unopened data boxes",
+    "placeholders": {
+      "boxes": {
         "type": "String"
       }
     }
@@ -6816,6 +6969,10 @@
   "@searchInText": {
     "description": "Hint text for searching within extracted text"
   },
+  "noSearchMatches": "No matches found in this source",
+  "@noSearchMatches": {
+    "description": "Placeholder when a source text search has no matches"
+  },
   "noExtractedText": "No extracted text available",
   "@noExtractedText": {
     "description": "Placeholder when no extracted text exists"
@@ -6836,6 +6993,15 @@
   "noChunksAvailable": "No structured content available for this source",
   "@noChunksAvailable": {
     "description": "Placeholder when source has no structured chunks"
+  },
+  "unreadableChunks": "{count, plural, =1{1 stored chunk could not be read} other{{count} stored chunks could not be read}}",
+  "@unreadableChunks": {
+    "description": "Warning when part of a source's stored chunk index is corrupt",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   },
   "chunkLabel": "Chunk {number}",
   "@chunkLabel": {
@@ -7115,7 +7281,7 @@
       "totalDays": { "type": "int" }
     }
   },
-  "mentorContextPlanAdherence": "Plan adherence: {percent}%",
+  "mentorContextPlanAdherence": "Plan adherence: {percent}",
   "@mentorContextPlanAdherence": {
     "description": "Label for plan adherence in mentor context",
     "placeholders": {
@@ -7601,6 +7767,17 @@
       "error": { "type": "String" }
     }
   },
+  "dependencyCycleBlocked": "Cannot save: this would create a circular dependency.",
+  "@dependencyCycleBlocked": {
+    "description": "Snackbar shown when a dependency edit would close a prerequisite cycle"
+  },
+  "prerequisiteCycleHidden": "{count, plural, =1{1 topic is hidden because it already depends on this topic.} other{{count} topics are hidden because they already depend on this topic.}}",
+  "@prerequisiteCycleHidden": {
+    "description": "Explains why some topics cannot be picked as prerequisites",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
   "deleteTopicTitle": "Delete Topic",
   "@deleteTopicTitle": {
     "description": "Dialog title for topic deletion"
@@ -8035,6 +8212,10 @@
     "@saveOnly": {
       "description": "Button label to save content without AI processing"
     },
+    "saveAndAddAnother": "Save and add another",
+    "@saveAndAddAnother": {
+      "description": "Checkbox label to save and reopen the create dialog for another question"
+    },
     "proceedAnyway": "Proceed Anyway",
     "@proceedAnyway": {
       "description": "Button label to proceed despite a warning"
@@ -8329,6 +8510,35 @@
     "backupEncryptionPasswordHint": "Leave empty for no encryption",
     "@backupEncryptionPasswordHint": {
       "description": "Hint text for encryption password field"
+    },
+    "backupPasswordConfirm": "Confirm password",
+    "@backupPasswordConfirm": {
+      "description": "Label for the backup password confirmation field"
+    },
+    "backupPasswordMismatch": "Passwords do not match",
+    "@backupPasswordMismatch": {
+      "description": "Inline error when the backup password and its confirmation differ"
+    },
+    "backupPasswordTooShort": "Use at least {minLength} characters",
+    "@backupPasswordTooShort": {
+      "description": "Inline error when the backup encryption password is too short",
+      "placeholders": {
+        "minLength": {
+          "type": "int"
+        }
+      }
+    },
+    "showPassword": "Show password",
+    "@showPassword": {
+      "description": "Tooltip for the button that reveals a password field"
+    },
+    "hidePassword": "Hide password",
+    "@hidePassword": {
+      "description": "Tooltip for the button that hides a password field"
+    },
+    "backupUnavailableOnWeb": "Backup and restore are not available in the web app. Use the mobile or desktop app.",
+    "@backupUnavailableOnWeb": {
+      "description": "Explains why backup actions are disabled on web"
     },
     "practiceTheseTopics": "Practice These Topics",
     "@practiceTheseTopics": {
@@ -8773,6 +8983,19 @@
   "@pipelineErrorUnreadableFile": {
     "description": "Content pipeline error: unreadable source file"
   },
+  "pipelineErrorDuplicate": "This content was already uploaded. It was not uploaded again.",
+  "@pipelineErrorDuplicate": {
+    "description": "Content pipeline error: duplicate upload with no known title"
+  },
+  "pipelineErrorDuplicateTitle": "This content was already uploaded as \"{title}\". It was not uploaded again.",
+  "@pipelineErrorDuplicateTitle": {
+    "description": "Content pipeline error: duplicate upload, naming the existing source title",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
   "pipelineStageExtracting": "Extracting text from content...",
   "@pipelineStageExtracting": {
     "description": "Content pipeline progress stage: extracting text"
@@ -8857,6 +9080,19 @@
         "type": "int"
       }
     }
+  },
+  "prepRemainingTokens": "{tokens} remaining",
+  "@prepRemainingTokens": {
+    "description": "Tokens remaining in a preparation budget category",
+    "placeholders": {
+      "tokens": {
+        "type": "String"
+      }
+    }
+  },
+  "prepCategoryCost": "Category cost",
+  "@prepCategoryCost": {
+    "description": "Label for the estimated cost of one preparation budget category"
   },
   "prepBudgetDisabled": "Preparation budget is off — prep tasks are paused",
   "@prepBudgetDisabled": {
@@ -9060,6 +9296,14 @@
   "@generateFlashcardsFromContentHint": {
     "description": "Hint for the upload flashcard generation option"
   },
+  "generateSlideDecksFromContent": "Generate slide deck from this content",
+  "@generateSlideDecksFromContent": {
+    "description": "Upload option to generate a slide deck from the uploaded material"
+  },
+  "generateSlideDecksFromContentHint": "Creates a chapter-by-chapter slide deck from this material",
+  "@generateSlideDecksFromContentHint": {
+    "description": "Hint for the upload slide-deck generation option"
+  },
   "aiProvider": "AI Provider",
   "@aiProvider": {
     "description": "Label for the AI provider picker on the API configuration screen"
@@ -9097,5 +9341,21 @@
   "secureEndpointRequired": "Enter an HTTPS endpoint. HTTP is allowed only for Ollama on localhost or a private IP address.",
   "confirmEndpoint": "Send a test request to this endpoint?",
   "localHttpWarning": "HTTP sends your study data without encryption. Use only a trusted local network.",
-  "webSessionKeys": "In a browser, API keys are kept only for this session."
+  "webSessionKeys": "In a browser, API keys are kept only for this session.",
+  "acceptableAnswersLabel": "Acceptable answers (comma-separated, optional)",
+  "@acceptableAnswersLabel": {
+    "description": "Label for the optional acceptable answers field for non-choice questions"
+  },
+  "correctAnswerRequired": "Enter the correct answer",
+  "@correctAnswerRequired": {
+    "description": "Validation message shown when a non-choice question is saved without a correct answer"
+  },
+  "questionsSavedFailedCount": "{saved,plural,=1{1 question saved} other{{saved} questions saved}} — {failed,plural,=1{1 failed to save} other{{failed} failed to save}}",
+  "@questionsSavedFailedCount": {
+    "description": "Import feedback reporting saved and failed question counts",
+    "placeholders": {
+      "saved": { "type": "int" },
+      "failed": { "type": "int" }
+    }
+  }
 }

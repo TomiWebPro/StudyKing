@@ -70,6 +70,28 @@ void main() {
       expect(spans.whereType<TextSpan>().any((s) => s.text == '\u2260'), isTrue);
     });
 
+    testWidgets('parses comparison aliases geq and leq', (tester) async {
+      await tester.pumpWidget(buildWidget(expression: r'x \geq 5 \leq 10'));
+
+      final spans = _getSpans(tester);
+      expect(spans.whereType<TextSpan>().any((s) => s.text == '\u2265'), isTrue);
+      expect(spans.whereType<TextSpan>().any((s) => s.text == '\u2264'), isTrue);
+    });
+
+    testWidgets('parses sum command into sigma', (tester) async {
+      await tester.pumpWidget(buildWidget(expression: r'\sum{x}'));
+
+      final spans = _getSpans(tester);
+      expect(spans.whereType<TextSpan>().any((s) => s.text == '\u03A3'), isTrue);
+    });
+
+    testWidgets('parses int command into integral sign', (tester) async {
+      await tester.pumpWidget(buildWidget(expression: r'\int{x}'));
+
+      final spans = _getSpans(tester);
+      expect(spans.whereType<TextSpan>().any((s) => s.text == '\u222B'), isTrue);
+    });
+
     testWidgets('renders integer numbers with secondary color', (tester) async {
       await tester.pumpWidget(buildWidget(expression: '42'));
       final cs = Theme.of(tester.element(find.byType(MathExpressionWidget))).colorScheme;
@@ -615,6 +637,38 @@ void main() {
       await tester.pumpWidget(buildWidget(expression: r'\!'));
 
       expect(find.byType(RichText), findsOneWidget);
+    });
+
+    testWidgets('renders less-than operator in x < 5', (tester) async {
+      await tester.pumpWidget(buildWidget(expression: 'x < 5'));
+      final cs = Theme.of(tester.element(find.byType(MathExpressionWidget))).colorScheme;
+
+      final spans = _getSpans(tester);
+      final ltSpan = spans.whereType<TextSpan>().where((s) => s.text == '<').toList();
+      expect(ltSpan, isNotEmpty);
+      expect(ltSpan.first.style?.color, cs.primary);
+      expect(spans.whereType<TextSpan>().map((s) => s.text ?? '').join(), 'x < 5');
+    });
+
+    testWidgets('renders direct unicode symbols instead of dropping them', (tester) async {
+      await tester.pumpWidget(buildWidget(expression: 'a ≤ b ≥ c × d ÷ e √ π'));
+
+      final spans = _getSpans(tester);
+      final text = spans.whereType<TextSpan>().map((s) => s.text ?? '').join();
+      expect(text, contains('≤'));
+      expect(text, contains('≥'));
+      expect(text, contains('×'));
+      expect(text, contains('÷'));
+      expect(text, contains('√'));
+      expect(text, contains('π'));
+    });
+
+    testWidgets('renders decimal point and unsupported characters', (tester) async {
+      await tester.pumpWidget(buildWidget(expression: '3.14 x!y'));
+
+      final spans = _getSpans(tester);
+      final text = spans.whereType<TextSpan>().map((s) => s.text ?? '').join();
+      expect(text, '3.14 x!y');
     });
   });
 }

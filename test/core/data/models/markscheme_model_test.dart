@@ -87,6 +87,62 @@ void main() {
         final ms = Markscheme.fromJson(json);
         expect(ms.steps, []);
       });
+
+      test('integer markschemePoints restores as double', () {
+        final ms = Markscheme.fromJson({
+          'correctAnswer': 'Ans',
+          'markschemePoints': 2,
+        });
+        expect(ms.markschemePoints, 2.0);
+        expect(ms.markschemePoints, isA<double>());
+      });
+
+      test('decimal markschemePoints preserves exact value', () {
+        final ms = Markscheme.fromJson({
+          'correctAnswer': 'Ans',
+          'markschemePoints': 2.5,
+        });
+        expect(ms.markschemePoints, 2.5);
+      });
+
+      test('missing or non-string correctAnswer restores as empty', () {
+        expect(Markscheme.fromJson({}).correctAnswer, '');
+        expect(
+          Markscheme.fromJson({'correctAnswer': null}).correctAnswer,
+          '',
+        );
+        expect(Markscheme.fromJson({'correctAnswer': 42}).correctAnswer, '');
+      });
+
+      test('integer step points restores as double', () {
+        final ms = Markscheme.fromJson({
+          'correctAnswer': 'Ans',
+          'steps': [
+            {'stepNumber': '1', 'requiredAnswer': 'A', 'points': 1},
+          ],
+        });
+        expect(ms.steps.single.points, 1.0);
+      });
+
+      test('non-map steps are skipped instead of throwing', () {
+        final ms = Markscheme.fromJson({
+          'correctAnswer': 'Ans',
+          'steps': [
+            'bogus',
+            {'stepNumber': '1', 'requiredAnswer': 'A', 'points': 1.5},
+          ],
+        });
+        expect(ms.steps, hasLength(1));
+        expect(ms.steps.single.points, 1.5);
+      });
+
+      test('non-numeric markschemePoints restores as null', () {
+        final ms = Markscheme.fromJson({
+          'correctAnswer': 'Ans',
+          'markschemePoints': 'five',
+        });
+        expect(ms.markschemePoints, isNull);
+      });
     });
 
     group('serialization roundtrip', () {
@@ -182,6 +238,45 @@ void main() {
         final json = {'stepNumber': '1', 'requiredAnswer': 'A'};
         final step = MarkSchemeStep.fromJson(json);
         expect(step.points, 1.0);
+      });
+
+      test('integer points restores as double', () {
+        final step = MarkSchemeStep.fromJson({
+          'stepNumber': '1',
+          'requiredAnswer': 'A',
+          'points': 3,
+        });
+        expect(step.points, 3.0);
+      });
+
+      test('decimal points preserves exact value', () {
+        final step = MarkSchemeStep.fromJson({
+          'stepNumber': '1',
+          'requiredAnswer': 'A',
+          'points': 2.5,
+        });
+        expect(step.points, 2.5);
+      });
+
+      test('missing step strings restore as empty', () {
+        final step = MarkSchemeStep.fromJson({});
+        expect(step.stepNumber, '');
+        expect(step.requiredAnswer, '');
+        expect(step.points, 1.0);
+        expect(step.description, isNull);
+      });
+
+      test('non-string step fields restore safely', () {
+        final step = MarkSchemeStep.fromJson({
+          'stepNumber': 1,
+          'requiredAnswer': true,
+          'points': 'two',
+          'description': 7,
+        });
+        expect(step.stepNumber, '');
+        expect(step.requiredAnswer, '');
+        expect(step.points, 1.0);
+        expect(step.description, isNull);
       });
     });
 

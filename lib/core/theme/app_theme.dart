@@ -3,6 +3,43 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'llm_task_status.dart';
 
+/// Carries the user's "large touch targets" accessibility preference on
+/// the [ThemeData] so helpers such as [AppTheme.destructiveButtonStyle]
+/// can size themselves from the theme instead of relying on every caller
+/// remembering to pass the flag (#771).
+class AppTouchTargetsExtension extends ThemeExtension<AppTouchTargetsExtension> {
+  final bool largeTouchTargets;
+
+  const AppTouchTargetsExtension({this.largeTouchTargets = false});
+
+  @override
+  AppTouchTargetsExtension copyWith({bool? largeTouchTargets}) {
+    return AppTouchTargetsExtension(
+      largeTouchTargets: largeTouchTargets ?? this.largeTouchTargets,
+    );
+  }
+
+  @override
+  AppTouchTargetsExtension lerp(ThemeExtension<AppTouchTargetsExtension>? other, double t) {
+    if (other is! AppTouchTargetsExtension) return this;
+    return AppTouchTargetsExtension(
+      largeTouchTargets: t < 0.5 ? largeTouchTargets : other.largeTouchTargets,
+    );
+  }
+
+  // Value equality keeps ThemeData comparable: without it every rebuilt theme
+  // is unequal, so theme dependents rebuild and the theme animation restarts
+  // even when no setting changed (#2527).
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AppTouchTargetsExtension &&
+          other.largeTouchTargets == largeTouchTargets;
+
+  @override
+  int get hashCode => largeTouchTargets.hashCode;
+}
+
 class AppTheme {
   static TextTheme createTextTheme(double fontSize) {
     return TextTheme(
@@ -87,6 +124,14 @@ class AppTheme {
   static const double _largeTargetMin = 56;
   static const double _defaultTargetMin = 48;
 
+  // RoundSliderOverlayShape has no ==/hashCode, so a fresh instance per
+  // _baseTheme call makes otherwise identical ThemeData unequal. Shared
+  // const instances keep SliderThemeData value-equal (#2527).
+  static const RoundSliderOverlayShape _defaultSliderOverlayShape =
+      RoundSliderOverlayShape(overlayRadius: 24);
+  static const RoundSliderOverlayShape _largeSliderOverlayShape =
+      RoundSliderOverlayShape(overlayRadius: 28);
+
   static TextStyle? kpiStyle(BuildContext context, {Color? color}) {
     final theme = Theme.of(context);
     return theme.textTheme.titleLarge?.copyWith(
@@ -132,6 +177,9 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       materialTapTargetSize: MaterialTapTargetSize.padded,
+      extensions: [
+        AppTouchTargetsExtension(largeTouchTargets: largeTouchTargets),
+      ],
       colorScheme: colorScheme,
       scaffoldBackgroundColor: colorScheme.surface,
       disabledColor: colorScheme.onSurface.withValues(alpha: 0.38),
@@ -183,35 +231,41 @@ class AppTheme {
           side: WidgetStatePropertyAll(
             BorderSide(color: colorScheme.outlineVariant),
           ),
-          foregroundColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.disabled)
-                ? null
-                : states.contains(WidgetState.selected)
-                ? colorScheme.onPrimary
-                : colorScheme.onSurfaceVariant,
+          foregroundColor: WidgetStateProperty<Color?>.fromMap(
+            <WidgetStatesConstraint, Color?>{
+              WidgetState.disabled: null,
+              WidgetState.selected: colorScheme.onPrimary,
+              WidgetState.any: colorScheme.onSurfaceVariant,
+            },
           ),
-          backgroundColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.selected)
-                ? colorScheme.primary
-                : null,
+          backgroundColor: WidgetStateProperty<Color?>.fromMap(
+            <WidgetStatesConstraint, Color?>{
+              // Disabled overrides the selected fill: a disabled selected
+              // segment must not keep primary behind a dimmed label.
+              WidgetState.disabled: null,
+              WidgetState.selected: colorScheme.primary,
+            },
           ),
         ),
       ),
       switchTheme: SwitchThemeData(
         materialTapTargetSize: MaterialTapTargetSize.padded,
-        trackColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.disabled)
-              ? null
-              : states.contains(WidgetState.selected)
-              ? colorScheme.primary
-              : colorScheme.outline,
+        trackColor: WidgetStateProperty<Color?>.fromMap(
+          <WidgetStatesConstraint, Color?>{
+            WidgetState.disabled: null,
+            WidgetState.selected: colorScheme.primary,
+            WidgetState.any: colorScheme.outline,
+          },
         ),
-        thumbColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.disabled)
-              ? null
-              : states.contains(WidgetState.selected)
-              ? colorScheme.onPrimary
-              : colorScheme.onSurfaceVariant,
+        thumbColor: WidgetStateProperty<Color?>.fromMap(
+          <WidgetStatesConstraint, Color?>{
+            WidgetState.disabled: null,
+            WidgetState.selected: colorScheme.onPrimary,
+            // Off-state thumb must stay >=3:1 against the outline track
+            // (#852); onSurfaceVariant was only ~1.7:1 (light) / ~1.5:1
+            // (dark). The surface color clears 4:1 in both themes.
+            WidgetState.any: colorScheme.surface,
+          },
         ),
       ),
       checkboxTheme: CheckboxThemeData(
@@ -219,12 +273,11 @@ class AppTheme {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppRadius.xs),
         ),
-        fillColor: WidgetStateProperty.resolveWith(
-          (states) =>
-              states.contains(WidgetState.selected) &&
-                  !states.contains(WidgetState.disabled)
-              ? colorScheme.primary
-              : null,
+        fillColor: WidgetStateProperty<Color?>.fromMap(
+          <WidgetStatesConstraint, Color?>{
+            WidgetState.selected & ~WidgetState.disabled:
+                colorScheme.primary,
+          },
         ),
         checkColor: WidgetStatePropertyAll(colorScheme.onPrimary),
         side: BorderSide(color: colorScheme.outline, width: 2),
@@ -232,9 +285,17 @@ class AppTheme {
       sliderTheme: SliderThemeData(
         trackHeight: 4,
         thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
-        overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+        // The slider sizes itself to the overlay's preferred height
+        // (2 * overlayRadius), so the radius must stay at the 48dp
+        // Material touch target (56dp with large touch targets) even
+        // though the visual thumb remains 8dp (#995).
+        overlayShape: largeTouchTargets
+            ? _largeSliderOverlayShape
+            : _defaultSliderOverlayShape,
         activeTrackColor: colorScheme.primary,
-        inactiveTrackColor: colorScheme.outlineVariant,
+        // outlineVariant is ~1.4:1 (light) / ~2.3:1 (dark) against the
+        // surface; outline reaches >= 3:1 in every theme variant (#1073).
+        inactiveTrackColor: colorScheme.outline,
       ),
       chipTheme: ChipThemeData(
         shape: AppRadius.roundedSm,
@@ -342,12 +403,15 @@ class AppTheme {
             : colorScheme.primary,
         iconTheme: highContrast
             ? null
-            : WidgetStateProperty.resolveWith(
-                (states) => IconThemeData(
-                  color: states.contains(WidgetState.selected)
-                      ? colorScheme.onPrimary
-                      : colorScheme.onSurfaceVariant,
-                ),
+            : WidgetStateProperty<IconThemeData?>.fromMap(
+                <WidgetStatesConstraint, IconThemeData?>{
+                  WidgetState.selected: IconThemeData(
+                    color: colorScheme.onPrimary,
+                  ),
+                  WidgetState.any: IconThemeData(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                },
               ),
       ),
       navigationRailTheme: NavigationRailThemeData(
@@ -605,16 +669,21 @@ class AppTheme {
 
   static ButtonStyle destructiveButtonStyle(
     BuildContext context, {
-    bool largeTouchTargets = false,
+    bool? largeTouchTargets,
   }) {
     final cs = Theme.of(context).colorScheme;
+    // Explicit argument wins; otherwise fall back to the theme extension
+    // populated from the user's setting, so no caller can forget it (#771).
+    final effectiveLargeTouchTargets = largeTouchTargets ??
+        Theme.of(context).extension<AppTouchTargetsExtension>()?.largeTouchTargets ??
+        false;
     return FilledButton.styleFrom(
       backgroundColor: cs.error,
       foregroundColor: cs.onError,
       disabledBackgroundColor: cs.onSurface.withValues(alpha: 0.12),
       disabledForegroundColor: cs.onSurface.withValues(alpha: 0.38),
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-      minimumSize: largeTouchTargets
+      minimumSize: effectiveLargeTouchTargets
           ? const Size(_largeTargetMin, _largeTargetMin)
           : const Size(_defaultTargetMin, _defaultTargetMin),
       shape: RoundedRectangleBorder(
@@ -626,7 +695,7 @@ class AppTheme {
   static Color statusColor(LlmTaskStatus status, BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return switch (status) {
-      LlmTaskStatus.running => cs.primary,
+      LlmTaskStatus.running => cs.secondary,
       LlmTaskStatus.done => cs.primary,
       LlmTaskStatus.failed => cs.error,
       LlmTaskStatus.cancelled => cs.tertiary,

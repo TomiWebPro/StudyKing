@@ -39,17 +39,32 @@ class SubjectRepository extends Repository<Subject> {
       String subjectId, String topicId) async {
     try {
       final getResult = await get(subjectId);
-      final subject = getResult.data;
-      if (subject != null) {
-        if (subject.topicIds.contains(topicId)) {
-          return Result.success(null);
-        }
-        final updated = subject.copyWith(
-          topicIds: [...subject.topicIds, topicId],
+      // #2350: a failed read must never be reported as a successful link -
+      // callers branch on isFailure and would believe topicIds was updated.
+      if (getResult.isFailure) {
+        _logger.w(
+          'Failed to read subject $subjectId before linking topic $topicId',
+          getResult.error,
         );
-        return await super.put(subjectId, updated);
+        return Result.failure(getResult.error);
       }
-      return Result.success(null);
+      final subject = getResult.data;
+      if (subject == null) {
+        // #1519: an unknown subject is not a successful link - callers
+        // branch on isFailure and would otherwise believe topicIds changed.
+        _logger.w(
+          'Subject $subjectId not found while linking topic $topicId',
+          null,
+        );
+        return Result.failure('Subject_not_found: $subjectId');
+      }
+      if (subject.topicIds.contains(topicId)) {
+        return Result.success(null);
+      }
+      final updated = subject.copyWith(
+        topicIds: [...subject.topicIds, topicId],
+      );
+      return await super.put(subjectId, updated);
     } catch (e, stackTrace) {
       _logger.w('Failed to add topic to subject', e, stackTrace);
       return Result.failure(e.toString());
@@ -60,14 +75,28 @@ class SubjectRepository extends Repository<Subject> {
       String subjectId, String topicId) async {
     try {
       final getResult = await get(subjectId);
-      final subject = getResult.data;
-      if (subject != null) {
-        final updated = subject.copyWith(
-          topicIds: subject.topicIds.where((id) => id != topicId).toList(),
+      // #2350: propagate a failed read instead of pretending the unlink
+      // succeeded.
+      if (getResult.isFailure) {
+        _logger.w(
+          'Failed to read subject $subjectId before unlinking topic $topicId',
+          getResult.error,
         );
-        return await super.put(subjectId, updated);
+        return Result.failure(getResult.error);
       }
-      return Result.success(null);
+      final subject = getResult.data;
+      if (subject == null) {
+        // #1519: an unknown subject is not a successful unlink.
+        _logger.w(
+          'Subject $subjectId not found while unlinking topic $topicId',
+          null,
+        );
+        return Result.failure('Subject_not_found: $subjectId');
+      }
+      final updated = subject.copyWith(
+        topicIds: subject.topicIds.where((id) => id != topicId).toList(),
+      );
+      return await super.put(subjectId, updated);
     } catch (e, stackTrace) {
       _logger.w('Failed to remove topic from subject', e, stackTrace);
       return Result.failure(e.toString());

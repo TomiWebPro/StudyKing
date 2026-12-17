@@ -1,5 +1,26 @@
 import 'dart:math';
 
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/logger.dart';
+
+/// Best-effort numeric coercion for persisted SR payloads.
+///
+/// Legacy payloads may encode integral fields (`r`, `pi`, `lr`, `grade`,
+/// `intervalMs`) as doubles (e.g. `3.0` via JSON round-trips through other
+/// tools), so a plain `as int` cast throws. Numeric strings are also
+/// tolerated. Returns null for anything unparseable instead of throwing.
+int? _numToIntOrNull(Object? value) {
+  if (value is num) return value.toInt();
+  if (value is String) return num.tryParse(value)?.toInt();
+  return null;
+}
+
+double? _numToDoubleOrNull(Object? value) {
+  if (value is num) return value.toDouble();
+  if (value is String) return double.tryParse(value);
+  return null;
+}
+
 /// Calendar-day difference `a - b` in whole days. Both
 /// arguments are local timestamps; the computation is done
 /// on UTC-normalized dates so a DST transition (a 23h or
@@ -37,17 +58,56 @@ class ReviewLogEntry {
     'nextReview': nextReview.toIso8601String(),
   };
 
-  factory ReviewLogEntry.fromJson(Map<String, dynamic> json) => ReviewLogEntry(
-    questionId: json['questionId'],
-    timestamp: DateTime.parse(json['timestamp']),
-    grade: json['grade'],
-    easeFactor: (json['easeFactor'] as num).toDouble(),
-    interval: Duration(milliseconds: json['intervalMs']),
-    nextReview: DateTime.parse(json['nextReview']),
-  );
+  /// Parses one persisted entry. Integral fields accept int, double, or
+  /// numeric-string encodings (legacy payloads); a missing/unparseable
+  /// essential field (questionId, timestamps, grade) yields a failure
+  /// [Result] so callers such as [QuestionSRData.fromJson] can skip just
+  /// this entry instead of discarding the whole payload.
+  static Result<ReviewLogEntry> fromJson(Map<String, dynamic> json) {
+    final rawQuestionId = json['questionId'];
+    if (rawQuestionId == null) {
+      return Result.failure('ReviewLogEntry missing questionId');
+    }
+    final grade = _numToIntOrNull(json['grade']);
+    if (grade == null) {
+      return Result.failure(
+        'ReviewLogEntry grade is not numeric: ${json['grade']}',
+      );
+    }
+    final rawTimestamp = json['timestamp'];
+    final timestamp = rawTimestamp is String
+        ? DateTime.tryParse(rawTimestamp)
+        : null;
+    if (timestamp == null) {
+      return Result.failure(
+        'ReviewLogEntry timestamp is unparseable: $rawTimestamp',
+      );
+    }
+    final rawNextReview = json['nextReview'];
+    final nextReview = rawNextReview is String
+        ? DateTime.tryParse(rawNextReview)
+        : null;
+    if (nextReview == null) {
+      return Result.failure(
+        'ReviewLogEntry nextReview is unparseable: $rawNextReview',
+      );
+    }
+    return Result.success(ReviewLogEntry(
+      questionId: rawQuestionId.toString(),
+      timestamp: timestamp,
+      grade: grade,
+      easeFactor: _numToDoubleOrNull(json['easeFactor']) ?? 2.5,
+      interval: Duration(
+        milliseconds: _numToIntOrNull(json['intervalMs']) ?? 0,
+      ),
+      nextReview: nextReview,
+    ));
+  }
 }
 
 class QuestionSRData {
+  static final Logger _logger = const Logger('QuestionSRData');
+
   final int repetitions;
   final double easeFactor;
   final Duration? previousInterval;
@@ -81,38 +141,82 @@ class QuestionSRData {
     );
   }
 
-  /// Serialises every field, including the [reviewLog], so that scheduling
-  /// decisions survive an app restart.
+  /// The tail of [reviewLog] that is persisted: scheduling only ever reads
+  /// `.last`, so keep at most [SpacedRepetitionEngine.maxReviewLogEntries]
+  /// entries to bound the `srDataJson` payload per question.
+  List<ReviewLogEntry> get _persistedLog {
+    const cap = SpacedRepetitionEngine.maxReviewLogEntries;
+    if (reviewLog.length <= cap) return reviewLog;
+    return reviewLog.sublist(reviewLog.length - cap);
+  }
+
+  /// Serialises every field, including the bounded [reviewLog], so that
+  /// scheduling decisions survive an app restart.
   ///
   /// The abbreviated keys (`r`, `ef`, `pi`, `lr`) are retained for backward
   /// compatibility with previously persisted payloads; `log` is additive, so
   /// legacy data without it deserialises to an empty log.
+
   Map<String, dynamic> toJson() => {
-        'r': repetitions,
-        'ef': easeFactor,
-        if (previousInterval != null)
-          'pi': previousInterval!.inMilliseconds,
-        if (lastReview != null) 'lr': lastReview!.millisecondsSinceEpoch,
-        'log': reviewLog.map((e) => e.toJson()).toList(),
-      };
+    'r': repetitions,
+    'ef': easeFactor,
+    if (previousInterval != null) 'pi': previousInterval!.inMilliseconds,
+    if (lastReview != null) 'lr': lastReview!.millisecondsSinceEpoch,
+    'log': _persistedLog.map((e) => e.toJson()).toList(),
+  };
 
   /// Deserialises a payload produced by [toJson] (or a legacy payload lacking
-  /// a `log` key). Never throws — returns an empty [QuestionSRData] instead.
-  factory QuestionSRData.fromJson(Map<String, dynamic> json) => QuestionSRData(
-        repetitions: json['r'] as int? ?? 0,
-        easeFactor: (json['ef'] as num?)?.toDouble() ?? 2.5,
-        previousInterval: (json['pi'] as int?) != null
-            ? Duration(milliseconds: json['pi'] as int)
-            : null,
-        lastReview: (json['lr'] as int?) != null
-            ? DateTime.fromMillisecondsSinceEpoch(json['lr'] as int)
-            : null,
-        reviewLog: (json['log'] as List<dynamic>?)
-            ?.map((e) =>
-                ReviewLogEntry.fromJson(Map<String, dynamic>.from(e as Map)))
-            .toList() ??
-            const [],
+  /// a `log` key). Never throws: malformed log entries are skipped (with a
+  /// warning) while the remaining entries and the `r`/`ef`/`pi`/`lr` fields
+  /// survive, and numeric fields tolerate int/double encodings.
+  factory QuestionSRData.fromJson(Map<String, dynamic> json) {
+    final log = <ReviewLogEntry>[];
+    final rawLog = json['log'];
+    if (rawLog is List) {
+      for (final entry in rawLog) {
+        if (entry is! Map) {
+          _logger.w(
+            'Skipping malformed SR review log entry (not a map): $entry',
+          );
+          continue;
+        }
+        final entryResult =
+            ReviewLogEntry.fromJson(Map<String, dynamic>.from(entry));
+        if (entryResult.isSuccess) {
+          log.add(entryResult.data!);
+        } else {
+          _logger.w(
+            'Skipping malformed SR review log entry: ${entryResult.error}',
+          );
+        }
+      }
+    } else if (rawLog != null) {
+      _logger.w(
+        'Ignoring malformed SR review log (expected a list, '
+        'got ${rawLog.runtimeType})',
       );
+    }
+    const cap = SpacedRepetitionEngine.maxReviewLogEntries;
+    final boundedLog = log.length > cap ? log.sublist(log.length - cap) : log;
+
+    final piMs = _numToIntOrNull(json['pi']);
+    final lrRaw = json['lr'];
+    final lrMs = _numToIntOrNull(lrRaw);
+    DateTime? lastReview;
+    if (lrMs != null) {
+      lastReview = DateTime.fromMillisecondsSinceEpoch(lrMs);
+    } else if (lrRaw is String) {
+      lastReview = DateTime.tryParse(lrRaw);
+    }
+
+    return QuestionSRData(
+      repetitions: _numToIntOrNull(json['r']) ?? 0,
+      easeFactor: _numToDoubleOrNull(json['ef']) ?? 2.5,
+      previousInterval: piMs != null ? Duration(milliseconds: piMs) : null,
+      lastReview: lastReview,
+      reviewLog: boundedLog,
+    );
+  }
 }
 
 class SM2Result {
@@ -134,6 +238,14 @@ class SpacedRepetitionEngine {
   /// reviewed, which defeats "optimize for retention and mastery" (vision §86).
   /// 200 days keeps every item revisited at least ~twice a year.
   static const Duration maxInterval = Duration(days: 200);
+
+  /// Maximum number of [ReviewLogEntry]s retained per question.
+  ///
+  /// Scheduling only ever reads the latest entry (`reviewLog.last`), so the
+  /// persisted log is kept to the last [maxReviewLogEntries] entries;
+  /// otherwise every answer re-serialises an ever-growing history into
+  /// `Question.srDataJson` for the lifetime of the question.
+  static const int maxReviewLogEntries = 50;
 
   const SpacedRepetitionEngine();
 
@@ -187,7 +299,10 @@ class SpacedRepetitionEngine {
       nextReview: nextReview,
     );
 
-    final updatedLog = [...data.reviewLog, logEntry];
+    final appendedLog = [...data.reviewLog, logEntry];
+    final updatedLog = appendedLog.length > maxReviewLogEntries
+        ? appendedLog.sublist(appendedLog.length - maxReviewLogEntries)
+        : appendedLog;
 
     final updatedData = QuestionSRData(
       repetitions: newRepetitions,
@@ -233,6 +348,15 @@ class SpacedRepetitionEngine {
         initialRepetitions = max(1, totalAttempts ~/ 3);
         initialEaseFactor = 2.0;
         initialInterval = Duration(days: daysUntilReview);
+      } else if (daysUntilReview == 0) {
+        // Due later today: preserve the remaining schedule (at least one
+        // day out) instead of resetting to due-immediately.
+        initialRepetitions = max(1, totalAttempts ~/ 3);
+        initialEaseFactor = 2.0;
+        final remaining = legacyNextReview.difference(reviewTime);
+        initialInterval = remaining > const Duration(days: 1)
+            ? remaining
+            : const Duration(days: 1);
       } else {
         initialRepetitions = 0;
         initialEaseFactor = defaultEaseFactor;
@@ -354,17 +478,31 @@ class SpacedRepetitionEngine {
   ///
   /// Use this to schedule the next practice of the underlying concept: the
   /// family becomes due as soon as its most urgent variant is due.
-  DateTime variantGroupNextReview(List<QuestionSRData> datas) {
-    if (datas.isEmpty) return DateTime.now();
-    var earliest = datas.first.lastReview?.add(const Duration(days: 1)) ??
-        DateTime.now();
+  DateTime variantGroupNextReview(List<QuestionSRData> datas, {DateTime? now}) {
+    final currentTime = now ?? DateTime.now();
+    if (datas.isEmpty) return currentTime;
+    DateTime? earliest;
     for (final data in datas) {
       final review = data.reviewLog.isNotEmpty
           ? data.reviewLog.last.nextReview
-          : (data.lastReview?.add(const Duration(days: 1)) ?? DateTime.now());
-      if (review.isBefore(earliest)) earliest = review;
+          : _nextReviewWithoutLog(data, fallback: currentTime);
+      if (earliest == null || review.isBefore(earliest)) earliest = review;
     }
-    return earliest;
+    return earliest!;
+  }
+
+  /// Next-review for log-less data (e.g. legacy `{"r","ef","pi","lr"}`
+  /// payloads): the stored interval still applies, so derive the review from
+  /// `lastReview + previousInterval` and fall back to +1 day only when no
+  /// interval was ever recorded. Data with no scheduling info at all is due
+  /// immediately ([fallback]).
+  DateTime _nextReviewWithoutLog(
+    QuestionSRData data, {
+    required DateTime fallback,
+  }) {
+    final last = data.lastReview;
+    if (last == null) return fallback;
+    return last.add(data.previousInterval ?? const Duration(days: 1));
   }
 
   /// Whether a variant family needs review now.
@@ -377,7 +515,7 @@ class SpacedRepetitionEngine {
     for (final data in datas) {
       final next = data.reviewLog.isNotEmpty
           ? data.reviewLog.last.nextReview
-          : currentTime;
+          : _nextReviewWithoutLog(data, fallback: currentTime);
       if (!next.isAfter(currentTime)) return true;
     }
     return false;
