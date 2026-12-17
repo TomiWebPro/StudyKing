@@ -619,6 +619,24 @@ class DataBackupService {
         } else {
           await stagingFile.writeAsString(json, flush: true);
         }
+        // Prove the staged payload decrypts with the password that was just
+        // used before it replaces anything: a broken or mismatched password
+        // must never destroy the previous restorable backup (#1387).
+        if (encrypted) {
+          final verificationError = await compute(
+            verifyStagedBackupPayload,
+            (await stagingFile.readAsBytes(), password, json),
+          );
+          if (verificationError != null) {
+            _logger.w(
+              'Backup password verification failed; keeping the previous backup',
+              verificationError,
+            );
+            return Result.failure(
+              'Backup password verification failed: $verificationError',
+            );
+          }
+        }
         // The default slot is shared by every automatic backup: shift the
         // existing file into a generation slot first so the new payload only
         // ever replaces a copy that is still restorable alongside it (#1487).
@@ -896,6 +914,27 @@ class DataBackupService {
     return Uint8List.fromList(
       encrypter.decryptBytes(encrypt.Encrypted(ciphertext), iv: iv),
     );
+  }
+
+  /// Round-trips [staged] (an encrypted, compressed backup payload) with
+  /// [password] and checks it decodes to exactly [expectedJson]. Returns null
+  /// when the round trip matches, otherwise a short reason.
+  ///
+  /// Runs before the staged file replaces the previous backup so a mistyped
+  /// or misapplied password can never destroy a restorable backup (#1387).
+  @visibleForTesting
+  static String? verifyStagedBackupPayload((Uint8List, String, String) input) {
+    final (staged, password, expectedJson) = input;
+    try {
+      final decrypted = _decryptData((staged, password));
+      final roundTrip = utf8.decode(GZipDecoder().decodeBytes(decrypted));
+      if (roundTrip != expectedJson) {
+        return 'decrypted payload does not match the exported data';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
   }
 
   Future<Result<String>> exportSingleBox({
