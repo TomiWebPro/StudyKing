@@ -394,6 +394,42 @@ void main() {
       expect(capturedAccuracies!['top-1']!.total, 1);
     });
 
+    testWidgets('calls onSummaryShown once when the last question is finished', (tester) async {
+      int? capturedCorrect;
+      int? capturedTotal;
+      Map<String, TopicAccuracy>? capturedAccuracies;
+      var calls = 0;
+      final questions = [typedQuestion(id: 'q1')];
+
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(
+          sessionType: FocusSessionType.quickPractice,
+          onComplete: _noopOnComplete,
+          onSummaryShown: (correct, total, accuracies) {
+            calls++;
+            capturedCorrect = correct;
+            capturedTotal = total;
+            capturedAccuracies = accuracies;
+          },
+        ),
+        questionRepo: _FakeQuestionRepository(questions),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Paris');
+      await tester.pump();
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      expect(calls, 1);
+      expect(capturedCorrect, 1);
+      expect(capturedTotal, 1);
+      expect(capturedAccuracies, isNotNull);
+      expect(capturedAccuracies!.keys, contains('top-1'));
+    });
+
     testWidgets('shows completion card with score after finishing', (tester) async {
       final questions = [typedQuestion(id: 'q1')];
       await tester.pumpWidget(_buildTestApp(
