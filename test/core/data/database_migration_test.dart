@@ -36,8 +36,32 @@ void main() {
     test('future schema is never downgraded', () async {
       final box = await Hive.openBox<int>('db_version');
       await box.put('version', 99);
-      await expectLater(DatabaseMigration.runMigrations(), throwsStateError);
+      await expectLater(
+        DatabaseMigration.runMigrations(),
+        throwsA(isA<UnsupportedDatabaseVersionException>()),
+      );
       expect(box.get('version'), 99);
+    });
+
+    test('downgrade exception carries a user-facing explanation (#2417)',
+        () async {
+      final box = await Hive.openBox<int>('db_version');
+      final stored = DatabaseMigration.currentVersionNum + 1;
+      await box.put('version', stored);
+
+      try {
+        await DatabaseMigration.runMigrations();
+        fail('expected UnsupportedDatabaseVersionException');
+      } on UnsupportedDatabaseVersionException catch (e) {
+        expect(e.storedVersion, stored);
+        expect(e.supportedVersion, DatabaseMigration.currentVersionNum);
+        expect(e.message, contains('newer version of StudyKing'));
+        expect(e.message, contains('Downgrading is not supported'));
+        expect(e.message, contains('data has not been changed'));
+      }
+
+      // The newer database must be left untouched, never rewritten.
+      expect(box.get('version'), stored);
     });
 
     test('runMigrations is idempotent', () async {
