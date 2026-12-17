@@ -1088,6 +1088,50 @@ void main() {
         expect(subject.data!.topicIds, ['topic-1']);
       });
 
+      test('addTopicToSubject returns success Result and persists the link',
+          () async {
+        final repository = SubjectRepository();
+        await repository.init();
+
+        await repository.create(Subject(id: '1', name: 'Physics', topicIds: ['topic-1']));
+        final linkResult = await repository.addTopicToSubject('1', 'topic-2');
+
+        expect(linkResult.isSuccess, isTrue);
+        final subject = await repository.get('1');
+        expect(subject.data!.topicIds, containsAll(['topic-1', 'topic-2']));
+      });
+
+      test('removeTopicFromSubject returns success Result and clears the link',
+          () async {
+        final repository = SubjectRepository();
+        await repository.init();
+
+        await repository.create(
+            Subject(id: '1', name: 'Physics', topicIds: ['topic-1', 'topic-2']));
+        final unlinkResult =
+            await repository.removeTopicFromSubject('1', 'topic-1');
+
+        expect(unlinkResult.isSuccess, isTrue);
+        final subject = await repository.get('1');
+        expect(subject.data!.topicIds, ['topic-2']);
+      });
+
+      test('link then unlink round-trip keeps membership in sync', () async {
+        final repository = SubjectRepository();
+        await repository.init();
+
+        await repository.create(Subject(id: '1', name: 'Physics'));
+
+        final linkResult = await repository.addTopicToSubject('1', 'topic-9');
+        expect(linkResult.isSuccess, isTrue);
+        expect((await repository.get('1')).data!.topicIds, ['topic-9']);
+
+        final unlinkResult =
+            await repository.removeTopicFromSubject('1', 'topic-9');
+        expect(unlinkResult.isSuccess, isTrue);
+        expect((await repository.get('1')).data!.topicIds, isEmpty);
+      });
+
       test('supports getWithTopics after init', () async {
         final repository = SubjectRepository();
         await repository.init();
