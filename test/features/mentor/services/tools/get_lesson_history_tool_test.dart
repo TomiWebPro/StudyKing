@@ -280,10 +280,30 @@ void main() {
       );
       for (final value in [-5, 0]) {
         final result = await tool.execute({'limit': value});
-        expect(result['totalFound'], equals(1), reason: 'limit=$value');
+        expect((result['lessons'] as List).length, equals(1),
+            reason: 'limit=$value');
       }
       final huge = await tool.execute({'limit': 1000000});
-      expect(huge['totalFound'], equals(50));
+      expect((huge['lessons'] as List).length, equals(50));
+    });
+
+    test('totalFound counts every match, not the returned page (#2138)',
+        () async {
+      lessonRepo = FakeLessonRepository([
+        for (var i = 0; i < 30; i++)
+          _lesson('l$i', DateTime.now().subtract(Duration(minutes: i))),
+      ]);
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({'limit': 5});
+
+      expect((result['lessons'] as List).length, equals(5));
+      expect(result['totalFound'], equals(30),
+          reason: 'the mentor must not be told only 5 lessons exist');
     });
 
     test('uses defaults (daysBack 30, limit 5) when arguments absent',
@@ -305,7 +325,9 @@ void main() {
         studentIdService: studentIdService,
       );
       final result = await tool.execute({});
-      expect(result['totalFound'], equals(5));
+      expect(result['totalFound'], equals(10),
+          reason: 'all in-window matches count, even though 5 are returned');
+      expect((result['lessons'] as List).length, equals(5));
       final ids =
           (result['lessons'] as List).map((l) => l['id']).toList();
       expect(ids, isNot(contains('too-old')));

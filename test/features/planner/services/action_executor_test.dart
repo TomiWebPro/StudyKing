@@ -8,11 +8,27 @@ import 'package:studyking/features/planner/services/planner_service.dart';
 
 class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   bool suggestFailure = false;
+  bool suggestReturnsNull = false;
   bool regenerateCalled = false;
   double? lastAdjustmentFactor;
   String? lastStudentId;
 
   _FakePlanAdherenceOrchestrator() : super();
+
+  static PersonalLearningPlan _regeneratedPlan() => PersonalLearningPlan(
+        studentId: 'student-1',
+        generatedAt: DateTime(2026, 1, 1),
+        dailyPlans: const [],
+        summary: PlanSummary(
+          totalQuestions: 0,
+          totalMinutes: 0,
+          newTopics: 0,
+          reviewTopics: 0,
+          estimatedCoverage: 0,
+          focusAreas: const [],
+        ),
+        recommendations: const [],
+      );
 
   @override
   Future<Result<PersonalLearningPlan?>> suggestRegeneration({required String studentId, double? adjustmentFactor}) async {
@@ -20,7 +36,8 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
     lastAdjustmentFactor = adjustmentFactor;
     lastStudentId = studentId;
     if (suggestFailure) return Result.failure('suggest failed');
-    return Result.success(null);
+    if (suggestReturnsNull) return Result.success(null);
+    return Result.success(_regeneratedPlan());
   }
 
   @override
@@ -685,6 +702,20 @@ void main() {
           final result = await executor.execute(action);
           expect(result.isFailure, isTrue);
           expect(result.error, contains('suggest failed'));
+        });
+
+        test('a null regeneration is not reported as an executed action', () async {
+          final orch = plannerService.planOrchestrator as _FakePlanAdherenceOrchestrator;
+          orch.suggestReturnsNull = true;
+          final action = createAction(
+            actionType: 'planAdjustment',
+            payload: {'adjustmentFactor': 0.8},
+          );
+          final result = await executor.execute(action);
+          expect(result.isFailure, isTrue,
+              reason: 'success(null) means nothing changed; the pending '
+                  'action must stay pending instead of being completed');
+          expect(result.data, isNot(isTrue));
         });
 
         test('plan adjustment uses the planner student, not the action '

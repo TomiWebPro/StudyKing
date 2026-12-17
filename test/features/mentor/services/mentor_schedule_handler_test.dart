@@ -126,6 +126,7 @@ class _FakeTopicRepo extends TopicRepository {
 class _FakePendingActionRepo extends PendingActionRepository {
   final List<PendingActionModel> _actions = [];
   Result<void>? _createResult;
+  bool throwOnCreate = false;
 
   List<PendingActionModel> get createdActions => List.unmodifiable(_actions);
 
@@ -136,6 +137,7 @@ class _FakePendingActionRepo extends PendingActionRepository {
 
   @override
   Future<Result<void>> create(PendingActionModel action) async {
+    if (throwOnCreate) throw Exception('hive write exploded');
     final forced = _createResult;
     if (forced != null) return forced;
     _actions.add(action);
@@ -264,6 +266,27 @@ void main() {
 
         expect(result.isSuccess, isTrue);
         expect(planner.lastScheduledDurationMinutes, equals(180));
+      });
+
+      test('confirmation message names the booked duration (#2116)',
+          () async {
+        final planner = _FakePlannerService();
+        planner.setHasConflict(false);
+        planner.setScheduleResult(true);
+        final handler = _createHandler(plannerService: planner);
+
+        final proposal = ScheduleProposal(
+          topicTitle: 'general',
+          topicId: 'topic-1',
+          subjectId: 'subject-1',
+          proposedTime: DateTime.now().add(const Duration(hours: 2)),
+          durationMinutes: 45,
+        );
+        final result = await handler.confirmSchedule(proposal);
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, contains('45'));
+        expect(result.data, isNot(contains('(30 min)')));
       });
 
       test('returns conflict message when scheduling conflict detected', () async {
@@ -517,9 +540,51 @@ void main() {
 
         final result = await handler.suggestReschedule('session-1');
         expect(result.isFailure, isTrue);
-        expect(result.error, contains('box is not open'));
+        expect(result.error, contains("couldn't reschedule"),
+            reason: 'a storage failure is a generic failure, not "no free '
+                'slot" (#2118)');
+        expect(result.error, isNot(contains('box is not open')));
+        expect(result.error, isNot(contains('Unable to find')));
         expect(result.data, isNull);
         expect(fakePending.createdActions, isEmpty);
+      });
+
+      test('an unexpected exception is reported generically, not as no '
+          'free slot with the session id (#2118)', () async {
+        final tutorRepo = _FakeTutorSessionRepo();
+        tutorRepo.addSession(TutorSession(
+          id: 'session-1',
+          studentId: 'test-student',
+          subjectId: 'math',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+          startTime: DateTime.now(),
+        ));
+        final fakePending = _FakePendingActionRepo()..throwOnCreate = true;
+        final db = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: _FakeSessionRepo(),
+          subjectRepository: SubjectRepository(),
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: tutorRepo,
+        );
+        final planner = _FakePlannerService();
+        planner.setHasConflict(false);
+        final handler = _createHandler(
+          database: db,
+          pendingActionRepo: fakePending,
+          plannerService: planner,
+        );
+
+        final result = await handler.suggestReschedule('session-1');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains("couldn't reschedule"));
+        expect(result.error, isNot(contains('Unable to find')));
+        expect(result.error, isNot(contains('session-1')));
       });
 
       test('returns not found for missing session', () async {
@@ -579,6 +644,9 @@ void main() {
         final result = await handler.suggestReschedule('session-1');
 
         expect(result.isFailure, isTrue);
+        expect(result.error, contains("couldn't reschedule"),
+            reason: 'an unreadable schedule is a generic failure, not "no '
+                'free slot" (#2118)');
         expect(fakePending.createdActions, isEmpty,
             reason: 'a failed conflict read must not record a reschedule '
                 'action against an unknown schedule');
@@ -616,6 +684,10 @@ void main() {
         final result = await handler.suggestReschedule('session-1');
         expect(result.isFailure, isTrue);
         expect(result.error, contains('Unable to find'));
+        expect(result.error, contains('Algebra'),
+            reason: 'the no-free-slot message names the topic, not the '
+                'session id (#2118)');
+        expect(result.error, isNot(contains('session-1')));
         expect(fakePending.createdActions, isEmpty);
       });
 

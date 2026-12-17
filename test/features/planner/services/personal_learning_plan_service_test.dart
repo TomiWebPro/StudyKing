@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -400,6 +401,18 @@ void main() {
   setUpAll(() {
     hivePath = Directory.systemTemp.createTempSync('planner_plsp_test_').path;
     Hive.init(hivePath);
+    // The service persists generated plans through the real PlanRepository
+    // when no fake is injected; without registered adapters every save
+    // failed at the Hive layer (and used to be swallowed).
+    HiveInitializer.registerAdapters();
+  });
+
+  setUp(() async {
+    // Keep the shared plans box isolated between tests now that saves
+    // actually succeed.
+    if (Hive.isBoxOpen(HiveBoxNames.learningPlans)) {
+      await Hive.box<PersonalLearningPlan>(HiveBoxNames.learningPlans).clear();
+    }
   });
 
   tearDownAll(() async {
@@ -471,6 +484,26 @@ void main() {
         expect(result.data!.studentId, equals('student1'));
         expect(result.data!.dailyPlans.length, equals(3));
         expect(result.data!.planDurationDays, equals(3));
+      });
+
+      test('returns failure when saving the generated plan fails', () async {
+        final planRepo = _FakePlanRepository()..failOnSave = true;
+        final failingSaveService = PersonalLearningPlanService(
+          masteryService: FakeMasteryGraphService(mockRepo),
+          repository: mockRepo,
+          topicRepository: mockTopicRepo,
+          planRepository: planRepo,
+          config: PlanGenerationConfig(planDurationDays: 3),
+          l10n: AppLocalizationsEn(),
+        );
+
+        final result = await failingSaveService.generatePlan('student1');
+
+        expect(result.isFailure, isTrue,
+            reason: 'a failed plan save must be surfaced, not swallowed '
+                'behind a success result');
+        expect(result.error, contains('plan save failed'));
+        expect(planRepo.saveCallCount, equals(1));
       });
 
       test('generates plan with correct config', () async {
