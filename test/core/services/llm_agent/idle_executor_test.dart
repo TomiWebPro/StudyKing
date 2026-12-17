@@ -2662,4 +2662,11 @@ class MutableFakePrepBudgetService extends PrepBudgetService {
 
   @override
   int remainingFor(PrepCategory category) => remainingForValue;
+
+  // The executor takes an atomic reservation (issue #1933), so the toggle
+  // must gate the reservation too: false simulates an exhausted cap, true
+  // delegates to the real ledger-backed reserve on the empty test meter.
+  @override
+  PrepReservation? tryReserve(PrepCategory category, int tokens) =>
+      canSpendValue ? super.tryReserve(category, tokens) : null;
 }

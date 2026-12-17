@@ -142,14 +142,23 @@ class LlmTaskManager {
   // mutations cannot interleave their clear/put sequences.
   Future<void> _saveChain = Future<void>.value();
 
+  /// [box] is a test seam: production callers leave it null and [init] opens
+  /// the encrypted Hive box, while unit tests inject a hand-written fake.
+  LlmTaskManager({@visibleForTesting Box<dynamic>? box}) : _box = box;
+
   List<LlmTask> get tasks => List.unmodifiable(_tasks);
 
   List<LlmTask> get activeTasks =>
       _tasks.where((t) => t.status == LlmTaskStatus.running || t.status == LlmTaskStatus.queued).toList();
 
   Future<void> init() async {
-    _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
-    _loadFromBox();
+    _box ??= await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
+    final reconciled = _loadFromBox();
+    if (reconciled) {
+      // Persist the reconciliation so a second restart does not reload the
+      // ghost running/queued tasks (issue #1678).
+      await _saveToBox();
+    }
     // Consumers (e.g. the portal screen) register their listener before
     // this future completes and render once from the initially empty
     // list; notify exactly once so persisted tasks appear on cold start
@@ -157,13 +166,31 @@ class LlmTaskManager {
     _notify();
   }
 
-  void _loadFromBox() {
+  /// Loads persisted tasks and reconciles tasks that were still
+  /// running/queued when the previous process died: nothing can still be
+  /// executing them after a restart, so they become failed with an
+  /// "interrupted by restart" reason instead of staying active forever
+  /// (issue #1678). Returns whether any task was reconciled.
+  bool _loadFromBox() {
     final box = _box;
-    if (box == null || !box.isOpen) return;
+    if (box == null || !box.isOpen) return false;
     _tasks.clear();
     for (final entry in box.values) {
       if (entry is Map) {
         _tasks.add(LlmTask.fromJson(Map<String, dynamic>.from(entry)));
+      }
+    }
+    var reconciled = false;
+    for (var i = 0; i < _tasks.length; i++) {
+      final task = _tasks[i];
+      if (task.status == LlmTaskStatus.running ||
+          task.status == LlmTaskStatus.queued) {
+        _tasks[i] = task.copyWith(
+          status: LlmTaskStatus.failed,
+          endTime: DateTime.now(),
+          error: 'Interrupted by app restart',
+        );
+        reconciled = true;
       }
     }
     if (_tasks.isNotEmpty) {
@@ -173,18 +200,25 @@ class LlmTaskManager {
       }).fold(0, (a, b) => a > b ? a : b);
       _counter = maxId;
     }
+    return reconciled;
   }
 
   Future<void> _saveToBox() async {
     final box = _box;
     if (box == null || !box.isOpen) return;
+    // Snapshot the live list BEFORE the first await (issue #2170): a
+    // concurrent createTask/prune mutating _tasks mid-loop would shift
+    // indexes under the iterator, skipping tasks or reading past the end
+    // and abandoning the rest of the save. Later mutations schedule their
+    // own save, so writing this snapshot never loses state permanently.
+    final snapshot = List<LlmTask>.of(_tasks);
     try {
       // The clear must fully complete before the puts start. Firing
       // both unawaited lets Hive's async keystore updates interleave,
       // which nondeterministically either drops the just-written
       // tasks or leaves stale ones behind for the next init().
       await box.clear();
-      for (final task in _tasks) {
+      for (final task in snapshot) {
         await box.put(task.id, task.toJson());
       }
     } catch (e) {
