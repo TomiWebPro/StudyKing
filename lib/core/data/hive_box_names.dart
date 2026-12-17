@@ -44,6 +44,8 @@ class HiveBoxNames {
   static const String studyGuides = 'study_guides';
   static const String conceptMaps = 'concept_maps';
   static const String learningPreferences = 'learning_preferences';
+  // Temporary page text is cleared on sign-out but excluded from backups (#561).
+  static const String webScraperCache = 'web_scraper_cache';
   static const String llmResponseCache = 'llm_response_cache';
   static const String lessonFeedback = 'lesson_feedback';
   static const String lessonRecaps = 'lesson_recaps';
@@ -150,5 +152,6 @@ class HiveBoxNames {
         lessonFeedback,
         lessonRecaps,
         llmResponseCache,
+        webScraperCache,
       ];
 }

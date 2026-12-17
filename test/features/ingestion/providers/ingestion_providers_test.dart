@@ -435,8 +435,8 @@ void main() {
         () async {
           final dir = await Directory.systemTemp.createTemp();
           addTearDown(() async {
-            final cacheName = HiveScrapeCache().boxName;
-            if (Hive.isBoxOpen(cacheName)) await Hive.box(cacheName).close();
+            // The encrypted cache also opens a manifest in this temp dir.
+            await Hive.close();
             await dir.delete(recursive: true);
           });
           Hive.init(dir.path);

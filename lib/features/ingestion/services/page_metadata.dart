@@ -1,4 +1,5 @@
 import 'package:studyking/core/data/hive_initializer.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -152,18 +153,18 @@ class HiveScrapeCache implements ScrapeCache {
   final String boxName;
   final Duration ttl;
 
-  Box? _box;
+  Box<Map>? _box;
   bool _unavailable = false;
 
   HiveScrapeCache({
-    this.boxName = 'web_scraper_cache',
+    this.boxName = HiveBoxNames.webScraperCache,
     this.ttl = const Duration(hours: 24),
   });
 
-  Future<Box> _ensureBox() async {
+  Future<Box<Map>> _ensureBox() async {
     if (_unavailable) throw StateError('cache unavailable');
     if (_box != null && _box!.isOpen) return _box!;
-    _box = await HiveInitializer.box<dynamic>(boxName);
+    _box = await HiveInitializer.box<Map>(boxName);
     return _box!;
   }
 
@@ -172,7 +173,7 @@ class HiveScrapeCache implements ScrapeCache {
     try {
       final box = await _ensureBox();
       final raw = box.get(url);
-      if (raw is! Map) return null;
+      if (raw == null) return null;
       final expiresAt = raw['expiresAt'] as int?;
       if (expiresAt != null &&
           DateTime.now().millisecondsSinceEpoch >= expiresAt) {
@@ -222,7 +223,9 @@ class HiveScrapeCache implements ScrapeCache {
 
   Future<void> dispose() async {
     try {
-      await _box?.close();
+      // The registry owns the shared box. Clearing study data needs it open.
+      if (boxName != HiveBoxNames.webScraperCache) await _box?.close();
+      _box = null;
     } catch (e) {
       _logger.w('Scrape cache close failed', e);
     }
