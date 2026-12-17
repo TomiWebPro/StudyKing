@@ -540,6 +540,15 @@
   "@accuracy": {
     "description": "Label for accuracy stat"
   },
+  "topicAccuracySemantics": "{percent} de exactitud",
+  "@topicAccuracySemantics": {
+    "description": "Screen-reader label for a topic's accuracy progress bar",
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
   "examConfiguration": "Configuración del examen",
   "@examConfiguration": {
     "description": "Heading for exam configuration screen"
