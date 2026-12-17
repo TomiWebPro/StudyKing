@@ -58,6 +58,12 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
   DateTime? _sessionStartTime;
   Timer? _timer;
   int _elapsedSeconds = 0;
+  /// The persisted record backing the running session. Kept across the
+  /// whole run so End finalizes the same entry instead of adding a second
+  /// one, and so a process death leaves a recoverable row (#2570).
+  Session? _trackingSession;
+  int _lastCheckpointSecond = 0;
+  static const int _checkpointIntervalSeconds = 30;
   bool _isLoading = true;
   bool _hasError = false;
   List<Subject> _subjects = [];
@@ -118,14 +124,23 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
+    // Best-effort final checkpoint: the widget can be disposed (tab
+    // switch, hot restart) while a session is still running (#2570).
+    unawaited(_checkpointTrackingSession());
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused && _isTrackingSession) {
+    if (!_isTrackingSession) return;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
       _timer?.cancel();
-    } else if (state == AppLifecycleState.resumed && _isTrackingSession && _sessionStartTime != null) {
+      // The periodic timer stops while backgrounded: checkpoint now so a
+      // kill before the next tick loses at most one interval (#2570).
+      unawaited(_checkpointTrackingSession());
+    } else if (state == AppLifecycleState.resumed && _sessionStartTime != null) {
       _elapsedSeconds = DateTime.now().difference(_sessionStartTime!).inSeconds;
       _timer?.cancel();
       _timer = Timer.periodic(Timeouts.second, (_) => _updateElapsed());
@@ -159,6 +174,10 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
         return;
       }
       final sessions = sessionsResult.data ?? [];
+      // A row left `inProgress` by a killed process is finalized before it
+      // is displayed, so the study period survives the relaunch instead of
+      // lingering as a phantom running session (#2570).
+      await _recoverInterruptedSessions(sessions);
       if (mounted) {
         setState(() {
           _allSessions = sessions.toList();
@@ -236,18 +255,99 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     }
   }
 
-  void _startSession() {
+  /// Saves the running session's elapsed time so a process death loses at
+  /// most one checkpoint interval (#2570).
+  Future<void> _checkpointTrackingSession() async {
+    final current = _trackingSession;
+    if (current == null || current.studentId.isEmpty) return;
+    final checkpoint =
+        current.copyWith(actualDurationMs: _elapsedSeconds * 1000);
+    _trackingSession = checkpoint;
+    await _saveTrackingSession(checkpoint);
+  }
+
+  /// Persists a running-session row, mapping a thrown repository error to a
+  /// logged [Result] failure instead of an unhandled async error.
+  Future<Result<void>> _saveTrackingSession(Session session) async {
+    try {
+      final result = await _sessionRepository.save(session.id, session);
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to persist running session ${session.id}',
+          result.error,
+        );
+      }
+      return result;
+    } catch (e) {
+      _logger.w('Failed to persist running session ${session.id}', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Finalizes manual sessions left `inProgress` by a process death.
+  ///
+  /// The checkpointed elapsed time is the only duration known to have been
+  /// observed running; the row is closed at `startTime + elapsed` so it
+  /// lands in history as a real session instead of a phantom live timer.
+  Future<void> _recoverInterruptedSessions(List<Session> sessions) async {
+    final interrupted = sessions
+        .where((s) =>
+            s.type == SessionType.manual &&
+            s.status == SessionStatus.inProgress &&
+            !s.completed &&
+            s.endTime == null &&
+            s.id != _trackingSession?.id)
+        .toList();
+    for (final stale in interrupted) {
+      final recordedMs = stale.actualDurationMs;
+      final recovered = stale.copyWith(
+        endTime: stale.startTime.add(Duration(milliseconds: recordedMs)),
+        actualDurationMs: recordedMs,
+        completed: true,
+        status: SessionStatus.completed,
+      );
+      final saveResult = await _saveTrackingSession(recovered);
+      if (saveResult.isFailure) continue;
+      final index = sessions.indexWhere((s) => s.id == stale.id);
+      if (index >= 0) sessions[index] = recovered;
+      _logger.i('Recovered interrupted session ${stale.id} (${recordedMs}ms)');
+    }
+  }
+
+  Future<void> _startSession() async {
     // Never overwrite a live timer reference: a timer restarted on resume
     // (didChangeAppLifecycleState) would otherwise keep firing next to the
     // new one and survive dispose (#1663).
     _timer?.cancel();
+    final startTime = DateTime.now();
+    final studentId = _currentStudentId() ?? '';
+    // A placeholder under an empty student id would be invisible to every
+    // student-scoped read and unrecoverable; tracking still runs locally
+    // and completion surfaces the id failure instead (#2447).
+    final trackingSession = Session(
+      id: IdGenerator.generate('session'),
+      studentId: studentId,
+      subjectId: _selectedSubjectId,
+      type: SessionType.manual,
+      startTime: startTime,
+      status: SessionStatus.inProgress,
+    );
     setState(() {
       _isTrackingSession = true;
-      _sessionStartTime = DateTime.now();
+      _sessionStartTime = startTime;
       _elapsedSeconds = 0;
+      _trackingSession = trackingSession;
+      _lastCheckpointSecond = 0;
     });
 
     _timer = Timer.periodic(Timeouts.second, (_) => _updateElapsed());
+
+    // Persist the running session immediately: an app kill, OOM or update
+    // mid-session must leave a recoverable record instead of discarding
+    // the whole study period (#2570).
+    if (studentId.isNotEmpty) {
+      await _saveTrackingSession(trackingSession);
+    }
   }
 
   /// Back during tracking must not silently drop the tracked period
@@ -288,11 +388,30 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
 
     if (action == _TrackerBackAction.discard) {
       _timer?.cancel();
+      // The placeholder persisted at Start (#2570) must go too, otherwise
+      // the discarded period would be recovered as a real session on the
+      // next launch.
+      final discardedId = _trackingSession?.id;
       setState(() {
         _isTrackingSession = false;
         _sessionStartTime = null;
         _elapsedSeconds = 0;
+        _trackingSession = null;
+        _lastCheckpointSecond = 0;
       });
+      if (discardedId != null) {
+        try {
+          final deleteResult = await _sessionRepository.delete(discardedId);
+          if (deleteResult.isFailure) {
+            _logger.w(
+              'Failed to delete discarded session placeholder',
+              deleteResult.error,
+            );
+          }
+        } catch (e) {
+          _logger.w('Failed to delete discarded session placeholder', e);
+        }
+      }
       // Pop after the rebuild so PopScope (canPop now true) allows it.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) navigator.pop();
@@ -327,6 +446,10 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       setState(() {
         _elapsedSeconds = DateTime.now().difference(_sessionStartTime!).inSeconds;
       });
+    }
+    if (_elapsedSeconds - _lastCheckpointSecond >= _checkpointIntervalSeconds) {
+      _lastCheckpointSecond = _elapsedSeconds;
+      unawaited(_checkpointTrackingSession());
     }
   }
 
@@ -386,8 +509,20 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     final duration = endTime.difference(startTime).inMilliseconds;
 
     try {
-      final session = Session(
-        id: IdGenerator.generate('session'),
+      // Finalize the placeholder persisted at Start: reusing its id keeps
+      // exactly one record for the study period. A fresh record is the
+      // fallback when the placeholder save never happened (#2570).
+      final tracking =
+          _trackingSession ??
+          Session(
+            id: IdGenerator.generate('session'),
+            startTime: startTime,
+            studentId: studentId,
+            subjectId: _selectedSubjectId,
+            type: SessionType.manual,
+            status: SessionStatus.inProgress,
+          );
+      final session = tracking.copyWith(
         startTime: startTime,
         endTime: endTime,
         actualDurationMs: duration,
@@ -428,6 +563,10 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       }
       return false;
     }
+
+    // The running placeholder is now a final record: nothing left to
+    // checkpoint or recover.
+    _trackingSession = null;
 
     // Track plan adherence through the canonical orchestrator: it skips
     // rest days and merges the day's actuals into one row per calendar
