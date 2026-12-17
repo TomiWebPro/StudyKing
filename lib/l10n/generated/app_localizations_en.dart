@@ -5315,6 +5315,32 @@ class AppLocalizationsEn extends AppLocalizations {
       'This source has no extracted text yet, so a study guide cannot be generated.';
 
   @override
+  String get conceptMapSection => 'Concept Map';
+
+  @override
+  String get noConceptMapYet => 'No concept map yet.';
+
+  @override
+  String get generateConceptMap => 'Generate concept map';
+
+  @override
+  String get regenerateConceptMap => 'Regenerate concept map';
+
+  @override
+  String get conceptMapGenerating => 'Generating concept map…';
+
+  @override
+  String get conceptMapReady => 'Concept map ready';
+
+  @override
+  String get conceptMapGenerationFailed =>
+      'Could not generate a concept map. Please try again.';
+
+  @override
+  String get conceptMapNoContent =>
+      'This source has no extracted text yet, so a concept map cannot be generated.';
+
+  @override
   String get extractedText => 'Extracted Text';
 
   @override
@@ -7020,6 +7046,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get backgroundQueue => 'Background Queue';
+
+  @override
+  String get clearFinishedJobs => 'Clear finished';
 
   @override
   String get noBackgroundJobs => 'No background jobs in progress';

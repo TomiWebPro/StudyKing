@@ -8753,6 +8753,54 @@ abstract class AppLocalizations {
   /// **'This source has no extracted text yet, so a study guide cannot be generated.'**
   String get studyGuideNoContent;
 
+  /// Section header for the generated concept map of a source
+  ///
+  /// In en, this message translates to:
+  /// **'Concept Map'**
+  String get conceptMapSection;
+
+  /// Placeholder when a source has no generated concept map
+  ///
+  /// In en, this message translates to:
+  /// **'No concept map yet.'**
+  String get noConceptMapYet;
+
+  /// Button that generates a concept map from the source
+  ///
+  /// In en, this message translates to:
+  /// **'Generate concept map'**
+  String get generateConceptMap;
+
+  /// Button that replaces the concept map with a freshly generated one
+  ///
+  /// In en, this message translates to:
+  /// **'Regenerate concept map'**
+  String get regenerateConceptMap;
+
+  /// Progress label while the LLM builds a concept map
+  ///
+  /// In en, this message translates to:
+  /// **'Generating concept map…'**
+  String get conceptMapGenerating;
+
+  /// Confirmation when a concept map was generated and saved
+  ///
+  /// In en, this message translates to:
+  /// **'Concept map ready'**
+  String get conceptMapReady;
+
+  /// Error when concept map generation fails
+  ///
+  /// In en, this message translates to:
+  /// **'Could not generate a concept map. Please try again.'**
+  String get conceptMapGenerationFailed;
+
+  /// Guard message when a source has no text to build a concept map from
+  ///
+  /// In en, this message translates to:
+  /// **'This source has no extracted text yet, so a concept map cannot be generated.'**
+  String get conceptMapNoContent;
+
   /// Section header for extracted text
   ///
   /// In en, this message translates to:
@@ -11426,6 +11474,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Background Queue'**
   String get backgroundQueue;
+
+  /// Button that removes completed, failed and cancelled bulk ingestion jobs from the queue
+  ///
+  /// In en, this message translates to:
+  /// **'Clear finished'**
+  String get clearFinishedJobs;
 
   /// Empty state for the background queue section
   ///

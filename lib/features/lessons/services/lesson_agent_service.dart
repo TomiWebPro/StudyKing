@@ -131,8 +131,10 @@ class LessonAgentService {
     int difficulty = 1,
   }) async {
     final lessonId = const Uuid().v4();
+    // Both ids are stamped here, after the lesson id exists (#1988): the
+    // parser leaves lessonId empty and callers index blocks by lessonId.
     final stampedBlocks = blocks
-        .map((b) => b.copyWith(lessonId: lessonId))
+        .map((b) => b.copyWith(lessonId: lessonId, subjectId: subjectId))
         .toList();
     final lesson = Lesson(
       id: lessonId,

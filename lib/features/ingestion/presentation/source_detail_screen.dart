@@ -30,10 +30,17 @@ import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/core/widgets/rich_content_renderer.dart';
 import 'package:studyking/core/utils/label_helpers.dart';
 import 'package:studyking/features/flashcards/data/models/study_guide_model.dart';
+import 'package:studyking/features/flashcards/data/models/concept_map_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/study_guide_repository.dart';
+import 'package:studyking/features/flashcards/data/repositories/concept_map_repository.dart';
 import 'package:studyking/features/flashcards/providers/flashcard_providers.dart'
-    show studyGuideGeneratorProvider, studyGuideRepoProvider;
+    show
+        studyGuideGeneratorProvider,
+        studyGuideRepoProvider,
+        conceptMapGeneratorProvider,
+        conceptMapRepoProvider;
 import 'package:studyking/features/flashcards/services/study_guide_generator.dart';
+import 'package:studyking/features/flashcards/services/concept_map_generator.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class SourceDetailScreen extends ConsumerStatefulWidget {
@@ -44,6 +51,8 @@ class SourceDetailScreen extends ConsumerStatefulWidget {
   final QuestionRepository? questionRepo;
   final StudyGuideRepository? studyGuideRepo;
   final StudyGuideGenerator? studyGuideGenerator;
+  final ConceptMapRepository? conceptMapRepo;
+  final ConceptMapGenerator? conceptMapGenerator;
 
   const SourceDetailScreen({
     super.key,
@@ -54,6 +63,8 @@ class SourceDetailScreen extends ConsumerStatefulWidget {
     this.questionRepo,
     this.studyGuideRepo,
     this.studyGuideGenerator,
+    this.conceptMapRepo,
+    this.conceptMapGenerator,
   });
 
   @override
@@ -70,16 +81,27 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
       widget.studyGuideRepo ?? ref.read(studyGuideRepoProvider);
   late final StudyGuideGenerator _studyGuideGenerator =
       widget.studyGuideGenerator ?? ref.read(studyGuideGeneratorProvider);
+  late final ConceptMapRepository _conceptMapRepo =
+      widget.conceptMapRepo ?? ref.read(conceptMapRepoProvider);
+  late final ConceptMapGenerator _conceptMapGenerator =
+      widget.conceptMapGenerator ?? ref.read(conceptMapGeneratorProvider);
 
   Source? _source;
   Subject? _subject;
   List<Topic> _topics = [];
   List<Question> _questions = [];
   List<StudyGuide> _studyGuides = [];
+  List<ConceptMap> _conceptMaps = const [];
+  // Parsed once per loaded source (#2151): building these inside `build`
+  // re-ran JSON decoding and base64 image decoding on every keystroke in
+  // the search field.
+  List<SourceChunk> _chunks = const [];
+  List<SourceFigure> _figures = const [];
   bool _isLoading = true;
   _SourceLoadError? _error;
   bool _isReprocessing = false;
   bool _isGeneratingGuide = false;
+  bool _isGeneratingConceptMap = false;
   String _reprocessingStage = '';
   bool _keepOldQuestions = false;
 
@@ -186,6 +208,12 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
       // hiccup here must not blank out the rest of the source (summary,
       // chunks, questions) the student came to read.
       final studyGuides = await _loadStudyGuides();
+      final conceptMaps = await _loadConceptMaps();
+
+      // Parse the heavy JSON columns once, here, instead of on every build
+      // (#2151): figures base64-decode their image bytes.
+      final chunks = SourceChunk.parse(source.chunks);
+      final figures = SourceFigure.parse(source.figuresJson);
 
       if (mounted) {
         setState(() {
@@ -194,6 +222,9 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
           _topics = topics;
           _questions = questions;
           _studyGuides = studyGuides;
+          _conceptMaps = conceptMaps;
+          _chunks = chunks;
+          _figures = figures;
           _isLoading = false;
         });
       }
@@ -298,6 +329,102 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
       }
     } finally {
       if (mounted) setState(() => _isGeneratingGuide = false);
+    }
+  }
+
+  /// Loads the concept maps generated from this source, newest first.
+  ///
+  /// Mirrors [_loadStudyGuides]: a Hive hiccup must not blank out the rest of
+  /// the source, and widget tests without Hive must not trigger an `openBox`
+  /// from build, so reads are skipped unless the box is open or a repository
+  /// was injected.
+  Future<List<ConceptMap>> _loadConceptMaps() async {
+    if (widget.conceptMapRepo == null &&
+        !Hive.isBoxOpen(HiveBoxNames.conceptMaps)) {
+      return const [];
+    }
+    try {
+      final initResult = await _conceptMapRepo.init();
+      if (initResult.isFailure) {
+        _logger.w('Failed to init concept maps box: ${initResult.error}');
+        return const [];
+      }
+      final mapsResult = await _conceptMapRepo.getBySource(widget.sourceId);
+      if (mapsResult.isFailure) {
+        _logger.w('Failed to load concept maps for ${widget.sourceId}: ${mapsResult.error}');
+        return const [];
+      }
+      final maps = mapsResult.data ?? const <ConceptMap>[];
+      maps.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return maps.take(3).toList();
+    } catch (e) {
+      _logger.w('Failed to load concept maps for ${widget.sourceId}', e);
+      return const [];
+    }
+  }
+
+  /// Generates a concept map from the source's extracted text, persists it
+  /// through [ConceptMapGenerator], and links it back to the source
+  /// (`generatedConceptMapId`) so it is shown again on the next visit.
+  Future<void> _generateConceptMap() async {
+    final source = _source;
+    if (source == null || _isGeneratingConceptMap) return;
+
+    if (source.extractedText.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.conceptMapNoContent)),
+      );
+      return;
+    }
+
+    final localeName = AppLocalizations.of(context)!.localeName;
+    setState(() => _isGeneratingConceptMap = true);
+    try {
+      final modelId = ref.read(modelRouterProvider).resolve(LlmTaskType.summarization);
+      final topic = _topics.where((t) => t.id == source.topicId).firstOrNull;
+      final result = await _conceptMapGenerator.generateConceptMap(
+        content: source.extractedText,
+        sourceId: source.id,
+        topicId: source.topicId,
+        subjectId: source.subjectId,
+        topicTitle: topic?.title ?? source.title,
+        modelId: modelId,
+        localeName: localeName,
+      );
+
+      if (!mounted) return;
+      final map = result.data;
+      if (result.isFailure || map == null) {
+        _logger.w('Concept map generation failed for ${source.id}: ${result.error}');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.conceptMapGenerationFailed)),
+        );
+        return;
+      }
+
+      final updated = source.copyWith(generatedConceptMapId: map.id);
+      final saveResult = await _sourceRepo.save(source.id, updated);
+      if (saveResult.isFailure) {
+        // The map itself is already persisted; only the back-link failed.
+        _logger.w('Failed to link concept map ${map.id} to source ${source.id}', saveResult.error);
+      }
+      if (!mounted) return;
+      setState(() {
+        _source = updated;
+        _conceptMaps = [map, ..._conceptMaps].take(3).toList();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.conceptMapReady)),
+      );
+    } catch (e) {
+      _logger.w('Concept map generation failed for ${source.id}', e);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.conceptMapGenerationFailed)),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isGeneratingConceptMap = false);
     }
   }
 
@@ -538,8 +665,9 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
   /// ingestion, if any. Each figure shows its image, a page reference, and
   /// an optional caption. Invalid/corrupt bytes are caught via
   /// [Image.memory] `errorBuilder` so the whole screen never crashes.
-  Widget _buildFiguresSection(Source source, AppLocalizations l10n) {
-    final figures = SourceFigure.parse(source.figuresJson);
+  ///
+  /// [figures] is parsed once on load (#2151) - never per build.
+  Widget _buildFiguresSection(List<SourceFigure> figures, AppLocalizations l10n) {
     if (figures.isEmpty) return const SizedBox.shrink();
 
     return Column(
@@ -581,7 +709,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     final subjectName = _subject?.name ?? '';
     final status = source.statusEnum;
     final topic = _topics.where((t) => t.id == source.topicId).firstOrNull;
-    final chunks = SourceChunk.parse(source.chunks);
+    final chunks = _chunks;
     final searchQuery = _searchController.text.normalized;
     final isSearching = searchQuery.isNotEmpty;
     final filteredChunks = isSearching
@@ -834,6 +962,89 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                 ),
 
                 const SizedBox(height: 16),
+                _SectionHeader(title: l10n.conceptMapSection),
+                if (_conceptMaps.isEmpty)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Text(
+                        l10n.noConceptMapYet,
+                        style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+                      ),
+                    ),
+                  )
+                else
+                  ..._conceptMaps.map((map) => Card(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                map.title,
+                                style: theme.textTheme.titleSmall
+                                    ?.copyWith(fontWeight: AppWeight.title),
+                              ),
+                              const SizedBox(height: 8),
+                              ...map.nodes.map((node) => Padding(
+                                    padding: const EdgeInsets.only(bottom: 4),
+                                    child: Text(
+                                      node.description?.isNotEmpty == true
+                                          ? '${node.label} — ${node.description}'
+                                          : node.label,
+                                      style: theme.textTheme.bodyMedium,
+                                    ),
+                                  )),
+                              if (map.edges.isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                ...map.edges.map((edge) {
+                                  final from = map.nodes
+                                          .where((n) => n.id == edge.fromId)
+                                          .firstOrNull
+                                          ?.label ??
+                                      edge.fromId;
+                                  final to = map.nodes
+                                          .where((n) => n.id == edge.toId)
+                                          .firstOrNull
+                                          ?.label ??
+                                      edge.toId;
+                                  return Text(
+                                    '$from → $to: ${edge.relationship}',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  );
+                                }),
+                              ],
+                            ],
+                          ),
+                        ),
+                      )),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonalIcon(
+                    onPressed:
+                        _isGeneratingConceptMap ? null : _generateConceptMap,
+                    icon: _isGeneratingConceptMap
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: LoadingIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.account_tree_outlined),
+                    label: Text(
+                      _isGeneratingConceptMap
+                          ? l10n.conceptMapGenerating
+                          : (_conceptMaps.isEmpty
+                              ? l10n.generateConceptMap
+                              : l10n.regenerateConceptMap),
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 16),
                 _SectionHeader(title: l10n.extractedTextCount(source.extractedText.length)),
                 Card(
                   child: Padding(
@@ -886,7 +1097,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                 ),
 
                 const SizedBox(height: 16),
-                _buildFiguresSection(source, l10n),
+                _buildFiguresSection(_figures, l10n),
 
                 const SizedBox(height: 16),
                 _SectionHeader(title: l10n.sourceContentCount(filteredChunks.length)),

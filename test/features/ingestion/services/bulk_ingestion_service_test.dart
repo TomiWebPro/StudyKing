@@ -350,6 +350,59 @@ void main() {
         expect(service.queuedCount, 0);
         expect(pipeline.callCount, 3);
       });
+
+      test('caps finished jobs instead of growing without bound (#2239)',
+          () async {
+        final files = List.generate(
+          12,
+          (i) => BulkUploadFile(
+            filePath: '/test/cap_$i.pdf',
+            fileName: 'cap_$i.pdf',
+            title: 'Cap $i',
+            sourceType: SourceType.pdf,
+          ),
+        );
+
+        await service.enqueueBulk(
+          files: files,
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        expect(
+          service.jobs.length,
+          BulkIngestionService.maxRetainedFinishedJobs,
+        );
+        expect(
+          service.completedCount,
+          BulkIngestionService.maxRetainedFinishedJobs,
+        );
+      });
+
+      test('clearFinishedJobs drops finished jobs and keeps pending ones (#2239)',
+          () async {
+        await service.enqueueBulk(
+          files: const [
+            BulkUploadFile(
+              filePath: '/test/done.pdf',
+              fileName: 'done.pdf',
+              title: 'Done',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+        expect(service.completedCount, 1);
+
+        service.clearFinishedJobs();
+
+        expect(service.jobs, isEmpty);
+      });
     });
 
     group('retry on transient errors', () {
@@ -1109,6 +1162,73 @@ void main() {
           // Best-effort cleanup.
         }
       }
+    });
+
+    test(
+        'init prunes the oldest finished jobs beyond the cap, keeping '
+        'pending work (#2239)', () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.bulkIngestionJobs);
+      await box.clear();
+      final base = DateTime(2026, 1, 1);
+      for (var i = 0; i < 12; i++) {
+        final job = BulkIngestionJob(
+          id: 'bulk_done_$i',
+          fileName: 'done_$i.pdf',
+          title: 'Done $i',
+          filePath: '/test/done_$i.pdf',
+          sourceType: SourceType.pdf,
+          studentId: 'student-1',
+          classificationModelId: 'clf',
+          summarizationModelId: 'sum',
+          generationModelId: 'gen',
+          createdAt: base.add(Duration(minutes: i)),
+        )
+          ..status = BulkJobStatus.completed
+          ..completedAt = base.add(Duration(minutes: i));
+        await box.put(job.id, job.toPersistJson());
+      }
+      final pending = BulkIngestionJob(
+        id: 'bulk_pending',
+        fileName: 'pending.pdf',
+        title: 'Pending',
+        filePath: '/test/pending.pdf',
+        sourceType: SourceType.pdf,
+        studentId: 'student-1',
+        classificationModelId: 'clf',
+        summarizationModelId: 'sum',
+        generationModelId: 'gen',
+        createdAt: base.add(const Duration(hours: 1)),
+      );
+      await box.put(pending.id, pending.toPersistJson());
+
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => true,
+      );
+      await executor.init();
+      final service = BulkIngestionService(
+        pipeline: FakeContentPipeline(),
+        idleExecutor: executor,
+      );
+      await service.init();
+      await service.persistenceComplete;
+
+      final finished = service.jobs.where((j) => j.isCompleted).toList();
+      expect(finished.length, BulkIngestionService.maxRetainedFinishedJobs);
+      // Oldest finished jobs are the ones dropped; newest survive.
+      expect(service.jobs.any((j) => j.id == 'bulk_done_0'), isFalse);
+      expect(service.jobs.any((j) => j.id == 'bulk_done_1'), isFalse);
+      expect(service.jobs.any((j) => j.id == 'bulk_done_11'), isTrue);
+      // Pending work is never pruned.
+      expect(service.jobs.any((j) => j.id == 'bulk_pending'), isTrue);
+      // The persisted box was rewritten to the pruned list, so it no longer
+      // grows per run.
+      expect(
+        box.length,
+        BulkIngestionService.maxRetainedFinishedJobs + 1,
+      );
+      service.dispose();
+      await service.persistenceComplete;
+      executor.dispose();
     });
 
     test(

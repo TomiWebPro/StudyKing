@@ -202,12 +202,20 @@ class SlideDeckGenerator {
         continue;
       }
 
+      final lessonId = const Uuid().v4();
+      // Stamp ownership on every block once the lesson id is known (#1988):
+      // downstream lookups key on block.subjectId (getBlocksBySubject) and
+      // block.lessonId (addBlock), so blocks persisted with empty ids become
+      // unreachable.
+      final ownedBlocks = blocks
+          .map((b) => b.copyWith(subjectId: subjectId, lessonId: lessonId))
+          .toList();
       final lesson = Lesson(
-        id: const Uuid().v4(),
+        id: lessonId,
         subjectId: subjectId,
         title: chapter.title,
         topicId: topicId,
-        blocks: blocks,
+        blocks: ownedBlocks,
         difficulty: 3,
         generatedBy: GeneratedBy.ai,
         createdAt: DateTime.now(),
@@ -582,10 +590,12 @@ class SlideDeckGenerator {
       tocContent.writeln();
     }
 
+    final tocLessonId = const Uuid().v4();
     final tocBlock = LessonBlock(
       id: const Uuid().v4(),
       subjectId: subjectId,
-      lessonId: topicId,
+      // The TOC block belongs to the TOC lesson - not to the topic (#1988).
+      lessonId: tocLessonId,
       type: LessonBlockType.slide,
       content: tocContent.toString(),
       order: 0,
@@ -595,7 +605,7 @@ class SlideDeckGenerator {
     );
 
     return Lesson(
-      id: const Uuid().v4(),
+      id: tocLessonId,
       subjectId: subjectId,
       title: 'Table of Contents: $topicTitle',
       topicId: topicId,
