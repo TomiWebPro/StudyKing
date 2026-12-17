@@ -2705,6 +2705,10 @@
   "@noSourcesAvailable": {
     "description": "Message when no sources are available"
   },
+  "noSourcesMatchFilters": "Ninguna fuente coincide con los filtros actuales",
+  "@noSourcesMatchFilters": {
+    "description": "Message when sources exist but none match the active filters"
+  },
   "howConfident": "¿Qué tan seguro está?",
   "@howConfident": {
     "description": "Label for confidence selector"

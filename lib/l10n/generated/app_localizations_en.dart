@@ -2115,6 +2115,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get noSourcesAvailable => 'No sources available';
 
   @override
+  String get noSourcesMatchFilters => 'No sources match the current filters';
+
+  @override
   String get howConfident => 'How confident are you?';
 
   @override
