@@ -245,6 +245,54 @@ void main() {
     );
 
     testWidgets(
+      'a failed cancel while the reminder is disabled is surfaced',
+      (tester) async {
+        await pumpWithSettings(
+          tester,
+          initialSettings: SettingsBox(
+            dailyReminderEnabled: true,
+            dailyReminderHour: 9,
+            dailyReminderMinute: 0,
+          ),
+        );
+
+        final reminderTimeTile = find.text('Reminder Time');
+        await scrollToWidget(tester, reminderTimeTile);
+        await tester.pumpAndSettle();
+        await tester.tap(reminderTimeTile);
+        await tester.pumpAndSettle();
+
+        // The persisted setting flips to disabled while the picker is
+        // open, and cancelling the armed alarm fails.
+        fakeRepo.settings =
+            SettingsBox(dailyReminderEnabled: false, dailyReminderHour: 9);
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            notificationCalls.add(methodCall);
+            if (methodCall.method == 'initialize') return true;
+            if (methodCall.method == 'cancel') {
+              throw PlatformException(code: 'cancel_failed');
+            }
+            return null;
+          },
+        );
+
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.byType(SnackBar), findsOneWidget);
+        expect(
+          notificationCalls.where((c) => c.method == 'zonedSchedule'),
+          isEmpty,
+        );
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
+    testWidgets(
       'the daily reminders toggle persists the setting',
       (tester) async {
         await pumpWithSettings(

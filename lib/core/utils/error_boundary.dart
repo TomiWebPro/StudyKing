@@ -105,10 +105,11 @@ class _AppErrorWidget extends StatelessWidget {
   /// English fallback is used (#1625).
   String _errorDescription(AppLocalizations? l10n) {
     final exception = details.exceptionAsString();
+    final generic = l10n?.errorUnexpected ?? 'An unexpected error occurred.';
     if (kDebugMode && exception.isNotEmpty && l10n != null) {
       return l10n.errorWithMessage(exception);
     }
-    return l10n?.errorUnexpected ?? 'An unexpected error occurred.';
+    return generic;
   }
 
   @override
