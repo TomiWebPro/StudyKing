@@ -203,7 +203,16 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
         case SortField.title:
           cmp = a.title.compareTo(b.title);
         case SortField.uploadDate:
-          cmp = a.id.compareTo(b.id);
+          // Ids are only approximately chronological (src_<millis>_<n>)
+          // and arbitrary for imported sources, so sort on the real
+          // timestamp with the id as a deterministic tiebreaker (#1395).
+          // A missing createdAt sorts as the oldest possible upload.
+          final aCreated =
+              a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+          final bCreated =
+              b.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+          cmp = aCreated.compareTo(bCreated);
+          if (cmp == 0) cmp = a.id.compareTo(b.id);
         case SortField.status:
           cmp = a.processingStatus.compareTo(b.processingStatus);
         case SortField.type:
