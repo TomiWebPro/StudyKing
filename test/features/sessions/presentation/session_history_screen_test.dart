@@ -11,6 +11,7 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/pdf_fonts.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/dashboard/data/adapters/badge_adapter.dart';
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
@@ -182,6 +183,11 @@ void main() {
     // Must happen before the first `SharePlus.instance` access so
     // the lazily-created singleton captures the fake.
     SharePlatform.instance = _fakeSharePlatform;
+    // PDF exports load their Unicode fallback fonts from the asset
+    // bundle. That is real async I/O, which never completes inside a
+    // `testWidgets` fake-async zone; preloading here keeps the export
+    // flow synchronous-friendly (#2000).
+    await PdfFonts.theme();
   });
 
   group('SessionHistoryScreen - Loading and empty states', () {

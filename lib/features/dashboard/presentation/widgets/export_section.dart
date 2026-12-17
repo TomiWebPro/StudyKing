@@ -189,7 +189,14 @@ class ExportSection extends ConsumerWidget {
     if (!confirmed || !context.mounted) return;
     try {
       final csvResult = await exportService.exportComprehensiveCSV(studentId, l10n: l10n);
-      if (csvResult.isFailure || !context.mounted) return;
+      if (!context.mounted) return;
+      if (csvResult.isFailure) {
+        _logger.w('Comprehensive CSV export failed', csvResult.error);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+        );
+        return;
+      }
       final csv = csvResult.data!;
       await SharePlus.instance.share(
         ShareParams(
@@ -219,7 +226,14 @@ class ExportSection extends ConsumerWidget {
     if (!confirmed || !context.mounted) return;
     try {
       final pdfResult = await exportService.exportComprehensivePDF(studentId, l10n);
-      if (pdfResult.isFailure || !context.mounted) return;
+      if (!context.mounted) return;
+      if (pdfResult.isFailure) {
+        _logger.w('Comprehensive PDF export failed', pdfResult.error);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+        );
+        return;
+      }
       final pdfBytes = pdfResult.data!;
       await SharePlus.instance.share(
         ShareParams(
@@ -249,7 +263,14 @@ class ExportSection extends ConsumerWidget {
     if (!confirmed || !context.mounted) return;
     try {
       final jsonResult = await exportService.exportComprehensiveJSON(studentId, l10n);
-      if (jsonResult.isFailure || !context.mounted) return;
+      if (!context.mounted) return;
+      if (jsonResult.isFailure) {
+        _logger.w('Comprehensive JSON export failed', jsonResult.error);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+        );
+        return;
+      }
       final jsonStr = jsonResult.data!;
       await SharePlus.instance.share(
         ShareParams(

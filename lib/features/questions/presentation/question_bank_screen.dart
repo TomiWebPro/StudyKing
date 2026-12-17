@@ -425,13 +425,32 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         ? await QuestionExportUtils.exportAsCsv(filtered)
         : await QuestionExportUtils.exportAsJson(filtered);
 
-    if (result.isSuccess && mounted) {
-      await QuestionExportUtils.shareFile(result.data!);
-    } else if (mounted) {
+    if (!mounted) return;
+    if (result.isFailure) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.exportFailed(result.error ?? ''))),
       );
+      return;
     }
+    final shareResult = await QuestionExportUtils.shareFile(
+      result.data!,
+      sharePositionOrigin: _sharePositionOrigin(),
+    );
+    if (shareResult.isFailure && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+      );
+    }
+  }
+
+  /// Anchor for the iPad share popover: the screen's global rect, or null
+  /// (the share utility then falls back to the screen center, #2205).
+  Rect? _sharePositionOrigin() {
+    final box = context.findRenderObject();
+    if (box is RenderBox && box.hasSize) {
+      return box.localToGlobal(Offset.zero) & box.size;
+    }
+    return null;
   }
 
   Future<void> _batchImportQuestions() async {
