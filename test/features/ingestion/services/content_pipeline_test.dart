@@ -738,6 +738,121 @@ class StoringQuestionRepository extends FakeQuestionRepository {
   }
 }
 
+/// Chunked processor returning mistyped question fields followed by one
+/// valid question, exercising the per-item sanitisation (#2156).
+class MalformedQuestionsProcessor extends FakeChunkedContentProcessor {
+  MalformedQuestionsProcessor()
+      : super(ClassificationResult(topicId: '', confidence: 0));
+
+  @override
+  Future<List<ChunkQuestionResult>> generateQuestionsFromChunks({
+    required List<SourceChunk> chunks,
+    required String modelId,
+    required QuestionParser questionParser,
+  }) async {
+    return [
+      ChunkQuestionResult(
+        chunkIndex: 0,
+        questionData: {
+          'text': 'string options',
+          'type': 'singleChoice',
+          'correctAnswer': 'a',
+          'options': 'A,B',
+          'explanation': 'e',
+        },
+      ),
+      ChunkQuestionResult(
+        chunkIndex: 0,
+        questionData: {
+          'text': 'numeric options',
+          'type': 'singleChoice',
+          'correctAnswer': 'a',
+          'options': [1, 2],
+          'explanation': 'e',
+        },
+      ),
+      ChunkQuestionResult(
+        chunkIndex: 1,
+        questionData: {
+          'text': 'numeric explanation',
+          'type': 'singleChoice',
+          'correctAnswer': 'a',
+          'options': ['a', 'b'],
+          'explanation': 42,
+        },
+      ),
+      ChunkQuestionResult(
+        chunkIndex: 1,
+        questionData: {
+          'text': 'mixed acceptable answers',
+          'type': 'typedAnswer',
+          'correctAnswer': 'ok',
+          'acceptableAnswers': ['ok', 42],
+          'explanation': 'e',
+        },
+      ),
+      ChunkQuestionResult(
+        chunkIndex: 1,
+        questionData: {
+          'text': 'valid question',
+          'type': 'singleChoice',
+          'correctAnswer': 'a',
+          'options': ['a', 'b'],
+          'explanation': 'e',
+        },
+      ),
+    ];
+  }
+}
+
+/// QuestionRepository that throws on the second create, simulating an
+/// unexpected mid-batch failure after one question was already persisted
+/// (#2156: the pipeline must not re-run generation over the whole document).
+class ThrowingOnSecondCreateQuestionRepository extends FakeQuestionRepository {
+  int attempts = 0;
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    attempts++;
+    if (attempts == 2) {
+      throw StateError('simulated mid-batch create failure');
+    }
+    return Result.success(null);
+  }
+}
+
+/// LLM service that counts chat calls, so a test can assert no second
+/// generation call happened (#2156).
+class CountingLlmService extends FakeLlmService {
+  int calls = 0;
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    calls++;
+    return super.chat(
+      message: message,
+      modelId: modelId,
+      systemPrompt: systemPrompt,
+      localeName: localeName,
+      memory: memory,
+      history: history,
+      feature: feature,
+      taskType: taskType,
+      sessionId: sessionId,
+    );
+  }
+}
+
 class FakeWebScraper extends WebScraper {
   final Result<ScrapedPage> pageResult;
   FakeWebScraper(this.pageResult) : super();
@@ -3501,6 +3616,178 @@ void main() {
         contains('Content truncated to 250000 characters'),
       );
       expect(storedSource.processingStatus, ProcessingStatus.completed.name);
+    });
+  });
+
+  // --- LLM question-field sanitisation (#2156) ---
+  group('ContentPipeline malformed question fields (#2156)', () {
+    List<SourceChunk> twoChunks() => [
+          SourceChunk(chunkIndex: 0, text: 'chunk one text'),
+          SourceChunk(chunkIndex: 1, text: 'chunk two text'),
+        ];
+
+    FakeWebScraper webScraper() => FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        );
+
+    Future<Result<Source>> runPipeline(ContentPipeline pipeline) =>
+        pipeline.processFullPipeline(
+          title: 'T',
+          content: 'some content',
+          type: SourceType.pdf,
+          studentId: 's1',
+          classificationModelId: 'm',
+          summarizationModelId: 'm',
+          generationModelId: 'm',
+          generateQuestions: true,
+        );
+
+    test('mistyped chunk fields are skipped and valid siblings kept', () async {
+      final questionRepo = CountingQuestionRepository();
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService(),
+        sourceRepository: FakeSourceRepository(),
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: questionRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: twoChunks(),
+        )),
+        webScraper: webScraper(),
+        chunkedProcessor: MalformedQuestionsProcessor(),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await runPipeline(pipeline);
+
+      expect(result.isSuccess, isTrue);
+      // The four malformed items create nothing; the valid sibling persists.
+      expect(questionRepo.createdQuestions, hasLength(1));
+      expect(questionRepo.createdQuestions.single.text, 'valid question');
+    });
+
+    test('no full-document fallback once a chunk persisted a question',
+        () async {
+      final llm = CountingLlmService();
+      final pipeline = ContentPipeline(
+        llmService: llm,
+        sourceRepository: FakeSourceRepository(),
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: ThrowingOnSecondCreateQuestionRepository(),
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+          chunks: twoChunks(),
+        )),
+        webScraper: webScraper(),
+        chunkedProcessor: ChunkedQuestionsProcessor(),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await runPipeline(pipeline);
+
+      expect(result.isSuccess, isTrue);
+      expect(
+        llm.calls,
+        0,
+        reason: 'the whole-document fallback must not run once questions '
+            'from earlier chunks are persisted',
+      );
+      expect(result.data!.generatedQuestionIds, hasLength(1));
+    });
+
+    test('single-call path skips non-map and mistyped items, keeps valid ones',
+        () async {
+      final questionRepo = CountingQuestionRepository();
+      final response = jsonEncode([
+        {
+          'text': 'valid one',
+          'type': 'singleChoice',
+          'correctAnswer': 'a',
+          'options': ['a', 'b'],
+          'explanation': 'e',
+        },
+        42,
+        {
+          'text': 'bad options',
+          'type': 'singleChoice',
+          'correctAnswer': 'a',
+          'options': [1, 2],
+          'explanation': 'e',
+        },
+        {
+          'text': 'bad explanation',
+          'type': 'singleChoice',
+          'correctAnswer': 'a',
+          'options': ['a', 'b'],
+          'explanation': 42,
+        },
+      ]);
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService(response),
+        sourceRepository: FakeSourceRepository(),
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: questionRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        webScraper: webScraper(),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await runPipeline(pipeline);
+
+      expect(result.isSuccess, isTrue);
+      expect(questionRepo.createdQuestions, hasLength(1));
+      expect(questionRepo.createdQuestions.single.text, 'valid one');
+    });
+
+    test('wrapper object form is decoded through the shared codec', () async {
+      final questionRepo = CountingQuestionRepository();
+      final response = jsonEncode({
+        'questions': [
+          {
+            'text': 'wrapped question',
+            'type': 'singleChoice',
+            'correctAnswer': 'a',
+            'options': ['a', 'b'],
+            'explanation': 'e',
+          },
+        ],
+      });
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService(response),
+        sourceRepository: FakeSourceRepository(),
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: questionRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        webScraper: webScraper(),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await runPipeline(pipeline);
+
+      expect(result.isSuccess, isTrue);
+      expect(questionRepo.createdQuestions, hasLength(1));
+      expect(questionRepo.createdQuestions.single.text, 'wrapped question');
     });
   });
 }
