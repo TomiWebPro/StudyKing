@@ -227,21 +227,19 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                 ],
               ),
               const SizedBox(height: 8),
-              Semantics(
-                button: true,
-                checked: _dontShowAgain,
-                label: l10n.dontShowAgain,
-                child: CheckboxListTile(
-                  value: _dontShowAgain,
-                  onChanged: (v) => setState(() => _dontShowAgain = v ?? false),
-                  title: Text(
-                    l10n.dontShowAgain,
-                    style: theme.textTheme.bodySmall,
-                  ),
-                  controlAffinity: ListTileControlAffinity.leading,
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
+              // CheckboxListTile already exposes one checkbox node with its
+              // label and checked state; an extra Semantics wrapper would
+              // duplicate the label and add a conflicting button role.
+              CheckboxListTile(
+                value: _dontShowAgain,
+                onChanged: (v) => setState(() => _dontShowAgain = v ?? false),
+                title: Text(
+                  l10n.dontShowAgain,
+                  style: theme.textTheme.bodySmall,
                 ),
+                controlAffinity: ListTileControlAffinity.leading,
+                dense: true,
+                contentPadding: EdgeInsets.zero,
               ),
             ],
           ),
@@ -434,8 +432,11 @@ class ApiKeyBanner extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          // Wrap, not Row: three localized actions overflow a 320dp-wide
+          // banner (worst in Spanish), so they must flow onto a second line.
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
             children: [
               TextButton(
                 style: actionStyle,

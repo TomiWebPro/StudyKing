@@ -114,7 +114,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _service.hasActiveSession) {
-      _reconcileBackgroundTime();
+      unawaited(_reconcileBackgroundTime());
     }
     if (state == AppLifecycleState.paused && _inBreak) {
       _breakTimer?.cancel();
@@ -123,18 +123,25 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     }
   }
 
-  void _reconcileBackgroundTime() {
+  Future<void> _reconcileBackgroundTime() async {
     if (!_service.hasActiveSession || _lastTickMs <= 0) return;
     final expectedMs = DateTime.now().millisecondsSinceEpoch - _lastTickMs;
-    if (expectedMs > 2000) {
-      final maxPlannedMs = (_service.currentSession?.plannedDurationMinutes ?? 25) * msPerMinute;
-      final clampedMs = expectedMs > maxPlannedMs ? maxPlannedMs : expectedMs;
-      _service.reconcileElapsedMs(clampedMs);
-      if (_service.elapsedMs >= maxPlannedMs) {
-        _service.completeSession();
+    if (expectedMs <= 2000) return;
+    final maxPlannedMs = (_service.currentSession?.plannedDurationMinutes ?? 25) * msPerMinute;
+    final clampedMs = expectedMs > maxPlannedMs ? maxPlannedMs : expectedMs;
+    _service.reconcileElapsedMs(clampedMs);
+    if (_service.elapsedMs >= maxPlannedMs) {
+      // The completion persists the session: surface a failed save like
+      // every other call site instead of discarding the Result.
+      final result = await _service.completeSession();
+      if (result.isFailure && mounted) {
+        final l10n = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.failedToSaveSession(result.error ?? ''))),
+        );
       }
-      _checkMidSessionCap();
     }
+    _checkMidSessionCap();
   }
 
   Future<void> _initService() async {

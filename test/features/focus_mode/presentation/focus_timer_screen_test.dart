@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -502,6 +503,76 @@ class _FakeStatsService extends FakeStudyTimerService {
         correctAnswers: 0,
       ),
     ]);
+  }
+}
+
+/// Active session whose background completion fails to save, so a
+/// discarded Result would leave the user uninformed (#1623).
+class _BackgroundCompleteFailureService extends FakeStudyTimerService {
+  final List<void Function(int elapsedMs)> tickCallbacks = [];
+  int completeCallCount = 0;
+
+  @override
+  bool get hasActiveSession => true;
+
+  @override
+  Session? get currentSession => Session(
+        id: 'bg_session',
+        studentId: '',
+        type: SessionType.focus,
+        startTime: DateTime.now(),
+        plannedDurationMinutes: 25,
+      );
+
+  @override
+  int get elapsedMs => 1500000;
+
+  @override
+  void addOnTick(void Function(int elapsedMs) callback) {
+    tickCallbacks.add(callback);
+  }
+
+  void emitTick(int elapsedMs) {
+    for (final cb in List.of(tickCallbacks)) {
+      cb(elapsedMs);
+    }
+  }
+
+  @override
+  Result<void> reconcileElapsedMs(int expectedMs) => Result.success(null);
+
+  @override
+  Future<Result<bool>> isDailyCapExceededMidSession() async =>
+      Result.success(false);
+
+  @override
+  Future<Result<Session>> completeSession() async {
+    completeCallCount++;
+    return Result.failure('save failed');
+  }
+}
+
+/// Records every snackbar the screen surfaces through the messenger.
+class _RecordingScaffoldMessenger extends ScaffoldMessenger {
+  const _RecordingScaffoldMessenger({required super.child});
+
+  @override
+  ScaffoldMessengerState createState() => _RecordingScaffoldMessengerState();
+}
+
+class _RecordingScaffoldMessengerState extends ScaffoldMessengerState {
+  final List<SnackBar> shownSnackBars = [];
+
+  @override
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason> showSnackBar(
+    SnackBar snackBar, {
+    AnimationStyle? snackBarAnimationStyle,
+  }) {
+    shownSnackBars.add(snackBar);
+    return super.showSnackBar(
+      snackBar,
+      snackBarAnimationStyle: snackBarAnimationStyle,
+    );
   }
 }
 
@@ -1731,6 +1802,54 @@ void main() {
       // The weekly value must be the 7-day sum, distinct from today's values.
       expect(find.text('1h 0m 0s'), findsOneWidget);
       expect(find.text('2h 0m 0s'), findsNothing);
+    });
+
+    testWidgets(
+        'failed background completion surfaces the save error (#1623)',
+        (tester) async {
+      final service = _BackgroundCompleteFailureService();
+      await tester.pumpWidget(_wrapApp(
+        const _RecordingScaffoldMessenger(child: FocusTimerScreen()),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final messenger = tester.state<_RecordingScaffoldMessengerState>(
+        find.byType(_RecordingScaffoldMessenger),
+      );
+
+      service.emitTick(1000);
+      await tester.pump();
+
+      // The reconcile gate compares DateTime.now() with the last tick's
+      // wall clock, so real time must pass before the lifecycle resume.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 2100)),
+      );
+
+      for (final state in [
+        'AppLifecycleState.paused',
+        'AppLifecycleState.resumed',
+      ]) {
+        tester.binding.channelBuffers.push(
+          SystemChannels.lifecycle.name,
+          SystemChannels.lifecycle.codec.encodeMessage(state),
+          (_) {},
+        );
+      }
+      // Lifecycle messages are dispatched from the root zone, so the
+      // completion continuation lands in the real microtask queue: give
+      // the real event loop a turn before pumping the resulting frame.
+      await tester.runAsync(() async {});
+      await tester.pump();
+      await tester.pump();
+
+      expect(service.completeCallCount, 1);
+      expect(messenger.shownSnackBars, hasLength(1));
+      final content = messenger.shownSnackBars.single.content;
+      expect(content, isA<Text>());
+      expect((content as Text).data, 'Failed to save session: save failed');
     });
 
     testWidgets('navigator observes no pops initially', (tester) async {

@@ -37,6 +37,22 @@ void main() {
     }
   });
 
+  test('disabled segments never keep the selected fill', () {
+    for (final theme in [AppTheme.lightTheme(), AppTheme.darkTheme()]) {
+      final segments = theme.segmentedButtonTheme.style!;
+      expect(
+        segments.backgroundColor!
+            .resolve({WidgetState.selected, WidgetState.disabled}),
+        isNull,
+        reason: 'a disabled selected segment must not keep the primary fill',
+      );
+      expect(
+        segments.backgroundColor!.resolve({WidgetState.selected}),
+        theme.colorScheme.primary,
+      );
+    }
+  });
+
   test('text buttons match the other action targets', () {
     for (final large in [false, true]) {
       final theme = AppTheme.lightTheme(largeTouchTargets: large);
