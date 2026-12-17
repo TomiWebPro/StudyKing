@@ -419,6 +419,19 @@ class FixedClock extends Clock {
   DateTime now() => fixedTime;
 }
 
+/// Clock whose [now] can be moved forward, so a test lesson can take time
+/// without waiting for it.
+class MutableClock extends Clock {
+  MutableClock(this._now);
+
+  DateTime _now;
+
+  void advance(Duration duration) => _now = _now.add(duration);
+
+  @override
+  DateTime now() => _now;
+}
+
 class FakeQuestionRepository extends QuestionRepository {
   final List<Question> _createdQuestions = [];
 
@@ -571,7 +584,14 @@ class FakeSessionRepository extends SessionRepository {
 
   @override
   Future<Result<List<Session>>> getAll() async {
-    return Result.success(List.from(_savedSessions));
+    // Hive `put` overwrites by key: serve the latest write per session id so
+    // real repository projections (e.g. getTodayDurationMs) never see the
+    // same session twice.
+    final latest = <String, Session>{};
+    for (final s in _savedSessions) {
+      latest[s.id] = s;
+    }
+    return Result.success(latest.values.toList());
   }
 
   /// Serves scheduled (planned) sessions from the in-memory store so prep
@@ -2662,6 +2682,77 @@ void main() {
         // the armed one-shot OS reminder was cancelled.
         expect(saved.reminderScheduled, isFalse);
         expect(planner.cancelledReminders, equals(['scheduled-1']));
+      });
+
+      test(
+          'booked lesson leaves one completed Session and counts its '
+          'duration once (#1445)', () async {
+        final clock = MutableClock(DateTime.now());
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+          clock: clock,
+        );
+        await fakeSessionRepo.save(
+          'scheduled-1',
+          Session(
+            id: 'scheduled-1',
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            type: SessionType.tutoring,
+            startTime: clock.now().subtract(const Duration(minutes: 40)),
+            plannedDurationMinutes: 30,
+            completed: false,
+            tutorMetadata: TutorMetadata(topicTitle: 'Fractions'),
+          ),
+        );
+
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Fractions',
+          durationMinutes: 30,
+          scheduledSessionId: 'scheduled-1',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+
+        clock.advance(const Duration(minutes: 30));
+        await service.endLesson();
+
+        // Latest write per id, mirroring the Hive-backed repository.
+        final latest = <String, Session>{};
+        for (final s in fakeSessionRepo.savedSessions) {
+          latest[s.id] = s;
+        }
+        // Exactly one Session row for the lesson: the booked record merged
+        // with the tutor outcome, not a second tutoring row keyed by the
+        // tutor session id.
+        expect(latest, hasLength(1));
+        final lessonRow = latest['scheduled-1']!;
+        expect(lessonRow.status, SessionStatus.completed);
+        expect(lessonRow.completed, isTrue);
+        expect(lessonRow.tutorSessionId, isNotNull);
+        expect(
+          lessonRow.actualDurationMs,
+          const Duration(minutes: 30).inMilliseconds,
+        );
+
+        // Today's study time grows by the lesson duration once, not by the
+        // booked wall-clock interval on top of it.
+        final today =
+            (await fakeSessionRepo.getTodayDurationMs('student-1')).data!;
+        expect(today, const Duration(minutes: 30).inMilliseconds);
       });
     });
 
