@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
@@ -221,6 +222,47 @@ void main() {
 
           await HiveInitializer.closeAll();
           expect(await file.readAsBytes(), before);
+        });
+      },
+    );
+
+    test(
+      'a truncated box file is recovered on retry instead of staying '
+      'unopenable forever',
+      () async {
+        await withTempHive((dir) async {
+          final box = await HiveInitializer.box<dynamic>('settings');
+          await box.put('kept-1', 'value-1');
+          await box.put('kept-2', 'value-2');
+          await box.put('torn', 'value-3');
+          await box.flush();
+          await HiveInitializer.closeAll();
+
+          // Cut into the last frame: the shape an interrupted write leaves
+          // behind (a complete header and frames, then a partial frame).
+          final file = File('${dir.path}/settings.hive');
+          final bytes = await file.readAsBytes();
+          await file.writeAsBytes(bytes.sublist(0, bytes.length - 5));
+
+          final logs = <String>[];
+          final originalDebugPrint = debugPrint;
+          debugPrint = (String? message, {int? wrapWidth}) {
+            if (message != null) logs.add(message);
+          };
+          addTearDown(() => debugPrint = originalDebugPrint);
+
+          final reopened = await HiveInitializer.box<dynamic>('settings');
+          // Only the incomplete trailing record is dropped; every record
+          // written before it survives the truncation.
+          expect(reopened.get('kept-1'), 'value-1');
+          expect(reopened.get('kept-2'), 'value-2');
+          expect(reopened.get('torn'), isNull);
+          expect(
+            logs.any((line) =>
+                line.contains('settings') && line.contains('crash recovery')),
+            isTrue,
+            reason: 'the recovery retry must be logged with the box name',
+          );
         });
       },
     );
