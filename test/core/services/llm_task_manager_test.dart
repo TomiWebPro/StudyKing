@@ -242,6 +242,9 @@ void main() {
       await manager.init();
     });
 
+    // Drain fire-and-forget saves before the next test clears the shared box.
+    tearDown(() => manager.persistenceComplete);
+
     test('starts with empty task list', () {
       expect(manager.tasks, isEmpty);
       expect(manager.activeTasks, isEmpty);
@@ -752,6 +755,42 @@ void main() {
           .toList();
       expect(warnings.length, greaterThanOrEqualTo(6));
       expect(manager.tasks, isEmpty);
+    });
+
+    test('a task created during a save cannot abort or truncate the box',
+        () async {
+      final box = Hive.box(HiveBoxNames.llmTasks);
+      final logs = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      addTearDown(() => debugPrint = originalDebugPrint);
+
+      for (var i = 0; i < 60; i++) {
+        manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      }
+
+      var mutated = false;
+      final subscription = box.watch().listen((_) {
+        // Mutate between puts, once the save loop is writing records.
+        if (mutated || box.length < 5) return;
+        mutated = true;
+        manager.createTask(feature: 'late', modelId: 'gpt-4');
+      });
+
+      await manager.persistenceComplete;
+      await subscription.cancel();
+
+      expect(mutated, isTrue,
+          reason: 'the mutation must land while a save is in flight');
+      // Pre-fix the in-flight save threw ConcurrentModificationError after
+      // clearing the box, leaving only the written prefix.
+      expect(
+        logs.where((line) => line.contains('Failed to persist LLM tasks')),
+        isEmpty,
+      );
+      expect(box.length, 61);
     });
   });
 }

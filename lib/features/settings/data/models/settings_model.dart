@@ -89,7 +89,13 @@ class UsageRecord {
     final outputTokens = usage?['completion_tokens']?.toInt() ?? 0;
     final cachedTokens = usage?['cached_tokens']?.toInt() ?? 0;
 
-    final totalCost = UsageRecord.calculateTotalCost(inputTokens, outputTokens, cachedTokens);
+    final totalCost = UsageRecord.calculateTotalCostForModel(
+      modelId,
+      inputTokens,
+      outputTokens,
+      cachedTokens,
+      provider: provider,
+    );
 
     return UsageRecord(
       id: id,
@@ -106,10 +112,35 @@ class UsageRecord {
     );
   }
 
-  static TokenPricingConfig pricingConfig = TokenPricingConfig();
+  /// Fallback rate for models with no per-model price, delegated to the
+  /// single [TokenPricingResolver] so the settings store and the usage meter
+  /// can never disagree.
+  static TokenPricingConfig get pricingConfig =>
+      TokenPricingResolver.instance.fallback;
+
+  static set pricingConfig(TokenPricingConfig value) =>
+      TokenPricingResolver.instance.fallback = value;
 
   static double calculateTotalCost(int inputTokens, int outputTokens, int cachedTokensCost) {
     return pricingConfig.calculateTotalCost(inputTokens, outputTokens, cachedTokensCost);
+  }
+
+  /// Cost of a call resolved per [modelId] (local providers are free,
+  /// registered per-model prices win, [pricingConfig] is the fallback).
+  static double calculateTotalCostForModel(
+    String modelId,
+    int inputTokens,
+    int outputTokens,
+    int cachedTokens, {
+    String? provider,
+  }) {
+    return TokenPricingResolver.instance.calculateCost(
+      modelId,
+      inputTokens,
+      outputTokens,
+      cachedInputTokens: cachedTokens,
+      provider: provider,
+    );
   }
 
   String priceDisplayWithLocale(String localeName) => formatCurrency(totalCost, localeName, minFractionDigits: 4, maxFractionDigits: 4);
@@ -161,6 +192,16 @@ class LLMSettingsModel extends ChangeNotifier {
 
   void setModelPricing(String modelId, ModelPrice pricing) {
     _modelPricing[modelId] = pricing;
+    // Feed the shared resolver (#2424): the meter and both usage record
+    // types price calls per model id, so a price set here must reach them.
+    TokenPricingResolver.instance.registerModel(
+      modelId,
+      TokenPricingConfig.fromPerMillionTokens(
+        inputPrice: pricing.inputPrice,
+        outputPrice: pricing.outputPrice,
+        cachedInputPrice: pricing.cacheReadPrice,
+      ),
+    );
     _lastCost = pricing.toString();
     notifyListeners();
   }

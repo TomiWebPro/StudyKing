@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -803,6 +804,84 @@ void main() {
         expect(usageMeter.getRecords().first.inputTokens, 10);
         expect(usageMeter.getRecords().first.outputTokens, 20);
       });
+
+      test('records zero cost for a local Ollama completion (#2424)',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async {
+          return http.Response(
+            jsonEncode({
+              'message': {'content': 'OK'},
+              'prompt_eval_count': 1000000,
+              'eval_count': 500000,
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        const config = LlmConfiguration(provider: LlmProvider.ollama);
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          usageMeter: usageMeter,
+        );
+
+        await service.chat(message: 'Hi', modelId: 'llama3', feature: 'test');
+
+        expect(usageMeter.getRecords().single.cost, 0);
+        await usageMeter.persistenceComplete;
+      });
+
+      test('records cost at the registered per-model price (#2424)',
+          () async {
+        addTearDown(TokenPricingResolver.instance.reset);
+        TokenPricingResolver.instance.registerModel(
+          'priced-model',
+          TokenPricingConfig.fromPerMillionTokens(
+            inputPrice: 1,
+            outputPrice: 2,
+          ),
+        );
+
+        final client = _FakeHttpClient();
+        client.handler = (_) async {
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {'message': {'content': 'OK'}}
+              ],
+              'usage': {'prompt_tokens': 1000000, 'completion_tokens': 1000000},
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+
+        final usageMeter = LlmUsageMeter();
+        await usageMeter.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openAI,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          usageMeter: usageMeter,
+        );
+
+        await service.chat(
+          message: 'Hi',
+          modelId: 'priced-model',
+          feature: 'test',
+        );
+
+        // $1/M input + $2/M output for 1M + 1M tokens = $3.
+        expect(usageMeter.getRecords().single.cost, closeTo(3.0, 1e-9));
+        await usageMeter.persistenceComplete;
+      });
     });
 
     group('token usage callback (onTokenUsage)', () {
@@ -1237,7 +1316,9 @@ void main() {
 
         final task = taskManager.tasks.first;
         expect(task.tokensUsed, 13);
-        expect(task.estimatedCost, greaterThan(0.0));
+        // Local Ollama inference is free (#2424): the task carries the real
+        // token count but no billable cost.
+        expect(task.estimatedCost, 0);
       });
 
       test('falls back to chars/4 estimate when no usage payload is present', () async {

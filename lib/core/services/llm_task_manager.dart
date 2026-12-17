@@ -178,13 +178,19 @@ class LlmTaskManager {
   Future<void> _saveToBox() async {
     final box = _box;
     if (box == null || !box.isOpen) return;
+    // Snapshot before the first await (#2423): each Hive write suspends, and
+    // a concurrent createTask/completeTask mutating _tasks mid-iteration
+    // would throw ConcurrentModificationError after the box was cleared,
+    // truncating the persisted history. The mutation's own chained save
+    // rewrites the full latest state.
+    final tasks = List<LlmTask>.of(_tasks);
     try {
       // The clear must fully complete before the puts start. Firing
       // both unawaited lets Hive's async keystore updates interleave,
       // which nondeterministically either drops the just-written
       // tasks or leaves stale ones behind for the next init().
       await box.clear();
-      for (final task in _tasks) {
+      for (final task in tasks) {
         await box.put(task.id, task.toJson());
       }
     } catch (e) {
