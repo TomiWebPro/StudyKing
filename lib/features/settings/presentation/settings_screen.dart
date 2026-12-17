@@ -28,6 +28,7 @@ import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/source_model.dart';
@@ -1519,8 +1520,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             );
           }
         } else if (mounted) {
+          // A dismissed share sheet is not a completed backup (#1334).
+          final message = switch (shareResult.data!) {
+            ShareOutcome.shared => l10n.backupExported,
+            ShareOutcome.dismissed => l10n.exportCancelled,
+            ShareOutcome.unavailable => l10n.shareResultUnavailable,
+          };
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.backupExported)),
+            SnackBar(content: Text(message)),
           );
         }
       } else {

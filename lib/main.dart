@@ -38,6 +38,7 @@ import 'package:studyking/features/teaching/data/repositories/tutor_session_repo
 
 import 'core/routes/app_router.dart';
 import 'core/routes/tab_navigator.dart';
+import 'core/utils/time_utils.dart';
 import 'core/services/engagement_scheduler.dart';
 import 'core/services/study_progress_tracker.dart';
 import 'core/services/mastery_graph_service.dart';
@@ -175,17 +176,27 @@ String resolveInitialLanguageCode(String? savedLanguage, Locale deviceLocale) {
 /// since the last recorded backup, exports all study data to the persistent
 /// directory and records the backup date/path.
 ///
-/// A missing or unreadable `lastAutoBackupDate` counts as "never backed up",
-/// so it is due immediately. Previously an empty date returned early and
-/// auto-backup never ran for users who enabled the interval without first
-/// exporting manually (#2526). A failed export leaves the date untouched so
-/// the next check retries.
+/// This is the one canonical due-predicate for auto-backup (#416, #433):
 ///
-/// [settingsBox] and [backupService] are injectable for tests.
+/// - A missing or unreadable `lastAutoBackupDate` counts as "never backed
+///   up" and is due exactly once, so enabling Daily/Weekly on a fresh
+///   install arms the first backup without a manual export first.
+/// - The interval is measured in calendar days ([calendarDaysBetween]) via
+///   the shared date utils, not elapsed 24h multiples, so a week means a
+///   week across DST transitions.
+/// - `lastAutoBackupDate` is written only after a successful export: a
+///   failed or partial export logs with `.w` and retries next check, and
+///   the web build never advances the date because it cannot write a
+///   backup at all (it used to pretend one happened).
+///
+/// [settingsBox], [backupService], [now] and [isWeb] are injectable for
+/// tests.
 @visibleForTesting
 Future<void> runAutoBackupCheck({
   Box? settingsBox,
   DataBackupService? backupService,
+  DateTime? now,
+  bool isWeb = kIsWeb,
 }) {
   // Startup, the hourly timer and app-resume all fire this unawaited; without
   // a shared in-flight future two runs would race on the same backup file and
@@ -196,6 +207,8 @@ Future<void> runAutoBackupCheck({
   run = _performAutoBackupCheck(
     settingsBox: settingsBox,
     backupService: backupService,
+    now: now,
+    isWeb: isWeb,
   ).whenComplete(() {
     if (identical(_autoBackupInFlight, run)) _autoBackupInFlight = null;
   });
@@ -212,6 +225,8 @@ void resetAutoBackupInFlight() => _autoBackupInFlight = null;
 Future<void> _performAutoBackupCheck({
   Box? settingsBox,
   DataBackupService? backupService,
+  DateTime? now,
+  bool isWeb = kIsWeb,
 }) async {
   try {
     var box = settingsBox;
@@ -221,41 +236,46 @@ Future<void> _performAutoBackupCheck({
     }
     final intervalDays = AutoBackupSettings.intervalDays(box);
     if (intervalDays <= 0) return;
+    final current = now ?? DateTime.now();
     final lastBackup = AutoBackupSettings.lastBackupDate(box);
-    final nextBackup = (lastBackup ?? DateTime.fromMillisecondsSinceEpoch(0))
-        .add(Duration(days: intervalDays));
-    if (DateTime.now().isAfter(nextBackup)) {
-      final service = backupService ?? DataBackupService();
-      final snapshot = service.collectAllBoxData();
-      if (snapshot.isFailure) {
-        _mainLogger.w('Auto-backup aborted: ${snapshot.error}');
-        return;
-      }
-      final boxData = snapshot.data!.boxData;
-      boxData.remove(HiveBoxNames.settings);
-      if (kIsWeb) {
-        box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
-        _mainLogger.i('Auto-backup skipped: not supported on web');
-      } else if (!snapshot.data!.isComplete) {
-        // A partial snapshot would overwrite the last good auto-backup with
-        // an incomplete one; keep the old file and retry on the next check.
-        _mainLogger.w(
-          'Auto-backup aborted: unavailable boxes '
-          '${snapshot.data!.skippedBoxes.join(', ')}',
-        );
-      } else {
-        final result = await service.exportAllData(
-          boxData: boxData,
-          outputDir: BackupDirectory.persistent,
-        );
-        if (result.isSuccess) {
-          box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
-          box.put('lastAutoBackupPath', result.data);
-          _mainLogger.i('Auto-backup completed: ${result.data}');
-        } else {
-          _mainLogger.w('Auto-backup export failed: ${result.error}');
-        }
-      }
+    // Missing date => due once; otherwise compare whole calendar days.
+    final isDue = lastBackup == null ||
+        calendarDaysBetween(current, lastBackup) >= intervalDays;
+    if (!isDue) return;
+    // Web has no persistent backup directory: never advance the stored
+    // date there, or the app claims a backup that never happened and stops
+    // checking forever (#416).
+    if (isWeb) {
+      _mainLogger.i('Auto-backup skipped: not supported on web');
+      return;
+    }
+    final service = backupService ?? DataBackupService();
+    final snapshot = service.collectAllBoxData();
+    if (snapshot.isFailure) {
+      _mainLogger.w('Auto-backup aborted: ${snapshot.error}');
+      return;
+    }
+    final boxData = snapshot.data!.boxData;
+    boxData.remove(HiveBoxNames.settings);
+    if (!snapshot.data!.isComplete) {
+      // A partial snapshot would overwrite the last good auto-backup with
+      // an incomplete one; keep the old file and retry on the next check.
+      _mainLogger.w(
+        'Auto-backup aborted: unavailable boxes '
+        '${snapshot.data!.skippedBoxes.join(', ')}',
+      );
+      return;
+    }
+    final result = await service.exportAllData(
+      boxData: boxData,
+      outputDir: BackupDirectory.persistent,
+    );
+    if (result.isSuccess) {
+      box.put('lastAutoBackupDate', current.toIso8601String());
+      box.put('lastAutoBackupPath', result.data);
+      _mainLogger.i('Auto-backup completed: ${result.data}');
+    } else {
+      _mainLogger.w('Auto-backup export failed: ${result.error}');
     }
   } catch (e) {
     _mainLogger.w('Auto-backup check failed', e);
@@ -811,6 +831,14 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     return MaterialApp(
       locale: locale,
       debugShowCheckedModeBanner: false,
+      // The splash/error screens render before settings are loaded, so the
+      // app theme is applied with its defaults following the platform
+      // brightness (#440). Without this the whole init window painted in
+      // Flutter's default M3 purple and a dark-mode device got a light
+      // splash.
+      theme: AppTheme.lightTheme(),
+      darkTheme: AppTheme.darkTheme(),
+      themeMode: ThemeMode.system,
       localizationsDelegates: const [
         AppLocalizations.delegate,
         GlobalMaterialLocalizations.delegate,

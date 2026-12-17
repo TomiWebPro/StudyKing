@@ -363,6 +363,33 @@ class _MidSessionCapService extends FakeStudyTimerService {
       Result.success(true);
 }
 
+/// Mid-session cap read fails (#1288): the screen must fail closed
+/// instead of treating the failure as "no cap".
+class _FailingMidSessionCapService extends FakeStudyTimerService {
+  final List<void Function(int elapsedMs)> tickCallbacks = [];
+  bool failRead = true;
+  bool exceeded = false;
+  int midSessionReadCount = 0;
+
+  @override
+  void addOnTick(void Function(int elapsedMs) callback) {
+    tickCallbacks.add(callback);
+  }
+
+  void emitTick(int elapsedMs) {
+    for (final cb in List.of(tickCallbacks)) {
+      cb(elapsedMs);
+    }
+  }
+
+  @override
+  Future<Result<bool>> isDailyCapExceededMidSession() async {
+    midSessionReadCount++;
+    if (failRead) return Result.failure('mid cap read failed');
+    return Result.success(exceeded);
+  }
+}
+
 /// Mid-session cap check stays in flight until [capCompleter] completes,
 /// so a test can end the session while the check is pending (#1076).
 class _DelayedMidSessionCapService extends FakeStudyTimerService {
@@ -408,6 +435,41 @@ class _FakeCapFailureService extends FakeStudyTimerService {
       fallbackFails
           ? Result.failure('cap check failed')
           : Result.success(false);
+
+  @override
+  Future<Result<Session>> startSession({
+    required int plannedDurationMinutes,
+    SessionType type = SessionType.focus,
+    String? studentId,
+    String? subjectId,
+    String? topicId,
+  }) {
+    startCallCount++;
+    return super.startSession(
+      plannedDurationMinutes: plannedDurationMinutes,
+      type: type,
+      studentId: studentId,
+      subjectId: subjectId,
+      topicId: topicId,
+    );
+  }
+}
+
+/// Remaining-cap read fails (#1288): start must be blocked when the
+/// isDailyCapReached fallback fails too.
+class _FakeRemainingCapFailureService extends FakeStudyTimerService {
+  int startCallCount = 0;
+
+  @override
+  Future<Result<int>> getDailyCapMinutes() async => Result.success(60);
+
+  @override
+  Future<Result<int>> getRemainingDailyCapMinutes() async =>
+      Result.failure('remaining read failed');
+
+  @override
+  Future<Result<bool>> isDailyCapReached(int additionalMinutes) async =>
+      Result.failure('cap check failed');
 
   @override
   Future<Result<Session>> startSession({
@@ -1679,6 +1741,86 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets(
+        'mid-session cap read failure fails closed with an error dialog (#1288)',
+        (tester) async {
+      _installLogCapture();
+      final service = _FailingMidSessionCapService();
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Pause'), findsOneWidget);
+
+      service.emitTick(60000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // The failure is surfaced, not flattened into "no cap".
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Daily Limit Reached'), findsNothing);
+
+      // Ending the session from the failure dialog still works.
+      await tester.tap(find.widgetWithText(TextButton, 'End Session'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Something went wrong'), findsNothing);
+      expect(service.hasActiveSession, isFalse);
+      expect(
+        _capturedLogs.any((l) =>
+            l.contains('[W]') &&
+            l.contains('Failed to check mid-session daily cap')),
+        isTrue,
+        reason: 'captured logs: $_capturedLogs',
+      );
+      _uninstallLogCapture();
+    });
+
+    testWidgets('mid-session cap read failure retry re-runs the check (#1288)',
+        (tester) async {
+      final service = _FailingMidSessionCapService();
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      service.emitTick(60000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Something went wrong'), findsOneWidget);
+
+      // The next read succeeds and reports the cap exceeded.
+      service.failRead = false;
+      service.exceeded = true;
+      await tester.tap(find.widgetWithText(FilledButton, 'Retry'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Something went wrong'), findsNothing);
+      expect(find.text('Daily Limit Reached'), findsOneWidget);
+      expect(service.midSessionReadCount, 2);
+    });
+
     testWidgets('shows error snackbar when start fails (#1759)', (tester) async {
       _installLogCapture();
       final errorService = _FakeStartErrorService();
@@ -1773,6 +1915,38 @@ void main() {
             l.contains('Failed to check daily cap') &&
             l.contains('cap check failed')),
         isTrue,
+      );
+    });
+
+    testWidgets('remaining-cap failure with failing fallback blocks start (#1288)',
+        (tester) async {
+      _installLogCapture();
+      final service = _FakeRemainingCapFailureService();
+      await tester.pumpWidget(_wrapApp(
+        const FocusTimerScreen(),
+        serviceOverride: service,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await _scrollTap(tester, find.text('Focus for 25 minutes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      _uninstallLogCapture();
+      expect(service.startCallCount, 0);
+      expect(find.text('Pause'), findsNothing);
+      expect(find.text('Error starting session: cap check failed'), findsOneWidget);
+      expect(
+        _capturedLogs.any((l) =>
+            l.contains('[W]') &&
+            l.contains('Failed to read remaining daily cap')),
+        isTrue,
+        reason: 'captured logs: $_capturedLogs',
       );
     });
 

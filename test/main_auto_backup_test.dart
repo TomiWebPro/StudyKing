@@ -10,25 +10,29 @@ import 'package:studyking/main.dart' show runAutoBackupCheck, resetAutoBackupInF
 /// Backup service fake that records what a check asked it to export.
 class _FakeBackupService extends DataBackupService {
   int exportCalls = 0;
+  int collectCalls = 0;
   bool shouldFail = false;
   BackupDirectory? lastOutputDir;
   Map<String, List<Map<String, dynamic>>>? lastBoxData;
   List<String> skippedBoxes = const [];
 
   @override
-  Result<BackupSnapshot> collectAllBoxData() => Result.success(
-        BackupSnapshot(
-          boxData: {
-            HiveBoxNames.subjects: [
-              {'id': 'subject-1'},
-            ],
-            HiveBoxNames.settings: [
-              {'id': 'settings-record'},
-            ],
-          },
-          skippedBoxes: skippedBoxes,
-        ),
-      );
+  Result<BackupSnapshot> collectAllBoxData() {
+    collectCalls++;
+    return Result.success(
+      BackupSnapshot(
+        boxData: {
+          HiveBoxNames.subjects: [
+            {'id': 'subject-1'},
+          ],
+          HiveBoxNames.settings: [
+            {'id': 'settings-record'},
+          ],
+        },
+        skippedBoxes: skippedBoxes,
+      ),
+    );
+  }
 
   @override
   Future<Result<String>> exportAllData({
@@ -270,6 +274,78 @@ void main() {
       );
 
       expect(backupService.exportCalls, 1);
+    });
+  });
+
+  group('canonical due-predicate (#416, #433)', () {
+    test('is due on the next calendar day even when < interval elapsed',
+        () async {
+      await settingsBox.put('autoBackupIntervalDays', 1);
+      await settingsBox.put(
+        'lastAutoBackupDate',
+        DateTime(2026, 1, 1, 23, 30).toIso8601String(),
+      );
+
+      await runAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: backupService,
+        // 40 minutes later: elapsed-time arithmetic says "not due", but the
+        // calendar day changed, so the daily backup is due.
+        now: DateTime(2026, 1, 2, 0, 10),
+      );
+
+      expect(backupService.exportCalls, 1);
+      expect(
+        settingsBox.get('lastAutoBackupDate'),
+        DateTime(2026, 1, 2, 0, 10).toIso8601String(),
+      );
+    });
+
+    test('does not export twice within the same calendar day', () async {
+      await settingsBox.put('autoBackupIntervalDays', 1);
+      await settingsBox.put(
+        'lastAutoBackupDate',
+        DateTime(2026, 1, 2, 0, 5).toIso8601String(),
+      );
+
+      await runAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: backupService,
+        now: DateTime(2026, 1, 2, 23, 55),
+      );
+
+      expect(backupService.exportCalls, 0);
+    });
+
+    test('web skips the backup and never advances the stored date', () async {
+      await settingsBox.put('autoBackupIntervalDays', 1);
+
+      await runAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: backupService,
+        isWeb: true,
+      );
+
+      expect(backupService.collectCalls, 0);
+      expect(backupService.exportCalls, 0);
+      expect(settingsBox.get('lastAutoBackupDate'), isNull);
+      expect(settingsBox.get('lastAutoBackupPath'), isNull);
+    });
+
+    test('web leaves an existing backup date untouched', () async {
+      await settingsBox.put('autoBackupIntervalDays', 1);
+      final lastBackup = DateTime(2026, 1, 1, 8).toIso8601String();
+      await settingsBox.put('lastAutoBackupDate', lastBackup);
+
+      await runAutoBackupCheck(
+        settingsBox: settingsBox,
+        backupService: backupService,
+        now: DateTime(2026, 1, 5, 9),
+        isWeb: true,
+      );
+
+      expect(backupService.exportCalls, 0);
+      expect(settingsBox.get('lastAutoBackupDate'), lastBackup);
     });
   });
 }

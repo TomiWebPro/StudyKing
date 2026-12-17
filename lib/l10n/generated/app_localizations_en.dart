@@ -2935,6 +2935,33 @@ class AppLocalizationsEn extends AppLocalizations {
       'Progress Analytics: plan adherence and mastery improvement metrics for analysis.';
 
   @override
+  String get exportAction => 'Export';
+
+  @override
+  String get exportCsvPrompt => 'Export your full progress report as CSV.';
+
+  @override
+  String get exportPdfPrompt => 'Export your full progress report as PDF.';
+
+  @override
+  String get exportJsonPrompt => 'Export your full progress report as JSON.';
+
+  @override
+  String get exportProgressCsvPrompt =>
+      'Export your progress statistics as CSV.';
+
+  @override
+  String get exportInstrumentationPrompt =>
+      'Export your progress analytics data.';
+
+  @override
+  String get exportCancelled => 'Export cancelled';
+
+  @override
+  String get shareResultUnavailable =>
+      'Shared, but this device cannot confirm the result';
+
+  @override
   String get backupRestoreHint =>
       'For a full data backup (subjects, questions, settings), go to Settings → Backup & Restore.';
 

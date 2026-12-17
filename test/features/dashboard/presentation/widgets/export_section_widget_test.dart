@@ -177,6 +177,40 @@ void main() {
       expect(find.text('Export CSV'), findsOneWidget);
     });
 
+    testWidgets(
+        'export dialog describes the pending action and its confirm names it',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(_buildTestApp(
+        const ExportSection(studentId: 'test-student'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Export CSV'));
+      await tester.pumpAndSettle();
+
+      // Imperative description of what is about to run...
+      expect(
+        find.text('Export your full progress report as CSV.'),
+        findsOneWidget,
+      );
+      // ...never the past-tense success message.
+      expect(
+        find.text('Comprehensive progress report exported'),
+        findsNothing,
+      );
+      // The confirm button names the action; the dialog no longer offers
+      // the unrelated backup label.
+      expect(find.widgetWithText(FilledButton, 'Export'), findsOneWidget);
+      expect(
+        find.widgetWithText(FilledButton, 'Export Backup'),
+        findsNothing,
+      );
+    });
+
     testWidgets('renders Session History button', (tester) async {
       tester.view.physicalSize = const Size(1200, 800);
       tester.view.devicePixelRatio = 1.0;
@@ -258,7 +292,7 @@ void main() {
 
       // Confirm the export in the confirmation dialog (dialog confirm is a
       // FilledButton; the section's own backup button is a TextButton).
-      await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Export'));
       await tester.pumpAndSettle();
 
       // The share sheet must not open and the error SnackBar must be shown.
@@ -300,7 +334,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // Confirm the export in the confirmation dialog.
-        await tester.tap(find.widgetWithText(FilledButton, 'Export Backup'));
+        await tester.tap(find.widgetWithText(FilledButton, 'Export'));
         await tester.pumpAndSettle();
 
         expect(shareCalls, isEmpty);
