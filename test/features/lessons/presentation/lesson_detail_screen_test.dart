@@ -59,9 +59,12 @@ class _StubLlmService extends LlmService {
 }
 
 class _FakeLessonRecapService extends LessonRecapService {
-  final LessonRecapModel? _recap;
+  LessonRecapModel? recap;
+  String? error;
+  bool throwOnGet = false;
+  int calls = 0;
 
-  _FakeLessonRecapService(this._recap)
+  _FakeLessonRecapService(this.recap, {this.error})
       : super(
           llmService: _StubLlmService(),
           modelId: 'model-1',
@@ -70,19 +73,27 @@ class _FakeLessonRecapService extends LessonRecapService {
         );
 
   @override
-  Future<Result<LessonRecapModel?>> getRecapForLesson(String lessonId) async =>
-      Result.success(_recap);
+  Future<Result<LessonRecapModel?>> getRecapForLesson(String lessonId) async {
+    calls++;
+    if (throwOnGet) throw Exception('recap read crashed');
+    final failure = error;
+    if (failure != null) return Result.failure(failure);
+    return Result.success(recap);
+  }
 }
 
 class _FakeLessonRepository extends LessonRepository {
   final List<Lesson> _lessons;
   bool shouldThrow = false;
+  bool failGet = false;
+  String getFailureMessage = 'Simulated read failure';
 
   _FakeLessonRepository({List<Lesson>? lessons}) : _lessons = lessons ?? [];
 
   @override
   Future<Result<Lesson?>> get(String id) async {
     if (shouldThrow) throw Exception('Simulated DB error');
+    if (failGet) return Result.failure(getFailureMessage);
     return Result.success(_lessons.where((l) => l.id == id).firstOrNull);
   }
 
@@ -112,6 +123,8 @@ Widget _buildTestApp({
   List<Lesson>? lessons,
   bool shouldThrow = false,
   LessonRecapModel? recap,
+  String? recapError,
+  _FakeLessonRecapService? recapService,
   TestNavigatorObserver? navigatorObserver,
   _FakeLessonRepository? repo,
   void Function(PracticeSessionArgs)? onPracticeArgs,
@@ -121,7 +134,9 @@ Widget _buildTestApp({
   return ProviderScope(
     overrides: [
       lessonRepositoryProvider.overrideWithValue(lessonRepo),
-      lessonRecapServiceProvider.overrideWithValue(_FakeLessonRecapService(recap)),
+      lessonRecapServiceProvider.overrideWithValue(
+        recapService ?? _FakeLessonRecapService(recap, error: recapError),
+      ),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1039,6 +1054,256 @@ void main() {
       expect(find.byType(FilledButton), findsAtLeastNWidgets(1));
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
+    });
+  });
+
+  // #2030: a failed repository read must not be rendered as "not found".
+  // #2349: the timer must not start without a displayed lesson, and elapsed
+  // time must reset on every load.
+  group('LessonDetailScreen - load failure truthfulness (#2030, #2349)', () {
+    testWidgets('failed repository read shows the error state with retry', (tester) async {
+      final repo = _FakeLessonRepository(lessons: [_createLesson()])
+        ..failGet = true;
+
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        repo: repo,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.text('Retry'), findsAtLeastNWidgets(1));
+      expect(find.byType(CardListSkeleton), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets('successful read with a null lesson still shows the not-found state',
+        (tester) async {
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'missing',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        lessons: [_createLesson()],
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byType(CardListSkeleton), findsOneWidget);
+      expect(find.byIcon(Icons.error_outline), findsNothing);
+    });
+
+    testWidgets('no elapsed time accrues on the error screen', (tester) async {
+      final repo = _FakeLessonRepository(lessons: [_createLesson()])
+        ..failGet = true;
+
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        repo: repo,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+
+      repo.failGet = false;
+      await tester.tap(find.text('Retry').first);
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('00 00'), findsOneWidget);
+      final popScope = tester
+          .widgetList<PopScope>(find.byWidgetPredicate((w) => w is PopScope))
+          .first;
+      expect(popScope.canPop, isTrue,
+          reason: 'the leave-confirmation must not fire right after a retry');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets('timer does not run while the generating (no blocks) state is shown',
+        (tester) async {
+      final repo = _FakeLessonRepository(lessons: [
+        _createLesson(blocks: []),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        repo: repo,
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Generating...'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 3));
+
+      repo._lessons[0] = _createLesson();
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('00 00'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+  });
+
+  // #2244: a failed recap read must be distinguishable from "no recap".
+  group('LessonDetailScreen - recap failure (#2244)', () {
+    testWidgets('failing recap read shows the unavailable state and logs the error',
+        (tester) async {
+      final logs = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+
+      try {
+        final recapService =
+            _FakeLessonRecapService(null, error: 'recap read failed');
+
+        await tester.pumpWidget(_buildTestApp(
+          args: const LessonDetailArgs(
+            lessonId: 'l1',
+            topicId: 't1',
+            topicTitle: 'Algebra',
+          ),
+          lessons: [_createLesson()],
+          recapService: recapService,
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.text("The recap couldn't be loaded."), findsOneWidget);
+        expect(
+          logs.any((line) =>
+              line.contains('Failed to load lesson recap') &&
+              line.contains('recap read failed')),
+          isTrue,
+          reason: 'the failed recap read must be logged, not swallowed',
+        );
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      } finally {
+        debugPrint = originalDebugPrint;
+      }
+    });
+
+    testWidgets('recap retry loads the recap after a failure', (tester) async {
+      final recapService =
+          _FakeLessonRecapService(null, error: 'transient failure');
+
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        lessons: [_createLesson()],
+        recapService: recapService,
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text("The recap couldn't be loaded."), findsOneWidget);
+
+      recapService.error = null;
+      recapService.recap = _recap();
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(recapService.calls, 2);
+      expect(find.text('How the class went'), findsOneWidget);
+      expect(find.text("The recap couldn't be loaded."), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets('thrown recap read error also shows the unavailable state',
+        (tester) async {
+      final recapService = _FakeLessonRecapService(null)..throwOnGet = true;
+
+      await tester.pumpWidget(_buildTestApp(
+        args: const LessonDetailArgs(
+          lessonId: 'l1',
+          topicId: 't1',
+          topicTitle: 'Algebra',
+        ),
+        lessons: [_createLesson()],
+        recapService: recapService,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text("The recap couldn't be loaded."), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+  });
+
+  // #2596: the block wrapper used to announce the raw content, including a
+  // quiz's hidden declared answer, to screen readers before submission.
+  group('LessonDetailScreen - quiz semantics (#2596)', () {
+    testWidgets('declared answer is not announced before submission but is after',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(_buildTestApp(
+          args: const LessonDetailArgs(
+            lessonId: 'l1',
+            topicId: 't1',
+            topicTitle: 'Algebra',
+          ),
+          lessons: [
+            _createLesson(blocks: [
+              LessonBlock(
+                id: 'q1',
+                subjectId: 's1',
+                lessonId: 'l1',
+                type: LessonBlockType.quiz,
+                content: 'What is 2+2?\n- 3\n- 4\nanswer: 4',
+                order: 0,
+              ),
+            ]),
+          ],
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.bySemanticsLabel(RegExp(r'What is 2\+2\?')), findsWidgets);
+        expect(find.bySemanticsLabel(RegExp(r'answer\s*:\s*4')), findsNothing,
+            reason: 'the declared answer must stay hidden from semantics');
+        expect(find.bySemanticsLabel(RegExp(r'- 3')), findsNothing,
+            reason: 'raw option lines must not be announced');
+
+        await tester.tap(find.text('4'));
+        await tester.pump();
+        await tester.tap(find.text('Submit Answer'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.bySemanticsLabel(RegExp(r'The correct answer is: 4')),
+          findsWidgets,
+        );
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      } finally {
+        handle.dispose();
+      }
     });
   });
 }
