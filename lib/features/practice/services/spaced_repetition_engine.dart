@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 
 /// Best-effort numeric coercion for persisted SR payloads.
@@ -58,18 +59,18 @@ class ReviewLogEntry {
   };
 
   /// Parses one persisted entry. Integral fields accept int, double, or
-  /// numeric-string encodings (legacy payloads); essential fields
-  /// (questionId, timestamps, grade) throw a [FormatException] when
-  /// missing/unparseable so callers such as [QuestionSRData.fromJson] can
-  /// skip just this entry instead of discarding the whole payload.
-  factory ReviewLogEntry.fromJson(Map<String, dynamic> json) {
+  /// numeric-string encodings (legacy payloads); a missing/unparseable
+  /// essential field (questionId, timestamps, grade) yields a failure
+  /// [Result] so callers such as [QuestionSRData.fromJson] can skip just
+  /// this entry instead of discarding the whole payload.
+  static Result<ReviewLogEntry> fromJson(Map<String, dynamic> json) {
     final rawQuestionId = json['questionId'];
     if (rawQuestionId == null) {
-      throw const FormatException('ReviewLogEntry missing questionId');
+      return Result.failure('ReviewLogEntry missing questionId');
     }
     final grade = _numToIntOrNull(json['grade']);
     if (grade == null) {
-      throw FormatException(
+      return Result.failure(
         'ReviewLogEntry grade is not numeric: ${json['grade']}',
       );
     }
@@ -78,7 +79,7 @@ class ReviewLogEntry {
         ? DateTime.tryParse(rawTimestamp)
         : null;
     if (timestamp == null) {
-      throw FormatException(
+      return Result.failure(
         'ReviewLogEntry timestamp is unparseable: $rawTimestamp',
       );
     }
@@ -87,11 +88,11 @@ class ReviewLogEntry {
         ? DateTime.tryParse(rawNextReview)
         : null;
     if (nextReview == null) {
-      throw FormatException(
+      return Result.failure(
         'ReviewLogEntry nextReview is unparseable: $rawNextReview',
       );
     }
-    return ReviewLogEntry(
+    return Result.success(ReviewLogEntry(
       questionId: rawQuestionId.toString(),
       timestamp: timestamp,
       grade: grade,
@@ -100,7 +101,7 @@ class ReviewLogEntry {
         milliseconds: _numToIntOrNull(json['intervalMs']) ?? 0,
       ),
       nextReview: nextReview,
-    );
+    ));
   }
 }
 
@@ -179,10 +180,14 @@ class QuestionSRData {
           );
           continue;
         }
-        try {
-          log.add(ReviewLogEntry.fromJson(Map<String, dynamic>.from(entry)));
-        } catch (e, stackTrace) {
-          _logger.w('Skipping malformed SR review log entry', e, stackTrace);
+        final entryResult =
+            ReviewLogEntry.fromJson(Map<String, dynamic>.from(entry));
+        if (entryResult.isSuccess) {
+          log.add(entryResult.data!);
+        } else {
+          _logger.w(
+            'Skipping malformed SR review log entry: ${entryResult.error}',
+          );
         }
       }
     } else if (rawLog != null) {

@@ -313,12 +313,42 @@ void main() {
         nextReview: DateTime(2026, 1, 7),
       );
       final json = entry.toJson();
-      final restored = ReviewLogEntry.fromJson(json);
+      final restored = ReviewLogEntry.fromJson(json).data!;
       expect(restored.questionId, entry.questionId);
       expect(restored.grade, entry.grade);
       expect(restored.easeFactor, entry.easeFactor);
       expect(restored.interval, entry.interval);
       expect(restored.nextReview, entry.nextReview);
+    });
+
+    test('returns a failure Result for each essential field instead of throwing',
+        () {
+      final valid = ReviewLogEntry(
+        questionId: 'q1',
+        timestamp: DateTime(2026, 1, 1),
+        grade: 4,
+        easeFactor: 2.6,
+        interval: const Duration(days: 6),
+        nextReview: DateTime(2026, 1, 7),
+      ).toJson();
+
+      final missingQuestionId = Map<String, dynamic>.from(valid)
+        ..remove('questionId');
+      final cases = <String, Map<String, dynamic>>{
+        'questionId': missingQuestionId,
+        'grade': Map<String, dynamic>.from(valid)..['grade'] = 'five',
+        'timestamp': Map<String, dynamic>.from(valid)
+          ..['timestamp'] = 'not-a-date',
+        'nextReview': Map<String, dynamic>.from(valid)
+          ..['nextReview'] = 'not-a-date',
+      };
+
+      for (final entry in cases.entries) {
+        final result = ReviewLogEntry.fromJson(entry.value);
+        expect(result.isFailure, isTrue,
+            reason: '${entry.key} should fail to parse');
+        expect(result.error, contains(entry.key));
+      }
     });
   });
 
