@@ -196,7 +196,16 @@ LlmEvaluation? parseGradingResponse(String content) {
 
 bool? _parseBoolField(dynamic value) {
   if (value is bool) return value;
-  if (value is num) return value == 1;
+  if (value is num) {
+    // Only the exact numeric encodings 0/1 are booleans. A probability such
+    // as 0.85 (or an out-of-range 2) is malformed model output, not a
+    // verdict: returning null makes the whole grading response fail so the
+    // caller flags the answer for manual review instead of fabricating a
+    // confident "incorrect" from `value == 1`.
+    if (value == 1) return true;
+    if (value == 0) return false;
+    return null;
+  }
   if (value is String) {
     switch (value.normalized) {
       case 'true':
@@ -259,6 +268,18 @@ class WhisperTranscriptionService extends TranscriptionService {
       return Result.failure('Whisper transcription failed: $e');
     }
   }
+}
+
+/// Outcome of comparing a typed/transcribed answer against a markscheme.
+enum _TypedMatchOutcome {
+  /// The answer equals the correct answer or one acceptable answer.
+  match,
+
+  /// A non-empty answer key exists but the answer matches none of it.
+  noMatch,
+
+  /// The markscheme carries no non-empty answer key at all.
+  unresolvedKey,
 }
 
 /// Evaluates rich question types (graph drawing, file upload, audio recording)
@@ -362,11 +383,19 @@ class LlmAnswerEvaluator {
       return Result.success(_manualReview(_messages.markschemeUnavailable));
     }
 
-    final isMatch = _isTypedMatch(transcript, markscheme);
+    final isMatch = _classifyTypedMatch(transcript, markscheme);
+    if (isMatch == _TypedMatchOutcome.unresolvedKey) {
+      _logger.w(
+        'Audio evaluation markscheme has no resolvable answer key; '
+        'flagging manual review instead of grading from a partial key',
+      );
+      return Result.success(_manualReview(_messages.markschemeUnavailable));
+    }
+    final matched = isMatch == _TypedMatchOutcome.match;
     return Result.success(EvaluationResult(
-      isCorrect: isMatch,
-      score: isMatch ? 1.0 : 0.0,
-      feedback: isMatch ? _messages.correct : _messages.incorrect,
+      isCorrect: matched,
+      score: matched ? 1.0 : 0.0,
+      feedback: matched ? _messages.correct : _messages.incorrect,
     ));
   }
 
@@ -389,13 +418,32 @@ class LlmAnswerEvaluator {
     );
   }
 
-  bool _isTypedMatch(String userAnswer, Markscheme markscheme) {
-    if (markscheme.correctAnswer.trim().isEmpty) return false;
-    if (userAnswer.normalized == markscheme.correctAnswer.normalized) return true;
-    for (final acceptable in markscheme.acceptableAnswers) {
-      if (userAnswer.normalized == acceptable.normalized) return true;
+  /// Classifies a transcript against a markscheme without ever fabricating a
+  /// grade from an empty key.
+  ///
+  /// An empty `correctAnswer` is not a verdict on its own: `Markscheme.fromJson`
+  /// leaves it empty when the stored key lives only in `acceptableAnswers`, so
+  /// the acceptable answers are always checked (#1939). Empty strings never
+  /// match. When no non-empty key exists at all the outcome is
+  /// [_TypedMatchOutcome.unresolvedKey] so the caller flags manual review
+  /// instead of auto-marking the answer incorrect.
+  _TypedMatchOutcome _classifyTypedMatch(String userAnswer, Markscheme markscheme) {
+    final normalizedUser = userAnswer.normalized;
+    if (normalizedUser.isEmpty) return _TypedMatchOutcome.noMatch;
+    final normalizedCorrect = markscheme.correctAnswer.normalized;
+    if (normalizedCorrect.isNotEmpty && normalizedUser == normalizedCorrect) {
+      return _TypedMatchOutcome.match;
     }
-    return false;
+    var hasKey = normalizedCorrect.isNotEmpty;
+    for (final acceptable in markscheme.acceptableAnswers) {
+      final normalizedAcceptable = acceptable.normalized;
+      if (normalizedAcceptable.isEmpty) continue;
+      hasKey = true;
+      if (normalizedUser == normalizedAcceptable) {
+        return _TypedMatchOutcome.match;
+      }
+    }
+    return hasKey ? _TypedMatchOutcome.noMatch : _TypedMatchOutcome.unresolvedKey;
   }
 
   String _buildPrompt(String kind, Markscheme? markscheme) {
