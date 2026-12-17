@@ -148,6 +148,15 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
+    test('a non-list "intents" field is a failure, not an empty decision',
+        () async {
+      final llm = ScriptedLlmService([
+        Result.success('{"intents":"confusion"}'),
+      ]);
+      final result = await classifyStudent(llm, "I'm confused");
+      expect(result.isFailure, isTrue);
+    });
+
     test('LLM failure propagates', () async {
       final llm = ScriptedLlmService([
         Result.failure('provider down'),
@@ -221,6 +230,17 @@ void main() {
         reply: 'Fractions are parts of a whole.',
       );
       expect(result.data!.intents, isEmpty);
+    });
+  });
+
+  group('ConversationIntentDecision', () {
+    test('toString names the intents and the ambiguity flag', () {
+      final decision = ConversationIntentDecision(
+        {ConversationIntent.confusion},
+        ambiguous: true,
+      );
+      expect(decision.toString(), contains('confusion'));
+      expect(decision.toString(), contains('ambiguous: true'));
     });
   });
 }

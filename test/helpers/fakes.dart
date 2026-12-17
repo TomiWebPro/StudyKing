@@ -695,6 +695,13 @@ class FakeConversationIntentResolver implements ConversationIntentResolver {
   ConversationPhase? lastPhase;
   String? lastPendingExerciseQuestion;
 
+  /// When true, [classifyStudentMessage] throws instead of returning a
+  /// decision, exercising the manager's defensive catch (#2792).
+  bool throwOnStudentMessage = false;
+
+  /// When true, [classifyTutorReply] throws instead of returning a decision.
+  bool throwOnTutorReply = false;
+
   /// Queues the decision the next student-message classification returns.
   void scriptStudent(ConversationIntentDecision decision) =>
       _studentDecisions.add(decision);
@@ -714,6 +721,9 @@ class FakeConversationIntentResolver implements ConversationIntentResolver {
     studentMessages.add(message);
     lastPhase = phase;
     lastPendingExerciseQuestion = pendingExerciseQuestion;
+    if (throwOnStudentMessage) {
+      throw StateError('student intent classification failed');
+    }
     return Result.success(
       _studentDecisions.isEmpty
           ? ConversationIntentDecision.none
@@ -728,6 +738,9 @@ class FakeConversationIntentResolver implements ConversationIntentResolver {
   }) async {
     tutorReplyCallCount++;
     tutorReplies.add(reply);
+    if (throwOnTutorReply) {
+      throw StateError('tutor reply intent classification failed');
+    }
     return Result.success(
       _tutorReplyDecisions.isEmpty
           ? ConversationIntentDecision.none

@@ -590,6 +590,28 @@ void main() {
         expect(manager.phase, equals(ConversationPhase.teaching));
       });
 
+      test('a throwing student-intent classification degrades to no-match',
+          () async {
+        intentResolver.throwOnStudentMessage = true;
+
+        await manager.sendMessage('Hello').toList();
+
+        // The turn still completes and the tutor reply is delivered; the
+        // failed classification must not abort the lesson (#2792).
+        expect(manager.messages.length, equals(2));
+        expect(manager.messages[1].role, equals(MessageRole.tutor));
+      });
+
+      test('a throwing tutor-reply classification leaves the phase unchanged',
+          () async {
+        intentResolver.throwOnTutorReply = true;
+
+        await manager.sendMessage('Hello').toList();
+
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(manager.messages.length, equals(2));
+      });
+
       test('yields stream chunks to the caller', () async {
         final chunks = await manager.sendMessage('Hello').toList();
 
