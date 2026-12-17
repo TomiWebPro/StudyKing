@@ -183,13 +183,33 @@ class MentorService {
   }
 
   Future<Result<bool>> hasMeaningfulData() async {
-    final result = await Result.capture(() async {
-      final subjectsResult = await _database.subjectRepository.getAll();
-      final hasSubjects = subjectsResult.data != null && subjectsResult.data!.isNotEmpty;
-      final statsResult = await _progressTracker.getOverallStats(_studentId);
-      final stats = statsResult.data ?? <String, dynamic>{};
-      final attempts = stats['totalAttempts'] as int? ?? 0;
+    // A failed read is NOT an empty account (#549): returning success(false)
+    // would route an existing student to onboarding just because Hive failed.
+    // Propagate the failure instead; the caller treats an unknown verdict as
+    // "has data" (`?? true`) and stays on the normal mentor path.
+    final subjectsResult = await _database.subjectRepository.getAll();
+    if (subjectsResult.isFailure) {
+      _logger.w(
+        'Failed to read subjects for hasMeaningfulData: ${subjectsResult.error}',
+      );
+      return Result.failure(
+        subjectsResult.error,
+        errorKind: subjectsResult.errorKind,
+      );
+    }
+    final statsResult = await _progressTracker.getOverallStats(_studentId);
+    if (statsResult.isFailure) {
+      _logger.w(
+        'Failed to read progress stats for hasMeaningfulData: '
+        '${statsResult.error}',
+      );
+      return Result.failure(statsResult.error, errorKind: statsResult.errorKind);
+    }
 
+    final hasSubjects = subjectsResult.data?.isNotEmpty ?? false;
+    final attempts = statsResult.data?['totalAttempts'] as int? ?? 0;
+
+    return Result.capture(() async {
       // Vision Next-Term §3.1 (scenario_new_user_learn_chemistry): a student
       // who has uploaded a syllabus or other materials but not yet created
       // subjects must NOT be routed to the empty-start path. The source
@@ -205,7 +225,19 @@ class MentorService {
 
       return attempts > 0 || hasSubjects || hasMaterials;
     }, context: 'hasMeaningfulData');
-    return result;
+  }
+
+  /// Persists a memory write and logs its failure instead of dropping the
+  /// [Result] on the floor (#549: every bare-awaited `Future<Result<void>>`
+  /// in this service silently discarded write failures).
+  Future<void> _persistMemoryWrite(
+    Future<Result<void>> write,
+    String description,
+  ) async {
+    final result = await write;
+    if (result.isFailure) {
+      _logger.w('Failed to persist $description: ${result.error}');
+    }
   }
 
   Stream<String> chat(String message) async* {
@@ -217,7 +249,10 @@ class MentorService {
     final hasData = hasDataResult.data ?? true;
     final isEmptyUser = !hasData;
 
-    { final memResult = await _memory.addUserMessage(message); if (memResult.isFailure) _logger.w('Failed to persist mentor message: ${memResult.error}'); }
+    await _persistMemoryWrite(
+      _memory.addUserMessage(message),
+      'mentor user message',
+    );
 
     final memoryContext = await _buildLongTermMemoryContext();
 
@@ -259,7 +294,10 @@ class MentorService {
           // reach long-term storage outside the secure credential store.
           final toolMsg = '[${call.toolName}] '
               '${redactApiKeyValues(call.result ?? 'executed')}';
-          await _memory.addSystemMessage(toolMsg);
+          await _persistMemoryWrite(
+            _memory.addSystemMessage(toolMsg),
+            'mentor tool result',
+          );
         },
       )) {
         buffer.write(chunk);
@@ -267,7 +305,10 @@ class MentorService {
       }
 
       final content = buffer.toString();
-      await _memory.addAssistantMessage(content);
+      await _persistMemoryWrite(
+        _memory.addAssistantMessage(content),
+        'mentor assistant message',
+      );
       await _storeMentorSessionSummary(content);
       // The agent's own tools (schedule_lesson, schedule_rest_day,
       // wellbeing_adjust_schedule, create_plan, modify_plan,
@@ -285,12 +326,18 @@ class MentorService {
     if (isEmptyUser) {
       final guidedMessage = _buildEmptyStartGuidedMessage();
       yield guidedMessage;
-      await _memory.addAssistantMessage(guidedMessage);
+      await _persistMemoryWrite(
+        _memory.addAssistantMessage(guidedMessage),
+        'mentor empty-start guidance',
+      );
       await _storeMentorSessionSummary(guidedMessage);
       final clarification = await _checkAndHandlePlanningIntent(message);
       if (clarification != null) {
         yield clarification;
-        await _memory.addAssistantMessage(clarification);
+        await _persistMemoryWrite(
+          _memory.addAssistantMessage(clarification),
+          'mentor clarification',
+        );
       }
       return;
     }
@@ -322,12 +369,18 @@ class MentorService {
       _logger.w('Mentor chat stream failed', e);
       final partialContent = buffer.toString();
       if (partialContent.isNotEmpty) {
-        await _memory.addAssistantMessage(partialContent);
+        await _persistMemoryWrite(
+          _memory.addAssistantMessage(partialContent),
+          'mentor partial assistant message',
+        );
       }
       rethrow;
     }
 
-    await _memory.addAssistantMessage(buffer.toString());
+    await _persistMemoryWrite(
+      _memory.addAssistantMessage(buffer.toString()),
+      'mentor assistant message',
+    );
     await _storeMentorSessionSummary(buffer.toString());
 
     final clarification = await _checkAndHandlePlanningIntent(message);
@@ -459,10 +512,18 @@ class MentorService {
         )
         .toList();
 
+    final topicChoicesResult = await loadTopicChoices();
+    if (topicChoicesResult.isFailure) {
+      _logger.w(
+        'Failed to load topic choices for planning intent resolution: '
+        '${topicChoicesResult.error}',
+      );
+    }
+
     final result = await _planningIntentResolver.resolve(
       message: originalMessage,
       candidates: candidates,
-      topicCandidates: (await loadTopicChoices()).data ?? const [],
+      topicCandidates: topicChoicesResult.data ?? const [],
     );
     if (result.isFailure) {
       // No structured decision (no API key, LLM failure, unparseable
@@ -545,7 +606,10 @@ class MentorService {
     final result = await _wellbeingService.checkWellbeingAndGenerateNudges();
     if (result.isSuccess && result.data != null) {
       for (final msg in result.data!) {
-        await _memory.addAssistantMessage(msg);
+        await _persistMemoryWrite(
+          _memory.addAssistantMessage(msg),
+          'wellbeing nudge',
+        );
       }
     }
     return result;

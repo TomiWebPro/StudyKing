@@ -76,7 +76,10 @@ class AgentLoop {
     final messages = <Map<String, String>>[];
     messages.add({'role': 'system', 'content': _buildAgentSystemPrompt(systemPrompt)});
     if (history != null) {
-      messages.addAll(history);
+      // Append-once contract (#385): callers persist the current user turn
+      // before building history, so it already ends the snapshot. Drop it
+      // here and append the single `userMessage` below.
+      messages.addAll(withoutRepeatedUserTurn(history, userMessage));
     }
     messages.add({'role': 'user', 'content': userMessage});
 
@@ -263,7 +266,10 @@ class AgentLoop {
     final messages = <Map<String, String>>[];
     messages.add({'role': 'system', 'content': _buildAgentSystemPrompt(systemPrompt)});
     if (history != null) {
-      messages.addAll(history);
+      // Append-once contract (#385): callers persist the current user turn
+      // before building history, so it already ends the snapshot. Drop it
+      // here and append the single `userMessage` below.
+      messages.addAll(withoutRepeatedUserTurn(history, userMessage));
     }
     messages.add({'role': 'user', 'content': userMessage});
 

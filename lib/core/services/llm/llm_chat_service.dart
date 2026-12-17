@@ -234,6 +234,35 @@ class _LlmTaskCancelled implements Exception {
   String toString() => 'LLM task cancelled by user: $taskId';
 }
 
+/// Removes the current user turn from a history snapshot that already ends
+/// with it.
+///
+/// Callers persist the user turn before building history (mentor, quick
+/// guide, teaching conversation), then pass the same text as `message`. Every
+/// request assembly appends `message` after the history entries, so without
+/// this the model receives the turn twice (extra tokens, ambiguous turn
+/// structure). Owning the append-once rule at the assembly seams
+/// ([AgentLoop] and [LlmService._buildMessages]) fixes every caller at once
+/// and keeps the next persist-then-history caller from reintroducing the
+/// duplicate (#385).
+///
+/// Only a trailing user entry whose content equals [currentMessage] is
+/// removed: an identical message from an earlier turn is separated from the
+/// end by an assistant reply, so it is never mistaken for the current one.
+/// Returns [history] unchanged when there is nothing to remove, otherwise a
+/// copy without the repeated entry; never mutates [history].
+List<Map<String, String>> withoutRepeatedUserTurn(
+  List<Map<String, String>> history,
+  String currentMessage,
+) {
+  if (history.isEmpty) return history;
+  final last = history.last;
+  if (last['role'] != 'user' || last['content'] != currentMessage) {
+    return history;
+  }
+  return history.sublist(0, history.length - 1);
+}
+
 class LlmService {
   static final Logger _logger = const Logger('LlmService');
   static String defaultSystemPromptForLocale(String localeName) {
@@ -1116,12 +1145,16 @@ class LlmService {
     final messages = <Map<String, dynamic>>[];
     messages.add({'role': 'system', 'content': systemPrompt});
 
+    // Single append-once seam (#385): the current turn is appended below as
+    // `message`, so a history snapshot that already ends with it (callers
+    // persist before building history) must not contribute a second copy.
     if (memory != null) {
-      messages.addAll(
+      messages.addAll(withoutRepeatedUserTurn(
         ConversationMemory.fromConversationMessages(memory.getHistory()),
-      );
+        message,
+      ));
     } else if (history != null) {
-      messages.addAll(history);
+      messages.addAll(withoutRepeatedUserTurn(history, message));
     }
 
     if (imageDataUrl == null || imageDataUrl.isEmpty) {
@@ -1646,12 +1679,14 @@ class LlmService {
       final ollamaMessages = <Map<String, dynamic>>[
         {'role': 'system', 'content': systemPrompt},
       ];
+      // Append-once seam (#385): the current turn is appended below.
       if (memory != null) {
-        ollamaMessages.addAll(
+        ollamaMessages.addAll(withoutRepeatedUserTurn(
           ConversationMemory.fromConversationMessages(memory.getHistory()),
-        );
+          message,
+        ));
       } else if (history != null) {
-        ollamaMessages.addAll(history);
+        ollamaMessages.addAll(withoutRepeatedUserTurn(history, message));
       }
       final userMessage = <String, dynamic>{'role': 'user', 'content': message};
       // Ollama expects raw base64 in an `images` array on the message rather
@@ -1757,12 +1792,14 @@ class LlmService {
       final ollamaMessages = <Map<String, String>>[
         {'role': 'system', 'content': systemPrompt},
       ];
+      // Append-once seam (#385): the current turn is appended below.
       if (memory != null) {
-        ollamaMessages.addAll(
+        ollamaMessages.addAll(withoutRepeatedUserTurn(
           ConversationMemory.fromConversationMessages(memory.getHistory()),
-        );
+          message,
+        ));
       } else if (history != null) {
-        ollamaMessages.addAll(history);
+        ollamaMessages.addAll(withoutRepeatedUserTurn(history, message));
       }
       ollamaMessages.add({'role': 'user', 'content': message});
 

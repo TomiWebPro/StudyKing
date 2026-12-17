@@ -128,6 +128,7 @@ class FakeSourceRepository extends SourceRepository {
 class FakeLlmService extends LlmService {
   String? capturedMessage;
   String? capturedSystemPrompt;
+  List<Map<String, String>>? capturedHistory;
 
   FakeLlmService()
       : super(
@@ -151,6 +152,7 @@ class FakeLlmService extends LlmService {
   }) async* {
     capturedMessage = message;
     capturedSystemPrompt = systemPrompt;
+    capturedHistory = history;
     yield 'Mentor response';
   }
 }
@@ -641,6 +643,36 @@ void main() {
         expect(history[1].role, equals(MessageRole.tutor));
         expect(history[1].content, equals('Mentor response'));
       });
+
+      test('a failed subject read does not route the student to onboarding',
+          () async {
+        // #549: the subjects read failure used to degrade to "new user" and
+        // serve the empty-start guidance to an existing student.
+        final subjectRepo = FakeSubjectRepository()..setThrowOnGetAll();
+        final db = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: FakeSessionRepository(),
+          subjectRepository: subjectRepo,
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: FakeTutorSessionRepository(),
+        );
+        final tracker = FakeProgressTracker(attemptRepo: AttemptRepository());
+        tracker.setStats({'totalAttempts': 0});
+        final llm = FakeLlmService();
+        final service = createMentorService(
+          database: db,
+          llmService: llm,
+          progressTracker: tracker,
+        );
+
+        await service.chat('Hello').toList();
+
+        expect(llm.capturedMessage, contains('Student: Hello'),
+            reason: 'unknown data verdict must take the normal mentor path');
+      });
     });
 
     group('chat - agent streaming path', () {
@@ -667,6 +699,34 @@ void main() {
         expect(history[0].content, equals('Hello'));
         expect(history[1].role, equals(MessageRole.tutor));
         expect(history[1].content, equals('Response chunk two'));
+      });
+
+      test('persisted user turn reaches the LLM history exactly once (#385)',
+          () async {
+        // Real AgentLoop + capturing LlmService: MentorService persists the
+        // user turn before building history, and the loop owns append-once.
+        final llm = FakeLlmService();
+        final agent = LlmAgent(
+          loop: AgentLoop(
+            llmService: llm,
+            modelId: 'test-model',
+            toolRegistry: ToolRegistry(),
+          ),
+          toolRegistry: ToolRegistry(),
+          memoryStore: AgentMemoryStore(),
+          idleExecutor: IdleExecutor(),
+          studentId: 'test-student',
+        );
+        final service = createMentorService(agent: agent, llmService: llm);
+
+        await service.chat('Hello mentor').toList();
+
+        final occurrences = [
+          ...?llm.capturedHistory?.map((m) => m['content']),
+          llm.capturedMessage,
+        ].where((content) => content == 'Hello mentor');
+        expect(occurrences, hasLength(1),
+            reason: 'the current turn must reach the LLM exactly once (#385)');
       });
 
       test('a stream failure is never persisted as an assistant reply (#2169)',
@@ -1876,6 +1936,40 @@ void main() {
         final result = await service.hasMeaningfulData();
         expect(result.isSuccess, isTrue);
         expect(result.data, isTrue);
+      });
+
+      test('returns failure when the subject repository read fails (#549)',
+          () async {
+        final subjectRepo = FakeSubjectRepository()..setThrowOnGetAll();
+        final db = DatabaseService(
+          topicRepository: TopicRepository(),
+          questionRepository: QuestionRepository(),
+          attemptRepository: AttemptRepository(),
+          lessonRepository: LessonRepository(),
+          sessionRepository: FakeSessionRepository(),
+          subjectRepository: subjectRepo,
+          conversationRepository: ConversationRepository(),
+          tutorSessionRepository: FakeTutorSessionRepository(),
+        );
+        final service = createMentorService(database: db);
+
+        final result = await service.hasMeaningfulData();
+
+        expect(result.isFailure, isTrue,
+            reason: 'a read error is not an empty account');
+        expect(result.error, contains('Simulated subject read failure'));
+      });
+
+      test('returns failure when the progress stats read fails (#549)',
+          () async {
+        final tracker = FakeProgressTracker(attemptRepo: AttemptRepository());
+        tracker.setStatsResult(Result.failure('Stats storage unavailable'));
+        final service = createMentorService(progressTracker: tracker);
+
+        final result = await service.hasMeaningfulData();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Stats storage unavailable'));
       });
     });
 
