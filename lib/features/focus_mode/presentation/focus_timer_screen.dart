@@ -91,6 +91,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   int _lastMidSessionCapCheckMs = 0;
   bool _starting = false;
+  bool _cancelling = false;
   bool _capDialogOpen = false;
 
   @override
@@ -148,8 +149,17 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
           studentId = await ref.read(studentIdProvider.future);
         }
         final lastSessionResult = await focusSessionRepo.getLatest(studentId);
-        if (lastSessionResult.isSuccess && lastSessionResult.data != null) {
-          _lastFocusSession = lastSessionResult.data;
+        if (lastSessionResult.isSuccess) {
+          final latest = lastSessionResult.data!;
+          if (latest.isPartial) {
+            // Some stored sessions could not be decoded, so resuming the
+            // latest readable one may skip the true latest (#2622).
+            _logger.w(
+              'Some focus sessions could not be decoded; the resumed session '
+              'may not be the latest: ${latest.failedKeys.join(', ')}',
+            );
+          }
+          _lastFocusSession = latest.data;
         }
       } catch (e) {
         _logger.w('Failed to load persisted focus session', e);
@@ -1458,21 +1468,33 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                   );
                 }
               },
-              onCancel: () async {
-                final result = await _service.cancelSession();
-                if (!mounted) return;
-                if (result.isFailure) {
-                  final cancelL10n = AppLocalizations.of(context)!;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                        content: Text(cancelL10n
-                            .failedToSaveSession(result.error ?? ''))),
-                  );
-                  return;
-                }
-                setState(() {});
-                _loadStats();
-              },
+              onCancel: _cancelling
+                  ? null
+                  : () async {
+                      // Synchronous latch: a second tap before the rebuild
+                      // must not re-enter while the cancel save is in
+                      // flight (#2012).
+                      if (_cancelling) return;
+                      setState(() => _cancelling = true);
+                      try {
+                        final result = await _service.cancelSession();
+                        if (!mounted) return;
+                        if (result.isFailure) {
+                          final cancelL10n = AppLocalizations.of(context)!;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                                content: Text(cancelL10n.failedToSaveSession(
+                                    result.error ?? ''))),
+                          );
+                          return;
+                        }
+                        setState(() {});
+                        _loadStats();
+                      } finally {
+                        _cancelling = false;
+                        if (mounted) setState(() {});
+                      }
+                    },
             ),
           ],
         ),
@@ -1482,6 +1504,15 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   Widget _buildInlinePracticeView(ThemeData theme, ColorScheme cs, AppLocalizations l10n) {
     final subject = _inlinePracticeSubject;
+    // Lesson practice (#2638): the preselected topic only narrows the
+    // practice when the practiced subject is the one the lesson
+    // preselected. Passing it for any other subject would silently serve
+    // questions from an unrelated topic.
+    final topicId = widget.preselectedTopicId != null &&
+            subject != null &&
+            subject.id == widget.preselectedSubjectId
+        ? widget.preselectedTopicId
+        : null;
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -1517,6 +1548,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 physics: const AlwaysScrollableScrollPhysics(),
                 child: InlinePracticeWidget(
                   subjectId: subject?.id,
+                  topicId: topicId,
                   questionCount: _inlinePracticeQuestionCount,
                   sessionType: _sessionType,
                   onComplete: _onInlinePracticeComplete,

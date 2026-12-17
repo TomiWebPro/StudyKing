@@ -630,7 +630,7 @@ class StudyProgressTracker {
 
       csvLines.add('"$studentId","totalAttempts","${stats['totalAttempts']}"');
       csvLines.add('"$studentId","correctAttempts","${stats['correctAttempts']}"');
-      csvLines.add('"$studentId","accuracy","${stats['accuracy']}%"');
+      csvLines.add('"$studentId","accuracy","${stats['accuracy']}"');
       csvLines.add('"$studentId","avgTimePerQuestion","${stats['avgTimePerQuestion']}"');
       csvLines.add('"$studentId","totalStudyTimeHours","${(stats['totalStudyTimeHours'] as num).toStringAsFixed(1)}"');
       csvLines.add('"$studentId","weeklyActivity","${stats['weeklyActivity']}"');
@@ -638,7 +638,7 @@ class StudyProgressTracker {
 
       csvLines.add('"Weekly Trend","Week","Attempts","Accuracy"');
       for (var item in trend) {
-        csvLines.add('"$studentId",${item['week']}-W${item['weekNumber']},"${item['attempts']}" ,"${item['accuracy']}%"');
+        csvLines.add('"$studentId",${item['week']}-W${item['weekNumber']},"${item['attempts']}","${item['accuracy']}"');
       }
 
       csvLines.add('"Badges","Badge Name","Date Unlocked"');

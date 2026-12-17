@@ -1025,6 +1025,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
           orElse: () => question.type,
         ),
         difficulty: difficultyValue,
+        // The stored difficulty label belongs to the old difficulty; clear
+        // it when the difficulty changed so the display falls back to the
+        // numeric difficulty (#2571).
+        clearDifficultyText: difficultyValue != question.difficulty,
         options: options,
         sourceIds: sourceIds,
         markscheme: markscheme,

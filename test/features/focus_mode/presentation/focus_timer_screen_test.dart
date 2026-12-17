@@ -230,6 +230,7 @@ class FakeStudyTimerService extends StudyTimerService {
 /// so tests can dispose the screen while the cancellation is in flight.
 class _DelayedCancelService extends FakeStudyTimerService {
   final Completer<Result<Session>> cancelCompleter;
+  int cancelCallCount = 0;
   _DelayedCancelService({required this.cancelCompleter});
 
   @override
@@ -245,7 +246,10 @@ class _DelayedCancelService extends FakeStudyTimerService {
       );
 
   @override
-  Future<Result<Session>> cancelSession() => cancelCompleter.future;
+  Future<Result<Session>> cancelSession() {
+    cancelCallCount++;
+    return cancelCompleter.future;
+  }
 }
 
 /// Counts cancel attempts and can simulate the ticker auto-completing
@@ -482,7 +486,10 @@ class _FakeFocusSessionRepo extends FocusSessionRepository {
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<FocusSession?>> getLatest(String studentId) async => Result.success(null);
+  Future<Result<PartialResult<FocusSession?>>> getLatest(
+    String studentId,
+  ) async =>
+      Result.success(const PartialResult(null));
 
   @override
   Future<Result<void>> save(FocusSession session) async {
@@ -1164,6 +1171,37 @@ void main() {
 
       expect(find.text('New Focus Session'), findsOneWidget);
       expect(find.byType(FocusTimerWidget), findsNothing);
+    });
+
+    // #2012: while the cancel save is in flight the End button is
+    // disabled, so a double tap cannot re-enter cancelSession.
+    testWidgets('rapid double tap on End cancels exactly once (#2012)', (tester) async {
+      final cancelCompleter = Completer<Result<Session>>();
+      final service = _DelayedCancelService(cancelCompleter: cancelCompleter);
+      await tester.pumpWidget(
+          _wrapApp(const FocusTimerScreen(), serviceOverride: service));
+      // Active-session view runs a repeating pulse animation: discrete
+      // pumps instead of pumpAndSettle.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final endButton = find.widgetWithText(OutlinedButton, 'End');
+      await tester.ensureVisible(endButton);
+      await tester.tap(endButton);
+      await tester.pump();
+
+      // In flight: the button is disabled and a second tap is a no-op.
+      expect(tester.widget<OutlinedButton>(endButton).onPressed, isNull);
+      await tester.tap(endButton, warnIfMissed: false);
+      await tester.pump();
+
+      cancelCompleter.complete(Result.success(service.currentSession!));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(service.cancelCallCount, 1);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('shows daily cap dialog when cap reached', (tester) async {

@@ -612,6 +612,70 @@ void main() {
       expect(result.data!.planDurationDays, 30);
     });
 
+    test('adding a subject preserves a pace change made after generation', () async {
+      // adjustPace rescales the daily targets without rewriting
+      // syllabus_goals, so the goals still say 1 h/day after the student
+      // paces the plan to 3 h/day. Adding a subject must extend the current
+      // pace, not recompute it from the stale goals (#2546).
+      topicRepo.addTopic(Topic(
+        id: 'topic-pace',
+        subjectId: 'sub_pace',
+        title: 'Pace Topic',
+        description: '',
+        syllabusText: '',
+      ));
+      masteryRepo.addMasteryState(
+        MasteryState.initial(studentId: 'test-student', topicId: 'topic-pace'),
+      );
+
+      final existingResult = await service.generatePlanFromSyllabus(
+        syllabusGoals: const [
+          SyllabusGoal(
+            subjectId: 'sub_pace',
+            subjectTitle: 'Pace Subject',
+            targetDays: 30,
+            targetHoursPerDay: 1,
+          ),
+        ],
+        daysValue: 30,
+        hoursValue: 1,
+      );
+      expect(existingResult.data, isNotNull);
+      expect(existingResult.data!.targetMinutesPerDay, 60.0);
+
+      final paceResult = await service.adjustPace(180.0);
+      expect(paceResult.isSuccess, isTrue);
+      final pacedPlan = (await planRepo.loadPlan('test-student')).data!;
+      expect(pacedPlan.targetMinutesPerDay, 180.0);
+
+      topicRepo.addTopic(Topic(
+        id: 'topic-new-2',
+        subjectId: 'sub_new_2',
+        title: 'New Subject 2',
+        description: '',
+        syllabusText: '',
+      ));
+      masteryRepo.addMasteryState(
+        MasteryState.initial(studentId: 'test-student', topicId: 'topic-new-2'),
+      );
+
+      final result = await service.addSubjectToPlan(
+        newGoal: const SyllabusGoal(
+          subjectId: 'sub_new_2',
+          subjectTitle: 'New Subject 2',
+          targetDays: 7,
+          targetHoursPerDay: 1,
+        ),
+        existingPlan: pacedPlan,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isNotNull);
+      // 3 h adjusted pace + 1 h for the new subject; pre-fix the stale 1 h
+      // goal recomputed it to (1 + 1) h and the pace change was lost.
+      expect(result.data!.targetMinutesPerDay, 240.0);
+    });
+
     test('preserves rest days, completed flags and redistribution marker across regen',
         () async {
       // A monthly subject-add regenerates the plan; the student's manually

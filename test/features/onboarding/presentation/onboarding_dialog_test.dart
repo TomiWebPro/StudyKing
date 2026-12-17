@@ -1195,6 +1195,77 @@ void main() {
       },
     );
   });
+
+  group('page transition honours reduce motion (#2496)', () {
+    Widget buildApp({
+      bool reduceMotion = false,
+      bool disableAnimations = false,
+    }) {
+      return ProviderScope(
+        overrides: [
+          settingsProvider.overrideWith(
+            (ref) => _FakeSettingsController(reduceMotion: reduceMotion),
+          ),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              disableAnimations: disableAnimations,
+            ),
+            child: child!,
+          ),
+          home: const Scaffold(body: OnboardingDialog()),
+        ),
+      );
+    }
+
+    PageController pageController(WidgetTester tester) =>
+        tester.widget<PageView>(find.byType(PageView)).controller!;
+
+    Future<void> tapNext(WidgetTester tester) async {
+      await tester.tap(find.text('Next'));
+      await tester.pump();
+    }
+
+    testWidgets(
+      'OS disableAnimations jumps to the next page without animating',
+      (tester) async {
+        await tester.pumpWidget(buildApp(disableAnimations: true));
+        await tester.pumpAndSettle();
+
+        await tapNext(tester);
+
+        expect(pageController(tester).page, 1.0);
+      },
+    );
+
+    testWidgets(
+      'in-app reduceMotion setting jumps to the next page without animating',
+      (tester) async {
+        await tester.pumpWidget(buildApp(reduceMotion: true));
+        await tester.pumpAndSettle();
+
+        await tapNext(tester);
+
+        expect(pageController(tester).page, 1.0);
+      },
+    );
+
+    testWidgets('default motion animates the page transition', (tester) async {
+      await tester.pumpWidget(buildApp());
+      await tester.pumpAndSettle();
+
+      await tapNext(tester);
+
+      // One frame in, the 300 ms animation is still in flight.
+      expect(pageController(tester).page, lessThan(1.0));
+      await tester.pumpAndSettle();
+      expect(pageController(tester).page, 1.0);
+    });
+  });
 }
 
 class _SlowInMemoryStorage extends InMemoryOnboardingStorage {

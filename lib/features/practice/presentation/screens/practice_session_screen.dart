@@ -177,7 +177,15 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       }
 
       final result = await _questionRepo.getBySubject(widget.args.subjectId);
-      if (result.isFailure || result.data == null) {
+      if (result.isFailure) {
+        // A failed read is not an empty bank (#1659): offer an error with
+        // retry instead of the "No Questions Available" upload dialog.
+        if (!mounted) return;
+        AppErrorHandler.handleError(context, result.error ?? 'Questions Load failed', 'Questions Load',
+            retry: true, retryCallback: _retryLoadQuestions);
+        return;
+      }
+      if (result.data == null) {
         if (!mounted) return;
         setState(() => _questions = []);
         _showNoQuestionsDialog();
@@ -225,7 +233,13 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   Future<void> _loadOrderedQuestions() async {
     try {
       final result = await _questionRepo.getBySubject(widget.args.subjectId);
-      if (result.isFailure || result.data == null) {
+      if (result.isFailure) {
+        if (!mounted) return;
+        AppErrorHandler.handleError(context, result.error ?? 'Questions Load failed', 'Questions Load',
+            retry: true, retryCallback: _retryLoadQuestions);
+        return;
+      }
+      if (result.data == null) {
         if (!mounted) return;
         setState(() => _questions = []);
         _showNoQuestionsDialog();
@@ -260,7 +274,13 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   Future<void> _loadSrDueQuestions() async {
     try {
       final result = await _srService.getPracticeQuestions(widget.args.subjectId);
-      if (result.isFailure || result.data == null || result.data!.isEmpty) {
+      if (result.isFailure) {
+        if (!mounted) return;
+        AppErrorHandler.handleError(context, result.error ?? 'Questions Load failed', 'Questions Load',
+            retry: true, retryCallback: _retryLoadQuestions);
+        return;
+      }
+      if (result.data == null || result.data!.isEmpty) {
         if (!mounted) return;
         setState(() => _questions = []);
         _showNoQuestionsDialog();

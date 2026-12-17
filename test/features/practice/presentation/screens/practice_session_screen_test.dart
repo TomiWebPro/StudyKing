@@ -42,6 +42,23 @@ class _ControllableQuestionRepository extends QuestionRepository {
       _completer.future;
 }
 
+/// Fails [getBySubject] for its first [failures] calls, then succeeds,
+/// counting calls so a test can prove the retry re-ran the read (#1659).
+class _FlakyQuestionRepository extends QuestionRepository {
+  _FlakyQuestionRepository({required this.failures, required this.questions});
+
+  final int failures;
+  final List<Question> questions;
+  int calls = 0;
+
+  @override
+  Future<Result<List<Question>>> getBySubject(String subjectId) async {
+    calls++;
+    if (calls <= failures) return Result.failure('Load error');
+    return Result.success(questions);
+  }
+}
+
 class _SessionTopics extends FakeTopicRepository {
   @override
   Future<Result<List<Topic>>> getBySubject(String subjectId) async {
@@ -635,13 +652,38 @@ void main() {
         expect(find.text(_l10n.noQuestionsAvailable), findsOneWidget);
       });
 
-      testWidgets('shows no-questions dialog on load failure', (tester) async {
-        await tester.pumpWidget(sessionApp(result: Result.failure('Load error')));
+      testWidgets('shows error with retry on load failure, not no-questions dialog', (tester) async {
+        final repo = _FlakyQuestionRepository(
+          failures: 1,
+          questions: [
+            question(id: 'q1', text: 'Q1', type: QuestionType.typedAnswer, markschemeText: 'a'),
+          ],
+        );
+
+        await tester.pumpWidget(sessionApp(
+          result: Result.failure('Load error'),
+          questionRepository: repo,
+        ));
         await tester.tap(find.text('Open Session'));
+        await tester.pump();
+        // Let the error snackbar finish animating in before tapping it.
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 500));
+
+        // #1659: a failed read is an error, not an empty bank. The
+        // snackbar is rendered by every mounted scaffold (home + pushed
+        // session), so match at least one.
+        expect(find.text(_l10n.noQuestionsAvailable), findsNothing);
+        expect(find.text(_l10n.errorUnexpected), findsWidgets);
+        final retryButton = find.text(_l10n.retry);
+        expect(retryButton, findsWidgets);
+
+        await tester.tap(retryButton.last);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
 
-        expect(find.text(_l10n.noQuestionsAvailable), findsOneWidget);
+        expect(repo.calls, 2);
+        expect(find.text('Q1'), findsOneWidget);
       });
     });
 

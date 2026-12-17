@@ -81,7 +81,8 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final reduceMotion = ref.watch(settingsProvider).reduceMotion;
+    final reduceMotion = ref.watch(settingsProvider).reduceMotion ||
+        MediaQuery.disableAnimationsOf(context);
     final pages = _buildPages(l10n, theme);
 
     // System back must not dismiss this (barrier-non-dismissible)
@@ -176,10 +177,16 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                     children: [
                       if (_currentPage < pages.length - 1)
                         FilledButton(
-                          onPressed: () => _pageController.nextPage(
-                            duration: const Duration(milliseconds: 300),
-                            curve: Curves.easeInOut,
-                          ),
+                          onPressed: () {
+                            if (reduceMotion) {
+                              _pageController.jumpToPage(_currentPage + 1);
+                              return;
+                            }
+                            _pageController.nextPage(
+                              duration: const Duration(milliseconds: 300),
+                              curve: Curves.easeInOut,
+                            );
+                          },
                           child: Text(l10n.next),
                         )
                       else

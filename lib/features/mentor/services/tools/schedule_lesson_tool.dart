@@ -49,6 +49,10 @@ class ScheduleLessonTool extends AgentTool {
   @override
   String get description =>
       'Propose a lesson/session for a specific topic at a given time. '
+      'Call this only when the student explicitly asks to book or schedule a '
+      'lesson. Do NOT call it for mere mentions of lessons, questions about '
+      'scheduling, negations ("don\'t schedule anything"), or hypotheticals — '
+      'answer those in chat instead. '
       'IMPORTANT: the first call only creates a proposal and returns '
       'requiresConfirmation=true plus a confirmationToken; it does NOT book '
       'anything. Show the proposed topic, time and duration to the student and '
