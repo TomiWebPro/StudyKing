@@ -14,9 +14,9 @@ import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
+import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_data_providers.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
-import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -33,11 +33,16 @@ final dashboardUpcomingLessonsProvider =
 
 final dashboardWeakTopicsProvider =
     FutureProvider.family<List<MasteryState>, String>((ref, studentId) async {
-      final masteryService = ref.watch(masteryGraphServiceProvider);
-      final result = await masteryService.getWeakTopics(studentId);
-      return result.isSuccess
-          ? (result.data ?? const <MasteryState>[])
-          : const <MasteryState>[];
+      // Reuse the dashboard's single mastery scan (#2306) instead of walking
+      // the mastery box again; the shared predicate matches
+      // `MasteryGraphService.getWeakTopics` (weak = attempted and below the
+      // accuracy threshold), sorted weakest-first as before.
+      final allMastery =
+          await ref.watch(dashboardAllMasteryProvider(studentId).future);
+      final weak =
+          allMastery.where(MasteryStateRepository.isWeakTopic).toList();
+      weak.sort((a, b) => a.accuracy.compareTo(b.accuracy));
+      return weak;
     });
 
 class NextUpCard extends ConsumerStatefulWidget {

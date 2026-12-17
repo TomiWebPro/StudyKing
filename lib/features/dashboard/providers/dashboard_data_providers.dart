@@ -10,6 +10,7 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_providers.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
@@ -80,17 +81,61 @@ final dashboardAllMasteryProvider =
   );
 });
 
+/// Derives the mastery snapshot from [dashboardAllMasteryProvider] so every
+/// dashboard consumer shares one mastery-box scan (#2306). The aggregation
+/// mirrors `MasteryStateRepository.getMasterySnapshot` (shared weak-topic
+/// predicate, mastered-level cutoff, last-activity derivation) but reads the
+/// already-cached states instead of walking the box again.
 final dashboardMasterySnapshotProvider =
-    FutureProvider.family<MasterySnapshot?, String>((ref, studentId) async {
-  await ref.watch(dashboardInitProvider.future);
-  final masteryService = ref.watch(masteryGraphServiceProvider);
-  final snapshot = (await masteryService.getMasterySnapshot(studentId))
-      .requireData(
-        logger: _dashboardLogger,
-        context: 'Failed to load mastery snapshot',
-      );
-  return MasterySnapshot.fromMap(snapshot);
+    FutureProvider.family<MasterySnapshot, String>((ref, studentId) async {
+  final states =
+      await ref.watch(dashboardAllMasteryProvider(studentId).future);
+  return snapshotFromMasteryStates(states);
 });
+
+/// Aggregates [states] into a [MasterySnapshot]. Empty input yields an empty
+/// snapshot (not null), matching the pre-#2306 behavior where a successful
+/// read always produced a snapshot.
+MasterySnapshot snapshotFromMasteryStates(List<MasteryState> states) {
+  if (states.isEmpty) return const MasterySnapshot();
+  var accuracySum = 0.0;
+  var readinessSum = 0.0;
+  var urgencySum = 0.0;
+  var totalAttempts = 0;
+  var masteredTopics = 0;
+  var weakTopics = 0;
+  DateTime? lastUpdated;
+  for (final state in states) {
+    accuracySum += state.accuracy;
+    readinessSum += state.readinessScore;
+    urgencySum += state.reviewUrgency;
+    totalAttempts += state.totalAttempts;
+    if (state.masteryLevel.index >= MasteryLevel.proficient.index) {
+      masteredTopics++;
+    }
+    if (MasteryStateRepository.isWeakTopic(state)) {
+      weakTopics++;
+    }
+    final stateUpdate =
+        state.lastUpdated.isAfter(state.lastAttempt)
+            ? state.lastUpdated
+            : state.lastAttempt;
+    if (lastUpdated == null || stateUpdate.isAfter(lastUpdated)) {
+      lastUpdated = stateUpdate;
+    }
+  }
+  final count = states.length;
+  return MasterySnapshot(
+    totalTopics: count,
+    masteredTopics: masteredTopics,
+    weakTopics: weakTopics,
+    averageAccuracy: accuracySum / count,
+    totalAttempts: totalAttempts,
+    avgReadiness: readinessSum / count,
+    avgReviewUrgency: urgencySum / count,
+    lastUpdated: lastUpdated,
+  );
+}
 
 final dashboardOverallStatsProvider =
     FutureProvider.family<OverallStats?, String>((ref, studentId) async {
@@ -516,15 +561,12 @@ final dashboardLearningInsightsProvider =
 final dashboardMasteryRemainingLessonsProvider =
     FutureProvider.family<RemainingLessonsEstimate, String>((ref, studentId) async {
   await ref.watch(dashboardInitProvider.future);
-  final masteryService = ref.watch(masteryGraphServiceProvider);
   final srService = ref.watch(spacedRepetitionServiceProvider);
   final topicRepo = ref.watch(topicRepositoryProvider);
 
-  final masteryResult = await masteryService.getAllTopicMastery(studentId);
-  final states = masteryResult.requireData(
-    logger: _dashboardLogger,
-    context: 'Failed to load mastery for remaining lessons',
-  );
+  // Single shared mastery scan (#2306) instead of a second box walk.
+  final states =
+      await ref.watch(dashboardAllMasteryProvider(studentId).future);
 
   final dueResult = await srService.getQuestionsDueForReview();
   final dueQuestions = dueResult.requireData(
@@ -588,13 +630,14 @@ final dashboardSyllabusBreakdownProvider =
     final goals = plan.syllabusGoals;
     if (goals.isEmpty) return [];
 
-    final masteryService = ref.watch(masteryGraphServiceProvider);
     final topicRepo = ref.watch(topicRepositoryProvider);
     final sessionRepo = ref.watch(sessionRepositoryProvider);
 
-    final masteryResult = await masteryService.getAllTopicMastery(studentId);
+    // Single shared mastery scan (#2306) instead of a third box walk. A
+    // failed scan throws into the catch below, yielding an empty breakdown
+    // (and, via the dashboard screen, resetting any dangling selection).
     final allMastery =
-        masteryResult.isSuccess ? (masteryResult.data ?? []) : <MasteryState>[];
+        await ref.watch(dashboardAllMasteryProvider(studentId).future);
 
     final sessionsResult = await sessionRepo.getAll();
     final allSessions =

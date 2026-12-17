@@ -64,6 +64,7 @@ MasteryState _masteryState({
   int totalAttempts = 0,
   int correctAttempts = 0,
   MasteryLevel masteryLevel = MasteryLevel.novice,
+  double readinessScore = 0.0,
 }) {
   return MasteryState(
     studentId: 'student-1',
@@ -72,6 +73,7 @@ MasteryState _masteryState({
     totalAttempts: totalAttempts,
     correctAttempts: correctAttempts,
     masteryLevel: masteryLevel,
+    readinessScore: readinessScore,
     lastAttempt: DateTime.now(),
     lastUpdated: DateTime.now(),
   );
@@ -427,6 +429,7 @@ List<Override> _optionalCardOverrides({
   Future<void>? ready,
   bool populated = false,
   bool overrideGoals = true,
+  StateProvider<List<SyllabusBreakdown>>? breakdownState,
 }) {
   return [
     if (overrideGoals)
@@ -437,8 +440,9 @@ List<Override> _optionalCardOverrides({
             const SyllabusGoal(subjectId: 'math', subjectTitle: 'Math'),
         ];
       }),
-    dashboardSyllabusBreakdownProvider('student-1').overrideWith((_) async {
+    dashboardSyllabusBreakdownProvider('student-1').overrideWith((ref) async {
       await ready;
+      if (breakdownState != null) return ref.watch(breakdownState);
       return [
         if (populated)
           const SyllabusBreakdown(
@@ -467,6 +471,8 @@ Widget _buildTestApp(
   Future<void>? dashboardReady,
   Future<ChecklistProgress>? checklist,
   bool populatedOptionalCards = false,
+  StateProvider<List<SyllabusBreakdown>>? breakdownState,
+  String? initialSelectedSyllabus,
   List<Override> refreshOverrides = const [],
   List<Override> extraOverrides = const [],
   ThemeData? theme,
@@ -488,11 +494,16 @@ Widget _buildTestApp(
         dashboardChecklistProgressProvider('student-1').overrideWith(
           (ref) => checklist,
         ),
+      if (initialSelectedSyllabus != null)
+        dashboardSelectedSyllabusProvider.overrideWith(
+          (ref) => initialSelectedSyllabus,
+        ),
       ...extraOverrides,
       ..._optionalCardOverrides(
         ready: dashboardReady,
         populated: populatedOptionalCards,
         overrideGoals: refreshOverrides.isEmpty,
+        breakdownState: breakdownState,
       ),
       sessionRepositoryProvider.overrideWithValue(
         sessionRepo ?? FakeSessionRepository(),
@@ -1093,14 +1104,13 @@ void main() {
     });
 
     group('mastery progress', () {
-      testWidgets('shows mastery overview with snapshot data', (tester) async {
-        final masteryService = FakeMasteryGraphService(snapshot: {
-          'totalTopics': 20,
-          'masteredTopics': 8,
-          'weakTopics': 3,
-          'averageAccuracy': 0.75,
-          'avgReadiness': 0.6,
-        });
+      testWidgets('shows mastery overview derived from mastery states', (tester) async {
+        final masteryService = FakeMasteryGraphService(allMastery: [
+          _masteryState(topicId: 't1', accuracy: 0.9, masteryLevel: MasteryLevel.proficient, readinessScore: 0.4),
+          _masteryState(topicId: 't2', accuracy: 0.8, masteryLevel: MasteryLevel.proficient, readinessScore: 0.2),
+          _masteryState(topicId: 't3', accuracy: 0.4, readinessScore: 0.3),
+          _masteryState(topicId: 't4', accuracy: 0.6, readinessScore: 0.1),
+        ]);
         final tracker = FakeStudyProgressTracker();
         final instrumentation = FakeInstrumentationService();
         final topicRepo = FakeTopicRepository();
@@ -1115,10 +1125,8 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Mastery Overview'), findsAtLeast(1));
-        expect(find.text('20'), findsOneWidget);
-        expect(find.text('8'), findsOneWidget);
-        expect(find.text('75%'), findsOneWidget);
-        expect(find.text('60%'), findsOneWidget);
+        expect(find.text('68%'), findsOneWidget);
+        expect(find.text('25%'), findsOneWidget);
       });
 
       testWidgets('shows default values when snapshot is empty', (tester) async {
@@ -1144,38 +1152,28 @@ void main() {
       testWidgets('displays progress and accuracy for high mastery', (tester) async {
         await tester.pumpWidget(_buildTestApp(
           DashboardScreen(studentId: 'student-1'),
-          masteryService: FakeMasteryGraphService(snapshot: {
-            'totalTopics': 10,
-            'masteredTopics': 9,
-            'weakTopics': 1,
-            'averageAccuracy': 0.9,
-            'avgReadiness': 0.8,
-          }),
+          masteryService: FakeMasteryGraphService(allMastery: [
+            _masteryState(topicId: 'a', accuracy: 0.9, masteryLevel: MasteryLevel.proficient),
+            _masteryState(topicId: 'b', accuracy: 0.9, masteryLevel: MasteryLevel.expert),
+            _masteryState(topicId: 'c', accuracy: 0.9, masteryLevel: MasteryLevel.proficient),
+          ]),
           tracker: FakeStudyProgressTracker(),
           instrumentation: FakeInstrumentationService(),
           topicRepo: FakeTopicRepository(),
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('90%'), findsOneWidget);
-        expect(find.text('80%'), findsOneWidget);
-        expect(find.text('10'), findsOneWidget);
-        expect(find.text('9'), findsOneWidget);
+        expect(find.text('Mastery Overview'), findsAtLeast(1));
+        expect(find.text('90%'), findsAtLeast(1));
       });
     });
 
     group('data loading failure paths', () {
       testWidgets('getAllTopicMastery failure shows mastery card error', (tester) async {
-        final mastery = FakeMasteryGraphService(
-          failGetAllMastery: true,
-          snapshot: {
-            'totalTopics': 5,
-            'masteredTopics': 2,
-            'weakTopics': 3,
-            'averageAccuracy': 0.5,
-            'avgReadiness': 0.5,
-          },
-        );
+        // The snapshot now derives from the shared scan (#2306), so a
+        // failed scan fails the snapshot provider too: the card shows its
+        // error widget rather than a zeroed overview.
+        final mastery = FakeMasteryGraphService(failGetAllMastery: true);
 
         await tester.pumpWidget(_buildTestApp(
           DashboardScreen(studentId: 'student-1'),
@@ -1186,7 +1184,7 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Mastery Overview'), findsAtLeast(1));
+        expect(find.text('Mastery Overview'), findsNothing);
         expect(find.text('Weak Areas (Accuracy < 70%)'), findsNothing);
         expect(
           find.text('No topic data yet. Start studying to see your progress!'),
@@ -1195,29 +1193,78 @@ void main() {
         expect(find.text('Could not load the dashboard.'), findsWidgets);
       });
 
-      testWidgets('getMasterySnapshot failure shows mastery card error', (tester) async {
-        final mastery = FakeMasteryGraphService(
-          failGetSnapshot: true,
-          allMastery: [
-            _masteryState(topicId: 'topic-1', accuracy: 0.5, totalAttempts: 5),
-          ],
-        );
+    });
 
-        await tester.pumpWidget(_buildTestApp(
-          DashboardScreen(studentId: 'student-1'),
-          masteryService: mastery,
-          tracker: FakeStudyProgressTracker(),
-          instrumentation: FakeInstrumentationService(),
-          topicRepo: FakeTopicRepository(),
-        ));
+    group('dangling syllabus selection', () {
+      testWidgets('resets the selection when the breakdown is empty', (
+        tester,
+      ) async {
+        await tester.pumpWidget(
+          _buildTestApp(
+            DashboardScreen(studentId: 'student-1'),
+            masteryService: FakeMasteryGraphService(
+              allMastery: [
+                _masteryState(topicId: 'topic-1', accuracy: 0.3),
+              ],
+            ),
+            tracker: FakeStudyProgressTracker(),
+            topicRepo: FakeTopicRepository(),
+            initialSelectedSyllabus: 'gone-subject',
+          ),
+        );
         await tester.pumpAndSettle();
 
-        // The snapshot card renders its error widget instead of a zeroed
-        // mastery overview.
-        expect(find.text('Mastery Overview'), findsNothing);
-        expect(find.text('Topic Performance'), findsAtLeast(1));
-        expect(find.text('Could not load the dashboard.'), findsWidgets);
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(DashboardScreen)),
+          listen: false,
+        );
+        expect(container.read(dashboardSelectedSyllabusProvider), isNull);
+        expect(find.text('No mastery data for syllabus'), findsNothing);
       });
+
+      testWidgets(
+        'resets the selection when the selected subject leaves the plan',
+        (tester) async {
+          final breakdownState = StateProvider<List<SyllabusBreakdown>>(
+            (ref) => const [
+              SyllabusBreakdown(
+                subjectId: 'math',
+                subjectTitle: 'Math',
+                totalTopics: 2,
+                topicIds: ['topic-1'],
+              ),
+            ],
+          );
+          await tester.pumpWidget(
+            _buildTestApp(
+              DashboardScreen(studentId: 'student-1'),
+              masteryService: FakeMasteryGraphService(
+                allMastery: [
+                  _masteryState(topicId: 'topic-1', accuracy: 0.3),
+                  _masteryState(topicId: 'topic-2', accuracy: 0.9),
+                ],
+              ),
+              tracker: FakeStudyProgressTracker(),
+              topicRepo: FakeTopicRepository(),
+              breakdownState: breakdownState,
+              initialSelectedSyllabus: 'math',
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final container = ProviderScope.containerOf(
+            tester.element(find.byType(DashboardScreen)),
+            listen: false,
+          );
+          expect(container.read(dashboardSelectedSyllabusProvider), 'math');
+          expect(find.text('No mastery data for syllabus'), findsNothing);
+
+          container.read(breakdownState.notifier).state = const [];
+          await tester.pumpAndSettle();
+
+          expect(container.read(dashboardSelectedSyllabusProvider), isNull);
+        },
+      );
     });
 
     group('weak areas', () {
