@@ -531,7 +531,7 @@ class BulkIngestionService extends ChangeNotifier {
         return {'success': true};
       } else {
         job.error = result.error ?? 'Processing failed';
-        _handleTransientFailure(job);
+        _handleTransientFailure(job, errorKind: result.errorKind);
         if (job.isFailed) {
           return {'success': false, 'error': job.error};
         }
@@ -545,7 +545,7 @@ class BulkIngestionService extends ChangeNotifier {
       }
       _logger.w('Job "${job.fileName}" failed: $e', e);
       job.error = e.toString();
-      _handleTransientFailure(job);
+      _handleTransientFailure(job, errorKind: classifyResultError(e));
       if (job.isFailed) {
         return {'success': false, 'error': job.error};
       }
@@ -557,14 +557,24 @@ class BulkIngestionService extends ChangeNotifier {
     }
   }
 
-  /// Determines whether [error] is a transient error worth retrying, and if
+  /// Determines whether the failure is transient and worth retrying, and if
   /// so schedules a retry via the [IdleExecutor]. Otherwise marks the job
   /// as permanently failed.
-  void _handleTransientFailure(BulkIngestionJob job) {
+  ///
+  /// Classification keys on the structured [errorKind] stamped on the
+  /// pipeline's `Result` before localization (#1099) — never on the
+  /// localized display string in [BulkIngestionJob.error], whose wording
+  /// varies by locale and matches none of the raw markers (e.g. the en
+  /// rate-limited and es timeout messages). The raw-string fallback only
+  /// applies to legacy/unclassified raw internal errors, which are never
+  /// localized display text.
+  void _handleTransientFailure(BulkIngestionJob job,
+      {ResultErrorKind? errorKind}) {
     // Never overwrite `cancelled` with `pending` (retry) or `failed`
     // (issue #1900).
     if (job.isCancelled) return;
-    final isTransient = _isTransientError(job.error);
+    final isTransient =
+        errorKind?.isTransient ?? _isTransientError(job.error);
 
     if (isTransient && job.retryCount < maxRetries) {
       job.retryCount++;
@@ -661,12 +671,15 @@ class BulkIngestionService extends ChangeNotifier {
     return Result.success(null);
   }
 
-  /// Whether [error] represents a transient condition (rate limit, timeout,
-  /// network blip) that warrants a retry.
+  /// Legacy raw-string fallback for unclassified (never localized) errors:
+  /// whether [error] represents a transient condition (rate limit, timeout,
+  /// network blip) that warrants a retry. Localized pipeline failures carry
+  /// a [ResultErrorKind] and never reach this fallback.
   bool _isTransientError(String error) {
     final lower = error.normalized;
     return lower.contains('429') ||
         lower.contains('rate limit') ||
+        lower.contains('rate-limited') ||
         lower.contains('too many requests') ||
         lower.contains('timeout') ||
         lower.contains('timed out') ||

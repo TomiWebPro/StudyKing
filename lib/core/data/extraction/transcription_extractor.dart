@@ -280,20 +280,7 @@ class TranscriptionExtractor {
     }
   }
 
-  String? _extractYoutubeVideoId(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null) return null;
-
-    if (isYouTubeShortUrl(url)) {
-      return uri.pathSegments.isNotEmpty ? uri.pathSegments.first : null;
-    }
-
-    if (isYouTubeUrl(url)) {
-      return uri.queryParameters['v'];
-    }
-
-    return null;
-  }
+  String? _extractYoutubeVideoId(String url) => extractYouTubeVideoId(url);
 
   Future<String?> _fetchTranscript(String videoId) async {
     final urls = [
