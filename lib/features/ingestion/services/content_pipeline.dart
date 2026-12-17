@@ -186,7 +186,13 @@ class ContentPipeline {
     return null;
   }
 
-  String userFriendlyError(dynamic error) {
+  String userFriendlyError(dynamic error) =>
+      userFriendlyErrorOrNull(error) ?? error.toString();
+
+  /// Like [userFriendlyError], but returns null when the error has no known
+  /// user-facing mapping, so callers can show their own generic message
+  /// instead of leaking raw internal ids or exception text (#1991).
+  String? userFriendlyErrorOrNull(dynamic error) {
     final l10n = _l10n;
     final msg = error.toString();
     // Duplicate uploads are reported internally as
@@ -219,7 +225,7 @@ class ContentPipeline {
     if (msg.contains('pdf') || msg.contains('Could not read')) {
       return l10n.pipelineErrorUnreadableFile;
     }
-    return msg;
+    return null;
   }
 
   Future<Result<Source>> processFullPipeline({

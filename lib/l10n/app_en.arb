@@ -2298,6 +2298,10 @@
       }
     }
   },
+  "studentIdUnavailable": "Could not load your student profile. Please try again.",
+  "@studentIdUnavailable": {
+    "description": "Error shown when the local student id cannot be read; the upload is aborted instead of running under an empty id"
+  },
   "planSummary": "Plan Summary",
   "@planSummary": {
     "description": "Section title for plan summary"
@@ -8888,6 +8892,10 @@
         "type": "String"
       }
     }
+  },
+  "pipelineErrorUnexpected": "Something went wrong while processing this upload. Please try again.",
+  "@pipelineErrorUnexpected": {
+    "description": "Content pipeline error: unrecognized failure, shown instead of raw internal ids or exception text"
   },
   "pipelineStageExtracting": "Extracting text from content...",
   "@pipelineStageExtracting": {
