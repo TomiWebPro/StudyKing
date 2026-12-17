@@ -73,6 +73,28 @@ class ConversationManager {
   /// pivot.
   String get _effectiveTopicContext => topicTitle;
 
+  /// Subject id that mastery/attempt writes made after a mid-lesson syllabus
+  /// switch must be attributed to. Falls back to the lesson's original subject
+  /// when no switch happened. The persisted [TutorSession] keeps the original
+  /// lesson identity.
+  String get effectiveSubjectId => _switchedScopeId ?? subjectId;
+
+  /// Topic scope for mastery/attempt writes made after a switch. The switched
+  /// syllabus carries no topic selection, so the syllabus itself is the topic
+  /// scope: its mastery row stays separate from the topic the student left
+  /// instead of polluting it. Falls back to the lesson's original topic.
+  String get effectiveTopicId => _switchedScopeId ?? topicId;
+
+  /// Stable id of the switched syllabus focus, or null while the lesson still
+  /// runs on its original subject (or the switch cleared the focus).
+  String? get _switchedScopeId {
+    final id = _currentSyllabusId;
+    if (id != null && id.isNotEmpty) return id;
+    final title = _currentSyllabusTitle;
+    if (title != null && title.isNotEmpty) return title;
+    return null;
+  }
+
   /// The syllabus goals TutorService injected at lesson start (Vision Next-Term
   /// §3.1: the tutor must know which syllabi are available so the student can
   /// switch mid-lesson). Exposed so behaviour can be asserted in tests.

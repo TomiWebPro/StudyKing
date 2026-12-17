@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' show Rect;
 
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
@@ -8,6 +9,8 @@ import 'package:share_plus/share_plus.dart';
 import 'package:studyking/core/utils/date_utils.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/pdf_fonts.dart';
+import 'package:studyking/core/utils/share_origin.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
@@ -225,7 +228,7 @@ class ProgressExportService {
     }
     final badges = badgesResult.data ?? [];
 
-    final pdf = pw.Document();
+    final pdf = pw.Document(theme: await PdfFonts.theme());
 
     pdf.addPage(
       pw.MultiPage(
@@ -406,8 +409,9 @@ class ProgressExportService {
   Future<Result<void>> shareComprehensiveCSV(
     String studentId,
     String filename,
-    AppLocalizations l10n,
-  ) async {
+    AppLocalizations l10n, {
+    Rect? sharePositionOrigin,
+  }) async {
     final csvResult = await exportComprehensiveCSV(studentId, l10n: l10n);
     if (csvResult.isFailure) {
       _logger.w(
@@ -421,6 +425,8 @@ class ProgressExportService {
             XFile.fromData(Uint8List.fromList(utf8.encode(csvResult.data!)), name: '$filename.csv', mimeType: 'text/csv'),
           ],
           text: l10n.pdfProgressReport,
+          sharePositionOrigin:
+              sharePositionOrigin ?? defaultSharePositionOrigin(),
         ),
       );
       return Result.success(null);
@@ -433,8 +439,9 @@ class ProgressExportService {
   Future<Result<void>> shareComprehensiveJSON(
     String studentId,
     String filename,
-    AppLocalizations l10n,
-  ) async {
+    AppLocalizations l10n, {
+    Rect? sharePositionOrigin,
+  }) async {
     return Result.capture(() async {
       final overallStatsResult = await _tracker.getOverallStats(studentId);
       if (overallStatsResult.isFailure) {
@@ -478,6 +485,8 @@ class ProgressExportService {
             XFile.fromData(Uint8List.fromList(utf8.encode(json)), name: '$filename.json', mimeType: 'application/json'),
           ],
           text: l10n.pdfProgressReport,
+          sharePositionOrigin:
+              sharePositionOrigin ?? defaultSharePositionOrigin(),
         ),
       );
     }, context: 'shareComprehensiveJSON');
@@ -486,8 +495,9 @@ class ProgressExportService {
   Future<Result<void>> shareComprehensivePDF(
     String studentId,
     String filename,
-    AppLocalizations l10n,
-  ) async {
+    AppLocalizations l10n, {
+    Rect? sharePositionOrigin,
+  }) async {
     final pdfResult = await exportComprehensivePDF(studentId, l10n);
     if (pdfResult.isFailure) {
       _logger.w(
@@ -501,6 +511,8 @@ class ProgressExportService {
             XFile.fromData(Uint8List.fromList(pdfResult.data!), name: '$filename.pdf', mimeType: 'application/pdf'),
           ],
           text: l10n.pdfProgressReport,
+          sharePositionOrigin:
+              sharePositionOrigin ?? defaultSharePositionOrigin(),
         ),
       );
       return Result.success(null);

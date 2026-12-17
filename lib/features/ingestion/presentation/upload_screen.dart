@@ -594,7 +594,15 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               setState(() {
                 _processingStage = status;
                 _processingStageDescription = description;
-                _processingStageIndex = stageOrder.indexOf(status.name).clamp(0, stageOrder.length - 1);
+                // Clamp to the running maximum (#938): the pipeline emits
+                // `validating` (a late enum position) before the lesson,
+                // slide-deck and flashcard stages, which reuse the earlier
+                // `generatingQuestions`/`generatingFlashcards` statuses.
+                // Mapping each status straight to its enum index made the
+                // progress bar and "Stage X of Y" text go backwards after
+                // validation; progress must never decrease within an upload.
+                final candidateIndex = stageOrder.indexOf(status.name).clamp(0, stageOrder.length - 1);
+                if (candidateIndex > _processingStageIndex) _processingStageIndex = candidateIndex;
                 _processingTotalStages = stageOrder.length;
               });
             }

@@ -437,6 +437,11 @@ Future<Result<void>> _runAppInitialization({
     return Result<void>.success(null);
   } catch (e, stackTrace) {
     _mainLogger.w('Error during initialization', e, stackTrace);
+    // A key-vault failure carries a user-facing message; the startup error
+    // screen shows it with the retry action (#1698).
+    if (e is HiveKeyUnavailableException) {
+      return Result<void>.failure(e.message);
+    }
     return Result<void>.failure(e.toString());
   }
 }
@@ -536,7 +541,12 @@ List<DestinationData> _buildDestinations(AppLocalizations l10n) {
 class StartupErrorScreen extends StatelessWidget {
   final VoidCallback? onRetry;
 
-  const StartupErrorScreen({super.key, this.onRetry});
+  /// User-facing reason for the failure, when the startup code produced
+  /// one (e.g. an unreadable storage key, #1698). Kept short: the full
+  /// technical error stays in the logs.
+  final String? detail;
+
+  const StartupErrorScreen({super.key, this.onRetry, this.detail});
 
   @override
   Widget build(BuildContext context) {
@@ -568,6 +578,16 @@ class StartupErrorScreen extends StatelessWidget {
                 ),
                 textAlign: TextAlign.center,
               ),
+              if (detail != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  detail!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
               if (onRetry != null) ...[
                 const SizedBox(height: 24),
                 FilledButton.icon(
@@ -610,6 +630,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   bool _initialized = false;
   bool _startupLaunched = false;
   bool _startupFailed = _preRunAppFailed;
+  String? _startupErrorDetail;
   StartupRunHandle? _startupHandle;
   Timer? _autoBackupTimer;
 
@@ -659,7 +680,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
                 'Startup initialization failed: ${result.error}',
               );
               _startupStateNotifier.value = AppStartupState.failed;
-              setState(() => _startupFailed = true);
+              setState(() {
+                _startupFailed = true;
+                _startupErrorDetail = result.error;
+              });
               return;
             }
             _startupStateNotifier.value = AppStartupState.ready;
@@ -680,6 +704,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     setState(() {
       _startupFailed = false;
       _initialized = false;
+      _startupErrorDetail = null;
     });
     _launchStartup();
   }
@@ -752,7 +777,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     if (_startupFailed) {
       return _buildStartupMaterialApp(
         locale: locale,
-        home: StartupErrorScreen(onRetry: _retryStartup),
+        home: StartupErrorScreen(
+          onRetry: _retryStartup,
+          detail: _startupErrorDetail,
+        ),
       );
     }
 
