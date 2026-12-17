@@ -281,5 +281,84 @@ void main() {
         }
       });
     });
+    group('Repository reads never mask failure as empty', () {
+      // #567 / architect-marker: failure-as-empty. A repository read that
+      // failed must be propagated as Result.failure, never collapsed into an
+      // empty/default value with `.data ??` or `if (...isFailure) return 0;`.
+
+      List<File> repositoryFiles() {
+        final files = <File>[];
+        void collect(Directory dir) {
+          for (final entity in dir.listSync()) {
+            if (entity is Directory) {
+              if (entity.path.split('/').last == 'repositories') {
+                for (final file in entity.listSync(recursive: true)) {
+                  if (file is File && file.path.endsWith('.dart')) {
+                    files.add(file);
+                  }
+                }
+              } else {
+                collect(entity);
+              }
+            }
+          }
+        }
+        collect(Directory(libDir));
+        return files;
+      }
+
+      test('no unchecked `.data ??` in repository files', () {
+        // Heuristic: every `.data ??` must have an `isFailure` guard within
+        // the preceding 15 lines (the method-local check).
+        const guardWindow = 15;
+        final dataFallback = RegExp(r'\.data\s*\?\?');
+        final violations = <String>[];
+
+        for (final file in repositoryFiles()) {
+          final relative = file.path.replaceAll('$projectRoot/', '');
+          final lines = file.readAsLinesSync();
+          for (var i = 0; i < lines.length; i++) {
+            if (!dataFallback.hasMatch(lines[i])) continue;
+            final start = i - guardWindow < 0 ? 0 : i - guardWindow;
+            final guarded = lines
+                .sublist(start, i + 1)
+                .any((line) => line.contains('isFailure'));
+            if (!guarded) {
+              violations.add('$relative:${i + 1}: ${lines[i].trim()}');
+            }
+          }
+        }
+
+        if (violations.isNotEmpty) {
+          fail('Repository reads collapse a failure into a default '
+              '(${violations.length}). Propagate Result.failure instead:\n'
+              '${violations.join('\n')}');
+        }
+      });
+
+      test('no isFailure branch that returns a default value', () {
+        final maskedDefault = RegExp(
+          r"if\s*\([^)]*\.isFailure\)\s*return\s+"
+          r"(0|0\.0|false|\[\]|const\s*\[\]|null|<[^>]+>\[\])\s*;",
+        );
+        final violations = <String>[];
+
+        for (final file in repositoryFiles()) {
+          final relative = file.path.replaceAll('$projectRoot/', '');
+          final lines = file.readAsLinesSync();
+          for (var i = 0; i < lines.length; i++) {
+            if (maskedDefault.hasMatch(lines[i])) {
+              violations.add('$relative:${i + 1}: ${lines[i].trim()}');
+            }
+          }
+        }
+
+        if (violations.isNotEmpty) {
+          fail('A failed repository read is reported as a successful default '
+              '(${violations.length}). Return the failure instead:\n'
+              '${violations.join('\n')}');
+        }
+      });
+    });
   });
 }

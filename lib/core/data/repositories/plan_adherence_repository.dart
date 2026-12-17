@@ -64,14 +64,21 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
   }
 
   Future<Result<double>> getAverageAdherence(String studentId) async {
-    return Result.capture(() async {
-      final metricsResult = await getByStudent(studentId);
-      if (metricsResult.isFailure) return 0.0;
-      final metrics = metricsResult.data!;
-      if (metrics.isEmpty) return 0.0;
-      return metrics.fold<double>(0.0, (sum, m) => sum + m.adherenceScore) /
-          metrics.length;
-    }, context: 'getAverageAdherence');
+    // A failed read must not be reported as an average of 0.0.
+    final metricsResult = await getByStudent(studentId);
+    if (metricsResult.isFailure) {
+      _logger.w(
+        'Failed to read adherence records for $studentId',
+        metricsResult.error,
+      );
+      return Result.failure(metricsResult.error ?? 'Failed to read adherence');
+    }
+    final metrics = metricsResult.data ?? const <PlanAdherenceModel>[];
+    if (metrics.isEmpty) return Result.success(0.0);
+    return Result.success(
+      metrics.fold<double>(0.0, (sum, m) => sum + m.adherenceScore) /
+          metrics.length,
+    );
   }
 
   Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId,

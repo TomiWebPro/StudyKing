@@ -65,6 +65,17 @@ class _FakeTopicRepository extends TopicRepository {
   // so failure-propagation tests exercise the production code path.
 }
 
+/// Exercises the production getRootTopics path: only the box read is faked,
+/// so a failed read must propagate instead of becoming an empty topic tree.
+class _BoxReadTopicRepository extends TopicRepository {
+  _BoxReadTopicRepository({required this.readResult});
+
+  final Result<List<Topic>> readResult;
+
+  @override
+  Future<Result<List<Topic>>> getAll() async => readResult;
+}
+
 Topic createTestTopic({
   String id = 'topic-1',
   String subjectId = 'subject-1',
@@ -306,6 +317,37 @@ void main() {
         final topics = result.data ?? [];
         expect(topics.length, 2);
         expect(topics.map((t) => t.id), containsAll(['r1', 'r2']));
+      });
+
+      test('propagates a failed box read instead of returning an empty tree',
+          () async {
+        final failing = _BoxReadTopicRepository(
+          readResult: Result.failure('simulated box read failure'),
+        );
+        final result = await failing.getRootTopics();
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('simulated box read failure'));
+      });
+
+      test('returns empty success for an empty box', () async {
+        final empty = _BoxReadTopicRepository(
+          readResult: Result.success(const []),
+        );
+        final result = await empty.getRootTopics();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isEmpty);
+      });
+
+      test('filters roots through the production read path', () async {
+        final boxRepo = _BoxReadTopicRepository(
+          readResult: Result.success([
+            createTestTopic(id: 'root-1'),
+            createTestTopic(id: 'child-1', parentId: 'root-1'),
+          ]),
+        );
+        final result = await boxRepo.getRootTopics();
+        expect(result.isSuccess, isTrue);
+        expect(result.data?.map((t) => t.id), ['root-1']);
       });
     });
 

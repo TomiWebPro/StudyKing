@@ -4,12 +4,20 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/flashcards/data/adapters/flashcard_adapters.dart';
 import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
 
 late String _hivePath;
 int _counter = 0;
+
+/// Exercises the production getDueForReview path with a failing box read.
+class _FailingReadFlashcardRepository extends FlashcardRepository {
+  @override
+  Future<Result<List<Flashcard>>> getAll() async =>
+      Result.failure('simulated box read failure');
+}
 
 Flashcard _card({
   String id = 'fc1',
@@ -98,6 +106,12 @@ void main() {
       expect(result.data!.first.id, 'fc1');
     });
 
+    test('getDueForReview returns empty success for an empty box', () async {
+      final result = await repo.getDueForReview(asOf: DateTime(2026, 8, 1));
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isEmpty);
+    });
+
     test('getDueCount counts due cards for a subject', () async {
       await repo.create(_card(id: 'fc1', subjectId: 'sub1'));
       await repo.create(_card(id: 'fc2', subjectId: 'sub1').copyWith(nextReview: DateTime(2099, 1, 1)));
@@ -152,6 +166,13 @@ void main() {
       final repo = FlashcardRepository();
       final result = await repo.getBySource('s1');
       expect(result.isFailure, isTrue);
+    });
+
+    test('getDueForReview propagates a failed box read (#567)', () async {
+      final repo = _FailingReadFlashcardRepository();
+      final result = await repo.getDueForReview();
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated box read failure'));
     });
   });
 }

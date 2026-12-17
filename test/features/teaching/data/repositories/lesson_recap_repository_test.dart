@@ -56,6 +56,28 @@ class FakeLessonRecapRepository extends LessonRecapRepository {
   }
 }
 
+/// Exercises the production lookup paths with a failing box read.
+class _FailingReadRecapRepository extends LessonRecapRepository {
+  @override
+  Future<Result<List<LessonRecapModel>>> getAll() async =>
+      Result.failure('simulated box read failure');
+}
+
+/// Exercises the production deleteForSession path with a failing delete.
+class _FailingDeleteRecapRepository extends LessonRecapRepository {
+  _FailingDeleteRecapRepository(this._recaps);
+
+  final List<LessonRecapModel> _recaps;
+
+  @override
+  Future<Result<List<LessonRecapModel>>> getAll() async =>
+      Result.success(_recaps);
+
+  @override
+  Future<Result<void>> delete(String key) async =>
+      Result.failure('simulated delete failure');
+}
+
 LessonRecapModel makeRecap({
   String id = 'r1',
   String sessionId = 's1',
@@ -127,6 +149,50 @@ void main() {
       expect(deleted.isSuccess, isTrue);
       final after = await repo.getBySession('sess-X');
       expect(after.data, isNull);
+    });
+
+    test('getBySession propagates a failed box read (#567)', () async {
+      final failing = _FailingReadRecapRepository();
+      final result = await failing.getBySession('sess-1');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated box read failure'));
+    });
+
+    test('getByLesson propagates a failed box read (#567)', () async {
+      final failing = _FailingReadRecapRepository();
+      final result = await failing.getByLesson('lesson-1');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated box read failure'));
+    });
+
+    test('getStudentRecaps propagates a failed box read (#567)', () async {
+      final failing = _FailingReadRecapRepository();
+      final result = await failing.getStudentRecaps('student-1');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated box read failure'));
+    });
+
+    test('deleteForSession propagates a failed read (#333)', () async {
+      final failing = _FailingReadRecapRepository();
+      final result = await failing.deleteForSession('sess-1');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated box read failure'));
+    });
+
+    test('deleteForSession propagates a failed delete (#333)', () async {
+      final failing = _FailingDeleteRecapRepository(
+        [makeRecap(id: 'a', sessionId: 'sess-X')],
+      );
+      final result = await failing.deleteForSession('sess-X');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('simulated delete failure'));
+    });
+
+    test('deleteForSession succeeds when there is nothing to delete',
+        () async {
+      final empty = _FailingDeleteRecapRepository([]);
+      final result = await empty.deleteForSession('sess-none');
+      expect(result.isSuccess, isTrue);
     });
   });
 
