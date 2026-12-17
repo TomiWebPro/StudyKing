@@ -12,6 +12,10 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 class _FakeLlmService extends LlmService {
   final Future<Result<String>> Function()? _onChat;
 
+  /// Number of times [chat] was invoked; lets a test assert that a URL is
+  /// never handed to the text LLM.
+  int chatCalls = 0;
+
   _FakeLlmService({Future<Result<String>> Function()? onChat})
       : _onChat = onChat,
         super(
@@ -33,6 +37,7 @@ class _FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
   }) async {
+    chatCalls++;
     if (_onChat != null) return _onChat();
     return Result.success('transcribed text');
   }
@@ -271,7 +276,8 @@ void main() {
       pipeline.dispose();
     });
 
-    test('falls back to LLM for URL when ASR download fails', () async {
+    test('never hands a URL to the text LLM when ASR cannot handle it',
+        () async {
       final llm = _FakeLlmService(
         onChat: () async => Result.success('url llm transcript'),
       );
@@ -300,7 +306,12 @@ void main() {
         rawContent: 'https://example.com/audio.mp3',
       );
 
-      expect(result.text, 'url llm transcript');
+      // A text LLM cannot transcribe a URL, so it is never prompted with one
+      // (#1633, #2324).
+      expect(result.text, '');
+      expect(result.extractionMethod, 'pipeline_no_handler');
+      expect(result.isError, isTrue);
+      expect(llm.chatCalls, 0);
       pipeline.dispose();
     });
 
@@ -863,7 +874,7 @@ void main() {
       pipeline.dispose();
     });
 
-    test('falls back to extractor for non-audio URL without ASR', () async {
+    test('does not hand a non-audio URL to the text LLM without ASR', () async {
       final llm = _FakeLlmService(
         onChat: () async => Result.success('llm url transcript'),
       );
@@ -893,7 +904,12 @@ void main() {
         rawContent: 'https://example.com/audio.mp3',
       );
 
-      expect(result.text, 'llm url transcript');
+      // A text LLM cannot transcribe a URL, so it is never prompted with one
+      // (#1633, #2324).
+      expect(result.text, '');
+      expect(result.extractionMethod, 'pipeline_no_handler');
+      expect(result.isError, isTrue);
+      expect(llm.chatCalls, 0);
       pipeline.dispose();
     });
 

@@ -3,6 +3,7 @@ import 'dart:io' show File;
 import 'dart:math';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/app_api_config.dart';
+import 'package:studyking/core/utils/http_body_decoding.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'transcription_extractor.dart';
 
@@ -90,7 +91,10 @@ class WhisperApiAsrEngine implements AsrEngine {
       final response = await http.Response.fromStream(streamedResponse);
 
       if (response.statusCode != 200) {
-        _logger.w('Whisper API returned status ${response.statusCode}: ${response.body}');
+        _logger.w(
+          'Whisper API returned status ${response.statusCode}: '
+          '${decodeHttpResponseBody(response)}',
+        );
         return TranscriptionResult(
           text: '',
           extractionMethod: 'whisper_api_error',
@@ -98,7 +102,7 @@ class WhisperApiAsrEngine implements AsrEngine {
         );
       }
 
-      return _parseWhisperResponse(response.body);
+      return _parseWhisperResponse(decodeHttpResponseBody(response));
     } catch (e) {
       _logger.w('Whisper API transcription failed', e);
       return TranscriptionResult(

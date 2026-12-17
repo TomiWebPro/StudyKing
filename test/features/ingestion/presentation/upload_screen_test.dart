@@ -1116,6 +1116,42 @@ void main() {
         expect(pipeline.lastTitle, 'Web Notes');
         expect(pipeline.lastContent, 'https://example.com/article');
       });
+
+      testWidgets('infers video source type for YouTube shorts URLs (#1641)',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Shorts Notes');
+        await tester.pump();
+
+        await enterTextInLastField(
+            tester, 'https://www.youtube.com/shorts/abc123');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // A video URL without an available ASR engine triggers the model
+        // capability warning; proceed anyway to reach the pipeline.
+        expect(find.text('Proceed Anyway'), findsOneWidget);
+        await tester.tap(find.text('Proceed Anyway'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(pipeline.processUploadCalled, isTrue);
+        expect(pipeline.lastSourceType, SourceType.video);
+      });
     });
 
     group('submit failure handling', () {

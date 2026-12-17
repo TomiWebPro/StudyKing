@@ -7,8 +7,10 @@ import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/utils/http_body_decoding.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'youtube_url.dart';
 
 class TranscriptionSegment {
   final String text;
@@ -104,7 +106,7 @@ class TranscriptionExtractor {
   }) async {
     final effectiveUrl = sourceUrl ?? rawContent;
 
-    if (effectiveUrl.contains('youtube.com') || effectiveUrl.contains('youtu.be')) {
+    if (isYoutubeUrl(effectiveUrl)) {
       return _transcribeYouTube(effectiveUrl);
     }
 
@@ -213,12 +215,29 @@ class TranscriptionExtractor {
   }) async {
     final prefix = isVideo ? 'video' : 'audio';
 
-    if (_llmService != null) {
-      return _transcribeWithLlm(url);
+    if (_llmService == null) {
+      return TranscriptionResult(
+        text: '',
+        extractionMethod: '${prefix}_url_no_llm',
+      );
     }
+
+    // A text LLM can neither fetch nor hear a URL, so prompting it with the
+    // bare link only yields a refusal or an invented transcript that would
+    // then be stored as the source text (#1633, #2324). URL media must be
+    // downloaded and sent to ASR by `TranscriptionPipeline`; this extractor
+    // has no URL downloader.
+    _logger.w(
+      'Refusing to hand URL to the text LLM ($url): '
+      'no ASR URL handler in the extractor',
+    );
+
     return TranscriptionResult(
       text: '',
-      extractionMethod: '${prefix}_url_no_llm',
+      extractionMethod: '${prefix}_url_no_asr',
+      errorMessage: 'No transcript available for this URL. A text model '
+          'cannot transcribe audio or video from a link; configure an ASR '
+          'engine so the media can be downloaded and transcribed.',
     );
   }
 
@@ -243,7 +262,7 @@ class TranscriptionExtractor {
 
   Future<TranscriptionResult> _fetchYouTubeTranscript(String url) async {
     try {
-      final videoId = _extractYoutubeVideoId(url);
+      final videoId = extractYoutubeVideoId(url);
       if (videoId == null) {
         return const TranscriptionResult(
           text: '',
@@ -279,21 +298,6 @@ class TranscriptionExtractor {
     }
   }
 
-  String? _extractYoutubeVideoId(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null) return null;
-
-    if (uri.host.contains('youtu.be')) {
-      return uri.pathSegments.isNotEmpty ? uri.pathSegments.first : null;
-    }
-
-    if (uri.host.contains('youtube.com')) {
-      return uri.queryParameters['v'];
-    }
-
-    return null;
-  }
-
   Future<String?> _fetchTranscript(String videoId) async {
     final urls = [
       '${ApiConfig.youtubetranscriptBaseUrl}/?v=$videoId',
@@ -311,27 +315,28 @@ class TranscriptionExtractor {
             )
             .timeout(httpTimeout);
 
-        if (response.statusCode == 200 && response.body.isNotEmpty) {
-          final body = response.body;
-
-          if (body.trim().startsWith('{') || body.trim().startsWith('[')) {
-            try {
-              final decoded = jsonDecode(body);
-              if (decoded is List && decoded.isNotEmpty) {
-                final textParts = decoded
-                    .map((segment) =>
-                        (segment is Map ? segment['text'] : null) as String?)
-                    .where((t) => t != null && t.isNotEmpty)
-                    .join(' ');
-                if (textParts.isNotEmpty) return textParts;
+        if (response.statusCode == 200) {
+          final body = decodeHttpResponseBody(response);
+          if (body.isNotEmpty) {
+            if (body.trim().startsWith('{') || body.trim().startsWith('[')) {
+              try {
+                final decoded = jsonDecode(body);
+                if (decoded is List && decoded.isNotEmpty) {
+                  final textParts = decoded
+                      .map((segment) =>
+                          (segment is Map ? segment['text'] : null) as String?)
+                      .where((t) => t != null && t.isNotEmpty)
+                      .join(' ');
+                  if (textParts.isNotEmpty) return textParts;
+                }
+              } catch (e) {
+                _logger.w('Failed to parse YouTube transcript JSON', e);
               }
-            } catch (e) {
-              _logger.w('Failed to parse YouTube transcript JSON', e);
             }
-          }
 
-          if (!body.trim().startsWith('<') && body.length > 50) {
-            return body;
+            if (!body.trim().startsWith('<') && body.length > 50) {
+              return body;
+            }
           }
         }
       } catch (e) {
@@ -359,7 +364,7 @@ class TranscriptionExtractor {
           .timeout(httpTimeout);
 
       if (response.statusCode == 200) {
-        final body = response.body;
+        final body = decodeHttpResponseBody(response);
         final titleMatch =
             RegExp(r'<title>(.+?)</title>').firstMatch(body);
         final descMatch = RegExp(
