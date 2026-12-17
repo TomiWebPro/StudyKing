@@ -200,6 +200,14 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         return;
       }
       var filteredQuestions = result.data!;
+      final sourceId = widget.args.sourceId;
+      if (sourceId != null && sourceId.isNotEmpty) {
+        // Source practice must serve only questions linked to the selected
+        // source (#637); `sourceId` used to be ignored entirely.
+        filteredQuestions = filteredQuestions
+            .where((q) => q.sourceIds.contains(sourceId))
+            .toList();
+      }
       if (widget.args.topicId != null && widget.args.topicId!.isNotEmpty) {
         filteredQuestions = filteredQuestions.where((q) => q.topicId == widget.args.topicId).toList();
       }

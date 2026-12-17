@@ -9,18 +9,22 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/prerequisite_check_service.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_screen.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/practice/presentation/widgets/spaced_repetition_sheet.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
-import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
+import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
+import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider, sourceRepositoryProvider;
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
@@ -63,7 +67,7 @@ class _FakeSubjectBox {
   void clear() => _storage.clear();
 }
 
-Question _makeQuestion({String id = 'q1', String subjectId = '1', String topicId = 't1'}) {
+Question _makeQuestion({String id = 'q1', String subjectId = '1', String topicId = 't1', List<String> sourceIds = const []}) {
   final now = DateTime.now();
   return Question(
     id: id,
@@ -72,6 +76,7 @@ Question _makeQuestion({String id = 'q1', String subjectId = '1', String topicId
     subjectId: subjectId,
     topicId: topicId,
     markscheme: null,
+    sourceIds: sourceIds,
     createdAt: now,
     updatedAt: now,
   );
@@ -159,6 +164,22 @@ class _FlakyQuestionRepository extends _FakeQuestionRepository {
   @override
   Future<Result<List<Question>>> getAll() async {
     if (++getAllCalls == 1) throw StateError('offline');
+    return super.getAll();
+  }
+}
+
+/// Question repository that succeeds first and fails afterwards, so a
+/// test can verify that a failed reload keeps the last known counts and
+/// surfaces the retry banner instead of pretending the bank is empty
+/// (#1350).
+class _SuccessThenFailingQuestionRepository extends _FakeQuestionRepository {
+  _SuccessThenFailingQuestionRepository(super.questions);
+
+  int getAllCalls = 0;
+
+  @override
+  Future<Result<List<Question>>> getAll() async {
+    if (++getAllCalls > 1) return Result.failure('Question box not open');
     return super.getAll();
   }
 }
@@ -317,6 +338,53 @@ class _FailingSubjectRepo extends SubjectRepository {
   Future<Result<List<Subject>>> getAll() async => Result.failure('Load failed');
 }
 
+class _FakePrerequisiteCheckService extends PrerequisiteCheckService {
+  _FakePrerequisiteCheckService(this.unmetByTopic);
+
+  final Map<String, List<Topic>> unmetByTopic;
+  final List<String> checkedTopicIds = [];
+
+  @override
+  Future<Result<PrerequisiteCheckResult>> checkPrerequisites({
+    required String topicId,
+    required String studentId,
+    double masteryThreshold = 0.8,
+  }) async {
+    checkedTopicIds.add(topicId);
+    final unmet = unmetByTopic[topicId];
+    if (unmet == null || unmet.isEmpty) {
+      return Result.success(const PrerequisiteCheckResult(isReady: true));
+    }
+    return Result.success(
+      PrerequisiteCheckResult(
+        isReady: false,
+        unmetPrerequisiteTopics: unmet,
+      ),
+    );
+  }
+}
+
+class _FakeSourceRepository extends SourceRepository {
+  final List<Source> _sources;
+  _FakeSourceRepository(this._sources);
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<List<Source>>> getAll() async => Result.success(_sources);
+}
+
+Topic _topic(String id, {String subjectId = '1', String? title}) {
+  return Topic(
+    id: id,
+    subjectId: subjectId,
+    title: title ?? 'Topic $id',
+    syllabusText: '',
+    description: '',
+  );
+}
+
 Subject _subject({required String id, required String name, String? code}) {
   return Subject(id: id, name: name, code: code);
 }
@@ -332,6 +400,8 @@ Widget _buildTestApp({
   AttemptRepository? attemptRepo,
   StudyProgressTracker? tracker,
   bool showNoQuestionsBanner = false,
+  PrerequisiteCheckService? prerequisiteService,
+  SourceRepository? sourceRepo,
 }) {
   final dueCounts = srDueCounts ?? <String, int>{};
   final effectiveSrService = srService ?? _FakeSpacedRepetitionService(dueCounts);
@@ -343,6 +413,9 @@ Widget _buildTestApp({
         questionRepo ?? (showNoQuestionsBanner
             ? _FakeQuestionRepository([])
             : _FakeQuestionRepository([_makeQuestion()])),
+      ),
+      sourceRepositoryProvider.overrideWithValue(
+        sourceRepo ?? _FakeSourceRepository(const []),
       ),
       spacedRepetitionServiceProvider.overrideWithValue(effectiveSrService),
       attemptRepositoryProvider.overrideWithValue(attemptRepo ?? _FakeAttemptRepository()),
@@ -356,7 +429,7 @@ Widget _buildTestApp({
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
-      home: const PracticeScreen(),
+      home: PracticeScreen(prerequisiteCheckService: prerequisiteService),
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : const [],
       onGenerateRoute: (settings) {
         if (settings.name == '/practice-session') {
@@ -1757,6 +1830,216 @@ void main() {
 
           expect(tester.takeException(), isNull);
         });
+      });
+    });
+
+    // #1350: a failed read is not an empty bank. Counts keep their last
+    // known values and the existing retry banner appears.
+    group('failure-as-empty (#1350)', () {
+      testWidgets(
+          'question-count read failure keeps counts and shows retry banner',
+          (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        final questionRepo =
+            _SuccessThenFailingQuestionRepository([_makeQuestion()]);
+
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          questionRepo: questionRepo,
+        ));
+        await tester.pumpAndSettle();
+
+        // Initial read succeeded: mode grid, no retry banner.
+        expect(find.text('Could not load practice.'), findsNothing);
+        expect(find.text(_kPracticeModes), findsOneWidget);
+
+        await tester.fling(
+          find
+              .descendant(
+                of: find.byType(RefreshIndicator),
+                matching: find.byType(SingleChildScrollView),
+              )
+              .first,
+          const Offset(0, 400),
+          1000,
+        );
+        await tester.pumpAndSettle();
+
+        // The failed reload kept the previous count (mode grid still
+        // shown) and surfaced the retry banner instead of claiming the
+        // bank is empty.
+        expect(find.text('Could not load practice.'), findsOneWidget);
+        expect(find.text(_kPracticeModes), findsOneWidget);
+        expect(
+          find.textContaining("don't have any practice questions"),
+          findsNothing,
+        );
+      });
+
+      testWidgets(
+          'subject launch read failure shows an error, not no-questions',
+          (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        final observer = TestNavigatorObserver();
+
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          questionRepo: _FailingQuestionRepository(),
+          navigatorObserver: observer,
+        ));
+        await tester.pumpAndSettle();
+
+        final card = find.byType(SubjectPracticeCard);
+        await tester.ensureVisible(card);
+        await tester.tap(card);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('An error occurred. Please try again.'),
+          findsOneWidget,
+        );
+        expect(find.text('No Questions Available'), findsNothing);
+        expect(
+          observer.pushedRoutes
+              .where((route) => route.settings.name == '/practice-session'),
+          isEmpty,
+        );
+      });
+    });
+
+    // #637: Source Practice used to ignore the selected source and serve an
+    // arbitrary set of the whole subject.
+    group('source practice (#637)', () {
+      testWidgets('passes the selected source to the session', (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        final observer = TestNavigatorObserver();
+
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          sourceRepo: _FakeSourceRepository([
+            Source(
+              id: 'src1',
+              title: 'Lecture Notes',
+              type: SourceType.pdf,
+              subjectId: '1',
+            ),
+          ]),
+          questionRepo: _FakeQuestionRepository([
+            _makeQuestion(id: 'q1', sourceIds: ['src1']),
+            _makeQuestion(id: 'q2', sourceIds: ['src2']),
+          ]),
+          navigatorObserver: observer,
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.dragUntilVisible(
+          find.text(_kSourcePractice),
+          find.byType(Scrollable).first,
+          const Offset(0, -200),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_kSourcePractice).first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Lecture Notes'));
+        await tester.pumpAndSettle();
+
+        final sessionPushes = observer.pushedRoutes
+            .where((route) => route.settings.name == '/practice-session')
+            .toList();
+        expect(sessionPushes, hasLength(1));
+        final args =
+            sessionPushes.single.settings.arguments as PracticeSessionArgs;
+        expect(args.sourceId, 'src1');
+        expect(args.subjectId, '1');
+      });
+    });
+
+    // #1196: the prerequisite dialog's primary action must launch practice
+    // for the unmet topics instead of aborting the launch.
+    group('prerequisite gate (#1196)', () {
+      Future<void> openTopicDialog(WidgetTester tester) async {
+        await tester.ensureVisible(find.text('Topic Focus'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Topic Focus'));
+        await tester.pumpAndSettle();
+        // The sheet labels the topic by its id when no display name exists.
+        await tester.tap(find.text('t1'));
+        await tester.pumpAndSettle();
+        expect(find.text('Prerequisites Not Met'), findsOneWidget);
+      }
+
+      testWidgets('Practice Prerequisites launches practice for unmet topics',
+          (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        final observer = TestNavigatorObserver();
+        final prereqService = _FakePrerequisiteCheckService({
+          't1': [_topic('prereq-t')],
+        });
+
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          questionRepo: _FakeQuestionRepository([
+            _makeQuestion(id: 'original-q', topicId: 't1'),
+            _makeQuestion(id: 'prereq-q', topicId: 'prereq-t'),
+          ]),
+          navigatorObserver: observer,
+          scorer: FakeReadinessScorer(),
+          prerequisiteService: prereqService,
+        ));
+        await tester.pumpAndSettle();
+
+        await openTopicDialog(tester);
+        await tester.tap(find.text('Practice Prerequisites'));
+        await tester.pumpAndSettle();
+
+        final sessionPushes = observer.pushedRoutes
+            .where((route) => route.settings.name == '/practice-session')
+            .toList();
+        expect(sessionPushes, hasLength(1));
+        final args =
+            sessionPushes.single.settings.arguments as PracticeSessionArgs;
+        expect(args.orderedQuestionIds, contains('prereq-q'));
+        expect(args.orderedQuestionIds, isNot(contains('original-q')));
+      });
+
+      testWidgets('Continue Anyway proceeds with the requested topic',
+          (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        final observer = TestNavigatorObserver();
+        final prereqService = _FakePrerequisiteCheckService({
+          't1': [_topic('prereq-t')],
+        });
+
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          questionRepo: _FakeQuestionRepository([
+            _makeQuestion(id: 'original-q', topicId: 't1'),
+            _makeQuestion(id: 'prereq-q', topicId: 'prereq-t'),
+          ]),
+          navigatorObserver: observer,
+          scorer: FakeReadinessScorer(),
+          prerequisiteService: prereqService,
+        ));
+        await tester.pumpAndSettle();
+
+        await openTopicDialog(tester);
+        await tester.tap(find.text('Continue Anyway'));
+        await tester.pumpAndSettle();
+
+        final sessionPushes = observer.pushedRoutes
+            .where((route) => route.settings.name == '/practice-session')
+            .toList();
+        expect(sessionPushes, hasLength(1));
+        final args =
+            sessionPushes.single.settings.arguments as PracticeSessionArgs;
+        expect(args.topicId, 't1');
+        expect(args.orderedQuestionIds, contains('original-q'));
       });
     });
   });

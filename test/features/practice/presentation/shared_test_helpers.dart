@@ -255,6 +255,7 @@ Question question({
   required String markschemeText,
   String topicId = 'topic-a',
   List<String> options = const [],
+  List<String> sourceIds = const [],
 }) {
   final now = DateTime.utc(2024, 1, 1);
   return Question(
@@ -265,6 +266,7 @@ Question question({
     topicId: topicId,
     markscheme: Markscheme(questionId: id, correctAnswer: markschemeText),
     options: options,
+    sourceIds: sourceIds,
     createdAt: now,
     updatedAt: now,
   );
@@ -273,6 +275,7 @@ Question question({
 Widget sessionApp({
   required Result<List<Question>> result,
   String? topicId,
+  String? sourceId,
   int? questionCount,
   NavigatorObserver? observer,
   SessionRepository? sessionRepo,
@@ -334,6 +337,7 @@ Widget sessionApp({
                     args: PracticeSessionArgs(
                       subjectId: 'subject-a',
                       topicId: topicId,
+                      sourceId: sourceId,
                       questionCount: questionCount,
                       isSpacedRepetition: isSpacedRepetition,
                       orderedQuestionIds: orderedQuestionIds,
