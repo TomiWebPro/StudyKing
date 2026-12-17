@@ -64,7 +64,7 @@ final preGenerateLessonToolProvider = Provider<PreGenerateLessonTool?>((ref) {
 
 final tutorServiceProvider = Provider<TutorService>((ref) {
   final database = ref.watch(databaseProvider);
-  return TutorService(
+  final service = TutorService(
     database: database,
     llmService: ref.watch(llmServiceProvider),
     masteryService: ref.watch(masteryGraphServiceProvider),
@@ -91,6 +91,11 @@ final tutorServiceProvider = Provider<TutorService>((ref) {
     // picture are evaluated and recorded like text answers (#2099).
     visionInterpretationService: ref.watch(visionInterpretationServiceProvider),
   );
+  // Release the service's TaskReconstructor registration when the provider is
+  // rebuilt (e.g. locale change) or the container is disposed, so a stale
+  // TutorService never keeps reconstructing prep tasks (issue #2214).
+  ref.onDispose(service.dispose);
+  return service;
 });
 
 final lessonRecapRepositoryProvider = Provider<LessonRecapRepository>((ref) {
