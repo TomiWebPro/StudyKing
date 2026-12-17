@@ -26,11 +26,6 @@ The Onboarding feature introduces new users to the app through a multi-page dial
 
 Abstract interface with `HiveOnboardingStorage` (production, uses `HiveBoxNames.settings`) and `InMemoryOnboardingStorage` (testing).
 
-## Key Models
-
-| Model | Purpose |
-|---|---|
-
 ## Workflow
 
 1. **Launch Check:** On app start, `onboardingNeededProvider` checks whether onboarding is required

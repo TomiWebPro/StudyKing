@@ -231,21 +231,26 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                   ),
               ],
             ),
-            const SizedBox(height: 8),
-            // CheckboxListTile already exposes one checkbox node with its
-            // label and checked state; an extra Semantics wrapper would
-            // duplicate the label and add a conflicting button role.
-            CheckboxListTile(
-              value: _dontShowAgain,
-              onChanged: (v) => setState(() => _dontShowAgain = v ?? false),
-              title: Text(
-                l10n.dontShowAgain,
-                style: theme.textTheme.bodySmall,
+            // The opt-out belongs to the final page only, matching
+            // docs/features/onboarding.md (#2166). CheckboxListTile
+            // already exposes one checkbox node with its label and
+            // checked state; an extra Semantics wrapper would duplicate
+            // the label and add a conflicting button role.
+            if (_currentPage == pages.length - 1) ...[
+              const SizedBox(height: 8),
+              CheckboxListTile(
+                value: _dontShowAgain,
+                onChanged: (v) =>
+                    setState(() => _dontShowAgain = v ?? false),
+                title: Text(
+                  l10n.dontShowAgain,
+                  style: theme.textTheme.bodySmall,
+                ),
+                controlAffinity: ListTileControlAffinity.leading,
+                dense: true,
+                contentPadding: EdgeInsets.zero,
               ),
-              controlAffinity: ListTileControlAffinity.leading,
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-            ),
+            ],
           ],
         ),
       ),
