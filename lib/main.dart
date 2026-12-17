@@ -40,7 +40,6 @@ import 'core/services/llm/llm_chat_service.dart'
     show LlmConfiguration, LlmProvider;
 import 'core/services/llm/model_pricing_store.dart';
 import 'core/providers/llm_providers.dart';
-import 'core/providers/ai_config_provider.dart';
 import 'core/services/jev_document_service.dart';
 import 'core/services/secure_api_key_service.dart';
 import 'core/constants/app_constants.dart';
@@ -1318,7 +1317,6 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       if (settings.backupModel.isNotEmpty) {
         ref.read(backupModelProvider.notifier).state = settings.backupModel;
       }
-      markAiConfigReady();
       _providersInited = true;
     } catch (e, stackTrace) {
       _mainLogger.w('Failed to seed AI configuration providers', e, stackTrace);
