@@ -290,7 +290,9 @@ class AppTheme {
             ? _largeSliderOverlayShape
             : _defaultSliderOverlayShape,
         activeTrackColor: colorScheme.primary,
-        inactiveTrackColor: colorScheme.outlineVariant,
+        // outlineVariant is ~1.4:1 (light) / ~2.3:1 (dark) against the
+        // surface; outline reaches >= 3:1 in every theme variant (#1073).
+        inactiveTrackColor: colorScheme.outline,
       ),
       chipTheme: ChipThemeData(
         shape: AppRadius.roundedSm,
