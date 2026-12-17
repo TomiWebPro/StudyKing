@@ -227,6 +227,19 @@ class _SyncIdleExecutor extends IdleExecutor {
   }
 }
 
+/// Real [IdleExecutor] that records whether [dispose] was called, so tests
+/// can prove which owner disposed it while still exercising the real
+/// queue/monitoring behaviour (#840).
+class _DisposeTrackingExecutor extends IdleExecutor {
+  bool disposeCalled = false;
+
+  @override
+  void dispose() {
+    disposeCalled = true;
+    super.dispose();
+  }
+}
+
 /// Capturing fake [IdleExecutor]: records task closures without running
 /// them, so tests can cancel a still-queued job and then fire its queued
 /// closure manually (issue #1900).
@@ -1020,6 +1033,51 @@ void main() {
             realExecutor.queue.any((t) => t.subjectId == 'chemistry'), isTrue);
 
         realExecutor.dispose();
+      });
+    });
+
+    group('dispose ownership (#840)', () {
+      test(
+          'disposing the service does not dispose the shared executor: '
+          'it stays monitoring, keeps listeners and still runs tasks',
+          () async {
+        final sharedExecutor = _DisposeTrackingExecutor();
+        final sharedService = BulkIngestionService(
+          pipeline: pipeline,
+          idleExecutor: sharedExecutor,
+        );
+        await sharedExecutor.startIdleMonitoring(
+          interval: const Duration(seconds: 30),
+        );
+        var notifications = 0;
+        sharedExecutor.addListener(() => notifications++);
+
+        sharedService.dispose();
+
+        expect(sharedExecutor.disposeCalled, isFalse,
+            reason: 'the shared executor is owned by idleExecutorProvider, '
+                'not by BulkIngestionService — disposing the service '
+                '(e.g. on a locale change) must not tear it down');
+        expect(sharedExecutor.isMonitoring, isTrue,
+            reason: 'idle monitoring must survive a service rebuild');
+
+        var ran = false;
+        await sharedExecutor.enqueue('still usable', () async {
+          ran = true;
+        });
+        for (var i = 0; i < 100 && !ran; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(ran, isTrue,
+            reason: 'the shared executor must still execute tasks after '
+                'the bulk service that borrowed it was disposed');
+        expect(notifications, greaterThan(0),
+            reason: 'executor listeners must not be cleared by the service');
+
+        // The owner (provider) disposing it still works.
+        sharedExecutor.dispose();
+        expect(sharedExecutor.disposeCalled, isTrue);
+        expect(sharedExecutor.isMonitoring, isFalse);
       });
     });
   });

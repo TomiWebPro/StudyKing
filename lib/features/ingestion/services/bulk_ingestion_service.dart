@@ -696,7 +696,6 @@ class BulkIngestionService extends ChangeNotifier {
     // when the service is torn down (Vision Next-Term §4.2). Best-effort:
     // no-op when no box is open (e.g. tests). The jobs themselves are NOT
     // cleared - they persist for the next init().
-    //
     // Schedule the final save on the ordered save chain *before* setting
     // `_disposed` (issue #1902): `_persistJobs()` is a no-op once disposed,
     // so calling it after the flag flip silently dropped the flush. The
@@ -704,7 +703,13 @@ class BulkIngestionService extends ChangeNotifier {
     // made just before dispose are captured.
     _saveChain = _saveChain.then((_) => _saveJobsToBox());
     _disposed = true;
-    _idleExecutor.dispose();
+    // NOTE (#840): `_idleExecutor` is the shared executor owned by
+    // `idleExecutorProvider`, which creates and disposes it. This service
+    // is rebuilt whenever the pipeline it watches is rebuilt (e.g. on a
+    // locale change), so disposing the executor here would stop idle
+    // monitoring and clear its listeners while the provider — and every
+    // other prep owner sharing the queue — stays alive. Only the owner
+    // disposes it.
     super.dispose();
   }
 }

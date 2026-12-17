@@ -548,14 +548,19 @@ class _FakeThrowingInitLTM extends LongTermMemory {
 class _FakeStreamingAgent extends LlmAgent {
   final List<String> _chunks;
   final AgentToolCall? _toolCallToReport;
+  final Object? _streamError;
   final List<String> capturedMessages = [];
   final List<String> capturedSystemPrompts = [];
   final List<List<Map<String, String>>> capturedHistories = [];
   int chatStreamCallCount = 0;
 
-  _FakeStreamingAgent(List<String> chunks, {AgentToolCall? toolCallToReport})
-      : _chunks = chunks,
+  _FakeStreamingAgent(
+    List<String> chunks, {
+    AgentToolCall? toolCallToReport,
+    Object? streamError,
+  })  : _chunks = chunks,
         _toolCallToReport = toolCallToReport,
+        _streamError = streamError,
         super(
           loop: AgentLoop(
             llmService: FakeLlmService(),
@@ -591,6 +596,10 @@ class _FakeStreamingAgent extends LlmAgent {
     }
     for (final chunk in _chunks) {
       yield chunk;
+    }
+    final error = _streamError;
+    if (error != null) {
+      throw error;
     }
   }
 }
@@ -658,6 +667,31 @@ void main() {
         expect(history[0].content, equals('Hello'));
         expect(history[1].role, equals(MessageRole.tutor));
         expect(history[1].content, equals('Response chunk two'));
+      });
+
+      test('a stream failure is never persisted as an assistant reply (#2169)',
+          () async {
+        final agent = _FakeStreamingAgent(
+          ['partial '],
+          streamError: StateError('stream boom'),
+        );
+        final service = createMentorService(agent: agent);
+
+        await expectLater(
+          service.chat('Hello').toList(),
+          throwsA(isA<StateError>()),
+        );
+
+        final history = service.memory.getHistory();
+        expect(
+          history.any((m) => m.role == MessageRole.tutor),
+          isFalse,
+          reason: 'the failed turn must not be stored as an assistant reply',
+        );
+        expect(
+          history.any((m) => m.content.contains('An error occurred')),
+          isFalse,
+        );
       });
 
       test('streaming agent does not freeze the UI between chunks', () async {

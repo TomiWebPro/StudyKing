@@ -70,6 +70,11 @@ class FocusPracticeService {
     }
   }
 
+  /// Weak topics are defined once by
+  /// `MasteryStateRepository.weakTopicAccuracyThreshold` (accuracy below
+  /// 70%); this delegates to `MasteryGraphService.getWeakTopics`, which
+  /// proxies that repository filter, so Focus Mode and the mastery
+  /// snapshot agree on the same threshold (#1077).
   Future<Result<List<Question>>> getWeakAreaQuestions({
     required String studentId,
     List<String>? subjectIds,

@@ -1032,6 +1032,32 @@ void main() {
 
         expect(notifier.currentState.error, 'Failed to create roadmap');
       });
+
+      test('returns the created roadmap as a success Result (#2298)', () async {
+        final result = await notifier.createRoadmap(
+          goal: 'Learn Physics',
+          days: 30,
+          l10n: AppLocalizationsEn(),
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNotNull);
+        expect(result.data!.goal, 'Learn Physics');
+      });
+
+      test('returns a failure Result when the roadmap cannot be saved (#2298)',
+          () async {
+        roadmapRepo.setThrowOnSaveRoadmap();
+
+        final result = await notifier.createRoadmap(
+          goal: 'Learn Physics',
+          days: 14,
+          l10n: AppLocalizationsEn(),
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(notifier.currentState.error, 'Failed to create roadmap');
+      });
     });
 
     group('toggleMilestoneCompletion', () {

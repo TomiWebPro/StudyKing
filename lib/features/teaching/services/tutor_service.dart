@@ -534,9 +534,10 @@ class TutorService {
   /// retry [endLesson] instead of losing the lesson outcome or recording it
   /// twice (#1008).
   Future<Result<void>> endLesson() async {
-    if (_currentManager == null) return Result.success(null);
+    final manager = _currentManager;
+    if (manager == null) return Result.success(null);
 
-    final session = _currentManager!.toSession().copyWith(
+    final session = manager.toSession().copyWith(
       lessonId: _currentLessonId,
     );
 
@@ -550,18 +551,25 @@ class TutorService {
       );
       return saveResult;
     }
+    // Mastery/attempt attribution scope: exercises answered after a mid-lesson
+    // syllabus switch belong to the switched syllabus, while the persisted
+    // TutorSession row keeps the original lesson identity (#1651).
+    final attribution = session.copyWith(
+      subjectId: manager.effectiveSubjectId,
+      topicId: manager.effectiveTopicId,
+    );
     final missedQuestionIds = <String>{};
     final recordedPerExercise = await _persistAndRecordExerciseAttempts(
-      session,
+      attribution,
       missedQuestionIds: missedQuestionIds,
     );
     if (!recordedPerExercise) {
       // No per-exercise history (or no recorder wired): fall back to the
       // coarse session-level attempt so topic mastery still moves.
-      await _recordMasteryAttempt(session);
+      await _recordMasteryAttempt(attribution);
     }
     await _markTopicsForPriorityReview(
-      session,
+      attribution,
       missedQuestionIds: missedQuestionIds,
     );
     await _recordLessonActivity(session);
@@ -819,11 +827,18 @@ class TutorService {
     try {
       final existingResult = await _database.sessionRepository.get(_scheduledSessionId!);
       if (existingResult.isSuccess && existingResult.data != null) {
-        final completedSession = existingResult.data!.copyWith(
+        final existing = existingResult.data!;
+        // The lesson is over: its OS reminder must not fire afterwards, and
+        // the engagement scheduler must stop skipping it as "already
+        // reminded". Capture the armed flag before clearing it so the OS
+        // one-shot is cancelled only when it was actually scheduled (#2175).
+        final hadReminder = existing.reminderScheduled;
+        final completedSession = existing.copyWith(
           status: SessionStatus.completed,
           completed: true,
           endTime: session.endTime ?? _clock.now(),
           tutorSessionId: session.id,
+          reminderScheduled: false,
         );
         final completedSaveResult = await _database.sessionRepository
             .save(completedSession.id, completedSession);
@@ -832,6 +847,24 @@ class TutorService {
             'Failed to mark scheduled session ${completedSession.id} completed',
             completedSaveResult.error,
           );
+        }
+        if (hadReminder) {
+          final planner = _plannerService;
+          if (planner == null) {
+            _logger.w(
+              'Cannot cancel OS lesson reminder for ${completedSession.id}: '
+              'no PlannerService is wired',
+            );
+          } else {
+            final cancelResult =
+                await planner.cancelLessonReminderFor(completedSession.id);
+            if (cancelResult.isFailure) {
+              _logger.w(
+                'Failed to cancel OS lesson reminder for ${completedSession.id}',
+                cancelResult.error,
+              );
+            }
+          }
         }
       }
     } catch (e) {

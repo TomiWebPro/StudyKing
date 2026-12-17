@@ -39,6 +39,14 @@ class LlmTask {
   /// portal totals and per-feature breakdowns, which count the children.
   final bool isAggregatedParent;
 
+  /// Identifier of the durable entity that produced (and can re-run) this
+  /// task, e.g. the `IdleTask.id` of the off-period prep job behind a
+  /// background task. [LlmTaskManager.retryTask] hands the task to the
+  /// registered [LlmTaskManager.onRetry] handler, which uses this id to find
+  /// and re-enqueue the original work (#2127). Null when no owner can re-run
+  /// the task, in which case a retry must not create a dead queued record.
+  final String? sourceId;
+
   LlmTask({
     required this.id,
     required this.feature,
@@ -54,6 +62,7 @@ class LlmTask {
     this.taskType,
     this.sessionId,
     this.isAggregatedParent = false,
+    this.sourceId,
   });
 
   Map<String, dynamic> toJson() => {
@@ -70,6 +79,7 @@ class LlmTask {
     'taskType': taskType,
     'sessionId': sessionId,
     'isAggregatedParent': isAggregatedParent,
+    'sourceId': sourceId,
   };
 
   factory LlmTask.fromJson(Map<String, dynamic> json) => LlmTask(
@@ -89,6 +99,7 @@ class LlmTask {
     taskType: json['taskType'] as String?,
     sessionId: json['sessionId'] as String?,
     isAggregatedParent: json['isAggregatedParent'] as bool? ?? false,
+    sourceId: json['sourceId'] as String?,
   );
 
   LlmTask copyWith({
@@ -106,6 +117,7 @@ class LlmTask {
     String? taskType,
     String? sessionId,
     bool? isAggregatedParent,
+    String? sourceId,
   }) {
     return LlmTask(
       id: id ?? this.id,
@@ -122,6 +134,7 @@ class LlmTask {
       taskType: taskType ?? this.taskType,
       sessionId: sessionId ?? this.sessionId,
       isAggregatedParent: isAggregatedParent ?? this.isAggregatedParent,
+      sourceId: sourceId ?? this.sourceId,
     );
   }
 }
@@ -142,14 +155,23 @@ class LlmTaskManager {
   // mutations cannot interleave their clear/put sequences.
   Future<void> _saveChain = Future<void>.value();
 
+  /// [box] is a test seam: production callers leave it null and [init] opens
+  /// the encrypted Hive box, while unit tests inject a hand-written fake.
+  LlmTaskManager({@visibleForTesting Box<dynamic>? box}) : _box = box;
+
   List<LlmTask> get tasks => List.unmodifiable(_tasks);
 
   List<LlmTask> get activeTasks =>
       _tasks.where((t) => t.status == LlmTaskStatus.running || t.status == LlmTaskStatus.queued).toList();
 
   Future<void> init() async {
-    _box = await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
-    _loadFromBox();
+    _box ??= await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
+    final reconciled = _loadFromBox();
+    if (reconciled) {
+      // Persist the reconciliation so a second restart does not reload the
+      // ghost running/queued tasks (issue #1678).
+      await _saveToBox();
+    }
     // Consumers (e.g. the portal screen) register their listener before
     // this future completes and render once from the initially empty
     // list; notify exactly once so persisted tasks appear on cold start
@@ -157,13 +179,31 @@ class LlmTaskManager {
     _notify();
   }
 
-  void _loadFromBox() {
+  /// Loads persisted tasks and reconciles tasks that were still
+  /// running/queued when the previous process died: nothing can still be
+  /// executing them after a restart, so they become failed with an
+  /// "interrupted by restart" reason instead of staying active forever
+  /// (issue #1678). Returns whether any task was reconciled.
+  bool _loadFromBox() {
     final box = _box;
-    if (box == null || !box.isOpen) return;
+    if (box == null || !box.isOpen) return false;
     _tasks.clear();
     for (final entry in box.values) {
       if (entry is Map) {
         _tasks.add(LlmTask.fromJson(Map<String, dynamic>.from(entry)));
+      }
+    }
+    var reconciled = false;
+    for (var i = 0; i < _tasks.length; i++) {
+      final task = _tasks[i];
+      if (task.status == LlmTaskStatus.running ||
+          task.status == LlmTaskStatus.queued) {
+        _tasks[i] = task.copyWith(
+          status: LlmTaskStatus.failed,
+          endTime: DateTime.now(),
+          error: 'Interrupted by app restart',
+        );
+        reconciled = true;
       }
     }
     if (_tasks.isNotEmpty) {
@@ -173,18 +213,25 @@ class LlmTaskManager {
       }).fold(0, (a, b) => a > b ? a : b);
       _counter = maxId;
     }
+    return reconciled;
   }
 
   Future<void> _saveToBox() async {
     final box = _box;
     if (box == null || !box.isOpen) return;
+    // Snapshot the live list BEFORE the first await (issue #2170): a
+    // concurrent createTask/prune mutating _tasks mid-loop would shift
+    // indexes under the iterator, skipping tasks or reading past the end
+    // and abandoning the rest of the save. Later mutations schedule their
+    // own save, so writing this snapshot never loses state permanently.
+    final snapshot = List<LlmTask>.of(_tasks);
     try {
       // The clear must fully complete before the puts start. Firing
       // both unawaited lets Hive's async keystore updates interleave,
       // which nondeterministically either drops the just-written
       // tasks or leaves stale ones behind for the next init().
       await box.clear();
-      for (final task in _tasks) {
+      for (final task in snapshot) {
         await box.put(task.id, task.toJson());
       }
     } catch (e) {
@@ -209,6 +256,7 @@ class LlmTaskManager {
     String? description,
     String? taskType,
     String? sessionId,
+    String? sourceId,
   }) {
     final id = 'task_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
     _tasks.add(LlmTask(
@@ -218,6 +266,7 @@ class LlmTaskManager {
       startTime: DateTime.now(),
       description: description,
       taskType: taskType,
+      sourceId: sourceId,
       // Default to the ambient prep attribution id when the caller passes
       // none: per-call tasks created inside an idle-prep run inherit the
       // run's id so the executor can tell its own children apart from
@@ -402,6 +451,15 @@ class LlmTaskManager {
     return completer;
   }
 
+  /// Retries the work behind a failed [LlmTask] by handing it to the
+  /// [onRetry] handler registered by the service that produced it (e.g. the
+  /// app-wide [IdleExecutor] re-enqueues the prep job named by
+  /// [LlmTask.sourceId]).
+  ///
+  /// Never creates a task itself: a fresh `queued` [LlmTask] with no owner to
+  /// start it is a dead record that accumulates as phantom "active" work
+  /// while the original failure stays (#2127). When no handler is
+  /// registered, the retry is refused and `''` is returned.
   String retryTask(String taskId) {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
     if (idx == -1) {
@@ -409,14 +467,26 @@ class LlmTaskManager {
       return '';
     }
     final oldTask = _tasks[idx];
-    return createTask(
-      feature: oldTask.feature,
-      modelId: oldTask.modelId,
-      description: oldTask.description,
-      taskType: oldTask.taskType,
-      sessionId: oldTask.sessionId,
-    );
+    final handler = onRetry;
+    if (handler == null) {
+      _logger.w(
+        'retryTask called for $taskId but no retry handler is registered; '
+        'refusing to create an unowned queued task',
+      );
+      return '';
+    }
+    handler(oldTask);
+    return '';
   }
+
+  /// Optional handler registered by the service that produced the work,
+  /// invoked by [retryTask] with the failed task. Null means nothing can
+  /// re-run the work, so retries are refused (and the portal hides the
+  /// Retry affordance via [canRetry]) instead of queueing a dead task.
+  void Function(LlmTask task)? onRetry;
+
+  /// Whether a [retryTask] handler is registered.
+  bool get canRetry => onRetry != null;
 
   void Function(String feature, String error)? onTaskFailed;
 
