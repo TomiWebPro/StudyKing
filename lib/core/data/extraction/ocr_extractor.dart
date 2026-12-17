@@ -2,8 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data' show BytesBuilder, Uint8List;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/data/extraction/llm_ocr_engine.dart';
+import 'package:studyking/core/data/extraction/locale_capabilities.dart';
 import 'package:studyking/core/data/extraction/ml_kit_ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -75,9 +77,14 @@ class OcrExtractor {
     OcrEngine? llmEngine,
     double lowConfidenceThreshold = 0.6,
     http.Client? httpClient,
+    http.Client Function()? httpClientFactory,
     OcrHostResolver? hostResolver,
   }) : _hostResolver = hostResolver ?? ((host) => InternetAddress.lookup(host)),
-       _mlKitEngine = mlKitEngine ?? MlKitOcrEngine(),
+       // Resolve the on-device script from the locale instead of keeping an
+       // English-only default (#1516).
+       _mlKitEngine =
+           mlKitEngine ??
+           MlKitOcrEngine(script: ocrScriptForLocale(localeName)),
        _llmEngine =
            llmEngine ??
            LlmOcrEngine(
@@ -86,7 +93,10 @@ class OcrExtractor {
              localeName: localeName,
            ),
        _lowConfidenceThreshold = lowConfidenceThreshold,
-       _httpClient = httpClient ?? http.Client(),
+       // [httpClientFactory] is only consulted when no client is injected;
+       // the extractor then owns the created client and closes it in
+       // [dispose] (#1603).
+       _httpClient = httpClient ?? (httpClientFactory ?? http.Client.new)(),
        _ownsClient = httpClient == null {
     if (modelId.isEmpty && mode != OcrMode.fast) {
       _logger.w(
@@ -102,10 +112,21 @@ class OcrExtractor {
     if (_ownsClient) _httpClient.close();
   }
 
+  /// The on-device engine, exposed so tests can assert the locale-derived
+  /// script is actually wired into the default engine (#1516).
+  @visibleForTesting
+  OcrEngine get mlKitEngine => _mlKitEngine;
+
+  /// Engines to try, in order.
+  ///
+  /// Fast mode lists the LLM as a last resort so platforms without ML Kit
+  /// (desktop/web) can still OCR, but [extractText] only escalates to it when
+  /// the on-device engine *fails* - never for blank or low-confidence text -
+  /// so fast mode stays cheap (#1515).
   List<OcrEngine> get _orderedEngines {
     switch (mode) {
       case OcrMode.fast:
-        return [_mlKitEngine];
+        return [_mlKitEngine, _llmEngine];
       case OcrMode.accurate:
         return [_llmEngine];
       case OcrMode.hybrid:
@@ -147,11 +168,18 @@ class OcrExtractor {
       anyEngineSucceeded = true;
 
       final data = result.data!;
-      if (!data.hasText) continue;
+      if (!data.hasText) {
+        // Fast mode never escalates after a successful on-device call: there
+        // the LLM is a fallback for unavailability, not for blank scans.
+        if (mode == OcrMode.fast && i == 0) break;
+        continue;
+      }
 
-      final extractionMethod = engines.length == 1
-          ? engine.name
-          : (i == 0 ? '${engine.name}_primary' : '${engine.name}_fallback');
+      final extractionMethod = i == 0
+          ? (mode == OcrMode.hybrid
+                ? '${engine.name}_primary'
+                : engine.name)
+          : '${engine.name}_fallback';
 
       // Hybrid mode: when the on-device engine produced low-confidence text,
       // attempt the next (LLM) engine and keep whichever result is produced.

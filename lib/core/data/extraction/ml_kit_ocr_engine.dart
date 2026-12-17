@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -14,6 +14,10 @@ import 'package:studyking/core/utils/logger.dart';
 /// can fall back to the LLM engine.
 class MlKitOcrEngine implements OcrEngine {
   static final Logger _logger = const Logger('MlKitOcrEngine');
+
+  /// Distinguishes temp files written within the same microsecond so
+  /// concurrent OCR calls can never overwrite or leak each other's image.
+  static int _tempFileSequence = 0;
 
   final TextRecognitionScript script;
 
@@ -37,50 +41,9 @@ class MlKitOcrEngine implements OcrEngine {
 
     final recognizer = TextRecognizer(script: script);
     try {
-      final inputImage = await _toInputImage(input);
-      final recognized = await recognizer.processImage(inputImage);
-
-      final segments = <OcrSegment>[];
-      var confidenceSum = 0.0;
-      var confidenceCount = 0;
-
-      for (final block in recognized.blocks) {
-        for (final line in block.lines) {
-          final conf = line.confidence;
-          if (conf != null) {
-            confidenceSum += conf;
-            confidenceCount++;
-            segments.add(OcrSegment(line.text, conf));
-          } else {
-            // ML Kit occasionally omits confidence; treat the line as
-            // fully confident rather than discarding recognized text.
-            segments.add(OcrSegment(line.text, 1.0));
-          }
-        }
-      }
-
-      final text = recognized.text;
-      if (text.trim().isEmpty) {
-        return Result.success(
-          OcrEngineResult(
-            text: '',
-            confidence: null,
-            segments: const [],
-            engineName: name,
-          ),
-        );
-      }
-
-      final overall =
-          confidenceCount > 0 ? confidenceSum / confidenceCount : null;
-
-      return Result.success(
-        OcrEngineResult(
-          text: text,
-          confidence: overall,
-          segments: segments,
-          engineName: name,
-        ),
+      return await withInputImage(
+        input,
+        (inputImage) => _recognizeImage(recognizer, inputImage),
       );
     } catch (e) {
       _logger.w('ML Kit OCR failed: $e');
@@ -94,16 +57,93 @@ class MlKitOcrEngine implements OcrEngine {
     }
   }
 
-  Future<InputImage> _toInputImage(OcrImageInput input) async {
+  /// Materializes [input] as an [InputImage], runs [run] on it, and deletes
+  /// any temporary image file afterwards - including when [run] throws - so a
+  /// bytes-only OCR call never leaves a file behind (#2320). A file path
+  /// supplied by the caller is never deleted: the caller owns it.
+  @visibleForTesting
+  Future<T> withInputImage<T>(
+    OcrImageInput input,
+    Future<T> Function(InputImage inputImage) run,
+  ) async {
+    final (inputImage, tempFilePath) = await _toInputImage(input);
+    try {
+      return await run(inputImage);
+    } finally {
+      if (tempFilePath != null) {
+        try {
+          await File(tempFilePath).delete();
+        } catch (e) {
+          _logger.w('Failed to delete OCR temp image $tempFilePath: $e');
+        }
+      }
+    }
+  }
+
+  Future<Result<OcrEngineResult>> _recognizeImage(
+    TextRecognizer recognizer,
+    InputImage inputImage,
+  ) async {
+    final recognized = await recognizer.processImage(inputImage);
+
+    final segments = <OcrSegment>[];
+    var confidenceSum = 0.0;
+    var confidenceCount = 0;
+
+    for (final block in recognized.blocks) {
+      for (final line in block.lines) {
+        final conf = line.confidence;
+        if (conf != null) {
+          confidenceSum += conf;
+          confidenceCount++;
+          segments.add(OcrSegment(line.text, conf));
+        } else {
+          // ML Kit occasionally omits confidence; treat the line as
+          // fully confident rather than discarding recognized text.
+          segments.add(OcrSegment(line.text, 1.0));
+        }
+      }
+    }
+
+    final text = recognized.text;
+    if (text.trim().isEmpty) {
+      return Result.success(
+        OcrEngineResult(
+          text: '',
+          confidence: null,
+          segments: const [],
+          engineName: name,
+        ),
+      );
+    }
+
+    final overall = confidenceCount > 0 ? confidenceSum / confidenceCount : null;
+
+    return Result.success(
+      OcrEngineResult(
+        text: text,
+        confidence: overall,
+        segments: segments,
+        engineName: name,
+      ),
+    );
+  }
+
+  /// Materializes [input] into an [InputImage] plus, for bytes-only inputs,
+  /// the path of the temporary file that must be deleted once the image has
+  /// been processed. Returns a null path when the caller supplied the file.
+  Future<(InputImage, String?)> _toInputImage(OcrImageInput input) async {
     if (input.filePath != null) {
-      return InputImage.fromFilePath(input.filePath!);
+      return (InputImage.fromFilePath(input.filePath!), null);
     }
     if (input.bytes != null) {
       final temp = File(
-        '${Directory.systemTemp.path}/ocr_${DateTime.now().microsecondsSinceEpoch}.png',
+        '${Directory.systemTemp.path}/ocr_'
+        '${DateTime.now().microsecondsSinceEpoch}_'
+        '${_tempFileSequence++}.png',
       );
       await temp.writeAsBytes(input.bytes!);
-      return InputImage.fromFilePath(temp.path);
+      return (InputImage.fromFilePath(temp.path), temp.path);
     }
     throw const OcrInputException(
       'No readable image bytes or file path provided',

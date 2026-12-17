@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show selectedModelProvider;
@@ -13,7 +14,7 @@ import 'package:studyking/core/providers/llm_providers.dart'
 import 'package:studyking/core/providers/ocr_provider.dart'
     show ocrModeProvider;
 import 'package:studyking/core/providers/service_providers.dart'
-    show visionInterpretationServiceProvider;
+    show ocrHttpClientFactoryProvider, visionInterpretationServiceProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart'
     show TaskModelConfig;
@@ -88,8 +89,8 @@ void main() {
     });
 
     test(
-        'honors fast OCR mode: interpretImage does not call the LLM engine '
-        'when no on-device engine is available (#1071)', () async {
+        'fast OCR mode falls back to the LLM when on-device is unavailable '
+        '(#1515)', () async {
       final llm = _FakeLlmService('y = 2x');
       final container = ProviderContainer(overrides: [
         llmServiceProvider.overrideWithValue(llm),
@@ -105,13 +106,44 @@ void main() {
       ]);
       final result = await service.interpretImage(pngBytes);
 
-      // Behavioral assertion: fast mode is on-device only, so with ML Kit
-      // unavailable (non-mobile test host) interpretation fails locally
-      // instead of silently falling back to the LLM engine as hybrid did.
-      expect(llm.callCount, 0,
-          reason: 'fast OCR mode must never invoke the LLM engine');
-      expect(llm.lastImageDataUrl, isNull);
-      expect(result.isFailure, isTrue);
+      // Behavioral assertion: on this non-mobile host ML Kit is unavailable,
+      // so fast mode's documented "fall back to the LLM only when the
+      // on-device engine is unavailable" promise must reach the LLM once
+      // (#1515 supersedes the #1071 no-fallback strictness).
+      expect(llm.callCount, 1);
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 'y = 2x');
+    });
+
+    test('closes the OCR http client when the provider rebuilds (#1603)', () {
+      final clients = <_TrackingHttpClient>[];
+      final container = ProviderContainer(overrides: [
+        llmServiceProvider.overrideWithValue(_FakeLlmService('x')),
+        selectedModelProvider.overrideWith((ref) => 'fake-model'),
+        ocrHttpClientFactoryProvider.overrideWithValue(() {
+          final client = _TrackingHttpClient();
+          clients.add(client);
+          return client;
+        }),
+      ]);
+
+      container.read(visionInterpretationServiceProvider);
+      expect(clients, hasLength(1));
+      expect(clients.single.closed, isFalse);
+
+      // A locale/model/llm change rebuilds the provider: the client owned by
+      // the previous extractor must be closed, never orphaned.
+      container.refresh(visionInterpretationServiceProvider);
+      expect(clients, hasLength(2));
+      expect(clients.first.closed, isTrue);
+      expect(clients.last.closed, isFalse);
+
+      // Repeated rebuilds never accumulate open clients.
+      container.refresh(visionInterpretationServiceProvider);
+      expect(clients.where((c) => !c.closed), hasLength(1));
+
+      container.dispose();
+      expect(clients.last.closed, isTrue);
     });
 
     test('reports failure when the vision model returns empty text', () async {
@@ -132,4 +164,20 @@ void main() {
       expect(result.isFailure, isTrue);
     });
   });
+}
+
+/// Hand-written fake [http.BaseClient] recording whether the provider closed
+/// it, so the resource-lifecycle assertion needs no mocking framework.
+class _TrackingHttpClient extends http.BaseClient {
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
+      http.StreamedResponse(Stream<List<int>>.empty(), 200);
+
+  @override
+  void close() {
+    closed = true;
+    super.close();
+  }
 }

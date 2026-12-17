@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show localeProvider;
@@ -26,6 +27,13 @@ final handwritingRecognitionServiceProvider =
   return HandwritingRecognitionService();
 });
 
+/// Creates the HTTP client owned by [visionInterpretationServiceProvider]'s
+/// OCR extractor. Overridable so tests can observe the client lifecycle: a
+/// provider rebuild must close the client it created (#1603).
+final ocrHttpClientFactoryProvider = Provider<http.Client Function()>(
+  (ref) => http.Client.new,
+);
+
 final visionInterpretationServiceProvider =
     Provider<VisionInterpretationService>((ref) {
   final llmService = ref.watch(llmServiceProvider);
@@ -38,14 +46,18 @@ final visionInterpretationServiceProvider =
     preferredModelId: router.resolve(LlmTaskType.transcription),
   );
   final ocrExtractor = OcrExtractor(
-    // Honor the student's OCR mode setting (fast = on-device only) just
+    // Honor the student's OCR mode setting (fast = on-device first) just
     // like the ingestion path does, instead of always defaulting to
     // hybrid and potentially sending the image to the LLM (#1071).
     mode: ref.watch(ocrModeProvider),
     llmService: llmService,
     modelId: modelId,
     localeName: locale.languageCode,
+    httpClientFactory: ref.watch(ocrHttpClientFactoryProvider),
   );
+  // The extractor owns the HTTP client it creates; close it whenever this
+  // provider is rebuilt (llm/locale/model changes) or disposed (#1603).
+  ref.onDispose(ocrExtractor.dispose);
   return VisionInterpretationService(ocrExtractor: ocrExtractor);
 });
 
