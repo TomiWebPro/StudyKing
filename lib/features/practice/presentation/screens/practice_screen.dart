@@ -7,11 +7,9 @@ import 'package:studyking/core/widgets/section_header.dart';
 import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/constants/app_radius.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/handlers.dart';
-import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/providers/service_providers.dart';
@@ -699,9 +697,21 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
       final atRiskQuestionIds = atRiskResult.data!
           .map((s) => s.questionId)
           .toSet();
-      final allQuestionsResult = await _questionRepo.getAll().catchError(
-        (_) => Result.success(<Question>[]),
-      );
+      final allQuestionsResult = await _questionRepo.getAll();
+      if (allQuestionsResult.isFailure) {
+        // getAll() reports box errors as Result.failure (it does not
+        // throw), so without this check a failed read would be
+        // indistinguishable from "no weak-area questions" (#2788).
+        _logger.w(
+          'Failed to load questions for at-risk practice',
+          allQuestionsResult.error,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.errorOccurred)));
+        return;
+      }
       final allQuestions = allQuestionsResult.data ?? [];
       final atRiskQuestions = allQuestions
           .where((q) => atRiskQuestionIds.contains(q.id))
