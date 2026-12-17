@@ -215,7 +215,8 @@ void main() {
         script: List.generate(AgentLoop.maxIterations + 1, (_) => 'TOOL_CALL: record\nARGUMENTS: {}'),
         registryBuilder: () => ToolRegistry()..register(RecordingTool(name: 'record')),
         passVerifier: (r) => r.toolCalls.length == AgentLoop.maxIterations &&
-            r.content.contains('completed the required actions'),
+            r.content.contains('stopped after') &&
+            !r.content.contains('completed the required actions'),
         description: 'Max iterations guard prevents infinite loops',
       ),
       _ScenarioDef(

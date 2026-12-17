@@ -10,6 +10,7 @@ import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class AgentLoop {
   static final Logger _logger = const Logger('AgentLoop');
@@ -33,17 +34,25 @@ class AgentLoop {
   /// synchronous execution for backward compatibility.
   final IdleExecutor? _idleExecutor;
 
+  /// Optional localizations for user-facing failure messages. Callers that
+  /// know the active locale pass the app localizations; when absent (tests,
+  /// background work) English fallbacks are used, following the
+  /// `l10n?.key ?? 'English fallback'` convention in AGENTS.md.
+  final AppLocalizations? _l10n;
+
   AgentLoop({
     required LlmService llmService,
     required String modelId,
     required ToolRegistry toolRegistry,
     LlmTaskManager? taskManager,
     IdleExecutor? idleExecutor,
+    AppLocalizations? l10n,
   })  : _llmService = llmService,
         _modelId = modelId,
         _toolRegistry = toolRegistry,
         _taskManager = taskManager,
-        _idleExecutor = idleExecutor;
+        _idleExecutor = idleExecutor,
+        _l10n = l10n;
 
   /// Read-only access to the tool registry, exposed for tests that need
   /// to assert on the set of registered tools (e.g. dry-run scenario audits).
@@ -87,29 +96,49 @@ class AgentLoop {
     try {
       while (iteration < _maxIterations) {
         iteration++;
-        final result = await _llmService.chat(
-          message: messages.last['content']!,
-          modelId: _modelId,
-          systemPrompt: _buildAgentSystemPrompt(systemPrompt),
-          // The last message is passed as `message` above; chat appends it
-          // after the history entries, so it must NOT also appear in history
-          // or the LLM would receive it twice. Index 0 is the agent system
-          // prompt, which chat also takes separately as `systemPrompt`.
-          history: messages.sublist(1, messages.length - 1),
-          feature: feature,
-          sessionId: sessionId,
-        );
 
-        if (result.isFailure) {
-          _taskManager?.failTask(taskId, result.error!);
-          return AgentResponse(
-            content: 'I encountered an error processing your request.',
-            toolCalls: toolCalls,
-            error: result.error,
+        // One bounded retry when the provider completes with an empty
+        // answer (#1416): an empty/whitespace completion is a failure, never
+        // a successful reply - `AgentResponse(content: '')` used to be
+        // persisted as the assistant's answer by callers.
+        var response = '';
+        for (var attempt = 0; ; attempt++) {
+          final result = await _llmService.chat(
+            message: messages.last['content']!,
+            modelId: _modelId,
+            systemPrompt: _buildAgentSystemPrompt(systemPrompt),
+            // The last message is passed as `message` above; chat appends it
+            // after the history entries, so it must NOT also appear in history
+            // or the LLM would receive it twice. Index 0 is the agent system
+            // prompt, which chat also takes separately as `systemPrompt`.
+            history: messages.sublist(1, messages.length - 1),
+            feature: feature,
+            sessionId: sessionId,
           );
+
+          if (result.isFailure) {
+            _taskManager?.failTask(taskId, result.error!);
+            return AgentResponse(
+              content: 'I encountered an error processing your request.',
+              toolCalls: toolCalls,
+              error: result.error,
+            );
+          }
+
+          response = result.data!;
+          if (response.trim().isNotEmpty) break;
+          if (attempt >= 1) {
+            _logger.w('LLM returned an empty completion twice; failing the turn');
+            _taskManager?.failTask(taskId, _emptyCompletionError);
+            return AgentResponse(
+              content: _errorOccurredMessage,
+              toolCalls: toolCalls,
+              error: _emptyCompletionError,
+            );
+          }
+          _logger.w('LLM returned an empty completion; retrying once');
         }
 
-        final response = result.data!;
         final parsed = _parseResponse(response);
 
         if (parsed == null || parsed.toolName.isEmpty) {
@@ -185,8 +214,10 @@ class AgentLoop {
         toolCalls.last.result = resultStr;
       }
 
-      if (iteration >= _maxIterations && finalContent.isEmpty) {
-        finalContent = 'I completed the required actions. Is there anything else you need help with?';
+      if (iteration >= _maxIterations && finalContent.trim().isEmpty) {
+        // The cap was hit, so the turn did NOT complete: report that
+        // truthfully instead of fabricating a success message (#1416/#397).
+        finalContent = _iterationCapMessage(toolCalls.length);
       }
 
       // Aggregate tokens from LLM-service per-call tasks created during this
@@ -276,68 +307,85 @@ class AgentLoop {
         iteration++;
 
         // ---- Stream one LLM turn, yielding text progressively ----
-        final buffer = StringBuffer();
-        var yieldedCount = 0; // chars of [buffer] already emitted to caller
+        // One bounded retry when the provider completes with an empty
+        // answer (#1416): an empty/whitespace completion is a failure, not a
+        // silent end of the turn.
+        var response = '';
+        var yieldedCount = 0; // chars of the current turn already emitted
+        for (var attempt = 0; ; attempt++) {
+          final buffer = StringBuffer();
+          yieldedCount = 0;
 
-        await for (final chunk in _llmService.chatStream(
-          message: messages.last['content']!,
-          modelId: _modelId,
-          systemPrompt: _buildAgentSystemPrompt(systemPrompt),
-          history: messages.sublist(1, messages.length - 1),
-          feature: feature,
-          sessionId: sessionId,
-        )) {
-          buffer.write(chunk);
-          final current = buffer.toString();
+          await for (final chunk in _llmService.chatStream(
+            message: messages.last['content']!,
+            modelId: _modelId,
+            systemPrompt: _buildAgentSystemPrompt(systemPrompt),
+            history: messages.sublist(1, messages.length - 1),
+            feature: feature,
+            sessionId: sessionId,
+          )) {
+            buffer.write(chunk);
+            final current = buffer.toString();
 
-          // Detect a strict tool-call marker first: line-anchored, outside
-          // fenced/inline code, with an ARGUMENTS object that decodes to a
-          // Map (see [_strictToolCallMatch]). A partial marker may appear
-          // before the tool name and ARGUMENTS arrive, so we hold back any
-          // text from the marker onward to avoid leaking tool-call syntax
-          // to the UI. A TOOL_CALL merely quoted in prose or a code fence
-          // has no strict match here and is streamed as ordinary text.
-          final strict = _strictToolCallMatch(_blankQuotedCode(current));
-          final markerStart = strict.markerStart;
+            // Detect a strict tool-call marker first: line-anchored, outside
+            // fenced/inline code, with an ARGUMENTS object that decodes to a
+            // Map (see [_strictToolCallMatch]). A partial marker may appear
+            // before the tool name and ARGUMENTS arrive, so we hold back any
+            // text from the marker onward to avoid leaking tool-call syntax
+            // to the UI. A TOOL_CALL merely quoted in prose or a code fence
+            // has no strict match here and is streamed as ordinary text.
+            final strict = _strictToolCallMatch(_blankQuotedCode(current));
+            final markerStart = strict.markerStart;
 
-          if (markerStart != null) {
-            // Yield only text before the marker. Clamp: a previous chunk
-            // may have yielded a partial-marker prefix (e.g. "TOOL") that
-            // this chunk completes, leaving yieldedCount past the marker
-            // start. min() keeps the slice safe.
-            final textBeforeMarker = current.substring(0, markerStart);
-            final safeYielded = min(yieldedCount, textBeforeMarker.length);
-            final remaining = textBeforeMarker.substring(safeYielded);
-            if (remaining.isNotEmpty) {
-              yield remaining;
-              finalContent += remaining;
-            }
-            if (strict.parsed != null) {
-              // Complete tool call — break to execute the tool.
-              yieldedCount = current.length;
-              break;
-            }
-            // Partial/invalid tool call (marker seen but ARGUMENTS not yet
-            // a decodable object). Hold text from the marker onward.
-            yieldedCount = markerStart;
-          } else {
-            // No tool call marker — yield the new text, holding back any
-            // trailing slice that could be a split `TOOL_CALL:` prefix so a
-            // partial marker never leaks to the UI (and the next chunk can
-            // complete it without a RangeError).
-            final holdback = _trailingMarkerHoldback(current);
-            final safeEnd = current.length - holdback;
-            final safeYielded = min(yieldedCount, safeEnd);
-            if (safeEnd > safeYielded) {
-              final remaining = current.substring(safeYielded, safeEnd);
-              yield remaining;
-              finalContent += remaining;
-              yieldedCount = safeEnd;
+            if (markerStart != null) {
+              // Yield only text before the marker. Clamp: a previous chunk
+              // may have yielded a partial-marker prefix (e.g. "TOOL") that
+              // this chunk completes, leaving yieldedCount past the marker
+              // start. min() keeps the slice safe.
+              final textBeforeMarker = current.substring(0, markerStart);
+              final safeYielded = min(yieldedCount, textBeforeMarker.length);
+              final remaining = textBeforeMarker.substring(safeYielded);
+              if (remaining.isNotEmpty) {
+                yield remaining;
+                finalContent += remaining;
+              }
+              if (strict.parsed != null) {
+                // Complete tool call — break to execute the tool.
+                yieldedCount = current.length;
+                break;
+              }
+              // Partial/invalid tool call (marker seen but ARGUMENTS not yet
+              // a decodable object). Hold text from the marker onward.
+              yieldedCount = markerStart;
+            } else {
+              // No tool call marker — yield the new text, holding back any
+              // trailing slice that could be a split `TOOL_CALL:` prefix so a
+              // partial marker never leaks to the UI (and the next chunk can
+              // complete it without a RangeError).
+              final holdback = _trailingMarkerHoldback(current);
+              final safeEnd = current.length - holdback;
+              final safeYielded = min(yieldedCount, safeEnd);
+              if (safeEnd > safeYielded) {
+                final remaining = current.substring(safeYielded, safeEnd);
+                yield remaining;
+                finalContent += remaining;
+                yieldedCount = safeEnd;
+              }
             }
           }
+
+          response = buffer.toString();
+          if (response.trim().isNotEmpty) break;
+          if (attempt >= 1) {
+            _logger.w('LLM returned an empty completion twice; failing the turn');
+            // Thrown inside the try block: the catch below fails the task and
+            // rethrows, so callers receive an error event instead of a
+            // silently-ended turn.
+            throw StateError(_emptyCompletionError);
+          }
+          _logger.w('LLM returned an empty completion; retrying once');
         }
 
-        final response = buffer.toString();
         final parsed = _parseResponse(response);
 
         if (parsed == null || parsed.toolName.isEmpty) {
@@ -431,8 +479,10 @@ class AgentLoop {
         messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
       }
 
-      if (iteration >= _maxIterations && finalContent.isEmpty) {
-        finalContent = 'I completed the required actions. Is there anything else you need help with?';
+      if (iteration >= _maxIterations && finalContent.trim().isEmpty) {
+        // The cap was hit, so the turn did NOT complete: report that
+        // truthfully instead of fabricating a success message (#1416/#397).
+        finalContent = _iterationCapMessage(toolCalls.length);
         yield finalContent;
       }
 
@@ -473,6 +523,26 @@ class AgentLoop {
   /// [IdleExecutor] for off-period execution (Vision Next-Term §4.1–§4.2).
   static const String _prepDeferredMessage =
       "I'll prepare this while you're away and have it ready before your next lesson.";
+
+  /// Technical reason recorded (task manager + [AgentResponse.error]) when the
+  /// provider completes with an empty answer twice in a row (#1416).
+  static const String _emptyCompletionError =
+      'The AI provider returned an empty completion.';
+
+  /// Localized user-facing failure message, with the English fallback used
+  /// when no [AppLocalizations] was supplied (AGENTS.md fallback pattern).
+  String get _errorOccurredMessage =>
+      _l10n?.errorOccurred ?? 'An error occurred. Please try again.';
+
+  /// Truthful end-of-turn message when the iteration cap is hit (#1416/#397):
+  /// the loop must never claim a completion it did not observe.
+  String _iterationCapMessage(int toolCallCount) {
+    final calls = toolCallCount == 0
+        ? ''
+        : ' ($toolCallCount tool call${toolCallCount == 1 ? '' : 's'} made)';
+    return 'I stopped after $_maxIterations steps without finishing$calls. '
+        'Ask me to continue if you want me to keep going.';
+  }
 
   /// Encodes a tool result for the model observation.
   ///
