@@ -90,12 +90,75 @@ void main() {
         await SettingsService.saveWellbeingReminder({
           'reminderType': 'bedtime',
           'time': '23:00',
-          'enabled': false,
+          'enabled': true,
         });
 
         final reminders = SettingsService.getWellbeingReminders();
         expect(reminders, hasLength(1));
         expect(reminders.first['time'], '23:00');
+        expect(reminders.first['enabled'], isTrue);
+
+        await box.deleteFromDisk();
+      });
+
+      test('disabling with an empty time keeps the stored time (#2022)',
+          () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.delete('wellbeing_reminders');
+
+        await SettingsService.saveWellbeingReminder({
+          'reminderType': 'bedtime',
+          'time': '22:00',
+          'enabled': true,
+          'note': 'wind down',
+        });
+        await SettingsService.saveWellbeingReminder({
+          'reminderType': 'bedtime',
+          'time': '',
+          'enabled': false,
+        });
+
+        final reminders = SettingsService.getWellbeingReminders();
+        expect(reminders, hasLength(1));
+        expect(reminders.first['time'], '22:00',
+            reason: 'a disable must not destroy the stored time');
+        expect(reminders.first['enabled'], isFalse);
+        expect(reminders.first['note'], 'wind down',
+            reason: 'a disable without a note must keep the stored note');
+
+        // Re-enabling (with the LLM emitting no usable time) can still
+        // restore the original schedule.
+        await SettingsService.saveWellbeingReminder({
+          'reminderType': 'bedtime',
+          'time': '22:00',
+          'enabled': true,
+        });
+        final restored = SettingsService.getWellbeingReminders().first;
+        expect(restored['time'], '22:00');
+        expect(restored['enabled'], isTrue);
+
+        await box.deleteFromDisk();
+      });
+
+      test('disabling with a garbage time keeps the stored time (#2022)',
+          () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.delete('wellbeing_reminders');
+
+        await SettingsService.saveWellbeingReminder({
+          'reminderType': 'break',
+          'time': '15:30',
+          'enabled': true,
+        });
+        await SettingsService.saveWellbeingReminder({
+          'reminderType': 'break',
+          'time': 'off',
+          'enabled': false,
+        });
+
+        final reminders = SettingsService.getWellbeingReminders();
+        expect(reminders, hasLength(1));
+        expect(reminders.first['time'], '15:30');
         expect(reminders.first['enabled'], isFalse);
 
         await box.deleteFromDisk();
