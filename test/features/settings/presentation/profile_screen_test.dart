@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/providers/app_providers.dart' show localeProvider, settingsRepositoryProvider;
+import 'package:studyking/core/providers/app_providers.dart' show localeProvider, settingsRepositoryProvider, notificationServiceProvider;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
 import 'package:studyking/core/services/secure_api_key_service.dart' show SecureApiKeyService;
+import 'package:studyking/core/services/notification_service.dart' show NotificationService;
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -138,8 +139,24 @@ class _FakeSecureApiKeyService extends SecureApiKeyService {
   }
 }
 
+/// Hand-written fake for the OS-notification purge step of delete-account
+/// (#1837): cancelAll lives in the OS, not in Hive, so clearing the boxes
+/// alone would leave reminders armed.
+class _FakeNotificationService extends NotificationService {
+  bool cancelAllCalled = false;
+  bool shouldFail = false;
+
+  @override
+  Future<Result<void>> cancelAll() async {
+    cancelAllCalled = true;
+    if (shouldFail) return Result.failure('Simulated cancel all error');
+    return Result.success(null);
+  }
+}
+
 late _FakeDataBackupService _fakeBackupService;
 late _FakeSecureApiKeyService _fakeSecureApiKeyService;
+late _FakeNotificationService _fakeNotificationService;
 
 Widget buildProfileScreen({
   TestNavigatorObserver? navigatorObserver,
@@ -151,6 +168,7 @@ Widget buildProfileScreen({
       if (repo != null) settingsRepositoryProvider.overrideWithValue(repo),
       dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
       secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
+      notificationServiceProvider.overrideWithValue(_fakeNotificationService),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -186,6 +204,7 @@ Widget buildLocaleAwareProfileScreen({SettingsRepository? repo}) {
       if (repo != null) settingsRepositoryProvider.overrideWithValue(repo),
       dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
       secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
+      notificationServiceProvider.overrideWithValue(_fakeNotificationService),
     ],
     child: Consumer(
       builder: (context, ref, _) {
@@ -215,6 +234,7 @@ void main() {
     fakeRepo = _FakeSettingsRepository();
     _fakeBackupService = _FakeDataBackupService();
     _fakeSecureApiKeyService = _FakeSecureApiKeyService();
+    _fakeNotificationService = _FakeNotificationService();
   });
 
   group('ProfileScreen', () {
@@ -794,7 +814,7 @@ void main() {
         expect(profileResult.data!.name, equals('Cancel Delete Test'));
       });
 
-      testWidgets('confirming delete purges study data, API keys, settings and profile (#763)', (tester) async {
+      testWidgets('confirming delete purges study data, API keys, notifications, settings and profile (#763, #1837)', (tester) async {
         await fakeRepo.saveProfileData(UserProfile(
           id: 'purge-test',
           name: 'Purge Test',
@@ -816,6 +836,8 @@ void main() {
         // Every promised purge step ran, not just the profile clear.
         expect(_fakeBackupService.clearStudyDataCalled, isTrue);
         expect(_fakeSecureApiKeyService.clearAllCalled, isTrue);
+        expect(_fakeNotificationService.cancelAllCalled, isTrue,
+            reason: 'OS-scheduled reminders must be cancelled too (#1837)');
         expect(fakeRepo.clearSettingsCalled, isTrue);
         final profileResult = await fakeRepo.getProfileData();
         expect(profileResult.data!.id, equals('default_profile'),
@@ -824,7 +846,7 @@ void main() {
         await tester.pumpAndSettle();
       });
 
-      testWidgets('failed purge keeps the dialog open and shows an error (#763)', (tester) async {
+      testWidgets('mid-sequence purge failure reports what was deleted and what remains (#1816)', (tester) async {
         _fakeBackupService.shouldFail = true;
         await fakeRepo.saveProfileData(UserProfile(
           id: 'purge-fail-test',
@@ -845,15 +867,82 @@ void main() {
 
         expect(find.textContaining('Are you sure'), findsOneWidget,
             reason: 'dialog stays open on purge failure');
-        expect(find.text('Something went wrong'), findsOneWidget);
-        expect(_fakeSecureApiKeyService.clearAllCalled, isFalse,
-            reason: 'purge stops at the first failing step');
+        // The failure at study data must not stop the later non-identity
+        // steps, and the report must name both sides.
+        expect(
+          find.text(
+            'Partially deleted. Already deleted: notifications, API keys, settings. '
+            'Still present: study data, profile. Retry to delete the rest.',
+          ),
+          findsOneWidget,
+        );
+        expect(_fakeSecureApiKeyService.clearAllCalled, isTrue,
+            reason: 'later steps are still attempted');
         final profileResult = await fakeRepo.getProfileData();
         expect(profileResult.data!.name, equals('Purge Fail Test'),
-            reason: 'profile is untouched when an earlier purge step fails');
+            reason: 'profile is kept until every data step succeeds');
       });
 
-      testWidgets('failing clearProfile shows localized error and keeps dialog open (#858)', (tester) async {
+      testWidgets('failure at the settings step reports deleted data and remaining steps (#1816)', (tester) async {
+        fakeRepo.setFailOnClearSettings(true);
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'settings-fail-test',
+          name: 'Settings Fail Test',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text(
+            'Partially deleted. Already deleted: notifications, study data, API keys. '
+            'Still present: settings, profile. Retry to delete the rest.',
+          ),
+          findsOneWidget,
+        );
+        final profileResult = await fakeRepo.getProfileData();
+        expect(profileResult.data!.name, equals('Settings Fail Test'));
+      });
+
+      testWidgets('cancelAll failure is reported instead of a successful delete (#1837)', (tester) async {
+        _fakeNotificationService.shouldFail = true;
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'notif-fail-test',
+          name: 'Notification Fail Test',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        await tester.dragUntilVisible(find.text('Delete').first, find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Profile deleted successfully'), findsNothing);
+        expect(
+          find.text(
+            'Partially deleted. Already deleted: study data, API keys, settings. '
+            'Still present: notifications, profile. Retry to delete the rest.',
+          ),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets('failing clearProfile reports the remaining profile and keeps dialog open (#858)', (tester) async {
         fakeRepo.setThrowOnClear(true);
         await fakeRepo.saveProfileData(UserProfile(
           id: 'clear-fail-test',
@@ -874,7 +963,13 @@ void main() {
 
         // Localized error feedback (not silent), dialog stays open so the
         // tap does not look like a successful delete.
-        expect(find.text('Something went wrong'), findsOneWidget);
+        expect(
+          find.text(
+            'Partially deleted. Already deleted: notifications, study data, API keys, settings. '
+            'Still present: profile. Retry to delete the rest.',
+          ),
+          findsOneWidget,
+        );
         expect(find.text('Profile deleted successfully'), findsNothing);
         expect(find.textContaining('Are you sure'), findsOneWidget,
             reason: 'dialog stays open on clearProfile failure');
@@ -1463,6 +1558,7 @@ void main() {
               settingsRepositoryProvider.overrideWithValue(fakeRepo),
               dataBackupServiceProvider.overrideWithValue(_fakeBackupService),
               secureApiKeyServiceProvider.overrideWithValue(_fakeSecureApiKeyService),
+              notificationServiceProvider.overrideWithValue(_fakeNotificationService),
             ],
             child: MaterialApp(
               localizationsDelegates: AppLocalizations.localizationsDelegates,

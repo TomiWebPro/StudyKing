@@ -15,6 +15,7 @@ import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -195,6 +196,15 @@ class FakeSecureApiKeyService extends SecureApiKeyService {
 
 class FakeDataBackupService extends DataBackupService {
   bool exportAllDataCalled = false;
+  bool clearStudyDataCalled = false;
+  bool failClearStudyData = false;
+
+  @override
+  Future<Result<void>> clearStudyData() async {
+    clearStudyDataCalled = true;
+    if (failClearStudyData) return Result.failure('Simulated clear study data error');
+    return Result.success(null);
+  }
 
   @override
   Map<String, List<Map<String, dynamic>>> collectAllBoxData() => {};
@@ -285,6 +295,7 @@ Widget buildSettingsScreen({
   LlmUsageMeter? usageMeter,
   SecureApiKeyService? secureApiKeyService,
   DataBackupService? backupService,
+  NotificationService? notificationService,
   bool useThrowingNotifier = false,
   TestNavigatorObserver? navigatorObserver,
   Locale locale = const Locale('en'),
@@ -326,6 +337,8 @@ Widget buildSettingsScreen({
         secureApiKeyServiceProvider.overrideWith((ref) => secureApiKeyService),
       if (backupService != null)
         dataBackupServiceProvider.overrideWith((ref) => backupService),
+      if (notificationService != null)
+        notificationServiceProvider.overrideWith((ref) => notificationService),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -349,6 +362,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   LlmUsageMeter? usageMeter,
   SecureApiKeyService? secureApiKeyService,
   DataBackupService? backupService,
+  NotificationService? notificationService,
   bool useThrowingNotifier = false,
   TestNavigatorObserver? navigatorObserver,
   Locale locale = const Locale('en'),
@@ -366,6 +380,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     usageMeter: usageMeter,
     secureApiKeyService: secureApiKeyService,
     backupService: backupService,
+    notificationService: notificationService,
     useThrowingNotifier: useThrowingNotifier,
     navigatorObserver: navigatorObserver,
     locale: locale,

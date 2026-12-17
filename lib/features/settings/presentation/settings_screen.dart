@@ -58,7 +58,7 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/core/providers/app_providers.dart'
-    show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, engagementSchedulerProvider;
+    show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, engagementSchedulerProvider, notificationServiceProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
@@ -2016,6 +2016,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
     if (result == _SignOutResult.signOutAndClear ||
         result == _SignOutResult.signOutBackupAndClear) {
+      // Scheduled reminders live in the OS, not in Hive: clearing the boxes
+      // alone leaves them armed with titles of deleted lessons (#1837).
+      final notificationsCancelled =
+          await ref.read(notificationServiceProvider).cancelAll();
+      if (!mounted) return;
+      if (notificationsCancelled.isFailure) {
+        _logger.w(
+          'Failed to cancel scheduled notifications on sign out',
+          notificationsCancelled.error,
+        );
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.somethingWentWrong)),
+        );
+        return;
+      }
       final cleared = await ref.read(dataBackupServiceProvider).clearStudyData();
       if (!mounted) return;
       if (cleared.isFailure) {

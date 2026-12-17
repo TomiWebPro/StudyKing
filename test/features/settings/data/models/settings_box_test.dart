@@ -151,4 +151,74 @@ void main() {
     });
   });
 
+  // #2364: a restored/edited map can carry an out-of-range reminder time,
+  // which used to crash the time picker (debug) or be silently normalized
+  // to a different time (release).
+  group('SettingsBox daily reminder time validation', () {
+    late List<String> logs;
+    late void Function(String? message, {int? wrapWidth}) originalDebugPrint;
+
+    setUp(() {
+      logs = [];
+      originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        logs.add(message ?? '');
+      };
+    });
+
+    tearDown(() {
+      debugPrint = originalDebugPrint;
+    });
+
+    test('keeps valid hour and minute', () {
+      final settings = SettingsBox.fromJson({
+        'dailyReminderHour': 23,
+        'dailyReminderMinute': 59,
+      });
+
+      expect(settings.dailyReminderHour, 23);
+      expect(settings.dailyReminderMinute, 59);
+      expect(logs, isEmpty);
+    });
+
+    test('falls back to defaults for hour 25 and minute 60', () {
+      final settings = SettingsBox.fromJson({
+        'dailyReminderHour': 25,
+        'dailyReminderMinute': 60,
+      });
+
+      expect(settings.dailyReminderHour, SettingsBox.defaultDailyReminderHour);
+      expect(settings.dailyReminderMinute, SettingsBox.defaultDailyReminderMinute);
+      expect(logs.any((l) => l.contains('hour 25')), isTrue);
+      expect(logs.any((l) => l.contains('minute 60')), isTrue);
+    });
+
+    test('falls back to defaults for negative values', () {
+      final settings = SettingsBox.fromJson({
+        'dailyReminderHour': -1,
+        'dailyReminderMinute': -5,
+      });
+
+      expect(settings.dailyReminderHour, SettingsBox.defaultDailyReminderHour);
+      expect(settings.dailyReminderMinute, SettingsBox.defaultDailyReminderMinute);
+      expect(logs.any((l) => l.contains('hour -1')), isTrue);
+      expect(logs.any((l) => l.contains('minute -5')), isTrue);
+    });
+
+    test('falls back to defaults for hour 24', () {
+      final settings = SettingsBox.fromJson({'dailyReminderHour': 24});
+
+      expect(settings.dailyReminderHour, SettingsBox.defaultDailyReminderHour);
+      expect(logs.any((l) => l.contains('hour 24')), isTrue);
+    });
+
+    test('uses defaults when the values are absent', () {
+      final settings = SettingsBox.fromJson({});
+
+      expect(settings.dailyReminderHour, SettingsBox.defaultDailyReminderHour);
+      expect(settings.dailyReminderMinute, SettingsBox.defaultDailyReminderMinute);
+      expect(logs, isEmpty);
+    });
+  });
+
 }
