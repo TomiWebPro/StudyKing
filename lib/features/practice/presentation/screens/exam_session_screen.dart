@@ -272,6 +272,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       _pendingSubmit = null;
       _isFinishingExam = false;
       _isFeedbackVisible = false;
+      _currentConfidence = 3;
       _questionStartTime = DateTime.now();
     });
   }
@@ -635,7 +636,12 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                     onAnswerSelected: _onAnswerSelected,
                   ),
                   SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
-                  if (!_isSubmitted)
+                  if (!_isSubmitted) ...[
+                    // Confidence is asked BEFORE the attempt is recorded:
+                    // it feeds the mastery grade, so collecting it after
+                    // submit always recorded the default 3 (#635).
+                    _buildConfidenceSelector(),
+                    SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                     FilledButton(
                       onPressed: _currentAnswer != null && !_isSubmitting
                           ? _submitAnswer
@@ -643,6 +649,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                       style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                       child: Text(l10n.submitAnswer),
                     ),
+                  ],
                     if (_isSubmitted)
                     Column(
                       children: [
@@ -650,8 +657,6 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                           isCorrect: _isCorrect,
                           explanation: question.explanation,
                         ),
-                        SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-                        _buildConfidenceSelector(),
                         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                         PracticeSessionNavButtons(
                           onPrevious: null,
