@@ -34,17 +34,23 @@ class PracticeDataService {
     return Result.success(result.data ?? []);
   }
 
-  Future<Map<String, int>> loadDueCounts(List<Subject> subjects) async {
+  /// Reads the due count of every subject. A failed read is a failure of the
+  /// whole call: storing 0 for it would mask the error and show "nothing due"
+  /// for a subject whose box is closed.
+  Future<Result<Map<String, int>>> loadDueCounts(List<Subject> subjects) async {
     final dueCounts = <String, int>{};
     for (final subject in subjects) {
       final result = await _srService.getSubjectDueCount(subject.id);
-      if (result.isSuccess && result.data != null) {
-        dueCounts[subject.id] = result.data!;
-      } else {
-        dueCounts[subject.id] = 0;
+      if (result.isFailure || result.data == null) {
+        _logger.w(
+            'Failed to read due count for subject ${subject.id}', result.error);
+        return Result.failure(
+          result.error ?? 'Failed to read due count for subject ${subject.id}',
+        );
       }
+      dueCounts[subject.id] = result.data!;
     }
-    return dueCounts;
+    return Result.success(dueCounts);
   }
 
   Future<Map<String, String>> loadTopicsWithNames(QuestionRepository questionRepo) async {

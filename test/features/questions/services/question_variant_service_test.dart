@@ -16,6 +16,7 @@ class FakeQuestionRepository extends QuestionRepository {
   final Map<String, Question> store = {};
   final List<Question> created = [];
   final List<String> savedSourceIds = [];
+  final List<String> deletedIds = [];
 
   FakeQuestionRepository() : super();
 
@@ -23,6 +24,13 @@ class FakeQuestionRepository extends QuestionRepository {
   Future<Result<void>> create(Question question) async {
     store[question.id] = question;
     created.add(question);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> delete(String key) async {
+    store.remove(key);
+    deletedIds.add(key);
     return Result.success(null);
   }
 
@@ -574,6 +582,29 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(result.error, contains('Source save failed'));
+    });
+
+    test('rolls back persisted variants when the source save fails',
+        () async {
+      final repo = FailingSourceSaveRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(validVariantJson)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result =
+          await service.generateVariants(buildSourceQuestion(), count: 2);
+
+      expect(result.isFailure, isTrue);
+      // No variant may survive unlinked from the source question: every
+      // created row is deleted again and the store holds no orphans.
+      expect(repo.created, isNotEmpty);
+      expect(repo.deletedIds, unorderedEquals(repo.created.map((q) => q.id)));
+      expect(repo.store, isEmpty);
     });
 
     test('updates the source link exactly once per generation', () async {

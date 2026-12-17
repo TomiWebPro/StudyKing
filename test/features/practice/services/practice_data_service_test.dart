@@ -27,14 +27,20 @@ class _FakeQuestionRepository extends QuestionRepository {
 
 class _FakeSpacedRepetitionService extends SpacedRepetitionService {
   final Map<String, int> _dueCounts;
+  final Set<String> failingSubjectIds;
 
-  _FakeSpacedRepetitionService(this._dueCounts) : super(
-    questionRepo: QuestionRepository(),
-    attemptRepo: AttemptRepository(),
-  );
+  _FakeSpacedRepetitionService(this._dueCounts,
+      {this.failingSubjectIds = const {}})
+      : super(
+          questionRepo: QuestionRepository(),
+          attemptRepo: AttemptRepository(),
+        );
 
   @override
   Future<Result<int>> getSubjectDueCount(String subjectId) async {
+    if (failingSubjectIds.contains(subjectId)) {
+      return Result.failure('box closed');
+    }
     return Result.success(_dueCounts[subjectId] ?? 0);
   }
 }
@@ -86,12 +92,17 @@ void main() {
         studentIdService: FakeStudentIdService(),
       );
       final dueCounts = await service.loadDueCounts(subjects);
-      expect(dueCounts['subj-1'], 5);
-      expect(dueCounts['subj-2'], 3);
+      expect(dueCounts.isSuccess, isTrue);
+      expect(dueCounts.data!['subj-1'], 5);
+      expect(dueCounts.data!['subj-2'], 3);
     });
 
-    test('loadDueCounts defaults to 0 on failure', () async {
-      final srService = _FakeSpacedRepetitionService({'subj-1': 5});
+    test('loadDueCounts returns failure instead of masking a failed read as 0',
+        () async {
+      final srService = _FakeSpacedRepetitionService(
+        {'subj-1': 5},
+        failingSubjectIds: {'missing'},
+      );
       final subjects = [Subject(id: 'missing', name: 'Unknown')];
 
       final service = PracticeDataService(
@@ -101,7 +112,8 @@ void main() {
         studentIdService: FakeStudentIdService(),
       );
       final dueCounts = await service.loadDueCounts(subjects);
-      expect(dueCounts['missing'], 0);
+      expect(dueCounts.isFailure, isTrue);
+      expect(dueCounts.error, contains('box closed'));
     });
 
     test('loadTopicsWithNames extracts unique topic id->name mapping', () async {
@@ -356,7 +368,8 @@ void main() {
       studentIdService: FakeStudentIdService(),
     );
     final dueCounts = await service.loadDueCounts([]);
-    expect(dueCounts, isEmpty);
+    expect(dueCounts.isSuccess, isTrue);
+    expect(dueCounts.data, isEmpty);
   });
 
   test('loadWeakAreaQuestions returns empty when getWeakTopics returns empty list',

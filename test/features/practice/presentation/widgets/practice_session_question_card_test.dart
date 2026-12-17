@@ -525,6 +525,47 @@ void main() {
       expect(captured, equals(''));
     });
 
+    testWidgets('canvas question restores the stored answer and submitted state', (tester) async {
+      const storedAnswer =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.canvas),
+          currentAnswer: storedAnswer,
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final canvas = tester.widget<CanvasDrawingWidget>(
+        find.byType(CanvasDrawingWidget),
+      );
+      expect(canvas.initialDrawing, storedAnswer);
+      expect(canvas.isSubmitted, isTrue);
+    });
+
+    testWidgets('graph question restores the stored answer and submitted state', (tester) async {
+      const storedAnswer = '[[{"x":10,"y":20}]]';
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.graphDrawing),
+          currentAnswer: storedAnswer,
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final graph = tester.widget<GraphDrawingWidget>(
+        find.byType(GraphDrawingWidget),
+      );
+      expect(graph.initialDrawing, storedAnswer);
+      expect(graph.isSubmitted, isTrue);
+    });
+
     testWidgets('renders step by step input', (tester) async {
       await tester.pumpWidget(buildApp(
         PracticeSessionQuestionCard(

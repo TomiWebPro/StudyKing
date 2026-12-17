@@ -606,6 +606,46 @@ void main() {
       expect(second.first.topicMastery?.readinessScore, 0.9);
       expect(second.first.score, closeTo(firstScore, 1e-9));
     });
+
+    test('skips scoring when mastery init fails and no snapshot exists',
+        () async {
+      final mastery = _FakeMasteryGraphService()..failInit = true;
+      final scorer = ReadinessScorer(
+        masteryService: mastery,
+        studentIdService: _FakeStudentIdService('s1'),
+      );
+
+      final result = await scorer.scoreQuestions([_createQ(id: 'q1')]);
+
+      // Scoring from empty maps with default urgency/readiness would mask the
+      // failure; skipping surfaces it instead (empty result, logged).
+      expect(result, isEmpty);
+    });
+
+    test('skips scoring when the first mastery read fails', () async {
+      final mastery = _FakeMasteryGraphService()..failAllMastery = true;
+      final scorer = ReadinessScorer(
+        masteryService: mastery,
+        studentIdService: _FakeStudentIdService('s1'),
+      );
+
+      final result = await scorer.scoreQuestions([_createQ(id: 'q1')]);
+
+      expect(result, isEmpty);
+    });
+
+    test('topicReadiness returns empty when mastery data is unavailable',
+        () async {
+      final mastery = _FakeMasteryGraphService()..failAllMastery = true;
+      final scorer = ReadinessScorer(
+        masteryService: mastery,
+        studentIdService: _FakeStudentIdService('s1'),
+      );
+
+      final readiness = await scorer.topicReadiness();
+
+      expect(readiness, isEmpty);
+    });
   });
 }
 
@@ -613,6 +653,7 @@ class _FakeMasteryGraphService extends MasteryGraphService {
   List<MasteryState> allMastery;
   List<QuestionMasteryState> allQuestionMastery;
   bool failAllMastery = false;
+  bool failInit = false;
   int initCalls = 0;
 
   _FakeMasteryGraphService({
@@ -623,6 +664,7 @@ class _FakeMasteryGraphService extends MasteryGraphService {
   @override
   Future<Result<void>> init() async {
     initCalls++;
+    if (failInit) return Result.failure('box not open');
     return Result.success(null);
   }
 
