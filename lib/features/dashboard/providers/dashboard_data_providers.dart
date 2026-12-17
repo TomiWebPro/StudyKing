@@ -381,7 +381,6 @@ final dashboardMasteryRemainingLessonsProvider =
   try {
     final masteryService = ref.watch(masteryGraphServiceProvider);
     final srService = ref.watch(spacedRepetitionServiceProvider);
-    final topicRepo = ref.watch(topicRepositoryProvider);
 
     final masteryResult = await masteryService.getAllTopicMastery(studentId);
     final states =
@@ -396,25 +395,32 @@ final dashboardMasteryRemainingLessonsProvider =
           (duePerTopic[question.topicId] ?? 0) + 1;
     }
 
+    // Scope syllabus coverage to the student's own plan goals (#2550):
+    // counting every topic in the box inflated remaining lessons with
+    // unrelated subjects, child/orphan topics and other students' imports.
+    // The breakdown provider is the dashboard's single plan-scoped view.
+    var syllabusTopicIds = <String>{};
+    try {
+      final breakdown = await ref
+          .watch(dashboardSyllabusBreakdownProvider(studentId).future);
+      syllabusTopicIds = {
+        for (final syllabus in breakdown) ...syllabus.topicIds,
+      };
+    } catch (e) {
+      _dashboardLogger.w('Failed to load syllabus coverage topics', e);
+    }
+
     final inputs = states
+        .where((s) => syllabusTopicIds.contains(s.topicId))
         .map((s) => RemainingLessonsTopicInput.fromMasteryState(
               s,
               dueQuestionCount: duePerTopic[s.topicId] ?? 0,
             ))
         .toList();
 
-    int totalTopics = 0;
-    try {
-      await topicRepo.init();
-      final allTopics = await topicRepo.getAll();
-      totalTopics = allTopics.data?.length ?? 0;
-    } catch (e) {
-      _dashboardLogger.w('Failed to load topic count for coverage', e);
-    }
-
     final estimateResult = MasteryRemainingLessonsEstimator.estimateForSubject(
       inputs,
-      syllabusTopicCount: totalTopics,
+      syllabusTopicCount: syllabusTopicIds.length,
     );
     if (estimateResult.isFailure) {
       _dashboardLogger.w(

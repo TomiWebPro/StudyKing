@@ -949,34 +949,117 @@ void main() {
     });
 
     group('getNextStudyTopics', () {
-      test('returns topics with limit', () async {
-        final result = await service.getNextStudyTopics('student1', limit: 3);
+      PlannedTopic plannedTopic(String id, double priority) => PlannedTopic(
+            topicId: id,
+            topicTitle: 'Topic $id',
+            priority: priority,
+            reason: 'reason',
+            readinessScore: 0.5,
+            reviewUrgency: 0.3,
+            estimatedQuestions: 5,
+            estimatedMinutes: 15,
+            reasons: const [],
+          );
 
-        expect(result.isSuccess, isTrue);
-        expect(result.data!.length, lessThanOrEqualTo(3));
-      });
+      PersonalLearningPlan planWithTopics(List<PlannedTopic> topics) {
+        return PersonalLearningPlan(
+          studentId: 'student1',
+          generatedAt: DateTime(2026, 1, 1),
+          dailyPlans: [
+            DailyPlan(
+              date: DateTime(2026, 1, 1),
+              dayNumber: 1,
+              priorityTopics: topics,
+              reviewQuestionIds: const [],
+              stretchGoalQuestionIds: const [],
+              targetQuestions: 10,
+              targetMinutes: 30,
+              focus: 'Study',
+            ),
+          ],
+          summary: PlanSummary(
+            totalQuestions: 10,
+            totalMinutes: 30,
+            newTopics: topics.length,
+            reviewTopics: 0,
+            estimatedCoverage: 0.5,
+            focusAreas: const [],
+          ),
+          recommendations: const [],
+          planDurationDays: 1,
+        );
+      }
 
-      test('returns topics sorted by priority', () async {
-        final result = await service.getNextStudyTopics('student1', limit: 5);
-
-        expect(result.isSuccess, isTrue);
-        if (result.data!.length > 1) {
-          for (var i = 0; i < result.data!.length - 1; i++) {
-            expect(result.data![i].priority, greaterThanOrEqualTo(result.data![i + 1].priority));
-          }
-        }
-      });
-
-      test('returns failure on error', () async {
-        final failingRepo = _FailingMasteryGraphRepository();
-        final failingService = PersonalLearningPlanService(
-          masteryService: FakeMasteryGraphService(failingRepo),
-          repository: failingRepo,
+      PersonalLearningPlanService queryService(_FakePlanRepository planRepo) {
+        return PersonalLearningPlanService(
+          masteryService: FakeMasteryGraphService(mockRepo),
+          repository: mockRepo,
           topicRepository: mockTopicRepo,
+          planRepository: planRepo,
           l10n: AppLocalizationsEn(),
         );
+      }
 
-        final result = await failingService.getNextStudyTopics('student1');
+      test('returns topics from the stored plan without writing to it',
+          () async {
+        final planRepo = _FakePlanRepository();
+        final plan = planWithTopics([
+          plannedTopic('t1', 0.9),
+          plannedTopic('t2', 0.5),
+        ]);
+        await planRepo.savePlan(plan);
+        final savesBefore = planRepo.saveCallCount;
+
+        final result = await queryService(planRepo)
+            .getNextStudyTopics('student1', limit: 5);
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.map((t) => t.topicId).toList(), ['t1', 't2']);
+        // The query must not regenerate/overwrite the persisted plan (#2503).
+        expect(planRepo.saveCallCount, savesBefore);
+        expect(planRepo.storedPlan, same(plan));
+      });
+
+      test('respects the limit and sorts by priority', () async {
+        final planRepo = _FakePlanRepository();
+        await planRepo.savePlan(planWithTopics([
+          plannedTopic('low', 0.2),
+          plannedTopic('high', 0.9),
+          plannedTopic('mid', 0.5),
+        ]));
+
+        final result =
+            await queryService(planRepo).getNextStudyTopics('student1', limit: 2);
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.map((t) => t.topicId).toList(), ['high', 'mid']);
+      });
+
+      test('returns an empty list when no plan is stored', () async {
+        final planRepo = _FakePlanRepository();
+
+        final result = await queryService(planRepo).getNextStudyTopics('student1');
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isEmpty);
+      });
+
+      test('rejects a non-positive limit without touching the plan',
+          () async {
+        final planRepo = _FakePlanRepository();
+
+        for (final limit in [0, -1]) {
+          final result = await queryService(planRepo)
+              .getNextStudyTopics('student1', limit: limit);
+          expect(result.isFailure, isTrue, reason: 'limit $limit');
+        }
+        expect(planRepo.saveCallCount, 0);
+      });
+
+      test('returns failure when the stored plan cannot be read', () async {
+        final planRepo = _FakePlanRepository()..failOnLoad = true;
+
+        final result = await queryService(planRepo).getNextStudyTopics('student1');
 
         expect(result.isFailure, isTrue);
       });
