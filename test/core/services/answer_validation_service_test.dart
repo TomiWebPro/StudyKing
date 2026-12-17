@@ -349,6 +349,22 @@ void main() {
       expect(result.score, closeTo(2.0, 1e-9));
     });
 
+    test('validateWithEvaluation step based with zero-point steps falls back to step ratio', () {
+      final evaluation = QuestionEvaluation(
+        questionId: 'q1', correctAnswer: 'steps',
+        evaluationType: EvaluationType.stepBased,
+        steps: [
+          EvaluationStep(stepNumber: '1', requiredAnswer: 'a', points: 0.0),
+          EvaluationStep(stepNumber: '2', requiredAnswer: 'b', points: 0.0),
+        ],
+      );
+      // All steps carry zero points: no total to scale by, so the score
+      // is the matched-step ratio (1 of 2) instead of a division by zero.
+      final result = service.validateWithEvaluation(evaluation, 'a only');
+      expect(result.isCorrect, isFalse);
+      expect(result.score, closeTo(0.5, 1e-9));
+    });
+
     test('validateWithEvaluation stepBased scales matched points to maxPoints', () {
       final evaluation = QuestionEvaluation(
         questionId: 'q1', correctAnswer: 'steps',
