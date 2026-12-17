@@ -296,6 +296,21 @@ void main() {
         expect(storedResult.data!.completed, isTrue);
       });
 
+      // #1370: a completed session must carry its real elapsed time, not 0,
+      // or today-stats and the summary card under-count study time.
+      test('records the elapsed time as actualDurationMs on completion', () async {
+        await service.startSession(
+          plannedDurationMinutes: 25,
+          studentId: 'student-1',
+        );
+        service.reconcileElapsedMs(120000);
+        final result = await service.completeSession();
+        expect(result.isSuccess, true);
+        expect(result.data!.actualDurationMs, 120000);
+        final storedResult = await repository.get(result.data!.id);
+        expect(storedResult.data!.actualDurationMs, 120000);
+      });
+
       test('fires onSessionComplete callback', () async {
         Session? captured;
         service.addOnSessionComplete((session) {

@@ -14,6 +14,7 @@ import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
+import 'package:studyking/features/planner/data/adapters/engagement_nudge_adapter.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -56,8 +57,12 @@ class _FakeTracker extends StudyProgressTracker {
   Future<Result<Map<String, dynamic>>> getOverallStats(String studentId) async {
     if (failStats) return Result.failure('simulated stats failure');
     return Result.success({
+      // Lifetime values differ from the week-scoped ones on purpose: the
+      // digest must read the weekly twins (#1148).
       'accuracy': 80,
       'totalStudyTimeHours': 3.5,
+      'weeklyAccuracy': 55,
+      'weeklyStudyTimeHours': 1.5,
       'weeklyActivity': 25,
       'topicsStudied': 10,
       'correctAttempts': 40,
@@ -282,6 +287,28 @@ class _FakeNotificationService extends NotificationService {
   final List<int> planAdjustmentLowDays = [];
   final List<({int id, String title, String body})> mentorMessages = [];
   final List<({int id, String body})> weeklyDigests = [];
+  final List<({int id, String lessonTitle, DateTime startTime})>
+      lessonReminders = [];
+  final List<List<String>> lowMasteryWarnings = [];
+
+  @override
+  Future<Result<void>> showLessonReminder({
+    required int id,
+    required String lessonTitle,
+    required DateTime startTime,
+  }) async {
+    lessonReminders.add((id: id, lessonTitle: lessonTitle, startTime: startTime));
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> showLowMasteryWarning({
+    required int id,
+    required List<String> weakTopics,
+  }) async {
+    lowMasteryWarnings.add(weakTopics);
+    return Result.success(null);
+  }
 
   @override
   Future<Result<void>> showOverworkWarning({
@@ -353,11 +380,18 @@ class _FailingWeeklyDigestNotificationService extends NotificationService {
 class _FakePlannerService extends PlannerService {
   final List<Session> lessons = [];
   bool failLessons = false;
+  int reconcileCalls = 0;
 
   @override
   Future<Result<List<Session>>> getScheduledLessons() async {
     if (failLessons) return Result.failure('simulated lessons read failure');
     return Result.success(lessons);
+  }
+
+  @override
+  Future<Result<int>> reconcileLessonReminders() async {
+    reconcileCalls++;
+    return Result.success(0);
   }
 }
 
@@ -698,6 +732,11 @@ class _MutableClock implements Clock {
     current = current.add(duration);
   }
 }
+
+/// Lets fire-and-forget async work (the first lesson check that `init()`
+/// starts without awaiting) settle on the immediate fakes used in tests.
+Future<void> _settleAsync() =>
+    Future<void>.delayed(const Duration(milliseconds: 10));
 
 /// Clock that always throws, driving the catch-up's failure branch.
 class _ThrowingClock implements Clock {
@@ -3175,12 +3214,13 @@ void main() {
           eveningCheckHour: 21,
           eveningCheckMinute: 0,
         );
+        final now = DateTime(2026, 6, 1, 10);
 
-        expect(config.nextEveningCheckDelay.inSeconds, greaterThan(0));
-        expect(
-          config.nextEveningCheckDelay,
-          lessThanOrEqualTo(const Duration(days: 1)),
-        );
+        final delay = config.nextEveningCheckDelay(now);
+        expect(delay.inSeconds, greaterThan(0));
+        expect(delay, lessThanOrEqualTo(const Duration(days: 1)));
+        // The target is the configured wall-clock time, not 24h after now.
+        expect(now.add(delay), DateTime(2026, 6, 1, 21));
       });
     });
 
@@ -3375,6 +3415,385 @@ void main() {
         await scheduler.runDailyChecksNow();
         expect(rotatedMentor.checkCount, 1);
         expect(notif.mentorMessages, hasLength(2));
+      });
+    });
+
+    group('startup respects persisted toggles (#474)', () {
+      EngagementScheduler buildToggleScheduler({
+        required NotificationService notif,
+        required SettingsBox settings,
+        required Clock clock,
+        PlannerService? planner,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notif,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          sessionRepository: _FakeSessionRepo(),
+          plannerService: planner,
+          settingsBox: settings,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: clock,
+        );
+      }
+
+      Future<void> seedDueDigestBaseline(DateTime now) async {
+        final box = Hive.isBoxOpen(HiveBoxNames.settings)
+            ? Hive.box(HiveBoxNames.settings)
+            : await Hive.openBox(HiveBoxNames.settings);
+        await box.put(
+          'weekly_digest_last_sent',
+          now.subtract(const Duration(days: 8)).toIso8601String(),
+        );
+      }
+
+      test('init with disabled settings produces zero notification calls',
+          () async {
+        final fixed = DateTime(2026, 6, 1, 10);
+        await seedDueDigestBaseline(fixed);
+        final notif = _FakeNotificationService();
+        final planner = _FakePlannerService()
+          ..lessons.add(Session(
+            id: 'lesson-soon',
+            studentId: 'test-student',
+            topicId: 'topic-soon',
+            startTime: fixed.add(const Duration(minutes: 10)),
+            status: SessionStatus.planned,
+          ));
+        final s = buildToggleScheduler(
+          notif: notif,
+          clock: _FixedClock(fixed),
+          planner: planner,
+          settings: SettingsBox(
+            studyRemindersEnabled: true,
+            weeklyDigestEnabled: false,
+            lessonNotificationsEnabled: false,
+          ),
+        );
+
+        await s.init();
+        await _settleAsync();
+
+        // Both the digest and the first lesson check run inside init(); with
+        // the persisted toggles applied they must stay silent.
+        expect(notif.weeklyDigests, isEmpty);
+        expect(notif.lessonReminders, isEmpty);
+        s.dispose();
+      });
+
+      test('init with enabled settings still delivers the due digest and lesson reminder',
+          () async {
+        final fixed = DateTime(2026, 6, 1, 10);
+        await seedDueDigestBaseline(fixed);
+        final notif = _FakeNotificationService();
+        final planner = _FakePlannerService()
+          ..lessons.add(Session(
+            id: 'lesson-soon',
+            studentId: 'test-student',
+            topicId: 'topic-soon',
+            startTime: fixed.add(const Duration(minutes: 10)),
+            status: SessionStatus.planned,
+          ));
+        final s = buildToggleScheduler(
+          notif: notif,
+          clock: _FixedClock(fixed),
+          planner: planner,
+          settings: SettingsBox(
+            studyRemindersEnabled: true,
+            weeklyDigestEnabled: true,
+            lessonNotificationsEnabled: true,
+          ),
+        );
+
+        await s.init();
+        await _settleAsync();
+
+        expect(notif.weeklyDigests, hasLength(1));
+        expect(notif.lessonReminders, hasLength(1));
+        s.dispose();
+      });
+    });
+
+    group('injected clock and calendar days (#479)', () {
+      test('daily check delay is derived from the given instant and keeps the wall-clock hour',
+          () {
+        const config = EngagementSchedulerConfig(checkHour: 9, checkMinute: 0);
+        // Day before the EU spring-forward date: the target is still 09:00
+        // wall-clock, in every test-process timezone.
+        final now = DateTime(2026, 3, 28, 10, 30);
+        expect(now.add(config.nextCheckDelay(now)), DateTime(2026, 3, 29, 9));
+      });
+
+      test('the 30-minute lesson window is pinned by the injected clock',
+          () async {
+        final fixed = DateTime(2026, 6, 1, 10);
+        final notif = _FakeNotificationService();
+        final planner = _FakePlannerService()
+          ..lessons.addAll([
+            Session(
+              id: 'soon',
+              studentId: 'test-student',
+              topicId: 'soon-topic',
+              startTime: DateTime(2026, 6, 1, 10, 20),
+              status: SessionStatus.planned,
+            ),
+            Session(
+              id: 'later',
+              studentId: 'test-student',
+              topicId: 'later-topic',
+              startTime: DateTime(2026, 6, 1, 11),
+              status: SessionStatus.planned,
+            ),
+          ]);
+        final s = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notif,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          sessionRepository: _FakeSessionRepo(),
+          plannerService: planner,
+          settingsBox: SettingsBox(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: _FixedClock(fixed),
+        );
+
+        await s.init();
+        await _settleAsync();
+
+        expect(
+          notif.lessonReminders.map((r) => r.lessonTitle).toList(),
+          ['soon-topic'],
+          reason: 'only the lesson inside 30 minutes of the injected now',
+        );
+        s.dispose();
+      });
+
+      test('the stale-session cutoff is pinned by the injected clock',
+          () async {
+        final fixed = DateTime(2026, 6, 1, 10);
+        final repo = _RecordingSessionRepo([
+          Session(
+            id: 'stale',
+            studentId: 'test-student',
+            startTime: fixed.subtract(const Duration(hours: 25)),
+            plannedDurationMinutes: 30,
+            status: SessionStatus.inProgress,
+          ),
+          Session(
+            id: 'recent',
+            studentId: 'test-student',
+            startTime: fixed.subtract(const Duration(hours: 23)),
+            plannedDurationMinutes: 30,
+            status: SessionStatus.inProgress,
+          ),
+        ]);
+        final s = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: NotificationService(),
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          sessionRepository: repo,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: _FixedClock(fixed),
+        );
+
+        await s.init();
+
+        expect(repo.savedSessions.map((x) => x.id).toList(), ['stale']);
+        s.dispose();
+      });
+    });
+
+    group('week-scoped digest (#1148)', () {
+      test('digest reads the weekly accuracy and hours, not the lifetime ones',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 6, 1, 9));
+        final s = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notif,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: clock,
+        );
+
+        // First check writes the baseline; the second is due a week later.
+        await s.runDailyChecksNow();
+        clock.advance(const Duration(days: 7));
+        await s.runDailyChecksNow();
+
+        expect(notif.weeklyDigests, hasLength(1));
+        final body = notif.weeklyDigests.single.body;
+        // _FakeTracker reports weeklyAccuracy 55 / weeklyStudyTimeHours 1.5
+        // while lifetime accuracy 80 / totalStudyTimeHours 3.5 stay distinct.
+        expect(body, contains('55% accuracy'));
+        expect(body, contains('1.5 hours studied'));
+        expect(body, isNot(contains('80% accuracy')));
+        expect(body, isNot(contains('3.5 hours studied')));
+      });
+    });
+
+    group('nudge retention and weak-topic dedupe (#475)', () {
+      late EngagementNudgeRepository realRepo;
+      late Box<EngagementNudgeModel> nudgeBox;
+
+      setUpAll(() {
+        if (!Hive.isAdapterRegistered(32)) {
+          Hive.registerAdapter(EngagementNudgeModelAdapter());
+        }
+      });
+
+      setUp(() async {
+        nudgeBox = Hive.isBoxOpen(HiveBoxNames.engagementNudges)
+            ? Hive.box<EngagementNudgeModel>(HiveBoxNames.engagementNudges)
+            : await Hive.openBox<EngagementNudgeModel>(
+                HiveBoxNames.engagementNudges);
+        await nudgeBox.clear();
+        realRepo = EngagementNudgeRepository();
+        await realRepo.init();
+      });
+
+      EngagementScheduler buildRealScheduler({
+        required NotificationService notif,
+        required Clock clock,
+        MasteryGraphService? mastery,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: mastery ?? _FakeMasteryForScheduler(),
+          notificationService: notif,
+          nudgeRepository: realRepo,
+          adherenceRepository: _FakeAdherenceRepo(),
+          sessionRepository: _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+          clock: clock,
+        );
+      }
+
+      test('a still-weak topic is not re-notified within the same day, but is the next day',
+          () async {
+        final notif = _FakeNotificationService();
+        final clock = _MutableClock(DateTime(2026, 6, 1, 10));
+        final mastery = _FakeMasteryForScheduler()
+          ..weakTopics.add(
+            MasteryState.initial(studentId: 'test-student', topicId: 'weak-1'),
+          );
+        final s = buildRealScheduler(
+          notif: notif,
+          clock: clock,
+          mastery: mastery,
+        );
+
+        await s.runDailyChecksNow();
+        await s.runDailyChecksNow();
+
+        expect(notif.lowMasteryWarnings, hasLength(1),
+            reason: 'same type + topic set + calendar day is deduped');
+        expect(
+          nudgeBox.values
+              .where((n) => n.nudgeType == NudgeType.weakTopics.name),
+          hasLength(1),
+        );
+
+        // Still weak the next calendar day: a fresh day is a fresh nudge.
+        clock.advance(const Duration(days: 1));
+        await s.runDailyChecksNow();
+        expect(notif.lowMasteryWarnings, hasLength(2));
+        s.dispose();
+      });
+
+      test('init prunes nudges older than the retention window', () async {
+        final now = DateTime.now();
+        await nudgeBox.put(
+          'old-nudge',
+          EngagementNudgeModel(
+            id: 'old-nudge',
+            studentId: 'test-student',
+            nudgeType: NudgeType.revision.name,
+            message: 'old',
+            sentAt: now.subtract(const Duration(days: 40)),
+          ),
+        );
+        await nudgeBox.put(
+          'recent-nudge',
+          EngagementNudgeModel(
+            id: 'recent-nudge',
+            studentId: 'test-student',
+            nudgeType: NudgeType.revision.name,
+            message: 'recent',
+            sentAt: now.subtract(const Duration(days: 2)),
+          ),
+        );
+
+        final s = buildRealScheduler(
+          notif: NotificationService(),
+          clock: _FixedClock(now),
+        );
+        await s.init();
+
+        expect(nudgeBox.containsKey('old-nudge'), isFalse,
+            reason: 'deleteOld must run at startup');
+        expect(nudgeBox.containsKey('recent-nudge'), isTrue);
+        s.dispose();
+      });
+    });
+
+    group('lesson reminder reconciliation at startup (#476)', () {
+      test('init reconciles persisted reminder flags before the lesson timer',
+          () async {
+        final planner = _FakePlannerService();
+        final s = EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: NotificationService(),
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          sessionRepository: _FakeSessionRepo(),
+          plannerService: planner,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+
+        await s.init();
+
+        expect(planner.reconcileCalls, 1);
+        s.dispose();
       });
     });
   });

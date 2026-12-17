@@ -316,20 +316,42 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   Future<void> _retryLoadQuestions() => _loadQuestions();
 
   Future<void> _loadTopicsAndSources() async {
+    // Each list is replaced only when its read succeeds: a failed init or
+    // read must not overwrite the dialog lists with empty ones (a
+    // Result.failure never throws, so a catch block cannot see it).
+    List<Topic>? topics;
+    List<Source>? sources;
     try {
-      await _topicRepo.init();
-      await _sourceRepo.init();
-      final topicsResult = await _topicRepo.getBySubject(widget.args.subjectId);
-      final sourcesResult = await _sourceRepo.getAll();
-      if (mounted) {
-        setState(() {
-          _topics = topicsResult.data ?? [];
-          _sources = sourcesResult.data ?? [];
-        });
+      final topicsInit = await _topicRepo.init();
+      if (topicsInit.isFailure) {
+        _logger.w('Failed to initialize topic repository for create dialog', topicsInit.error);
+      } else {
+        final topicsResult = await _topicRepo.getBySubject(widget.args.subjectId);
+        if (topicsResult.isFailure) {
+          _logger.w('Failed to load topics for create dialog', topicsResult.error);
+        } else {
+          topics = topicsResult.data;
+        }
       }
     } catch (e) {
-      _logger.w('Failed to load topics and sources for create dialog', e);
+      _logger.w('Failed to load topics for create dialog', e);
     }
+    try {
+      await _sourceRepo.init();
+      final sourcesResult = await _sourceRepo.getAll();
+      if (sourcesResult.isFailure) {
+        _logger.w('Failed to load sources for create dialog', sourcesResult.error);
+      } else {
+        sources = sourcesResult.data;
+      }
+    } catch (e) {
+      _logger.w('Failed to load sources for create dialog', e);
+    }
+    if (!mounted) return;
+    setState(() {
+      _topics = topics ?? _topics;
+      _sources = sources ?? _sources;
+    });
   }
 
   void _initializeSession() {

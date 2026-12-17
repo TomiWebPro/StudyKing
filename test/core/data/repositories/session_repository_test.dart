@@ -6,6 +6,7 @@ import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/data/adapters/session_adapter.dart';
 
@@ -196,11 +197,15 @@ class InMemorySessionRepository extends SessionRepository {
   @override
   Future<Result<int>> getWeeklyDurationMs({required String studentId, required SessionType? type}) async {
     if (_failNextOperations) return Result.failure('Simulated failure');
+    // Mirror of the real implementation: the calendar week (#1148).
     final now = _clock.now();
-    final weekAgo = now.subtract(const Duration(days: 7));
+    final weekStart = startOfWeek(now);
+    final weekEnd = startOfNextWeek(now);
     final total = _store.values
         .where((s) =>
-            s.startTime.isAfter(weekAgo) && (type == null || s.type == type))
+            !s.startTime.isBefore(weekStart) &&
+            s.startTime.isBefore(weekEnd) &&
+            (type == null || s.type == type))
         .fold<int>(0, (sum, s) => sum + s.actualDurationMs);
     return Result.success(total);
   }
@@ -681,6 +686,27 @@ void main() {
         final result = await repo.getWeeklyDurationMs(studentId: 'stu1', type: null);
         expect(result.isSuccess, isTrue);
         expect(result.data, 0);
+      });
+
+      test('uses the calendar week, not a rolling 7 days (#1148)', () async {
+        // Clock is Saturday 2024-06-15: the calendar week runs Mon
+        // 2024-06-10 to Mon 2024-06-17.
+        final weekStart = startOfWeek(clock.now());
+        await repo.save(
+          'in',
+          createSession(id: 'in', startTime: weekStart, actualDurationMs: 1000),
+        );
+        await repo.save(
+          'out',
+          createSession(
+            id: 'out',
+            startTime: weekStart.subtract(const Duration(minutes: 1)),
+            actualDurationMs: 2000,
+          ),
+        );
+        final result = await repo.getWeeklyDurationMs(studentId: 'stu1', type: null);
+        expect(result.data, 1000,
+            reason: 'the Sunday-before record is outside the Monday-based week');
       });
 
       test('filters by explicit type; null counts every type (#2686)', () async {

@@ -2,6 +2,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
@@ -11,6 +13,14 @@ import 'package:studyking/features/planner/services/syllabus_resolver.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'planner_service_test_helpers.dart';
+
+/// Notification service whose OS pending list cannot be read, used to
+/// verify reconciliation propagates (instead of masking) the failure.
+class _FailingPendingNotificationService extends NotificationService {
+  @override
+  Future<Result<Set<int>>> pendingNotificationIds() async =>
+      Result.failure('simulated pending read failure');
+}
 
 void main() {
   late String hivePath;
@@ -1225,9 +1235,83 @@ void main() {
       final sessionId = (await sessionRepo.getAll()).data!.single.id;
       await svc.cancelLesson(sessionId);
 
-      // The OS reminder was cancelled.
+      // The OS reminder was cancelled and the armed flag cleared so the
+      // engagement timer does not keep treating it as handled (#476).
       expect(notifService.cancelled, hasLength(1));
       expect(notifService.cancelled.single, sessionId);
+      final saved = (await sessionRepo.get(sessionId)).data!;
+      expect(saved.status, SessionStatus.cancelled);
+      expect(saved.reminderScheduled, isFalse);
+    });
+
+    test('reconciliation clears a reminderScheduled flag whose OS alarm is gone',
+        () async {
+      final futureTime = DateTime.now().add(const Duration(hours: 2));
+      await sessionRepo.save(
+        'lesson-lost',
+        Session(
+          id: 'lesson-lost',
+          studentId: 'test-student',
+          subjectId: 'sub_physics',
+          topicId: 'topic-1',
+          startTime: futureTime,
+          status: SessionStatus.planned,
+          reminderScheduled: true,
+        ),
+      );
+
+      final result = await svc.reconcileLessonReminders();
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 1);
+      final saved = (await sessionRepo.get('lesson-lost')).data!;
+      expect(saved.reminderScheduled, isFalse,
+          reason: 'the foreground timer must take over after an OS alarm loss');
+    });
+
+    test('reconciliation keeps the flag when the OS still holds the alarm',
+        () async {
+      final futureTime = DateTime.now().add(const Duration(hours: 2));
+      await sessionRepo.save(
+        'lesson-armed',
+        Session(
+          id: 'lesson-armed',
+          studentId: 'test-student',
+          subjectId: 'sub_physics',
+          topicId: 'topic-1',
+          startTime: futureTime,
+          status: SessionStatus.planned,
+          reminderScheduled: true,
+        ),
+      );
+      notifService.pendingIds.add(
+        NotificationService.lessonNotificationId('lesson-armed'),
+      );
+
+      final result = await svc.reconcileLessonReminders();
+
+      expect(result.data, 0);
+      final saved = (await sessionRepo.get('lesson-armed')).data!;
+      expect(saved.reminderScheduled, isTrue);
+    });
+
+    test('reconciliation reports failure when the OS pending list cannot be read',
+        () async {
+      final failing = _FailingPendingNotificationService();
+      final failingSvc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        notificationService: failing,
+      );
+
+      final result = await failingSvc.reconcileLessonReminders();
+
+      expect(result.isFailure, isTrue);
     });
 
     test('rescheduleLesson cancels the old alarm and arms a new one', () async {
