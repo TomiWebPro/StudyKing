@@ -313,7 +313,9 @@ void main() {
         ];
         final service = ModelListingService(apiKey: 'key');
         final result = service.getModelById('model1', models);
-        expect(result, isNotNull);
+        expect(result?.name, 'Model 1');
+        expect(result?.provider, 'Provider A',
+            reason: 'firstWhere must keep the first duplicate, not the last');
       });
     });
 

@@ -87,7 +87,7 @@ class FakeIdleExecutor extends IdleExecutor {
   int? prepEnqueuedEstimatedOutputTokens;
 
   @override
-  Future<void> enqueue(
+  Future<Result<void>> enqueue(
     String description,
     Future<void> Function() task, {
     bool requiresHeavy = false,
@@ -97,10 +97,11 @@ class FakeIdleExecutor extends IdleExecutor {
     enqueuedDescription = description;
     enqueuedTask = task;
     enqueuedRequiresHeavy = requiresHeavy;
+    return Result.success(null);
   }
 
   @override
-  Future<void> enqueuePrepTool(
+  Future<Result<void>> enqueuePrepTool(
     String description,
     Future<Map<String, dynamic>> Function() task, {
     required bool requiresHeavy,
@@ -120,6 +121,7 @@ class FakeIdleExecutor extends IdleExecutor {
     prepEnqueuedSubjectId = subjectId;
     prepEnqueuedEstimatedInputTokens = estimatedInputTokens;
     prepEnqueuedEstimatedOutputTokens = estimatedOutputTokens;
+    return Result.success(null);
   }
 
   @override

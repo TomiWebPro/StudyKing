@@ -191,7 +191,7 @@ class _SyncIdleExecutor extends IdleExecutor {
   final List<_EnqueuedPrepTool> enqueuedPrepTools = [];
 
   @override
-  Future<void> enqueuePrepTool(
+  Future<Result<void>> enqueuePrepTool(
     String description,
     Future<Map<String, dynamic>> Function() task, {
     required bool requiresHeavy,
@@ -216,6 +216,7 @@ class _SyncIdleExecutor extends IdleExecutor {
       payload: payload,
     ));
     await task();
+    return Result.success(null);
   }
 }
 
@@ -226,7 +227,7 @@ class _CapturingIdleExecutor extends IdleExecutor {
   final List<Future<Map<String, dynamic>> Function()> capturedTasks = [];
 
   @override
-  Future<void> enqueuePrepTool(
+  Future<Result<void>> enqueuePrepTool(
     String description,
     Future<Map<String, dynamic>> Function() task, {
     required bool requiresHeavy,
@@ -239,6 +240,7 @@ class _CapturingIdleExecutor extends IdleExecutor {
     String? payload,
   }) async {
     capturedTasks.add(task);
+    return Result.success(null);
   }
 }
 
