@@ -132,7 +132,31 @@ void main() {
       });
 
       test('cancelTimer cancels active timer', () {
-        service.cancelTimer();
+        fakeAsync((async) {
+          final clock = _FakeClock(DateTime(2026, 1, 1, 10));
+          final svc = PracticeSessionService(
+            sessionRepo: sessionRepo,
+            srService: srService,
+            studentIdService: FakeStudentIdService(),
+            clock: clock,
+            subjectId: 'subj-1',
+          );
+          svc.startTimer();
+          clock.advance(const Duration(seconds: 2));
+          async.elapse(const Duration(seconds: 2));
+          expect(svc.elapsedNotifier.value, const Duration(seconds: 2));
+
+          svc.cancelTimer();
+          clock.advance(const Duration(seconds: 5));
+          async.elapse(const Duration(seconds: 5));
+
+          expect(
+            svc.elapsedNotifier.value,
+            const Duration(seconds: 2),
+            reason: 'a cancelled timer must stop updating elapsed time',
+          );
+          svc.dispose();
+        });
       });
     });
 
@@ -357,7 +381,11 @@ void main() {
         subjectId: 'sub1',
       );
 
-      await service.updateNextReview('q1', true);
+      final result = await service.updateNextReview('q1', true);
+
+      // The SR failure is reported, not thrown out of the service.
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('SR error'));
       service.dispose();
     });
 
@@ -401,10 +429,15 @@ void main() {
         subjectId: 'sub1',
       );
 
-      await service.autoSaveSession(
+      final result = await service.autoSaveSession(
         questionsAnswered: 5,
         correctAnswers: 3,
       );
+
+      // The save failure is reported instead of throwing, and no partial
+      // session is left behind.
+      expect(result.isFailure, isTrue);
+      expect(sessionRepo.sessions, isEmpty);
       service.dispose();
     });
   });

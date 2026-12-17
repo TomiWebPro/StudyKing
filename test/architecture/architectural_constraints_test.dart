@@ -99,6 +99,19 @@ void main() {
         'lib/features/dashboard/providers/dashboard_providers.dart',
       ];
 
+      /// Foreign feature imports of [relativeFile] (empty when it imports only
+      /// its own feature, or no feature at all).
+      List<String> crossFeatureImports(String relativeFile) {
+        final content = File('$projectRoot/$relativeFile').readAsStringSync();
+        final currentFeature = relativeFile.split('/')[2]; // lib/features/{feature}/...
+        return [
+          for (final match in RegExp(
+            r"""import ['"]package:studyking/features/(\w+)/""",
+          ).allMatches(content))
+            if (match.group(1) != currentFeature) match.group(1)!,
+        ];
+      }
+
       test('no feature imports from other features', () {
         final featureDir = Directory('$libDir/features');
         if (!featureDir.existsSync()) {
@@ -121,20 +134,8 @@ void main() {
         for (final file in featureFiles) {
           if (allowlist.any((a) => file.startsWith(a))) continue;
 
-          final content = File('$projectRoot/$file').readAsStringSync();
-          final featureImports = RegExp(
-            r"""import ['"]package:studyking/features/(\w+)/""",
-          ).allMatches(content);
-
-          if (featureImports.isEmpty) continue;
-
-          final currentFeature = file.split('/')[2]; // lib/features/{feature}/...
-
-          for (final match in featureImports) {
-            final importedFeature = match.group(1)!;
-            if (importedFeature != currentFeature) {
-              violations.add('$file → $importedFeature');
-            }
+          for (final importedFeature in crossFeatureImports(file)) {
+            violations.add('$file → $importedFeature');
           }
         }
 
@@ -142,6 +143,39 @@ void main() {
           fail('Feature-to-feature import violations (${violations.length}):\n'
               '${violations.join('\n')}');
         }
+      });
+
+      test('every allowlist entry still exempts a real violation', () {
+        // A stale exemption silently masks a future regression: an entry that
+        // no longer violates the guard must be pruned instead of accumulating.
+        final stale = <String>[];
+        for (final entry in allowlist) {
+          final path = '$projectRoot/$entry';
+          final type = FileSystemEntity.typeSync(path);
+          if (type == FileSystemEntityType.notFound) {
+            stale.add('$entry (missing)');
+            continue;
+          }
+          final files = type == FileSystemEntityType.directory
+              ? Directory(path)
+                  .listSync(recursive: true)
+                  .whereType<File>()
+                  .map((f) =>
+                      f.path.replaceAll(r'\', '/').substring(projectRoot.length + 1))
+                  .where((f) => f.endsWith('.dart'))
+                  .toList()
+              : [entry];
+          final stillViolates =
+              files.any((f) => crossFeatureImports(f).isNotEmpty);
+          if (!stillViolates) {
+            stale.add('$entry (no cross-feature import)');
+          }
+        }
+        expect(
+          stale,
+          isEmpty,
+          reason: 'Stale allowlist entries must be pruned: $stale',
+        );
       });
     });
 
@@ -175,10 +209,13 @@ void main() {
         'lib/core/routes/app_router.dart',
         'lib/core/utils/sr_data_codec.dart',
         'lib/core/widgets/practice_performance_card.dart',
-        'lib/core/data/repositories/attempt_repository.dart',
         'lib/core/data/repositories/plan_adherence_repository.dart',
         'lib/core/data/repositories/engagement_nudge_repository.dart',
       ];
+
+      int featureImportCount(String relativeFile) => RegExp(
+            r"""import ['"]package:studyking/features/""",
+          ).allMatches(File('$projectRoot/$relativeFile').readAsStringSync()).length;
 
       test('no core imports from feature modules', () {
         final coreDir = Directory('$libDir/core');
@@ -202,13 +239,9 @@ void main() {
         for (final file in coreFiles) {
           if (allowlist.any((a) => file == a)) continue;
 
-          final content = File('$projectRoot/$file').readAsStringSync();
-          final featureImports = RegExp(
-            r"""import ['"]package:studyking/features/""",
-          ).allMatches(content);
-
-          if (featureImports.isNotEmpty) {
-            violations.add('$file (${featureImports.length} import(s))');
+          final importCount = featureImportCount(file);
+          if (importCount > 0) {
+            violations.add('$file ($importCount import(s))');
           }
         }
 
@@ -217,6 +250,22 @@ void main() {
               '${violations.join('\n')}');
         }
       });
+
+      test('every allowlist entry still exempts a real violation', () {
+        final stale = <String>[];
+        for (final entry in allowlist) {
+          if (!File('$projectRoot/$entry').existsSync()) {
+            stale.add('$entry (missing)');
+          } else if (featureImportCount(entry) == 0) {
+            stale.add('$entry (no feature import)');
+          }
+        }
+        expect(
+          stale,
+          isEmpty,
+          reason: 'Stale allowlist entries must be pruned: $stale',
+        );
+      });
     });
 
     group('Service/Repository throw statements', () {
@@ -224,11 +273,20 @@ void main() {
       // (config validation, unrecoverable parse errors, or startup guards).
       final throwAllowlist = <String>{
         'lib/features/focus_mode/data/repositories/focus_session_repository.dart',
-        'lib/features/teaching/data/repositories/lesson_feedback_repository.dart',
-        'lib/features/practice/services/exam_session_service.dart',
         'lib/features/settings/services/data_backup_service.dart',
         'lib/core/services/learning_method_analytics_service.dart',
       };
+
+      /// Raw `throw` statements in [relativeFile], counted exactly like the
+      /// guard below (line-based, `Result.failure` excluded).
+      int rawThrowCount(String relativeFile) {
+        final lines = File('$projectRoot/$relativeFile').readAsStringSync().split('\n');
+        return lines.where((line) {
+          final trimmed = line.trim();
+          return trimmed.startsWith('throw ') &&
+              !trimmed.contains('Result.failure');
+        }).length;
+      }
 
       test('no raw throw in service and repository files', () {
         final searchDirs = <String>[];
@@ -258,17 +316,7 @@ void main() {
             final relative = file.replaceAll('$projectRoot/', '');
             if (throwAllowlist.contains(relative)) continue;
 
-            final content = File(file).readAsStringSync();
-            final lines = content.split('\n');
-            int count = 0;
-            for (final line in lines) {
-              final trimmed = line.trim();
-              if (trimmed.startsWith('throw ') &&
-                  !trimmed.contains('Result.failure')) {
-                count++;
-              }
-            }
-
+            final count = rawThrowCount(relative);
             if (count > 0) {
               violations.add('$relative: $count throw(s)');
             }
@@ -279,6 +327,22 @@ void main() {
           fail('Raw throw violations in services/repositories (${violations.length}):\n'
                '${violations.join('\n')}');
         }
+      });
+
+      test('every allowlist entry still exempts a real violation', () {
+        final stale = <String>[];
+        for (final entry in throwAllowlist) {
+          if (!File('$projectRoot/$entry').existsSync()) {
+            stale.add('$entry (missing)');
+          } else if (rawThrowCount(entry) == 0) {
+            stale.add('$entry (no raw throw)');
+          }
+        }
+        expect(
+          stale,
+          isEmpty,
+          reason: 'Stale allowlist entries must be pruned: $stale',
+        );
       });
     });
   });

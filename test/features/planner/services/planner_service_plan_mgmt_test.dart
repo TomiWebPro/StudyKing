@@ -611,7 +611,16 @@ void main() {
   group('adjustPace', () {
     test('adjusts pace without error when plan exists', () async {
       await service.generatePlan(course: 'Test', daysValue: 3, hoursValue: 1);
-      await service.adjustPace(45.0);
+
+      final result = await service.adjustPace(45.0);
+
+      expect(result.isSuccess, isTrue);
+      final plan = (await planRepo.loadPlan(service.studentId)).data;
+      expect(
+        plan!.targetMinutesPerDay,
+        equals(45.0),
+        reason: 'the requested pace must be persisted on the plan',
+      );
     });
 
     test('returns failure when no plan exists', () async {

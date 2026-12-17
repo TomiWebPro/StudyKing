@@ -554,10 +554,19 @@ void main() {
       ]));
       await tester.pumpAndSettle();
 
+      ChoiceChip chip(String label) =>
+          tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, label));
+
+      // 30 minutes is the load-time default.
+      expect(chip('30m').selected, isTrue);
+
       await tester.ensureVisible(find.text('45m'));
       await tester.pump();
       await tester.tap(find.text('45m'));
       await tester.pumpAndSettle();
+
+      expect(chip('45m').selected, isTrue);
+      expect(chip('30m').selected, isFalse);
     });
 
     testWidgets('question count selector reloads questions', (tester) async {
@@ -567,10 +576,22 @@ void main() {
       ]));
       await tester.pumpAndSettle();
 
+      ChoiceChip chip(String label) =>
+          tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, label));
+
+      // The count feeds the "total selected / question count" summary.
+      expect(find.textContaining('/ 10'), findsOneWidget);
+      expect(chip('10').selected, isTrue);
+
       await tester.ensureVisible(find.text('5'));
       await tester.pump();
       await tester.tap(find.text('5'));
       await tester.pumpAndSettle();
+
+      expect(chip('5').selected, isTrue);
+      expect(chip('10').selected, isFalse);
+      expect(find.textContaining('/ 5'), findsOneWidget);
+      expect(find.textContaining('/ 10'), findsNothing);
     });
 
     testWidgets('changing duration before starting changes the exam timer',

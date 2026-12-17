@@ -971,32 +971,42 @@ void main() {
         await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
         await tester.pumpAndSettle();
 
-        final avatarIconKeys = [
-          'Icons.person',
-          'Icons.face',
-          'Icons.school',
-          'Icons.local_hospital',
-          'Icons.leaderboard',
-          'Icons.emoji_events',
-          'Icons.sports_tennis',
-          'Icons.coffee',
-          'Icons.pets',
-          'Icons.science',
-          'Icons.music_note',
-          'Icons.book',
-          'Icons.computer',
-          'Icons.favorite',
-          'Icons.star',
-          'Icons.work',
-        ];
+        const avatarIcons = <String, IconData>{
+          'Icons.person': Icons.person,
+          'Icons.face': Icons.face,
+          'Icons.school': Icons.school,
+          'Icons.local_hospital': Icons.local_hospital,
+          'Icons.leaderboard': Icons.leaderboard,
+          'Icons.emoji_events': Icons.emoji_events,
+          'Icons.sports_tennis': Icons.sports_tennis,
+          'Icons.coffee': Icons.coffee,
+          'Icons.pets': Icons.pets,
+          'Icons.science': Icons.science,
+          'Icons.music_note': Icons.music_note,
+          'Icons.book': Icons.book,
+          'Icons.computer': Icons.computer,
+          'Icons.favorite': Icons.favorite,
+          'Icons.star': Icons.star,
+          'Icons.work': Icons.work,
+        };
 
-        for (final iconKey in avatarIconKeys) {
+        for (final iconKey in avatarIcons.keys) {
           // Open via the dedicated trigger key (the body avatar changes after
           // each selection, so it is not a stable finder).
           await tester.tap(find.byKey(const Key('avatarPickerTrigger')));
           await tester.pumpAndSettle();
           await tester.tap(find.bySemanticsLabel('Select avatar $iconKey'));
           await tester.pumpAndSettle();
+
+          // The selected option is reflected in the preview avatar.
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('avatarPickerTrigger')),
+              matching: find.byIcon(avatarIcons[iconKey]!),
+            ),
+            findsOneWidget,
+            reason: '$iconKey must be selectable and shown in the preview',
+          );
         }
       });
 

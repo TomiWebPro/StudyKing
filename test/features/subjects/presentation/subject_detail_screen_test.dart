@@ -378,11 +378,31 @@ void main() {
       await tester.pumpWidget(_buildTestApp());
       await tester.pump();
 
-      for (final tab in ['Lessons', 'Practice', 'Topics', 'Sources', 'History', 'Stats']) {
-        await tester.tap(find.text(tab));
+      final tabs = ['Lessons', 'Practice', 'Topics', 'Sources', 'History', 'Stats'];
+      for (var i = 0; i < tabs.length; i++) {
+        // Tap the TabBar's tab, not an equally-named text in the content;
+        // the scrollable TabBar may have it off-screen.
+        final tabFinder = find.descendant(
+          of: find.byType(TabBar),
+          matching: find.text(tabs[i]),
+        );
+        await tester.ensureVisible(tabFinder);
+        await tester.pump();
+        await tester.tap(tabFinder);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
+
+        final controller =
+            tester.widget<TabBar>(find.byType(TabBar)).controller!;
+        expect(
+          controller.index,
+          i,
+          reason: 'tapping ${tabs[i]} must select tab $i',
+        );
       }
+
+      // The last selected tab's content is the one being shown.
+      expect(find.byType(SubjectStatsTab), findsOneWidget);
     });
 
     testWidgets('renders subject code when provided', (tester) async {
