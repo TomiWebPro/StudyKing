@@ -313,8 +313,9 @@ class TranscriptionExtractor {
 
         if (response.statusCode == 200 && response.body.isNotEmpty) {
           final body = response.body;
+          final trimmed = body.trim();
 
-          if (body.trim().startsWith('{') || body.trim().startsWith('[')) {
+          if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
             try {
               final decoded = jsonDecode(body);
               if (decoded is List && decoded.isNotEmpty) {
@@ -324,13 +325,23 @@ class TranscriptionExtractor {
                     .where((t) => t != null && t.isNotEmpty)
                     .join(' ');
                 if (textParts.isNotEmpty) return textParts;
+              } else if (decoded is Map) {
+                // Some APIs wrap the transcript in `{"text": "..."}`.
+                final topLevelText = decoded['text'];
+                if (topLevelText is String && topLevelText.trim().isNotEmpty) {
+                  return topLevelText.trim();
+                }
               }
             } catch (e) {
               _logger.w('Failed to parse YouTube transcript JSON', e);
             }
+            // #2323: a JSON body without extractable transcript text is an
+            // error payload (or segments with no `text`), never a
+            // transcript. Try the next URL instead of returning it verbatim.
+            continue;
           }
 
-          if (!body.trim().startsWith('<') && body.length > 50) {
+          if (!trimmed.startsWith('<') && body.length > 50) {
             return body;
           }
         }

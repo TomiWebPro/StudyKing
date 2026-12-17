@@ -383,6 +383,53 @@ void main() {
         expect(result.data, isNull);
         expect(fakeLessonRepo.lastCreatedId, isNull);
       });
+
+      test('LLM exception returns Result.failure without escaping (#2243)',
+          () async {
+        fakeLlm.setFailNext();
+
+        final result = await service.generateLessonFromSource(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Throwing Source',
+          sourceContent: 'Some content',
+          localeName: 'en',
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(fakeLessonRepo.lastCreatedId, isNull);
+      });
+
+      test('failed create is logged and returned as Result.failure (#2243)',
+          () async {
+        fakeLlm.setResult(Result.success(jsonEncode([
+          {'type': 'text', 'content': 'Content', 'order': 0},
+        ])));
+        fakeLessonRepo.throwOnCreate = true;
+
+        final records = <String>[];
+        final originalPrint = debugPrint;
+        debugPrint =
+            (String? message, {int? wrapWidth}) => records.add(message ?? '');
+
+        final result = await service.generateLessonFromSource(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Repo Fail Source',
+          sourceContent: 'Content',
+          localeName: 'en',
+        );
+
+        debugPrint = originalPrint;
+
+        expect(result.isFailure, isTrue);
+        expect(
+          records.any((r) => r.contains('Failed to persist generated lesson')),
+          isTrue,
+          reason: 'expected _logger.w to log createResult.error',
+        );
+      });
     });
 
     group('validationStatus', () {
