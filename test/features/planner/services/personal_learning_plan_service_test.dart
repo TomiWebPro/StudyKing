@@ -2435,6 +2435,16 @@ void main() {
       });
 
       group('extendPlan', () {
+        /// Service with a pinned clock so "today" is deterministic.
+        PersonalLearningPlanService clockedSvc(DateTime now) =>
+            PersonalLearningPlanService(
+              planRepository: planRepo,
+              adherenceRepository: adherenceRepo,
+              roadmapRepository: roadmapRepo,
+              config: PlanGenerationConfig(planDurationDays: 3),
+              clock: _FixedClock(now),
+            );
+
         test('extends plan by given days', () async {
           final now = DateTime.now();
           final plan = PersonalLearningPlan(
@@ -2559,13 +2569,117 @@ void main() {
           );
           await planRepo.savePlan(plan);
 
-          final result = await svc.extendPlan('student1', 2);
+          final result = await clockedSvc(anchor).extendPlan('student1', 2);
 
           expect(result.isSuccess, isTrue);
           final extended = planRepo.storedPlan!.dailyPlans;
           expect(extended, hasLength(3));
           expect(extended[1].date.isSameDay(DateTime(2026, 3, 8)), isTrue);
           expect(extended[2].date.isSameDay(DateTime(2026, 3, 9)), isTrue);
+        });
+
+        test('anchors extension at today when the plan already ended', () async {
+          // #1473: the catch-up sheet passes only the missed day count, so
+          // extending an ended plan used to append days that all lay in the
+          // past and recovered no study time.
+          final today = DateTime(2026, 12, 10, 9);
+          await planRepo.savePlan(_testPlan(DateTime(2026, 12, 1), dayCount: 3));
+
+          final result = await clockedSvc(today).extendPlan('student1', 2);
+
+          expect(result.isSuccess, isTrue);
+          final extended = planRepo.storedPlan!.dailyPlans;
+          expect(extended, hasLength(5));
+          final added = extended.skip(3).toList();
+          expect(added[0].date.isSameDay(DateTime(2026, 12, 11)), isTrue);
+          expect(added[1].date.isSameDay(DateTime(2026, 12, 12)), isTrue);
+          for (final day in added) {
+            expect(
+              day.date.isBefore(DateTime(2026, 12, 10)),
+              isFalse,
+              reason: 'extension day ${day.date} must not lie before today',
+            );
+          }
+        });
+
+        test('still appends after the last day when the plan is live', () async {
+          final today = DateTime(2026, 12, 10, 9);
+          await planRepo.savePlan(_testPlan(DateTime(2026, 12, 15), dayCount: 2));
+
+          final result = await clockedSvc(today).extendPlan('student1', 2);
+
+          expect(result.isSuccess, isTrue);
+          final extended = planRepo.storedPlan!.dailyPlans;
+          expect(extended, hasLength(4));
+          expect(extended[2].date.isSameDay(DateTime(2026, 12, 17)), isTrue);
+          expect(extended[3].date.isSameDay(DateTime(2026, 12, 18)), isTrue);
+        });
+
+        test('carries unresolved topics from past days into the new days',
+            () async {
+          // New days used to be appended with priorityTopics: [], so even a
+          // future extension contained nothing to study.
+          final today = DateTime(2026, 12, 10, 9);
+          final past = DateTime(2026, 12, 1);
+          PlannedTopic topic(String id) => PlannedTopic(
+                topicId: id,
+                topicTitle: 'Topic $id',
+                priority: 0.9,
+                reason: 'weak',
+                readinessScore: 0.3,
+                reviewUrgency: 0.5,
+                estimatedQuestions: 5,
+                estimatedMinutes: 20,
+                reasons: const [],
+              );
+          await planRepo.savePlan(PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: past,
+            dailyPlans: [
+              DailyPlan(
+                date: past,
+                dayNumber: 1,
+                priorityTopics: [topic('t1'), topic('t2')],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 15,
+                targetMinutes: 60,
+                focus: 'Study',
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 15, totalMinutes: 60,
+              newTopics: 2, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+            planDurationDays: 1,
+          ));
+
+          final result = await clockedSvc(today).extendPlan('student1', 2);
+
+          expect(result.isSuccess, isTrue);
+          final added = planRepo.storedPlan!.dailyPlans.skip(1).toList();
+          expect(added, hasLength(2));
+          expect(
+            added[0].priorityTopics.map((t) => t.topicId).toList(),
+            ['t1'],
+          );
+          expect(
+            added[1].priorityTopics.map((t) => t.topicId).toList(),
+            ['t2'],
+          );
+        });
+
+        test('rejects non-positive extraDays', () async {
+          await planRepo.savePlan(_testPlan(DateTime(2026, 12, 1), dayCount: 1));
+
+          final result =
+              await clockedSvc(DateTime(2026, 12, 10)).extendPlan('student1', 0);
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, contains('at least 1'));
+          expect(planRepo.storedPlan!.dailyPlans, hasLength(1));
         });
 
         test('returns success when no plan exists', () async {

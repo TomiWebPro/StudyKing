@@ -1026,6 +1026,10 @@ class PersonalLearningPlanService {
   }
 
   Future<Result<void>> extendPlan(String studentId, int extraDays) async {
+    if (extraDays < 1) {
+      return Result.failure(
+          'PersonalLearningPlanService.extendPlan: extraDays must be at least 1 (got $extraDays)');
+    }
     try {
       await _planRepository.init();
       final planResult = await _planRepository.loadPlan(studentId);
@@ -1042,16 +1046,39 @@ class PersonalLearningPlanService {
             'PersonalLearningPlanService.extendPlan: no daily plans to extend');
       }
 
-      final lastDay = plan.dailyPlans.last.date;
+      final today = _clock.now().dateOnly;
+      final lastDay = plan.dailyPlans.last.date.dateOnly;
+      // Anchor at the later of today and the plan's last day (#1473): when the
+      // plan already ended, extending by the missed-day count must add usable
+      // days from today on instead of more days in the past.
+      final anchor = lastDay.isAfter(today) ? lastDay : today;
+
+      // Topics on past, unfinished days are still owed. Carrying them into
+      // the new days gives the extension something to study instead of only
+      // appending empty days that inflate the plan without recovering time.
+      final unresolvedTopics = <PlannedTopic>[];
+      final seenTopicIds = <String>{};
+      for (final day in plan.dailyPlans) {
+        if (day.isCompleted || !day.date.dateOnly.isBefore(today)) continue;
+        for (final topic in day.priorityTopics) {
+          if (seenTopicIds.add(topic.topicId)) unresolvedTopics.add(topic);
+        }
+      }
+
       final newPlans = <DailyPlan>[];
       var nextDayNumber = plan.dailyPlans.length + 1;
 
       for (var i = 1; i <= extraDays; i++) {
-        final date = addCalendarDays(lastDay, i);
+        final date = addCalendarDays(anchor, i);
+        // Round-robin so every new day gets a share of the owed topics.
+        final carried = <PlannedTopic>[
+          for (var j = i - 1; j < unresolvedTopics.length; j += extraDays)
+            unresolvedTopics[j],
+        ];
         newPlans.add(DailyPlan(
           date: date,
           dayNumber: nextDayNumber++,
-          priorityTopics: [],
+          priorityTopics: carried,
           reviewQuestionIds: [],
           stretchGoalQuestionIds: [],
           targetQuestions: plan.targetQuestionsPerDay,

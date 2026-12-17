@@ -37,7 +37,8 @@ class StudyPlanTab extends ConsumerStatefulWidget {
   ConsumerState<StudyPlanTab> createState() => _StudyPlanTabState();
 }
 
-class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
+class _StudyPlanTabState extends ConsumerState<StudyPlanTab>
+    with AutomaticKeepAliveClientMixin {
   static final Logger _logger = const Logger('StudyPlanTab');
   String? _selectedSubjectId;
   final TextEditingController _daysController = TextEditingController();
@@ -246,8 +247,15 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
         );
   }
 
+  /// The Create Plan form (text controllers, picked subject, syllabus
+  /// entries) lives in this State; without keep-alive the offscreen
+  /// TabBarView page is disposed and switching tabs silently wipes it.
+  @override
+  bool get wantKeepAlive => true;
+
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final l10n = AppLocalizations.of(context)!;
     final state = ref.watch(plannerProvider);
 
