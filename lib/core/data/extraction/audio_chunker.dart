@@ -303,8 +303,13 @@ class AudioChunker {
   }
 
   Uint8List _slice(Uint8List b, int start, int end) {
-    final out = Uint8List(end - start);
-    out.setRange(0, out.length, b.sublist(start, end));
+    // Defensive clamp (#1911): every caller is expected to pass an in-range
+    // window, but a byte-slice helper must never throw a RangeError out of
+    // `chunk()` on malformed input.
+    final safeStart = start.clamp(0, b.length);
+    final safeEnd = end.clamp(safeStart, b.length);
+    final out = Uint8List(safeEnd - safeStart);
+    out.setRange(0, out.length, b.sublist(safeStart, safeEnd));
     return out;
   }
 
@@ -321,16 +326,49 @@ class AudioChunker {
         estimatedDurationSeconds: _estimateDurationFromSize(b),
       );
     }
-    final (dataOffset, dataSize) = data;
+    final (dataOffset, declaredDataSize) = data;
     final (fmtOff, fmtSize) = fmt;
-    if (dataSize == 0) {
+    if (declaredDataSize == 0) {
       return const AudioChunkResult(
         errorMessage: 'WAV file has an empty audio data chunk.',
       );
     }
 
+    // #1911: the RIFF header's declared sizes are untrusted. A truncated
+    // file, or an unfinalised streamed recording whose data size is still
+    // 0xFFFFFFFF, can declare more bytes than the buffer holds; slicing past
+    // the end used to throw a RangeError out of chunk().
+    if (dataOffset >= b.length) {
+      return AudioChunkResult(
+        errorMessage: 'WAV data chunk starts beyond the end of the file; the '
+            'recording is truncated. Convert to MP3 or re-export the WAV.',
+        estimatedDurationSeconds: _estimateDurationFromSize(b),
+      );
+    }
+    const unfinalizedSize = 0xFFFFFFFF;
+    final declaredDataEnd = dataOffset + declaredDataSize;
+    final isUnfinalized = declaredDataSize == unfinalizedSize;
+    if (declaredDataEnd > b.length && !isUnfinalized) {
+      return AudioChunkResult(
+        errorMessage: 'WAV file is truncated: the header declares '
+            '$declaredDataSize byte(s) of audio data but only '
+            '${b.length - dataOffset} are present. Convert to MP3 or '
+            're-export the WAV.',
+        estimatedDurationSeconds: _estimateDurationFromSize(b),
+      );
+    }
+    // An unfinalised size means "until end of stream": use what is present.
+    final dataEnd =
+        declaredDataEnd > b.length ? b.length : declaredDataEnd;
+
     // fmt data layout: audioFormat(2) channels(2) sampleRate(4) byteRate(4)
-    // blockAlign(2) bitsPerSample(2).
+    // blockAlign(2) bitsPerSample(2) — 14 bytes are needed for the reads below.
+    if (fmtOff + 14 > b.length) {
+      return AudioChunkResult(
+        errorMessage: 'WAV fmt chunk is truncated.',
+        estimatedDurationSeconds: _estimateDurationFromSize(b),
+      );
+    }
     final byteRate = _le(b, fmtOff + 8, 4); // bytesPerSec
     final blockAlign = _le(b, fmtOff + 12, 2);
     if (byteRate <= 0 || blockAlign <= 0) {
@@ -340,7 +378,8 @@ class AudioChunker {
       );
     }
 
-    final fmtBytes = _slice(b, fmtOff, fmtOff + fmtSize);
+    final fmtEnd = fmtOff + fmtSize > b.length ? b.length : fmtOff + fmtSize;
+    final fmtBytes = _slice(b, fmtOff, fmtEnd);
 
     final chunkSize = (targetSeconds * byteRate);
     final alignedChunk = chunkSize - (chunkSize % blockAlign);
@@ -356,9 +395,9 @@ class AudioChunker {
 
     final chunks = <AudioChunk>[];
     var offset = dataOffset;
-    while (offset < dataOffset + dataSize) {
+    while (offset < dataEnd) {
       var end = offset + alignedChunk;
-      if (end > dataOffset + dataSize) end = dataOffset + dataSize;
+      if (end > dataEnd) end = dataEnd;
       if (end <= offset) {
         return AudioChunkResult(
           errorMessage: 'WAV chunking made no progress (zero-size chunk).',
@@ -373,7 +412,7 @@ class AudioChunker {
 
     return AudioChunkResult(
       chunks: chunks,
-      estimatedDurationSeconds: dataSize / byteRate,
+      estimatedDurationSeconds: (dataEnd - dataOffset) / byteRate,
     );
   }
 

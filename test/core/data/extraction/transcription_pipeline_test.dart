@@ -1296,7 +1296,108 @@ void main() {
       expect(result.extractionMethod, 'audio_download_timeout');
       pipeline.dispose();
     });
+
+    // #2148: filesystem and synchronous errors must resolve to a failed
+    // TranscriptionResult, never escape transcribe() as exceptions.
+    test('unreadable file resolves to a failed TranscriptionResult, not a throw',
+        () async {
+      if (Platform.isWindows) return;
+      // File permissions are advisory for root: an unreadable file cannot
+      // be created when the suite itself runs as root.
+      final uid = Process.runSync('id', ['-u']).stdout.toString().trim();
+      if (uid == '0') return;
+
+      final dir = Directory.systemTemp.createTempSync('pipeline_unreadable_test_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/locked.mp3');
+      await file.writeAsBytes(_buildSyntheticMp3(1200));
+      // Simulates a file that still passes existsSync() but cannot be read
+      // (deleted/permission-changed between the check and readAsBytes).
+      Process.runSync('chmod', ['000', file.path]);
+
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (_) async => const TranscriptionResult(
+          text: 'should not be transcribed',
+          extractionMethod: 'whisper_api',
+        ),
+      );
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+      );
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        maxFileSizeBytes: 1024,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'file://${file.path}',
+      );
+
+      expect(result.text, '');
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'file_read_failed');
+      expect(result.errorMessage, contains('Could not read'));
+      pipeline.dispose();
+    });
+
+    test('a truncated WAV header returns asr_unsupported_format, not a RangeError',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('pipeline_truncwav_test_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/truncated.wav');
+      await file.writeAsBytes(_buildTruncatedWav());
+
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (_) async => const TranscriptionResult(
+          text: 'should not be transcribed',
+          extractionMethod: 'whisper_api',
+        ),
+      );
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+      );
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        maxFileSizeBytes: 1024,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'file://${file.path}',
+      );
+
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'asr_unsupported_format');
+      expect(result.errorMessage, isNotNull);
+      pipeline.dispose();
+    });
   });
+}
+
+/// A RIFF/WAVE whose data-chunk header declares far more audio than the
+/// buffer holds (a recording truncated mid-write, #2148).
+Uint8List _buildTruncatedWav() {
+  final fmt = Uint8List(16)
+    ..setRange(8, 12, [0x88, 0x58, 0x01, 0x00]) // byteRate 88200
+    ..setRange(12, 14, [0x02, 0x00]); // blockAlign 2
+  final bb = BytesBuilder()
+    ..add(Uint8List.fromList('RIFF'.codeUnits))
+    ..add(Uint8List.fromList([0, 0, 0, 0]))
+    ..add(Uint8List.fromList('WAVE'.codeUnits))
+    ..add(Uint8List.fromList('fmt '.codeUnits))
+    ..add(Uint8List.fromList([16, 0, 0, 0]))
+    ..add(fmt)
+    ..add(Uint8List.fromList('data'.codeUnits))
+    ..add(Uint8List.fromList([0x88, 0x58, 0x01, 0x00])) // declares 88200
+    ..add(Uint8List(5000)); // only 5000 present
+  return Uint8List.fromList(bb.toBytes());
 }
 
 /// Hand-written fake [http.BaseClient] serving a scripted byte stream while

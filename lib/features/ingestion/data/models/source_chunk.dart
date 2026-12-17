@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:studyking/core/utils/element_wise_decode.dart';
 import 'package:studyking/core/utils/logger.dart';
 
 class SourceChunk {
@@ -44,15 +45,29 @@ class SourceChunk {
     try {
       final decoded = jsonDecode(json);
       if (decoded is List) {
-        return decoded
-            .whereType<Map<String, dynamic>>()
-            .map((m) => SourceChunk.fromJson(m))
-            .toList(growable: false);
+        // #1637: decode element-wise so one malformed chunk (e.g. a non-map
+        // entry or a map with a wrongly-typed field) no longer discards every
+        // valid sibling; the dropped entries are logged by the helper.
+        final outcome = decodeListElementWise<SourceChunk>(
+          decoded,
+          (element) => SourceChunk.fromJson(_asChunkMap(element)),
+          logger: _logger,
+          context: 'source chunks',
+        );
+        return outcome.items;
       }
     } catch (e, stack) {
       _logger.w('Failed to parse chunks JSON', e, stack);
     }
     return const [];
+  }
+
+  static Map<String, dynamic> _asChunkMap(dynamic element) {
+    if (element is Map<String, dynamic>) return element;
+    if (element is Map) return Map<String, dynamic>.from(element);
+    throw FormatException(
+      'Expected a JSON object for a source chunk, got ${element.runtimeType}',
+    );
   }
 
   /// Parses a source's persisted chunk index ([json]), falling back to a

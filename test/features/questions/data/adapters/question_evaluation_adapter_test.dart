@@ -70,6 +70,44 @@ void main() {
       expect(restored.steps, isNull);
       expect(restored.version, 1);
     });
+
+    test('keeps valid steps when one persisted step is malformed (#1637)', () {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(QuestionEvaluationAdapter())
+        ..registerAdapter(EvaluationStepAdapter());
+      final writer = BinaryWriterImpl(registry);
+      writer
+        ..writeByte(9)
+        ..writeByte(0)
+        ..write('q1')
+        ..writeByte(1)
+        ..write('42')
+        ..writeByte(2)
+        ..write(<String>[])
+        ..writeByte(3)
+        ..write(0)
+        ..writeByte(4)
+        ..write(null)
+        ..writeByte(5)
+        // A legacy step stored as a non-EvaluationStep used to make the lazy
+        // `.cast<EvaluationStep>()` throw away the whole evaluation.
+        ..write(<dynamic>[
+          EvaluationStep(stepNumber: '1', requiredAnswer: 'a', points: 1.0),
+          42,
+        ])
+        ..writeByte(6)
+        ..write(null)
+        ..writeByte(7)
+        ..write(null)
+        ..writeByte(8)
+        ..write(1);
+
+      final restored = QuestionEvaluationAdapter()
+          .read(BinaryReaderImpl(writer.toBytes(), registry));
+
+      expect(restored.steps, hasLength(1));
+      expect(restored.steps!.single.stepNumber, '1');
+    });
   });
 
   group('EvaluationStepAdapter', () {
