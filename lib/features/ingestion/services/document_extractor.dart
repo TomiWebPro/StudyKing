@@ -393,6 +393,24 @@ class DocumentExtractor {
       );
     }
 
+    if (_looksLikeUrl(rawContent) || rawContent.startsWith('data:')) {
+      // A URL, or a web-picked file's base64 data URL, is a reference to
+      // content -- not readable content itself (#1393). Persisting it as
+      // `extractedText` would feed the URL/encoded blob to the LLM as if it
+      // were study material, so fail explicitly with empty text instead.
+      _logger.w(
+        'Refusing to persist a URL/data URL as extracted document text '
+        '(input length ${rawContent.length})',
+      );
+      return ExtractionResult(
+        text: '',
+        extractionMethod: 'pdf_url_unsupported',
+        errorMessage: 'This input is a URL or an encoded file, not readable '
+            'document text. Open or fetch the file first, or paste the '
+            'material directly.',
+      );
+    }
+
     if (rawContent.isEmpty) {
       return ExtractionResult(text: '', extractionMethod: 'pdf_empty');
     }

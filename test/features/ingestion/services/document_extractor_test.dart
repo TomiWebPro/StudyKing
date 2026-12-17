@@ -181,6 +181,40 @@ void main() {
       expect(result.text, 'Plain pdf text content here.');
     });
 
+    test('rejects an http URL for a pdf source instead of persisting it',
+        () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: 'https://example.com/paper.pdf',
+        sourceType: SourceType.pdf,
+      );
+
+      // A URL is a reference, not readable content (#1393): it must never
+      // be persisted as extractedText and sent to the LLM as study material.
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'pdf_url_unsupported');
+    });
+
+    test('rejects a web data URL for a document source instead of persisting it',
+        () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: 'data:application/pdf;base64,JVBERi0xLjQK',
+        sourceType: SourceType.document,
+      );
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'pdf_url_unsupported');
+    });
+
     test('returns extracted text on a successful OCR image', () async {
       final extractor = buildExtractor(
         const OcrExtractionResult(
