@@ -48,6 +48,14 @@ const _kExamMode = 'Exam Mode';
 const _kSourcePractice = 'Source Practice';
 const _kExamHistory = 'Exam History';
 
+List<QuestionMasteryState> _atRiskStates({String questionId = 'q1'}) => [
+  QuestionMasteryState(
+    studentId: 'test-student-id',
+    questionId: questionId,
+    lastAttempt: DateTime.now(),
+  ),
+];
+
 class _FakeSubjectBox {
   final Map<String, Subject> _storage = {};
   void addSubject(Subject s) => _storage[s.id] = s;
@@ -127,6 +135,21 @@ class _GatedQuestionRepository extends _FakeQuestionRepository {
   }
 }
 
+/// Question repository whose [getAll] reports a failed read (#2788).
+class _FailingQuestionRepository extends QuestionRepository {
+  @override
+  Future<Result<List<Question>>> getAll() async =>
+      Result.failure('Question box not open');
+}
+
+/// Question repository whose [getAll] throws instead of returning a
+/// [Result] (#2788).
+class _ThrowingQuestionRepository extends QuestionRepository {
+  @override
+  Future<Result<List<Question>>> getAll() async =>
+      throw StateError('offline');
+}
+
 /// Question repository whose read fails once, then succeeds (#1809).
 class _FlakyQuestionRepository extends _FakeQuestionRepository {
   _FlakyQuestionRepository(super.questions);
@@ -198,7 +221,11 @@ class _FakeSubjectsRepositoryNotifier extends SubjectsRepositoryNotifier {
 
 class _FakeMasteryGraphService extends MasteryGraphService {
   final List<MasteryState> weakTopics;
-  _FakeMasteryGraphService([this.weakTopics = const []]);
+  final List<QuestionMasteryState> atRiskQuestions;
+  _FakeMasteryGraphService([
+    this.weakTopics = const [],
+    this.atRiskQuestions = const [],
+  ]);
 
   @override
   Future<Result<void>> init() async => Result.success(null);
@@ -213,7 +240,7 @@ class _FakeMasteryGraphService extends MasteryGraphService {
     String studentId, {
     double threshold = 0.5,
   }) async {
-    return Result.success([]);
+    return Result.success(atRiskQuestions);
   }
 
   @override
@@ -861,6 +888,69 @@ void main() {
         expect(find.textContaining('At-Risk'), findsOneWidget);
         final extraCards = find.byType(Card);
         expect(extraCards, findsAtLeast(2));
+      });
+
+      // #2788: a failed question read in the at-risk launcher must surface
+      // the error state, not masquerade as "no weak-area questions".
+      testWidgets(
+          'at-risk practice with a failing question read shows error, not no-weak-areas',
+          (tester) async {
+        final logs = <String>[];
+        final original = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) {
+          if (message != null) logs.add(message);
+        };
+        try {
+          final box = _FakeSubjectBox();
+          box.addSubject(_subject(id: '1', name: 'Math'));
+
+          await tester.pumpWidget(_buildTestApp(
+            subjectRepo: _FakeSubjectRepository(box),
+            questionRepo: _FailingQuestionRepository(),
+            masteryService: _FakeMasteryGraphService(const [], _atRiskStates()),
+          ));
+          await tester.pumpAndSettle();
+
+          await tester.ensureVisible(find.textContaining('At-Risk'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.textContaining('At-Risk'));
+          await tester.pump();
+          await tester.pumpAndSettle();
+
+          expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+          expect(find.text('No questions available for your weak areas.'), findsNothing);
+          expect(
+            logs.where((l) =>
+                l.contains('[W]') &&
+                l.contains('Failed to load questions for at-risk practice')),
+            isNotEmpty,
+          );
+        } finally {
+          debugPrint = original;
+        }
+      });
+
+      testWidgets(
+          'at-risk practice with a throwing question read shows error, not no-weak-areas',
+          (tester) async {
+        final box = _FakeSubjectBox();
+        box.addSubject(_subject(id: '1', name: 'Math'));
+
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          questionRepo: _ThrowingQuestionRepository(),
+          masteryService: _FakeMasteryGraphService(const [], _atRiskStates()),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(find.textContaining('At-Risk'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining('At-Risk'));
+        await tester.pump();
+        await tester.pumpAndSettle();
+
+        expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+        expect(find.text('No questions available for your weak areas.'), findsNothing);
       });
     });
 
