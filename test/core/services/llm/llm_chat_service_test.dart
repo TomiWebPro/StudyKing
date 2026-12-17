@@ -206,7 +206,8 @@ void main() {
       expect(client.callCount, 0);
     });
 
-    test('chatStream with empty API key returns empty stream', () async {
+    test('chatStream with empty API key throws a setup error, not content',
+        () async {
       final config = const LlmConfiguration(
         provider: LlmProvider.openRouter,
         apiKey: '',
@@ -214,13 +215,41 @@ void main() {
       final client = _FakeHttpClient();
       final service = LlmService(config: config, httpClient: client);
 
-      final chunks = await service.chatStream(
-        message: 'Hello',
-        modelId: 'test-model',
-      ).toList();
+      await expectLater(
+        service.chatStream(
+          message: 'Hello',
+          modelId: 'test-model',
+        ),
+        emitsError(
+          isA<LlmSetupException>().having(
+            (e) => e.reason,
+            'reason',
+            LlmSetupReason.apiKeyMissing,
+          ),
+        ),
+      );
+      expect(client.callCount, 0);
+    });
 
-      expect(chunks.length, 1);
-      expect(chunks[0], contains('API key not configured'));
+    test('chatStream with empty model id throws a setup error, not content',
+        () async {
+      final config = const LlmConfiguration(
+        provider: LlmProvider.openAI,
+        apiKey: 'key',
+      );
+      final client = _FakeHttpClient();
+      final service = LlmService(config: config, httpClient: client);
+
+      await expectLater(
+        service.chatStream(message: 'Hello', modelId: ''),
+        emitsError(
+          isA<LlmSetupException>().having(
+            (e) => e.reason,
+            'reason',
+            LlmSetupReason.modelMissing,
+          ),
+        ),
+      );
       expect(client.callCount, 0);
     });
 
@@ -693,7 +722,7 @@ void main() {
     });
 
     group('chatStream', () {
-      test('returns empty stream when apiKey is empty', () async {
+      test('throws a setup error when apiKey is empty', () async {
         const config = LlmConfiguration(
           provider: LlmProvider.openRouter,
           apiKey: '',
@@ -703,10 +732,7 @@ void main() {
           message: 'Hello',
           modelId: 'm',
         );
-        await expectLater(
-          stream,
-          emits('API key not configured. Please set up an API key in Settings to use AI features.'),
-        );
+        await expectLater(stream, emitsError(isA<LlmSetupException>()));
       });
     });
 
@@ -2706,8 +2732,9 @@ void main() {
       expect(config.normalizedBackupBaseUrl, isNull);
     });
 
-    test('stream failover with backupModel empty uses primary model, '
-        'never streams the settings error as the answer', () async {
+    test('same-provider stream failover with backupModel empty keeps the '
+        'primary model, never streams the settings error as the answer',
+        () async {
       final client = _FakeHttpClient();
       final seenModels = <String>[];
       client.handler = (request) async {
@@ -2747,8 +2774,53 @@ void main() {
       expect(seenModels, isNot(contains('')));
     });
 
-    test('non-streaming failover with backupModel empty uses primary model',
+    test('cross-provider stream failover with backupModel empty sends the '
+        'backup provider default model, never the primary id (#1920)',
         () async {
+      final client = _FakeHttpClient();
+      final seenModels = <String>[];
+      final seenUrls = <String>[];
+      client.handler = (request) async {
+        seenUrls.add(request.url.toString());
+        seenModels.add(
+          (jsonDecode(request.body) as Map<String, dynamic>)['model'] as String,
+        );
+        if (seenModels.length == 1) {
+          return http.Response('Server Error', 500);
+        }
+        return http.Response(
+          '${jsonEncode({"message": {"content": "Backup stream"}, "done": false})}\n'
+          '${jsonEncode({"message": {"content": ""}, "done": true})}\n',
+          200,
+        );
+      };
+
+      final config = LlmConfiguration(
+        provider: LlmProvider.openRouter,
+        apiKey: 'primary-key',
+        backupProvider: LlmProvider.ollama,
+        backupModel: '',
+        backupBaseUrl: '',
+      );
+      final service = LlmService(
+        config: config,
+        httpClient: client,
+        retryConfig: const LlmRetryConfig(maxAttempts: 0),
+      );
+
+      final chunks = await service
+          .chatStream(message: 'Hi', modelId: 'gemini-2.0-flash')
+          .toList();
+
+      expect(chunks.join(), contains('Backup stream'));
+      // The primary OpenRouter id must never reach the Ollama backup.
+      expect(seenModels, ['gemini-2.0-flash', 'llama3']);
+      expect(seenUrls.last, contains('localhost:11434'));
+      expect(seenUrls.last, endsWith('/api/chat'));
+    });
+
+    test('cross-provider non-streaming failover with backupModel empty sends '
+        'the backup provider default model (#1920)', () async {
       final client = _FakeHttpClient();
       final seenModels = <String>[];
       client.handler = (request) async {
@@ -2787,7 +2859,7 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(result.data, 'Backup response');
       expect(result.error ?? '', isNot(contains('No model selected')));
-      expect(seenModels, ['primary-model', 'primary-model']);
+      expect(seenModels, ['primary-model', 'gpt-4o-mini']);
     });
   });
 }

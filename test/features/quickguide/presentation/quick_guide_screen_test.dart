@@ -67,6 +67,26 @@ class _DelayedChatLlmService extends FakeLlmService {
   }
 }
 
+/// Hand-written fake whose [chatStream] fails with a typed setup error
+/// (#1824): the screen must show the setup prompt as UI feedback and never
+/// persist it as an assistant answer.
+class _SetupFailureLlmService extends FakeLlmService {
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async* {
+    throw const LlmSetupException(LlmSetupReason.modelMissing);
+  }
+}
+
 void main() {
   group('QuickGuideScreen', () {
     testWidgets('renders empty state when no messages exist', (tester) async {
@@ -1929,6 +1949,32 @@ void main() {
   });
 
   group('QuickGuideScreen - async gap guards', () {
+    testWidgets(
+        'setup failure shows the setup prompt instead of a persisted fallback answer (#1824)',
+        (tester) async {
+      final llm = _SetupFailureLlmService();
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(find.byType(TextField), 'Explain fractions');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      // The setup prompt is rendered...
+      expect(find.text(l10n.modelNotConfigured), findsOneWidget);
+      // ...instead of the generic fallback answer that used to be persisted
+      // as the assistant's reply.
+      expect(find.text(l10n.fallbackGeneralResponse), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets(
         'stream error after pop does not look up l10n on the deactivated screen',
         (tester) async {
