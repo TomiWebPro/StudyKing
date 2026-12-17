@@ -135,6 +135,29 @@ void main() {
       expect(pending.get('model-x', 'sp', 'msg'), equals('resp-x'));
     });
 
+    // #2282: invalidate/clear issued while init is in flight must run
+    // against the box once it is ready, exactly like set().
+    test('invalidate and clear while init is in flight are deferred',
+        () async {
+      final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+      await box.clear();
+      await box.put('k1', {
+        'response': 'r',
+        'expiresAt': DateTime.now()
+            .add(const Duration(minutes: 5))
+            .millisecondsSinceEpoch,
+      });
+
+      final pending = LlmResponseCache();
+      final initFuture = pending.init();
+      pending.invalidate('model-x');
+      pending.clear();
+      await initFuture;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(box.length, 0);
+    });
+
     test('get and size are safe after the underlying box is closed', () async {
       cache.set('model-a', 'sp', 'msg', 'resp');
       final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
