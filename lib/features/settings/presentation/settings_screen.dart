@@ -2388,17 +2388,34 @@ class _AiTaskMonitorTile extends ConsumerStatefulWidget {
 class _AiTaskMonitorTileState extends ConsumerState<_AiTaskMonitorTile> {
   int _activeCount = 0;
   int _failedCount = 0;
+  late final LlmTaskManager _taskManager;
 
   @override
   void initState() {
     super.initState();
+    _taskManager = ref.read(llmTaskManagerProvider);
+    // The manager loads persisted tasks asynchronously and notifies on every
+    // task lifecycle change, so subscribing keeps the badge truthful on cold
+    // start and while tasks run or fail, instead of freezing the counts read
+    // here once (#1559).
+    _taskManager.addListener(_onTasksChanged);
     _updateCounts();
   }
 
+  @override
+  void dispose() {
+    _taskManager.removeListener(_onTasksChanged);
+    super.dispose();
+  }
+
+  void _onTasksChanged() {
+    if (!mounted) return;
+    setState(_updateCounts);
+  }
+
   void _updateCounts() {
-    final taskManager = ref.read(llmTaskManagerProvider);
-    _activeCount = taskManager.activeTasks.length;
-    _failedCount = taskManager.tasks.where((t) => t.status == LlmTaskStatus.failed).length;
+    _activeCount = _taskManager.activeTasks.length;
+    _failedCount = _taskManager.tasks.where((t) => t.status == LlmTaskStatus.failed).length;
   }
 
   @override
