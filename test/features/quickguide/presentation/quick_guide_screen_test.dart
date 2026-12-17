@@ -1563,7 +1563,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
-      expect(llm.capturedModelId, equals('gemini-2.0-flash'));
+      expect(llm.capturedModelId, equals('google/gemini-3.5-flash'));
     });
   });
 
