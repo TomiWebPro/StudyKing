@@ -189,7 +189,14 @@ class ExportSection extends ConsumerWidget {
     if (!confirmed || !context.mounted) return;
     try {
       final csvResult = await exportService.exportComprehensiveCSV(studentId, l10n: l10n);
-      if (csvResult.isFailure || !context.mounted) return;
+      if (!context.mounted) return;
+      if (csvResult.isFailure) {
+        _logger.w('Comprehensive CSV export failed', csvResult.error);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+        );
+        return;
+      }
       final csv = csvResult.data!;
       await SharePlus.instance.share(
         ShareParams(
@@ -219,7 +226,14 @@ class ExportSection extends ConsumerWidget {
     if (!confirmed || !context.mounted) return;
     try {
       final pdfResult = await exportService.exportComprehensivePDF(studentId, l10n);
-      if (pdfResult.isFailure || !context.mounted) return;
+      if (!context.mounted) return;
+      if (pdfResult.isFailure) {
+        _logger.w('Comprehensive PDF export failed', pdfResult.error);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+        );
+        return;
+      }
       final pdfBytes = pdfResult.data!;
       await SharePlus.instance.share(
         ShareParams(
@@ -249,7 +263,14 @@ class ExportSection extends ConsumerWidget {
     if (!confirmed || !context.mounted) return;
     try {
       final jsonResult = await exportService.exportComprehensiveJSON(studentId, l10n);
-      if (jsonResult.isFailure || !context.mounted) return;
+      if (!context.mounted) return;
+      if (jsonResult.isFailure) {
+        _logger.w('Comprehensive JSON export failed', jsonResult.error);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+        );
+        return;
+      }
       final jsonStr = jsonResult.data!;
       await SharePlus.instance.share(
         ShareParams(
@@ -402,13 +423,30 @@ class ExportSection extends ConsumerWidget {
                 ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
                 : '$fileSize B';
         final shareText = l10n.exportBackup;
-        await SharePlus.instance.share(
-          ShareParams(
-            files: [XFile(filePath)],
-            text: '$shareText — ${DateTime.now().toIso8601String().substring(0, 10)} — $sizeStr',
+        // The export lives in the temp directory; delete it once the
+        // share completes so the full backup does not linger there. A
+        // failed share keeps the file so the user can retry (#921).
+        final shareResult = await backupService.shareBackupFileAndCleanup(
+          filePath: filePath,
+          share: () => SharePlus.instance.share(
+            ShareParams(
+              files: [XFile(filePath)],
+              text: '$shareText — ${DateTime.now().toIso8601String().substring(0, 10)} — $sizeStr',
+            ),
           ),
         );
-        if (context.mounted) {
+        if (shareResult.isFailure) {
+          _logger.w('Dashboard backup share failed', shareResult.error);
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  l10n.backupExportFailedWithError(l10n.somethingWentWrong),
+                ),
+              ),
+            );
+          }
+        } else if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(l10n.backupExported)),
           );

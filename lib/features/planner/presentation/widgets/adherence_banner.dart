@@ -5,6 +5,7 @@ import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
+import 'package:studyking/core/widgets/dialog_utils.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
 import '../../../../../l10n/generated/app_localizations.dart';
 
@@ -18,7 +19,10 @@ class AdherenceBanner extends ConsumerWidget {
     final deviation = state.adherenceDeviation;
     if (deviation == null) return const SizedBox.shrink();
 
-    final missedMinutes = state.plan?.targetMinutesPerDay.toInt() ?? 60;
+    // Actual minutes missed over the low-adherence window, computed by
+    // checkAdherence from each affected day's planned-vs-actual minutes —
+    // never the plan's full daily target.
+    final missedMinutes = deviation.missedMinutes;
     final isAbsence = deviation is AbsenceDeviation;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
@@ -70,9 +74,21 @@ class AdherenceBanner extends ConsumerWidget {
                       ] else ...[
                         TextButton.icon(
                           style: actionStyle,
-                          onPressed: () => ref
-                              .read(plannerProvider.notifier)
-                              .redistributeWorkload(missedMinutes, l10n),
+                          // Same confirmation gate as the planner app-bar
+                          // commands: redistribute overwrites the schedule.
+                          onPressed: () async {
+                            final confirmed = await showConfirmationDialog(
+                              context,
+                              title: l10n.redistribute,
+                              message: l10n.redistributeConfirm,
+                              confirmLabel: l10n.redistribute,
+                            );
+                            if (confirmed && context.mounted) {
+                              await ref
+                                  .read(plannerProvider.notifier)
+                                  .redistributeWorkload(missedMinutes, l10n);
+                            }
+                          },
                           icon: const Icon(
                             Icons.refresh,
                             size: AppIconSize.small,
@@ -81,9 +97,20 @@ class AdherenceBanner extends ConsumerWidget {
                         ),
                         if (deviation.requiresRegeneration)
                           TextButton.icon(
-                            onPressed: () => ref
-                                .read(plannerProvider.notifier)
-                                .regenerateFromAdherence(l10n),
+                            onPressed: () async {
+                              final confirmed = await showConfirmationDialog(
+                                context,
+                                title: l10n.regeneratePlan,
+                                message: l10n.regeneratePlanConfirm,
+                                confirmLabel: l10n.regeneratePlan,
+                                destructive: true,
+                              );
+                              if (confirmed && context.mounted) {
+                                await ref
+                                    .read(plannerProvider.notifier)
+                                    .regenerateFromAdherence(l10n);
+                              }
+                            },
                             icon: const Icon(
                               Icons.restart_alt,
                               size: AppIconSize.small,

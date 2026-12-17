@@ -69,7 +69,7 @@ class WhisperApiAsrEngine implements AsrEngine {
 
       final bytes = await file.readAsBytes();
       final fileName = filePath.split('/').last;
-      if (!isAllowedEndpoint(_apiUrl.toString())) {
+      if (!isAllowedEndpoint(_apiUrl.toString(), localService: true)) {
         throw const FormatException('Insecure transcription endpoint');
       }
       final request = http.MultipartRequest('POST', _apiUrl)

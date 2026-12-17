@@ -700,7 +700,7 @@ void main() {
     });
 
     group('undo after clear', () {
-      testWidgets('undo after clear does nothing', (tester) async {
+      testWidgets('undo after clear restores the cleared strokes', (tester) async {
         await tester.pumpWidget(buildWidget());
 
         final gesture = await tester.startGesture(const Offset(100, 100));
@@ -710,8 +710,27 @@ void main() {
 
         await tester.tap(find.byIcon(Icons.delete_outline));
         await tester.pump();
+        expect(find.text(_l10n.drawHere), findsOneWidget);
 
         await tester.tap(find.byIcon(Icons.undo));
+        await tester.pump();
+
+        expect(find.text(_l10n.drawHere), findsNothing);
+      });
+
+      testWidgets('redo after undo-of-clear clears again', (tester) async {
+        await tester.pumpWidget(buildWidget());
+
+        final gesture = await tester.startGesture(const Offset(100, 100));
+        await gesture.moveBy(const Offset(50, 50));
+        await gesture.up();
+        await tester.pump();
+
+        await tester.tap(find.byIcon(Icons.delete_outline));
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.undo));
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.redo));
         await tester.pump();
 
         expect(find.text(_l10n.drawHere), findsOneWidget);

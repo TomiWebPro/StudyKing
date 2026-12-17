@@ -152,11 +152,16 @@ class TutorArgs {
 class FocusTimerScreenArgs {
   final String? preselectedSubjectId;
   final String? preselectedTopicId;
+
+  /// Human-readable title for [preselectedTopicId] (#857); the
+  /// lesson-practice chip displays this instead of the raw id.
+  final String? preselectedTopicTitle;
   final int? defaultDurationMinutes;
 
   const FocusTimerScreenArgs({
     this.preselectedSubjectId,
     this.preselectedTopicId,
+    this.preselectedTopicTitle,
     this.defaultDurationMinutes,
   });
 }
@@ -260,6 +265,7 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
             durationMinutes: args.durationMinutes,
             scheduledSessionId: args.scheduledSessionId,
             initialPrompt: args.initialPrompt,
+            contextQuestionId: args.contextQuestionId,
           ),
           routeSettings,
         );
@@ -289,6 +295,7 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
           FocusTimerScreen(
             preselectedSubjectId: args.preselectedSubjectId,
             preselectedTopicId: args.preselectedTopicId,
+            preselectedTopicTitle: args.preselectedTopicTitle,
             defaultDurationMinutes: args.defaultDurationMinutes,
           ),
           routeSettings,
@@ -349,6 +356,7 @@ PageRouteBuilder<dynamic> _materialPageRoute(Widget page, RouteSettings settings
     settings: settings,
     pageBuilder: (context, animation, secondaryAnimation) => page,
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      if (MediaQuery.disableAnimationsOf(context)) return child;
       return FadeTransition(
         opacity: animation,
         child: child,
@@ -363,6 +371,7 @@ PageRouteBuilder<dynamic> _errorRoute(RouteSettings routeSettings) {
     settings: routeSettings,
     pageBuilder: (context, animation, secondaryAnimation) => const NotFoundScreen(),
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      if (MediaQuery.disableAnimationsOf(context)) return child;
       return FadeTransition(
         opacity: animation,
         child: child,

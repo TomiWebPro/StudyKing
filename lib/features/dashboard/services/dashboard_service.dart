@@ -99,9 +99,9 @@ class DashboardService {
     }
   }
 
-  Future<Result<FocusTodayStats?>> getFocusStats() async {
+  Future<Result<FocusTodayStats?>> getFocusStats(String studentId) async {
     try {
-      final todayResult = await _sessionRepo.getByDate(DateTime.now());
+      final todayResult = await _sessionRepo.getByDate(studentId, DateTime.now());
       final todaySessions = todayResult.data ?? [];
       final focusToday = todaySessions.where((s) => s.type == SessionType.focus).toList();
       if (focusToday.isEmpty) return Result.success(null);

@@ -8,6 +8,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/services/question_variant_prompts.dart';
 
@@ -252,6 +253,55 @@ class QuestionVariantService {
       return null;
     }
 
+    // Choice variants are unanswerable when no option matches the
+    // (untrusted, LLM-supplied) correctAnswer. Require exactly one
+    // normalized match per correct answer and remap to the canonical
+    // option text, so a case/whitespace-different answer still persists
+    // (pointing at the real option) while a paraphrase that matches no
+    // option is skipped. Multi-choice answers may carry several choices
+    // separated by ',' (the grading format) or '||' (the practice-card
+    // format); each piece must match exactly one option.
+    var effectiveCorrectAnswer = correctAnswer;
+    if (_requiresOptions(source.type)) {
+      final pieces = source.type == QuestionType.multiChoice
+          ? correctAnswer
+              .split(RegExp(r'\|\||,'))
+              .map((piece) => piece.trim())
+              .where((piece) => piece.isNotEmpty)
+              .toList()
+          : [correctAnswer];
+      final canonical = <String>[];
+      var matchesExactlyOneEach = pieces.isNotEmpty;
+      for (final piece in pieces) {
+        final matches =
+            options.where((option) => option.normalized == piece.normalized).toList();
+        if (matches.length != 1) {
+          matchesExactlyOneEach = false;
+          break;
+        }
+        canonical.add(matches.single);
+      }
+      if (!matchesExactlyOneEach) {
+        _logger.w(
+            'Skipping ${source.type.name} variant whose correctAnswer matches no option exactly once for ${source.id}');
+        return null;
+      }
+      effectiveCorrectAnswer = canonical.join(',');
+    }
+
+    final acceptableAnswers = _stringListField(raw, 'acceptableAnswers');
+    final steps = _stepListField(raw, 'steps');
+    // A stepByStep question without steps is ungradable: validateStepByStep
+    // evaluates `steps.every(...)`, which is vacuously true for an empty list,
+    // so such a variant would accept ANY answer as correct and poison mastery
+    // with bogus correct attempts (#2093).
+    if (source.type == QuestionType.stepByStep && steps.isEmpty) {
+      _logger.w(
+        'Skipping stepByStep variant without steps for ${source.id}',
+      );
+      return null;
+    }
+
     final now = DateTime.now();
     final id = IdGenerator.generate('qv');
     final text = _stringField(raw, 'text', fallback: source.text);
@@ -274,9 +324,10 @@ class QuestionVariantService {
       allowedAnswerTypes: source.allowedAnswerTypes,
       markscheme: Markscheme(
         questionId: id,
-        correctAnswer: correctAnswer,
-        acceptableAnswers: const [],
+        correctAnswer: effectiveCorrectAnswer,
+        acceptableAnswers: acceptableAnswers,
         explanation: explanation.isNotEmpty ? explanation : null,
+        steps: steps,
       ),
       topic: source.topic,
       tags: source.tags,
@@ -300,6 +351,40 @@ class QuestionVariantService {
     if (value is String) return value;
     if (value == null || value is Map || value is List) return fallback;
     return value.toString();
+  }
+
+  /// Reads a list of non-empty strings from untrusted LLM JSON, discarding
+  /// non-string entries instead of throwing.
+  List<String> _stringListField(Map<String, dynamic> raw, String key) {
+    final value = raw[key];
+    if (value is! List) return const [];
+    return value
+        .whereType<String>()
+        .map((entry) => entry.trim())
+        .where((entry) => entry.isNotEmpty)
+        .toList();
+  }
+
+  /// Reads a list of markscheme steps from untrusted LLM JSON, skipping
+  /// malformed entries instead of throwing mid-parse.
+  List<MarkSchemeStep> _stepListField(Map<String, dynamic> raw, String key) {
+    final value = raw[key];
+    if (value is! List) return const [];
+    final steps = <MarkSchemeStep>[];
+    for (final entry in value) {
+      if (entry is! Map) continue;
+      try {
+        final step = MarkSchemeStep.fromJson(
+          Map<String, dynamic>.from(entry),
+        );
+        if (step.requiredAnswer.trim().isNotEmpty) {
+          steps.add(step);
+        }
+      } catch (e) {
+        _logger.w('Skipping malformed markscheme step: $entry', e);
+      }
+    }
+    return steps;
   }
 
   /// Choice questions cannot be graded without options.

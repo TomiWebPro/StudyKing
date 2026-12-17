@@ -3,6 +3,10 @@
   "@lessonsLoadFailed": {
     "description": "Could not load lessons."
   },
+  "topicsLoadFailed": "Could not load topics.",
+  "@topicsLoadFailed": {
+    "description": "Could not load topics."
+  },
   "lessonStatusesLoadFailed": "Could not load lesson progress.",
   "@lessonStatusesLoadFailed": {
     "description": "Could not load lesson progress."
@@ -1110,6 +1114,37 @@
   "@importSuccess": {
     "description": "Snackbar message when data restore succeeds"
   },
+  "importRestoredRecords": "{count,plural,=1{1 record restored} other{{count} records restored}}",
+  "@importRestoredRecords": {
+    "description": "How many backup records were actually written during restore",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "importSkippedRecords": "{count,plural,=1{1 record skipped} other{{count} records skipped}}",
+  "@importSkippedRecords": {
+    "description": "How many backup records merge restore left untouched because their key already existed",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "importNothingRestored": "Nothing was restored: every selected record was skipped.",
+  "@importNothingRestored": {
+    "description": "Shown instead of the success dialog when a restore applied no records"
+  },
+  "clearStudyDataFailed": "Could not clear study data: {error}",
+  "@clearStudyDataFailed": {
+    "description": "Shown when clearing study data failed, with the boxes that could not be recovered",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
   "importFailed": "Failed to restore data",
   "@importFailed": {
     "description": "Error message when data restore fails"
@@ -2005,6 +2040,10 @@
   "@sessionDeleted": {
     "description": "Snackbar message when session is deleted"
   },
+  "sessionRunningCannotDelete": "This session is still running. Stop the timer before deleting it.",
+  "@sessionRunningCannotDelete": {
+    "description": "Snackbar shown when deleting a session whose timer is still running"
+  },
   "undo": "Undo",
   "@undo": {
     "description": "Undo action label"
@@ -2509,6 +2548,14 @@
   "performanceMetrics": "Performance Metrics",
   "@performanceMetrics": {
     "description": "Section header for performance metrics"
+  },
+  "studyTimeBySubject": "Study Time by Subject",
+  "@studyTimeBySubject": {
+    "description": "Section header for per-subject study time breakdown"
+  },
+  "noStudyTimeRecorded": "No study time recorded yet",
+  "@noStudyTimeRecorded": {
+    "description": "Empty state for the per-subject study time breakdown"
   },
   "daysCount": "{count, plural, =1{1 day} other{{count} days}}",
   "@daysCount": {
@@ -3343,6 +3390,10 @@
   "mentorReschedulePrompt": "\nWould you like to reschedule any of these?",
   "@mentorReschedulePrompt": {
     "description": "Prompt asking if user wants to reschedule"
+  },
+  "mentorPlanningWhichLesson": "Which lesson do you mean? Please tell me the topic or time of the lesson you want to change:",
+  "@mentorPlanningWhichLesson": {
+    "description": "Clarification question when a planning request does not resolve to a specific scheduled lesson"
   },
   "mentorRecentSessionOnDate": "Your most recent study session was on {date}. Would you like to schedule a new lesson?",
   "@mentorRecentSessionOnDate": {
@@ -4198,6 +4249,10 @@
   "@regeneratePlan": {
     "description": "Button label to regenerate study plan"
   },
+  "regeneratePlanConfirm": "Regenerate this plan? Your current schedule and pace will be replaced and this cannot be undone.",
+  "@regeneratePlanConfirm": {
+    "description": "Confirmation message before regenerating (overwriting) the current study plan"
+  },
   "viewAllLessons": "View All Lessons",
   "@viewAllLessons": {
     "description": "Button to view all scheduled lessons"
@@ -4965,6 +5020,10 @@
   "@redistribute": {
     "description": "Button label to redistribute workload"
   },
+  "redistributeConfirm": "Redistribute your missed workload? This will change your upcoming schedule.",
+  "@redistributeConfirm": {
+    "description": "Confirmation message before redistributing missed workload over the upcoming schedule"
+  },
   "topicCount": "{count, plural, =1{1 topic} other{{count} topics}}",
   "@topicCount": {
     "description": "Pluralized topic count",
@@ -5504,6 +5563,29 @@
   "@mentorScheduleFail": {
     "description": "Message when scheduling a lesson fails"
   },
+  "mentorScheduleFailWithReason": "I couldn't schedule the lesson: {reason}",
+  "@mentorScheduleFailWithReason": {
+    "description": "Message when scheduling a lesson fails with an actionable reason from the planner",
+    "placeholders": {
+      "reason": { "type": "String" }
+    }
+  },
+  "mentorScheduleCapExceeded": "I couldn't book the lesson: it would exceed your {cap}-minute daily study cap ({planned} minutes are already planned for that day). Try a shorter lesson or another day.",
+  "@mentorScheduleCapExceeded": {
+    "description": "Message when a lesson booking is refused because of the daily study cap",
+    "placeholders": {
+      "cap": { "type": "int" },
+      "planned": { "type": "int" }
+    }
+  },
+  "mentorSchedulePickTopic": "Topic for this lesson",
+  "mentorScheduleTopicNotFound": "I couldn't find a topic called \"{topic}\", so I haven't booked anything. Please pick one of your existing topics and try again.",
+  "@mentorScheduleTopicNotFound": {
+    "description": "Message when a confirmed lesson's topic cannot be resolved to an existing topic",
+    "placeholders": {
+      "topic": { "type": "String" }
+    }
+  },
   "toolScheduleLessonResult": "Lesson scheduled: {topicTitle}",
   "@toolScheduleLessonResult": {
     "description": "Result message when a lesson is scheduled via tool",
@@ -5995,6 +6077,18 @@
         "type": "String"
       },
       "completedSuffix": {
+        "type": "String"
+      }
+    }
+  },
+  "lessonDateTime": "{date}, {time}",
+  "@lessonDateTime": {
+    "description": "Date and time of a lesson row, shared by upcoming and missed lessons",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      },
+      "time": {
         "type": "String"
       }
     }
@@ -7132,7 +7226,7 @@
       "totalDays": { "type": "int" }
     }
   },
-  "mentorContextPlanAdherence": "Plan adherence: {percent}%",
+  "mentorContextPlanAdherence": "Plan adherence: {percent}",
   "@mentorContextPlanAdherence": {
     "description": "Label for plan adherence in mentor context",
     "placeholders": {
@@ -7618,6 +7712,17 @@
       "error": { "type": "String" }
     }
   },
+  "dependencyCycleBlocked": "Cannot save: this would create a circular dependency.",
+  "@dependencyCycleBlocked": {
+    "description": "Snackbar shown when a dependency edit would close a prerequisite cycle"
+  },
+  "prerequisiteCycleHidden": "{count, plural, =1{1 topic is hidden because it already depends on this topic.} other{{count} topics are hidden because they already depend on this topic.}}",
+  "@prerequisiteCycleHidden": {
+    "description": "Explains why some topics cannot be picked as prerequisites",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
   "deleteTopicTitle": "Delete Topic",
   "@deleteTopicTitle": {
     "description": "Dialog title for topic deletion"
@@ -8051,6 +8156,10 @@
     "saveOnly": "Save Only",
     "@saveOnly": {
       "description": "Button label to save content without AI processing"
+    },
+    "saveAndAddAnother": "Save and add another",
+    "@saveAndAddAnother": {
+      "description": "Checkbox label to save and reopen the create dialog for another question"
     },
     "proceedAnyway": "Proceed Anyway",
     "@proceedAnyway": {
@@ -8790,6 +8899,19 @@
   "@pipelineErrorUnreadableFile": {
     "description": "Content pipeline error: unreadable source file"
   },
+  "pipelineErrorDuplicate": "This content was already uploaded. It was not uploaded again.",
+  "@pipelineErrorDuplicate": {
+    "description": "Content pipeline error: duplicate upload with no known title"
+  },
+  "pipelineErrorDuplicateTitle": "This content was already uploaded as \"{title}\". It was not uploaded again.",
+  "@pipelineErrorDuplicateTitle": {
+    "description": "Content pipeline error: duplicate upload, naming the existing source title",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
   "pipelineStageExtracting": "Extracting text from content...",
   "@pipelineStageExtracting": {
     "description": "Content pipeline progress stage: extracting text"
@@ -9076,6 +9198,14 @@
   "generateFlashcardsFromContentHint": "Create flip cards for spaced-repetition review",
   "@generateFlashcardsFromContentHint": {
     "description": "Hint for the upload flashcard generation option"
+  },
+  "generateSlideDecksFromContent": "Generate slide deck from this content",
+  "@generateSlideDecksFromContent": {
+    "description": "Upload option to generate a slide deck from the uploaded material"
+  },
+  "generateSlideDecksFromContentHint": "Creates a chapter-by-chapter slide deck from this material",
+  "@generateSlideDecksFromContentHint": {
+    "description": "Hint for the upload slide-deck generation option"
   },
   "aiProvider": "AI Provider",
   "@aiProvider": {

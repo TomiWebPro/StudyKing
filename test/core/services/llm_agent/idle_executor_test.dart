@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -599,6 +600,69 @@ void main() {
     });
   });
 
+  group('IdleExecutor portal retry ownership (#2127)', () {
+    test('retryTask re-runs a failed prep task through its idle owner',
+        () async {
+      final manager = LlmTaskManager();
+      final executor = IdleExecutor(llmTaskManager: manager);
+      Future<void>? retryFuture;
+      manager.onRetry = (task) =>
+          retryFuture = executor.retryOwnedTask(task);
+
+      var runs = 0;
+      await executor.enqueuePrepTool(
+        'retryable prep',
+        () async {
+          runs++;
+          return runs == 1
+              ? {'success': false, 'error': 'transient failure'}
+              : {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'background',
+        taskType: 'background',
+      );
+
+      final failed = manager.tasks.single;
+      expect(failed.status, LlmTaskStatus.failed);
+      expect(failed.sourceId, executor.queue.single.id,
+          reason: 'the parent LlmTask must point back at its idle owner');
+
+      manager.retryTask(failed.id);
+      // retryTask hands the task to the executor; await that retry path so
+      // the re-run completes deterministically.
+      await retryFuture;
+
+      expect(runs, 2, reason: 'Retry must actually re-run the work');
+      expect(
+        manager.tasks.where((t) => t.status == LlmTaskStatus.queued),
+        isEmpty,
+        reason: 'Retry must never leave a dead queued task behind',
+      );
+      expect(executor.queue.single.isCompleted, isTrue);
+      executor.dispose();
+    });
+
+    test('retryOwnedTask ignores a task with no idle owner', () async {
+      final manager = LlmTaskManager();
+      final executor = IdleExecutor(llmTaskManager: manager);
+
+      await executor.retryOwnedTask(LlmTask(
+        id: 'task_orphan',
+        feature: 'chat',
+        modelId: 'm',
+        status: LlmTaskStatus.failed,
+        startTime: DateTime.now(),
+        sourceId: 'idle_missing',
+      ));
+
+      expect(executor.queue, isEmpty, reason: 'an unknown owner is never guessed');
+      expect(manager.tasks, isEmpty,
+          reason: 'no LlmTask may be created for an unowned retry');
+      executor.dispose();
+    });
+  });
+
   group('IdleExecutor per-subject opt-in enforcement', () {
     // Mirrors a PrepBudget whose disabledSubjects contains only 'chemistry':
     // the predicate returns true (enabled) for every subject except chemistry.
@@ -1136,6 +1200,53 @@ void main() {
       expect(taskRan, isFalse);
       expect(manager.tasks, isEmpty);
       expect(executor.queue.first.isCompleted, isFalse);
+
+      executor.dispose();
+    });
+
+    test('master switch off defers zero-estimate task (#884 regression)', () async {
+      // Issue #884: the budget gate used to be skipped entirely when a task
+      // carried no token estimate, so "Prepare while I'm away" off still
+      // ran pdf_ingestion / tutor prep. The master switch must be enforced
+      // independently of the estimate.
+      final meter = LlmUsageMeter();
+      final budget = PrepBudgetService(
+        meter: meter,
+        budget: const PrepBudget(
+          enabled: false, // master switch off
+          caps: {PrepCategory.pdfIngestion: 100000},
+        ),
+      );
+
+      final manager = LlmTaskManager();
+      final executor = IdleExecutor(
+        llmTaskManager: manager,
+        prepBudgetService: budget,
+      );
+
+      var taskRan = false;
+      await executor.enqueuePrepTool(
+        'pdf ingestion with no estimate and master switch off',
+        () async {
+          taskRan = true;
+          return {'success': true};
+        },
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        // No estimatedInputTokens/estimatedOutputTokens — defaults to 0.
+      );
+
+      expect(taskRan, isFalse,
+          reason: 'Master switch off must defer even a zero-estimate task');
+      expect(manager.tasks, isEmpty,
+          reason: 'Deferred task must not reach LlmTaskManager');
+      expect(executor.queue.first.isCompleted, isFalse);
+      expect(executor.queue.first.isRunning, isFalse);
+      expect(executor.queue.first.error, isNull,
+          reason: 'Deferral is not a failure');
+      expect(executor.queue.first.deferredReason,
+          equals(PrepDeferralReason.budgetExhausted));
 
       executor.dispose();
     });
@@ -1848,6 +1959,123 @@ void main() {
       executor.dispose();
       await executor.persistenceComplete;
     });
+
+    test(
+        'task enqueued before init completes survives the restore '
+        '(#894 regression)', () async {
+      // Seed the box with a task persisted by a previous process.
+      final seeded = IdleTask(
+        id: 'idle_7_1000',
+        description: 'persisted prep task',
+        createdAt: DateTime(2024, 1, 1),
+        requiresHeavy: true,
+        taskType: 'pdf_ingestion',
+        feature: 'pdf_ingestion',
+        jobId: 'seeded_job',
+      );
+      await Hive.box(HiveBoxNames.idleTasks)
+          .put(seeded.id, seeded.toPersistJson());
+
+      final executor = IdleExecutor(
+        // Defer everything so neither task executes during the test.
+        shouldDeferForQuietHours: (_) => true,
+      );
+
+      // Fire-and-forget init (as the provider does), then enqueue while
+      // the box open / restore is still in flight. The old
+      // `_queue.clear()` restore silently dropped this live task.
+      unawaited(executor.init());
+      await executor.enqueuePrepTool(
+        'enqueued before init completes',
+        () async => {'success': true},
+        requiresHeavy: true,
+        feature: 'lesson_prep',
+        taskType: 'lesson_prep',
+      );
+      await executor.initComplete;
+
+      expect(
+        executor.queue.any((t) => t.description == 'persisted prep task'),
+        isTrue,
+        reason: 'persisted task must be restored',
+      );
+      expect(
+        executor.queue
+            .any((t) => t.description == 'enqueued before init completes'),
+        isTrue,
+        reason: 'live task enqueued during init must survive the restore',
+      );
+      expect(executor.queue.length, equals(2));
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
+
+    test(
+        'running task is never dropped by the init restore '
+        '(#894 regression)', () async {
+      // Seed the box with a task persisted by a previous process.
+      final seeded = IdleTask(
+        id: 'idle_3_1000',
+        description: 'persisted prep task',
+        createdAt: DateTime(2024, 1, 1),
+        requiresHeavy: true,
+        taskType: 'pdf_ingestion',
+        feature: 'pdf_ingestion',
+        jobId: 'seeded_job',
+      );
+      await Hive.box(HiveBoxNames.idleTasks)
+          .put(seeded.id, seeded.toPersistJson());
+
+      final executor = IdleExecutor();
+      final gate = Completer<void>();
+      var started = false;
+
+      // Enqueue (before any init) a long-running task; it starts running
+      // immediately and is still in flight when init() fires below.
+      await executor.enqueue('long running task', () async {
+        started = true;
+        await gate.future;
+      });
+      // Let the executor's triggered execution actually start the task.
+      await Future<void>.delayed(Duration.zero);
+      expect(started, isTrue);
+      expect(
+        executor.queue.any(
+            (t) => t.description == 'long running task' && t.isRunning),
+        isTrue,
+        reason: 'precondition: task must be running before init',
+      );
+
+      unawaited(executor.init());
+      await executor.initComplete;
+
+      final running = executor.queue
+          .where((t) => t.description == 'long running task')
+          .toList();
+      expect(running, hasLength(1),
+          reason: 'restore must never drop a running task from the queue');
+      expect(running.single.isRunning, isTrue);
+      expect(
+        executor.queue.any((t) => t.description == 'persisted prep task'),
+        isTrue,
+        reason: 'persisted task must be merged in alongside the running one',
+      );
+
+      // Let the running task finish cleanly.
+      gate.complete();
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        executor.queue
+            .firstWhere((t) => t.description == 'long running task')
+            .isCompleted,
+        isTrue,
+      );
+
+      executor.dispose();
+      await executor.persistenceComplete;
+    });
   });
 
   group('IdleExecutor deferred-task visibility (portal bridge)', () {
@@ -2497,4 +2725,11 @@ class MutableFakePrepBudgetService extends PrepBudgetService {
 
   @override
   int remainingFor(PrepCategory category) => remainingForValue;
+
+  // The executor takes an atomic reservation (issue #1933), so the toggle
+  // must gate the reservation too: false simulates an exhausted cap, true
+  // delegates to the real ledger-backed reserve on the empty test meter.
+  @override
+  PrepReservation? tryReserve(PrepCategory category, int tokens) =>
+      canSpendValue ? super.tryReserve(category, tokens) : null;
 }

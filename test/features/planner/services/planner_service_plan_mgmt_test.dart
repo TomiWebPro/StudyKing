@@ -384,6 +384,53 @@ void main() {
           'pending');
     });
 
+    test('acceptPendingAction rejects another student\'s action and '
+        'mutates nothing (#2044)', () async {
+      pendingActionRepo.addAction(PendingActionModel(
+        id: 'action-other-student',
+        studentId: 'other-student',
+        actionType: 'schedule',
+        status: 'pending',
+        topicTitle: 'Other Student Topic',
+        payload: {
+          'topicId': 'topic-1',
+          'subjectId': 'subject-1',
+          'scheduledTime':
+              DateTime.now().add(const Duration(hours: 1)).toIso8601String(),
+          'durationMinutes': 30,
+        },
+      ));
+
+      final result = await service.acceptPendingAction('action-other-student');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('does not belong'));
+      expect((await pendingActionRepo.get('action-other-student')).data?.status,
+          'pending',
+          reason: 'a cross-student accept must not claim or execute the action');
+      expect((await sessionRepo.getAll()).data, isEmpty,
+          reason: 'a cross-student accept must not book a session');
+    });
+
+    test('dismissPendingAction rejects another student\'s action and '
+        'mutates nothing (#2044)', () async {
+      pendingActionRepo.addAction(PendingActionModel(
+        id: 'action-other-dismiss',
+        studentId: 'other-student',
+        actionType: 'schedule',
+        status: 'pending',
+      ));
+
+      final result = await service.dismissPendingAction('action-other-dismiss');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('does not belong'));
+      expect((await pendingActionRepo.get('action-other-dismiss')).data?.status,
+          'pending',
+          reason: 'a cross-student dismiss must not reject the other '
+              'student\'s action');
+    });
+
     test('dismissPendingAction returns failure when markRejected fails',
         () async {
       pendingActionRepo.addAction(PendingActionModel(
@@ -682,6 +729,144 @@ void main() {
       expect(result.isFailure, isTrue);
       expect(result.error, contains('invalid targetMinutesPerDay'));
     });
+
+    // --- Daily-cap gate (#814) ---
+
+    PlannerService cappedService(int cap) => createPlannerService(
+          repository: masteryRepo,
+          topicRepository: topicRepo,
+          planRepo: planRepo,
+          roadmapRepo: roadmapRepo,
+          sessionRepo: sessionRepo,
+          pendingActionRepo: pendingActionRepo,
+          planOrchestrator: planOrchestrator,
+          dailyCapMinutesProvider: () => cap,
+        );
+
+    Future<void> seedPacePlan() async {
+      final now = DateTime(2026, 1, 1);
+      await planRepo.savePlan(PersonalLearningPlan(
+        studentId: 'test-student',
+        planId: 'pace-plan',
+        generatedAt: now,
+        dailyPlans: [
+          DailyPlan(
+            date: now,
+            dayNumber: 1,
+            priorityTopics: [],
+            reviewQuestionIds: [],
+            stretchGoalQuestionIds: [],
+            targetQuestions: 15,
+            targetMinutes: 60,
+          ),
+        ],
+        summary: PlanSummary(
+          totalQuestions: 15,
+          totalMinutes: 60,
+          newTopics: 1,
+          reviewTopics: 0,
+          estimatedCoverage: 0.5,
+          focusAreas: [],
+        ),
+        recommendations: [],
+        targetMinutesPerDay: 60,
+        targetQuestionsPerDay: 15,
+      ));
+    }
+
+    test('pacing above the daily cap is blocked and writes nothing', () async {
+      await seedPacePlan();
+      final result = await cappedService(60).adjustPace(480.0);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('daily study cap'));
+
+      final loaded = await service.loadExistingPlan();
+      expect(loaded.data!.targetMinutesPerDay, 60.0);
+      expect(loaded.data!.dailyPlans.first.targetMinutes, 60);
+    });
+
+    test('pacing at or under the daily cap succeeds', () async {
+      await seedPacePlan();
+      final result = await cappedService(120).adjustPace(90.0);
+      expect(result.isSuccess, isTrue);
+
+      final loaded = await service.loadExistingPlan();
+      expect(loaded.data!.targetMinutesPerDay, 90.0);
+    });
+
+    test('cap 0 disables the gate (480 min/day allowed)', () async {
+      await seedPacePlan();
+      final result = await cappedService(0).adjustPace(480.0);
+      expect(result.isSuccess, isTrue);
+
+      final loaded = await service.loadExistingPlan();
+      expect(loaded.data!.targetMinutesPerDay, 480.0);
+    });
+
+    test('returns failure when savePlan returns failure', () async {
+      await seedPacePlan();
+      planRepo.failOnSave = true;
+      final result = await service.adjustPace(45.0);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('save plan failure'));
+    });
+  });
+
+  group('updateTargetQuestionsPerDay (#1864)', () {
+    Future<void> seedPlan() async {
+      final now = DateTime(2026, 1, 1);
+      await planRepo.savePlan(PersonalLearningPlan(
+        studentId: 'test-student',
+        planId: 'plan-q',
+        generatedAt: now,
+        dailyPlans: const [],
+        summary: PlanSummary(
+          totalQuestions: 20,
+          totalMinutes: 120,
+          newTopics: 2,
+          reviewTopics: 0,
+          estimatedCoverage: 1.0,
+          focusAreas: [],
+        ),
+        recommendations: const [],
+        targetMinutesPerDay: 60,
+        targetQuestionsPerDay: 10,
+      ));
+    }
+
+    test('persists the new question target and leaves minutes untouched',
+        () async {
+      await seedPlan();
+      final result = await service.updateTargetQuestionsPerDay(8);
+      expect(result.isSuccess, isTrue);
+
+      final loaded = await service.loadExistingPlan();
+      expect(loaded.data!.targetQuestionsPerDay, 8);
+      expect(loaded.data!.targetMinutesPerDay, 60);
+    });
+
+    test('returns failure when no plan exists', () async {
+      final result = await service.updateTargetQuestionsPerDay(8);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('No plan found'));
+    });
+
+    test('rejects a non-positive target without writing', () async {
+      await seedPlan();
+      final result = await service.updateTargetQuestionsPerDay(0);
+      expect(result.isFailure, isTrue);
+
+      final loaded = await service.loadExistingPlan();
+      expect(loaded.data!.targetQuestionsPerDay, 10);
+    });
+
+    test('propagates a save failure', () async {
+      await seedPlan();
+      planRepo.failOnSave = true;
+      final result = await service.updateTargetQuestionsPerDay(8);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('save plan failure'));
+    });
   });
 
   group('updateSyllabusGoalHours', () {
@@ -758,6 +943,31 @@ void main() {
       expect(day.targetMinutes, 300);
     });
 
+    test('clamps out-of-range hours into the validated 1-8 range before '
+        'persisting', () async {
+      await planRepo.savePlan(twoSubjectPlan());
+
+      final high = await service.updateSyllabusGoalHours('math', 10.0);
+      expect(high.isSuccess, isTrue);
+      var plan = (await service.loadExistingPlan()).data!;
+      expect(
+        plan.syllabusGoals.firstWhere((g) => g.subjectId == 'math').targetHoursPerDay,
+        8,
+      );
+      // (8 + 1) h = 540 min.
+      expect(plan.targetMinutesPerDay, 540.0);
+
+      final low = await service.updateSyllabusGoalHours('physics', 0.0);
+      expect(low.isSuccess, isTrue);
+      plan = (await service.loadExistingPlan()).data!;
+      expect(
+        plan.syllabusGoals.firstWhere((g) => g.subjectId == 'physics').targetHoursPerDay,
+        1,
+      );
+      // (8 + 1) h = 540 min.
+      expect(plan.targetMinutesPerDay, 540.0);
+    });
+
     test('returns failure when no plan exists', () async {
       final result = await service.updateSyllabusGoalHours('math', 4.0);
       expect(result.isFailure, isTrue);
@@ -791,6 +1001,58 @@ void main() {
       planRepo.throwOnLoad = true;
       final result = await service.updateSyllabusGoalHours('math', 4.0);
       expect(result.isFailure, isTrue);
+    });
+
+    test('does not rescale daily plans when savePlan returns failure',
+        () async {
+      // Regression #810: updateSyllabusGoalHours discarded the savePlan
+      // Result and rescaled daily plans based on a goal change that was
+      // never persisted.
+      await planRepo.savePlan(twoSubjectPlan());
+      planRepo.failOnSave = true;
+
+      final result = await service.updateSyllabusGoalHours('math', 4.0);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('save plan failure'));
+
+      planRepo.failOnSave = false;
+      final plan = (await service.loadExistingPlan()).data!;
+      expect(
+        plan.syllabusGoals.firstWhere((g) => g.subjectId == 'math')
+            .targetHoursPerDay,
+        2,
+      );
+      expect(plan.targetMinutesPerDay, 180.0);
+      expect(plan.dailyPlans.first.targetMinutes, 180);
+    });
+
+    test('blocked by the daily cap leaves goals and pace untouched', () async {
+      // #814: summed goal hours above the configured cap must not be
+      // persisted or rescaled into the plan.
+      await planRepo.savePlan(twoSubjectPlan());
+      final capped = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: sessionRepo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+        dailyCapMinutesProvider: () => 60,
+      );
+
+      final result = await capped.updateSyllabusGoalHours('math', 4.0);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('daily study cap'));
+
+      final plan = (await service.loadExistingPlan()).data!;
+      expect(
+        plan.syllabusGoals.firstWhere((g) => g.subjectId == 'math')
+            .targetHoursPerDay,
+        2,
+      );
+      expect(plan.targetMinutesPerDay, 180.0);
+      expect(plan.dailyPlans.first.targetMinutes, 180);
     });
   });
 
@@ -990,6 +1252,26 @@ void main() {
       planRepo.throwOnLoad = true;
       final result = await service.markRestDay(DateTime(2026, 1, 11), l10n: l10n);
       expect(result.isFailure, isTrue);
+    });
+
+    test('returns failure (not success) when savePlan returns failure',
+        () async {
+      // Regression #810: markRestDay discarded the savePlan Result and
+      // reported success even when the Hive write failed, so the mentor
+      // tool told the student a rest day was applied.
+      await planRepo.savePlan(planWithDays(DateTime(2026, 1, 10)));
+      planRepo.failOnSave = true;
+
+      final target = DateTime(2026, 1, 12);
+      final result = await service.markRestDay(target, l10n: l10n);
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('save plan failure'));
+
+      planRepo.failOnSave = false;
+      final day = (await service.loadExistingPlan()).data!.dailyPlans
+          .firstWhere((d) => d.date.dateOnly == target.dateOnly);
+      expect(day.isRestDay, isFalse);
+      expect(day.targetMinutes, 60);
     });
   });
 }

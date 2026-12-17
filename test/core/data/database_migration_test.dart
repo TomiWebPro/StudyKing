@@ -1,10 +1,14 @@
 import 'package:studyking/core/data/hive_initializer.dart';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/database_migration.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/features/sessions/services/session_migration_service.dart';
 
 void main() {
   group('DatabaseMigration', () {
@@ -43,6 +47,46 @@ void main() {
       final box = Hive.box<int>('db_version');
       expect(box.get('version'), DatabaseMigration.currentVersionNum);
     });
+
+    test('resumeSessionMigrationAfterRestore migrates legacy rows once',
+        () async {
+      HiveInitializer.registerAdapters();
+      final versions = await Hive.openBox<int>(DatabaseMigration.versionBoxName);
+      await versions.put('version', DatabaseMigration.currentVersionNum);
+      await versions.put(SessionMigrationService.flag, 1);
+      final legacy = await Hive.openBox<String>(HiveBoxNames.sessions);
+      await Hive.openBox<String>(HiveBoxNames.focusSessions);
+      final typed = await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+      await legacy.put(
+        's1',
+        jsonEncode({
+          'id': 's1',
+          'startTime': '2025-01-01T10:00:00.000Z',
+          'plannedDurationMinutes': 25,
+        }),
+      );
+
+      final first = await DatabaseMigration.resumeSessionMigrationAfterRestore();
+      expect(first.isSuccess, isTrue);
+      expect(typed.get('s1'), isA<Session>());
+      expect(legacy.containsKey('s1'), isFalse);
+
+      // Running it again must not duplicate or lose anything.
+      final second = await DatabaseMigration.resumeSessionMigrationAfterRestore();
+      expect(second.isSuccess, isTrue);
+      expect(typed.length, 1);
+      expect(versions.get('version'), DatabaseMigration.currentVersionNum);
+    });
+
+    test(
+      'resumeSessionMigrationAfterRestore is a no-op without the version box',
+      () async {
+        final result =
+            await DatabaseMigration.resumeSessionMigrationAfterRestore();
+
+        expect(result.isSuccess, isTrue);
+      },
+    );
 
     test('validateSchema checks the initialized schema', () async {
       await HiveInitializer.initialize();

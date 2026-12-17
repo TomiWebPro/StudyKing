@@ -17,6 +17,8 @@ import 'package:studyking/features/subjects/providers/subjects_repository_provid
 import 'package:studyking/features/subjects/presentation/subject_form_widgets.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+enum _TopicsCreatedChoice { ok, review }
+
 class SubjectSelectionScreen extends ConsumerStatefulWidget {
   final Subject? editingSubject;
 
@@ -138,7 +140,23 @@ class _SubjectSelectionScreenState
             return;
           }
           if (mounted) {
-            await _showTopicsCreatedDialog(context, l10n, seedEntry.topics, subject.id, subjectName: subject.name);
+            final choice = await _showTopicsCreatedDialog(
+                context, l10n, seedEntry.topics);
+            if (choice == _TopicsCreatedChoice.review) {
+              if (!mounted) return;
+              // Pop this (selection) route first, then push detail on
+              // the captured Navigator, and return: continuing into
+              // the upload/API-key flow below would unconditionally
+              // pop whatever is on top — i.e. the detail screen the
+              // user just opened.
+              final navigator = Navigator.of(context);
+              navigator.pop(true);
+              navigator.pushNamed(
+                AppRoutes.subjectDetail,
+                arguments: Subject(id: subject.id, name: subject.name),
+              );
+              return;
+            }
           }
         } catch (e) {
           _logger.w('Failed to auto-create seed topics', e);
@@ -182,9 +200,10 @@ class _SubjectSelectionScreenState
         );
 
         if (mounted) {
-          Navigator.pop(context, true);
+          final navigator = Navigator.of(context);
+          navigator.pop(true);
           if (goToConfig == true) {
-            Navigator.pushNamed(context, AppRoutes.apiConfig);
+            navigator.pushNamed(AppRoutes.apiConfig);
           }
         }
         return;
@@ -210,10 +229,10 @@ class _SubjectSelectionScreenState
       );
 
       if (mounted) {
-        Navigator.pop(context, true);
+        final navigator = Navigator.of(context);
+        navigator.pop(true);
         if (shouldUpload == true) {
-          Navigator.pushNamed(
-            context,
+          navigator.pushNamed(
             AppRoutes.upload,
             arguments: subject.id,
           );
@@ -233,8 +252,8 @@ class _SubjectSelectionScreenState
     }
   }
 
-  Future<void> _showTopicsCreatedDialog(BuildContext context, AppLocalizations l10n, List<SeedTopic> topics, String subjectId, {String? subjectName}) async {
-    await showDialog(
+  Future<_TopicsCreatedChoice> _showTopicsCreatedDialog(BuildContext context, AppLocalizations l10n, List<SeedTopic> topics) async {
+    final choice = await showDialog<_TopicsCreatedChoice>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Row(
@@ -290,23 +309,17 @@ class _SubjectSelectionScreenState
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx),
+            onPressed: () => Navigator.pop(ctx, _TopicsCreatedChoice.ok),
             child: Text(l10n.ok),
           ),
           FilledButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              Navigator.pushNamed(
-                context,
-                AppRoutes.subjectDetail,
-                arguments: Subject(id: subjectId, name: subjectName ?? ''),
-              );
-            },
+            onPressed: () => Navigator.pop(ctx, _TopicsCreatedChoice.review),
             child: Text(l10n.reviewAndEdit),
           ),
         ],
       ),
     );
+    return choice ?? _TopicsCreatedChoice.ok;
   }
 
   @override

@@ -39,6 +39,7 @@ class _FakeTopicDependencyBox implements Box<TopicDependency> {
 
   @override
   Future<void> delete(dynamic key) async {
+    _checkThrow();
     _storage.remove(key.toString());
   }
 
@@ -96,12 +97,17 @@ void main() {
         expect(result.data?.prerequisites, ['t0']);
       });
 
-      test('creates new dependency when not found', () async {
+      test('returns transient default without persisting when not found', () async {
         final result = await repository.getTopicDependency('t1');
         expect(result.isSuccess, isTrue);
         expect(result.data?.topicId, 't1');
         expect(result.data?.prerequisites, []);
         expect(result.data?.syllabusWeight, 1.0);
+        // Write-on-read regression (#1025): the read must not create a row.
+        expect(box.length, 0);
+        expect(box.containsKey('t1'), isFalse);
+        final all = await repository.getAllDependencies();
+        expect(all.data, isEmpty);
       });
 
       test('returns distinct dependencies for different topics', () async {
@@ -151,6 +157,38 @@ void main() {
       });
     });
 
+    group('delete', () {
+      test('removes only the target dependency record', () async {
+        await repository.updateTopicDependency(
+            TopicDependency(topicId: 't1', prerequisites: ['t0']));
+        await repository.updateTopicDependency(
+            TopicDependency(topicId: 't2', prerequisites: ['t1']));
+
+        final result = await repository.delete('t1');
+
+        expect(result.isSuccess, isTrue);
+        expect(box.containsKey('t1'), isFalse);
+        expect(box.containsKey('t2'), isTrue);
+        final all = await repository.getAllDependencies();
+        expect(all.data?.map((d) => d.topicId), ['t2']);
+      });
+
+      test('deleting a missing record succeeds', () async {
+        final result = await repository.delete('missing');
+        expect(result.isSuccess, isTrue);
+        expect(box.length, 0);
+      });
+
+      test('returns failure on box error', () async {
+        await repository.updateTopicDependency(
+            TopicDependency(topicId: 't1'));
+        box.throwOnNextCall();
+        final result = await repository.delete('t1');
+        expect(result.isFailure, isTrue);
+        expect(box.containsKey('t1'), isTrue);
+      });
+    });
+
     group('getAllDependencies', () {
       test('returns all dependencies', () async {
         await repository.updateTopicDependency(TopicDependency(topicId: 't1'));
@@ -165,6 +203,14 @@ void main() {
       test('returns empty list when no dependencies', () async {
         final result = await repository.getAllDependencies();
         expect(result.data, isEmpty);
+      });
+
+      test('contains only explicitly persisted records after reads', () async {
+        await repository.getTopicDependency('phantom-1');
+        await repository.getTopicDependency('phantom-2');
+        await repository.updateTopicDependency(TopicDependency(topicId: 'real'));
+        final result = await repository.getAllDependencies();
+        expect(result.data?.map((d) => d.topicId), ['real']);
       });
 
       test('returns failure on box error', () async {
@@ -210,6 +256,11 @@ void main() {
       final result = await repository.getAllDependencies();
       expect(result.isSuccess, isTrue);
       expect(result.data, hasLength(2));
+
+      final deleteResult = await repository.delete('t1');
+      expect(deleteResult.isSuccess, isTrue);
+      final afterDelete = await repository.getAllDependencies();
+      expect(afterDelete.data?.map((d) => d.topicId), ['t2']);
     });
   });
 }

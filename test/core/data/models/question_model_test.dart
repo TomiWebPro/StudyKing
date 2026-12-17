@@ -302,6 +302,44 @@ void main() {
         expect(question.type, QuestionType.singleChoice);
       });
 
+      test('out-of-range type index falls back to singleChoice', () {
+        for (final raw in [QuestionType.values.length, 999, -1]) {
+          final json = {
+            'id': 'q-1',
+            'text': 'Text',
+            'type': raw,
+            'subjectId': 's1',
+            'topicId': 't1',
+            'createdAt': now.toIso8601String(),
+            'updatedAt': now.toIso8601String(),
+          };
+          expect(
+            Question.fromJson(json).type,
+            QuestionType.singleChoice,
+            reason: 'raw=$raw',
+          );
+        }
+      });
+
+      test('non-int type value falls back to singleChoice', () {
+        for (final raw in <Object?>[2.5, true]) {
+          final json = {
+            'id': 'q-1',
+            'text': 'Text',
+            'type': raw,
+            'subjectId': 's1',
+            'topicId': 't1',
+            'createdAt': now.toIso8601String(),
+            'updatedAt': now.toIso8601String(),
+          };
+          expect(
+            Question.fromJson(json).type,
+            QuestionType.singleChoice,
+            reason: 'raw=$raw',
+          );
+        }
+      });
+
       test('handles missing markscheme key', () {
         final json = {
           'id': 'q-1',
@@ -647,6 +685,26 @@ void main() {
         expect(copy.nextReview, now);
       });
 
+      test('clearDifficultyText clears the stored label (#2571)', () {
+        final question = Question(
+          id: 'q-1',
+          text: 'Text',
+          type: QuestionType.singleChoice,
+          subjectId: 's1',
+          topicId: 't1',
+          difficulty: 1,
+          difficultyText: 'easy',
+          createdAt: now,
+          updatedAt: now,
+        );
+        final copy = question.copyWith(
+          difficulty: 3,
+          clearDifficultyText: true,
+        );
+        expect(copy.difficulty, 3);
+        expect(copy.difficultyText, isNull);
+      });
+
       test('updates updatedAt', () {
         final later = DateTime(2026, 6, 1);
         final question = Question(
@@ -735,6 +793,51 @@ void main() {
         );
         final copy = question.copyWith(srDataJson: '{"repetitions": 5}');
         expect(copy.srDataJson, '{"repetitions": 5}');
+      });
+
+      test('clearExplanation sets explanation to null (#872)', () {
+        final question = Question(
+          id: 'q-1',
+          text: 'Text',
+          type: QuestionType.singleChoice,
+          subjectId: 's1',
+          topicId: 't1',
+          explanation: 'Old explanation',
+          createdAt: now,
+          updatedAt: now,
+        );
+        final copy = question.copyWith(clearExplanation: true);
+        expect(copy.explanation, isNull);
+      });
+
+      test('preserves explanation when clearExplanation is false (#872)', () {
+        final question = Question(
+          id: 'q-1',
+          text: 'Text',
+          type: QuestionType.singleChoice,
+          subjectId: 's1',
+          topicId: 't1',
+          explanation: 'Old explanation',
+          createdAt: now,
+          updatedAt: now,
+        );
+        final copy = question.copyWith(text: 'New text');
+        expect(copy.explanation, 'Old explanation');
+      });
+
+      test('clearMarkscheme sets markscheme to null (#1004)', () {
+        final question = Question(
+          id: 'q-1',
+          text: 'Text',
+          type: QuestionType.singleChoice,
+          subjectId: 's1',
+          topicId: 't1',
+          markscheme: sampleMarkscheme,
+          createdAt: now,
+          updatedAt: now,
+        );
+        final copy = question.copyWith(clearMarkscheme: true);
+        expect(copy.markscheme, isNull);
       });
 
       test('updates srDataJson from null', () {

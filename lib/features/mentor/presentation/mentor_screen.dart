@@ -25,6 +25,7 @@ import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/features/mentor/services/mentor_service.dart';
 import 'package:studyking/features/mentor/data/models/mentor_action.dart';
 import 'package:studyking/features/mentor/services/mentor_schedule_handler.dart';
+import 'package:studyking/features/mentor/services/mentor_planning_intent_resolver.dart';
 import 'package:studyking/features/teaching/presentation/widgets/chat_bubble.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/features/mentor/presentation/widgets/reported_feedback_panel.dart';
@@ -461,8 +462,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         if (!mounted) return;
         final l10nCtx = _localizations(context);
         if (plan.goal != null) {
-          final created = await _showRoadmapConfirmationDialog(plan, l10nCtx);
-          if (created) return;
+          final handled = await _showRoadmapConfirmationDialog(plan, l10nCtx);
+          if (handled) return;
         }
         final msg = _mentorService.planDaysMessage(plan.days);
         if (!mounted) return;
@@ -525,7 +526,43 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   ) async {
     final l10n = _localizations(context);
     final dateStr = localizedDateTime(proposal.proposedTime, l10n.localeName);
-    var editableDuration = proposal.durationMinutes;
+
+    // Topic candidates come from the same repository the LLM tool call
+    // resolved against. The dialog books the already-resolved topicId and
+    // never re-resolves title text (#2836); a failed read just means no
+    // candidates, so Confirm stays disabled.
+    final topicsResult = await _mentorService.loadTopicChoices();
+    if (topicsResult.isFailure) {
+      _logger.w(
+        'Failed to load topics for the schedule dialog: ${topicsResult.error}',
+      );
+    }
+    final topics = <MentorTopicCandidate>[...(topicsResult.data ?? const [])];
+    final proposalTopic = proposal.topicId == null
+        ? null
+        : MentorTopicCandidate(
+            topicId: proposal.topicId!,
+            subjectId: proposal.subjectId ?? '',
+            title: proposal.topicTitle,
+          );
+    if (proposalTopic != null &&
+        !topics.any((t) => t.topicId == proposalTopic.topicId)) {
+      topics.insert(0, proposalTopic);
+    }
+    MentorTopicCandidate? selectedTopic = proposalTopic == null
+        ? null
+        : topics.where((t) => t.topicId == proposalTopic.topicId).firstOrNull;
+    if (!mounted) return;
+
+    // Proposals can carry up to 480 minutes (see
+    // MentorService._extractDurationMinutes), but the slider spans
+    // 5-180 in 5-minute divisions. Clamp and snap the initial value
+    // onto that grid so the Slider's value>=min && value<=max assert
+    // cannot fire, and reuse the same snap for every later change so
+    // the confirmed duration is always the booked duration.
+    int snapDuration(int value) =>
+        (((value.clamp(5, 180) / 5).round()) * 5).clamp(5, 180).toInt();
+    var editableDuration = snapDuration(proposal.durationMinutes);
 
     final resultDuration = await showDialog<int>(
       context: context,
@@ -554,8 +591,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                           icon: const Icon(Icons.remove_circle_outline),
                           tooltip: l10n.decreaseDuration,
                           onPressed: editableDuration > 5
-                              ? () =>
-                                    setDialogState(() => editableDuration -= 5)
+                              ? () => setDialogState(
+                                    () => editableDuration = snapDuration(
+                                      editableDuration - 5,
+                                    ),
+                                  )
                               : null,
                         ),
                         Expanded(
@@ -566,7 +606,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                             divisions: 35,
                             label: l10n.minutesValue(editableDuration),
                             onChanged: (v) => setDialogState(
-                              () => editableDuration = v.round(),
+                              () => editableDuration = snapDuration(v.round()),
                             ),
                           ),
                         ),
@@ -574,8 +614,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                           icon: const Icon(Icons.add_circle_outline),
                           tooltip: l10n.increaseDuration,
                           onPressed: editableDuration < 180
-                              ? () =>
-                                    setDialogState(() => editableDuration += 5)
+                              ? () => setDialogState(
+                                    () => editableDuration = snapDuration(
+                                      editableDuration + 5,
+                                    ),
+                                  )
                               : null,
                         ),
                       ],
@@ -584,7 +627,25 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                 ),
               ),
               const SizedBox(height: 8),
-              Text(l10n.mentorScheduleTopic(proposal.topicTitle)),
+              if (topics.isEmpty)
+                Text(l10n.mentorNoSubjects)
+              else
+                DropdownButtonFormField<MentorTopicCandidate>(
+                  initialValue: selectedTopic,
+                  decoration: InputDecoration(
+                    labelText: l10n.mentorSchedulePickTopic,
+                    border: const OutlineInputBorder(),
+                  ),
+                  items: [
+                    for (final topic in topics)
+                      DropdownMenuItem(
+                        value: topic,
+                        child: Text(topic.title),
+                      ),
+                  ],
+                  onChanged: (topic) =>
+                      setDialogState(() => selectedTopic = topic),
+                ),
             ],
           ),
           actions: [
@@ -593,7 +654,13 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
               child: Text(l10n.cancel),
             ),
             FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(editableDuration),
+              // Unresolved topic = no booking: the handler refuses a
+              // proposal without a resolved topicId anyway (fail closed).
+              onPressed: selectedTopic == null
+                  ? null
+                  : () => Navigator.of(ctx).pop(
+                        snapDuration(editableDuration),
+                      ),
               child: Text(l10n.confirm),
             ),
           ],
@@ -601,14 +668,16 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       ),
     );
 
-    if (resultDuration != null && mounted) {
+    final confirmedTopic = selectedTopic;
+    if (resultDuration != null && confirmedTopic != null && mounted) {
       final l10n = _localizations(context);
       final updatedProposal = ScheduleProposal(
-        topicTitle: proposal.topicTitle,
-        topicId: proposal.topicId,
-        subjectId: proposal.subjectId,
+        topicTitle: confirmedTopic.title,
+        topicId: confirmedTopic.topicId,
+        subjectId:
+            confirmedTopic.subjectId.isEmpty ? null : confirmedTopic.subjectId,
         proposedTime: proposal.proposedTime,
-        durationMinutes: resultDuration,
+        durationMinutes: resultDuration.clamp(5, 180).toInt(),
       );
       final result = await _mentorService.confirmSchedule(updatedProposal);
       final content = result.isSuccess
@@ -657,7 +726,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       ),
     );
     if (confirmed == true && mounted) {
-      await ref
+      final result = await ref
           .read(plannerProvider.notifier)
           .createRoadmap(
             goal: plan.goal!,
@@ -665,12 +734,16 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
             l10n: l10nCtx,
             subjectId: plan.subjectId,
           );
+      // Only claim the roadmap exists when creation actually succeeded.
+      final content = result.isSuccess && result.data != null
+          ? l10nCtx.roadmapCreated(plan.goal!)
+          : l10nCtx.failedToCreateRoadmap;
       final msgObj = ConversationMessage(
         id: 'roadmap_${DateTime.now().millisecondsSinceEpoch}',
         sessionId: 'mentor',
         role: MessageRole.mentor,
         type: MessageType.text,
-        content: l10nCtx.roadmapCreated(plan.goal!),
+        content: content,
         timestamp: DateTime.now(),
       );
       if (mounted) {
@@ -1711,34 +1784,58 @@ class _AnimatedMessageItem extends StatefulWidget {
 
 class _AnimatedMessageItemState extends State<_AnimatedMessageItem>
     with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _animation;
+  // Nullable: the controller only exists while motion is allowed. Message
+  // items are keyed by message id, so State survives a reduce-motion toggle
+  // (settings provider re-read on every rebuild, or an OS animation change);
+  // didUpdateWidget must create/dispose it to match.
+  AnimationController? _controller;
+  Animation<double>? _animation;
+
+  void _startAnimation() {
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+    );
+    _animation = CurvedAnimation(parent: _controller!, curve: Curves.easeIn);
+    _controller!.forward();
+  }
+
+  void _stopAnimation() {
+    _controller?.dispose();
+    _controller = null;
+    _animation = null;
+  }
 
   @override
   void initState() {
     super.initState();
     if (!widget.reduceMotion) {
-      _controller = AnimationController(
-        vsync: this,
-        duration: const Duration(milliseconds: 300),
-      );
-      _animation = CurvedAnimation(parent: _controller, curve: Curves.easeIn);
-      _controller.forward();
+      _startAnimation();
+    }
+  }
+
+  @override
+  void didUpdateWidget(_AnimatedMessageItem oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.reduceMotion == widget.reduceMotion) return;
+    if (widget.reduceMotion) {
+      _stopAnimation();
+    } else {
+      _startAnimation();
     }
   }
 
   @override
   void dispose() {
-    if (!widget.reduceMotion) {
-      _controller.dispose();
-    }
+    _stopAnimation();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (widget.reduceMotion) return widget.child;
-    return FadeTransition(opacity: _animation, child: widget.child);
+    final animation = _animation;
+    if (widget.reduceMotion || animation == null) return widget.child;
+    return FadeTransition(opacity: animation, child: widget.child);
   }
 }
 

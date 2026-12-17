@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
@@ -103,6 +105,58 @@ class _FakeLlmService extends LlmService {
   }) async {
     chatCalls++;
     return Result.success('generated summary');
+  }
+}
+
+/// Mimics Hive `put(key, item)` semantics: storing under an existing id
+/// overwrites the previous value, so id collisions lose items.
+class _HiveLikePendingActionRepository extends PendingActionRepository {
+  final Map<String, PendingActionModel> storage = {};
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<void>> create(PendingActionModel action) async {
+    storage[action.id] = action;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<PendingActionModel>>> getPending(
+      String studentId) async {
+    return Result.success(
+      storage.values
+          .where((a) => a.studentId == studentId && a.status == 'pending')
+          .toList(),
+    );
+  }
+}
+
+/// Store whose first [init] throws and whose later calls succeed (#1675).
+class _FlakyInitAgentMemoryStore extends _FakeAgentMemoryStore {
+  int initCalls = 0;
+  bool failNextInit = true;
+
+  @override
+  Future<void> init() async {
+    initCalls++;
+    if (failNextInit) {
+      failNextInit = false;
+      throw StateError('memory store init failed');
+    }
+  }
+}
+
+/// Store whose [init] stays in flight until the test releases [gate] (#1675).
+class _BlockingInitAgentMemoryStore extends _FakeAgentMemoryStore {
+  final Completer<void> gate = Completer<void>();
+  int initCalls = 0;
+
+  @override
+  Future<void> init() async {
+    initCalls++;
+    await gate.future;
   }
 }
 
@@ -216,6 +270,30 @@ void main() {
       expect(items.data, isEmpty);
     });
 
+    test('back-to-back action items in the same millisecond both persist (#1042)',
+        () async {
+      final hiveLikeRepo = _HiveLikePendingActionRepository();
+      final hiveLtm = LongTermMemory(
+        store: _FakeAgentMemoryStore(),
+        pendingActionRepo: hiveLikeRepo,
+      );
+      // Rapid burst: these run within the same millisecond window where
+      // the old `ltm_<ms>_<studentId>` id collided and Hive `put`
+      // overwrote earlier items.
+      await hiveLtm.addActionItem('student1', 'review', topicTitle: 'One');
+      await hiveLtm.addActionItem('student1', 'review', topicTitle: 'Two');
+      await hiveLtm.addActionItem('student1', 'review', topicTitle: 'Three');
+
+      expect(hiveLikeRepo.storage.keys.toSet(), hasLength(3),
+          reason: 'every action item must get a unique id');
+      for (final id in hiveLikeRepo.storage.keys) {
+        expect(id, startsWith('ltm_'));
+        expect(id, contains('_student1_'));
+      }
+      final items = await hiveLtm.getPendingActionItems('student1');
+      expect(items.data, hasLength(3));
+    });
+
     test('getPendingActionItems only returns pending items', () async {
       await ltm.addActionItem('student1', 'schedule');
       await ltm.addActionItem('student2', 'review', topicTitle: 'Algebra');
@@ -311,6 +389,45 @@ void main() {
         pendingActionRepo: _FakePendingActionRepository(),
       );
       await expectLater(freshLtm.init(), completes);
+    });
+
+    test('a failed init can be retried (#1675)', () async {
+      final flakyStore = _FlakyInitAgentMemoryStore();
+      final retryingLtm = LongTermMemory(
+        store: flakyStore,
+        pendingActionRepo: _FakePendingActionRepository(),
+      );
+
+      await expectLater(retryingLtm.init(), throwsA(isA<StateError>()));
+      await retryingLtm.init();
+      expect(flakyStore.initCalls, 2,
+          reason: 'the failed attempt must not latch the initialized flag');
+
+      // Once success has been reached, later calls stay no-ops.
+      await retryingLtm.init();
+      expect(flakyStore.initCalls, 2);
+    });
+
+    test('concurrent callers await the in-flight init (#1675)', () async {
+      final blockingStore = _BlockingInitAgentMemoryStore();
+      final concurrentLtm = LongTermMemory(
+        store: blockingStore,
+        pendingActionRepo: _FakePendingActionRepository(),
+      );
+
+      var secondDone = false;
+      final first = concurrentLtm.init();
+      final second = concurrentLtm.init().then((_) => secondDone = true);
+
+      await Future<void>.delayed(Duration.zero);
+      expect(blockingStore.initCalls, 1,
+          reason: 'the second caller must join the in-flight init');
+      expect(secondDone, isFalse,
+          reason: 'the second caller must not return before the store opens');
+
+      blockingStore.gate.complete();
+      await Future.wait([first, second]);
+      expect(secondDone, isTrue);
     });
   });
 
