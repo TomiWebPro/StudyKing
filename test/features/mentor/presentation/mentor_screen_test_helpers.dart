@@ -177,6 +177,10 @@ class FakeLlmService extends LlmService {
   final bool shouldThrow;
   final Duration? responseDelay;
 
+  /// Last `systemPrompt` received by [chatStream], so tests can assert which
+  /// locale/config the MentorScreen service was built with (#1469).
+  String? lastSystemPrompt;
+
   /// Structured response returned from [chat] — consumed by
   /// MentorPlanningIntentResolver as the LLM tool-call decision. Defaults to
   /// no-match so ordinary chat tests flow through untouched.
@@ -203,6 +207,7 @@ class FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
   }) async* {
+    lastSystemPrompt = systemPrompt;
     if (shouldThrow) throw Exception('Simulated LLM error');
     if (responseDelay != null) await Future.delayed(responseDelay!);
     yield reply;
