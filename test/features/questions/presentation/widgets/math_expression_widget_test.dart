@@ -145,11 +145,47 @@ void main() {
       expect(spans.whereType<TextSpan>().any((s) => s.text == 'Expression: '), isFalse);
     });
 
-    testWidgets('parses frac command', (tester) async {
+    String fracText(WidgetTester tester) => _getSpans(tester)
+        .whereType<TextSpan>()
+        .map((s) => s.text ?? '')
+        .join();
+
+    testWidgets('frac renders numerator, slash and denominator (#641)',
+        (tester) async {
       await tester.pumpWidget(buildWidget(expression: r'\frac{1}{2}'));
 
+      expect(fracText(tester), '1/2');
+    });
+
+    testWidgets('frac parenthesises compound parts (#641)', (tester) async {
+      await tester.pumpWidget(buildWidget(expression: r'\frac{x+1}{2}'));
+
+      expect(fracText(tester), '(x+1)/2');
+    });
+
+    testWidgets('frac parses commands inside its parts (#641)', (tester) async {
+      await tester.pumpWidget(buildWidget(expression: r'\frac{\pi}{2} + 1'));
+
+      expect(fracText(tester), 'π/2 + 1');
+    });
+
+    testWidgets('frac accepts unbraced single-token arguments (#641)',
+        (tester) async {
+      await tester.pumpWidget(buildWidget(expression: r'\frac12 x'));
+
+      expect(fracText(tester), '1/2 x');
+    });
+
+    testWidgets('frac keeps nested braces inside one part (#641)',
+        (tester) async {
+      await tester.pumpWidget(buildWidget(expression: r'\frac{a_{1}+b}{c}'));
+
       final spans = _getSpans(tester);
-      expect(spans.whereType<TextSpan>().any((s) => s.text == '/'), isTrue);
+      final text = fracText(tester);
+      expect(text, startsWith('(a'));
+      expect(text, endsWith('+b)/c'));
+      // The subscript renders as a WidgetSpan inside the numerator.
+      expect(spans.whereType<WidgetSpan>(), hasLength(1));
     });
 
     testWidgets('parses leftarrow command', (tester) async {
