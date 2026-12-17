@@ -190,7 +190,7 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
 
   _FakeSpacedRepetitionService([this._dueCounts = const {}, this._questions]) : super(
     questionRepo: _FakeQuestionRepository([]),
-    attemptRepo: AttemptRepository(),
+    attemptRepo: _FakeAttemptRepository(),
   );
 
   @override
