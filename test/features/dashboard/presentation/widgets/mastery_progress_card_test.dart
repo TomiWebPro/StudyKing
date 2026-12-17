@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/mastery_progress_card.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -377,6 +378,67 @@ void main() {
 
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
       expect(find.text('5'), findsOneWidget);
+    });
+
+    group('syllabus denominator', () {
+      MasteryState syllabusState({
+        required String topicId,
+        MasteryLevel level = MasteryLevel.novice,
+        double accuracy = 0.5,
+      }) {
+        final now = DateTime.now();
+        return MasteryState(
+          studentId: 's1',
+          topicId: topicId,
+          accuracy: accuracy,
+          masteryLevel: level,
+          lastAttempt: now,
+          lastUpdated: now,
+        );
+      }
+
+      testWidgets(
+          'a 10-topic syllabus with 1 proficient tracked topic shows 10%, not 100%',
+          (tester) async {
+        await tester.pumpWidget(_buildTestApp(
+          MasteryProgressCard(
+            syllabusMastery: [
+              syllabusState(
+                topicId: 't1',
+                level: MasteryLevel.proficient,
+                accuracy: 0.9,
+              ),
+            ],
+            syllabusTopicCount: 10,
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        final progress = tester.widget<LinearProgressIndicator>(
+          find.byType(LinearProgressIndicator),
+        );
+        expect(progress.value, closeTo(0.1, 0.001));
+        // Total topics comes from the syllabus, not from the tracked states.
+        expect(find.text('10'), findsOneWidget);
+        expect(find.text('9'), findsOneWidget); // in progress = 10 - 1 - 0
+      });
+
+      testWidgets('an empty syllabus still shows the no-data message',
+          (tester) async {
+        await tester.pumpWidget(_buildTestApp(
+          const MasteryProgressCard(
+            syllabusMastery: [],
+            syllabusTopicCount: 10,
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('No mastery data for this syllabus yet.'),
+          findsOneWidget,
+        );
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+      });
     });
   });
 }

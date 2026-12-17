@@ -276,13 +276,14 @@ final dashboardSourceCountProvider = FutureProvider.family<int, String>((ref, st
     final repo = ref.watch(sourceRepositoryProvider);
     final sourcesResult = await repo.getByStudent(studentId);
     if (sourcesResult.isFailure) {
-      _dashboardLogger.w('Failed to get source count: ${sourcesResult.error}');
-      return 0;
+      // A failed read is not an empty library: propagate it so the card can
+      // show an error with retry instead of "No sources available".
+      throw StateError(sourcesResult.error ?? 'Failed to get source count');
     }
     return sourcesResult.data?.length ?? 0;
   } catch (e) {
     _dashboardLogger.w('Failed to get source count', e);
-    return 0;
+    rethrow;
   }
 });
 
@@ -420,12 +421,17 @@ final dashboardMasteryRemainingLessonsProvider =
       _dashboardLogger.w(
         'Failed to estimate remaining lessons to mastery: ${estimateResult.error}',
       );
-      return RemainingLessonsEstimate(0, 0);
+      // Never fabricate a 0 estimate from a failure: the card would tell the
+      // student they are done. Surface it so DashboardCard shows retry.
+      throw StateError(
+        estimateResult.error ??
+            'Failed to estimate remaining lessons to mastery',
+      );
     }
     return estimateResult.data!;
   } catch (e) {
     _dashboardLogger.w('Failed to compute remaining lessons to mastery', e);
-    return RemainingLessonsEstimate(0, 0);
+    rethrow;
   }
 });
 

@@ -2739,6 +2739,10 @@
   "@noSourcesAvailable": {
     "description": "Message when no sources are available"
   },
+  "sourcesLoadFailed": "No se pudieron cargar las fuentes",
+  "@sourcesLoadFailed": {
+    "description": "Subtitle shown when the source library count fails to load"
+  },
   "noSourcesMatchFilters": "Ninguna fuente coincide con los filtros actuales",
   "@noSourcesMatchFilters": {
     "description": "Message when sources exist but none match the active filters"

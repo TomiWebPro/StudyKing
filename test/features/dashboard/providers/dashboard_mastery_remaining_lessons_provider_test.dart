@@ -20,13 +20,19 @@ import 'package:studyking/features/subjects/providers/topic_repository_provider.
 class FakeMasteryGraphService extends MasteryGraphService {
   final List<MasteryState> states;
   final List<QuestionMasteryState> dueQuestions;
+  final bool throwOnMastery;
 
-  FakeMasteryGraphService(this.states, this.dueQuestions)
-      : super();
+  FakeMasteryGraphService(
+    this.states,
+    this.dueQuestions, {
+    this.throwOnMastery = false,
+  }) : super();
 
   @override
-  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) =>
-      Future.value(Result.success(states));
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) {
+    if (throwOnMastery) throw Exception('mastery read failed');
+    return Future.value(Result.success(states));
+  }
 
   @override
   Future<Result<List<QuestionMasteryState>>> getQuestionsDueForReview(
@@ -130,6 +136,30 @@ void main() {
           await container.read(dashboardMasteryRemainingLessonsProvider('s1').future);
       expect(estimate.lessonsRemaining, 0);
       container.dispose();
+    });
+
+    test('a failed computation surfaces as an error instead of a 0 estimate',
+        () async {
+      final container = ProviderContainer(overrides: [
+        dashboardInitProvider.overrideWith((ref) => Future.value()),
+        masteryGraphServiceProvider.overrideWith(
+          (ref) => FakeMasteryGraphService([], [], throwOnMastery: true),
+        ),
+        spacedRepetitionServiceProvider
+            .overrideWith((ref) => FakeSpacedRepetitionService([])),
+        topicRepositoryProvider.overrideWith((ref) => FakeTopicRepository(0)),
+      ]);
+      addTearDown(container.dispose);
+
+      final provider = dashboardMasteryRemainingLessonsProvider('s1');
+      await expectLater(
+        container.read(provider.future),
+        throwsA(isA<Exception>()),
+      );
+      // A failure must never be exposed as a successful 0 estimate (which the
+      // card would render as "No lessons left to reach mastery").
+      expect(container.read(provider).hasError, isTrue);
+      expect(container.read(provider).hasValue, isFalse);
     });
   });
 }

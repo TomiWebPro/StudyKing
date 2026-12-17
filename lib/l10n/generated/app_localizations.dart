@@ -3644,6 +3644,12 @@ abstract class AppLocalizations {
   /// **'No sources available'**
   String get noSourcesAvailable;
 
+  /// Subtitle shown when the source library count fails to load
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load sources'**
+  String get sourcesLoadFailed;
+
   /// Message when sources exist but none match the active filters
   ///
   /// In en, this message translates to:

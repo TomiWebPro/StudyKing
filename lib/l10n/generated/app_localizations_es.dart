@@ -2164,6 +2164,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get noSourcesAvailable => 'No hay fuentes disponibles';
 
   @override
+  String get sourcesLoadFailed => 'No se pudieron cargar las fuentes';
+
+  @override
   String get noSourcesMatchFilters =>
       'Ninguna fuente coincide con los filtros actuales';
 
