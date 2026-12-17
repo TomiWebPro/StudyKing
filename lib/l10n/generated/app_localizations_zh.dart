@@ -936,6 +936,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get unableToLoadModelsTryAgain => '无法加载模型，请重试。';
 
   @override
+  String modelPricePerMillion(String price) {
+    return '$price per 1M tokens';
+  }
+
+  @override
   String mentorInitFailed(String error) {
     return '导师初始化失败：$error。请前往“设置”配置 AI 服务商，或重试。';
   }
@@ -5323,6 +5328,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get noFailedUploads => '没有失败的上传';
+
+  @override
+  String get failedUploadsCheckError => 'Couldn\'t check failed uploads';
 
   @override
   String get breakDuration => '休息时长';

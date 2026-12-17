@@ -976,6 +976,11 @@ class AppLocalizationsDe extends AppLocalizations {
       'Modelle konnten nicht geladen werden. Bitte versuche es erneut.';
 
   @override
+  String modelPricePerMillion(String price) {
+    return '$price per 1M tokens';
+  }
+
+  @override
   String mentorInitFailed(String error) {
     return 'Mentor konnte nicht gestartet werden: $error. Richte in den Einstellungen deinen KI-Anbieter ein oder versuche es erneut.';
   }
@@ -5594,6 +5599,9 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get noFailedUploads => 'Keine fehlgeschlagenen Uploads';
+
+  @override
+  String get failedUploadsCheckError => 'Couldn\'t check failed uploads';
 
   @override
   String get breakDuration => 'Dauer der Pause';

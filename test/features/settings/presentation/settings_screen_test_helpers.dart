@@ -13,6 +13,8 @@ import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
+import 'package:studyking/core/services/notification_service.dart';
+import 'package:timezone/timezone.dart' as tz;
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
@@ -58,6 +60,11 @@ class FakeSettingsRepository implements SettingsRepository {
   ) async =>
       Result.success(null);
 
+  /// When set, an update that touches the daily reminder time persists this
+  /// time instead of the requested one, simulating a repository that
+  /// normalizes or rejects the value (#1430).
+  TimeOfDay? forcedDailyReminderTime;
+
   @override
   void attachBoxes({Box<dynamic>? settings, Box<dynamic>? profile}) {}
 
@@ -97,6 +104,14 @@ class FakeSettingsRepository implements SettingsRepository {
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
     if (failUpdateSettings) return Result.failure('Simulated update failure');
     settings = update.applyTo(settings);
+    final forced = forcedDailyReminderTime;
+    if (forced != null &&
+        (update.dailyReminderHour != null || update.dailyReminderMinute != null)) {
+      settings = settings.copyWith(
+        dailyReminderHour: forced.hour,
+        dailyReminderMinute: forced.minute,
+      );
+    }
     return Result.success(null);
   }
 
@@ -152,6 +167,32 @@ class ReadyStudentIdService extends StudentIdService {
 }
 
 final fakeRepo = FakeSettingsRepository();
+
+/// Records what the settings screen asks the shared notification service to
+/// do, instead of touching the local-notifications plugin.
+class FakeNotificationService extends NotificationService {
+  final List<TimeOfDay> dailyReminderTimes = [];
+  bool failInit = false;
+
+  @override
+  Future<Result<void>> init({Function(String?)? onNotificationTap}) async {
+    if (failInit) return Result.failure('Simulated init failure');
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> showDailyReminder({
+    required int id,
+    required String title,
+    required String body,
+    required TimeOfDay remindAt,
+    String? payload,
+    tz.Location? location,
+  }) async {
+    dailyReminderTimes.add(remindAt);
+    return Result.success(null);
+  }
+}
 
 class FakeLlmTaskManager extends LlmTaskManager {
   final List<LlmTask> _overrideTasks;
@@ -254,12 +295,18 @@ class FakeSourceRepository extends SourceRepository {
   /// Sources the next [getFailed] call reports as failed.
   List<Source> failed = [];
 
+  /// When set, [getFailed] returns this instead of [failed] (#1433 tests).
+  Result<List<Source>>? failedResultOverride;
+  int getFailedCalls = 0;
+
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
-  Future<Result<List<Source>>> getFailed() async =>
-      Result.success(List<Source>.of(failed));
+  Future<Result<List<Source>>> getFailed() async {
+    getFailedCalls++;
+    return failedResultOverride ?? Result.success(List<Source>.of(failed));
+  }
 
   @override
   Stream<void> watchChanges() => _changes.stream;
@@ -441,6 +488,7 @@ Widget buildSettingsScreen({
   bool openBackupImport = false,
   SourceRepository? sourceRepository,
   OnboardingService? onboardingService,
+  NotificationService? notificationService,
 }) {
   if (initialSettings != null) {
     fakeRepo.settings = initialSettings;
@@ -484,6 +532,8 @@ Widget buildSettingsScreen({
         engagementSchedulerProvider.overrideWith((ref) => engagementScheduler),
       if (sourceRepository != null)
         sourceRepositoryProvider.overrideWith((ref) => sourceRepository),
+      if (notificationService != null)
+        notificationServiceProvider.overrideWith((ref) => notificationService),
       if (onboardingService != null)
         onboardingServiceProvider.overrideWithValue(onboardingService),
     ],
@@ -521,6 +571,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   bool openBackupImport = false,
   SourceRepository? sourceRepository,
   OnboardingService? onboardingService,
+  NotificationService? notificationService,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3700);
@@ -545,6 +596,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     openBackupImport: openBackupImport,
     sourceRepository: sourceRepository,
     onboardingService: onboardingService,
+    notificationService: notificationService,
   ));
   await tester.pumpAndSettle();
 }
