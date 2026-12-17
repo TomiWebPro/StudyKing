@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -93,6 +95,19 @@ class _FakeMasteryForScheduler extends MasteryGraphService {
       return Result.failure('simulated topics needing review failure');
     }
     return Result.success(topicsNeedingReview);
+  }
+}
+
+/// Mastery stub whose topics-needing-review read can be held open, so a
+/// morning check stays in flight while a second concurrent run starts
+/// (#2363).
+class _SlowMasteryForScheduler extends _FakeMasteryForScheduler {
+  final Completer<void> reviewGate = Completer<void>();
+
+  @override
+  Future<Result<List<MasteryState>>> getTopicsNeedingReview(String studentId) async {
+    await reviewGate.future;
+    return super.getTopicsNeedingReview(studentId);
   }
 }
 
@@ -235,6 +250,22 @@ class _TodayDurationSessionRepo extends SessionRepository {
 
   @override
   Future<Result<int>> getTodayDurationMs(String studentId) async => Result.success(todayMs);
+}
+
+/// Session repo stub whose today-duration read can be held open, so an
+/// evening check stays in flight while a second concurrent run starts
+/// (#2363).
+class _SlowTodayDurationSessionRepo extends SessionRepository {
+  final int todayMs;
+  final Completer<void> gate = Completer<void>();
+
+  _SlowTodayDurationSessionRepo(this.todayMs);
+
+  @override
+  Future<Result<int>> getTodayDurationMs(String studentId) async {
+    await gate.future;
+    return Result.success(todayMs);
+  }
 }
 
 class _RecordingSessionRepo extends SessionRepository {
@@ -2078,6 +2109,117 @@ void main() {
     group('runDailyChecksNow', () {
       test('runs nudge checks without throwing', () async {
         await expectLater(scheduler.runDailyChecksNow(), completes);
+      });
+    });
+
+    group('overlapping daily checks (#2363)', () {
+      EngagementScheduler overlapScheduler({
+        required _FakeMasteryForScheduler mastery,
+        required _FakeNotificationService notif,
+        required _FakeNudgeRepository repo,
+        SessionRepository? sessionRepository,
+      }) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: mastery,
+          notificationService: notif,
+          nudgeRepository: repo,
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: sessionRepository ?? _FakeSessionRepo(),
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test('two overlapping morning runs execute one check and return the same Result', () async {
+        final mastery = _SlowMasteryForScheduler();
+        mastery.topicsNeedingReview.add(MasteryState(
+          studentId: 'test-student',
+          topicId: 'slow-topic',
+          lastAttempt: DateTime.now().subtract(const Duration(days: 5)),
+          lastUpdated: DateTime.now().subtract(const Duration(days: 5)),
+        ));
+        final notif = _FakeNotificationService();
+        final repo = _FakeNudgeRepository();
+        final scheduler = overlapScheduler(mastery: mastery, notif: notif, repo: repo);
+
+        final first = scheduler.runMorningChecksNow();
+        final second = scheduler.runMorningChecksNow();
+        // Both callers are parked on the same slow repository read.
+        mastery.reviewGate.complete();
+        final results = await Future.wait([first, second]);
+
+        expect(
+          identical(results[0], results[1]),
+          isTrue,
+          reason: 'overlapping callers share the in-flight Result',
+        );
+        expect(notif.revisionTopicNames, ['slow-topic'],
+            reason: 'the revision nudge is persisted and notified once');
+        expect(
+          repo.storedNudges.where((n) => n.nudgeType == NudgeType.revision.name),
+          hasLength(1),
+        );
+
+        // The guard clears after completion: a later run checks again.
+        await scheduler.runMorningChecksNow();
+        expect(notif.revisionTopicNames, hasLength(2));
+      });
+
+      test('two overlapping evening runs execute one overwork check', () async {
+        // 5h today is above the default 4h overwork threshold.
+        final sessions = _SlowTodayDurationSessionRepo(5 * 3600 * 1000);
+        final notif = _FakeNotificationService();
+        final repo = _FakeNudgeRepository();
+        final scheduler = overlapScheduler(
+          mastery: _FakeMasteryForScheduler(),
+          notif: notif,
+          repo: repo,
+          sessionRepository: sessions,
+        );
+
+        final first = scheduler.runEveningChecksNow();
+        final second = scheduler.runEveningChecksNow();
+        sessions.gate.complete();
+        final results = await Future.wait([first, second]);
+
+        expect(identical(results[0], results[1]), isTrue);
+        expect(notif.overworkHoursStudied, hasLength(1),
+            reason: 'the overwork nudge is persisted and notified once');
+        expect(
+          repo.storedNudges.where((n) => n.nudgeType == NudgeType.overwork.name),
+          hasLength(1),
+        );
+      });
+
+      test('an evening run is not swallowed by an in-flight morning run', () async {
+        // The morning and evening checks evaluate disjoint signals, so
+        // their guards are independent: an evening timer firing during a
+        // long morning run must still evaluate the overwork signal.
+        final mastery = _SlowMasteryForScheduler();
+        final sessions = _SlowTodayDurationSessionRepo(5 * 3600 * 1000);
+        final notif = _FakeNotificationService();
+        final scheduler = overlapScheduler(
+          mastery: mastery,
+          notif: notif,
+          repo: _FakeNudgeRepository(),
+          sessionRepository: sessions,
+        );
+
+        final morning = scheduler.runMorningChecksNow();
+        final evening = scheduler.runEveningChecksNow();
+        mastery.reviewGate.complete();
+        sessions.gate.complete();
+        await Future.wait([morning, evening]);
+
+        expect(notif.overworkHoursStudied, hasLength(1));
       });
     });
 

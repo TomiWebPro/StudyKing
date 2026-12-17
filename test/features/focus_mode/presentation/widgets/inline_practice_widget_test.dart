@@ -183,6 +183,23 @@ Question typedQuestion({
   );
 }
 
+Question canvasQuestion({
+  required String id,
+  String text = 'Draw your answer',
+  String topicId = 'top-1',
+}) {
+  return Question(
+    id: id,
+    text: text,
+    type: QuestionType.canvas,
+    subjectId: 'sub-1',
+    topicId: topicId,
+    markscheme: Markscheme(correctAnswer: ''),
+    createdAt: DateTime(2026, 5, 19),
+    updatedAt: DateTime(2026, 5, 19),
+  );
+}
+
 void _noopOnComplete(int correct, int total, Map<String, TopicAccuracy> accuracies) {}
 
 void main() {
@@ -668,6 +685,58 @@ void main() {
       // Exactly one step: Q2 is shown ('2 / 2'), the completion card is not.
       expect(find.text('2 / 2'), findsOneWidget);
       expect(find.text('Close'), findsNothing);
+    });
+
+    // #2376: the question card was rebuilt without a key, so the canvas
+    // widget's State (its strokes) was reused for the next question and Q2
+    // would render and submit Q1's drawing.
+    testWidgets('a second canvas question starts blank (#2376)', (tester) async {
+      // The canvas is ~40% of the screen height; a taller surface keeps the
+      // Submit/Next buttons on screen.
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 1600);
+      addTearDown(tester.view.reset);
+      final questions = [
+        canvasQuestion(id: 'c1', text: 'Canvas question one'),
+        canvasQuestion(id: 'c2', text: 'Canvas question two'),
+      ];
+      await tester.pumpWidget(_buildTestApp(
+        InlinePracticeWidget(onComplete: _noopOnComplete, sessionType: FocusSessionType.quickPractice),
+        questionRepo: _FakeQuestionRepository(questions),
+      ));
+      await tester.pumpAndSettle();
+
+      // Draw one stroke on question 1's canvas.
+      final canvasSurface = find.byWidgetPredicate(
+        (w) => w is GestureDetector && w.onPanStart != null,
+      );
+      expect(canvasSurface, findsOneWidget);
+      final gesture = await tester.startGesture(tester.getCenter(canvasSurface));
+      await gesture.moveBy(const Offset(30, 30));
+      await gesture.up();
+      await tester.pump();
+      expect(find.text('Drawing with 1 stroke'), findsOneWidget);
+
+      // Save the drawing so the answer is set and Submit becomes enabled.
+      await tester.runAsync(() async {
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save Drawing'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        await tester.pump();
+      });
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Submit Answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+
+      // Question 2 renders a fresh canvas: no strokes carried over.
+      // (Its text appears twice: card title and canvas instruction.)
+      expect(find.text('Canvas question two'), findsWidgets);
+      expect(find.text('Drawing with 1 stroke'), findsNothing);
+      expect(find.text('Canvas is empty'), findsOneWidget);
     });
   });
 }

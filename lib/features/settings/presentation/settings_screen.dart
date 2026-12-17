@@ -94,6 +94,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   static final Logger _logger = const Logger('SettingsScreen');
   final TextEditingController _modelSearchController = TextEditingController();
 
+  /// Whether a "Check nudges now" run started from this tile is in flight.
+  /// Keeps the tile disabled (and its spinner visible) so a second tap
+  /// cannot start another run while one is already running (#2363); the
+  /// scheduler's own in-flight guard covers runs started elsewhere.
+  bool _nudgeCheckRunning = false;
+
   @override
   bool get wantKeepAlive => true;
 
@@ -394,25 +400,39 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 leading: const Icon(Icons.notifications),
                 title: Text(l10n.checkNudgesNow),
                 subtitle: Text(l10n.runNudgeChecks),
-                trailing: DirectionalChevron(),
-                onTap: () async {
-                  final scheduler = ref.read(engagementSchedulerProvider);
-                  try {
-                    await scheduler.runDailyChecksNow();
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(l10n.nudgeCheckComplete)),
-                      );
-                    }
-                  } catch (e) {
-                    _logger.w('Nudge check run failed', e);
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(l10n.nudgeCheckFailed)),
-                      );
-                    }
-                  }
-                },
+                enabled: !_nudgeCheckRunning,
+                trailing: _nudgeCheckRunning
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : DirectionalChevron(),
+                onTap: _nudgeCheckRunning
+                    ? null
+                    : () async {
+                        setState(() => _nudgeCheckRunning = true);
+                        final scheduler = ref.read(engagementSchedulerProvider);
+                        try {
+                          await scheduler.runDailyChecksNow();
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(l10n.nudgeCheckComplete)),
+                            );
+                          }
+                        } catch (e) {
+                          _logger.w('Nudge check run failed', e);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(l10n.nudgeCheckFailed)),
+                            );
+                          }
+                        } finally {
+                          if (mounted) {
+                            setState(() => _nudgeCheckRunning = false);
+                          }
+                        }
+                      },
               ),
             ]),
             _section(l10n.studyPreferences, [

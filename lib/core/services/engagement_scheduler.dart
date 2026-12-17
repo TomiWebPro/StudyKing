@@ -80,6 +80,46 @@ int _calendarDayDiff(DateTime a, DateTime b) {
   return utcA.difference(utcB).inDays;
 }
 
+/// Single-flight wrapper for one daily check (morning or evening).
+///
+/// The 09:00/21:00 timers invoke their checks unawaited and the settings
+/// tile can invoke the same check manually, so without a guard two runs
+/// race the check-then-await-then-create sequence of every nudge sender:
+/// both can observe "no nudge yet" and each persist + notify the same
+/// signal (#2363). Overlapping callers share the in-flight future (and
+/// its Result) instead of starting a second run, mirroring the
+/// `_lessonCheckInFlight` guard for lessons.
+class _InFlightCheck {
+  Future<Result<void>>? _inFlight;
+
+  /// Whether a run is currently in flight.
+  bool get isRunning => _inFlight != null;
+
+  /// Runs [check] unless one is already in flight, in which case the
+  /// in-flight future is returned to every caller.
+  Future<Result<void>> run(Future<Result<void>> Function() check) {
+    final inFlight = _inFlight;
+    if (inFlight != null) return inFlight;
+    final completer = Completer<Result<void>>();
+    final future = completer.future;
+    _inFlight = future;
+    // Future.sync turns a synchronous throw into a failed future so the
+    // guard is always released by the handlers below.
+    Future<Result<void>>.sync(check).then((result) {
+      if (identical(_inFlight, future)) _inFlight = null;
+      completer.complete(result);
+    }, onError: (Object error, StackTrace stackTrace) {
+      if (identical(_inFlight, future)) _inFlight = null;
+      completer.completeError(error, stackTrace);
+    });
+    return future;
+  }
+
+  /// Drops the in-flight reference (disposal): awaiters of the old future
+  /// still receive its result, but new callers start a fresh run.
+  void reset() => _inFlight = null;
+}
+
 class EngagementScheduler {
   static final Logger _logger = const Logger('EngagementScheduler');
 
@@ -141,6 +181,14 @@ class EngagementScheduler {
   /// guard two overlapping checks could both pass the dedupe test before
   /// either records the key and stack two reminders for one lesson.
   Future<void>? _lessonCheckInFlight;
+
+  /// Single-flight guards for the morning and evening checks (#2363).
+  /// They are separate on purpose: the two checks evaluate disjoint
+  /// signal sets, so sharing one guard would let an evening run triggered
+  /// while the morning run is in flight be swallowed (the overwork signal
+  /// would never be evaluated that day).
+  final _InFlightCheck _morningCheck = _InFlightCheck();
+  final _InFlightCheck _eveningCheck = _InFlightCheck();
 
   /// Drops every tracked key for [lessonId] (any previous start time).
   void _forgetNotifiedLesson(String lessonId) {
@@ -450,7 +498,14 @@ class EngagementScheduler {
   /// The today-based overwork signal is intentionally excluded — at 09:00
   /// today's study total is still ~0, so it is evaluated by the evening
   /// check instead. Also invoked by the morning timer.
-  Future<Result<void>> runMorningChecksNow() async {
+  ///
+  /// Overlapping callers share one in-flight run (#2363), so a timer run,
+  /// a settings-tile run and a `runDailyChecksNow` run cannot evaluate and
+  /// persist the same signals twice.
+  Future<Result<void>> runMorningChecksNow() =>
+      _morningCheck.run(_runMorningChecksInner);
+
+  Future<Result<void>> _runMorningChecksInner() async {
     try {
       await _persistSchedulerLastRun();
       await _sendRevisionNudges(_config.studentId);
@@ -469,8 +524,12 @@ class EngagementScheduler {
   /// End-of-day automatic check (default 21:00): evaluates the
   /// today-based overwork signal, whose daily study total is only
   /// meaningful once the day's sessions have happened. Also invoked by
-  /// the evening timer.
-  Future<Result<void>> runEveningChecksNow() async {
+  /// the evening timer. Overlapping callers share one in-flight run
+  /// (#2363).
+  Future<Result<void>> runEveningChecksNow() =>
+      _eveningCheck.run(_runEveningChecksInner);
+
+  Future<Result<void>> _runEveningChecksInner() async {
     try {
       await _persistSchedulerLastRun();
       await _sendOverworkNudges(_config.studentId);
@@ -1075,6 +1134,8 @@ class EngagementScheduler {
     _lessonCheckTimer?.cancel();
     _lessonCheckTimer = null;
     _lessonCheckInFlight = null;
+    _morningCheck.reset();
+    _eveningCheck.reset();
     _notifiedLessonKeys.clear();
   }
 }
