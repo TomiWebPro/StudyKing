@@ -50,11 +50,13 @@ class WeeklyChart extends ConsumerWidget {
             children: [
               Icon(Icons.show_chart, color: theme.colorScheme.primary),
               const SizedBox(width: 8),
-              Semantics(
-                headingLevel: 3,
-                child: Text(
-                  l10n.weeklyActivity,
-                  style: theme.textTheme.titleMedium,
+              Expanded(
+                child: Semantics(
+                  headingLevel: 3,
+                  child: Text(
+                    l10n.weeklyActivity,
+                    style: theme.textTheme.titleMedium,
+                  ),
                 ),
               ),
             ],

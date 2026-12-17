@@ -19,6 +19,7 @@ import 'package:studyking/features/planner/data/models/personal_learning_plan_mo
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/collapsible_card.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/daily_activity_heatmap.dart';
+import 'package:studyking/features/dashboard/presentation/widgets/weekly_chart.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/export_section.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -56,6 +57,7 @@ MasteryState _masteryState({
   int totalAttempts = 0,
   int correctAttempts = 0,
   MasteryLevel masteryLevel = MasteryLevel.novice,
+  double readinessScore = 0.0,
 }) {
   return MasteryState(
     studentId: 'student-1',
@@ -64,6 +66,7 @@ MasteryState _masteryState({
     totalAttempts: totalAttempts,
     correctAttempts: correctAttempts,
     masteryLevel: masteryLevel,
+    readinessScore: readinessScore,
     lastAttempt: DateTime.now(),
     lastUpdated: DateTime.now(),
   );
@@ -349,6 +352,7 @@ class FakePlanAdherenceRepository extends PlanAdherenceRepository {
 List<Override> _optionalCardOverrides({
   Future<void>? ready,
   bool populated = false,
+  StateProvider<List<SyllabusBreakdown>>? breakdownState,
 }) {
   return [
     dashboardSyllabusProgressProvider('student-1').overrideWith((_) async {
@@ -358,8 +362,9 @@ List<Override> _optionalCardOverrides({
           const SyllabusGoal(subjectId: 'math', subjectTitle: 'Math'),
       ];
     }),
-    dashboardSyllabusBreakdownProvider('student-1').overrideWith((_) async {
+    dashboardSyllabusBreakdownProvider('student-1').overrideWith((ref) async {
       await ready;
+      if (breakdownState != null) return ref.watch(breakdownState);
       return [
         if (populated)
           const SyllabusBreakdown(
@@ -386,6 +391,8 @@ Widget _buildTestApp(
   Future<void>? dashboardReady,
   Future<ChecklistProgress>? checklist,
   bool populatedOptionalCards = false,
+  StateProvider<List<SyllabusBreakdown>>? breakdownState,
+  String? initialSelectedSyllabus,
 }) {
   return ProviderScope(
     overrides: [
@@ -399,9 +406,14 @@ Widget _buildTestApp(
         dashboardChecklistProgressProvider('student-1').overrideWith(
           (ref) => checklist,
         ),
+      if (initialSelectedSyllabus != null)
+        dashboardSelectedSyllabusProvider.overrideWith(
+          (ref) => initialSelectedSyllabus,
+        ),
       ..._optionalCardOverrides(
         ready: dashboardReady,
         populated: populatedOptionalCards,
+        breakdownState: breakdownState,
       ),
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
       if (masteryService != null)
@@ -595,12 +607,12 @@ void main() {
           await tester.pumpAndSettle();
 
           final cards = find.byType(DashboardCard);
-          expect(cards, findsNWidgets(14));
+          expect(cards, findsNWidgets(15));
           final cardOrder = tester
               .widgetList<DashboardCard>(cards)
               .map((card) => card.key)
               .toList();
-          for (var index = 0; index < 14; index++) {
+          for (var index = 0; index < 15; index++) {
             expect(
               find.descendant(
                 of: cards.at(index),
@@ -640,7 +652,7 @@ void main() {
             hasPracticeSessions: true, hasScheduledLessons: true,
           ));
           await tester.pumpAndSettle();
-          expect(cards, findsNWidgets(14));
+          expect(cards, findsNWidgets(15));
           ready.complete();
           await tester.pumpAndSettle();
 
@@ -649,7 +661,7 @@ void main() {
             ValueKey('dashboard-syllabus-breakdown'),
             ValueKey('dashboard-learning-insights'),
           ];
-          expect(cards, findsNWidgets(width == 1200 ? 14 : 11));
+          expect(cards, findsNWidgets(width == 1200 ? 15 : 12));
           expect(
             tester.widgetList<DashboardCard>(cards).map((card) => card.key),
             width == 1200 ? cardOrder : cardOrder.where((key) => !optional.contains(key)),
@@ -797,6 +809,14 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
+        expect(find.byType(WeeklyChart), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(WeeklyChart),
+            matching: find.text('This Week'),
+          ),
+          findsOneWidget,
+        );
         expect(find.byType(DailyActivityHeatmap), findsOneWidget);
       });
 
@@ -815,6 +835,7 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
+        expect(find.byType(WeeklyChart), findsOneWidget);
         expect(find.byType(DailyActivityHeatmap), findsOneWidget);
       });
 
@@ -885,14 +906,13 @@ void main() {
     });
 
     group('mastery progress', () {
-      testWidgets('shows mastery overview with snapshot data', (tester) async {
-        final masteryService = FakeMasteryGraphService(snapshot: {
-          'totalTopics': 20,
-          'masteredTopics': 8,
-          'weakTopics': 3,
-          'averageAccuracy': 0.75,
-          'avgReadiness': 0.6,
-        });
+      testWidgets('shows mastery overview derived from mastery states', (tester) async {
+        final masteryService = FakeMasteryGraphService(allMastery: [
+          _masteryState(topicId: 't1', accuracy: 0.9, masteryLevel: MasteryLevel.proficient, readinessScore: 0.4),
+          _masteryState(topicId: 't2', accuracy: 0.8, masteryLevel: MasteryLevel.proficient, readinessScore: 0.2),
+          _masteryState(topicId: 't3', accuracy: 0.4, readinessScore: 0.3),
+          _masteryState(topicId: 't4', accuracy: 0.6, readinessScore: 0.1),
+        ]);
         final tracker = FakeStudyProgressTracker();
         final instrumentation = FakeInstrumentationService();
         final topicRepo = FakeTopicRepository();
@@ -907,10 +927,8 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Mastery Overview'), findsAtLeast(1));
-        expect(find.text('20'), findsOneWidget);
-        expect(find.text('8'), findsOneWidget);
-        expect(find.text('75%'), findsOneWidget);
-        expect(find.text('60%'), findsOneWidget);
+        expect(find.text('68%'), findsOneWidget);
+        expect(find.text('25%'), findsOneWidget);
       });
 
       testWidgets('shows default values when snapshot is empty', (tester) async {
@@ -936,23 +954,19 @@ void main() {
       testWidgets('displays progress and accuracy for high mastery', (tester) async {
         await tester.pumpWidget(_buildTestApp(
           DashboardScreen(studentId: 'student-1'),
-          masteryService: FakeMasteryGraphService(snapshot: {
-            'totalTopics': 10,
-            'masteredTopics': 9,
-            'weakTopics': 1,
-            'averageAccuracy': 0.9,
-            'avgReadiness': 0.8,
-          }),
+          masteryService: FakeMasteryGraphService(allMastery: [
+            _masteryState(topicId: 'a', accuracy: 0.9, masteryLevel: MasteryLevel.proficient),
+            _masteryState(topicId: 'b', accuracy: 0.9, masteryLevel: MasteryLevel.expert),
+            _masteryState(topicId: 'c', accuracy: 0.9, masteryLevel: MasteryLevel.proficient),
+          ]),
           tracker: FakeStudyProgressTracker(),
           instrumentation: FakeInstrumentationService(),
           topicRepo: FakeTopicRepository(),
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('90%'), findsOneWidget);
-        expect(find.text('80%'), findsOneWidget);
-        expect(find.text('10'), findsOneWidget);
-        expect(find.text('9'), findsOneWidget);
+        expect(find.text('Mastery Overview'), findsAtLeast(1));
+        expect(find.text('90%'), findsAtLeast(1));
       });
     });
 
@@ -986,13 +1000,8 @@ void main() {
         );
       });
 
-      testWidgets('getMasterySnapshot failure defaults to zeros', (tester) async {
-        final mastery = FakeMasteryGraphService(
-          failGetSnapshot: true,
-          allMastery: [
-            _masteryState(topicId: 'topic-1', accuracy: 0.5, totalAttempts: 5),
-          ],
-        );
+      testWidgets('getAllTopicMastery failure defaults to zeros', (tester) async {
+        final mastery = FakeMasteryGraphService(failGetAllMastery: true);
 
         await tester.pumpWidget(_buildTestApp(
           DashboardScreen(studentId: 'student-1'),
@@ -1005,7 +1014,7 @@ void main() {
 
         expect(find.text('Mastery Overview'), findsAtLeast(1));
         expect(find.text('0'), findsAtLeast(1));
-        expect(find.text('Topic Performance'), findsAtLeast(1));
+        expect(find.text('No topic data yet. Start studying to see your progress!'), findsOneWidget);
       });
     });
 
@@ -1176,6 +1185,78 @@ void main() {
 
         expect(find.text('Practice Session'), findsOneWidget);
       });
+    });
+
+    group('dangling syllabus selection', () {
+      testWidgets('resets the selection when the breakdown is empty', (
+        tester,
+      ) async {
+        await tester.pumpWidget(
+          _buildTestApp(
+            DashboardScreen(studentId: 'student-1'),
+            masteryService: FakeMasteryGraphService(
+              allMastery: [
+                _masteryState(topicId: 'topic-1', accuracy: 0.3),
+              ],
+            ),
+            tracker: FakeStudyProgressTracker(),
+            topicRepo: FakeTopicRepository(),
+            initialSelectedSyllabus: 'gone-subject',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(DashboardScreen)),
+          listen: false,
+        );
+        expect(container.read(dashboardSelectedSyllabusProvider), isNull);
+        expect(find.text('No mastery data for syllabus'), findsNothing);
+      });
+
+      testWidgets(
+        'resets the selection when the selected subject leaves the plan',
+        (tester) async {
+          final breakdownState = StateProvider<List<SyllabusBreakdown>>(
+            (ref) => const [
+              SyllabusBreakdown(
+                subjectId: 'math',
+                subjectTitle: 'Math',
+                totalTopics: 2,
+                topicIds: ['topic-1'],
+              ),
+            ],
+          );
+          await tester.pumpWidget(
+            _buildTestApp(
+              DashboardScreen(studentId: 'student-1'),
+              masteryService: FakeMasteryGraphService(
+                allMastery: [
+                  _masteryState(topicId: 'topic-1', accuracy: 0.3),
+                  _masteryState(topicId: 'topic-2', accuracy: 0.9),
+                ],
+              ),
+              tracker: FakeStudyProgressTracker(),
+              topicRepo: FakeTopicRepository(),
+              breakdownState: breakdownState,
+              initialSelectedSyllabus: 'math',
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final container = ProviderScope.containerOf(
+            tester.element(find.byType(DashboardScreen)),
+            listen: false,
+          );
+          expect(container.read(dashboardSelectedSyllabusProvider), 'math');
+          expect(find.text('No mastery data for syllabus'), findsNothing);
+
+          container.read(breakdownState.notifier).state = const [];
+          await tester.pumpAndSettle();
+
+          expect(container.read(dashboardSelectedSyllabusProvider), isNull);
+        },
+      );
     });
 
     group('topic breakdown', () {

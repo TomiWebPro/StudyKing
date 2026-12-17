@@ -57,6 +57,10 @@ class _FakeMasteryGraphService extends MasteryGraphService {
   final bool _failInit;
   final bool _throwOnGetAllMastery;
 
+  /// Number of full mastery-box walks requested, so tests can assert the
+  /// dashboard scans the box once and shares the result (#2306).
+  int getAllTopicMasteryCalls = 0;
+
   _FakeMasteryGraphService({
     List<MasteryState>? allMastery,
     Map<String, dynamic>? snapshot,
@@ -79,6 +83,7 @@ class _FakeMasteryGraphService extends MasteryGraphService {
 
   @override
   Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async {
+    getAllTopicMasteryCalls++;
     if (_throwOnGetAllMastery) throw Exception('getAllTopicMastery error');
     if (_failAllMastery) return Result.failure('fail');
     return Result.success(_allMastery ?? []);
@@ -322,6 +327,11 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
     return Result.success(_dueCounts[subjectId] ?? 0);
   }
 
+  @override
+  Future<Result<List<Question>>> getQuestionsDueForReview({DateTime? asOf}) async {
+    return Result.success(const []);
+  }
+
   Future<Result<Map<String, int>>> getDueCountsBySubject() async {
     return Result.success(Map<String, int>.from(_dueCounts));
   }
@@ -460,32 +470,105 @@ void main() {
   });
 
   group('dashboardMasterySnapshotProvider', () {
-    test('returns MasterySnapshot on success', () async {
+    test('derives the snapshot from the shared mastery scan', () async {
+      final now = DateTime.now();
       final masteryService = _FakeMasteryGraphService(
-        snapshot: {
-          'totalTopics': 5,
-          'masteredTopics': 2,
-          'weakTopics': 1,
-          'averageAccuracy': 0.8,
-          'avgReadiness': 0.7,
-        },
+        allMastery: [
+          MasteryState(
+            studentId: 's1',
+            topicId: 't1',
+            accuracy: 0.9,
+            readinessScore: 0.8,
+            masteryLevel: MasteryLevel.proficient,
+            lastAttempt: now,
+            lastUpdated: now,
+          ),
+          MasteryState(
+            studentId: 's1',
+            topicId: 't2',
+            accuracy: 0.4,
+            readinessScore: 0.2,
+            masteryLevel: MasteryLevel.novice,
+            lastAttempt: now,
+            lastUpdated: now,
+          ),
+        ],
       );
       final container = _createContainer(masteryService: masteryService);
       addTearDown(container.dispose);
 
       final result = await container.read(dashboardMasterySnapshotProvider('s1').future);
-      expect(result, isA<MasterySnapshot>());
-      expect(result!.totalTopics, 5);
-      expect(result.masteredTopics, 2);
+      expect(result.totalTopics, 2);
+      expect(result.masteredTopics, 1);
+      expect(result.weakTopics, 1);
+      expect(result.averageAccuracy, closeTo(0.65, 0.0001));
+      expect(result.avgReadiness, closeTo(0.5, 0.0001));
+      expect(result.lastUpdated, isNotNull);
     });
 
-    test('returns null when getMasterySnapshot fails', () async {
-      final masteryService = _FakeMasteryGraphService(failSnapshot: true);
+    test('returns an empty snapshot when no mastery states exist', () async {
+      final masteryService = _FakeMasteryGraphService(failAllMastery: true);
       final container = _createContainer(masteryService: masteryService);
       addTearDown(container.dispose);
 
       final result = await container.read(dashboardMasterySnapshotProvider('s1').future);
-      expect(result, isNull);
+      expect(result.isEmpty, isTrue);
+    });
+  });
+
+  group('shared mastery scan (#2306)', () {
+    test(
+        'snapshot, remaining lessons and syllabus breakdown reuse one '
+        'mastery box read', () async {
+      final now = DateTime.now();
+      final masteryService = _FakeMasteryGraphService(
+        allMastery: [
+          MasteryState(
+            studentId: 's1',
+            topicId: 't1',
+            accuracy: 0.9,
+            masteryLevel: MasteryLevel.proficient,
+            lastAttempt: now,
+            lastUpdated: now,
+          ),
+        ],
+      );
+      final plan = PersonalLearningPlan(
+        studentId: 's1',
+        generatedAt: now,
+        dailyPlans: [],
+        summary: PlanSummary(
+          totalQuestions: 0,
+          totalMinutes: 0,
+          newTopics: 0,
+          reviewTopics: 0,
+          estimatedCoverage: 0,
+          focusAreas: [],
+        ),
+        recommendations: [],
+        metadata: {
+          'syllabus_goals': [
+            {'subjectId': 'subj1', 'subjectTitle': 'Math'},
+          ],
+        },
+      );
+      final container = _createContainer(
+        masteryService: masteryService,
+        topicRepo: _FakeTopicRepo(topics: [
+          Topic(id: 't1', subjectId: 'subj1', title: 'A', description: '', syllabusText: ''),
+        ]),
+        sessionRepo: _FakeSessionRepo(),
+        srService: _FakeSpacedRepetitionService(const {}),
+        plannerServiceParam: _FakePlannerService(plan: plan),
+      );
+      addTearDown(container.dispose);
+
+      await container.read(dashboardAllMasteryProvider('s1').future);
+      await container.read(dashboardMasterySnapshotProvider('s1').future);
+      await container.read(dashboardMasteryRemainingLessonsProvider('s1').future);
+      await container.read(dashboardSyllabusBreakdownProvider('s1').future);
+
+      expect(masteryService.getAllTopicMasteryCalls, 1);
     });
   });
 

@@ -7,9 +7,9 @@ import 'package:studyking/core/utils/responsive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_data_providers.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
-import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 
@@ -22,9 +22,16 @@ final _dashboardUpcomingLessonsProvider =
 
 final _dashboardWeakTopicsProvider =
     FutureProvider.family<int, String>((ref, studentId) async {
-  final masteryService = ref.watch(masteryGraphServiceProvider);
-  final result = await masteryService.getWeakTopics(studentId);
-  return result.isSuccess ? (result.data?.length ?? 0) : 0;
+  // Reuse the dashboard's single mastery scan (#2306) instead of walking the
+  // mastery box a fifth time; the weak-topic threshold is shared with
+  // MasteryStateRepository so a topic is weak everywhere or nowhere.
+  final allMastery =
+      await ref.watch(dashboardAllMasteryProvider(studentId).future);
+  return allMastery
+      .where(
+        (m) => m.accuracy < MasteryStateRepository.weakTopicAccuracyThreshold,
+      )
+      .length;
 });
 
 class NextUpCard extends ConsumerWidget {
