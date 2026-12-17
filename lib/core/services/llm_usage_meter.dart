@@ -123,7 +123,8 @@ class LlmUsageMeter extends ChangeNotifier {
     try {
       final box = _box ?? await HiveInitializer.box<dynamic>(HiveBoxNames.llmUsageRecords);
       if (!box.isOpen) {
-        throw HiveError('LLM usage box is closed');
+        _logger.w('LlmUsageMeter.init could not open the usage box: box is closed');
+        return Result.failure('could not open usage box: box is closed');
       }
       _box = box;
     } catch (e) {

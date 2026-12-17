@@ -186,7 +186,8 @@ class LlmTaskManager {
     try {
       final box = _box ?? await HiveInitializer.box<dynamic>(HiveBoxNames.llmTasks);
       if (!box.isOpen) {
-        throw HiveError('LLM tasks box is closed');
+        _logger.w('LlmTaskManager.init could not open the tasks box: box is closed');
+        return Result.failure('could not open tasks box: box is closed');
       }
       _box = box;
     } catch (e) {
