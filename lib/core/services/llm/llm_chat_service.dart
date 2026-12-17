@@ -204,19 +204,47 @@ class LlmService {
   final LlmResponseCache? _cache;
   final LlmRetryConfig _retryConfig;
 
-  /// Mutable, post-construction hook for consumers (e.g. ConversationManager)
-  /// to receive actual API-returned input + output token counts on every LLM
-  /// call — including streaming turns where the provider returns usage data in
-  /// the final SSE chunk. Replaces the previous `chars/4` heuristic that
-  /// `ConversationManager` used for its per-session `totalTokensUsed`.
+  /// Per-consumer token-usage listeners. Unlike a single mutable callback
+  /// slot, several consumers (e.g. two ConversationManagers) can be
+  /// registered at once without one silencing the others, and each consumer
+  /// holds its own remover so it can unregister when it is disposed (#2182).
   ///
   /// Invoked from [_recordCompletion], which every provider path
-  /// (streaming + non-streaming) converges on, so the callback fires exactly
+  /// (streaming + non-streaming) converges on, so each listener fires exactly
   /// once per completed LLM call. When the provider does not return usage
   /// data, the estimated counts from [_estimateInputTokens] /
-  /// `content.length ~/ 4` are passed instead — still more accurate than the
-  /// previous approach of always using `chars/4` on the assembled response.
-  void Function(int inputTokens, int outputTokens, String model)? onTokenUsage;
+  /// `content.length ~/ 4` are passed instead.
+  final Set<void Function(int inputTokens, int outputTokens, String model)>
+      _tokenUsageListeners = {};
+
+  /// Registers [listener] to receive actual API-returned input + output token
+  /// counts on every LLM call made through this service. Returns an
+  /// idempotent remover; call it when the consumer is disposed (#2182).
+  void Function() addTokenUsageListener(
+    void Function(int inputTokens, int outputTokens, String model) listener,
+  ) {
+    _tokenUsageListeners.add(listener);
+    return () => _tokenUsageListeners.remove(listener);
+  }
+
+  /// Delivers token counts to every registered listener. Called from
+  /// [_recordCompletion]; public so test fakes that bypass the provider HTTP
+  /// path can simulate a completed call.
+  void notifyTokenUsage(int inputTokens, int outputTokens, String model) {
+    // Copy first: a listener may remove itself while being notified.
+    for (final listener in List.of(_tokenUsageListeners)) {
+      listener(inputTokens, outputTokens, model);
+    }
+  }
+
+  /// Mirrors this service's token-usage listeners onto [target] (a
+  /// short-lived backup-provider service) so fallback calls are still
+  /// attributed to the same consumers (#2182).
+  void _copyTokenUsageListenersTo(LlmService target) {
+    for (final listener in _tokenUsageListeners) {
+      target.addTokenUsageListener(listener);
+    }
+  }
 
   /// Client-side throttling: minimum 500ms between calls (B3)
   final Stopwatch _callClock = Stopwatch()..start();
@@ -548,9 +576,9 @@ class LlmService {
       cache: _cache,
       retryConfig: _retryConfig,
     );
-    // Propagate the per-session token-usage callback so fallback calls are
+    // Propagate the per-session token-usage listeners so fallback calls are
     // also reflected in ConversationManager.totalTokensUsed.
-    backupService.onTokenUsage = onTokenUsage;
+    _copyTokenUsageListenersTo(backupService);
     backupService.setStudentId(_studentId);
     yield* backupService.chatStream(
       message: message,
@@ -673,8 +701,8 @@ class LlmService {
             cache: _cache,
             retryConfig: _retryConfig,
           );
-          // Propagate the per-session token-usage callback for the fallback call.
-          backupService.onTokenUsage = onTokenUsage;
+          // Propagate the per-session token-usage listeners for the fallback call.
+          _copyTokenUsageListenersTo(backupService);
           backupService.setStudentId(_studentId);
           if (imageDataUrl != null && imageDataUrl.isNotEmpty) {
             return await backupService.chatWithImage(
@@ -1232,7 +1260,7 @@ class LlmService {
     // totalTokensUsed counter.
     // (Vision Next-Term thesis §0: students must see where tokens go.)
     config.onTokenUsage?.call(inputTokens, outputTokens, modelId);
-    onTokenUsage?.call(inputTokens, outputTokens, modelId);
+    notifyTokenUsage(inputTokens, outputTokens, modelId);
   }
 
   void _failTask(String taskId, String error) {

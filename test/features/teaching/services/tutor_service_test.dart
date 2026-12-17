@@ -1709,6 +1709,25 @@ void main() {
         expect(completedSessions.isNotEmpty, isTrue);
       });
 
+      test('unregisters the token-usage listener when the lesson ends (#2182)',
+          () async {
+        final manager = (await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        llmService.notifyTokenUsage(10, 5, 'test-model');
+        expect(manager.totalTokensUsed, equals(15));
+
+        await tutorService.endLesson();
+
+        // The ended lesson's manager no longer listens on the shared service.
+        llmService.notifyTokenUsage(100, 100, 'test-model');
+        expect(manager.totalTokensUsed, equals(15));
+      });
+
       test('records attempt in mastery service when questions were asked', () async {
         final manager = (await tutorService.startLesson(
           studentId: 'student-1',

@@ -1149,6 +1149,9 @@ class TutorService {
   }
 
   void _resetState() {
+    // Unregister the finished lesson's token-usage listener so it is not
+    // charged for later background LLM calls on the shared service (#2182).
+    _currentManager?.dispose();
     _currentManager = null;
     _scheduledSessionId = null;
     _currentLessonId = null;
@@ -1588,6 +1591,7 @@ class TutorService {
       }
     }
 
+    _currentManager?.dispose();
     _currentManager = null;
     _scheduledSessionId = null;
     _currentLessonId = null;
