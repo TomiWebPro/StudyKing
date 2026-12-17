@@ -165,7 +165,7 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
   Future<Result<Map<String, dynamic>>> getMasterySnapshot(String studentId) async => Result.success({});
 
   @override
-  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, List<String>? options, String? explanation}) async => Result.success(null);
+  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, String? explanation}) async => Result.success(null);
 
   @override
   Future<Result<QuestionEvaluation>> getEvaluation(String questionId) async {
@@ -3112,7 +3112,7 @@ class _EmptyMasteryGraphRepository extends MasteryGraphRepository {
   Future<Result<Map<String, dynamic>>> getMasterySnapshot(String studentId) async => Result.success({});
 
   @override
-  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, List<String>? options, String? explanation}) async => Result.success(null);
+  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, String? explanation}) async => Result.success(null);
 
   @override
   Future<Result<QuestionEvaluation>> getEvaluation(String questionId) async => Result.failure('Failed');
@@ -3192,7 +3192,7 @@ class _FailingMasteryGraphRepository extends MasteryGraphRepository {
   Future<Result<Map<String, dynamic>>> getMasterySnapshot(String studentId) async => Result.success({});
 
   @override
-  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, List<String>? options, String? explanation}) async =>
+  Future<Result<void>> migrateFromLegacy({required String questionId, String? markscheme, String? correctAnswer, String? explanation}) async =>
       Result.success(null);
 
   @override
