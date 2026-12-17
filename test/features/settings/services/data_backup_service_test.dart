@@ -521,6 +521,50 @@ void main() {
         );
       });
 
+      test('rejects a multi-byte String key over 255 bytes (#2389)', () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        await sessions.put('existing', 'keep-me');
+        // 100 UTF-16 code units pass a `key.length > 255` check, but Hive
+        // stores the key length as a single byte of its UTF-8 byte length.
+        final longKey = '漢' * 100;
+        expect(longKey.length, 100);
+        expect(utf8.encode(longKey).length, 300);
+
+        final applied = await service.applyRestore(
+          {
+            HiveBoxNames.sessions: [
+              {'_backupKey': longKey, '_backupValue': 'corrupt'},
+            ],
+          },
+          merge: false,
+          deserialize: (_, record) => record,
+        );
+
+        expect(applied.isFailure, isTrue);
+        expect(applied.error, contains(HiveBoxNames.sessions));
+        expect(sessions.get('existing'), 'keep-me');
+        expect(sessions.keys, isNot(contains(longKey)));
+      });
+
+      test('restores a String key of exactly 255 ASCII bytes (#2389)', () async {
+        final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
+        final asciiKey = 'k' * 255;
+        expect(utf8.encode(asciiKey).length, 255);
+
+        final applied = await service.applyRestore(
+          {
+            HiveBoxNames.sessions: [
+              {'_backupKey': asciiKey, '_backupValue': 'ok'},
+            ],
+          },
+          merge: true,
+          deserialize: (_, record) => record,
+        );
+
+        expect(applied.isSuccess, isTrue);
+        expect(sessions.get(asciiKey), 'ok');
+      });
+
       test('uses the reconciled student key for restored learning preferences', () async {
         if (!Hive.isAdapterRegistered(43)) {
           Hive.registerAdapter(LearningPreferenceAdapter());
