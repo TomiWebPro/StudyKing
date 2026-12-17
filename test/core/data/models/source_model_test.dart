@@ -578,6 +578,13 @@ void main() {
         expect(source.pageCount, 42);
       });
 
+      test('only exposes real page numbers from extraction metadata (#359)', () {
+        final source = Source(id: 's', title: 'Mixed', type: SourceType.pdf,
+            extractionMeta: '{"pageCount":3,"pagesWithoutText":[0,2,2,4,"bad"]}');
+        expect(source.pagesWithoutText, [2]);
+        expect(source.copyWith(extractionMeta: '{}').pagesWithoutText, isEmpty);
+      });
+
       test('returns null when pageCount key is absent', () {
         final source = Source(
           id: 's1',

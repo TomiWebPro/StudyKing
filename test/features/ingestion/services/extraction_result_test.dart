@@ -44,6 +44,12 @@ void main() {
     });
 
     group('toMetaJson', () {
+      test('records missing pages only when present (#359)', () {
+        expect(ExtractionResult(text: 'ok').toMetaJson(), isNot(contains('pagesWithoutText')));
+        final partial = ExtractionResult(text: 'ok', pageCount: 2, pagesWithoutText: [2]);
+        expect(partial.toMetaJson()['pagesWithoutText'], [2]);
+      });
+
       test('includes only extractionMethod when no optional fields set', () {
         final result = ExtractionResult(text: 'test');
         final meta = result.toMetaJson();

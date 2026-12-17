@@ -241,6 +241,24 @@ void main() {
         expect(data.pageCount, 1);
       });
 
+      test('mixed PDF reports the image-only page without losing text (#359)', () async {
+        final bytes = _wrapPdf([
+          '<< /Type /Catalog /Pages 2 0 R >>',
+          '<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>',
+          '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+          _streamBody('', 'BT /F1 12 Tf (Readable) Tj ET'.codeUnits),
+          '<< /Type /Page /Parent 2 0 R /Contents 6 0 R '
+              '/Resources << /XObject << /img 7 0 R >> >> >>',
+          _streamBody('', 'q /img Do Q'.codeUnits),
+          _streamBody('/Type /XObject /Subtype /Image /Width 1 /Height 1 '
+              '/ColorSpace /DeviceRGB /BitsPerComponent 8', [1, 2, 3]),
+        ]);
+        final result = await extractor.extractFromBytes(bytes);
+        expect(result.data!.text, contains('Readable'));
+        expect(result.data!.pageCount, 2);
+        expect(result.data!.pagesWithoutText, [2]);
+      });
+
       test(
         'extracts text and tracks page metadata for multi-page PDF',
         () async {

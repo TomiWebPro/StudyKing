@@ -386,6 +386,21 @@ void main() {
       expect(find.textContaining('summary of physics'), findsOneWidget);
     });
 
+    testWidgets('mixed PDF shows the exact page without text (#359)', (tester) async {
+      final source = mockSource.copyWith(
+        extractionMeta: '{"pageCount":3,"pagesWithoutText":[2]}',
+      );
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo({'src1': source}),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.textContaining('No extracted text available\nPage 2 of 3'), findsOneWidget);
+    });
+
     testWidgets('completed source with truncation warning shows the notice (#2742)', (tester) async {
       final truncatedSource = mockSource.copyWith(
         errorMessage:

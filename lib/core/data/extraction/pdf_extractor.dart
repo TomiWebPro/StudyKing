@@ -72,6 +72,13 @@ class PdfExtractionResult {
   /// `no_text_found` instead of returning success.
   final bool hasUnmappedCidText;
 
+  // Report the physical page numbers, including blank or image-only pages.
+  // Empty text alone does not prove that the page was scanned (#359).
+  List<int> get pagesWithoutText => [
+    for (final page in pages ?? const <PdfPageText>[])
+      if (page.text.trim().isEmpty) page.pageNumber,
+  ];
+
   const PdfExtractionResult({
     required this.text,
     this.pageCount,

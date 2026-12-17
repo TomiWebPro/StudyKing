@@ -1017,6 +1017,11 @@ void main() {
         text: 'Some PDF text describing a chart.',
         extractionMethod: 'pdf_parsed',
         pageCount: 3,
+        pages: const [
+          PdfPageText(pageNumber: 1, text: 'Some text', charCount: 9),
+          PdfPageText(pageNumber: 2, text: '', charCount: 0),
+          PdfPageText(pageNumber: 3, text: 'A chart', charCount: 7),
+        ],
         images: [
           PdfPageImage(
             pageNumber: 1,
@@ -1055,6 +1060,7 @@ void main() {
         );
 
         expect(result.isError, isFalse);
+        expect(result.toMetaJson()['pagesWithoutText'], [2]);
         expect(result.figures.length, 2);
       expect(result.figures[0].pageNumber, 1);
       expect(result.figures[0].mimeType, 'image/jpeg');

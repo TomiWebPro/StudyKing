@@ -578,6 +578,15 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
     }
 
     final source = _source!;
+    final missingPages = source.pagesWithoutText;
+    final pageCount = missingPages.isEmpty ? null : source.pageCount;
+    final warnings = [
+      if (source.errorMessage.isNotEmpty) source.errorMessage,
+      if (pageCount != null) ...[
+        l10n.noExtractedText,
+        missingPages.map((page) => l10n.pageIndicatorAria(page, pageCount)).join(' · '),
+      ],
+    ];
     final subjectName = _subject?.name ?? '';
     final status = source.statusEnum;
     final topic = _topics.where((t) => t.id == source.topicId).firstOrNull;
@@ -707,8 +716,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                 // #2742: non-failed sources can still carry a warning in
                 // errorMessage (e.g. extraction truncation). Surface it
                 // instead of showing a normally completed source.
-                if (status != ProcessingStatus.failed &&
-                    source.errorMessage.isNotEmpty)
+                if (status != ProcessingStatus.failed && warnings.isNotEmpty)
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.all(12),
@@ -727,7 +735,7 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            source.errorMessage,
+                            warnings.join('\n'),
                             style: TextStyle(
                               color: theme.colorScheme.onTertiaryContainer,
                             ),
