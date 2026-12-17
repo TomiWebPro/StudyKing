@@ -4,6 +4,7 @@ import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/routes/app_router.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
@@ -55,6 +56,7 @@ class DashboardScreen extends ConsumerStatefulWidget {
 
 class _DashboardScreenState extends ConsumerState<DashboardScreen>
     with AutomaticKeepAliveClientMixin {
+  static final Logger _logger = const Logger('DashboardScreen');
   final _exportSectionKey = GlobalKey();
   final _scrollController = ScrollController();
 
@@ -183,7 +185,38 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       ),
       body: RefreshIndicator(
         onRefresh: () async {
+          // These cards bypass dashboardInitProvider and otherwise stay
+          // cached across pulls (#353). Wait for the reload, including the
+          // cards downstream of init, before dismissing the indicator.
           ref.invalidate(dashboardInitProvider);
+          try {
+            await Future.wait<void>([
+              ref.read(dashboardInitProvider.future),
+              ref.refresh(dashboardSourceCountProvider(studentId).future),
+              ref.refresh(dashboardSyllabusProgressProvider(studentId).future),
+              ref.refresh(dashboardChecklistProgressProvider(studentId).future),
+              ref.refresh(dashboardUpcomingLessonsProvider(studentId).future),
+              ref.refresh(dashboardWeakTopicsProvider(studentId).future),
+              ref.refresh(lessonsNeedingReviewProvider(studentId).future),
+              ref.refresh(flashcardDueCountProvider.future),
+              ref.read(dashboardAllMasteryProvider(studentId).future),
+              ref.read(dashboardMasterySnapshotProvider(studentId).future),
+              ref.read(dashboardOverallStatsProvider(studentId).future),
+              ref.read(dashboardDailyTrendProvider(studentId).future),
+              ref.read(dashboardFocusStatsProvider(studentId).future),
+              ref.read(dashboardAdherenceDataProvider(studentId).future),
+              ref.read(dashboardTopicNamesProvider(studentId).future),
+              ref.read(dashboardBadgesProvider(studentId).future),
+              ref.read(dashboardWorkloadProvider(studentId).future),
+              ref.read(dashboardDueReviewsProvider(studentId).future),
+              ref.read(dashboardLastFocusSessionProvider(studentId).future),
+              ref.read(dashboardLearningInsightsProvider(studentId).future),
+              ref.read(dashboardSyllabusBreakdownProvider(studentId).future),
+            ]);
+          } catch (e) {
+            // The cards that watch dashboardInitProvider show the error.
+            _logger.w('Dashboard refresh failed', e);
+          }
         },
         child: SingleChildScrollView(
           padding: ResponsiveUtils.centeredPadding(

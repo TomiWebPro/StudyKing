@@ -13,14 +13,14 @@ import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 
-final _dashboardUpcomingLessonsProvider =
+final dashboardUpcomingLessonsProvider =
     FutureProvider.family<List<Session>, String>((ref, studentId) async {
   final plannerService = ref.watch(plannerServiceProvider);
   final result = await plannerService.getScheduledLessons();
   return result.data ?? [];
 });
 
-final _dashboardWeakTopicsProvider =
+final dashboardWeakTopicsProvider =
     FutureProvider.family<int, String>((ref, studentId) async {
   final masteryService = ref.watch(masteryGraphServiceProvider);
   final result = await masteryService.getWeakTopics(studentId);
@@ -35,8 +35,8 @@ class NextUpCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final dueReviewsAsync = ref.watch(dashboardDueReviewsProvider(studentId));
-    final upcomingLessonsAsync = ref.watch(_dashboardUpcomingLessonsProvider(studentId));
-    final weakCountAsync = ref.watch(_dashboardWeakTopicsProvider(studentId));
+    final upcomingLessonsAsync = ref.watch(dashboardUpcomingLessonsProvider(studentId));
+    final weakCountAsync = ref.watch(dashboardWeakTopicsProvider(studentId));
     final subjectsAsync = ref.watch(subjectListProvider);
     final theme = Theme.of(context);
     final cs = theme.colorScheme;

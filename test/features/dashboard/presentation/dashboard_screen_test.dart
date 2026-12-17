@@ -20,6 +20,9 @@ import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/collapsible_card.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/daily_activity_heatmap.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/export_section.dart';
+import 'package:studyking/features/dashboard/presentation/widgets/lessons_needing_review_card.dart';
+import 'package:studyking/features/dashboard/presentation/widgets/next_up_card.dart';
+import 'package:studyking/features/flashcards/providers/flashcard_providers.dart' show flashcardDueCountProvider;
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/dashboard/presentation/dashboard_screen.dart';
@@ -366,15 +369,17 @@ class FakePlanAdherenceRepository extends PlanAdherenceRepository {
 List<Override> _optionalCardOverrides({
   Future<void>? ready,
   bool populated = false,
+  bool overrideGoals = true,
 }) {
   return [
-    dashboardSyllabusProgressProvider('student-1').overrideWith((_) async {
-      await ready;
-      return [
-        if (populated)
-          const SyllabusGoal(subjectId: 'math', subjectTitle: 'Math'),
-      ];
-    }),
+    if (overrideGoals)
+      dashboardSyllabusProgressProvider('student-1').overrideWith((_) async {
+        await ready;
+        return [
+          if (populated)
+            const SyllabusGoal(subjectId: 'math', subjectTitle: 'Math'),
+        ];
+      }),
     dashboardSyllabusBreakdownProvider('student-1').overrideWith((_) async {
       await ready;
       return [
@@ -404,15 +409,18 @@ Widget _buildTestApp(
   Future<void>? dashboardReady,
   Future<ChecklistProgress>? checklist,
   bool populatedOptionalCards = false,
+  List<Override> refreshOverrides = const [],
 }) {
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith(
         (ref) => SettingsController(_FakeDashboardSettingsRepo()),
       ),
-      dashboardInitProvider.overrideWith(
-        (ref) => dashboardReady ?? Future.value(),
-      ),
+      if (refreshOverrides.isEmpty)
+        dashboardInitProvider.overrideWith(
+          (ref) => dashboardReady ?? Future.value(),
+        ),
+      ...refreshOverrides,
       if (checklist != null)
         dashboardChecklistProgressProvider('student-1').overrideWith(
           (ref) => checklist,
@@ -420,6 +428,7 @@ Widget _buildTestApp(
       ..._optionalCardOverrides(
         ready: dashboardReady,
         populated: populatedOptionalCards,
+        overrideGoals: refreshOverrides.isEmpty,
       ),
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
       if (masteryService != null)
@@ -1651,6 +1660,57 @@ void main() {
     });
 
     group('refresh', () {
+      testWidgets('pull reloads independent cards and waits for data (#353)',
+          (tester) async {
+        const id = 'student-1';
+        final delayedCount = Completer<int>();
+        var loads = 0;
+        var goals = 0;
+        var checklists = 0;
+        var inits = 0;
+        await tester.pumpWidget(_buildTestApp(
+          const DashboardScreen(studentId: id),
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(),
+          topicRepo: FakeTopicRepository(),
+          refreshOverrides: [
+            dashboardUpcomingLessonsProvider(id).overrideWith((_) async => []),
+            dashboardWeakTopicsProvider(id).overrideWith((_) async => 0),
+            flashcardDueCountProvider.overrideWith((_) async => 0),
+            lessonsNeedingReviewProvider(id).overrideWith((_) async => []),
+            dashboardLastFocusSessionProvider(id).overrideWith((_) async => null),
+            dashboardInitProvider.overrideWith((_) async {
+              inits++;
+            }),
+            dashboardSourceCountProvider(id).overrideWith(
+              (_) => ++loads == 1 ? Future.value(1) : delayedCount.future,
+            ),
+            dashboardSyllabusProgressProvider(id).overrideWith((_) async {
+              goals++;
+              return [];
+            }),
+            dashboardChecklistProgressProvider(id).overrideWith((_) async {
+              checklists++;
+              return const ChecklistProgress();
+            }),
+          ],
+        ));
+        await tester.pumpAndSettle();
+        expect(find.text('1 source'), findsOneWidget);
+        expect([inits, loads, goals, checklists], [1, 1, 1, 1]);
+
+        await tester.dragFrom(const Offset(300, 180), const Offset(0, 400));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect([inits, loads, goals, checklists], [2, 2, 2, 2]);
+        expect(find.byType(RefreshProgressIndicator), findsOneWidget);
+        delayedCount.complete(7);
+        await tester.pumpAndSettle();
+        expect(find.text('7 sources'), findsOneWidget);
+        expect(find.byType(RefreshProgressIndicator), findsNothing);
+      });
+
       testWidgets('has RefreshIndicator', (tester) async {
         final masteryService = FakeMasteryGraphService();
         final tracker = FakeStudyProgressTracker();
