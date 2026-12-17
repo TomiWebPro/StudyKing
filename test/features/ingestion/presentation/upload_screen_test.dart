@@ -163,6 +163,7 @@ class _FakeContentPipeline extends ContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     if (processUploadShouldThrow) {
       throw Exception('Network error');
@@ -236,6 +237,7 @@ class _FailingPipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     return Result.failure('Upload failed: server error');
   }
@@ -289,22 +291,34 @@ class _ErrorPipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     processUploadCalled = true;
     return Result.failure(errorToReturn);
   }
 }
 
-/// Pipeline that reports progress and then blocks until [cancel] is called,
-/// returning the cancellation failure the real pipeline produces (#2538).
+/// Pipeline that reports progress and then blocks until its run is
+/// cancelled, returning the cancellation failure the real pipeline produces
+/// (#2538, #484).
 class _CancellablePipeline extends _FakeContentPipeline {
   final Completer<void> cancelled = Completer<void>();
   bool cancelCalled = false;
 
-  @override
-  void cancel() {
+  void _recordCancel() {
     cancelCalled = true;
     if (!cancelled.isCompleted) cancelled.complete();
+  }
+
+  @override
+  void cancel() {
+    _recordCancel();
+  }
+
+  @override
+  void cancelRun(PipelineCancelToken token) {
+    token.cancel();
+    _recordCancel();
   }
 
   @override
@@ -331,6 +345,7 @@ class _CancellablePipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     processFullPipelineCalled = true;
     onProgress?.call(ProcessingStatus.summarizing, 'Summarizing');
@@ -389,6 +404,7 @@ class _DelayedPipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     processUploadCalled = true;
     await completer.future;
@@ -441,6 +457,7 @@ class _StagedProgressPipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     processUploadCalled = true;
     for (var i = 0; i < _stages.length; i++) {

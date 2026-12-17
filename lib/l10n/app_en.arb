@@ -8996,6 +8996,14 @@
       }
     }
   },
+  "pipelineErrorCancelled": "Processing was cancelled.",
+  "@pipelineErrorCancelled": {
+    "description": "Content pipeline error: the student cancelled the run"
+  },
+  "cancelling": "Cancelling...",
+  "@cancelling": {
+    "description": "Button label while a cancelled upload waits for its run to end"
+  },
   "pipelineStageExtracting": "Extracting text from content...",
   "@pipelineStageExtracting": {
     "description": "Content pipeline progress stage: extracting text"

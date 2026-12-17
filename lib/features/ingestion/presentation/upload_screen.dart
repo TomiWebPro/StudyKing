@@ -52,8 +52,14 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   List<Subject> _subjects = [];
   bool _subjectsLoadFailed = false;
   bool _isUploading = false;
+  // True between a cancel request and the moment the run actually ends: the
+  // upload stays in flight (buttons disabled) until the pipeline returns.
+  bool _isCancelling = false;
+  // Cancellation token of the current full-pipeline run (#484), so a cancel
+  // here never aborts an unrelated run on the shared pipeline.
+  PipelineCancelToken? _runToken;
   // Set when the student deliberately cancels an in-flight upload. The
-  // pipeline then reports `Pipeline cancelled` as a failure, which must not
+  // pipeline then reports a cancellation failure, which must not
   // be rendered as an upload error banner (#2538).
   bool _userCancelled = false;
   _UploadError? _error;
@@ -190,6 +196,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         _error = null;
         _errorDetail = '';
         _isUploading = false;
+        _isCancelling = false;
+        _runToken = null;
         _processingStage = null;
         _processingStageDescription = '';
       });
@@ -199,6 +207,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       _error = _UploadError.uploadFailed;
       _errorDetail = _friendlyUploadError(error);
       _isUploading = false;
+      _isCancelling = false;
+      _runToken = null;
     });
   }
 
@@ -507,6 +517,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
     setState(() {
       _isUploading = true;
+      _isCancelling = false;
       _userCancelled = false;
       _processingStage = null;
       _processingStageDescription = '';
@@ -623,6 +634,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             .where((s) => s != ProcessingStatus.pending && s != ProcessingStatus.failed)
             .map((s) => s.name)
             .toList();
+        final runToken = PipelineCancelToken();
+        _runToken = runToken;
         final result = await pipeline.processFullPipeline(
           title: title,
           content: actualContent,
@@ -656,6 +669,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               });
             }
           },
+          cancelToken: runToken,
         );
         if (!mounted) return;
         if (result.isFailure) {
@@ -693,6 +707,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       setState(() {
         _uploadSucceeded = true;
         _isUploading = false;
+        _isCancelling = false;
+        _runToken = null;
         _processingStage = null;
         _processingStageDescription = '';
         _titleController.clear();
@@ -751,6 +767,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         _error = _UploadError.uploadFailed;
         _errorDetail = _friendlyUploadError(e);
         _isUploading = false;
+        _isCancelling = false;
+        _runToken = null;
         _processingStage = null;
         _processingStageDescription = '';
       });
@@ -832,8 +850,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           ),
         ).then((confirmed) {
           if (confirmed == true && mounted) {
+            final runToken = _runToken;
             final pipeline = _getPipeline();
-            pipeline.cancel();
+            if (runToken != null) {
+              pipeline.cancelRun(runToken);
+            } else {
+              pipeline.cancel();
+            }
             setState(() {
               _userCancelled = true;
               _isUploading = false;
@@ -1257,16 +1280,28 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                               ),
                               TextButton.icon(
                                 icon: const Icon(Icons.close, size: 18),
-                                label: Text(l10n.cancel),
-                                  onPressed: () {
-                                    setState(() {
-                                      _userCancelled = true;
-                                      _isUploading = false;
-                                      _processingStage = null;
-                                      _processingStageDescription = '';
-                                    });
-                                    _getPipeline().cancel();
-                                  },
+                                label: Text(
+                                  _isCancelling ? l10n.cancelling : l10n.cancel,
+                                ),
+                                onPressed: _isCancelling
+                                    ? null
+                                    : () {
+                                        // Keep the upload in flight until the
+                                        // run actually ends (#484): only then
+                                        // does its continuation clear the
+                                        // progress card.
+                                        setState(() {
+                                          _userCancelled = true;
+                                          _isCancelling = true;
+                                        });
+                                        final runToken = _runToken;
+                                        final pipeline = _getPipeline();
+                                        if (runToken != null) {
+                                          pipeline.cancelRun(runToken);
+                                        } else {
+                                          pipeline.cancel();
+                                        }
+                                      },
                               ),
                             ],
                           ),
