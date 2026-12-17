@@ -8,6 +8,11 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm_agent/agent_loop.dart';
+import 'package:studyking/core/services/llm_agent/agent_memory.dart';
+import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/services/llm_agent/idle_executor.dart';
+import 'package:studyking/core/services/llm_agent/llm_agent.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/teaching/providers/teaching_providers.dart';
 import 'package:studyking/features/teaching/services/tutor_service.dart';
@@ -909,5 +914,68 @@ void main() {
       expect(messages.data, hasLength(1));
       expect(messages.data!.first.content, 'Hello');
     });
+
+    test('behavioral: provider disposal releases the TaskReconstructor (#2214)',
+        () {
+      final container = ProviderContainer(
+        overrides: [
+          llmServiceProvider.overrideWithValue(_FakeLlmService()),
+        ],
+      );
+      final service = container.read(tutorServiceProvider);
+      final executor = IdleExecutor();
+      service.llmAgent = LlmAgent(
+        loop: _FakeAgentLoop(_FakeLlmService()),
+        toolRegistry: ToolRegistry(),
+        memoryStore: _FakeAgentMemoryStore(),
+        idleExecutor: executor,
+        studentId: 'student-1',
+      );
+      expect(executor.taskReconstructorCount, equals(1));
+
+      container.dispose();
+
+      expect(executor.taskReconstructorCount, equals(0),
+          reason: 'the provider must release the service registration so a '
+              'stale TutorService never reconstructs prep tasks');
+      executor.dispose();
+    });
   });
+}
+
+/// Minimal [AgentLoop] stub for [LlmAgent] construction; never invoked.
+class _FakeAgentLoop extends AgentLoop {
+  _FakeAgentLoop(LlmService llmService)
+      : super(
+          llmService: llmService,
+          modelId: 'test-model',
+          toolRegistry: ToolRegistry(),
+        );
+
+  @override
+  Future<AgentResponse> run({
+    required String userMessage,
+    required String studentId,
+    required String systemPrompt,
+    String feature = 'agent',
+    List<Map<String, String>>? history,
+    String? sessionId,
+  }) async =>
+      AgentResponse(content: 'ok', toolCalls: []);
+}
+
+/// In-memory [AgentMemoryStore] for [LlmAgent] construction.
+class _FakeAgentMemoryStore extends AgentMemoryStore {
+  final Map<String, String> _facts = {};
+
+  @override
+  String? recallFact(String studentId, String key) =>
+      _facts['${studentId}_$key'];
+
+  @override
+  Future<Result<void>> rememberFact(
+          String studentId, String key, String value) async {
+    _facts['${studentId}_$key'] = value;
+    return Result.success(null);
+  }
 }

@@ -274,9 +274,13 @@ class IdleExecutor {
   /// executor tries them in registration order and runs the first closure
   /// returned. A single shared slot silently dropped one owner's restored
   /// tasks when a second owner registered (issue #573), so registration is
-  /// additive — [setTaskReconstructor] is kept only as a legacy alias that
-  /// replaces the whole list.
-  final List<TaskReconstructor> _taskReconstructors = [];
+  /// additive across owners. Within one owner, re-registration replaces the
+  /// previous entry and the returned disposer releases it on teardown
+  /// (issue #2214), so repeated attach/init cycles cannot grow the registry or
+  /// leave a disposed service's closure behind. [setTaskReconstructor] is kept
+  /// only as a legacy alias that replaces the whole list.
+  final List<({Object? owner, TaskReconstructor reconstruct})>
+      _taskReconstructors = [];
 
   final List<IdleTask> _queue = [];
   int _counter = 0;
@@ -342,7 +346,7 @@ class IdleExecutor {
         _usageMeter = usageMeter,
         _prepBudgetService = prepBudgetService {
     if (taskReconstructor != null) {
-      _taskReconstructors.add(taskReconstructor);
+      addTaskReconstructor(taskReconstructor);
     }
   }
 
@@ -354,9 +358,11 @@ class IdleExecutor {
   /// `ingestion_providers.dart:179`), so it must never throw: an unawaited
   /// failure here would surface as an unhandled async error and crash the app.
   /// When the box cannot be opened (e.g. Hive is not initialised, or a test
-  /// runs without Hive), the failure is logged and persistence is disabled for
-  /// this instance rather than propagating. Idempotent: concurrent/retry calls
-  /// share the same in-flight future (see [initComplete]).
+  /// runs without Hive), the failure is logged and persistence is disabled
+  /// until a later call retries: a failed open is never cached, so init() can
+  /// recover once Hive becomes available (issue #2400). Idempotent otherwise:
+  /// concurrent/retry calls share the same in-flight future (see
+  /// [initComplete]).
   Future<void> init() {
     _initFuture ??= _doInit();
     return _initFuture!;
@@ -366,14 +372,21 @@ class IdleExecutor {
     try {
       _box = await HiveInitializer.box<dynamic>(HiveBoxNames.idleTasks);
       _loadFromBox();
+      _initDone = true;
     } catch (e) {
       _logger.w(
         'IdleExecutor.init could not open the idle-tasks box; '
-        'persistence disabled for this instance',
+        'persistence disabled until the next init() retries',
         e,
       );
-    } finally {
-      _initDone = true;
+      // Never cache a failed open (issue #2400): the completed future would
+      // make every later init() a no-op for the process lifetime, so
+      // persistence could not recover once Hive becomes available (startup,
+      // sign-in). Clearing both lets the next init() attempt the open again;
+      // meanwhile the queue keeps working in memory.
+      _box = null;
+      _initFuture = null;
+      _initDone = false;
     }
   }
 
@@ -384,9 +397,34 @@ class IdleExecutor {
   /// look up. Reconstructors are tried in registration order; the first
   /// non-null closure wins. Registering never removes another owner's
   /// reconstructor (issue #573).
-  void addTaskReconstructor(TaskReconstructor reconstructor) {
-    _taskReconstructors.add(reconstructor);
+  ///
+  /// When [owner] is supplied, an earlier registration from the same owner is
+  /// replaced instead of appended (issue #2214: TutorService re-attaches on
+  /// every TutorScreen visit and BulkIngestionService registers on every
+  /// provider build, so the registry used to grow for the process lifetime).
+  /// The returned disposer removes exactly this registration; owning services
+  /// call it from `dispose()` so a torn-down owner is never consulted again.
+  VoidCallback addTaskReconstructor(
+    TaskReconstructor reconstructor, {
+    Object? owner,
+  }) {
+    if (owner != null) {
+      _taskReconstructors.removeWhere((entry) => identical(entry.owner, owner));
+    }
+    final entry = (owner: owner, reconstruct: reconstructor);
+    _taskReconstructors.add(entry);
+    var removed = false;
+    return () {
+      if (removed) return;
+      removed = true;
+      _taskReconstructors.remove(entry);
+    };
   }
+
+  /// Number of live reconstructor registrations. Re-registering an owner
+  /// replaces its entry, so re-attaching a service must not change this.
+  @visibleForTesting
+  int get taskReconstructorCount => _taskReconstructors.length;
 
   /// Legacy single-slot registration: replaces every registered reconstructor
   /// with [reconstructor] (or clears the list when null). Prefer
@@ -395,7 +433,7 @@ class IdleExecutor {
   void setTaskReconstructor(TaskReconstructor? reconstructor) {
     _taskReconstructors.clear();
     if (reconstructor != null) {
-      _taskReconstructors.add(reconstructor);
+      addTaskReconstructor(reconstructor);
     }
   }
 
@@ -689,6 +727,23 @@ class IdleExecutor {
       return;
     }
 
+    // Vision Next-Term §4.2: the "Prepare while I'm away" master switch is
+    // evaluated before the per-subject opt-in (issue #2220). [PreparationGate]
+    // folds `budget.enabled` into its per-subject predicate, so when prep was
+    // off globally every subject-scoped task was reported as "subject paused"
+    // and the portal told the student to re-enable the syllabus instead of the
+    // master switch. Checking the switch first records the real cause; the
+    // subject gate below then only ever means a genuine per-subject opt-out.
+    final prepBudget = _prepBudgetService;
+    if (prepBudget != null && !prepBudget.isEnabled) {
+      _logger.d(
+        'Deferring task "${next.description}" - prep master switch off '
+        '(Prepare while I\'m away disabled)',
+      );
+      _markDeferred(next, PrepDeferralReason.budgetExhausted);
+      return;
+    }
+
     // Vision Next-Term §4.2: per-subject opt-in. A student may disable prep for
     // a specific syllabus in Settings; such tasks are deferred (never executed,
     // no tokens spent) and logged so they surface as "subject disabled by
@@ -717,39 +772,32 @@ class IdleExecutor {
     }
 
     // Vision Next-Term §4.2/§4.4: prep-budget gate. Before creating the parent
-    // [LlmTask] on [LlmTaskManager], consult [PrepBudgetService.canSpend] with
-    // the task's pre-run token estimate. When the category cap is exhausted the
-    // task is left in the queue (status `queued`, never `running`/`failed`) and
-    // retried on the next poll - so the student sees a deferred task that
-    // resumes when the budget window resets, rather than a failure that
-    // requires manual retry. Only applies when the task's [IdleTask.taskType]
-    // maps to a recognised [PrepCategory]; non-prep background tasks skip this
-    // gate entirely (they carry `taskType: 'background'` which maps to
-    // [PrepCategory.background], so they are still covered by the cap).
+    // [LlmTask] on [LlmTaskManager], consult the atomic
+    // [PrepBudgetService.tryReserve] with the task's pre-run token estimate.
+    // When the category cap is exhausted the task is left in the queue (status
+    // `queued`, never `running`/`failed`) and retried on the next poll - so the
+    // student sees a deferred task that resumes when the budget window resets,
+    // rather than a failure that requires manual retry.
     //
-    // The master switch ("Prepare while I'm away") is enforced independently
-    // of the estimate (issue #884): when it is off the task defers even if it
-    // carries no token estimate, instead of spending unbudgeted tokens. The
-    // estimate-based cap check still only applies when an estimate was
-    // supplied, so a zero-estimate task on an enabled budget is not blocked
-    // by an exhausted cap it never declared against.
+    // The master switch ("Prepare while I'm away") was already enforced above
+    // (issues #884/#2220), independently of the estimate. Every task is
+    // charged to a category: a null [IdleTask.taskType] (tasks from [enqueue]
+    // or older persisted payloads) resolves to [PrepCategory.background]
+    // instead of skipping the cap (issue #2213). The estimate-based cap check
+    // still only applies when an estimate was supplied, so a zero-estimate
+    // task on an enabled budget is not blocked by an exhausted cap it never
+    // declared against.
     // In-flight budget reservation held while this task runs (issue #1933);
     // released on every exit path below.
     PrepReservation? budgetReservation;
-    if (_prepBudgetService != null && next.taskType != null) {
+    if (_prepBudgetService != null) {
       final prepBudgetService = _prepBudgetService!;
+      final taskType = next.taskType ?? LlmTaskType.background.name;
       final category = PrepCategory.values.firstWhere(
-        (c) => c.taskTypeKey == next.taskType,
+        (c) => c.taskTypeKey == taskType,
         orElse: () => PrepCategory.background,
       );
       final estimatedTokens = next.estimatedInputTokens + next.estimatedOutputTokens;
-      if (!prepBudgetService.isEnabled) {
-        final reason = 'prep master switch off (Prepare while I\'m away disabled; '
-            'estimated $estimatedTokens tokens, will retry on next poll)';
-        _logger.d('Deferring task "${next.description}" - $reason');
-        _markDeferred(next, PrepDeferralReason.budgetExhausted);
-        return;
-      }
       if (estimatedTokens > 0) {
         // Atomic check-and-reserve (issue #1933): the estimate stays reserved
         // while the task runs, so a concurrent prep task metering the same
@@ -777,8 +825,8 @@ class IdleExecutor {
     // keeps showing it instead of silently reporting success.
     if (next.taskFn == null) {
       IdleTaskAction? closure;
-      for (final reconstructor in _taskReconstructors) {
-        closure = reconstructor(next);
+      for (final entry in _taskReconstructors) {
+        closure = entry.reconstruct(next);
         if (closure != null) break;
       }
       if (closure == null) {

@@ -2675,6 +2675,43 @@ void main() {
     // ─────────────────────────────────────────────────────────────
     group('task reconstruction after restore', () {
       test(
+          're-attaching llmAgent does not grow the reconstructor registry '
+          'and dispose releases it (#2214)', () {
+        final executor = IdleExecutor();
+        final llmAgent = LlmAgent(
+          loop: FakeAgentLoop(),
+          toolRegistry: ToolRegistry(),
+          memoryStore: FakeAgentMemoryStore(),
+          idleExecutor: executor,
+          studentId: 'student-1',
+        );
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+        );
+
+        service.llmAgent = llmAgent;
+        expect(executor.taskReconstructorCount, equals(1));
+
+        // TutorScreen re-attaches the agent on every visit: re-registering
+        // must replace the owner's entry, not append another closure.
+        service.llmAgent = llmAgent;
+        expect(executor.taskReconstructorCount, equals(1),
+            reason: 're-attaching must not grow the registry');
+
+        service.dispose();
+        expect(executor.taskReconstructorCount, equals(0),
+            reason: 'a disposed TutorService must never reconstruct again');
+
+        executor.dispose();
+      });
+
+      test(
           'set llmAgent registers a TaskReconstructor that rebuilds '
           'lesson_prep closures instead of draining them as no-ops', () async {
         var shouldDefer = true;

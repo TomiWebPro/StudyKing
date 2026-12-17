@@ -1179,6 +1179,28 @@ void main() {
     });
 
     test(
+        're-init replaces its reconstructor and dispose releases it '
+        '(#2214)', () async {
+      final executor = IdleExecutor();
+      final service = BulkIngestionService(
+        pipeline: FakeContentPipeline(),
+        idleExecutor: executor,
+      );
+
+      await service.init();
+      expect(executor.taskReconstructorCount, equals(1));
+      await service.init();
+      expect(executor.taskReconstructorCount, equals(1),
+          reason: 'repeated init/provider builds must not grow the registry');
+
+      service.dispose();
+      expect(executor.taskReconstructorCount, equals(0),
+          reason: 'a disposed owner must never be consulted again');
+
+      executor.dispose();
+    });
+
+    test(
         'BulkIngestionJob toPersistJson/fromPersistJson round-trips all '
         'fields', () {
       final original = BulkIngestionJob(
