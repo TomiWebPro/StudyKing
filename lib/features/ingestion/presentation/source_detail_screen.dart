@@ -1275,14 +1275,19 @@ class _FigureCard extends StatelessWidget {
                   style: theme.textTheme.bodyMedium
                       ?.copyWith(fontWeight: AppWeight.medium),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  l10n.figurePageReference(figure.pageNumber),
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: theme.colorScheme.onSurfaceVariant,
+                // 0 means "page unknown" (office-document figures default to
+                // it), so the reference is omitted rather than shown as
+                // 'p. 0' (#2340).
+                if (figure.pageNumber > 0) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    l10n.figurePageReference(figure.pageNumber),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),

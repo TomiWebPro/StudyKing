@@ -1014,6 +1014,33 @@ void main() {
       expect(find.text('p. 1'), findsOneWidget);
       expect(find.text('p. 3'), findsOneWidget);
     });
+
+    testWidgets('omits the page reference when the page is unknown (#2340)',
+        (tester) async {
+      // Office-document figures carry pageNumber 0 ("page unknown").
+      final figuresJson =
+          '[{"pageNumber":0,"bytes":"iVBORw0KGgo=","caption":"Office chart","mimeType":"image/png","source":"docx"}]';
+      final sourceWithFigures = Source(
+        id: 'src1',
+        title: 'Word Document',
+        type: SourceType.document,
+        processingStatus: 'completed',
+        figuresJson: figuresJson,
+        extractedText: 'some text',
+      );
+
+      await tester.pumpWidget(_buildWidget(
+        sourceId: 'src1',
+        sourceRepo: _FakeSourceRepo({'src1': sourceWithFigures}),
+        subjectRepo: _FakeSubjectRepo(),
+        topicRepo: _FakeTopicRepo(),
+        questionRepo: _FakeQuestionRepo(),
+      ));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('Office chart'), findsOneWidget);
+      expect(find.text('p. 0'), findsNothing);
+    });
   });
 
   group('SourceDetailScreen - search in text (#699)', () {
