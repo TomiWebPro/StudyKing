@@ -1748,6 +1748,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get apiKeysSavedSuccessfully => 'API 密钥已保存';
 
   @override
+  String get modelsBaseUrlRequired =>
+      'Enter the API base URL for the Custom provider before loading models.';
+
+  @override
+  String get modelsInsecureEndpoint =>
+      'The provider endpoint is invalid or insecure. Use an https:// URL, or a localhost address for Ollama.';
+
+  @override
   String get unableToSaveApiConfig => '无法保存 API 配置，请重试。';
 
   @override

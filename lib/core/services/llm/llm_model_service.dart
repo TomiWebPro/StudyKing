@@ -343,6 +343,14 @@ Future<int> learnCatalogPricing(Iterable<AiModel> models) async {
 }
 
 class ModelListingService {
+  /// Failure messages callers may surface to the user verbatim; they are
+  /// constants so UI code can map them to localized text without matching
+  /// on duplicated string literals.
+  static const String baseUrlRequiredError =
+      'Base URL required for custom provider';
+  static const String insecureEndpointError =
+      'Insecure or invalid provider endpoint';
+
   final String _apiKey;
   final String _baseUrl;
   final http.Client _httpClient;
@@ -381,7 +389,7 @@ class ModelListingService {
     // key is never transmitted to another provider's host.
     if (profile.requiresExplicitBaseUrl && _baseUrl.trim().isEmpty) {
       dispose();
-      return Result.failure('Base URL required for custom provider');
+      return Result.failure(baseUrlRequiredError);
     }
     // Resolve once so the URL validated by the guard below is exactly the
     // URL requested. Base URLs are normalized here (trailing slashes
@@ -389,7 +397,8 @@ class ModelListingService {
     // appended below never produce a double slash (#1426).
     final requestBaseUrl = profile.normalizeBaseUrl(_baseUrl);
     try {
-      if (!profile.isEndpointAllowed(requestBaseUrl)) {        return Result.failure('Insecure or invalid provider endpoint');
+      if (!profile.isEndpointAllowed(requestBaseUrl)) {
+        return Result.failure(insecureEndpointError);
       }
       return await _requestModels(
         url: '$requestBaseUrl${profile.modelsPath}',
