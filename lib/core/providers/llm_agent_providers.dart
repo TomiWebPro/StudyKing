@@ -264,6 +264,24 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
         String? subjectTitle,
         int? days,
       }) async {
+        // Only focus on a subject that exists in the current plan: a focus
+        // that does not resolve is stale by definition and would make the
+        // mentor (and review_mistakes) claim a syllabus that is not active
+        // (#1260).
+        final planResult = await plannerService.loadExistingPlan();
+        if (planResult.isFailure) {
+          return Result.failure(
+            planResult.error ?? 'Failed to load existing plan',
+          );
+        }
+        final goals =
+            planResult.data?.syllabusGoals ?? const <SyllabusGoal>[];
+        if (!goals.any((g) => g.subjectId == subjectId)) {
+          return Result.failure(
+            'Subject "$subjectId" is not part of the current study plan. '
+            'Use get_syllabus_structure to list valid subjectIds.',
+          );
+        }
         focusService.setFocus(
           subjectId,
           subjectTitle: subjectTitle,
