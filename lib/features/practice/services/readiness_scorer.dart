@@ -105,42 +105,71 @@ class ReadinessScorer {
 
   bool _loading = false;
 
+  /// True once the mastery maps were successfully read from the service (or
+  /// were injected). A later reload failure keeps the last good snapshot
+  /// instead of discarding it, and scoring is only skipped while no snapshot
+  /// exists at all.
+  bool _hasMasterySnapshot = false;
+
   /// Loads the current mastery snapshot from the service. Called on every
   /// [scoreQuestions] invocation so that mastery updates recorded during the
   /// app run (via MasteryGraphService.recordAttempt) are reflected without
   /// requiring an app restart. Constructor-injected maps skip this entirely.
-  Future<void> _ensureDataLoaded() async {
-    if (_mapsInjected || _loading) return;
-    if (_masteryService == null || _studentIdService == null) return;
+  ///
+  /// Returns false when the mastery data could not be loaded and no earlier
+  /// snapshot exists: callers must then skip scoring rather than score every
+  /// question from empty maps with default urgency/readiness.
+  Future<bool> _ensureDataLoaded() async {
+    if (_mapsInjected) return true;
+    if (_loading) return true;
+    if (_masteryService == null || _studentIdService == null) return true;
     _loading = true;
 
     try {
-      await _masteryService.init();
+      final initResult = await _masteryService.init();
+      if (initResult.isFailure) {
+        _logger.w('MasteryGraphService init failed', initResult.error);
+        return _hasMasterySnapshot;
+      }
+
       final studentId = _studentIdService.getStudentId().data ?? '';
 
       final topicResult = await _masteryService.getAllTopicMastery(studentId);
-      if (topicResult.isSuccess && topicResult.data != null) {
+      if (topicResult.isFailure) {
+        _logger.w('Failed to load topic mastery', topicResult.error);
+      } else if (topicResult.data != null) {
         _topicMasteryMap = {
           for (final state in topicResult.data!) state.topicId: state,
         };
+        _hasMasterySnapshot = true;
       }
 
       final questionResult =
           await _masteryService.getAllQuestionMastery(studentId);
-      if (questionResult.isSuccess && questionResult.data != null) {
+      if (questionResult.isFailure) {
+        _logger.w('Failed to load question mastery', questionResult.error);
+      } else if (questionResult.data != null) {
         _questionMasteryMap = {
           for (final state in questionResult.data!) state.questionId: state,
         };
+        _hasMasterySnapshot = true;
       }
+
+      return _hasMasterySnapshot;
     } catch (e) {
       _logger.w('Error loading mastery data', e);
+      return _hasMasterySnapshot;
     } finally {
       _loading = false;
     }
   }
 
   Future<List<ScoredQuestion>> scoreQuestions(List<Question> questions) async {
-    await _ensureDataLoaded();
+    final dataLoaded = await _ensureDataLoaded();
+    if (!dataLoaded) {
+      _logger.w('Skipping readiness scoring: mastery data unavailable');
+      return [];
+    }
     if (questions.isEmpty) return [];
 
     final idToQuestion = {for (final q in questions) q.id: q};
@@ -188,7 +217,11 @@ class ReadinessScorer {
   /// accuracy. Each entry also carries [TopicReadiness.recentAccuracy] so the
   /// mentor can observe short accuracy trends per topic.
   Future<List<TopicReadiness>> topicReadiness() async {
-    await _ensureDataLoaded();
+    final dataLoaded = await _ensureDataLoaded();
+    if (!dataLoaded) {
+      _logger.w('Skipping topic readiness: mastery data unavailable');
+      return [];
+    }
     final topics = [
       for (final entry in _topicMasteryMap.entries)
         TopicReadiness(

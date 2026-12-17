@@ -128,6 +128,13 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
   }
 }
 
+class _FailingDueCountSrService extends _FakeSpacedRepetitionService {
+  @override
+  Future<Result<int>> getSubjectDueCount(String subjectId) async {
+    return Result.failure('box closed');
+  }
+}
+
 class _FakeSubjectsRepositoryNotifier extends SubjectsRepositoryNotifier {
   final SubjectRepository repo;
   _FakeSubjectsRepositoryNotifier(this.repo);
@@ -783,6 +790,21 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(Scaffold), findsWidgets);
+      });
+
+      testWidgets('due-count read failure shows the retry state, not zero',
+          (tester) async {
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: _FakeSubjectRepository(box),
+          srService: _FailingDueCountSrService(),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Could not load practice.'), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
       });
     });
 

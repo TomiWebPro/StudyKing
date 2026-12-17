@@ -18,6 +18,7 @@ Widget buildWidget({
   CanvasInputMode? inputMode,
   ValueChanged<CanvasInputMode>? onInputModeChanged,
   String? initialDrawing,
+  bool isSubmitted = false,
   bool showTools = false,
   bool showColorPicker = false,
   bool showStrokeWidth = false,
@@ -36,6 +37,7 @@ Widget buildWidget({
         inputMode: inputMode,
         onInputModeChanged: onInputModeChanged,
         initialDrawing: initialDrawing,
+        isSubmitted: isSubmitted,
         showTools: showTools,
         showColorPicker: showColorPicker,
         showStrokeWidth: showStrokeWidth,
@@ -959,6 +961,82 @@ void main() {
         await tester.pump();
 
         expect(find.byType(CanvasDrawingWidget), findsOneWidget);
+      });
+    });
+
+    group('submitted state', () {
+      testWidgets('locks drawing gestures after submit', (tester) async {
+        await tester.pumpWidget(buildWidget(isSubmitted: true));
+
+        final gesture = await tester.startGesture(const Offset(100, 100));
+        await gesture.moveBy(const Offset(50, 50));
+        await gesture.up();
+        await tester.pump();
+
+        // The pan was ignored: no stroke was added.
+        expect(find.text(_l10n.drawHere), findsOneWidget);
+        expect(find.text(_l10n.canvasIsEmpty), findsOneWidget);
+      });
+
+      testWidgets('disables save and hides tools after submit', (tester) async {
+        await tester.pumpWidget(buildWidget(
+          isSubmitted: true,
+          showTools: true,
+          showInputModeSelector: true,
+        ));
+        await tester.pump();
+
+        final saveButton = tester.widget<ElevatedButton>(
+          find.widgetWithText(ElevatedButton, _l10n.saveDrawing),
+        );
+        expect(saveButton.onPressed, isNull);
+        expect(find.byIcon(Icons.brush), findsNothing);
+        expect(find.byType(SegmentedButton<CanvasInputMode>), findsNothing);
+      });
+
+      testWidgets('restores a submitted stroke answer and keeps it locked',
+          (tester) async {
+        await tester.pumpWidget(buildWidget(
+          isSubmitted: true,
+          initialDrawing: '[[{"x":10,"y":20}]]',
+        ));
+
+        expect(find.text(_l10n.drawHere), findsNothing);
+        final saveButton = tester.widget<ElevatedButton>(
+          find.widgetWithText(ElevatedButton, _l10n.saveDrawing),
+        );
+        expect(saveButton.onPressed, isNull);
+      });
+
+      testWidgets('renders a persisted PNG answer read-only', (tester) async {
+        // A 1x1 transparent PNG, the format _handleSave persists in draw mode.
+        const pngBase64 =
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+        await tester.pumpWidget(buildWidget(
+          isSubmitted: true,
+          initialDrawing: pngBase64,
+        ));
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(Image), findsOneWidget);
+
+        // The restored raster cannot be edited or re-saved.
+        final saveButton = tester.widget<ElevatedButton>(
+          find.widgetWithText(ElevatedButton, _l10n.saveDrawing),
+        );
+        expect(saveButton.onPressed, isNull);
+      });
+
+      testWidgets('ignores a non-PNG non-JSON payload without throwing',
+          (tester) async {
+        await tester.pumpWidget(buildWidget(
+          initialDrawing: 'not a drawing at all',
+        ));
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(Image), findsNothing);
+        expect(find.text(_l10n.drawHere), findsOneWidget);
       });
     });
   });

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -12,12 +13,22 @@ import 'package:studyking/features/questions/presentation/painters/grid_painter.
 class GraphDrawingWidget extends StatefulWidget {
   final String? instruction;
   final ValueChanged<Uint8List> onDrawingComplete;
+
+  /// A previously persisted answer: stroke JSON restores editable strokes,
+  /// a base64 PNG (what the widget persists on save) is shown read-only.
+  final String? initialDrawing;
+
+  /// Locks every input once the question is graded so the visible graph can
+  /// never diverge from the graded answer.
+  final bool isSubmitted;
   final bool largeTouchTargets;
 
   const GraphDrawingWidget({
     super.key,
     this.instruction,
     required this.onDrawingComplete,
+    this.initialDrawing,
+    this.isSubmitted = false,
     this.largeTouchTargets = false,
   });
 
@@ -35,6 +46,10 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
   bool _isSaving = false;
   bool? _saveSucceeded;
 
+  /// Raster answer restored from [GraphDrawingWidget.initialDrawing] when it
+  /// holds a base64 PNG rather than stroke JSON. Shown read-only.
+  Uint8List? _restoredImage;
+
   DrawingTool _currentTool = DrawingTool.freehand;
   Color _currentColor = Colors.black;
   double _currentStrokeWidth = 2.0;
@@ -47,6 +62,12 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
     Colors.orange,
     Colors.purple,
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadInitialDrawing();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -64,16 +85,16 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
               child: Text(widget.instruction!, style: const TextStyle(fontSize: 14)),
             ),
           ),
-        _buildToolbar(l10n),
+        if (!widget.isSubmitted) _buildToolbar(l10n),
         Semantics(
           container: true,
           label: l10n.graphCanvas,
           hint: l10n.drawYourGraphHere,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onPanStart: _handlePanStart,
-            onPanUpdate: _handlePanUpdate,
-            onPanEnd: _handlePanEnd,
+            onPanStart: widget.isSubmitted ? null : _handlePanStart,
+            onPanUpdate: widget.isSubmitted ? null : _handlePanUpdate,
+            onPanEnd: widget.isSubmitted ? null : _handlePanEnd,
             child: RepaintBoundary(
               key: _paintKey,
               child: Container(
@@ -83,7 +104,14 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
                   border: Border.all(color: _isDrawing ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.outline, width: _isDrawing ? 2 : 1),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Stack(
+                child: _restoredImage != null
+                    ? Image.memory(
+                        _restoredImage!,
+                        fit: BoxFit.contain,
+                        gaplessPlayback: true,
+                        semanticLabel: l10n.graphCanvas,
+                      )
+                    : Stack(
                   children: [
                     RepaintBoundary(child: _buildGrid(context)),
                     CustomPaint(
@@ -111,11 +139,11 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          _buildIconButton(icon: Icons.undo, onTap: _handleUndo, label: l10n.undoLastStroke),
+                          _buildIconButton(icon: Icons.undo, onTap: widget.isSubmitted ? null : _handleUndo, label: l10n.undoLastStroke),
                           const SizedBox(width: 8),
-                          _buildIconButton(icon: Icons.redo, onTap: _handleRedo, label: l10n.redoLastStroke),
+                          _buildIconButton(icon: Icons.redo, onTap: widget.isSubmitted ? null : _handleRedo, label: l10n.redoLastStroke),
                           const SizedBox(width: 8),
-                          _buildIconButton(icon: Icons.delete_outline, onTap: _handleClear, label: l10n.clearAllDrawings),
+                          _buildIconButton(icon: Icons.delete_outline, onTap: widget.isSubmitted ? null : _handleClear, label: l10n.clearAllDrawings),
                         ],
                       ),
                     ),
@@ -140,7 +168,7 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
           children: [
             Expanded(
               child: ElevatedButton(
-                onPressed: (isEmpty || _isSaving) ? null : _handleSave,
+                onPressed: (isEmpty || _isSaving || widget.isSubmitted) ? null : _handleSave,
                 child: _isSaving
                     ? ResponsiveUtils.loaderInTouchTarget(size: 16)
                     : Text(l10n.saveDrawing),
@@ -269,7 +297,7 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
     );
   }
 
-  Widget _buildIconButton({required IconData icon, required VoidCallback onTap, String? label}) {
+  Widget _buildIconButton({required IconData icon, required VoidCallback? onTap, String? label}) {
     final effectivePadding = widget.largeTouchTargets
         ? (ResponsiveUtils.minTouchTarget - 20) / 2
         : ResponsiveUtils.minTouchTarget * 0.3;
@@ -387,6 +415,7 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
   }
 
   Future<void> _handleSave() async {
+    if (widget.isSubmitted) return;
     setState(() {
       _isSaving = true;
       _saveSucceeded = null;
@@ -421,5 +450,62 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
     final image = await boundary.toImage(pixelRatio: 2);
     final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
     return byteData?.buffer.asUint8List() ?? Uint8List(0);
+  }
+
+  void _loadInitialDrawing() {
+    final raw = widget.initialDrawing;
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return;
+      final loadedStrokes = <Stroke>[];
+      for (final stroke in decoded) {
+        if (stroke is! List) continue;
+        final points = <DrawingPoint>[];
+        for (final p in stroke) {
+          if (p is Map<String, dynamic>) {
+            final dx = (p['x'] as num?)?.toDouble();
+            final dy = (p['y'] as num?)?.toDouble();
+            final pressure = (p['pressure'] as num?)?.toDouble();
+            if (dx != null && dy != null) {
+              points.add(DrawingPoint(point: Offset(dx, dy), pressure: pressure));
+            }
+          }
+        }
+        if (points.isNotEmpty) {
+          loadedStrokes.add(Stroke(points: points));
+        }
+      }
+      if (loadedStrokes.isNotEmpty) {
+        _strokes.addAll(loadedStrokes);
+      }
+    } catch (e) {
+      // Not stroke JSON: _handleSave persists a base64 PNG, so restore that
+      // as a read-only image instead of dropping the submitted answer.
+      final imageBytes = _decodePngPayload(raw);
+      if (imageBytes != null) {
+        _restoredImage = imageBytes;
+        return;
+      }
+      _logger.w('Invalid initial drawing payload', e);
+    }
+  }
+
+  /// Decodes [raw] as base64 and returns the bytes only when they are a PNG
+  /// (the format this widget persists). Anything else is rejected so it is
+  /// never rendered as an image.
+  Uint8List? _decodePngPayload(String raw) {
+    try {
+      final bytes = base64Decode(raw);
+      const pngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+      if (bytes.length < pngSignature.length) return null;
+      for (var i = 0; i < pngSignature.length; i++) {
+        if (bytes[i] != pngSignature[i]) return null;
+      }
+      return bytes;
+    } catch (e) {
+      _logger.w('Initial drawing is neither stroke JSON nor a PNG payload', e);
+      return null;
+    }
   }
 }

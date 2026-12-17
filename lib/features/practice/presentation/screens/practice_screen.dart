@@ -190,11 +190,20 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
     if (_subjects.isEmpty) return;
     setState(() => _isLoadingDueCounts = true);
     try {
-      final dueCounts = await _dataService.loadDueCounts(_subjects);
+      final dueCountsResult = await _dataService.loadDueCounts(_subjects);
       if (!mounted) return;
+      if (dueCountsResult.isFailure) {
+        _logger.w('Failed to load due counts', dueCountsResult.error);
+        setState(() {
+          _isLoadingDueCounts = false;
+          _dueCountsLoadFailed = true;
+        });
+        return;
+      }
       setState(() {
-        _dueCounts = dueCounts;
+        _dueCounts = dueCountsResult.data ?? {};
         _isLoadingDueCounts = false;
+        _dueCountsLoadFailed = false;
       });
     } catch (e) {
       _logger.w('Failed to load due counts', e);

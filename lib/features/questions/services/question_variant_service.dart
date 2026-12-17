@@ -130,6 +130,10 @@ class QuestionVariantService {
         if (sourceSave.isFailure) {
           _logger.w('Failed to update source variantIds for ${source.id}',
               sourceSave.error);
+          // The variants are already persisted but nothing links to them:
+          // delete them so a failed source save cannot leave unreachable
+          // orphan rows that every retry would accumulate.
+          await _rollbackVariants(generated, source.id);
           return Result.failure(
             sourceSave.error ?? 'Failed to link variants to source question',
           );
@@ -140,6 +144,21 @@ class QuestionVariantService {
     } catch (e) {
       _logger.w('Unexpected error generating variants for ${source.id}', e);
       return Result.failure('QuestionVariantService.generateVariants: $e');
+    }
+  }
+
+  /// Deletes variants persisted before the source link save failed so they
+  /// cannot become unreachable orphan rows. Best effort: a failed delete is
+  /// logged with the variant id so the orphan can still be recovered.
+  Future<void> _rollbackVariants(List<Question> variants, String sourceId) async {
+    for (final variant in variants) {
+      final deleteResult = await _questionRepo.delete(variant.id);
+      if (deleteResult.isFailure) {
+        _logger.w(
+          'Failed to roll back orphan variant ${variant.id} for $sourceId',
+          deleteResult.error,
+        );
+      }
     }
   }
 
