@@ -1049,6 +1049,72 @@ void main() {
       expect(records.single.plannedMinutes, 0);
       expect(records.single.adherenceScore, 1.0);
     });
+
+    test('keeps a completed study day completed across a subject add',
+        () async {
+      // A completed study day is not a rest day: the merge must copy the
+      // completion flag onto the regenerated day and leave every other
+      // day untouched (#1472 merge state).
+      final existingResult = await service.generatePlanFromSyllabus(
+        syllabusGoals: const [
+          SyllabusGoal(
+            subjectId: 'sub_physics',
+            subjectTitle: 'IB Physics',
+            targetDays: 30,
+            targetHoursPerDay: 2,
+          ),
+        ],
+        daysValue: 30,
+        hoursValue: 2,
+      );
+      expect(existingResult.data, isNotNull);
+      final existingPlan = existingResult.data!;
+      final studyDays = [
+        for (var i = 0; i < existingPlan.dailyPlans.length; i++)
+          existingPlan.dailyPlans[i].copyWith(
+            isRestDay: false,
+            targetMinutes: 120,
+            targetQuestions: 10,
+            isCompleted: i == 2,
+          ),
+      ];
+      final withCompletedStudyDay =
+          existingPlan.copyWith(dailyPlans: studyDays);
+
+      topicRepo.addTopic(Topic(
+        id: 'topic-new',
+        subjectId: 'sub_new',
+        title: 'New Subject',
+        description: '',
+        syllabusText: '',
+      ));
+      masteryRepo.addMasteryState(
+        MasteryState.initial(studentId: 'test-student', topicId: 'topic-new'),
+      );
+
+      final result = await service.addSubjectToPlan(
+        newGoal: const SyllabusGoal(
+          subjectId: 'sub_new',
+          subjectTitle: 'New Subject',
+          targetDays: 90,
+          targetHoursPerDay: 1,
+        ),
+        existingPlan: withCompletedStudyDay,
+      );
+
+      expect(result.isSuccess, isTrue);
+      final completedDate = studyDays[2].date.dateOnly;
+      final completedDay = result.data!.dailyPlans.firstWhere(
+        (d) => d.date.dateOnly == completedDate,
+      );
+      expect(completedDay.isCompleted, isTrue);
+      // A day the student did not complete keeps the regenerated state.
+      final untouchedDate = studyDays[3].date.dateOnly;
+      final untouchedDay = result.data!.dailyPlans.firstWhere(
+        (d) => d.date.dateOnly == untouchedDate,
+      );
+      expect(untouchedDay.isCompleted, isFalse);
+    });
   });
 
   group('updateRoadmap catch block', () {
