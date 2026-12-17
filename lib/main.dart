@@ -64,7 +64,6 @@ import 'core/widgets/splash_screen.dart';
 
 final Logger _mainLogger = const Logger('App');
 
-EngagementScheduler? _engagementScheduler;
 ApiCredential _effectiveApiKey = const ApiCredential('');
 ApiCredential _effectiveBackupApiKey = const ApiCredential('');
 
@@ -156,8 +155,6 @@ Future<Result<void>> runStartupWithTimeout(
   }
 }
 
-EngagementScheduler? getEngagementScheduler() => _engagementScheduler;
-
 /// Resolves the initial language code at startup.
 ///
 /// A non-empty [savedLanguage] (returning user) always wins. Otherwise
@@ -196,16 +193,22 @@ Future<void> runAutoBackupCheck({
         box.get('autoBackupIntervalDays', defaultValue: 0) as int;
     if (intervalDays <= 0) return;
     final lastBackupStr =
-        box.get('lastAutoBackupDate', defaultValue: '') as String;
+        box.get(DataBackupService.lastAutoBackupDateKey, defaultValue: '')
+            as String;
     final lastBackup = DateTime.tryParse(lastBackupStr);
     final nextBackup = (lastBackup ?? DateTime.fromMillisecondsSinceEpoch(0))
         .add(Duration(days: intervalDays));
     if (DateTime.now().isAfter(nextBackup)) {
       final service = backupService ?? DataBackupService();
-      final boxData = service.collectAllBoxData();
-      boxData.remove(HiveBoxNames.settings);
+      // Settings are part of the backup: they hold the user's preferences and
+      // the prep-budget configuration. Only backup bookkeeping and legacy
+      // API-key leftovers are stripped (see collectAutoBackupBoxData).
+      final boxData = service.collectAutoBackupBoxData();
       if (kIsWeb) {
-        box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
+        box.put(
+          DataBackupService.lastAutoBackupDateKey,
+          DateTime.now().toIso8601String(),
+        );
         _mainLogger.i('Auto-backup skipped: not supported on web');
       } else {
         final result = await service.exportAllData(
@@ -213,8 +216,11 @@ Future<void> runAutoBackupCheck({
           outputDir: 'persistent',
         );
         if (result.isSuccess) {
-          box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
-          box.put('lastAutoBackupPath', result.data);
+          box.put(
+            DataBackupService.lastAutoBackupDateKey,
+            DateTime.now().toIso8601String(),
+          );
+          box.put(DataBackupService.lastAutoBackupPathKey, result.data);
           _mainLogger.i('Auto-backup completed: ${result.data}');
         } else {
           _mainLogger.w('Auto-backup export failed: ${result.error}');
@@ -286,17 +292,19 @@ Future<Result<void>> _runAppInitialization({
       tutorSessionRepository: TutorSessionRepository(),
     );
     final dbInitResult = await mainDb.init();
-    initDatabaseService(mainDb);
     if (dbInitResult.isFailure) {
       _mainLogger.w('Failed to init database: ${dbInitResult.error}');
       return Result<void>.failure(
         dbInitResult.error ?? 'Database initialization failed',
       );
     }
+    // Publish the service only after a successful init: installing it first
+    // left the provider handing out a half-initialized DatabaseService on a
+    // failed startup (#1550).
+    initDatabaseService(mainDb);
 
     // Initialize settings repository
     final initSettingsRepo = SettingsRepository();
-    initSettingsRepository(initSettingsRepo);
     final initResult = await initSettingsRepo.init();
     if (initResult.isFailure) {
       _mainLogger.w('Failed to init settings: ${initResult.error}');
@@ -304,6 +312,7 @@ Future<Result<void>> _runAppInitialization({
         initResult.error ?? 'Settings initialization failed',
       );
     }
+    initSettingsRepository(initSettingsRepo);
 
     // Initialize secure storage for API keys
     final secureApiKeyService = SecureApiKeyService();
@@ -351,33 +360,38 @@ Future<Result<void>> _runAppInitialization({
     await studentIdService.updateLastActivity();
 
     // Load initial settings, reading API keys from secure storage if available
-    var settingsResult = await initSettingsRepo.getSettings();
-    if (settingsResult.isSuccess) {
-      settings = settingsResult.data!;
-      // Hand the loaded settings to the caller, which applies them
-      // explicitly to the SettingsController (#1790) so startup settings
-      // do not depend on provider creation order.
-      onSettingsLoaded?.call(settings);
-      final secureKeyResult = await secureApiKeyService.getApiKey();
-      if (secureKeyResult.isFailure) {
-        _mainLogger.w(
-          'Failed to load API key from secure storage: '
-          '${secureKeyResult.error}',
-        );
-      }
-      final secureBackupKeyResult =
-          await secureApiKeyService.getBackupApiKey();
-      if (secureBackupKeyResult.isFailure) {
-        _mainLogger.w(
-          'Failed to load backup API key from secure storage: '
-          '${secureBackupKeyResult.error}',
-        );
-      }
-      _effectiveApiKey=ApiCredential(secureKeyResult.data ?? '');
-      _effectiveBackupApiKey=ApiCredential(secureBackupKeyResult.data ?? '');
-    } else {
+    final settingsResult = await initSettingsRepo.getSettings();
+    if (settingsResult.isFailure) {
+      // Settings are a required startup resource: continuing with a default
+      // SettingsBox rendered the shell as if the user's preferences had
+      // loaded when they had not (#1550).
       _mainLogger.w('Error loading initial settings: ${settingsResult.error}');
+      return Result<void>.failure(
+        settingsResult.error ?? 'Settings could not be loaded',
+      );
     }
+    settings = settingsResult.data!;
+    // Hand the loaded settings to the caller, which applies them
+    // explicitly to the SettingsController (#1790) so startup settings
+    // do not depend on provider creation order.
+    onSettingsLoaded?.call(settings);
+    final secureKeyResult = await secureApiKeyService.getApiKey();
+    if (secureKeyResult.isFailure) {
+      _mainLogger.w(
+        'Failed to load API key from secure storage: '
+        '${secureKeyResult.error}',
+      );
+    }
+    final secureBackupKeyResult =
+        await secureApiKeyService.getBackupApiKey();
+    if (secureBackupKeyResult.isFailure) {
+      _mainLogger.w(
+        'Failed to load backup API key from secure storage: '
+        '${secureBackupKeyResult.error}',
+      );
+    }
+    _effectiveApiKey=ApiCredential(secureKeyResult.data ?? '');
+    _effectiveBackupApiKey=ApiCredential(secureBackupKeyResult.data ?? '');
 
     try {
       final masteryService = MasteryGraphService();
@@ -422,10 +436,8 @@ Future<Result<void>> _runAppInitialization({
         );
         schedulerRef.dispose();
       } else {
-        _engagementScheduler = schedulerRef;
-        if (settings != null) {
-          await schedulerRef.updateSettings(settings);
-        }
+        installStartupEngagementScheduler(schedulerRef);
+        await schedulerRef.updateSettings(settings);
       }
     } catch (e, stackTrace) {
       _mainLogger.w('Failed to init EngagementScheduler', e, stackTrace);
@@ -722,8 +734,8 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     _autoBackupTimer?.cancel();
     // The app-level scheduler owns daily/evening/lesson timers; dispose
     // is terminal and must run with the rest of app teardown (#2270).
-    _engagementScheduler?.dispose();
-    _engagementScheduler = null;
+    startupEngagementScheduler?.dispose();
+    clearStartupEngagementScheduler();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -809,9 +821,9 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
             ? liveMentorService
             : null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _engagementScheduler?.updateSettings(settings);
+      startupEngagementScheduler?.updateSettings(settings);
       if (liveStudentId.isNotEmpty) {
-        _engagementScheduler?.updateMentorService(schedulerMentor);
+        startupEngagementScheduler?.updateMentorService(schedulerMentor);
       }
       if (!_providersInited) {
         _providersInited = true;
@@ -1116,6 +1128,13 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   Future<void> _checkPlanAutoExtension() async {
     try {
+      // The absence gate needs the persisted device activity tracked by
+      // StudentIdService. A forced [MainScreen.fixedStudentId] is a test
+      // seam with no such history, so skip the check rather than reach the
+      // singleton the seam exists to avoid (#1566).
+      final fixedStudentId = widget.fixedStudentId;
+      if (fixedStudentId != null && fixedStudentId.isNotEmpty) return;
+
       final daysSinceLastActivity =
           ref.read(studentIdServiceProvider).getDaysSinceLastActivity();
       if (daysSinceLastActivity < 7) return;
@@ -1176,7 +1195,13 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   Future<void> _checkOrphanedSessions() async {
     try {
       final db = ref.read(databaseProvider);
-      final studentId = await ref.read(studentIdProvider.future);
+      // Honor the fixed-id seam instead of always resolving the singleton:
+      // tests pass fixedStudentId precisely so no Hive-backed service is
+      // touched (#1566).
+      final fixedStudentId = widget.fixedStudentId;
+      final studentId = fixedStudentId != null && fixedStudentId.isNotEmpty
+          ? fixedStudentId
+          : await ref.read(studentIdProvider.future);
       final activeResult =
           await db.tutorSessionRepository.getActiveSessions(studentId);
       final sessions = activeResult.data ?? [];
@@ -1301,7 +1326,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     final apiKey = ref.watch(apiKeyProvider);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _engagementScheduler?.updateLocalization(l10n);
+      startupEngagementScheduler?.updateLocalization(l10n);
       ref.read(l10nProvider.notifier).state = l10n;
     });
 

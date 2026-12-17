@@ -106,10 +106,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   Future<bool> _performAutoBackup() async {
     final l10n = AppLocalizations.of(context)!;
     try {
-      var boxData = _collectAllBoxData();
-      // Exclude sensitive data from auto-backup
-      boxData.remove(HiveBoxNames.settings);
       final backupService = ref.read(dataBackupServiceProvider);
+      // The settings box is part of the backup (preferences + prep budget);
+      // collectAutoBackupBoxData strips only bookkeeping/legacy secrets
+      // (#1568).
+      final boxData = backupService.collectAutoBackupBoxData();
       final result = await backupService.exportAllData(
         boxData: boxData,
         outputDir: 'persistent',
@@ -119,8 +120,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         final box = Hive.box(HiveBoxNames.settings);
         final filePath = result.data!;
         await box.putAll({
-          'lastAutoBackupDate': DateTime.now().toIso8601String(),
-          'lastAutoBackupPath': filePath,
+          DataBackupService.lastAutoBackupDateKey:
+              DateTime.now().toIso8601String(),
+          DataBackupService.lastAutoBackupPathKey: filePath,
         });
         if (!mounted) return true;
         ScaffoldMessenger.of(context).showSnackBar(
@@ -844,8 +846,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
     try {
       final box = Hive.box(HiveBoxNames.settings);
       final current = box.get('autoBackupIntervalDays', defaultValue: 0) as int;
-      final lastBackupStr = box.get('lastAutoBackupDate', defaultValue: '') as String;
-      final lastBackupPath = box.get('lastAutoBackupPath', defaultValue: '') as String;
+      final lastBackupStr = box.get(DataBackupService.lastAutoBackupDateKey, defaultValue: '') as String;
+      final lastBackupPath = box.get(DataBackupService.lastAutoBackupPathKey, defaultValue: '') as String;
 
       showModalBottomSheet(
         context: context,
