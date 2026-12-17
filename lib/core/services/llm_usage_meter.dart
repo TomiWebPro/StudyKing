@@ -1,10 +1,10 @@
 import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/features/settings/data/models/settings_model.dart';
 
 class LlmUsageRecord {
   final String id;
@@ -79,35 +79,118 @@ class LlmUsageRecord {
   );
 }
 
+/// Usage aggregated for one UTC day.
+///
+/// Buckets outlive the raw records they were built from, so lifetime totals
+/// and prep-budget bookkeeping never shrink when raw history is trimmed
+/// (#2422).
+class _UsageBucket {
+  final Map<String, int> tokensByTaskType = {};
+  final Map<String, double> costByTaskType = {};
+  final Map<String, int> tokensByFeature = {};
+  final Map<String, double> costByFeature = {};
+
+  void add(LlmUsageRecord record) {
+    final type = record.taskType ?? 'unknown';
+    tokensByTaskType[type] = (tokensByTaskType[type] ?? 0) + record.totalTokens;
+    costByTaskType[type] = (costByTaskType[type] ?? 0.0) + record.cost;
+    tokensByFeature[record.feature] =
+        (tokensByFeature[record.feature] ?? 0) + record.totalTokens;
+    costByFeature[record.feature] =
+        (costByFeature[record.feature] ?? 0.0) + record.cost;
+  }
+
+  /// Removes a previously added record's contribution. Used when a re-used id
+  /// replaces its record (#2217): aggregates are the source of truth for
+  /// totals, so the replaced spend must be subtracted, not left behind.
+  void remove(LlmUsageRecord record) {
+    final type = record.taskType ?? 'unknown';
+    _subtractInt(tokensByTaskType, type, record.totalTokens);
+    _subtractDouble(costByTaskType, type, record.cost);
+    _subtractInt(tokensByFeature, record.feature, record.totalTokens);
+    _subtractDouble(costByFeature, record.feature, record.cost);
+  }
+
+  static void _subtractInt(Map<String, int> target, String key, int amount) {
+    final remaining = (target[key] ?? 0) - amount;
+    if (remaining > 0) {
+      target[key] = remaining;
+    } else {
+      target.remove(key);
+    }
+  }
+
+  static void _subtractDouble(
+      Map<String, double> target, String key, double amount) {
+    final remaining = (target[key] ?? 0.0) - amount;
+    // Costs are tiny IEEE doubles: treat float residue as fully removed.
+    if (remaining > 1e-12) {
+      target[key] = remaining;
+    } else {
+      target.remove(key);
+    }
+  }
+
+  Map<String, dynamic> toJson() => {
+    'tokensByTaskType': Map<String, int>.of(tokensByTaskType),
+    'costByTaskType': Map<String, double>.of(costByTaskType),
+    'tokensByFeature': Map<String, int>.of(tokensByFeature),
+    'costByFeature': Map<String, double>.of(costByFeature),
+  };
+
+  static _UsageBucket? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final json = Map<String, dynamic>.from(value);
+    final bucket = _UsageBucket();
+    _readIntMap(json['tokensByTaskType'], bucket.tokensByTaskType);
+    _readDoubleMap(json['costByTaskType'], bucket.costByTaskType);
+    _readIntMap(json['tokensByFeature'], bucket.tokensByFeature);
+    _readDoubleMap(json['costByFeature'], bucket.costByFeature);
+    return bucket;
+  }
+
+  static void _readIntMap(Object? value, Map<String, int> target) {
+    if (value is! Map) return;
+    for (final entry in value.entries) {
+      final amount = (entry.value as num?)?.toInt();
+      if (amount != null) target[entry.key.toString()] = amount;
+    }
+  }
+
+  static void _readDoubleMap(Object? value, Map<String, double> target) {
+    if (value is! Map) return;
+    for (final entry in value.entries) {
+      final amount = (entry.value as num?)?.toDouble();
+      if (amount != null) target[entry.key.toString()] = amount;
+    }
+  }
+}
+
 /// Mutable LLM usage history.
 ///
 /// Extends [ChangeNotifier] so reactive consumers (the Settings token
 /// summary, see `llmUsageRevisionProvider` in `llm_providers.dart`) rebuild
 /// when usage is recorded or cleared instead of showing stale totals until
 /// an unrelated interaction happens to rebuild them (#992).
+///
+/// Retention contract (single place, for every consumer): raw records are
+/// kept for [rawRecordRetention] measured from the newest record, which is
+/// longer than the longest preparation-budget window (one week). Windowed
+/// queries are therefore exact within that horizon, while older spend lives
+/// on in the persisted per-day aggregates ([_buckets]) that back every
+/// lifetime total. Nothing evicts spend that is still inside a budget window
+/// (#2422).
 class LlmUsageMeter extends ChangeNotifier {
   static final Logger _logger = const Logger('LlmUsageMeter');
 
-  /// Maximum retained records: past this the timestamp-oldest spend is
-  /// evicted so a long-lived ledger stays bounded.
-  static const int _maxRecords = 1000;
+  /// Reserved box key holding the persisted aggregates. Record ids are
+  /// generated identifiers, so a `__`-prefixed key never collides with one.
+  static const String aggregatesBoxKey = '__usage_aggregates_v1__';
 
-  final List<LlmUsageRecord> _records = [];
-  Box? _box;
+  /// How long raw records are retained, measured from the newest record.
+  static const Duration rawRecordRetention = Duration(days: 8);
 
-  // Trailing save future: serializes box writes so overlapping
-  // mutations cannot interleave their clear/put sequences.
-  Future<void> _saveChain = Future<void>.value();
-
-  // Save coalescing (#1980): at most one save runs and at most one more is
-  // pending behind it, so a burst of N mutations costs at most two full
-  // rewrites instead of N.
-  bool _saveRunning = false;
-  bool _savePending = false;
-
-  /// [box] is a test seam: production callers leave it null and [init] opens
-  /// the encrypted Hive box, while unit tests inject a hand-written fake.
-  LlmUsageMeter({@visibleForTesting Box<dynamic>? box}) : _box = box;
+  static const int _millisecondsPerDay = Duration.millisecondsPerDay;
 
   bool _isDisposed = false;
 
@@ -122,38 +205,87 @@ class LlmUsageMeter extends ChangeNotifier {
     super.dispose();
   }
 
+  final List<LlmUsageRecord> _records = [];
+
+  /// Per-UTC-day aggregates keyed by day number. They are persisted with the
+  /// raw records and are the source of truth for lifetime totals.
+  final Map<int, _UsageBucket> _buckets = {};
+
+  DateTime? _newestTimestamp;
+
+  Box? _box;
+  // Trailing save future: serializes box writes so overlapping
+  // mutations cannot interleave their clear/put sequences.
+  Future<void> _saveChain = Future<void>.value();
+  // A save is queued but not started: further mutations need no extra save
+  // because the queued one snapshots the latest state when it starts.
+  bool _saveScheduled = false;
+
+  /// [box] is a test seam: production callers leave it null and [init] opens
+  /// the encrypted Hive box, while unit tests inject a hand-written fake.
+  LlmUsageMeter({@visibleForTesting Box<dynamic>? box}) : _box = box;
+
   Future<void> init() async {
     _box ??= await HiveInitializer.box<dynamic>(HiveBoxNames.llmUsageRecords);
     _loadFromBox();
+  }
+
+  int _dayKey(DateTime timestamp) {
+    final utc = timestamp.toUtc();
+    return DateTime.utc(utc.year, utc.month, utc.day).millisecondsSinceEpoch ~/
+        _millisecondsPerDay;
+  }
+
+  _UsageBucket _bucketFor(DateTime timestamp) =>
+      _buckets.putIfAbsent(_dayKey(timestamp), _UsageBucket.new);
+
+  void _trackNewest(DateTime timestamp) {
+    final newest = _newestTimestamp;
+    if (newest == null || timestamp.isAfter(newest)) {
+      _newestTimestamp = timestamp;
+    }
   }
 
   void _loadFromBox() {
     final box = _box;
     if (box == null || !box.isOpen) return;
     _records.clear();
-    for (final entry in box.values) {
+    _buckets.clear();
+    _newestTimestamp = null;
+    var restoredAggregates = false;
+    for (final key in box.keys) {
+      final entry = box.get(key);
+      if (key == aggregatesBoxKey) {
+        restoredAggregates = _restoreAggregates(entry);
+        continue;
+      }
       if (entry is Map) {
-        // One malformed persisted record must never abort the whole restore:
-        // init() is fire-and-forget, and the next save rewrites the box from
-        // the (then partial) list, permanently deleting the remaining
-        // history (#2145).
-        try {
-          _records.add(LlmUsageRecord.fromJson(Map<String, dynamic>.from(entry)));
-        } catch (e) {
-          _logger.w('Skipping corrupt usage record', e);
-        }
+        final record =
+            LlmUsageRecord.fromJson(Map<String, dynamic>.from(entry));
+        _records.add(record);
+        _trackNewest(record.timestamp);
+      }
+    }
+    if (!restoredAggregates) {
+      // Boxes written before aggregates existed: rebuild them from the
+      // surviving raw records (records already evicted by the old cap are
+      // unrecoverable).
+      for (final record in _records) {
+        _bucketFor(record.timestamp).add(record);
       }
     }
     // Hive iterates box keys in comparator order (plain lexicographic ids),
     // so `task_10` loads before `task_9` even though it is newer. Restore the
-    // oldest-first invariant by timestamp, otherwise [getRecords] is not
-    // newest-first after a restart and the cap evicts the wrong spend (#1935).
+    // single timestamp ordering that [getRecords] and the retention prune
+    // assume, otherwise newest-first is wrong after a restart (#1935).
     _sortOldestFirst();
+    _pruneExpiredRecords();
     _notifyListeners();
   }
 
   /// Stable sort of [_records] by timestamp, oldest first: equal timestamps
-  /// keep their previous relative order.
+  /// keep their previous relative order. Timestamp is the single ordering key
+  /// shared by the raw list, the per-day aggregates and retention eviction.
   void _sortOldestFirst() {
     final order = List<int>.generate(_records.length, (i) => i);
     order.sort((a, b) {
@@ -177,19 +309,72 @@ class LlmUsageMeter extends ChangeNotifier {
     _records.insert(index, record);
   }
 
+  bool _restoreAggregates(Object? value) {
+    if (value is! Map) return false;
+    try {
+      final buckets = value['buckets'];
+      if (buckets is! Map) return false;
+      for (final entry in buckets.entries) {
+        final day = int.tryParse(entry.key.toString());
+        final bucket = _UsageBucket.fromJson(entry.value);
+        if (day != null && bucket != null) _buckets[day] = bucket;
+      }
+      return true;
+    } catch (e) {
+      _logger.w('Corrupt usage aggregates; rebuilding from raw records', e);
+      _buckets.clear();
+      return false;
+    }
+  }
+
+  /// Drops raw records older than [rawRecordRetention] from the newest
+  /// record. Their spend is already in [_buckets].
+  void _pruneExpiredRecords() {
+    final newest = _newestTimestamp;
+    if (newest == null) return;
+    _records.removeWhere(
+      (record) => record.timestamp.isBefore(newest.subtract(rawRecordRetention)),
+    );
+  }
+
+  /// Cheap append-order prune used on every record: records are added in
+  /// order, so expired ones form a prefix. Out-of-order old arrivals are
+  /// rejected before being added (see [recordUsage]).
+  void _pruneExpiredFront(DateTime cutoff) {
+    var firstRetained = 0;
+    while (firstRetained < _records.length &&
+        _records[firstRetained].timestamp.isBefore(cutoff)) {
+      firstRetained++;
+    }
+    if (firstRetained > 0) _records.removeRange(0, firstRetained);
+  }
+
+  Map<String, dynamic> _aggregatesToJson() => {
+    'version': 1,
+    'buckets': {
+      for (final entry in _buckets.entries)
+        entry.key.toString(): entry.value.toJson(),
+    },
+  };
+
   Future<void> _saveToBox() async {
     final box = _box;
     if (box == null || !box.isOpen) return;
-    // Snapshot before the first await: a mutation during the save schedules a
-    // follow-up save, so writing this snapshot can never lose state.
-    final snapshot = List<LlmUsageRecord>.of(_records);
+    // Snapshot everything before the first await (#2423): each Hive write
+    // suspends, and a concurrent recordUsage/clear mutating the live list
+    // mid-iteration would throw ConcurrentModificationError after the box
+    // was cleared, truncating the persisted history. The mutation's own
+    // chained save rewrites the full latest state.
+    final records = List<LlmUsageRecord>.of(_records);
+    final aggregates = _aggregatesToJson();
     try {
       // The clear must fully complete before the puts start. Firing
       // both unawaited lets Hive's async keystore updates interleave,
       // which nondeterministically either drops the just-written
       // records or leaves stale ones behind for the next init().
       await box.clear();
-      for (final record in snapshot) {
+      await box.put(aggregatesBoxKey, aggregates);
+      for (final record in records) {
         await box.put(record.id, record.toJson());
       }
     } catch (e) {
@@ -197,28 +382,16 @@ class LlmUsageMeter extends ChangeNotifier {
     }
   }
 
-  /// Schedules a box save, coalescing bursts: at most one save runs and at
-  /// most one more is queued behind it, so N rapid mutations cost at most two
-  /// full rewrites instead of one per record (#1980). Every save writes the
-  /// full current state, so coalescing never loses a mutation.
+  /// Schedules an ordered box save. Saves run one after another, each
+  /// writing the full current state, so rapid successive mutations
+  /// coalesce without ever interleaving their writes.
   void _persist() {
-    if (_saveRunning) {
-      _savePending = true;
-      return;
-    }
-    _saveRunning = true;
-    _saveChain = _drainSaveQueue();
-  }
-
-  Future<void> _drainSaveQueue() async {
-    try {
-      do {
-        _savePending = false;
-        await _saveToBox();
-      } while (_savePending);
-    } finally {
-      _saveRunning = false;
-    }
+    if (_saveScheduled) return;
+    _saveScheduled = true;
+    _saveChain = _saveChain.then((_) async {
+      _saveScheduled = false;
+      await _saveToBox();
+    });
   }
 
   /// Completes once every save scheduled so far has finished.
@@ -234,10 +407,15 @@ class LlmUsageMeter extends ChangeNotifier {
     bool success = true,
     String? taskType,
     String? sessionId,
+    String? provider,
     DateTime? timestamp,
   }) {
-    final pricing = UsageRecord.pricingConfig;
-    final cost = pricing.calculateTotalCost(inputTokens, outputTokens, 0);
+    final cost = TokenPricingResolver.instance.calculateCost(
+      modelId,
+      inputTokens,
+      outputTokens,
+      provider: provider,
+    );
     final record = LlmUsageRecord(
       id: id,
       feature: feature,
@@ -250,14 +428,21 @@ class LlmUsageMeter extends ChangeNotifier {
       taskType: taskType,
       sessionId: sessionId,
     );
-    // Ids key the persisted box: keeping two in-memory records with the same
-    // id would count the spend twice until the next launch, after which only
-    // the last survives and totals silently drop (#2217). Replace instead.
-    _records.removeWhere((r) => r.id == id);
-    _insertOldestFirst(record);
-    if (_records.length > _maxRecords) {
-      // Oldest-first: the first record is the timestamp-oldest spend.
-      _records.removeAt(0);
+    // Ids key the persisted box and the aggregates back the totals, so a
+    // re-used id must replace its previous contribution instead of adding to
+    // it: otherwise in-memory totals double-count what a restart collapses to
+    // one record (#2217).
+    final previousIndex = _records.indexWhere((r) => r.id == id);
+    if (previousIndex >= 0) {
+      final previous = _records.removeAt(previousIndex);
+      _bucketFor(previous.timestamp).remove(previous);
+    }
+    _bucketFor(record.timestamp).add(record);
+    _trackNewest(record.timestamp);
+    final cutoff = _newestTimestamp!.subtract(rawRecordRetention);
+    if (!record.timestamp.isBefore(cutoff)) {
+      _insertOldestFirst(record);
+      _pruneExpiredFront(cutoff);
     }
     _persist();
     _notifyListeners();
@@ -291,48 +476,52 @@ class LlmUsageMeter extends ChangeNotifier {
 
   Map<String, int> getTotalTokensPerFeature() {
     final totals = <String, int>{};
-    for (final record in _records) {
-      totals[record.feature] = (totals[record.feature] ?? 0) + record.totalTokens;
+    for (final bucket in _buckets.values) {
+      bucket.tokensByFeature.forEach((key, value) {
+        totals[key] = (totals[key] ?? 0) + value;
+      });
     }
     return totals;
   }
 
   Map<String, double> getTotalCostPerFeature() {
     final totals = <String, double>{};
-    for (final record in _records) {
-      totals[record.feature] = (totals[record.feature] ?? 0.0) + record.cost;
+    for (final bucket in _buckets.values) {
+      bucket.costByFeature.forEach((key, value) {
+        totals[key] = (totals[key] ?? 0.0) + value;
+      });
     }
     return totals;
   }
 
   double getTotalCost() {
-    return _records.fold(0.0, (sum, r) => sum + r.cost);
+    var total = 0.0;
+    for (final bucket in _buckets.values) {
+      total += bucket.costByFeature.values.fold(0.0, (sum, v) => sum + v);
+    }
+    return total;
   }
 
   int getTotalTokens() {
-    return _records.fold(0, (sum, r) => sum + r.totalTokens);
-  }
-
-  /// Total estimated cost grouped by task type (see [LlmUsageRecord.taskType]),
-  /// counting only records timestamped at or after [since] (inclusive).
-  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) {
-    final totals = <String, double>{};
-    for (final record in _records) {
-      if (record.timestamp.isBefore(since)) continue;
-      final key = record.taskType ?? 'unknown';
-      totals[key] = (totals[key] ?? 0.0) + record.cost;
+    var total = 0;
+    for (final bucket in _buckets.values) {
+      total += bucket.tokensByFeature.values.fold(0, (sum, v) => sum + v);
     }
-    return totals;
+    return total;
   }
 
-  /// Total estimated cost grouped by task type (see [LlmUsageRecord.taskType]).
-  Map<String, double> getTotalCostPerTaskType() =>
-      getTotalCostPerTaskTypeSince(DateTime.utc(1970));
+  /// Whether raw records still cover every record timestamped at or after
+  /// [since]: records older than the retention horizon are pruned, and any
+  /// record at/after [since] is newer than the horizon when [since] itself is.
+  bool _rawCoversSince(DateTime since) {
+    final newest = _newestTimestamp;
+    // No raw records left: fall back to the aggregates, which still hold
+    // spend from pruned records.
+    if (newest == null) return _buckets.isEmpty;
+    return !since.isBefore(newest.subtract(rawRecordRetention));
+  }
 
-  /// Total tokens grouped by task type, counting only records timestamped at
-  /// or after [since] (inclusive). Used by the rolling preparation budget so
-  /// spend older than the budget window no longer counts against the caps.
-  Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) {
+  Map<String, int> _sumRawTokensSince(DateTime since) {
     final totals = <String, int>{};
     for (final record in _records) {
       if (record.timestamp.isBefore(since)) continue;
@@ -342,18 +531,106 @@ class LlmUsageMeter extends ChangeNotifier {
     return totals;
   }
 
+  Map<String, double> _sumRawCostSince(DateTime since) {
+    final totals = <String, double>{};
+    for (final record in _records) {
+      if (record.timestamp.isBefore(since)) continue;
+      final key = record.taskType ?? 'unknown';
+      totals[key] = (totals[key] ?? 0.0) + record.cost;
+    }
+    return totals;
+  }
+
+  /// Day-granularity fallback for queries reaching further back than the raw
+  /// retention horizon. Only whole days starting at/after [since] count, so
+  /// the boundary day is excluded (never over-counted).
+  Map<String, int> _sumBucketTokensSince(DateTime since) {
+    final totals = <String, int>{};
+    for (final entry in _buckets.entries) {
+      final dayStart = DateTime.fromMillisecondsSinceEpoch(
+        entry.key * _millisecondsPerDay,
+        isUtc: true,
+      );
+      if (dayStart.isBefore(DateTime.utc(since.year, since.month, since.day))) {
+        continue;
+      }
+      entry.value.tokensByTaskType.forEach((key, value) {
+        totals[key] = (totals[key] ?? 0) + value;
+      });
+    }
+    return totals;
+  }
+
+  Map<String, double> _sumBucketCostSince(DateTime since) {
+    final totals = <String, double>{};
+    for (final entry in _buckets.entries) {
+      final dayStart = DateTime.fromMillisecondsSinceEpoch(
+        entry.key * _millisecondsPerDay,
+        isUtc: true,
+      );
+      if (dayStart.isBefore(DateTime.utc(since.year, since.month, since.day))) {
+        continue;
+      }
+      entry.value.costByTaskType.forEach((key, value) {
+        totals[key] = (totals[key] ?? 0.0) + value;
+      });
+    }
+    return totals;
+  }
+
+  /// Total estimated cost grouped by task type (see [LlmUsageRecord.taskType]),
+  /// counting only records timestamped at or after [since] (inclusive).
+  ///
+  /// Exact whenever [since] falls inside the raw retention horizon, which
+  /// every prep-budget window does; older cutoffs use day-granularity
+  /// aggregates.
+  Map<String, double> getTotalCostPerTaskTypeSince(DateTime since) {
+    if (_rawCoversSince(since)) return _sumRawCostSince(since);
+    return _sumBucketCostSince(since);
+  }
+
+  /// Total estimated cost grouped by task type (see [LlmUsageRecord.taskType]).
+  Map<String, double> getTotalCostPerTaskType() {
+    final totals = <String, double>{};
+    for (final bucket in _buckets.values) {
+      bucket.costByTaskType.forEach((key, value) {
+        totals[key] = (totals[key] ?? 0.0) + value;
+      });
+    }
+    return totals;
+  }
+
+  /// Total tokens grouped by task type, counting only records timestamped at
+  /// or after [since] (inclusive). Used by the rolling preparation budget so
+  /// spend older than the budget window no longer counts against the caps.
+  ///
+  /// Exact whenever [since] falls inside the raw retention horizon, which
+  /// every prep-budget window does; older cutoffs use day-granularity
+  /// aggregates.
+  Map<String, int> getTotalTokensPerTaskTypeSince(DateTime since) {
+    if (_rawCoversSince(since)) return _sumRawTokensSince(since);
+    return _sumBucketTokensSince(since);
+  }
+
   /// Total tokens grouped by task type.
-  Map<String, int> getTotalTokensPerTaskType() =>
-      getTotalTokensPerTaskTypeSince(DateTime.utc(1970));
+  Map<String, int> getTotalTokensPerTaskType() {
+    final totals = <String, int>{};
+    for (final bucket in _buckets.values) {
+      bucket.tokensByTaskType.forEach((key, value) {
+        totals[key] = (totals[key] ?? 0) + value;
+      });
+    }
+    return totals;
+  }
 
   /// Clears all usage records from memory and persists the clear to
   /// the box via the same ordered save path as [recordUsage], so the
   /// cleared history stays cleared across restarts.
   void clear() {
     _records.clear();
+    _buckets.clear();
+    _newestTimestamp = null;
     _persist();
     _notifyListeners();
   }
 }
-
-

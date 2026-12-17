@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
 import 'package:studyking/core/services/llm/llm_model_service.dart';
 
@@ -673,6 +674,69 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(result.data!.length, 1);
         expect(result.data![0].id, 'custom-model');
+      });
+    });
+
+    group('pricing registration (#2424)', () {
+      tearDown(TokenPricingResolver.instance.reset);
+
+      test('OpenRouter listing prices are registered per model', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+          jsonEncode({
+            'data': [
+              {
+                'id': 'or/cheap',
+                'name': 'Cheap',
+                'pricing': {'prompt': '0.000001', 'completion': '0.000002'},
+              },
+            ],
+          }),
+          200,
+        );
+        final service = ModelListingService(
+          apiKey: 'key',
+          httpClient: client,
+          provider: LlmProvider.openRouter,
+        );
+
+        await service.fetchAvailableModels();
+
+        // $1/M input + $2/M output: 1M + 1M tokens = $3.
+        final cost = TokenPricingResolver.instance.calculateCost(
+          'or/cheap',
+          1000000,
+          1000000,
+        );
+        expect(cost, closeTo(3.0, 1e-9));
+      });
+
+      test('Ollama listing models are registered as local', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+          jsonEncode({
+            'models': [
+              {'name': 'llama3.2'},
+            ],
+          }),
+          200,
+        );
+        final service = ModelListingService(
+          apiKey: 'key',
+          httpClient: client,
+          provider: LlmProvider.ollama,
+        );
+
+        await service.fetchAvailableModels();
+
+        expect(
+          TokenPricingResolver.instance.calculateCost(
+            'llama3.2',
+            1000000,
+            1000000,
+          ),
+          0,
+        );
       });
     });
   });

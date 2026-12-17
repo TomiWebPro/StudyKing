@@ -10,7 +10,12 @@ class AiModel {
   final String name;
   final String provider;
   final String? contextLength;
+
+  /// Prompt price per token as quoted by the provider listing, if any.
   final String? pricing;
+
+  /// Completion price per token as quoted by the provider listing, if any.
+  final String? completionPricing;
 
   const AiModel({
     required this.id,
@@ -18,6 +23,7 @@ class AiModel {
     required this.provider,
     this.contextLength,
     this.pricing,
+    this.completionPricing,
   });
 
   factory AiModel.fromOpenRouter(dynamic data) {
@@ -28,7 +34,9 @@ class AiModel {
         ? providers?.values.first['id'] as String?
         : null;
     String? contextLength = data['context_length']?.toString();
-    String? pricing = (data['pricing'] as Map?)?['prompt'] as String?;
+    final pricingMap = data['pricing'] as Map?;
+    String? pricing = pricingMap?['prompt'] as String?;
+    String? completionPricing = pricingMap?['completion'] as String?;
 
     id ??= 'unknown';
 
@@ -47,6 +55,7 @@ class AiModel {
       provider: provider,
       contextLength: contextLength,
       pricing: pricing,
+      completionPricing: completionPricing,
     );
   }
 
@@ -177,10 +186,31 @@ class ModelListingService {
     if (response.statusCode == 200) {
       final data = json.decode(response.body);
       final models = data['data'] as List;
-      return models.map((model) => AiModel.fromOpenRouter(model)).toList();
+      final parsed = models.map((model) => AiModel.fromOpenRouter(model)).toList();
+      _registerListedPricing(parsed);
+      return parsed;
     } else {
       _logger.w('Failed to fetch OpenRouter models: ${response.statusCode}');
       return [];
+    }
+  }
+
+  /// Feeds the provider listing into the shared [TokenPricingResolver]
+  /// (#2424) so recorded usage is billed at the listed per-model rate
+  /// instead of the flat global fallback.
+  void _registerListedPricing(List<AiModel> models) {
+    for (final model in models) {
+      final inputPerToken = double.tryParse(model.pricing ?? '');
+      if (inputPerToken == null) continue;
+      final outputPerToken =
+          double.tryParse(model.completionPricing ?? '') ?? inputPerToken;
+      TokenPricingResolver.instance.registerModel(
+        model.id,
+        TokenPricingConfig.fromPerMillionTokens(
+          inputPrice: inputPerToken * 1000000,
+          outputPrice: outputPerToken * 1000000,
+        ),
+      );
     }
   }
 
@@ -192,7 +222,13 @@ class ModelListingService {
     if (response.statusCode == 200) {
       final data = json.decode(response.body);
       final models = data['models'] as List;
-      return models.map((model) => AiModel.fromOllama(model)).toList();
+      final parsed = models.map((model) => AiModel.fromOllama(model)).toList();
+      // Local inference costs the student nothing (#2424), even when the
+      // provider id is not passed at record time.
+      for (final model in parsed) {
+        TokenPricingResolver.instance.registerLocalModel(model.id);
+      }
+      return parsed;
     } else {
       _logger.w('Failed to fetch Ollama models: ${response.statusCode}');
       return [];
