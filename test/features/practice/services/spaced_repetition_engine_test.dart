@@ -202,6 +202,11 @@ void main() {
       expect(engine.mapConfidenceToGrade(isCorrect: false, confidence: 1), 0);
       expect(engine.mapConfidenceToGrade(isCorrect: false, confidence: 2), 0);
     });
+
+    test('maps an incorrect, mid-confidence answer to grade 1 or 2', () {
+      expect(engine.mapConfidenceToGrade(isCorrect: false, confidence: 3), 1);
+      expect(engine.mapConfidenceToGrade(isCorrect: false, confidence: 4), 2);
+    });
   });
 
   group('SpacedRepetitionEngine.migrateFromLegacy', () {
@@ -569,6 +574,178 @@ void main() {
 
       expect(engine.isConceptDue([data], now: now), isTrue);
       expect(engine.isConceptDue([], now: now), isTrue);
+    });
+  });
+
+  group('QuestionSRData.copyWith', () {
+    test('copies every field and can clear previousInterval', () {
+      final logEntry = ReviewLogEntry(
+        questionId: 'q1',
+        timestamp: DateTime(2026, 1, 1),
+        grade: 4,
+        easeFactor: 2.6,
+        interval: const Duration(days: 6),
+        nextReview: DateTime(2026, 1, 7),
+      );
+      final data = QuestionSRData(
+        repetitions: 2,
+        easeFactor: 2.1,
+        previousInterval: const Duration(days: 3),
+        lastReview: DateTime(2026, 1, 2),
+        reviewLog: [logEntry],
+      );
+
+      final copy = data.copyWith();
+      expect(copy.repetitions, data.repetitions);
+      expect(copy.easeFactor, data.easeFactor);
+      expect(copy.previousInterval, data.previousInterval);
+      expect(copy.lastReview, data.lastReview);
+      expect(copy.reviewLog, data.reviewLog);
+
+      final cleared = data.copyWith(clearPreviousInterval: true);
+      expect(cleared.previousInterval, isNull);
+      expect(cleared.repetitions, data.repetitions);
+    });
+  });
+
+  group('SpacedRepetitionEngine default clock', () {
+    const engine = SpacedRepetitionEngine();
+
+    test('scheduleReview defaults now to the current time', () {
+      final before = DateTime.now().subtract(const Duration(seconds: 1));
+      final result = engine.scheduleReview(questionId: 'q1', grade: 4);
+      expect(result.nextReview.isAfter(before), isTrue);
+    });
+
+    test('scheduleReview falls back to the initial interval when none stored',
+        () {
+      final data = QuestionSRData(repetitions: 2);
+      final result = engine.scheduleReview(
+        questionId: 'q1',
+        grade: 4,
+        currentData: data,
+        now: DateTime(2026, 1, 1),
+      );
+      // 1 day (initial-interval fallback) × ease 2.5 → 2.5 days.
+      expect(result.updatedData.previousInterval,
+          const Duration(days: 2, hours: 12));
+    });
+
+    test('migrateFromLegacy defaults now to the current time', () {
+      final result = engine.migrateFromLegacy(
+        questionId: 'q1',
+        legacyNextReview: null,
+        legacyLastReview: null,
+        totalAttempts: 0,
+        accuracy: 0,
+      );
+      expect(result.updatedData.repetitions, 0);
+      expect(result.updatedData.previousInterval, isNull);
+    });
+
+    test('computeRecallProbability defaults now to the current time', () {
+      final data = QuestionSRData(
+        previousInterval: const Duration(days: 10),
+        lastReview: DateTime.now().subtract(const Duration(days: 5)),
+      );
+      final probability = engine.computeRecallProbability(data: data);
+      expect(probability, greaterThan(0.0));
+      expect(probability, lessThan(1.0));
+    });
+
+    test('isConceptDue defaults now to the current time', () {
+      final data = QuestionSRData(
+        previousInterval: const Duration(days: 1),
+        lastReview: DateTime.now().subtract(const Duration(days: 2)),
+      );
+      expect(engine.isConceptDue([data]), isTrue);
+    });
+  });
+
+  group('SpacedRepetitionEngine.migrateFromLegacy mid-range window', () {
+    const engine = SpacedRepetitionEngine();
+
+    test('a 3-6 calendar-day window seeds the 2-repetition branch', () {
+      final now = DateTime(2026, 1, 1, 12, 0);
+      final result = engine.migrateFromLegacy(
+        questionId: 'q1',
+        legacyNextReview: now.add(const Duration(days: 4)),
+        legacyLastReview: now,
+        totalAttempts: 5,
+        accuracy: 0.9,
+        now: now,
+      );
+      expect(result.updatedData.repetitions, 2); // max(2, 5 ~/ 2)
+      expect(result.updatedData.easeFactor, 2.2);
+      expect(result.updatedData.previousInterval, const Duration(days: 4));
+    });
+  });
+
+  group('SpacedRepetitionEngine.variantGroupRecallProbability', () {
+    const engine = SpacedRepetitionEngine();
+    final now = DateTime(2026, 1, 10, 12);
+
+    test('is 1.0 for an empty family', () {
+      expect(engine.variantGroupRecallProbability([], now: now), 1.0);
+    });
+
+    test('returns the lowest recall probability across variants', () {
+      final strong = QuestionSRData(
+        previousInterval: const Duration(days: 30),
+        lastReview: now.subtract(const Duration(days: 1)),
+      );
+      final weak = QuestionSRData(
+        previousInterval: const Duration(days: 2),
+        lastReview: now.subtract(const Duration(days: 2)),
+      );
+      final probability =
+          engine.variantGroupRecallProbability([strong, weak], now: now);
+      expect(probability,
+          engine.computeRecallProbability(data: weak, now: now));
+      expect(probability,
+          lessThan(engine.computeRecallProbability(data: strong, now: now)));
+    });
+
+    test('variantGroupNextReview returns the earliest review of the family',
+        () {
+      final later = QuestionSRData(
+        previousInterval: const Duration(days: 10),
+        lastReview: now,
+      );
+      final earlier = QuestionSRData(
+        previousInterval: const Duration(days: 2),
+        lastReview: now,
+      );
+      expect(engine.variantGroupNextReview([later, earlier], now: now),
+          now.add(const Duration(days: 2)));
+    });
+  });
+
+  group('ReviewLogEntry.fromJson legacy encodings', () {
+    test('coerces string numerics and defaults missing optional fields', () {
+      final result = ReviewLogEntry.fromJson({
+        'questionId': 'q1',
+        'timestamp': '2026-01-01T12:00:00.000',
+        'grade': '4',
+        'easeFactor': '2.6',
+        'nextReview': '2026-01-02T12:00:00.000',
+      });
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.grade, 4);
+      expect(result.data!.easeFactor, 2.6);
+      expect(result.data!.interval, Duration.zero);
+    });
+  });
+
+  group('QuestionSRData.fromJson legacy scalars', () {
+    test('parses an ISO string lastReview and defaults missing scalars', () {
+      final data = QuestionSRData.fromJson({
+        'lr': '2026-01-01T12:00:00.000',
+      });
+      expect(data.repetitions, 0);
+      expect(data.easeFactor, 2.5);
+      expect(data.previousInterval, isNull);
+      expect(data.lastReview, DateTime(2026, 1, 1, 12));
     });
   });
 }
