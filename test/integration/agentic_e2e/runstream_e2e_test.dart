@@ -395,8 +395,9 @@ void main() {
         // Should have hit the max-iterations guard.
         expect(tool.callCount, AgentLoop.maxIterations);
 
-        // The loop sets a default completion message when finalContent is empty.
-        expect(collected, contains('completed the required actions'));
+        // The cap means the turn did NOT complete: report it truthfully.
+        expect(collected, contains('stopped after'));
+        expect(collected, isNot(contains('completed the required actions')));
 
         // No syntax leaked.
         expect(collected, isNot(contains('TOOL_CALL')));

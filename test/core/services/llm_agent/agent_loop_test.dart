@@ -1,6 +1,8 @@
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
@@ -563,6 +565,149 @@ void main() {
       expect(fakeLlm.messageCalls, hasLength(2));
       expect(fakeLlm.messageCalls[1], startsWith('Tool result for nonEncodable:'));
       expect(fakeLlm.messageCalls[1], contains('NaN'));
+    });
+  });
+
+  group('empty completion and cap honesty (#1416)', () {
+    AgentLoop buildLoop(
+      LlmService llm, {
+      ToolRegistry? registry,
+      AppLocalizations? l10n,
+    }) =>
+        AgentLoop(
+          llmService: llm,
+          modelId: 'test-model',
+          toolRegistry: registry ?? (ToolRegistry()..register(_SearchTool())),
+          l10n: l10n,
+        );
+
+    test('run: empty completion is retried once and the retry answer is used',
+        () async {
+      final fakeLlm = _FakeLlmService(['', 'Here is the real answer.']);
+      final loop = buildLoop(fakeLlm);
+
+      final response = await loop.run(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.error, isNull);
+      expect(response.content, 'Here is the real answer.');
+      expect(fakeLlm.messageCalls, hasLength(2));
+    });
+
+    test('run: whitespace-only completion twice is a failure, never a success',
+        () async {
+      final fakeLlm = _FakeLlmService(['   ', '\n\t ']);
+      final loop = buildLoop(fakeLlm);
+
+      final response = await loop.run(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.error, isNotNull);
+      expect(response.content.trim(), isNotEmpty);
+      expect(fakeLlm.messageCalls, hasLength(2)); // exactly one retry
+    });
+
+    test('run: failure message is localized when l10n is supplied', () async {
+      final fakeLlm = _FakeLlmService(['', '']);
+      final loop = buildLoop(
+        fakeLlm,
+        l10n: lookupAppLocalizations(const Locale('es')),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.content, 'Ocurrió un error. Intente de nuevo.');
+      expect(response.error, isNotNull);
+    });
+
+    test('run: iteration cap reports non-completion, not fabricated success',
+        () async {
+      final fakeLlm = _FakeLlmService(List.generate(
+        AgentLoop.maxIterations,
+        (_) => 'TOOL_CALL: searchQuestions\nARGUMENTS: {"topic": "physics"}',
+      ));
+      final loop = buildLoop(fakeLlm);
+
+      final response = await loop.run(
+        userMessage: 'Keep searching',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.toolCalls, hasLength(AgentLoop.maxIterations));
+      expect(response.content, contains('stopped after'));
+      expect(
+        response.content,
+        isNot(contains('completed the required actions')),
+      );
+    });
+
+    test('runStream: empty completion is retried once and the retry is streamed',
+        () async {
+      final fakeLlm = _StreamingFakeLlmService(['', 'Here is the real answer.']);
+      final loop = buildLoop(fakeLlm);
+
+      final chunks = await loop
+          .runStream(
+            userMessage: 'Hello',
+            studentId: 's1',
+            systemPrompt: 'You are a tutor.',
+          )
+          .toList();
+
+      expect(chunks.join(), contains('Here is the real answer.'));
+    });
+
+    test('runStream: empty completion twice emits an error event', () async {
+      final fakeLlm = _StreamingFakeLlmService(['', '  ']);
+      final loop = buildLoop(fakeLlm);
+
+      final chunks = <String>[];
+      final completed = loop
+          .runStream(
+            userMessage: 'Hello',
+            studentId: 's1',
+            systemPrompt: 'You are a tutor.',
+          )
+          .forEach(chunks.add);
+
+      await expectLater(completed, throwsA(isA<StateError>()));
+      expect(chunks.join().trim(), isEmpty,
+          reason: 'whitespace is not an answer');
+    });
+
+    test(
+        'runStream: iteration cap reports non-completion, not fabricated success',
+        () async {
+      final fakeLlm = _StreamingFakeLlmService(List.generate(
+        AgentLoop.maxIterations,
+        (_) => 'TOOL_CALL: searchQuestions\nARGUMENTS: {"topic": "physics"}',
+      ));
+      final loop = buildLoop(fakeLlm);
+
+      final chunks = await loop
+          .runStream(
+            userMessage: 'Keep searching',
+            studentId: 's1',
+            systemPrompt: 'You are a tutor.',
+          )
+          .toList();
+
+      expect(chunks.join(), contains('stopped after'));
+      expect(
+        chunks.join(),
+        isNot(contains('completed the required actions')),
+      );
     });
   });
 

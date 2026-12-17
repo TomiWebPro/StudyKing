@@ -300,10 +300,13 @@ void main() {
         expect(tool.callCount, AgentLoop.maxIterations);
         expect(response.toolCalls.length, AgentLoop.maxIterations);
 
-        // The loop sets a default completion message when finalContent is empty.
+        // The cap means the turn did NOT complete: the loop must report that
+        // truthfully instead of claiming a completion it never observed
+        // (#1416/#397).
+        expect(response.content, contains('stopped after'));
         expect(
           response.content,
-          contains('completed the required actions'),
+          isNot(contains('completed the required actions')),
         );
       });
 
