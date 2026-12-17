@@ -261,6 +261,12 @@ class _FakeDashboardSpacedRepetitionService extends SpacedRepetitionService {
   Future<Result<int>> getSubjectDueCount(String subjectId) async {
     return Result.success(0);
   }
+
+  @override
+  Future<Result<List<Question>>> getQuestionsDueForReview(
+      {DateTime? asOf}) async {
+    return Result.success(const []);
+  }
 }
 
 class _FakeDashboardQuestionRepo extends QuestionRepository {
@@ -957,7 +963,8 @@ void main() {
     });
 
     group('data loading failure paths', () {
-      testWidgets('getAllTopicMastery failure leaves _allMastery empty', (tester) async {
+      testWidgets('getAllTopicMastery failure shows the weak-areas error card',
+          (tester) async {
         final mastery = FakeMasteryGraphService(
           failGetAllMastery: true,
           snapshot: {
@@ -979,14 +986,21 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Mastery Overview'), findsAtLeast(1));
-        expect(find.text('Weak Areas (Accuracy < 60%)'), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('dashboard-weak-areas')),
+            matching: find.text('Could not load the dashboard.'),
+          ),
+          findsOneWidget,
+        );
         expect(
           find.text('No topic data yet. Start studying to see your progress!'),
-          findsOneWidget,
+          findsNothing,
         );
       });
 
-      testWidgets('getMasterySnapshot failure defaults to zeros', (tester) async {
+      testWidgets('getMasterySnapshot failure shows the mastery error card',
+          (tester) async {
         final mastery = FakeMasteryGraphService(
           failGetSnapshot: true,
           allMastery: [
@@ -1003,8 +1017,13 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Mastery Overview'), findsAtLeast(1));
-        expect(find.text('0'), findsAtLeast(1));
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('dashboard-mastery')),
+            matching: find.text('Could not load the dashboard.'),
+          ),
+          findsOneWidget,
+        );
         expect(find.text('Topic Performance'), findsAtLeast(1));
       });
     });
