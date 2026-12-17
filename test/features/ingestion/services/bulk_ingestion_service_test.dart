@@ -234,9 +234,9 @@ class _DisposeTrackingExecutor extends IdleExecutor {
   bool disposeCalled = false;
 
   @override
-  void dispose() {
+  Future<void> dispose() async {
     disposeCalled = true;
-    super.dispose();
+    await super.dispose();
   }
 }
 

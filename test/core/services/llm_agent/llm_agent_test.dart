@@ -123,7 +123,7 @@ class FakeIdleExecutor extends IdleExecutor {
   }
 
   @override
-  void dispose() {
+  Future<void> dispose() async {
     disposed = true;
   }
 }

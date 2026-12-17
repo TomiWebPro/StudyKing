@@ -45,7 +45,6 @@ final idleExecutorProvider = Provider<IdleExecutor>((ref) {
   final initialBudget = ref.read(prepBudgetSettingsProvider);
   final executor = IdleExecutor(
     llmTaskManager: taskManager,
-    studentId: 'default',
     systemMonitor: systemMonitor,
     shouldDeferForQuietHours: initialBudget.shouldDeferForQuietHours,
     isPrepEnabledForSubject: null, // Use reactive gate instead of capture-by-construction
@@ -70,6 +69,9 @@ final idleExecutorProvider = Provider<IdleExecutor>((ref) {
     if (taskManager.onRetry == executor.retryOwnedTask) {
       taskManager.onRetry = null;
     }
+    // Cannot await inside onDispose: dispose schedules the final save on the
+    // ordered chain and returns it. Durability across process death is
+    // covered by the lifecycle-pause flush in main.dart (issue #2172).
     executor.dispose();
   });
   return executor;
