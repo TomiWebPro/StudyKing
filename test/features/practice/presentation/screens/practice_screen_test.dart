@@ -18,6 +18,7 @@ import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_screen.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
+import 'package:studyking/features/practice/presentation/widgets/spaced_repetition_sheet.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
@@ -35,6 +36,8 @@ import 'package:studyking/features/sessions/providers/session_providers.dart' sh
 import 'package:studyking/core/providers/study_progress_provider.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
+import 'package:studyking/features/practice/presentation/widgets/subject_practice_card.dart';
+import 'dart:async';
 
 const _kAddSubjectsAndQuestions = 'Add subjects and questions to start practicing';
 const _kAddSubject = 'Add Subject';
@@ -107,6 +110,36 @@ class _FakeQuestionRepository extends QuestionRepository {
   }
 }
 
+/// Question repository whose [getAll] future can be held open, so a test
+/// can double-tap a launcher while its read is in flight (#1952).
+class _GatedQuestionRepository extends _FakeQuestionRepository {
+  _GatedQuestionRepository(super.questions);
+
+  Completer<void>? gate;
+  int getAllCalls = 0;
+
+  @override
+  Future<Result<List<Question>>> getAll() async {
+    getAllCalls++;
+    final pending = gate;
+    if (pending != null) await pending.future;
+    return Result.success(_questions);
+  }
+}
+
+/// Question repository whose read fails once, then succeeds (#1809).
+class _FlakyQuestionRepository extends _FakeQuestionRepository {
+  _FlakyQuestionRepository(super.questions);
+
+  int getAllCalls = 0;
+
+  @override
+  Future<Result<List<Question>>> getAll() async {
+    if (++getAllCalls == 1) throw StateError('offline');
+    return super.getAll();
+  }
+}
+
 class _FakeSpacedRepetitionService extends SpacedRepetitionService {
   final Map<String, int> _dueCounts;
   final List<Question>? _questions;
@@ -125,6 +158,33 @@ class _FakeSpacedRepetitionService extends SpacedRepetitionService {
   Future<Result<List<Question>>> getPracticeQuestions(String subjectId) async {
     if (_questions != null) return Result.success(_questions);
     return Result.success([]);
+  }
+}
+
+class _FailingSpacedRepetitionService extends _FakeSpacedRepetitionService {
+  int practiceQuestionCalls = 0;
+
+  _FailingSpacedRepetitionService([super._dueCounts]);
+
+  @override
+  Future<Result<List<Question>>> getPracticeQuestions(String subjectId) async {
+    practiceQuestionCalls++;
+    return Result.failure('Spaced repetition box not open');
+  }
+}
+
+/// Spaced repetition service whose due-count read fails once, then
+/// succeeds (#1809).
+class _FlakyDueCountsService extends _FakeSpacedRepetitionService {
+  _FlakyDueCountsService(this._counts) : super();
+
+  final Map<String, int> _counts;
+  int dueCountCalls = 0;
+
+  @override
+  Future<Result<int>> getSubjectDueCount(String subjectId) async {
+    if (++dueCountCalls == 1) throw StateError('offline');
+    return Result.success(_counts[subjectId] ?? 0);
   }
 }
 
@@ -601,6 +661,35 @@ void main() {
         expect(find.text('Algebra'), findsWidgets);
         expect(find.text('Geometry'), findsWidgets);
       });
+
+      testWidgets('lists ingested topics that only carry a topic id', (tester) async {
+        final box = _FakeSubjectBox();
+        box.addSubject(_subject(id: '1', name: 'Math'));
+        final repo = _FakeSubjectRepository(box);
+        final now = DateTime.now();
+        final qRepo = _FakeQuestionRepository([
+          Question(
+            id: 'q1', text: 'Q1', type: QuestionType.typedAnswer,
+            subjectId: '1', topicId: 'topic-1', topic: null,
+            markscheme: null,
+            createdAt: now, updatedAt: now,
+          ),
+        ]);
+
+        await tester.pumpWidget(_buildTestApp(subjectRepo: repo, questionRepo: qRepo));
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(find.textContaining('Topic Focus'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining('Topic Focus'));
+        await tester.pumpAndSettle();
+
+        // Ingestion only sets topicId; the selector must still list it
+        // instead of claiming there are no topics (#2444).
+        expect(find.text('Select Topic'), findsOneWidget);
+        expect(find.text('topic-1'), findsWidgets);
+        expect(find.text('No topics available'), findsNothing);
+      });
     });
 
     group('weak areas', () {
@@ -715,6 +804,41 @@ void main() {
         await tester.pump(const Duration(milliseconds: 600));
 
         expect(pushCount, greaterThan(0));
+      });
+
+      // #1952: a double tap while the launch read is in flight must not
+      // stack two practice-session routes.
+      testWidgets('double-tapping a subject card pushes one practice session route',
+          (tester) async {
+        final box = _FakeSubjectBox();
+        box.addSubject(_subject(id: '1', name: 'Math'));
+        final repo = _FakeSubjectRepository(box);
+        final questionRepo = _GatedQuestionRepository([_makeQuestion()]);
+        final observer = TestNavigatorObserver();
+
+        await tester.pumpWidget(_buildTestApp(
+          subjectRepo: repo,
+          questionRepo: questionRepo,
+          navigatorObserver: observer,
+        ));
+        await tester.pumpAndSettle();
+
+        questionRepo.gate = Completer<void>();
+        final card = find.byType(SubjectPracticeCard);
+        await tester.ensureVisible(card);
+        await tester.tap(card);
+        await tester.pump();
+        await tester.tap(card);
+        await tester.pump();
+
+        questionRepo.gate!.complete();
+        questionRepo.gate = null;
+        await tester.pumpAndSettle();
+
+        final sessionPushes = observer.pushedRoutes
+            .where((route) => route.settings.name == '/practice-session');
+        expect(sessionPushes, hasLength(1));
+        expect(find.text('Practice Session'), findsOneWidget);
       });
 
       testWidgets('extra modes stack vertically on xs breakpoint', (tester) async {
@@ -1283,6 +1407,69 @@ void main() {
 
           expect(pushCount, greaterThan(0));
         });
+
+        testWidgets('SR read failure shows an error with retry, not all caught up',
+            (tester) async {
+          final box = _FakeSubjectBox();
+          box.addSubject(_subject(id: '1', name: 'Math'));
+          final repo = _FakeSubjectRepository(box);
+          final srService = _FailingSpacedRepetitionService({'1': 3});
+
+          await tester.pumpWidget(_buildTestApp(
+            subjectRepo: repo, srService: srService,
+          ));
+          await tester.pumpAndSettle();
+
+          await tester.ensureVisible(find.textContaining('Spaced Repetition'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.textContaining('Spaced Repetition'));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.descendant(
+            of: find.byType(SpacedRepetitionSheet),
+            matching: find.text('Math'),
+          ));
+          await tester.pumpAndSettle();
+
+          // A failed read is an error, never a cheerful "all caught up".
+          expect(find.textContaining('No reviews scheduled'), findsNothing);
+          expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+          expect(find.text('Retry'), findsOneWidget);
+          expect(srService.practiceQuestionCalls, 1);
+
+          await tester.tap(find.text('Retry'));
+          await tester.pumpAndSettle();
+
+          expect(srService.practiceQuestionCalls, 2);
+          expect(find.text('Retry'), findsOneWidget);
+        });
+
+        testWidgets('SR successful empty read still shows all caught up',
+            (tester) async {
+          final box = _FakeSubjectBox();
+          box.addSubject(_subject(id: '1', name: 'Math'));
+          final repo = _FakeSubjectRepository(box);
+          final srService = _FakeSpacedRepetitionService({'1': 3}, []);
+
+          await tester.pumpWidget(_buildTestApp(
+            subjectRepo: repo, srService: srService,
+          ));
+          await tester.pumpAndSettle();
+
+          await tester.ensureVisible(find.textContaining('Spaced Repetition'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.textContaining('Spaced Repetition'));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.descendant(
+            of: find.byType(SpacedRepetitionSheet),
+            matching: find.text('Math'),
+          ));
+          await tester.pumpAndSettle();
+
+          expect(find.textContaining('No reviews scheduled'), findsOneWidget);
+          expect(find.text('Retry'), findsNothing);
+        });
       });
 
       group('exam history', () {
@@ -1385,6 +1572,100 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(find.text('Question Bank'), findsWidgets);
+        });
+      });
+
+      // #1809: the due-count, question-count and activity failure flags
+      // must be cleared by a later success, otherwise pull-to-refresh
+      // keeps showing an error that no longer exists.
+      group('sticky load failure flags', () {
+        testWidgets(
+            'pull-to-refresh clears stale due/question/activity error flags',
+            (tester) async {
+          tester.view.physicalSize = const Size(1200, 800);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          final box = _FakeSubjectBox()
+            ..addSubject(_subject(id: '1', name: 'Math'));
+          final tracker = _RetryTracker(false);
+
+          await tester.pumpWidget(_buildTestApp(
+            subjectRepo: _FakeSubjectRepository(box),
+            questionRepo: _FlakyQuestionRepository([_makeQuestion()]),
+            srService: _FlakyDueCountsService({'1': 7}),
+            tracker: tracker,
+          ));
+          await tester.pumpAndSettle();
+
+          // First load failed for due counts, question count and
+          // activity: the retry banner and the activity error card are
+          // both shown.
+          expect(find.text('Could not load practice.'), findsNWidgets(2));
+
+          await tester.fling(
+            find
+                .descendant(
+                  of: find.byType(RefreshIndicator),
+                  matching: find.byType(SingleChildScrollView),
+                )
+                .first,
+            const Offset(0, 400),
+            1000,
+          );
+          await tester.pumpAndSettle();
+
+          // The successful reload cleared every flag and refreshed the
+          // values that the failures had hidden.
+          expect(find.text('Could not load practice.'), findsNothing);
+          expect(find.text('85%'), findsOneWidget);
+          expect(find.text('42 questions'), findsOneWidget);
+          expect(
+            find.descendant(
+              of: find.byType(SubjectPracticeCard),
+              matching: find.text('7 due'),
+            ),
+            findsOneWidget,
+          );
+          expect(tracker.calls, 2);
+        });
+      });
+
+      // #2104: the launchers resume after awaiting a pushed route, so
+      // the Practice screen may already be disposed when they call
+      // back into setState.
+      group('dispose during navigation', () {
+        testWidgets(
+            'closing a session after the screen was disposed raises no '
+            'setState-after-dispose', (tester) async {
+          final box = _FakeSubjectBox()
+            ..addSubject(_subject(id: '1', name: 'Math'));
+
+          await tester.pumpWidget(
+            _buildTestApp(subjectRepo: _FakeSubjectRepository(box)),
+          );
+          await tester.pumpAndSettle();
+
+          final card = find.byType(SubjectPracticeCard);
+          await tester.ensureVisible(card);
+          await tester.tap(card);
+          await tester.pumpAndSettle();
+          expect(find.text('Practice Session'), findsOneWidget);
+
+          // Dispose the Practice screen underneath the open session,
+          // then close the session: the awaited push future resumes on
+          // a disposed State.
+          final navigator =
+              tester.state<NavigatorState>(find.byType(Navigator));
+          final practiceRoute = ModalRoute.of(
+            tester.element(find.byType(PracticeScreen, skipOffstage: false)),
+          )!;
+          navigator.removeRoute(practiceRoute);
+          await tester.pump();
+          navigator.pop();
+          await tester.pumpAndSettle();
+
+          expect(tester.takeException(), isNull);
         });
       });
     });

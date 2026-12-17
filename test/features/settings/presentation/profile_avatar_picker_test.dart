@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart' show localeProvider, settingsRepositoryProvider;
+import 'package:studyking/features/settings/data/models/settings_box.dart';
+import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/settings/presentation/profile_screen.dart';
@@ -12,6 +14,16 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class _AvatarFakeSettingsRepository extends SettingsRepository {
   UserProfile? _currentProfile;
+  SettingsBox _currentSettings = SettingsBox();
+
+  @override
+  Future<Result<SettingsBox>> getSettings() async => Result.success(_currentSettings.copyWith());
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    _currentSettings = _currentSettings.copyWith(studyRemindersEnabled: update.studyRemindersEnabled);
+    return Result.success(null);
+  }
 
   @override
   Future<Result<void>> init() async => Result.success(null);

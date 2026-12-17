@@ -6,6 +6,13 @@ import 'package:studyking/core/utils/logger.dart';
 
 class MasteryStateRepository extends Repository<MasteryState> {
   MasteryStateRepository() : super(boxName: HiveBoxNames.masteryStates);
+
+  /// Single source of truth for what counts as a weak topic: accuracy
+  /// strictly below this threshold. Used by [getWeakTopics] (and, via
+  /// MasteryGraphService, Focus Mode's weak-area selection) and by
+  /// [getMasterySnapshot]'s weak-topic count, so a topic is weak
+  /// everywhere or nowhere (#1077).
+  static const double weakTopicAccuracyThreshold = 0.7;
   static final Logger _logger = const Logger('MasteryStateRepository');
 
   Future<Result<void>> init() async {
@@ -87,7 +94,7 @@ class MasteryStateRepository extends Repository<MasteryState> {
   }) async {
     try {
       final states = filterBy((s) => s.studentId, studentId)
-          .where((s) => s.accuracy < 0.7)
+          .where((s) => s.accuracy < weakTopicAccuracyThreshold)
           .where((s) => subjectId == null || s.subjectId == subjectId)
           .toList();
       states.sort((a, b) => a.accuracy.compareTo(b.accuracy));
@@ -112,8 +119,9 @@ class MasteryStateRepository extends Repository<MasteryState> {
 
       final masteredTopics =
           topicStates.where((s) => s.masteryLevel.index >= 3).length;
-      final weakTopics =
-          topicStates.where((s) => s.accuracy < 0.6).length;
+      final weakTopics = topicStates
+          .where((s) => s.accuracy < weakTopicAccuracyThreshold)
+          .length;
       final totalAttempts =
           topicStates.fold<int>(0, (sum, s) => sum + s.totalAttempts);
 

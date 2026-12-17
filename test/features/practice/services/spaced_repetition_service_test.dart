@@ -150,6 +150,13 @@ class FakeAttemptRepository extends AttemptRepository {
     return Result.success(_box.get(key));
   }
 
+  @override
+  Future<Result<List<StudentAttempt>>> getByQuestion(String questionId) async {
+    final matches =
+        _box.values.where((a) => a.questionId == questionId).toList();
+    return Result.success(matches);
+  }
+
   Map<dynamic, StudentAttempt> get _storage => _box._storage;
 }
 
@@ -400,11 +407,29 @@ void main() {
       );
     });
 
-    test('deletes the question from the repository', () async {
-      questionRepo._storage['q1'] = _makeQuestion('q1');
+    test('clears the review state but keeps the question in the bank',
+        () async {
+      questionRepo._storage['q1'] = _makeQuestion(
+        'q1',
+        nextReview: DateTime(2026, 1, 2),
+        srDataJson: '{"repetitions": 3}',
+      );
+
       final result = await service.removeDueQuestions('q1');
+
       expect(result.isSuccess, isTrue);
-      expect(questionRepo._storage.containsKey('q1'), isFalse);
+      expect(questionRepo._storage.containsKey('q1'), isTrue);
+      final kept = questionRepo._storage['q1']!;
+      expect(kept.id, 'q1');
+      expect(kept.text, 'What is 2+2?');
+      expect(kept.nextReview, isNull);
+      expect(kept.srDataJson, isNull);
+    });
+
+    test('returns notFound when the question does not exist', () async {
+      final result = await service.removeDueQuestions('missing');
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('notFound'));
     });
   });
 
@@ -433,10 +458,14 @@ void main() {
     });
 
     test(
-        'removeDueQuestions propagates a failed delete instead of masking it as success',
+        'removeDueQuestions propagates a failed save instead of masking it as success',
         () async {
       final questionRepo = _FailingWriteQuestionRepository();
-      questionRepo._storage['q1'] = _makeQuestion('q1');
+      questionRepo._storage['q1'] = _makeQuestion(
+        'q1',
+        nextReview: DateTime(2026, 1, 2),
+        srDataJson: '{"repetitions": 3}',
+      );
       final service = SpacedRepetitionService(
         questionRepo: questionRepo,
         attemptRepo: FakeAttemptRepository(),
@@ -446,8 +475,11 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(result.error, contains('not writable'));
-      // The failed delete must not have removed the question.
-      expect(questionRepo._storage.containsKey('q1'), isTrue);
+      // The failed save must not have removed the question nor cleared
+      // its review state in the stored copy.
+      final kept = questionRepo._storage['q1']!;
+      expect(kept.nextReview, DateTime(2026, 1, 2));
+      expect(kept.srDataJson, '{"repetitions": 3}');
     });
   });
 
@@ -466,8 +498,9 @@ void main() {
     });
 
     test('returns the attempt due time when the attempt exists', () async {
-      attemptRepo._storage['q1'] = StudentAttempt(
-        id: 'a1',
+      // Attempts are persisted under their attempt id, not the question id.
+      attemptRepo._storage['q1_1735689600000'] = StudentAttempt(
+        id: 'q1_1735689600000',
         studentId: 's1',
         questionId: 'q1',
         subjectId: 'math',
@@ -477,6 +510,45 @@ void main() {
       final result = await service.getQuestionDueTimes('q1');
       expect(result.isSuccess, isTrue);
       expect(result.data!, [DateTime(2026, 1, 2)]);
+    });
+
+    test('returns every due time of the question, sorted ascending', () async {
+      attemptRepo._storage['q1_2'] = StudentAttempt(
+        id: 'q1_2',
+        studentId: 's1',
+        questionId: 'q1',
+        subjectId: 'math',
+        timestamp: DateTime(2026, 1, 2),
+        lastDueDate: DateTime(2026, 1, 5),
+      );
+      attemptRepo._storage['q1_1'] = StudentAttempt(
+        id: 'q1_1',
+        studentId: 's1',
+        questionId: 'q1',
+        subjectId: 'math',
+        timestamp: DateTime(2026, 1, 1),
+        lastDueDate: DateTime(2026, 1, 3),
+      );
+      attemptRepo._storage['q1_3'] = StudentAttempt(
+        id: 'q1_3',
+        studentId: 's1',
+        questionId: 'q1',
+        subjectId: 'math',
+        timestamp: DateTime(2026, 1, 3),
+      );
+      attemptRepo._storage['q2_1'] = StudentAttempt(
+        id: 'q2_1',
+        studentId: 's1',
+        questionId: 'q2',
+        subjectId: 'math',
+        timestamp: DateTime(2026, 1, 1),
+        lastDueDate: DateTime(2026, 2, 1),
+      );
+
+      final result = await service.getQuestionDueTimes('q1');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!, [DateTime(2026, 1, 3), DateTime(2026, 1, 5)]);
     });
 
     test('returns a failure when no attempt exists', () async {
@@ -568,6 +640,50 @@ void main() {
     });
   });
 
+  group('SpacedRepetitionService.getPracticeCountsBySubject', () {
+    late FakeQuestionRepository questionRepo;
+    late SpacedRepetitionService service;
+
+    setUp(() {
+      questionRepo = FakeQuestionRepository();
+      service = SpacedRepetitionService(
+        questionRepo: questionRepo,
+        attemptRepo: FakeAttemptRepository(),
+      );
+    });
+
+    test('counts match per-subject getPracticeQuestions lengths (#2673)',
+        () async {
+      questionRepo._storage['new'] = _makeQuestion('new');
+      questionRepo._storage['due'] =
+          _makeQuestion('due', nextReview: DateTime(2020, 1, 1));
+      questionRepo._storage['future'] =
+          _makeQuestion('future', nextReview: DateTime(2099, 1, 1));
+      questionRepo._storage['phys-due'] = _makeQuestion(
+        'phys-due',
+        subjectId: 'physics',
+        nextReview: DateTime(2020, 1, 1),
+      );
+
+      final grouped =
+          await service.getPracticeCountsBySubject(['math', 'physics', 'empty']);
+      final mathCount = (await service.getPracticeQuestions('math'))
+          .data!
+          .length;
+      final physicsCount = (await service.getPracticeQuestions('physics'))
+          .data!
+          .length;
+
+      expect(grouped.isSuccess, isTrue);
+      expect(grouped.data, {
+        'math': mathCount,
+        'physics': physicsCount,
+        'empty': 0,
+      });
+      expect(grouped.data!['math'], 2);
+    });
+  });
+
   group('SpacedRepetitionService closed-box guard', () {
     late SpacedRepetitionService service;
 
@@ -602,6 +718,13 @@ void main() {
     test('getSubjectDueCount returns typed boxClosed instead of StateError',
         () async {
       final result = await service.getSubjectDueCount('math');
+      expect(result.isFailure, isTrue);
+      expect(result.error, SpacedRepetitionErrorCode.boxClosed.name);
+    });
+
+    test('getPracticeCountsBySubject returns typed boxClosed (#2673)',
+        () async {
+      final result = await service.getPracticeCountsBySubject(['math']);
       expect(result.isFailure, isTrue);
       expect(result.error, SpacedRepetitionErrorCode.boxClosed.name);
     });

@@ -145,12 +145,10 @@ class SourceRepository extends Repository<Source> {
       }
       // Sources persisted before the effective chunks were written back
       // (#827) may carry an empty chunk index while their extractedText is
-      // complete. Fall back to searching that text as a single chunk so
-      // such sources stay findable instead of silently invisible.
-      var chunks = SourceChunk.parse(source.chunks);
-      if (chunks.isEmpty && source.extractedText.isNotEmpty) {
-        chunks = [SourceChunk(chunkIndex: 0, text: source.extractedText)];
-      }
+      // complete. `parseWithFallback` searches that text as a single chunk
+      // so such sources stay findable instead of silently invisible (#2026).
+      final chunks =
+          SourceChunk.parseWithFallback(source.chunks, source.extractedText);
       for (final chunk in chunks) {
         final text = chunk.text;
         if (text.normalized.contains(normalizedQuery)) {

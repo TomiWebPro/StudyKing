@@ -381,7 +381,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     _ref?.invalidate(planProgressProvider);
   }
 
-  Future<void> createRoadmap({
+  /// Creates a roadmap and reports the outcome to the caller.
+  ///
+  /// Returns the service's [Result] so the caller can tell a created roadmap
+  /// from a failed one; the notifier state is still updated for the planner UI.
+  Future<Result<RoadmapModel?>> createRoadmap({
     required String goal,
     required int days,
     required AppLocalizations l10n,
@@ -401,9 +405,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       } else if (roadmapResult.isFailure) {
         state = state.copyWith(error: l10n.failedToCreateRoadmap);
       }
+      return roadmapResult;
     } catch (e) {
       _logger.w('Failed to create roadmap', e);
       state = state.copyWith(error: l10n.failedToCreateRoadmap);
+      return Result.failure(e.toString());
     }
   }
 
@@ -566,6 +572,16 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         startTime: scheduledTime,
         durationMinutes: durationMinutes,
       );
+      if (hasConflictResult.isFailure) {
+        // Fail closed (#2033/#2048): an unreadable schedule is not a free
+        // slot — refuse to book and surface an error.
+        _logger.w(
+          'Failed to check scheduling conflict before booking',
+          hasConflictResult.error,
+        );
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
+        return false;
+      }
       if (hasConflictResult.data ?? false) {
         state = state.copyWith(error: l10n.timeConflict);
         return false;
@@ -631,7 +647,12 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 
   Future<void> redistributeWorkload(int missedMinutes, AppLocalizations l10n, {String strategy = 'days:3'}) async {
     try {
-      await _service.planService.redistributeMissedWorkloadForStudent(_service.studentId, missedMinutes, strategy: strategy);
+      final result = await _service.planService.redistributeMissedWorkloadForStudent(_service.studentId, missedMinutes, strategy: strategy);
+      if (result.isFailure) {
+        _logger.w('Failed to redistribute workload', result.error);
+        state = state.copyWith(error: l10n.failedToRedistributeWorkload);
+        return;
+      }
       await loadExistingPlan();
       state = state.copyWith(
         successMessage: l10n.missedWorkloadRedistributed,

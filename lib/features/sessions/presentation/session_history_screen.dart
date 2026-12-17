@@ -151,6 +151,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
   Future<void> _handleExport(String format) async {
     final l10n = AppLocalizations.of(context)!;
     final sessions = _filteredSessions;
+    final shareOrigin = _sharePositionOrigin();
 
     // Only the session-list formats need sessions. The comprehensive
     // formats export attempts/mastery/badges and never read this list,
@@ -169,7 +170,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       final filename = 'session_history_${DateTime.now().millisecondsSinceEpoch}';
       switch (format) {
         case 'csv':
-          final csvResult = await SessionExportService.shareCSV(sessions, filename, l10n: l10n);
+          final csvResult = await SessionExportService.shareCSV(sessions, filename, l10n: l10n, sharePositionOrigin: shareOrigin);
           if (mounted) {
             if (csvResult.isSuccess) {
               ScaffoldMessenger.of(context).showSnackBar(
@@ -183,7 +184,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
           }
         case 'pdf':
           final subjectNames = await _loadSubjectNames(sessions);
-          final pdfResult = await SessionExportService.sharePDF(sessions, filename, l10n, subjectNames: subjectNames);
+          final pdfResult = await SessionExportService.sharePDF(sessions, filename, l10n, subjectNames: subjectNames, sharePositionOrigin: shareOrigin);
           if (mounted) {
             if (pdfResult.isSuccess) {
               ScaffoldMessenger.of(context).showSnackBar(
@@ -196,7 +197,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
             }
           }
         case 'json':
-          final jsonResult = await SessionExportService.shareJSON(sessions, filename, l10n: l10n);
+          final jsonResult = await SessionExportService.shareJSON(sessions, filename, l10n: l10n, sharePositionOrigin: shareOrigin);
           if (mounted) {
             if (jsonResult.isSuccess) {
               ScaffoldMessenger.of(context).showSnackBar(
@@ -233,11 +234,11 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
             final compFilename = 'comprehensive_report_${DateTime.now().millisecondsSinceEpoch}';
             final compResult = switch (format) {
               'comprehensive' =>
-                await exportService.shareComprehensiveCSV(studentId, compFilename, l10n),
+                await exportService.shareComprehensiveCSV(studentId, compFilename, l10n, sharePositionOrigin: shareOrigin),
               'comprehensive_pdf' =>
-                await exportService.shareComprehensivePDF(studentId, compFilename, l10n),
+                await exportService.shareComprehensivePDF(studentId, compFilename, l10n, sharePositionOrigin: shareOrigin),
               'comprehensive_json' =>
-                await exportService.shareComprehensiveJSON(studentId, compFilename, l10n),
+                await exportService.shareComprehensiveJSON(studentId, compFilename, l10n, sharePositionOrigin: shareOrigin),
               _ => Result<void>.failure('Unsupported export format'),
             };
             if (mounted) {
@@ -261,6 +262,16 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
         );
       }
     }
+  }
+
+  /// Anchor for the iPad share popover: the screen's global rect, or null
+  /// so the export services fall back to the screen center (#2205).
+  Rect? _sharePositionOrigin() {
+    final box = context.findRenderObject();
+    if (box is RenderBox && box.hasSize) {
+      return box.localToGlobal(Offset.zero) & box.size;
+    }
+    return null;
   }
 
   void _showExportSheet(AppLocalizations l10n, ThemeData theme) {
@@ -318,8 +329,27 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     );
   }
 
+  /// True while a session's timer is plausibly still running app-wide.
+  ///
+  /// Such a row must not be deleted: deleting only removes the Hive entry,
+  /// while the live timer later re-saves the same id when it completes,
+  /// resurrecting the record as a completed session (#2657). The stale
+  /// path ([_isStale]) is different: there the timer would already have
+  /// auto-completed, so dismissal is safe.
+  bool _isRunningLive(Session session) =>
+      session.status == SessionStatus.inProgress &&
+      session.endTime == null &&
+      !session.completed &&
+      !_isStale(session);
+
   Future<bool> _deleteSession(Session session) async {
     final l10n = AppLocalizations.of(context)!;
+    if (_isRunningLive(session)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.sessionRunningCannotDelete)),
+      );
+      return false;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -800,15 +830,27 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Semantics(
-                      label: l10n.deleteSession,
-                      button: true,
-                      child: IconButton(
-                        icon: Icon(Icons.delete_outline, color: theme.colorScheme.error),
-                        tooltip: l10n.deleteSession,
-                        onPressed: () => _deleteSession(session),
+                    if (_isRunningLive(session))
+                      // The timer is still running: deleting the row would
+                      // be resurrected by its completion write (#2657), so
+                      // no destructive action is offered while it is live.
+                      Semantics(
+                        label: l10n.inProgress,
+                        child: Icon(
+                          Icons.timer_outlined,
+                          color: theme.colorScheme.primary,
+                        ),
+                      )
+                    else
+                      Semantics(
+                        label: l10n.deleteSession,
+                        button: true,
+                        child: IconButton(
+                          icon: Icon(Icons.delete_outline, color: theme.colorScheme.error),
+                          tooltip: l10n.deleteSession,
+                          onPressed: () => _deleteSession(session),
+                        ),
                       ),
-                    ),
                   ],
                 ],
               ),

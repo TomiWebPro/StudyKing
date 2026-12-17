@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show Rect;
 
 import 'package:meta/meta.dart' show visibleForTesting;
 
@@ -16,6 +17,9 @@ import '../../../core/utils/number_format_utils.dart';
 import 'package:intl/intl.dart';
 
 import '../../../l10n/generated/app_localizations.dart';
+import '../../../core/utils/csv_encoding.dart';
+import '../../../core/utils/pdf_fonts.dart';
+import '../../../core/utils/share_origin.dart';
 import '../../../core/utils/study_utils.dart';
 import '../../../core/utils/logger.dart';
 
@@ -80,7 +84,7 @@ class SessionExportService {
     AppLocalizations l10n, {
     Map<String, String> subjectNames = const {},
   }) async {
-    final pdf = pw.Document();
+    final pdf = pw.Document(theme: await PdfFonts.theme());
 
     pdf.addPage(
       pw.MultiPage(
@@ -193,6 +197,12 @@ class SessionExportService {
     return l10n.durationSeconds(seconds);
   }
 
+  /// The bytes every CSV consumer receives: the written file and the web
+  /// share both carry a UTF-8 BOM so Excel detects the encoding (#2406).
+  @visibleForTesting
+  static Uint8List sessionsCsvBytes(List<Session> sessions) =>
+      csvBytes(sessionsToCSV(sessions));
+
   @visibleForTesting
   static Future<Result<File>> writeCSVFile(
     List<Session> sessions,
@@ -203,10 +213,9 @@ class SessionExportService {
       return Result.failure('File operations are not supported on web');
     }
     try {
-      final csv = sessionsToCSV(sessions);
       final dir = directory ?? await getTemporaryDirectory();
       final file = File('${dir.path}/$filename.csv');
-      await file.writeAsString(csv);
+      await file.writeAsBytes(sessionsCsvBytes(sessions));
       return Result.success(file);
     } catch (e) {
       _logger.w('Failed to write CSV file', e);
@@ -262,17 +271,19 @@ class SessionExportService {
     List<Session> sessions,
     String filename, {
     required AppLocalizations l10n,
+    Rect? sharePositionOrigin,
     @visibleForTesting Directory? directory,
   }) async {
+    final origin = sharePositionOrigin ?? defaultSharePositionOrigin();
     if (kIsWeb) {
       try {
-        final csv = sessionsToCSV(sessions);
         await SharePlus.instance.share(
           ShareParams(
             files: [
-              XFile.fromData(Uint8List.fromList(utf8.encode(csv)), name: '$filename.csv', mimeType: 'text/csv'),
+              XFile.fromData(sessionsCsvBytes(sessions), name: '$filename.csv', mimeType: 'text/csv'),
             ],
             text: l10n.shareSessionsText,
+            sharePositionOrigin: origin,
           ),
         );
         return Result.success(null);
@@ -287,7 +298,11 @@ class SessionExportService {
     }
     try {
       await SharePlus.instance.share(
-        ShareParams(files: [XFile(writeResult.data!.path)], text: l10n.shareSessionsText),
+        ShareParams(
+          files: [XFile(writeResult.data!.path)],
+          text: l10n.shareSessionsText,
+          sharePositionOrigin: origin,
+        ),
       );
       return Result.success(null);
     } catch (e) {
@@ -300,8 +315,10 @@ class SessionExportService {
     List<Session> sessions,
     String filename, {
     required AppLocalizations l10n,
+    Rect? sharePositionOrigin,
     @visibleForTesting Directory? directory,
   }) async {
+    final origin = sharePositionOrigin ?? defaultSharePositionOrigin();
     if (kIsWeb) {
       try {
         final json = jsonEncode(sessionsToJSON(sessions));
@@ -315,6 +332,7 @@ class SessionExportService {
               ),
             ],
             text: l10n.shareSessionsText,
+            sharePositionOrigin: origin,
           ),
         );
         return Result.success(null);
@@ -329,7 +347,11 @@ class SessionExportService {
     }
     try {
       await SharePlus.instance.share(
-        ShareParams(files: [XFile(writeResult.data!.path)], text: l10n.shareSessionsText),
+        ShareParams(
+          files: [XFile(writeResult.data!.path)],
+          text: l10n.shareSessionsText,
+          sharePositionOrigin: origin,
+        ),
       );
       return Result.success(null);
     } catch (e) {
@@ -344,8 +366,10 @@ class SessionExportService {
     AppLocalizations l10n, {
     Map<String, String> subjectNames = const {},
     AppLocalizations? shareL10n,
+    Rect? sharePositionOrigin,
     @visibleForTesting Directory? directory,
   }) async {
+    final origin = sharePositionOrigin ?? defaultSharePositionOrigin();
     if (kIsWeb) {
       try {
         final pdfBytes = await sessionsToPDF(sessions, l10n, subjectNames: subjectNames);
@@ -359,6 +383,7 @@ class SessionExportService {
               ),
             ],
             text: shareL10n?.shareSessionsText ?? l10n.shareSessionsText,
+            sharePositionOrigin: origin,
           ),
         );
         return Result.success(null);
@@ -376,6 +401,7 @@ class SessionExportService {
         ShareParams(
           files: [XFile(writeResult.data!.path)],
           text: shareL10n?.shareSessionsText ?? l10n.shareSessionsText,
+          sharePositionOrigin: origin,
         ),
       );
       return Result.success(null);

@@ -422,6 +422,33 @@ void main() {
         expect(result.extractionMethod, 'youtube_no_transcript');
       });
 
+      test('detects mixed-case YouTube hosts without LLM', () async {
+        final result = await extractor.transcribeVideo(
+          rawContent: 'https://www.YouTube.com/watch?v=abc123',
+          sourceUrl: null,
+        );
+        expect(result.text, '');
+        expect(result.extractionMethod, 'youtube_no_transcript');
+      });
+
+      test('detects youtube-nocookie.com URLs without LLM', () async {
+        final result = await extractor.transcribeVideo(
+          rawContent: 'https://www.youtube-nocookie.com/watch?v=abc123',
+          sourceUrl: null,
+        );
+        expect(result.text, '');
+        expect(result.extractionMethod, 'youtube_no_transcript');
+      });
+
+      test('does not treat a lookalike host as YouTube', () async {
+        final result = await extractor.transcribeVideo(
+          rawContent: 'https://youtube.com.evil.example/watch?v=abc123',
+          sourceUrl: null,
+        );
+        expect(result.text, '');
+        expect(result.extractionMethod, 'video_url_no_llm');
+      });
+
       test('returns empty for regular http URL without LLM', () async {
         final result = await extractor.transcribeVideo(
           rawContent: 'https://example.com/video.mp4',
@@ -721,6 +748,39 @@ void main() {
       });
     });
 
+    group('YouTube fetches with stalled HTTP responses', () {
+      test('stalled transcript/page GETs time out instead of hanging forever',
+          () async {
+        // Every GET stalls for 500ms; a 50ms HTTP timeout must cut each one
+        // short and converge to the explicit no-transcript error.
+        final mockClient = _MockHttpClient((_) async {
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          return http.Response('', 404);
+        });
+
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          httpClient: mockClient,
+          httpTimeout: const Duration(milliseconds: 50),
+        );
+        addTearDown(extractor.dispose);
+
+        final stopwatch = Stopwatch()..start();
+        final result = await extractor.transcribeVideo(
+          rawContent: 'https://youtube.com/watch?v=abc123',
+          sourceUrl: null,
+        );
+        stopwatch.stop();
+
+        expect(result.text, '');
+        expect(result.extractionMethod, 'youtube_no_transcript');
+        expect(result.errorMessage, isNotNull);
+        // Three bounded GETs at 50ms each — far under the 3x500ms stall.
+        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 2)));
+      });
+    });
+
     group('transcribeVideo with raw content and LLM', () {
       test('transcribes raw content via LLM when length > 20', () async {
         final llm = _FakeLlmService(
@@ -829,6 +889,65 @@ void main() {
         expect(result.text, '');
         expect(result.extractionMethod, 'youtube_no_transcript');
         expect(result.errorMessage, isNotNull);
+        extractor.dispose();
+      });
+
+      test('extracts video ID from a mixed-case host URL', () async {
+        final requested = <Uri>[];
+        final mockClient = _MockHttpClient((Uri url) async {
+          requested.add(url);
+          if (url.toString().contains('youtubetranscript.com')) {
+            return http.Response(
+              jsonEncode([
+                {'text': 'mixed-case transcript', 'start': 0.0, 'duration': 1.0},
+              ]),
+              200,
+            );
+          }
+          return http.Response('', 404);
+        });
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          httpClient: mockClient,
+          localeName: 'en',
+        );
+        final result = await extractor.transcribeVideo(
+          rawContent: 'https://www.YouTube.COM/watch?v=dQw4w9WgXcQ',
+          sourceUrl: null,
+        );
+        expect(result.text, 'mixed-case transcript');
+        expect(result.extractionMethod, 'youtube_transcript_fetched');
+        // The extracted ID (not a null/invalid one) reached the transcript API.
+        expect(
+          requested.any((uri) => uri.toString().contains('dQw4w9WgXcQ')),
+          isTrue,
+        );
+        extractor.dispose();
+      });
+
+      test('extracts video ID from a youtube-nocookie.com URL', () async {
+        final mockClient = _MockHttpClient((Uri url) async {
+          if (url.toString().contains('youtubetranscript.com')) {
+            return http.Response(
+              jsonEncode([
+                {'text': 'nocookie transcript', 'start': 0.0, 'duration': 1.0},
+              ]),
+              200,
+            );
+          }
+          return http.Response('', 404);
+        });
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          httpClient: mockClient,
+          localeName: 'en',
+        );
+        final result = await extractor.transcribeVideo(
+          rawContent: 'https://www.youtube-nocookie.com/watch?v=dQw4w9WgXcQ',
+          sourceUrl: null,
+        );
+        expect(result.text, 'nocookie transcript');
+        expect(result.extractionMethod, 'youtube_transcript_fetched');
         extractor.dispose();
       });
     });
@@ -972,6 +1091,90 @@ void main() {
         } finally {
           dir.deleteSync(recursive: true);
         }
+      });
+
+      test('preserves ASR error instead of masking it behind LLM fallback',
+          () async {
+        final dir = Directory.systemTemp.createTempSync('asr_error_test_');
+        addTearDown(() => dir.delete(recursive: true));
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        var asrCalls = 0;
+        var chatCalls = 0;
+        final llm = _FakeLlmService(
+          onChat: () async {
+            chatCalls++;
+            return Result.success('llm fallback text');
+          },
+        );
+
+        final extractor = TranscriptionExtractor(
+          llmService: llm,
+          modelId: 'test-model',
+          localeName: 'en',
+          asrEngine: _FakeAsrEngine(
+            isAvailable: true,
+            onTranscribeFile: (_) async {
+              asrCalls++;
+              return const TranscriptionResult(
+                text: '',
+                extractionMethod: 'whisper_api_error',
+                errorMessage: 'Whisper API error: 429',
+              );
+            },
+          ),
+        );
+        addTearDown(extractor.dispose);
+
+        final result = await extractor.transcribeAudio(
+          rawContent: 'file://${file.path}',
+          sourceUrl: null,
+        );
+
+        // The ASR failure is returned verbatim: exactly one ASR call, and
+        // the LLM is never consulted to mask it as an empty result.
+        expect(result.text, '');
+        expect(result.isError, isTrue);
+        expect(result.extractionMethod, 'whisper_api_error');
+        expect(result.errorMessage, contains('429'));
+        expect(asrCalls, 1);
+        expect(chatCalls, 0);
+      });
+
+      test('transcribeFileWithLlm never touches the ASR engine', () async {
+        final dir = Directory.systemTemp.createTempSync('asr_skip_test_');
+        addTearDown(() => dir.delete(recursive: true));
+        final file = File('${dir.path}/test.mp3');
+        await file.writeAsBytes([0xFF, 0xFB, 0x90]);
+
+        var asrCalls = 0;
+        final llm = _FakeLlmService(
+          onChat: () async => Result.success('direct llm text'),
+        );
+
+        final extractor = TranscriptionExtractor(
+          llmService: llm,
+          modelId: 'test-model',
+          localeName: 'en',
+          asrEngine: _FakeAsrEngine(
+            isAvailable: true,
+            onTranscribeFile: (_) async {
+              asrCalls++;
+              return const TranscriptionResult(
+                text: 'asr text',
+                extractionMethod: 'whisper_api',
+              );
+            },
+          ),
+        );
+        addTearDown(extractor.dispose);
+
+        final result = await extractor.transcribeFileWithLlm(file.path);
+
+        expect(result.text, 'direct llm text');
+        expect(result.extractionMethod, 'transcribed_llm');
+        expect(asrCalls, 0);
       });
 
       test('skips ASR engine when not available', () async {
