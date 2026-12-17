@@ -220,6 +220,9 @@ class ChunkedContentProcessor {
     if (possibleTopics.isEmpty) return ClassificationResult(topicId: '', confidence: 0);
 
     final votes = <String, int>{};
+    // Keep every chunk's own answer (#2232): the majority winner is only the
+    // source-level topic, not what each chunk was actually classified as.
+    final chunkTopics = List<String>.filled(chunks.length, '');
     final l10n = lookupAppLocalizations(Locale(_localeName));
 
     for (var i = 0; i < chunks.length; i += _parallelBatchSize) {
@@ -236,7 +239,9 @@ class ChunkedContentProcessor {
         )),
       );
 
-      for (final result in results) {
+      for (var j = 0; j < results.length; j++) {
+        final result = results[j];
+        chunkTopics[i + j] = result;
         if (result.isNotEmpty) {
           votes[result] = (votes[result] ?? 0) + 1;
         }
@@ -247,7 +252,13 @@ class ChunkedContentProcessor {
       }
     }
 
-    if (votes.isEmpty) return ClassificationResult(topicId: '', confidence: 0);
+    if (votes.isEmpty) {
+      return ClassificationResult(
+        topicId: '',
+        confidence: 0,
+        chunkTopics: chunkTopics,
+      );
+    }
 
     // Deterministic winner: most votes first, ties break on the topic
     // name (Dart's sort is not stable, so insertion order must not win).
@@ -267,6 +278,7 @@ class ChunkedContentProcessor {
     return ClassificationResult(
       topicId: winningTopic,
       confidence: confidence,
+      chunkTopics: chunkTopics,
     );
   }
 
@@ -546,9 +558,17 @@ class ClassificationResult {
   final String topicId;
   final double confidence;
 
+  /// Per-chunk winning topic titles, indexed by position in the classified
+  /// chunk list (empty string when a chunk could not be classified).
+  /// [topicId] is the majority winner used for the source; this keeps each
+  /// chunk's own answer so a mixed document's questions can be tagged with
+  /// their chunk's topic instead of all collapsing to the winner (#2232).
+  final List<String> chunkTopics;
+
   ClassificationResult({
     required this.topicId,
     required this.confidence,
+    this.chunkTopics = const [],
   });
 }
 

@@ -288,6 +288,39 @@ class PartialFailureChunkedProcessor extends FakeChunkedContentProcessor {
   }
 }
 
+/// Variant of [FakeChunkedContentProcessor] modelling a mixed two-topic
+/// document: chunk 0 is classified Biology, chunk 1 Chemistry, and each
+/// chunk yields one question (#2232).
+class MixedTopicChunkedProcessor extends FakeChunkedContentProcessor {
+  MixedTopicChunkedProcessor()
+      : super(ClassificationResult(
+          topicId: 'Biology',
+          confidence: 0.6,
+          chunkTopics: const ['Biology', 'Chemistry'],
+        ));
+
+  @override
+  Future<List<ChunkQuestionResult>> generateQuestionsFromChunks({
+    required List<SourceChunk> chunks,
+    required String modelId,
+    required QuestionParser questionParser,
+  }) async {
+    return [
+      for (final chunk in chunks)
+        ChunkQuestionResult(
+          chunkIndex: chunk.chunkIndex,
+          questionData: {
+            'text': 'Question from chunk ${chunk.chunkIndex}',
+            'type': 'singleChoice',
+            'correctAnswer': 'a',
+            'options': ['a', 'b'],
+            'explanation': 'explanation ${chunk.chunkIndex}',
+          },
+        ),
+    ];
+  }
+}
+
 /// Variant whose classification always fails (counting every chunk) and
 /// whose consolidated summary fails too unless [summarySucceeds], so the
 /// pipeline's total/partial LLM-failure gate can be exercised (#681).
@@ -386,6 +419,18 @@ class FailCompletedSaveSourceRepository extends FakeSourceRepository {
   Future<Result<void>> save(String key, Source item) async {
     if (item.processingStatus == ProcessingStatus.completed.name) {
       return Result.failure('simulated final save failure');
+    }
+    return super.save(key, item);
+  }
+}
+
+/// Fails only the save that records generated question ids on the source,
+/// i.e. the post-generation save (#2231); every other stage save succeeds.
+class FailQuestionIdsSaveSourceRepository extends FakeSourceRepository {
+  @override
+  Future<Result<void>> save(String key, Source item) async {
+    if (item.generatedQuestionIds.isNotEmpty) {
+      return Result.failure('simulated question-ids save failure');
     }
     return super.save(key, item);
   }
@@ -691,6 +736,27 @@ class CountingQuestionRepository extends FakeQuestionRepository {
   Future<Result<void>> create(Question question) async {
     createdQuestions.add(question);
     return super.create(question);
+  }
+}
+
+/// QuestionRepository that tracks the persisted bank and records deletes so
+/// tests can assert rollback after a failed post-generation source save
+/// (#2231).
+class BankTrackingQuestionRepository extends FakeQuestionRepository {
+  final Set<String> bank = {};
+  final List<String> deletedKeys = [];
+
+  @override
+  Future<Result<void>> create(Question question) async {
+    bank.add(question.id);
+    return super.create(question);
+  }
+
+  @override
+  Future<Result<void>> delete(String key) async {
+    deletedKeys.add(key);
+    bank.remove(key);
+    return super.delete(key);
   }
 }
 
@@ -1811,6 +1877,49 @@ void main() {
       expect(meta['failedQuestionSaveCount'], 1);
     });
 
+    test(
+        'post-generation source save failure rolls back the unlinked question bank (#2231)',
+        () async {
+      final sourceRepo = FailQuestionIdsSaveSourceRepository();
+      final questionRepo = BankTrackingQuestionRepository();
+      final pipeline = ContentPipeline(
+        llmService: FakeLlmService(_questionBankJson(2)),
+        sourceRepository: sourceRepo,
+        topicRepository: FakeTopicRepository([]),
+        questionRepository: questionRepo,
+        documentExtractor: FakeDocumentExtractor(ExtractionResult(
+          text: 'extracted text',
+          extractionMethod: 'pdf_text_direct',
+        )),
+        webScraper: webScraper(),
+        chunkedProcessor: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        transcriptionModelId: 'm',
+        localeName: 'en',
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        generateQuestions: true,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'simulated question-ids save failure');
+      // The source never recorded the ids, so the just-created questions
+      // must not survive in the bank as unlinked duplicates for the next run.
+      expect(questionRepo.bank, isEmpty);
+      expect(questionRepo.deletedKeys, hasLength(2));
+      final stored = sourceRepo.getStored(sourceRepo.lastCreatedId!)!;
+      expect(stored.generatedQuestionIds, isEmpty);
+    });
+
     test('re-split chunks are persisted exactly as processed (#827)', () async {
       final sourceRepo = FakeSourceRepository();
       final giantText = 'g' * (ChunkedContentProcessor.maxCharsPerChunk * 2);
@@ -2043,6 +2152,53 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       expect(result.data!.topicId, 'topic-bio');
+    });
+
+    test('mixed-topic document tags each question with its chunk topic '
+        '(#2232)', () async {
+      final questionRepo = CountingQuestionRepository();
+      final pipeline = buildPipeline(
+        docExtractor: FakeDocumentExtractor(
+          ExtractionResult(
+            text: 'extracted text',
+            extractionMethod: 'pdf_text_direct',
+            chunks: twoChunks(),
+          ),
+        ),
+        chunked: MixedTopicChunkedProcessor(),
+        sourceRepo: FakeSourceRepository(),
+        topicRepo: FakeTopicRepository([
+          topic('topic-bio', 'Biology'),
+          topic('topic-chem', 'Chemistry'),
+        ]),
+        questionRepository: questionRepo,
+        webScraper: FakeWebScraper(
+          Result.success(
+            ScrapedPage(content: '', metadata: const PageMetadata()),
+          ),
+        ),
+      );
+
+      final result = await pipeline.processFullPipeline(
+        title: 'T',
+        content: 'some content',
+        type: SourceType.pdf,
+        studentId: 's1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        possibleTopics: ['Biology', 'Chemistry'],
+        generateQuestions: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      // Source keeps the majority winner...
+      expect(result.data!.topicId, 'topic-bio');
+      // ...but every question carries its own chunk's topic instead of all
+      // collapsing to the winner.
+      expect(questionRepo.createdQuestions, hasLength(2));
+      expect(questionRepo.createdQuestions[0].topicId, 'topic-bio');
+      expect(questionRepo.createdQuestions[1].topicId, 'topic-chem');
     });
 
     test('single-chunk classification resolves the exact topic, not the '

@@ -22,6 +22,56 @@ import 'package:studyking/features/ingestion/services/content_pipeline.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class UploadScreen extends ConsumerStatefulWidget {
+  /// Extensions the ingestion picker offers. Must stay in sync with the
+  /// extractors in `DocumentExtractor` (`_extractFromZip` / `_extractRtf`) and
+  /// the supported-file-types table in `docs/features/ingestion.md` (#2157).
+  static const List<String> supportedFileExtensions = [
+    'pdf', 'txt', 'md', 'jpg', 'jpeg', 'png', 'docx', 'epub',
+    'xlsx', 'pptx', 'odt', 'rtf',
+    'mp3', 'mp4', 'wav', 'm4a', 'ogg', 'webm',
+  ];
+
+  /// Extensions extracted by the office-document extractors. They must route
+  /// to [SourceType.document] so the document path (not the plain-text path)
+  /// runs their ZIP/RTF parsing (#2157).
+  static const List<String> documentFileExtensions = [
+    'docx', 'epub', 'md', 'xlsx', 'pptx', 'odt', 'rtf',
+  ];
+
+  /// Maps a picked file name (or pasted content) to the [SourceType] that
+  /// selects its extractor. Office/text formats supported by
+  /// [DocumentExtractor] must route to [SourceType.document] (#2157).
+  static SourceType inferSourceType(String name) {
+    final lower = name.normalized;
+    if (lower.contains('youtube.com') || lower.contains('youtu.be')) {
+      return SourceType.video;
+    }
+    final ext = name.split('.').last.normalized;
+    if (documentFileExtensions.contains(ext)) {
+      return SourceType.document;
+    }
+    switch (ext) {
+      case 'pdf':
+        return SourceType.pdf;
+      case 'jpg':
+      case 'jpeg':
+      case 'png':
+        return SourceType.image;
+      case 'mp3':
+      case 'wav':
+      case 'm4a':
+      case 'ogg':
+        return SourceType.audio;
+      case 'mp4':
+      case 'webm':
+        return SourceType.video;
+      case 'txt':
+        return SourceType.externalResource;
+      default:
+        return SourceType.externalResource;
+    }
+  }
+
   final String? preselectedSubjectId;
   final ContentPipeline? pipeline;
   final BulkIngestionService? bulkIngestionService;
@@ -175,10 +225,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     try {
       final result = await FilePicker.pickFiles(
         type: FileType.custom,
-        allowedExtensions: [
-          'pdf', 'txt', 'md', 'jpg', 'jpeg', 'png', 'docx', 'epub',
-          'mp3', 'mp4', 'wav', 'm4a', 'ogg', 'webm',
-        ],
+        allowedExtensions: UploadScreen.supportedFileExtensions,
         withData: false,
         allowMultiple: true,
       );
@@ -321,7 +368,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     final files = _selectedFiles.map((f) {
       final fileName = f.name;
       final sourceType =
-          _isSyllabus ? SourceType.syllabus : _inferSourceType(fileName);
+          _isSyllabus ? SourceType.syllabus : UploadScreen.inferSourceType(fileName);
       return BulkUploadFile(
         filePath: f.path,
         fileName: fileName,
@@ -475,9 +522,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       final l10n = AppLocalizations.of(context)!;
       final pipeline = _getPipeline();
       final inferredType = _useFilePicker && _selectedFiles.isNotEmpty
-          ? _inferSourceType(_selectedFiles.first.name)
+          ? UploadScreen.inferSourceType(_selectedFiles.first.name)
           : _useUrlInput
-              ? _inferSourceType(content)
+              ? UploadScreen.inferSourceType(content)
               : SourceType.externalResource;
       final sourceType = _isSyllabus ? SourceType.syllabus : inferredType;
 
@@ -707,38 +754,6 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         _processingStage = null;
         _processingStageDescription = '';
       });
-    }
-  }
-
-  SourceType _inferSourceType(String name) {
-    final lower = name.normalized;
-    if (lower.contains('youtube.com') || lower.contains('youtu.be')) {
-      return SourceType.video;
-    }
-    final ext = name.split('.').last.normalized;
-    switch (ext) {
-      case 'pdf':
-        return SourceType.pdf;
-      case 'docx':
-      case 'epub':
-      case 'md':
-        return SourceType.document;
-      case 'jpg':
-      case 'jpeg':
-      case 'png':
-        return SourceType.image;
-      case 'mp3':
-      case 'wav':
-      case 'm4a':
-      case 'ogg':
-        return SourceType.audio;
-      case 'mp4':
-      case 'webm':
-        return SourceType.video;
-      case 'txt':
-        return SourceType.externalResource;
-      default:
-        return SourceType.externalResource;
     }
   }
 
