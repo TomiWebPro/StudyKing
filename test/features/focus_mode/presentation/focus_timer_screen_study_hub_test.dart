@@ -191,10 +191,18 @@ class _MutableMasteryGraphService extends MasteryGraphService {
 
 class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   bool recordActivityCalled = false;
+  int recordActivityCalls = 0;
+  int? lastActualMinutes;
+  int? lastActualQuestions;
+  String? lastStudentId;
 
   @override
   Future<Result<void>> recordActivity({required String studentId, required int actualMinutes, int actualQuestions = 0, String? planId}) async {
     recordActivityCalled = true;
+    recordActivityCalls++;
+    lastStudentId = studentId;
+    lastActualMinutes = actualMinutes;
+    lastActualQuestions = actualQuestions;
     return Result.success(null);
   }
 }
@@ -1239,6 +1247,37 @@ void main() {
       // per-topic ids the breakdown was built from.
       expect(session.subjectIds, ['s1']);
       expect(session.subjectIds, isNot(contains('t1')));
+    });
+
+    testWidgets('inline practice completion records plan activity once with answered count (#2158)',
+        (tester) async {
+      final orchestrator = _FakePlanAdherenceOrchestrator();
+      await pumpScreen(tester, _buildApp(
+        child: const FocusTimerScreen(),
+        subjectRepo: _FakeSubjectRepository([Subject(id: 's1', name: 'Math')]),
+        masteryGraphService: _FakeMasteryGraphService([halfAccuracyTopic()]),
+        focusPracticeService: _FakeFocusPracticeService([singleChoiceQuestion()]),
+        planOrchestrator: orchestrator,
+      ));
+
+      // Start inline practice and answer the single question.
+      await tester.tap(find.text('Math'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.widgetWithText(ListTile, 'Quick Practice'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(InlinePracticeWidget), findsOneWidget);
+
+      await answerAndCompleteInlinePractice(tester);
+
+      // Exactly one adherence record, carrying the answered question count
+      // and a non-zero elapsed window.
+      expect(orchestrator.recordActivityCalls, 1);
+      expect(orchestrator.lastActualQuestions, 1);
+      expect(orchestrator.lastActualMinutes, greaterThanOrEqualTo(1));
+      expect(orchestrator.lastStudentId, 'test-student');
     });
 
     testWidgets('double tap on Close during delayed save persists exactly one session (#2700)',
