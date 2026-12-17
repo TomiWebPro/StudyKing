@@ -155,6 +155,26 @@ void main() {
       expect(manager.currentSyllabusId, isNull);
     });
 
+    test('effective attribution scope follows the switched syllabus', () async {
+      // No switch yet: attempts stay on the lesson's original identity.
+      expect(manager.effectiveSubjectId, 'subj');
+      expect(manager.effectiveTopicId, 't');
+
+      await manager.initialize();
+      await for (final _ in manager.sendMessage('/syllabus Math')) {}
+
+      // After a switch both mastery attribution ids are the switched
+      // syllabus: the original topic's mastery row must not absorb answers
+      // about a different syllabus (#1651).
+      expect(manager.effectiveSubjectId, 'subj-math');
+      expect(manager.effectiveTopicId, 'subj-math');
+
+      // A switch that clears the focus restores the lesson's identity.
+      await for (final _ in manager.sendMessage('/syllabus all')) {}
+      expect(manager.effectiveSubjectId, 'subj');
+      expect(manager.effectiveTopicId, 't');
+    });
+
     test('after syllabus switch, live tutor prompt reflects the active syllabus', () async {
       // Vision: agent_must_read.md §100 — "Student can dynamically switch
       // syllabi." The switch ack must be followed by tutoring context that

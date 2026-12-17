@@ -179,28 +179,48 @@ class AnswerValidationService {
       isMatch = _isSimilar(answer, correct);
     }
 
-    if (!isMatch && evaluation.evaluationType == EvaluationType.stepBased && evaluation.steps != null && evaluation.steps!.isNotEmpty) {
-      final answerLower = userAnswer.normalized;
-      isMatch = evaluation.steps!.every((step) => answerLower.contains(step.requiredAnswer.normalized));
+    // partialMatch: correct only when every word of the correct answer is
+    // present; otherwise award proportional partial credit (tracked in
+    // partialScore so score and isCorrect never contradict each other).
+    double? partialScore;
+    if (!isMatch && evaluation.evaluationType == EvaluationType.partialMatch) {
+      final overlap = _correctWordOverlapRatio(answer, correct);
+      if (overlap >= 1.0) {
+        isMatch = true;
+      } else if (overlap > 0) {
+        partialScore = overlap * (evaluation.maxPoints ?? 1.0);
+      }
     }
+
+    // Step scoring applies ONLY to stepBased evaluations. For any other
+    // type, steps (if present) must not override the match-based score or
+    // feedback — an exact/acceptable match keeps its full score even when
+    // the answer contains none of the step keywords.
+    final steps = evaluation.steps;
+    final isStepBased = evaluation.evaluationType == EvaluationType.stepBased &&
+        steps != null &&
+        steps.isNotEmpty;
 
     double score;
     String feedback;
 
-    if (isMatch) {
+    if (isStepBased) {
+      score = _calculateStepScore(steps, userAnswer, maxPoints: evaluation.maxPoints);
+      feedback = _generateStepFeedback(steps, userAnswer);
+      // For stepBased the steps are the correctness criteria: isCorrect
+      // requires every step, so isCorrect=true always implies the full
+      // step score (never true with score 0.0).
+      final answerLower = userAnswer.normalized;
+      isMatch = steps.every((step) => answerLower.contains(step.requiredAnswer.normalized));
+    } else if (isMatch) {
       score = evaluation.maxPoints ?? 1.0;
       feedback = evaluation.explanation ?? (correctLabel ?? _messages.correct);
     } else {
-      score = 0.0;
+      score = partialScore ?? 0.0;
       final prefix = incorrectPrefix ?? '${_messages.incorrect}.';
       feedback = evaluation.explanation != null
           ? '$prefix ${evaluation.explanation}'
           : '$prefix ${_messages.correctAnswerIs(evaluation.correctAnswer)}';
-    }
-
-    if (evaluation.steps != null && evaluation.steps!.isNotEmpty) {
-      score = _calculateStepScore(evaluation.steps!, userAnswer);
-      feedback = _generateStepFeedback(evaluation.steps!, userAnswer);
     }
 
     return ValidationResult(
@@ -211,18 +231,42 @@ class AnswerValidationService {
     );
   }
 
-  double _calculateStepScore(List<EvaluationStep> steps, String userAnswer) {
-    if (steps.isEmpty) return 1.0;
+  /// Sums the points of matched steps. When [maxPoints] is given the
+  /// matched/total ratio is scaled to it; otherwise the raw matched-point
+  /// sum is the score. Falls back to step-count ratio (scaled to
+  /// [maxPoints] ?? 1.0) when all steps carry zero points.
+  double _calculateStepScore(List<EvaluationStep> steps, String userAnswer, {double? maxPoints}) {
+    if (steps.isEmpty) return maxPoints ?? 1.0;
     final userAnswerLower = userAnswer.normalized;
+    var matchedPoints = 0.0;
     var matchedSteps = 0;
     for (final step in steps) {
       if (userAnswerLower.contains(step.requiredAnswer.normalized)) {
+        matchedPoints += step.points;
         matchedSteps++;
       }
     }
     final totalPoints = steps.fold(0.0, (sum, step) => sum + step.points);
-    if (totalPoints == 0) return matchedSteps / steps.length;
-    return (matchedSteps / steps.length) * totalPoints;
+    if (totalPoints == 0) {
+      return (matchedSteps / steps.length) * (maxPoints ?? 1.0);
+    }
+    if (maxPoints != null) {
+      return (matchedPoints / totalPoints) * maxPoints;
+    }
+    return matchedPoints;
+  }
+
+  /// Fraction of the correct answer's words present in the (normalized)
+  /// user answer. Used by EvaluationType.partialMatch.
+  double _correctWordOverlapRatio(String normalizedAnswer, String normalizedCorrect) {
+    final correctWords = normalizedCorrect
+        .split(RegExp(r'\s+'))
+        .where((word) => word.isNotEmpty)
+        .toList();
+    if (correctWords.isEmpty) return 0.0;
+    final answerWords = normalizedAnswer.split(RegExp(r'\s+')).toSet();
+    final matched = correctWords.where(answerWords.contains).length;
+    return matched / correctWords.length;
   }
 
   String _generateStepFeedback(List<EvaluationStep> steps, String userAnswer, {

@@ -82,14 +82,27 @@ void main() {
       expect(result.data!.caps[PrepCategory.background], 50000);
     });
 
-    test('load returns defaults when box is not open', () {
+    // Issue #1068: a failed load must be a failure, never a permissive
+    // defaults success that re-enables preparation the student turned off.
+    test('load fails (not defaults) when box is not open', () {
       final repo2 = PrepBudgetRepository();
       // No init call, so _box is null.
       final result = repo2.load();
-      expect(result.isSuccess, isTrue);
-      expect(result.data, isNotNull);
-      expect(result.data!.enabled, isTrue);
-      expect(result.data!.caps[PrepCategory.pdfIngestion], 200000);
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+      expect(result.error, isNotNull);
+    });
+
+    test('load fails when a persisted value cannot be decoded', () async {
+      await repo.init();
+      final box = Hive.box(HiveBoxNames.settings);
+      // Corrupt the master-switch value: a String where a bool belongs.
+      await box.put('prepBudgetEnabled', 'not-a-bool');
+
+      final result = repo.load();
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+      expect(result.error, contains('Failed to load prep budget'));
     });
 
     test('save fails when box is not open', () async {
@@ -145,12 +158,33 @@ void main() {
       expect(result.data!.disabledSubjects, isEmpty);
     });
 
-    test('load returns null quiet hours when not persisted', () {
-      final repo2 = PrepBudgetRepository();
-      final result = repo2.load();
+    test('load returns null quiet hours when not persisted', () async {
+      await repo.init();
+      final result = repo.load();
       expect(result.isSuccess, isTrue);
       expect(result.data!.quietHoursStart, isNull);
       expect(result.data!.quietHoursEnd, isNull);
+    });
+
+    // Issue #893: the rolling window persists alongside the caps.
+    test('save then load round-trips the budget window', () async {
+      await repo.init();
+      final budget = PrepBudget.defaults.copyWith(window: PrepBudgetWindow.day);
+      final saveResult = await repo.save(budget);
+      expect(saveResult.isSuccess, isTrue);
+
+      final repo2 = PrepBudgetRepository();
+      await repo2.init();
+      final result = repo2.load();
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.window, PrepBudgetWindow.day);
+    });
+
+    test('load defaults to a week window when none was persisted', () async {
+      await repo.init();
+      final result = repo.load();
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.window, PrepBudgetWindow.week);
     });
   });
 }

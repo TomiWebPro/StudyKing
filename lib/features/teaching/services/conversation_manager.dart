@@ -10,6 +10,7 @@ import 'package:studyking/features/teaching/data/repositories/conversation_repos
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
+import 'package:studyking/core/services/vision_interpretation_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/utils/clock.dart';
@@ -36,6 +37,11 @@ class ConversationManager {
   final ConversationPromptSet _prompts;
   final Clock _clock;
   final VoiceService? _voiceService;
+
+  /// Optional OCR/vision service used to read the text out of an image answer
+  /// so a hand-drawn or photographed exercise response can be graded like a
+  /// typed one (#2099). Null disables image-answer grading.
+  final VisionInterpretationService? _visionInterpretationService;
 
   /// Optional AgentLoop that drives live tutoring turns through the
   /// think→act→observe tool-calling loop (Vision Next-Term §3.1). When present,
@@ -72,6 +78,28 @@ class ConversationManager {
   /// label as a continuity hint while the prompt's subject context drives the
   /// pivot.
   String get _effectiveTopicContext => topicTitle;
+
+  /// Subject id that mastery/attempt writes made after a mid-lesson syllabus
+  /// switch must be attributed to. Falls back to the lesson's original subject
+  /// when no switch happened. The persisted [TutorSession] keeps the original
+  /// lesson identity.
+  String get effectiveSubjectId => _switchedScopeId ?? subjectId;
+
+  /// Topic scope for mastery/attempt writes made after a switch. The switched
+  /// syllabus carries no topic selection, so the syllabus itself is the topic
+  /// scope: its mastery row stays separate from the topic the student left
+  /// instead of polluting it. Falls back to the lesson's original topic.
+  String get effectiveTopicId => _switchedScopeId ?? topicId;
+
+  /// Stable id of the switched syllabus focus, or null while the lesson still
+  /// runs on its original subject (or the switch cleared the focus).
+  String? get _switchedScopeId {
+    final id = _currentSyllabusId;
+    if (id != null && id.isNotEmpty) return id;
+    final title = _currentSyllabusTitle;
+    if (title != null && title.isNotEmpty) return title;
+    return null;
+  }
 
   /// The syllabus goals TutorService injected at lesson start (Vision Next-Term
   /// §3.1: the tutor must know which syllabi are available so the student can
@@ -215,6 +243,7 @@ class ConversationManager {
     Clock? clock,
     required this.localeName,
     VoiceService? voiceService,
+    VisionInterpretationService? visionInterpretationService,
     this.learningPreferences,
     AgentLoop? agentLoop,
   })  : _llmService = llmService,
@@ -224,6 +253,7 @@ class ConversationManager {
         _prompts = prompts ?? ConversationPromptSet(localeName: localeName),
         _clock = clock ?? SystemClock(),
         _voiceService = voiceService,
+        _visionInterpretationService = visionInterpretationService,
         _agentLoop = agentLoop,
         sessionStartTime = (clock ?? SystemClock()).now(),
         _availableSyllabi = availableSyllabi,
@@ -379,6 +409,11 @@ class ConversationManager {
       return;
     }
 
+    // Captured before any evaluation below mutates [phase] (#862): a turn
+    // that STARTED in the exercise phase is an exercise ANSWER, so keyword
+    // detection must not run on its text afterwards.
+    final beganInExercisePhase = phase == ConversationPhase.exercise;
+
     { final memResult = await _memory.addUserMessage(content); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
 
     if (phase == ConversationPhase.exercise) {
@@ -443,7 +478,17 @@ class ConversationManager {
     //     prompt, and (2) the capture block below runs with the flag
     //     already set, storing the generated exercise question (not the
     //     follow-up teaching reply) in _lastExerciseQuestion.
-    _detectExerciseRequest(content);
+    //
+    // Skipped when the turn began in the exercise phase (#862): that turn
+    // was an answer to the pending exercise (already evaluated above), so
+    // a keyword inside the answer text (e.g. "I practiced this before")
+    // must not re-enter the exercise phase or overwrite
+    // [_lastExerciseQuestion] with the tutor's feedback reply. Explicit
+    // exercise requests from teaching/adaptiveReview/feedback turns still
+    // run detection below as before.
+    if (!beganInExercisePhase) {
+      _detectExerciseRequest(content);
+    }
     _updateConfusionSignal(content);
     final paceFeedback = _updatePaceFeedback(content);
 
@@ -531,6 +576,20 @@ class ConversationManager {
     if (_pendingExerciseQuestionCapture) {
       _lastExerciseQuestion = assistantContent;
       _pendingExerciseQuestionCapture = false;
+    } else if (phase != ConversationPhase.closing &&
+        _assistantReplyPosesExercise(assistantContent)) {
+      // #1007: the tutor posed an exercise inline during a normal lesson
+      // turn (the student never typed an exercise keyword). Enter the
+      // exercise phase and capture the reply as the pending question so
+      // the student's next message is graded against it — otherwise
+      // exerciseCount/mastery never move in the normal lesson flow.
+      _logTransition(
+        phase,
+        ConversationPhase.exercise,
+        'tutor-posed inline exercise detected in assistant reply',
+      );
+      phase = ConversationPhase.exercise;
+      _lastExerciseQuestion = assistantContent;
     }
 
     if (enableVoiceOutput) {
@@ -615,7 +674,66 @@ class ConversationManager {
       );
       return;
     }
+
+    // An image submitted while an exercise is pending IS the student's
+    // answer: route it through the same evaluation/recording path as a text
+    // answer so it reaches mastery/SM-2 instead of only producing tutor
+    // feedback (#2099).
+    if (phase == ConversationPhase.exercise ||
+        _lastExerciseQuestion.isNotEmpty) {
+      await _evaluateImageAnswer(base64Image);
+    }
+
     _speakResponse(assistantContent);
+  }
+
+  /// Evaluates an image answer submitted for the pending exercise.
+  ///
+  /// Recognizes the answer text with the injected vision service, then reuses
+  /// the text-answer evaluation path. When no text can be recognized the
+  /// attempt is still recorded, but as unevaluable with the neutral
+  /// placeholder: a fabricated wrong grade would poison mastery.
+  Future<void> _evaluateImageAnswer(String base64Image) async {
+    final recognizedText = await _recognizeImageAnswerText(base64Image);
+    if (recognizedText == null) {
+      final l10n = lookupAppLocalizations(Locale(localeName));
+      final placeholder = EvaluationResult(
+        score: 0.5,
+        explanation: l10n.couldNotEvaluateAnswer,
+      );
+      lastEvaluationResult = placeholder;
+      _recordEvaluatedExercise(
+        '[Image answer submitted]',
+        placeholder,
+        evaluable: false,
+      );
+      await _persistEvaluationResult(placeholder);
+      phase = ConversationPhase.feedback;
+      return;
+    }
+    final result = await _evaluateExerciseResponse(recognizedText);
+    await _persistEvaluationResult(result);
+  }
+
+  /// Reads the text of a submitted image answer via the injected vision
+  /// service, or returns null when OCR is unavailable or finds nothing.
+  Future<String?> _recognizeImageAnswerText(String base64Image) async {
+    final vision = _visionInterpretationService;
+    if (vision == null) return null;
+    try {
+      final recognized = await vision.interpretImage(base64Decode(base64Image));
+      if (recognized.isSuccess) {
+        final text = recognized.data!.trim();
+        if (text.isNotEmpty) return text;
+        _logger.w('The image answer contained no recognizable text');
+        return null;
+      }
+      _logger.w('Could not read the image answer: ${recognized.error}');
+      return null;
+    } catch (e) {
+      _logger.w('Failed to interpret the image answer', e);
+      return null;
+    }
   }
 
   /// Wraps [source] so [requestStop] can end the turn immediately, even when
@@ -683,11 +801,15 @@ class ConversationManager {
     required String systemPrompt,
     required String feature,
   }) {
+    // #861: both downstream paths append [userMessage] to the request
+    // themselves (AgentLoop.runStream builds `history + userMessage`, and
+    // LlmService._buildMessages appends `message` after the memory
+    // history). The current student message was already persisted into
+    // [_memory] at the start of the turn, so it must be dropped from the
+    // history snapshot or the LLM receives it twice on every turn.
+    final history = _historyWithoutCurrentUserMessage(userMessage);
     final agentLoop = _agentLoop;
     if (agentLoop != null) {
-      final history = ConversationMemory.fromConversationMessages(
-        _memory.getHistory(),
-      );
       return agentLoop.runStream(
         userMessage: userMessage,
         studentId: studentId,
@@ -701,11 +823,35 @@ class ConversationManager {
     return _llmService.chatStream(
       message: userMessage,
       modelId: _modelId,
-      memory: _memory,
+      history: history,
       systemPrompt: systemPrompt,
       feature: feature,
       sessionId: sessionId,
     );
+  }
+
+  /// Conversation history for one live turn with the just-persisted current
+  /// student message removed (#861), so the single `userMessage` argument
+  /// downstream is the only copy sent to the LLM.
+  ///
+  /// Scans from the end and removes only the LAST matching user entry: an
+  /// exercise-evaluation system message appended after the student message
+  /// must not hide it, and an identical message sent on an earlier turn
+  /// must be retained.
+  List<Map<String, String>> _historyWithoutCurrentUserMessage(
+    String userMessage,
+  ) {
+    final history = ConversationMemory.fromConversationMessages(
+      _memory.getHistory(),
+    );
+    for (var i = history.length - 1; i >= 0; i--) {
+      if (history[i]['role'] == 'user' &&
+          history[i]['content'] == userMessage) {
+        history.removeAt(i);
+        break;
+      }
+    }
+    return history;
   }
 
   /// Records a completed tool call as a system message in conversation memory so
@@ -966,6 +1112,33 @@ class ConversationManager {
       phase = ConversationPhase.exercise;
       _pendingExerciseQuestionCapture = true;
     }
+  }
+
+  /// Markers that turn an exercise keyword in the TUTOR's reply into a
+  /// posed exercise (#1007): a direct question (`?`) or an imperative
+  /// framing ("try …", "your turn: solve …"). Keyword alone is not
+  /// enough — teaching prose like "practice helps you learn" must not
+  /// grade the student's next message.
+  static const Map<String, List<String>> _exercisePoseMarkersByLocale = {
+    'en': ['?', 'try ', 'your turn', 'solve', 'calculate', 'compute'],
+    'es': ['?', 'tu turno', 'resuelve', 'calcula', 'intenta'],
+  };
+
+  /// Whether an assistant reply actually poses an exercise to the student
+  /// (#1007): it contains an exercise keyword for the lesson locale AND a
+  /// question/imperative pose marker. Detected on the assistant message
+  /// because the tutor prompt asks the model to run planned exercises
+  /// inline during teaching, so in a normal lesson the exercise is posed
+  /// while the phase is teaching/feedback and the student's next answer
+  /// would otherwise never be evaluated.
+  bool _assistantReplyPosesExercise(String assistantContent) {
+    if (assistantContent.trim().isEmpty) return false;
+    if (!_isExerciseRequest(assistantContent)) return false;
+    final lower = assistantContent.normalized;
+    final markers =
+        _exercisePoseMarkersByLocale[localeName] ??
+            _exercisePoseMarkersByLocale['en']!;
+    return markers.any((m) => lower.contains(m));
   }
 
   List<String> _getConfusionKeywords() {
