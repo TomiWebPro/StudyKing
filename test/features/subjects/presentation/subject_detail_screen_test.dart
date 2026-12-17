@@ -256,6 +256,44 @@ Widget _buildTestAppWithSubjectRepo(SubjectRepository subjectRepo) {
   );
 }
 
+/// Upload route that adds a source to [sourceRepo] before popping, so tests
+/// can assert what the detail screen shows after returning from upload.
+Widget _buildTestAppWithUploadingSourceRepo(_FakeSourceRepository sourceRepo) {
+  return ProviderScope(
+    child: MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      onGenerateRoute: (settings) {
+        if (settings.name == AppRoutes.upload) {
+          return MaterialPageRoute(
+            settings: settings,
+            builder: (routeContext) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () {
+                  sourceRepo.setSources([
+                    Source(
+                      id: 's-uploaded',
+                      title: 'Uploaded Notes',
+                      type: SourceType.textbook,
+                    ),
+                  ]);
+                  Navigator.pop(routeContext);
+                },
+                child: const Text('Finish Upload'),
+              ),
+            ),
+          );
+        }
+        return _testRoute(settings);
+      },
+      home: SubjectDetailScreen(
+        subject: _testSubject,
+        sourceRepository: sourceRepo,
+      ),
+    ),
+  );
+}
+
 void main() {
   group('SubjectDetailScreen', () {
     testWidgets('renders subject name in sliver header', (tester) async {
@@ -1038,6 +1076,60 @@ void main() {
 
       expect(find.text('1 Source'), findsOneWidget);
       expect(find.byIcon(Icons.error_outline), findsNothing);
+    });
+
+    // #513: returning from upload must re-read the sources tab list and the
+    // header count instead of keeping the pre-upload snapshot.
+    testWidgets('sources tab re-reads after returning from upload',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepository();
+      await tester.pumpWidget(
+          _buildTestAppWithUploadingSourceRepo(sourceRepo));
+      await tester.pump();
+
+      await tester.tap(find.text('Sources'));
+      await tester.pumpAndSettle();
+      expect(find.text('No sources for this subject'), findsOneWidget);
+
+      await tester.tap(find.text('Upload Materials'));
+      await tester.pumpAndSettle();
+      expect(find.text('Finish Upload'), findsOneWidget);
+
+      await tester.tap(find.text('Finish Upload'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Uploaded Notes'), findsOneWidget);
+      expect(find.text('1 source'), findsOneWidget);
+    });
+
+    testWidgets('menu source count refreshes after returning from upload',
+        (tester) async {
+      final sourceRepo = _FakeSourceRepository();
+      await tester.pumpWidget(
+          _buildTestAppWithUploadingSourceRepo(sourceRepo));
+      await tester.pump();
+
+      Future<void> openMenu() async {
+        final moreVert = tester
+            .widgetList<IconButton>(find.byType(IconButton))
+            .firstWhere((btn) =>
+                btn.icon is Icon &&
+                (btn.icon as Icon).icon == Icons.more_vert);
+        moreVert.onPressed!.call();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      await openMenu();
+      expect(find.text('1 Source'), findsNothing);
+
+      await tester.tap(find.text('Upload Content'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Finish Upload'));
+      await tester.pumpAndSettle();
+
+      await openMenu();
+      expect(find.text('1 Source'), findsOneWidget);
     });
 
     testWidgets('dashboard shows error and does not navigate when student id read fails',
