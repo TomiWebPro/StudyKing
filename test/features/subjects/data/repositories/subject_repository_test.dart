@@ -94,6 +94,23 @@ class _FailingSubjectRepository extends SubjectRepository {
   }
 }
 
+/// SubjectRepository that keeps the real link/unlink implementation but
+/// scripts the inner read: either a failure or a (possibly null) subject
+/// (#2350).
+class _ScriptedGetSubjectRepository extends SubjectRepository {
+  Subject? subject;
+  String? getFailure;
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<Subject?>> get(String id) async {
+    if (getFailure != null) return Result.failure(getFailure);
+    return Result.success(subject);
+  }
+}
+
 class TestSubjectAdapter extends TypeAdapter<Subject> {
   @override
   final int typeId = 11;
@@ -1118,16 +1135,17 @@ void main() {
         expect(result.isFailure, isTrue);
       });
 
-      test('addTopicToSubject returns success when box is not initialized', () async {
+      test('addTopicToSubject propagates failure when box is not initialized', () async {
         final repo = SubjectRepository();
         final result = await repo.addTopicToSubject('s1', 't1');
-        expect(result.isSuccess, isTrue);
+        // #2350: a failed subject read must not be reported as a link success.
+        expect(result.isFailure, isTrue);
       });
 
-      test('removeTopicFromSubject returns success when box is not initialized', () async {
+      test('removeTopicFromSubject propagates failure when box is not initialized', () async {
         final repo = SubjectRepository();
         final result = await repo.removeTopicFromSubject('s1', 't1');
-        expect(result.isSuccess, isTrue);
+        expect(result.isFailure, isTrue);
       });
 
       test('getByCode propagates failure when box is not initialized', () async {
@@ -1162,6 +1180,42 @@ void main() {
         final result = await repo.getByCode('MISSING');
         expect(result.isSuccess, isTrue);
         expect(result.data, isNull);
+      });
+
+      test('addTopicToSubject propagates a failed subject read without writing', () async {
+        final repo = _ScriptedGetSubjectRepository()
+          ..getFailure = 'subject read failed';
+
+        final result = await repo.addTopicToSubject('s1', 't1');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'subject read failed');
+      });
+
+      test('removeTopicFromSubject propagates a failed subject read without writing', () async {
+        final repo = _ScriptedGetSubjectRepository()
+          ..getFailure = 'subject read failed';
+
+        final result = await repo.removeTopicFromSubject('s1', 't1');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, 'subject read failed');
+      });
+
+      test('addTopicToSubject treats a missing subject as a no-op success', () async {
+        final repo = _ScriptedGetSubjectRepository();
+
+        final result = await repo.addTopicToSubject('missing', 't1');
+
+        expect(result.isSuccess, isTrue);
+      });
+
+      test('removeTopicFromSubject treats a missing subject as a no-op success', () async {
+        final repo = _ScriptedGetSubjectRepository();
+
+        final result = await repo.removeTopicFromSubject('missing', 't1');
+
+        expect(result.isSuccess, isTrue);
       });
     });
   });

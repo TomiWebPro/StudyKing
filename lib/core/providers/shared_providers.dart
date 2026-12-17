@@ -93,22 +93,26 @@ class SettingsController extends StateNotifier<SettingsBox> {
 
   SettingsBox get currentState => state;
 
-  /// Loads persisted settings exactly once; concurrent and later callers
-  /// await the same load instead of reading pre-load defaults.
+  /// Loads persisted settings once; concurrent and later callers await the
+  /// same load instead of reading pre-load defaults. A failed load is not
+  /// memoized: the next call retries it (#2017).
   Future<void> loadSettings() {
     return _loadFuture ??= _loadSettings();
   }
 
   Future<void> _loadSettings() async {
     if (_hasLoadedOnce) return;
-    _hasLoadedOnce = true;
     final generation = _loadGeneration;
     final result = await _repository.getSettings();
     if (generation != _loadGeneration) return;
     if (result.isSuccess && result.data != null) {
+      _hasLoadedOnce = true;
       state = result.data!;
     } else {
       _logger.w('Error loading settings: ${result.error}');
+      // Drop the completed future so the next loadSettings() retries instead
+      // of returning the cached failure forever (#2017).
+      _loadFuture = null;
     }
   }
 

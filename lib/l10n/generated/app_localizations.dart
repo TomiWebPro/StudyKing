@@ -104,6 +104,12 @@ abstract class AppLocalizations {
   /// **'Could not load lessons.'**
   String get lessonsLoadFailed;
 
+  /// Could not load topics.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load topics.'**
+  String get topicsLoadFailed;
+
   /// Could not load lesson progress.
   ///
   /// In en, this message translates to:
@@ -1579,6 +1585,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Data restored successfully'**
   String get importSuccess;
+
+  /// How many backup records were actually written during restore
+  ///
+  /// In en, this message translates to:
+  /// **'{count,plural,=1{1 record restored} other{{count} records restored}}'**
+  String importRestoredRecords(int count);
+
+  /// How many backup records merge restore left untouched because their key already existed
+  ///
+  /// In en, this message translates to:
+  /// **'{count,plural,=1{1 record skipped} other{{count} records skipped}}'**
+  String importSkippedRecords(int count);
+
+  /// Shown instead of the success dialog when a restore applied no records
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing was restored: every selected record was skipped.'**
+  String get importNothingRestored;
+
+  /// Shown when clearing study data failed, with the boxes that could not be recovered
+  ///
+  /// In en, this message translates to:
+  /// **'Could not clear study data: {error}'**
+  String clearStudyDataFailed(String error);
 
   /// Error message when data restore fails
   ///
@@ -3361,6 +3391,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Performance Metrics'**
   String get performanceMetrics;
+
+  /// Section header for per-subject study time breakdown
+  ///
+  /// In en, this message translates to:
+  /// **'Study Time by Subject'**
+  String get studyTimeBySubject;
+
+  /// Empty state for the per-subject study time breakdown
+  ///
+  /// In en, this message translates to:
+  /// **'No study time recorded yet'**
+  String get noStudyTimeRecorded;
 
   /// Number of days (e.g. for streak count)
   ///
@@ -7608,6 +7650,12 @@ abstract class AppLocalizations {
   /// **'{topicId}, {time}{completedSuffix}'**
   String lessonTimeStatus(String topicId, String time, String completedSuffix);
 
+  /// Date and time of a lesson row, shared by upcoming and missed lessons
+  ///
+  /// In en, this message translates to:
+  /// **'{date}, {time}'**
+  String lessonDateTime(String date, String time);
+
   /// AppBar title combining practice mode and subject name
   ///
   /// In en, this message translates to:
@@ -7637,6 +7685,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to export backup: {error}'**
   String backupExportFailedWithError(String error);
+
+  /// Warning shown before exporting a backup that skipped unopened data boxes
+  ///
+  /// In en, this message translates to:
+  /// **'These data sections could not be opened and will be missing from this backup: {boxes}. Export anyway?'**
+  String backupPartialWarning(String boxes);
 
   /// Error message when backup file format is invalid with details
   ///
@@ -9532,6 +9586,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to update dependencies: {error}'**
   String dependenciesUpdateFailed(String error);
+
+  /// Snackbar shown when a dependency edit would close a prerequisite cycle
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot save: this would create a circular dependency.'**
+  String get dependencyCycleBlocked;
+
+  /// Explains why some topics cannot be picked as prerequisites
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 topic is hidden because it already depends on this topic.} other{{count} topics are hidden because they already depend on this topic.}}'**
+  String prerequisiteCycleHidden(int count);
 
   /// Dialog title for topic deletion
   ///

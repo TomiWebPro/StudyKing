@@ -6,6 +6,7 @@ import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/audio_chunker.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
+import 'package:studyking/core/data/extraction/youtube_url.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -96,7 +97,7 @@ class TranscriptionPipeline {
   }) async {
     final effectiveUrl = sourceUrl ?? rawContent;
 
-    if (effectiveUrl.contains('youtube.com') || effectiveUrl.contains('youtu.be')) {
+    if (isYouTubeUrl(effectiveUrl)) {
       return _transcribeYouTube(effectiveUrl);
     }
 

@@ -162,6 +162,10 @@ class FakeLlmService extends LlmService {
 class FakeExerciseEvaluator extends ExerciseEvaluator {
   double score;
 
+  /// When true the evaluator reports a failure, which the manager records as
+  /// an unevaluable placeholder (score 0.5, `evaluable: false`).
+  bool shouldFail = false;
+
   FakeExerciseEvaluator({this.score = 0.8})
       : super(
           llmService: FakeLlmService(),
@@ -178,6 +182,7 @@ class FakeExerciseEvaluator extends ExerciseEvaluator {
     String? systemPrompt,
     String? userPrompt,
   }) async {
+    if (shouldFail) return Result.failure('Simulated evaluator failure');
     return Result.success(EvaluationResult(score: score, explanation: 'Good job.'));
   }
 }
@@ -390,6 +395,20 @@ class FakePlannerService extends PlannerService {
   @override
   Future<Result<PersonalLearningPlan?>> loadExistingPlan() async =>
       Result.success(plan);
+}
+
+/// [FakePlannerService] that records lesson-reminder cancellations so the
+/// lesson-completion path can be asserted without OS notifications.
+class RecordingPlannerService extends FakePlannerService {
+  RecordingPlannerService([super.plan]);
+
+  final List<String> cancelledReminders = [];
+
+  @override
+  Future<Result<bool>> cancelLessonReminderFor(String sessionId) async {
+    cancelledReminders.add(sessionId);
+    return Result.success(true);
+  }
 }
 
 class FixedClock extends Clock {
@@ -2051,6 +2070,36 @@ void main() {
         );
       });
 
+      test(
+          'unevaluable exercises do not lower the recorded learning-method '
+          'outcome (#2183)', () async {
+        exerciseEvaluator.score = 0.9;
+        final manager = (await tutorService.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+
+        // The second answer's evaluator fails: it is recorded with the neutral
+        // 0.5 placeholder and evaluable:false, which must not be averaged into
+        // the learning-method outcome (0.9, not 0.7).
+        exerciseEvaluator.shouldFail = true;
+        manager.transitionToExercise();
+        await manager.sendMessage('x = 2').toList();
+
+        await tutorService.endLesson();
+
+        expect(learningAnalytics.blockEngagements, hasLength(1));
+        expect(
+          learningAnalytics.blockEngagements.single['quizScore'],
+          closeTo(0.9, 0.0001),
+        );
+      });
+
       test('does not record learning method when no exercises were answered',
           () async {
         await tutorService.startLesson(
@@ -2346,6 +2395,130 @@ void main() {
 
         realExecutor.dispose();
       });
+
+      test(
+          'records exercise attempts against the switched syllabus while the '
+          'TutorSession keeps the original identity (#1651)', () async {
+        final plan = PersonalLearningPlan(
+          studentId: 'student-1',
+          generatedAt: DateTime(2024, 1, 1),
+          dailyPlans: [],
+          summary: PlanSummary(
+            totalQuestions: 0,
+            totalMinutes: 0,
+            newTopics: 0,
+            reviewTopics: 0,
+            estimatedCoverage: 0.0,
+            focusAreas: [],
+          ),
+          recommendations: [],
+          metadata: {
+            'syllabus_goals': [
+              SyllabusGoal(subjectId: 'math', subjectTitle: 'Math').toJson(),
+              SyllabusGoal(subjectId: 'phys', subjectTitle: 'Physics').toJson(),
+            ],
+          },
+        );
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+          plannerService: FakePlannerService(plan),
+        );
+
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Fractions',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+        await manager.sendMessage('/syllabus Physics').toList();
+        expect(manager.currentSyllabusId, equals('phys'));
+
+        manager.transitionToExercise();
+        await manager.sendMessage('2x = 4').toList();
+        expect(manager.evaluatedExercises, hasLength(1));
+
+        await service.endLesson();
+
+        // The mastery attempt and the persisted exercise question are
+        // attributed to the switched syllabus, not the original topic.
+        final attempts = masteryRecorder.recordedAttempts;
+        expect(attempts, hasLength(1));
+        expect(attempts.single.subjectId, equals('phys'));
+        expect(attempts.single.topicId, equals('phys'));
+        expect(fakeQuestionRepo.createdQuestions.single.subjectId, equals('phys'));
+        expect(fakeQuestionRepo.createdQuestions.single.topicId, equals('phys'));
+
+        // The TutorSession row still records the original lesson identity.
+        final completed = tutorSessionRepo.savedSessions
+            .where((s) => s.status == SessionStatus.completed)
+            .last;
+        expect(completed.subjectId, equals('math'));
+        expect(completed.topicId, equals('topic-1'));
+      });
+
+      test(
+          'completing a booked lesson clears reminderScheduled and cancels its '
+          'OS reminder (#2175)', () async {
+        final planner = RecordingPlannerService();
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+          plannerService: planner,
+        );
+        await fakeSessionRepo.save(
+          'scheduled-1',
+          Session(
+            id: 'scheduled-1',
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            type: SessionType.tutoring,
+            startTime: DateTime.now(),
+            completed: false,
+            reminderScheduled: true,
+            tutorMetadata: TutorMetadata(topicTitle: 'Fractions'),
+          ),
+        );
+
+        await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Fractions',
+          scheduledSessionId: 'scheduled-1',
+          localeName: 'en',
+        );
+        await service.endLesson();
+
+        final saved = fakeSessionRepo.savedSessions
+            .where((s) => s.id == 'scheduled-1')
+            .last;
+        expect(saved.status, equals(SessionStatus.completed));
+        expect(saved.completed, isTrue);
+        // Flag cleared so the engagement scheduler no longer skips it, and
+        // the armed one-shot OS reminder was cancelled.
+        expect(saved.reminderScheduled, isFalse);
+        expect(planner.cancelledReminders, equals(['scheduled-1']));
+      });
     });
 
     // ─────────────────────────────────────────────────────────────
@@ -2400,6 +2573,10 @@ void main() {
           ),
         ];
 
+        // The app locale is the source of truth at use time; the lesson below
+        // starts in `en`, then the student switches to `es` while the restored
+        // prep task is still pending (#2098).
+        var appLocale = 'en';
         final service = TutorService(
           database: database,
           llmService: llmService,
@@ -2412,6 +2589,7 @@ void main() {
           topicRepository: fakeTopicRepo,
           planOrchestrator: FakePlanAdherenceOrchestrator(),
           preGenerateLessonTool: fakeTool,
+          localeNameResolver: () => appLocale,
         );
 
         // Setting llmAgent must register the TaskReconstructor.
@@ -2441,8 +2619,11 @@ void main() {
           task.taskFn = null;
         }
 
-        // Release quiet-hours so deferred tasks can run.
+        // Release quiet-hours so deferred tasks can run, and switch the app
+        // locale after the lesson started: the restored prep task must use
+        // the current locale, not the `en` captured at startLesson.
         shouldDefer = false;
+        appLocale = 'es';
 
         // Drain the queue — each task should be reconstructed by the
         // TaskReconstructor, NOT drained as a no-op.
@@ -2463,6 +2644,9 @@ void main() {
         expect(fakeTool.executedArgs, isNotEmpty);
         expect(fakeTool.executedArgs.first['topicId'], equals('weak_topic'));
         expect(fakeTool.executedArgs.first['subjectId'], equals('math'));
+        // The restored task ran with the current app locale (`es`), not the
+        // stale `en` from the earlier startLesson (#2098).
+        expect(fakeTool.executedArgs.first['localeName'], equals('es'));
 
         executor.dispose();
       });

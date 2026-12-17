@@ -164,7 +164,7 @@ class AgentLoop {
           toolResult = {'error': e.toString()};
         }
 
-        var resultStr = toolResult is String ? toolResult : jsonEncode(toolResult);
+        var resultStr = _encodeToolResult(toolResult, parsed.toolName);
         var recordArguments = parsed.toolArguments;
         if (parsed.toolName == 'switch_provider') {
           // The new provider's key travels in this tool's arguments. It must
@@ -408,7 +408,7 @@ class AgentLoop {
           toolResult = {'error': e.toString()};
         }
 
-        var resultStr = toolResult is String ? toolResult : jsonEncode(toolResult);
+        var resultStr = _encodeToolResult(toolResult, parsed.toolName);
         var recordArguments = parsed.toolArguments;
         if (parsed.toolName == 'switch_provider') {
           // Same redaction as [run]: never echo the new provider's key to
@@ -460,7 +460,12 @@ class AgentLoop {
       if (_taskManager != null) {
         _taskManager.failTask(taskId, e.toString());
       }
-      yield 'An error occurred during processing.';
+      // Propagate the failure instead of yielding it as assistant text
+      // (issue #2169): callers already handle stream errors and show the
+      // error in the UI, while a yielded error string would be buffered and
+      // persisted as a genuine assistant reply (MentorService writes it to
+      // conversation memory and the session summary).
+      rethrow;
     }
   }
 
@@ -468,6 +473,28 @@ class AgentLoop {
   /// [IdleExecutor] for off-period execution (Vision Next-Term §4.1–§4.2).
   static const String _prepDeferredMessage =
       "I'll prepare this while you're away and have it ready before your next lesson.";
+
+  /// Encodes a tool result for the model observation.
+  ///
+  /// [AgentTool.execute] returns `dynamic` with no JSON-encodability
+  /// contract, so a tool can legitimately produce a value `jsonEncode`
+  /// rejects (e.g. `double.nan`, a `DateTime`, a model object). Encoding
+  /// must never abort the whole turn: the tool's side effects are already
+  /// committed and the model would never receive the observation (#1925).
+  /// Falls back to [Object.toString] and logs instead.
+  String _encodeToolResult(dynamic toolResult, String toolName) {
+    if (toolResult is String) return toolResult;
+    try {
+      return jsonEncode(toolResult);
+    } on JsonUnsupportedObjectError catch (e) {
+      _logger.w(
+        'Tool "$toolName" returned a non-encodable result; '
+        'falling back to toString()',
+        e,
+      );
+      return toolResult.toString();
+    }
+  }
 
   /// Bare tool-call marker. `chatStream` yields per-SSE-delta content, so a
   /// token-level split can deliver e.g. `"TOOL"` in one chunk and

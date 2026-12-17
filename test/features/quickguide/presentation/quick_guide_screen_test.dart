@@ -90,6 +90,26 @@ class _SummarizerLlmService extends FakeLlmService {
   }
 }
 
+/// Hand-written fake whose [chatStream] emits `Hello` and then throws,
+/// simulating a connection drop after part of the answer streamed.
+class _PartialThenErrorLlmService extends FakeLlmService {
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async* {
+    yield 'Hello';
+    throw Exception('Simulated mid-stream error');
+  }
+}
+
 void main() {
   group('QuickGuideScreen', () {
     testWidgets('renders empty state when no messages exist', (tester) async {
@@ -660,6 +680,34 @@ void main() {
       expect(
         find.textContaining('That\'s an interesting question'),
         findsOneWidget,
+      );
+    });
+
+    testWidgets(
+        'mid-stream error keeps the partial answer with an interruption notice (#2528)',
+        (tester) async {
+      final llm = _PartialThenErrorLlmService();
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(find.byType(TextField), 'Explain gravity');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // The partial answer survives, followed by the interruption notice.
+      expect(
+        find.textContaining('Hello\n\nResponse interrupted'),
+        findsOneWidget,
+      );
+      // The canned fallback is never concatenated onto the partial answer.
+      expect(
+        find.textContaining('Sure! I can help explain concepts'),
+        findsNothing,
       );
     });
   });

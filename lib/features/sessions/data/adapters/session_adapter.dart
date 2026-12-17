@@ -45,18 +45,30 @@ class SessionAdapter extends TypeAdapter<Session> {
           : null,
       lessonReady: fields[18] as bool? ?? true,
       tutorSessionId: fields[19] as String?,
-      status: _readStatus(fields[20] as int?),
+      status: _readStatus(
+        fields[20] as int?,
+        completed: fields[11] as bool? ?? false,
+        hasEndTime: fields[6] != null,
+      ),
       reminderScheduled: fields[21] as bool? ?? false,
     );
   }
 
-  SessionStatus _readStatus(int? index) {
-    if (index == null ||
-        index < 0 ||
-        index >= SessionStatus.values.length) {
-      return SessionStatus.planned;
+  SessionStatus _readStatus(
+    int? index, {
+    required bool completed,
+    required bool hasEndTime,
+  }) {
+    if (index != null && index >= 0 && index < SessionStatus.values.length) {
+      return SessionStatus.values[index];
     }
-    return SessionStatus.values[index];
+    // Legacy records written before the status field existed have no
+    // field 20. Derive the status from the persisted completed flag
+    // (and end time) instead of defaulting to planned, which would make
+    // finished sessions reappear as scheduled lessons.
+    if (completed && hasEndTime) return SessionStatus.completed;
+    if (completed) return SessionStatus.inProgress;
+    return SessionStatus.planned;
   }
 
   TutorMetadata _readTutorMetadata(Map fields) {

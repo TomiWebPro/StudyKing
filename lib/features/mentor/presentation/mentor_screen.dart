@@ -462,8 +462,8 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
         if (!mounted) return;
         final l10nCtx = _localizations(context);
         if (plan.goal != null) {
-          final created = await _showRoadmapConfirmationDialog(plan, l10nCtx);
-          if (created) return;
+          final handled = await _showRoadmapConfirmationDialog(plan, l10nCtx);
+          if (handled) return;
         }
         final msg = _mentorService.planDaysMessage(plan.days);
         if (!mounted) return;
@@ -726,7 +726,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       ),
     );
     if (confirmed == true && mounted) {
-      await ref
+      final result = await ref
           .read(plannerProvider.notifier)
           .createRoadmap(
             goal: plan.goal!,
@@ -734,12 +734,16 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
             l10n: l10nCtx,
             subjectId: plan.subjectId,
           );
+      // Only claim the roadmap exists when creation actually succeeded.
+      final content = result.isSuccess && result.data != null
+          ? l10nCtx.roadmapCreated(plan.goal!)
+          : l10nCtx.failedToCreateRoadmap;
       final msgObj = ConversationMessage(
         id: 'roadmap_${DateTime.now().millisecondsSinceEpoch}',
         sessionId: 'mentor',
         role: MessageRole.mentor,
         type: MessageType.text,
-        content: l10nCtx.roadmapCreated(plan.goal!),
+        content: content,
         timestamp: DateTime.now(),
       );
       if (mounted) {

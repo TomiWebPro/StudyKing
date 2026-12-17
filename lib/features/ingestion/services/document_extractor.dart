@@ -17,6 +17,7 @@ import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
 import 'package:studyking/core/data/models/source_figure.dart';
+import 'package:studyking/core/utils/youtube_url_utils.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/extraction_result.dart';
@@ -671,7 +672,7 @@ class DocumentExtractor {
       );
     }
     final effectiveUrl = sourceUrl ?? rawContent;
-    if (effectiveUrl.contains('youtube.com') || effectiveUrl.contains('youtu.be')) {
+    if (isYouTubeUrl(effectiveUrl)) {
       return ExtractionResult(
         text: '',
         extractionMethod: 'youtube_transcript_missing',
@@ -844,7 +845,6 @@ class DocumentExtractor {
     'template',
     'form',
     'button',
-    'figure',
   ];
 
   static const _boilerplateKeywords = [
@@ -889,6 +889,7 @@ class DocumentExtractor {
     'dt',
     'address',
     'caption',
+    'figcaption',
   };
 
   /// Minimum fraction of the winning candidate's score for a sibling
@@ -909,6 +910,11 @@ class DocumentExtractor {
     for (final tag in _removeTags) {
       doc.querySelectorAll(tag).forEach((e) => e.remove());
     }
+    // Figures are kept so their `<figcaption>` text survives (#2586); only
+    // their media descendants are dropped.
+    doc
+        .querySelectorAll('figure img, figure svg, figure picture, figure video')
+        .forEach((e) => e.remove());
 
     doc.querySelectorAll('[class],[id],[role]').forEach((e) {
       final signature =
@@ -1188,6 +1194,8 @@ class DocumentExtractor {
         buffer.writeln(_extractDocxTable(child));
       } else if (_docxBodyWrappers.contains(localName)) {
         _walkDocxBody(child, archive, buffer, footnoteBuffer, figures);
+      } else if (localName == 'altChunk') {
+        _extractDocxAltChunk(child, archive, buffer);
       }
     }
   }
@@ -1217,6 +1225,10 @@ class DocumentExtractor {
           return;
         case 'del':
         case 'delText':
+          return;
+        case 'pPr':
+          // Paragraph properties carry tab-stop definitions (`w:tabs/w:tab`)
+          // that are not text; only run-level children produce content.
           return;
         default:
           for (final child in node.nodes) {
@@ -1283,7 +1295,15 @@ class DocumentExtractor {
         for (final paragraph in cell.findAllElements('w:p')) {
           cellText.write(_docxParagraphText(paragraph));
         }
+        final gridSpan = int.tryParse(
+              cell.findAllElements('w:gridSpan').firstOrNull?.getAttribute('w:val') ??
+                  '',
+            ) ??
+            1;
         cells.add(cellText.toString());
+        for (var i = 1; i < (gridSpan > 0 ? gridSpan : 1); i++) {
+          cells.add('');
+        }
       }
       rows.add(cells);
     }
@@ -1330,6 +1350,73 @@ class DocumentExtractor {
       _logger.w('Failed to resolve DOCX image relationship: $e');
     }
     return '';
+  }
+
+  /// Resolves an embedded `w:altChunk` part through
+  /// `word/_rels/document.xml.rels` and appends its text, so assembled DOCX
+  /// content is not silently dropped (#2585). HTML chunks go through
+  /// [stripHtmlToText], RTF chunks through the RTF extractor, and any other
+  /// part is kept as plain text.
+  void _extractDocxAltChunk(
+    XmlElement altChunk,
+    Archive archive,
+    StringBuffer buffer,
+  ) {
+    final rId = altChunk.getAttribute('r:id') ?? '';
+    if (rId.isEmpty) return;
+
+    final relsFile = archive.files.firstWhere(
+      (f) => f.name == 'word/_rels/document.xml.rels',
+      orElse: () => ArchiveFile('', 0, 0),
+    );
+    if (relsFile.size == 0) {
+      _logger.w('DOCX altChunk $rId skipped: document relationships missing');
+      return;
+    }
+
+    try {
+      final rels = XmlDocument.parse(utf8.decode(relsFile.content));
+      String? target;
+      for (final rel in rels.findAllElements('Relationship')) {
+        if (rel.getAttribute('Id') == rId) {
+          target = rel.getAttribute('Target');
+          break;
+        }
+      }
+      if (target == null || target.isEmpty) {
+        _logger.w('DOCX altChunk $rId skipped: relationship target missing');
+        return;
+      }
+
+      final partPath = _docxPartPath(target);
+      final part = archive.files
+          .where((f) => _normalizeZipPath(f.name) == partPath)
+          .firstOrNull;
+      if (part == null || part.size == 0) {
+        _logger.w('DOCX altChunk $rId skipped: part $partPath missing');
+        return;
+      }
+
+      final raw = utf8.decode(part.content, allowMalformed: true);
+      final extension = partPath.split('.').last.normalized;
+      final text = switch (extension) {
+        'html' || 'htm' => stripHtmlToText(raw),
+        'rtf' => _extractRtf(raw),
+        _ => raw.trim(),
+      };
+      if (text.isNotEmpty) buffer.writeln(text);
+    } catch (e) {
+      _logger.w('DOCX altChunk $rId extraction failed', e);
+    }
+  }
+
+  /// Resolves an OOXML relationship target to a normalized archive path.
+  /// Targets are relative to the `word/` part directory.
+  static String _docxPartPath(String target) {
+    final cleaned = target.startsWith('/') ? target.substring(1) : target;
+    return _normalizeZipPath(
+      cleaned.startsWith('word/') ? cleaned : 'word/$cleaned',
+    );
   }
 
   Map<int, String> _extractDocxFootnotes(Archive archive) {
@@ -1898,12 +1985,28 @@ class DocumentExtractor {
     final rows = <List<String>>[];
     for (final row in table.findAllElements('table:table-row')) {
       final cells = <String>[];
-      for (final cell in row.findAllElements('table:table-cell')) {
+      for (final cell in row.childElements) {
+        final cellName = cell.name.local;
+        if (cellName != 'table-cell' && cellName != 'covered-table-cell') {
+          continue;
+        }
+        final repeat = int.tryParse(
+              cell.getAttribute('table:number-columns-repeated') ?? '1',
+            ) ??
+            1;
+        if (cellName == 'covered-table-cell') {
+          // ODF stores the covered half of a merged cell as
+          // table:covered-table-cell; emit placeholders so later cells stay
+          // under their real columns (#2588).
+          for (var i = 0; i < repeat; i++) {
+            cells.add('');
+          }
+          continue;
+        }
         final cellText = StringBuffer();
         for (final paragraph in cell.findAllElements('text:p')) {
           cellText.write(_odtParagraphText(paragraph));
         }
-        final repeat = int.tryParse(cell.getAttribute('table:number-columns-repeated') ?? '1') ?? 1;
         for (var i = 0; i < repeat; i++) {
           cells.add(cellText.toString());
         }
