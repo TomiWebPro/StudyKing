@@ -449,13 +449,25 @@ Future<Result<void>> _runAppInitialization({
     return Result<void>.success(null);
   } catch (e, stackTrace) {
     _mainLogger.w('Error during initialization', e, stackTrace);
-    // A key-vault failure carries a user-facing message; the startup error
-    // screen shows it with the retry action (#1698).
-    if (e is HiveKeyUnavailableException) {
-      return Result<void>.failure(e.message);
-    }
-    return Result<void>.failure(e.toString());
+    return startupFailureFor(e);
   }
+}
+
+/// Maps a startup [error] to the failure [Result] shown on the startup error
+/// screen.
+///
+/// Exceptions that already carry a user-facing message (a key-vault failure,
+/// or a database written by a newer app version) keep it verbatim; anything
+/// else falls back to its string form (#1698, #2417).
+@visibleForTesting
+Result<void> startupFailureFor(Object error) {
+  if (error is HiveKeyUnavailableException) {
+    return Result<void>.failure(error.message);
+  }
+  if (error is UnsupportedDatabaseVersionException) {
+    return Result<void>.failure(error.message);
+  }
+  return Result<void>.failure(error.toString());
 }
 
 class _CloseDialogIntent extends Intent {
