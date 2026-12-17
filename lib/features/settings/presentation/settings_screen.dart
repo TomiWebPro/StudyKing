@@ -2452,6 +2452,13 @@ class _PrepBudgetSection extends ConsumerWidget {
     // budget above stays in its fail-closed/last-known state (issue #1068).
     final loadError = ref.watch(prepBudgetLoadErrorProvider) ??
         controller.loadError;
+    // A failed save reverts the edited value in the controller; show it too so
+    // the student is not left wondering why the toggle jumped back (#1557).
+    final saveError = ref.watch(prepBudgetSaveErrorProvider) ??
+        controller.saveError;
+    // Edits are refused while the load is in flight (a late load would revert
+    // them), so the controls are disabled until it finishes (#1557).
+    final isLoading = controller.isLoading;
 
     final loadErrorBanner = loadError == null
         ? const SizedBox.shrink()
@@ -2473,17 +2480,41 @@ class _PrepBudgetSection extends ConsumerWidget {
             ),
           );
 
+    final saveErrorBanner = saveError == null
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.error_outline,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    l10n.somethingWentWrong,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+
     if (!budget.enabled) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           loadErrorBanner,
+          saveErrorBanner,
           SwitchListTile(
             secondary: const Icon(Icons.account_tree),
             title: Text(l10n.prepareWhileAway),
             subtitle: Text(l10n.prepareWhileAwayDesc),
             value: budget.enabled,
-            onChanged: (v) => controller.setEnabled(v),
+            onChanged: isLoading ? null : (v) => controller.setEnabled(v),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -2505,12 +2536,13 @@ class _PrepBudgetSection extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         loadErrorBanner,
+        saveErrorBanner,
         SwitchListTile(
           secondary: const Icon(Icons.account_tree),
           title: Text(l10n.prepareWhileAway),
           subtitle: Text(l10n.prepareWhileAwayDesc),
           value: budget.enabled,
-          onChanged: (v) => controller.setEnabled(v),
+          onChanged: isLoading ? null : (v) => controller.setEnabled(v),
         ),
         const SizedBox(height: 8),
         ...PrepCategory.values.map((category) => _PrepCategoryRow(
@@ -2520,12 +2552,15 @@ class _PrepBudgetSection extends ConsumerWidget {
               spent: spending[category] ?? 0,
               remaining: service.remainingFor(category),
               cost: costs[category] ?? 0.0,
-              onPercentChanged: (value) =>
-                  controller.setCategoryPercent(category, value),
+              onPercentChanged: isLoading
+                  ? null
+                  : (value) =>
+                      controller.setCategoryPercent(category, value),
             )),
         const SizedBox(height: 8),
         _QuietHoursSection(
           budget: budget,
+          enabled: !isLoading,
           onQuietHoursChanged: (start, end) => controller.setQuietHours(
             startHour: start,
             endHour: end,
@@ -2534,8 +2569,10 @@ class _PrepBudgetSection extends ConsumerWidget {
         const SizedBox(height: 8),
         _PerSubjectPrepSection(
           budget: budget,
-          onSubjectToggled: (subjectId, enabled) =>
-              controller.setSubjectPrepEnabled(subjectId, enabled),
+          onSubjectToggled: isLoading
+              ? null
+              : (subjectId, enabled) =>
+                  controller.setSubjectPrepEnabled(subjectId, enabled),
         ),
       ],
     );
@@ -2549,10 +2586,14 @@ class _QuietHoursSection extends ConsumerWidget {
   const _QuietHoursSection({
     required this.budget,
     required this.onQuietHoursChanged,
+    this.enabled = true,
   });
 
   final PrepBudget budget;
   final void Function(int? start, int? end) onQuietHoursChanged;
+
+  /// When false every control is disabled (e.g. while the budget is loading).
+  final bool enabled;
 
   static final _hours = List.generate(24, (i) => i);
 
@@ -2591,8 +2632,9 @@ class _QuietHoursSection extends ConsumerWidget {
                       child: DropdownButton<int>(
                         value: budget.quietHoursStart,
                         items: _hourItems,
-                        onChanged: (v) =>
-                            onQuietHoursChanged(v, budget.quietHoursEnd),
+                        onChanged: enabled
+                            ? (v) => onQuietHoursChanged(v, budget.quietHoursEnd)
+                            : null,
                         isExpanded: true,
                         underline: const SizedBox.shrink(),
                       ),
@@ -2608,8 +2650,10 @@ class _QuietHoursSection extends ConsumerWidget {
                       child: DropdownButton<int>(
                         value: budget.quietHoursEnd,
                         items: _hourItems,
-                        onChanged: (v) =>
-                            onQuietHoursChanged(budget.quietHoursStart, v),
+                        onChanged: enabled
+                            ? (v) =>
+                                onQuietHoursChanged(budget.quietHoursStart, v)
+                            : null,
                         isExpanded: true,
                         underline: const SizedBox.shrink(),
                       ),
@@ -2621,7 +2665,9 @@ class _QuietHoursSection extends ConsumerWidget {
               TextButton.icon(
                 icon: const Icon(Icons.clear),
                 label: Text(l10n.clearQuietHours),
-                onPressed: () => onQuietHoursChanged(null, null),
+                onPressed: enabled
+                    ? () => onQuietHoursChanged(null, null)
+                    : null,
               ),
             ],
             if (!hasQuietHours)
@@ -2630,7 +2676,9 @@ class _QuietHoursSection extends ConsumerWidget {
                 child: TextButton.icon(
                   icon: const Icon(Icons.schedule),
                   label: Text(l10n.setQuietHours),
-                  onPressed: () => _showStartHourPicker(context),
+                  onPressed: enabled
+                      ? () => _showStartHourPicker(context)
+                      : null,
                 ),
               ),
           ],
@@ -2692,7 +2740,9 @@ class _PerSubjectPrepSection extends ConsumerWidget {
   });
 
   final PrepBudget budget;
-  final void Function(String subjectId, bool enabled) onSubjectToggled;
+
+  /// Null disables every subject toggle (e.g. while the budget is loading).
+  final void Function(String subjectId, bool enabled)? onSubjectToggled;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -2735,7 +2785,9 @@ class _PerSubjectPrepSection extends ConsumerWidget {
                     return SwitchListTile(
                       title: Text(subject.name),
                       value: isEnabled,
-                      onChanged: (v) => onSubjectToggled(subject.id, v),
+                      onChanged: onSubjectToggled == null
+                          ? null
+                          : (v) => onSubjectToggled!(subject.id, v),
                     );
                   }).toList(),
                 );
@@ -2770,7 +2822,9 @@ class _PrepCategoryRow extends StatelessWidget {
   final int spent;
   final int remaining;
   final double cost;
-  final void Function(int) onPercentChanged;
+
+  /// Null disables the slider (e.g. while the budget is loading).
+  final void Function(int)? onPercentChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -2827,7 +2881,9 @@ class _PrepCategoryRow extends StatelessWidget {
             label: l10n.prepCapPercent(percent),
             activeColor: Theme.of(context).colorScheme.primary,
             inactiveColor: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
-            onChanged: (value) => onPercentChanged(value.round()),
+            onChanged: onPercentChanged == null
+                ? null
+                : (value) => onPercentChanged!(value.round()),
           ),
         ],
       ),
