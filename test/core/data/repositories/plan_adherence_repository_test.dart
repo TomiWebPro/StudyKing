@@ -74,7 +74,7 @@ class _FakePlanAdherenceRepository extends PlanAdherenceRepository {
   @override
   Future<Result<double>> getAverageAdherence(String studentId) async {
     final result = await getByStudent(studentId);
-    if (result.isFailure) return Result.success(0.0);
+    if (result.isFailure) return Result.failure(result.error!);
     final metrics = result.data!;
     if (metrics.isEmpty) return Result.success(0.0);
     return Result.success(metrics.fold<double>(0.0, (sum, m) => sum + m.adherenceScore) /
@@ -493,12 +493,13 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
-    test('getAverageAdherence returns 0.0 when box throws', () async {
+    test('getAverageAdherence returns failure when box throws', () async {
       final repo = PlanAdherenceRepository();
       repo.attachBox(_ThrowingAdherenceBox());
       final result = await repo.getAverageAdherence('test');
-      expect(result.isSuccess, isTrue);
-      expect(result.data, 0.0);
+      // A failed read must stay distinguishable from genuine zero
+      // adherence (the sibling streak read already propagates).
+      expect(result.isFailure, isTrue);
     });
 
     test('getConsecutiveLowAdherenceDays returns failure when box throws',
