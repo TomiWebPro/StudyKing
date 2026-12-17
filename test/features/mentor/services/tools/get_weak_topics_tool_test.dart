@@ -1,8 +1,30 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
+import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/features/mentor/services/tools/get_weak_topics_tool.dart';
 import 'test_helpers.dart';
+
+Question _q(String id, String subjectId, String topicId) {
+  final now = DateTime.now();
+  return Question(
+    id: id,
+    text: 'Q $id',
+    type: QuestionType.singleChoice,
+    subjectId: subjectId,
+    topicId: topicId,
+    createdAt: now,
+    updatedAt: now,
+  );
+}
+
+QuestionMasteryState _atRisk(String questionId, double masteryLevel) =>
+    QuestionMasteryState.initial(
+      studentId: 'student-1',
+      questionId: questionId,
+      now: DateTime.now(),
+    ).copyWith(masteryLevel: masteryLevel);
 
 void main() {
   group('GetWeakTopicsTool', () {
@@ -225,6 +247,105 @@ void main() {
       expect(result['success'], isTrue);
       expect(result['weakTopicCount'], equals(0));
       expect(result['atRiskQuestionCount'], equals(0));
+    });
+
+    test('scopes at-risk questions to the subject filter (#2062)', () async {
+      final mastery = FakeMasteryGraphService(
+        atRisk: [_atRisk('q-math', 0.2), _atRisk('q-hist', 0.3)],
+      );
+      final questionRepo = FakeQuestionRepository([
+        _q('q-math', 'math', 't-math'),
+        _q('q-hist', 'history', 't-hist'),
+      ]);
+      final tool = GetWeakTopicsTool(
+        masteryService: mastery,
+        studentIdService: studentIdService,
+        questionRepo: questionRepo,
+      );
+
+      final result = await tool.execute({'subjectId': 'math'});
+
+      expect(result['atRiskQuestionCount'], equals(1));
+      final items = result['atRiskQuestions'] as List;
+      expect(items.length, equals(1));
+      expect(items[0]['questionId'], equals('q-math'));
+      expect(items[0]['topicId'], equals('t-math'));
+      expect(items[0]['subjectId'], equals('math'));
+    });
+
+    test('returns every at-risk item when no subject filter is given',
+        () async {
+      final mastery = FakeMasteryGraphService(
+        atRisk: [_atRisk('q-math', 0.2), _atRisk('q-hist', 0.3)],
+      );
+      final tool = GetWeakTopicsTool(
+        masteryService: mastery,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['atRiskQuestionCount'], equals(2));
+      expect(
+        (result['atRiskQuestions'] as List)
+            .map((item) => item['questionId'])
+            .toList(),
+        equals(['q-math', 'q-hist']),
+      );
+    });
+
+    test('normalizes the subject before scoping at-risk questions (#2062)',
+        () async {
+      final mastery = FakeMasteryGraphService(
+        atRisk: [_atRisk('q-math', 0.2), _atRisk('q-hist', 0.3)],
+      );
+      final questionRepo = FakeQuestionRepository([
+        _q('q-math', 'math', 't-math'),
+        _q('q-hist', 'history', 't-hist'),
+      ]);
+      final tool = GetWeakTopicsTool(
+        masteryService: mastery,
+        studentIdService: studentIdService,
+        questionRepo: questionRepo,
+      );
+
+      for (final value in [' MATH ', 'Math']) {
+        final result = await tool.execute({'subjectId': value});
+        expect(result['atRiskQuestionCount'], equals(1),
+            reason: 'subjectId="$value" must scope like "math"');
+      }
+    });
+
+    test('drops the at-risk count when subject scoping has no question bank',
+        () async {
+      final mastery = FakeMasteryGraphService(atRisk: [_atRisk('q-math', 0.2)]);
+      final tool = GetWeakTopicsTool(
+        masteryService: mastery,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({'subjectId': 'math'});
+
+      expect(result['atRiskScope'], equals('unavailable'));
+      expect(result.containsKey('atRiskQuestionCount'), isFalse,
+          reason: 'a global count must never be labelled with a subject');
+      expect(mastery.atRiskCallCount, equals(0));
+    });
+
+    test('returns a tool error when the question bank read fails', () async {
+      final mastery = FakeMasteryGraphService(atRisk: [_atRisk('q-math', 0.2)]);
+      final tool = GetWeakTopicsTool(
+        masteryService: mastery,
+        studentIdService: studentIdService,
+        questionRepo: FakeQuestionRepository(const [], 'question box corrupt'),
+      );
+
+      final result = await tool.execute({'subjectId': 'math'});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('question box corrupt'));
+      expect(result.containsKey('atRiskQuestionCount'), isFalse);
+      expect(mastery.atRiskCallCount, equals(0));
     });
   });
 }
