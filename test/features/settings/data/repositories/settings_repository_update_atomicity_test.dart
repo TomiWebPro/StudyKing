@@ -31,6 +31,24 @@ class _ThrowingPutBox implements Box<dynamic> {
       throw UnimplementedError('${invocation.memberName} is not supported');
 }
 
+/// A settings box whose clear fails, simulating an I/O error mid-clear.
+class _ThrowingClearBox implements Box<dynamic> {
+  _ThrowingClearBox(this._inner);
+
+  final Box<dynamic> _inner;
+
+  @override
+  bool get isOpen => _inner.isOpen;
+
+  @override
+  Future<int> clear() async =>
+      throw HiveError('injected settings clear failure');
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName} is not supported');
+}
+
 /// Secure key service whose writes fail while reads keep working.
 class _FailingSaveKeyService extends SecureApiKeyService {
   @override
@@ -99,6 +117,23 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect((await failing.getSettings()).data!.fontSize, 18.0);
+    });
+  });
+
+  group('clearSettings ordering (#1231)', () {
+    test('a failing box clear leaves the secure keys intact', () async {
+      await repository.saveApiKey(service: 'default', key: 'sk-survivor');
+      final box = Hive.box(HiveBoxNames.settings);
+      repository.attachBoxes(settings: _ThrowingClearBox(box));
+
+      final result = await repository.clearSettings();
+
+      expect(result.isFailure, isTrue);
+      expect(
+        (await SecureApiKeyService().getApiKey()).data,
+        'sk-survivor',
+        reason: 'the irreversible key clear must not run before the box clear',
+      );
     });
   });
 }

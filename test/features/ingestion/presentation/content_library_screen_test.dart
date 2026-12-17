@@ -9,6 +9,13 @@ import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/presentation/content_library_screen.dart';
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart'
+    show sourceArtifactServiceProvider;
+import 'package:studyking/features/ingestion/services/source_artifact_service.dart';
+import 'package:studyking/features/flashcards/data/models/flashcard_model.dart';
+import 'package:studyking/features/flashcards/data/repositories/concept_map_repository.dart';
+import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
+import 'package:studyking/features/flashcards/data/repositories/study_guide_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
@@ -130,6 +137,40 @@ class _FakeQuestionRepo extends QuestionRepository {
   }
 }
 
+/// Records the #1201 cascade calls so the delete/Undo wiring can be asserted
+/// without touching Hive.
+class _FakeArtifactService extends SourceArtifactService {
+  _FakeArtifactService({this.artifacts = const GeneratedArtifacts()})
+      : super(
+          flashcardRepo: FlashcardRepository(),
+          studyGuideRepo: StudyGuideRepository(),
+          conceptMapRepo: ConceptMapRepository(),
+        );
+
+  GeneratedArtifacts artifacts;
+  int snapshotCalls = 0;
+  int deleteForSourceCalls = 0;
+  final List<GeneratedArtifacts> restored = [];
+
+  @override
+  Future<Result<GeneratedArtifacts>> snapshotForSource(String sourceId) async {
+    snapshotCalls++;
+    return Result.success(artifacts);
+  }
+
+  @override
+  Future<Result<void>> deleteForSource(String sourceId) async {
+    deleteForSourceCalls++;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> restore(GeneratedArtifacts artifacts) async {
+    restored.add(artifacts);
+    return Result.success(null);
+  }
+}
+
 Question _question(String id) => Question(
       id: id,
       text: 'Question $id',
@@ -144,6 +185,7 @@ Widget _buildWidget({
   SourceRepository? sourceRepo,
   QuestionRepository? questionRepo,
   SubjectRepository? subjectRepo,
+  SourceArtifactService? artifactService,
   TestNavigatorObserver? navigatorObserver,
   WidgetBuilder? sourceDetailBuilder,
   WidgetBuilder? uploadBuilder,
@@ -155,6 +197,8 @@ Widget _buildWidget({
       if (sourceRepo != null) sourceRepositoryProvider.overrideWithValue(sourceRepo),
       questionRepositoryProvider.overrideWithValue(effectiveQuestionRepo),
       if (subjectRepo != null) subjectRepositoryProvider.overrideWithValue(subjectRepo),
+      sourceArtifactServiceProvider
+          .overrideWithValue(artifactService ?? _FakeArtifactService()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -392,6 +436,50 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Physics Textbook'), findsOneWidget);
+    });
+
+    // #1201: deleting a source must also delete the flashcards/guides/maps
+    // generated from it, and Undo must put them back with the source.
+    testWidgets(
+        'deleting a source cascades to generated artifacts and Undo restores them',
+        (tester) async {
+      final artifacts = GeneratedArtifacts(flashcards: [
+        Flashcard(
+          id: 'fc1',
+          sourceId: 'src1',
+          topicId: 'topic1',
+          subjectId: 'sub1',
+          front: 'front',
+          back: 'back',
+          createdAt: DateTime(2024, 1, 1),
+          updatedAt: DateTime(2024, 1, 1),
+        ),
+      ]);
+      final artifactService = _FakeArtifactService(artifacts: artifacts);
+      await tester.pumpWidget(_buildWidget(
+        sourceRepo: _FakeSourceRepo(List.of(mockSources)),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        artifactService: artifactService,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.drag(find.byKey(const ValueKey('src1')), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(artifactService.snapshotCalls, 1);
+      expect(artifactService.deleteForSourceCalls, 1,
+          reason: 'the generated artifacts must be deleted with the source');
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      expect(artifactService.restored, hasLength(1),
+          reason: 'Undo must restore the artifacts it deleted');
+      expect(artifactService.restored.single.flashcards.single.id, 'fc1');
     });
 
     testWidgets('undo does not restore source when recreate write fails', (tester) async {

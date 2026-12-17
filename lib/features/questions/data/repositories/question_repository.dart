@@ -207,8 +207,15 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
             q.variantGroupId == base.variantGroupId) {
           return true;
         }
-        return q.variantIds.contains(questionId) ||
+        final linkedByIds = q.variantIds.contains(questionId) ||
             base.variantIds.contains(q.id);
+        if (!linkedByIds) return false;
+        // A stale id link must not pull a question from another group into
+        // this family (#1230): once both sides declare a group, they must
+        // agree. Questions without a group keep working via the id links.
+        return base.variantGroupId.isEmpty ||
+            q.variantGroupId.isEmpty ||
+            q.variantGroupId == base.variantGroupId;
       }).toList();
 
       return Result.success(family);
@@ -222,6 +229,11 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
   /// family. Updates the base question's [Question.variantIds], sets the
   /// variant's [Question.variantGroupId] to [groupId], and adds the base id to
   /// the variant's [Question.variantIds]. Both records are persisted.
+  ///
+  /// Idempotent and self-healing (#1230): linking the same pair twice keeps
+  /// exactly one id on each side, and re-linking a variant that already
+  /// belongs to another family first detaches it from the previous base(s).
+  /// Fails when the base already heads a different group.
   Future<Result<void>> linkVariant({
     required String baseId,
     required String variantId,
@@ -242,16 +254,46 @@ class QuestionRepository extends Repository<Question> implements QuestionLookup 
       if (variant == null) {
         return Result.failure('Question_not_found: $variantId');
       }
+      if (base.variantGroupId.isNotEmpty &&
+          base.variantGroupId != groupId) {
+        return Result.failure(
+          'Question_already_in_group: $baseId belongs to '
+          '${base.variantGroupId}',
+        );
+      }
+
+      // Detach the variant from its previous family before re-linking: the
+      // old base(s) must not keep a stale id in variantIds, and the variant
+      // must not keep pointing at members of the old group.
+      final previousGroupId = variant.variantGroupId;
+      final previousMemberIds = <String>{};
+      for (final other in box.values.toList()) {
+        if (other.id == baseId || other.id == variantId) continue;
+        final wasLinked = other.variantIds.contains(variantId) ||
+            (previousGroupId.isNotEmpty &&
+                other.variantGroupId == previousGroupId);
+        if (!wasLinked) continue;
+        previousMemberIds.add(other.id);
+        if (!other.variantIds.contains(variantId)) continue;
+        final detached = other.copyWith(
+          variantIds:
+              other.variantIds.where((id) => id != variantId).toList(),
+          updatedAt: DateTime.now(),
+        );
+        final detachedSave = await save(other.id, detached);
+        if (detachedSave.isFailure) return Result.failure(detachedSave.error);
+      }
 
       final updatedBase = base.copyWith(
-        variantIds: [...base.variantIds, variantId],
+        variantIds: {...base.variantIds, variantId}.toList(),
         variantGroupId: groupId,
         updatedAt: DateTime.now(),
       );
       final updatedVariant = variant.copyWith(
         variantGroupId: groupId,
-        variantIds: [...variant.variantIds, baseId]
-          ..removeWhere((id) => id == variantId),
+        variantIds: ({...variant.variantIds, baseId}
+              ..removeAll(previousMemberIds))
+            .toList(),
         updatedAt: DateTime.now(),
       );
 

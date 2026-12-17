@@ -17,6 +17,12 @@ import 'package:studyking/features/subjects/data/models/topic_dependency_model.d
 import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
     show topicDependencyRepositoryProvider;
+import 'package:studyking/features/ingestion/providers/ingestion_providers.dart'
+    show sourceArtifactServiceProvider;
+import 'package:studyking/features/ingestion/services/source_artifact_service.dart';
+import 'package:studyking/features/flashcards/data/repositories/concept_map_repository.dart';
+import 'package:studyking/features/flashcards/data/repositories/flashcard_repository.dart';
+import 'package:studyking/features/flashcards/data/repositories/study_guide_repository.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
 
 class _FakeTopicRepository extends TopicRepository {
@@ -195,10 +201,31 @@ class _FakeTopicDependencyRepository extends TopicDependencyRepository {
   }
 }
 
+/// Records #1201 topic cascade calls without touching Hive.
+class _FakeArtifactService extends SourceArtifactService {
+  _FakeArtifactService()
+      : super(
+          flashcardRepo: FlashcardRepository(),
+          studyGuideRepo: StudyGuideRepository(),
+          conceptMapRepo: ConceptMapRepository(),
+        );
+
+  int deleteForTopicCalls = 0;
+  String? lastTopicId;
+
+  @override
+  Future<Result<void>> deleteForTopic(String topicId) async {
+    deleteForTopicCalls++;
+    lastTopicId = topicId;
+    return Result.success(null);
+  }
+}
+
 Widget _buildTestApp({
   required _FakeTopicRepository topicRepo,
   required _FakeSubjectRepository subjectRepo,
   _FakeTopicDependencyRepository? depRepo,
+  _FakeArtifactService? artifactService,
   NavigatorObserver? observer,
 }) {
   return ProviderScope(
@@ -209,6 +236,8 @@ Widget _buildTestApp({
       }),
       if (depRepo != null)
         topicDependencyRepositoryProvider.overrideWithValue(depRepo),
+      sourceArtifactServiceProvider
+          .overrideWithValue(artifactService ?? _FakeArtifactService()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -498,11 +527,13 @@ void main() {
         description: 'Desc',
         syllabusText: 'Syllabus',
       ));
+      final artifactService = _FakeArtifactService();
 
       await tester.pumpWidget(_buildTestApp(
         topicRepo: fakeTopicRepo,
         subjectRepo: fakeSubjectRepo,
         depRepo: fakeDepRepo,
+        artifactService: artifactService,
       ));
       await tester.pumpAndSettle();
 
@@ -515,6 +546,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(fakeTopicRepo.hasKey('t-1'), isFalse);
+      // #1201: the topic's generated flashcards/guides/maps go with it.
+      expect(artifactService.deleteForTopicCalls, 1);
+      expect(artifactService.lastTopicId, 't-1');
     });
 
     testWidgets('delete topic shows error snackbar on repo failure',

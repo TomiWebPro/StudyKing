@@ -44,6 +44,37 @@ class FlashcardRepository extends Repository<Flashcard> {
     );
   }
 
+  /// Deletes every flashcard generated from [sourceId] and returns how many
+  /// were removed (#1201): generated cards must not outlive their source.
+  Future<Result<int>> deleteBySource(String sourceId) =>
+      _deleteWhere((f) => f.sourceId == sourceId, 'source $sourceId');
+
+  /// Deletes every flashcard attached to [topicId] and returns how many were
+  /// removed (#1201).
+  Future<Result<int>> deleteByTopic(String topicId) =>
+      _deleteWhere((f) => f.topicId == topicId, 'topic $topicId');
+
+  Future<Result<int>> _deleteWhere(
+    bool Function(Flashcard) matches,
+    String label,
+  ) async {
+    try {
+      final box = this.box;
+      final keys = box.keys.where((key) {
+        final card = box.get(key);
+        return card != null && matches(card);
+      }).toList();
+      for (final key in keys) {
+        await box.delete(key);
+      }
+      _logger.d('Deleted ${keys.length} flashcards for $label');
+      return Result.success(keys.length);
+    } catch (e) {
+      _logger.w('Failed to delete flashcards for $label', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   Future<Result<List<Flashcard>>> getDueForReview({DateTime? asOf}) async {
     return Result.capture(() async {
       final reviewDate = asOf ?? DateTime.now();
