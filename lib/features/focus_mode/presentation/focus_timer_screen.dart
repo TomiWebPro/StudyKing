@@ -23,6 +23,7 @@ import 'package:studyking/features/focus_mode/data/models/focus_session_type.dar
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusSessionRepositoryProvider, studyTimerServiceProvider;
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -930,6 +931,8 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                 weeklyMs: _weeklyMs,
                 recentSessions: _recentSessions,
                 lastPracticeSession: _lastFocusSession,
+                topicTitles:
+                    ref.watch(topicTitlesProvider).valueOrNull ?? const {},
               ),
           ],
             ),

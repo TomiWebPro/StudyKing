@@ -14,8 +14,11 @@ import 'package:studyking/features/subjects/providers/topic_repository_provider.
 class _FakeTopicRepository extends TopicRepository {
   final Map<String, Topic> _topics = {};
   bool _shouldThrow = false;
+  bool _returnFailure = false;
 
   void setShouldThrow(bool value) => _shouldThrow = value;
+
+  void setReturnFailure(bool value) => _returnFailure = value;
 
   @override
   Future<Result<void>> create(Topic topic) async {
@@ -40,6 +43,7 @@ class _FakeTopicRepository extends TopicRepository {
   @override
   Future<Result<List<Topic>>> getAll() async {
     if (_shouldThrow) throw Exception('fail');
+    if (_returnFailure) return Result.failure('get_all_failed');
     return Result.success(_topics.values.toList());
   }
 
@@ -388,6 +392,40 @@ void main() {
       final repo = container.read(topicRepositoryProvider);
       final all = await repo.getAll();
       expect(all.data, hasLength(2));
+    });
+  });
+
+  group('topicTitlesProvider', () {
+    test('maps topic ids to titles from the repository', () async {
+      final fakeRepo = _FakeTopicRepository();
+      await fakeRepo.put('t1', _createTopic(id: 't1', subjectId: 's1'));
+      await fakeRepo.put('t2', _createTopic(id: 't2', subjectId: 's2'));
+
+      final container = ProviderContainer(
+        overrides: [
+          topicRepositoryProvider.overrideWithValue(fakeRepo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final titles = await container.read(topicTitlesProvider.future);
+
+      expect(titles, {'t1': 'Topic t1', 't2': 'Topic t2'});
+    });
+
+    test('resolves to an empty map when the repository read fails', () async {
+      final fakeRepo = _FakeTopicRepository()..setReturnFailure(true);
+
+      final container = ProviderContainer(
+        overrides: [
+          topicRepositoryProvider.overrideWithValue(fakeRepo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final titles = await container.read(topicTitlesProvider.future);
+
+      expect(titles, isEmpty);
     });
   });
 
