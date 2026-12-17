@@ -67,6 +67,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   MentorAction? _suggestedAction;
   bool _suggestedActionError = false;
   bool _didInit = false;
+  String _studentId = '';
   List<Session> _upcomingLessons = [];
   bool _isLoadingUpcoming = false;
   Timer? _throttleTimer;
@@ -152,6 +153,7 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     try {
       final studentId =
           ref.read(studentIdServiceProvider).getStudentId().data ?? '';
+      _studentId = studentId;
       _mentorService = ref.read(mentorServiceProvider(studentId));
 
       final initResult = await _mentorService.initialize();
@@ -204,6 +206,39 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           _isRetrying = false;
         });
       }
+    }
+  }
+
+  /// Adopts a rebuilt [MentorService] (API key/provider or locale change)
+  /// without restarting the screen (#1469).
+  ///
+  /// `mentorServiceProvider` watches `llmServiceProvider` and `l10nProvider`,
+  /// so a settings change disposes the old `LlmService` and creates a new
+  /// service. Keeping the first instance would leave the screen sending
+  /// through a closed client with a stale locale; instead we switch to the
+  /// new instance, carry the in-progress conversation into its fresh memory
+  /// and initialize it.
+  Future<void> _adoptRebuiltMentorService(MentorService next) async {
+    if (identical(_mentorService, next)) return;
+    final previous = _mentorService;
+    _mentorService = next;
+    final initResult = await next.initialize();
+    if (initResult.isFailure) {
+      _logger.w('Mentor re-initialization failed', initResult.error);
+      if (mounted) {
+        setState(() => _initError = true);
+      }
+      return;
+    }
+    // The rebuilt service owns a fresh ConversationMemory; replay the
+    // conversation so the mentor keeps context across the rebuild. Skip
+    // messages already loaded from a persisted session (same id).
+    final existingIds = next.memory.messages.map((m) => m.id).toSet();
+    next.memory.messages.addAll(
+      previous.memory.getHistory().where((m) => !existingIds.contains(m.id)),
+    );
+    if (mounted) {
+      setState(() => _initError = false);
     }
   }
 
@@ -837,6 +872,13 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = _localizations(context);
+
+    // A locale or LLM-config change rebuilds the mentor service provider and
+    // disposes the old LlmService; adopt the rebuilt instance so later sends
+    // never use the disposed one (#1469).
+    ref.listen<MentorService>(mentorServiceProvider(_studentId), (_, next) {
+      unawaited(_adoptRebuiltMentorService(next));
+    });
 
     return Scaffold(
       appBar: ScreenAppBar(
