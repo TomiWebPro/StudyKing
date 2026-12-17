@@ -210,11 +210,17 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       final manager = startResult.data!;
       _lessonPlan = manager.lessonPlan;
       _timer?.cancel();
+      // A fresh lesson must not inherit a pending closing grace timer from
+      // a previous one (#2174).
+      _cancelClosingGraceTimer();
 
       _timer = Timer.periodic(const Duration(minutes: 1), (_) {
         if (!mounted) return;
         setState(() => _elapsedMinutes++);
         if (_elapsedMinutes >= widget.durationMinutes && _manager != null) {
+          // Enter the closing phase exactly once: stop the per-minute ticks
+          // so they cannot re-arm the grace timer after it fired (#2174).
+          _timer?.cancel();
           _manager!.transitionToClosing();
           _startClosingGraceTimer();
         }

@@ -10,6 +10,13 @@ class SessionQueryService {
     required DatabaseService database,
   }) : _database = database;
 
+  /// A cancelled lesson never happened, so it must not count towards
+  /// completion, remaining, progress, upcoming or study-time metrics
+  /// (#1692). This mirrors `SessionRepository.sessionActuallyHappened`,
+  /// which already treats [SessionStatus.cancelled] as "did not happen".
+  static bool _countsForMetrics(Session s) =>
+      s.status != SessionStatus.cancelled;
+
   Future<Result<List<Session>>> getLessonsForStudent(String studentId) async {
     return _database.sessionRepository.getByStudent(studentId);
   }
@@ -55,7 +62,7 @@ class SessionQueryService {
   Future<Result<double>> getCompletionRate(String studentId) async {
     final lessonsResult = await getLessonsForStudent(studentId);
     if (lessonsResult.isFailure) return Result.failure(lessonsResult.error);
-    final lessons = lessonsResult.data!;
+    final lessons = lessonsResult.data!.where(_countsForMetrics).toList();
     if (lessons.isEmpty) return Result.success(0.0);
     final completed = lessons.where((s) => s.completed).length;
     return Result.success(completed / lessons.length);
@@ -66,6 +73,7 @@ class SessionQueryService {
     if (lessonsResult.isFailure) return Result.failure(lessonsResult.error);
     final lessons = lessonsResult.data!;
     final totalMs = lessons.fold<int>(0, (sum, s) {
+      if (!_countsForMetrics(s)) return sum;
       final int durationMs;
       if (s.actualDurationMs > 0) {
         durationMs = s.actualDurationMs;
@@ -85,7 +93,9 @@ class SessionQueryService {
     final result = await _database.sessionRepository.getByStudent(studentId);
     if (result.isFailure) return Result.failure(result.error);
     final lessons = result.data!;
-    final subjectLessons = lessons.where((s) => s.subjectId == subjectId);
+    final subjectLessons = lessons
+        .where((s) => s.subjectId == subjectId)
+        .where(_countsForMetrics);
     final completed = subjectLessons.where((s) => s.completed).length;
     final total = subjectLessons.length;
     final remaining = total - completed;
@@ -100,7 +110,7 @@ class SessionQueryService {
     final subjectLessons = <String, List<Session>>{};
 
     for (final lesson in lessons) {
-      if (lesson.subjectId != null) {
+      if (lesson.subjectId != null && _countsForMetrics(lesson)) {
         subjectLessons.putIfAbsent(lesson.subjectId!, () => []);
         subjectLessons[lesson.subjectId!]!.add(lesson);
       }
@@ -131,7 +141,10 @@ class SessionQueryService {
     final now = DateTime.now();
     return Result.success(lessons
         .where((s) =>
-            s.startTime.isAfter(now) && !s.completed && s.endTime == null)
+            _countsForMetrics(s) &&
+            s.startTime.isAfter(now) &&
+            !s.completed &&
+            s.endTime == null)
         .toList()
       ..sort((a, b) => a.startTime.compareTo(b.startTime)));
   }

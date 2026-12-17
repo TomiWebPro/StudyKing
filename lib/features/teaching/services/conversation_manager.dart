@@ -188,6 +188,10 @@ class ConversationManager {
   String localeName;
   int totalTokensUsed = 0;
 
+  /// Removes this manager's token-usage listener from the shared
+  /// [LlmService]. Null after [dispose] (or before registration completes).
+  void Function()? _removeTokenUsageListener;
+
   /// Set by [requestStop] while a live turn is streaming. The turn loop checks
   /// it after each chunk (and the cancellable wrapper closes the inner stream
   /// immediately) so the student can interrupt an explanation
@@ -233,16 +237,28 @@ class ConversationManager {
           repository: persistenceRepo,
           summarizer: (messages) => _summarizeMessages(messages, llmService, modelId),
         ) {
-    // Wire the LLM service's token-usage callback so this session's
+    // Register a per-session token-usage listener so this session's
     // totalTokensUsed reflects actual API-returned counts (input + output)
-    // rather than the previous chars/4 heuristic. The callback is invoked
+    // rather than the previous chars/4 heuristic. The listener is invoked
     // from LlmService._recordCompletion on every completed LLM call —
-    // streaming and non-streaming — so removing the per-line
-    // `totalTokensUsed += content.length ~/ 4` increments below is safe.
+    // streaming and non-streaming. Each manager owns its own registration
+    // and remover, so two managers on the same shared LlmService no longer
+    // silence each other, and [dispose] unregisters this one (#2182).
     // (Vision Next-Term thesis §0: students must see where tokens go.)
-    _llmService.onTokenUsage = (inputTokens, outputTokens, model) {
-      totalTokensUsed += inputTokens + outputTokens;
-    };
+    _removeTokenUsageListener = _llmService.addTokenUsageListener(
+      (inputTokens, outputTokens, model) {
+        totalTokensUsed += inputTokens + outputTokens;
+      },
+    );
+  }
+
+  /// Detaches this manager from the shared [LlmService]'s token-usage
+  /// notifications. Idempotent; called when the lesson ends, is cancelled or
+  /// discarded so a finished lesson is not charged for later background LLM
+  /// calls (#2182).
+  void dispose() {
+    _removeTokenUsageListener?.call();
+    _removeTokenUsageListener = null;
   }
 
   List<ConversationMessage> get messages => _memory.getHistory();

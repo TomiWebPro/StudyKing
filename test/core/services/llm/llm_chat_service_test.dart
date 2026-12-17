@@ -189,6 +189,48 @@ void main() {
       expect(client.closeCount, 1);
     });
 
+    group('token usage listeners (#2182)', () {
+      test('notifies every listener, not just the last registered', () {
+        final service = LlmService(
+          config: const LlmConfiguration(provider: LlmProvider.openRouter),
+        );
+        final receivedA = <List<int>>[];
+        final receivedB = <List<int>>[];
+        service.addTokenUsageListener(
+          (input, output, model) => receivedA.add([input, output]),
+        );
+        service.addTokenUsageListener(
+          (input, output, model) => receivedB.add([input, output]),
+        );
+
+        service.notifyTokenUsage(10, 20, 'model-1');
+
+        expect(receivedA, [[10, 20]]);
+        expect(receivedB, [[10, 20]]);
+      });
+
+      test('remover unregisters only its own listener and is idempotent', () {
+        final service = LlmService(
+          config: const LlmConfiguration(provider: LlmProvider.openRouter),
+        );
+        final receivedA = <List<int>>[];
+        final receivedB = <List<int>>[];
+        final removeA = service.addTokenUsageListener(
+          (input, output, model) => receivedA.add([input, output]),
+        );
+        service.addTokenUsageListener(
+          (input, output, model) => receivedB.add([input, output]),
+        );
+
+        removeA();
+        removeA();
+        service.notifyTokenUsage(1, 2, 'model-1');
+
+        expect(receivedA, isEmpty);
+        expect(receivedB, [[1, 2]]);
+      });
+    });
+
     test('chat with empty API key returns failure', () async {
       final config = const LlmConfiguration(
         provider: LlmProvider.openRouter,

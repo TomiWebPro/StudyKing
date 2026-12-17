@@ -236,6 +236,44 @@ void main() {
       expect(result.isSuccess, true);
       expect(result.data, closeTo(2.0 / 3.0, 0.001));
     });
+
+    test('excludes cancelled lessons from the rate (#1692)', () async {
+      final now = DateTime(2025, 6, 1);
+      fakeSessionRepo.addSession(Session(
+        id: 'done',
+        startTime: now,
+        studentId: studentId,
+        completed: true,
+      ));
+      fakeSessionRepo.addSession(Session(
+        id: 'open',
+        startTime: now,
+        studentId: studentId,
+      ));
+      fakeSessionRepo.addSession(Session(
+        id: 'cancelled',
+        startTime: now,
+        studentId: studentId,
+        status: SessionStatus.cancelled,
+      ));
+
+      final result = await service.getCompletionRate(studentId);
+      expect(result.isSuccess, true);
+      expect(result.data, closeTo(0.5, 0.001));
+    });
+
+    test('returns 0 when every lesson is cancelled (#1692)', () async {
+      fakeSessionRepo.addSession(Session(
+        id: 'cancelled',
+        startTime: DateTime(2025, 6, 1),
+        studentId: studentId,
+        status: SessionStatus.cancelled,
+      ));
+
+      final result = await service.getCompletionRate(studentId);
+      expect(result.isSuccess, true);
+      expect(result.data, 0.0);
+    });
   });
 
   group('getTotalStudyMinutes', () {
@@ -322,6 +360,28 @@ void main() {
       expect(result.isSuccess, true);
       expect(result.data, 0);
     });
+
+    test('excludes cancelled lessons, even their planned minutes (#1692)',
+        () async {
+      final now = DateTime(2025, 6, 1, 10, 0);
+      fakeSessionRepo.addSession(Session(
+        id: 'done',
+        startTime: now,
+        endTime: now.add(const Duration(minutes: 45)),
+        studentId: studentId,
+      ));
+      fakeSessionRepo.addSession(Session(
+        id: 'cancelled',
+        startTime: now,
+        studentId: studentId,
+        plannedDurationMinutes: 30,
+        status: SessionStatus.cancelled,
+      ));
+
+      final result = await service.getTotalStudyMinutes(studentId);
+      expect(result.isSuccess, true);
+      expect(result.data, 45);
+    });
   });
 
   group('getRemainingLessonCount', () {
@@ -345,6 +405,53 @@ void main() {
       final result = await service.getRemainingLessonCount(studentId, 'subj-a');
       expect(result.isSuccess, true);
       expect(result.data, 1);
+    });
+
+    test('does not count cancelled lessons as remaining (#1692)', () async {
+      final now = DateTime(2025, 6, 1);
+      fakeSessionRepo.addSession(Session(
+        id: 'done',
+        startTime: now,
+        studentId: studentId,
+        subjectId: 'subj-a',
+        completed: true,
+      ));
+      fakeSessionRepo.addSession(Session(
+        id: 'cancelled',
+        startTime: now,
+        studentId: studentId,
+        subjectId: 'subj-a',
+        status: SessionStatus.cancelled,
+      ));
+
+      final result = await service.getRemainingLessonCount(studentId, 'subj-a');
+      expect(result.isSuccess, true);
+      expect(result.data, 0);
+    });
+  });
+
+  group('getProgressBySubject', () {
+    test('excludes cancelled lessons from per-subject progress (#1692)',
+        () async {
+      final now = DateTime(2025, 6, 1);
+      fakeSessionRepo.addSession(Session(
+        id: 'done',
+        startTime: now,
+        studentId: studentId,
+        subjectId: 'subj-a',
+        completed: true,
+      ));
+      fakeSessionRepo.addSession(Session(
+        id: 'cancelled',
+        startTime: now,
+        studentId: studentId,
+        subjectId: 'subj-a',
+        status: SessionStatus.cancelled,
+      ));
+
+      final result = await service.getProgressBySubject(studentId);
+      expect(result.isSuccess, true);
+      expect(result.data!['subj-a'], closeTo(1.0, 0.001));
     });
   });
 
@@ -395,6 +502,20 @@ void main() {
       final upcoming = result.data!;
       expect(upcoming.length, 1);
       expect(upcoming.first.id, 'future-1');
+    });
+
+    test('excludes a future cancelled lesson (#1692)', () async {
+      final now = DateTime.now();
+      fakeSessionRepo.addSession(Session(
+        id: 'cancelled-future',
+        startTime: now.add(const Duration(days: 1)),
+        studentId: studentId,
+        status: SessionStatus.cancelled,
+      ));
+
+      final result = await service.getUpcomingLessons(studentId);
+      expect(result.isSuccess, true);
+      expect(result.data, isEmpty);
     });
   });
 }

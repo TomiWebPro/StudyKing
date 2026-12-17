@@ -45,7 +45,7 @@ class FakeLlmService extends LlmService {
   bool shouldThrowOnChat = false;
   bool shouldThrowStream = false;
 
-  /// Mock token counts passed to [onTokenUsage], simulating API-returned
+  /// Mock token counts passed to [notifyTokenUsage], simulating API-returned
   /// usage data so ConversationManager.totalTokensUsed can be validated
   /// against real counts rather than the chars/4 heuristic.
   int mockInputTokens = 100;
@@ -78,8 +78,8 @@ class FakeLlmService extends LlmService {
   }) async {
     if (shouldThrowOnChat) return Result.failure('Simulated LLM chat error');
     // Simulate the real LlmService._recordCompletion path that invokes the
-    // onTokenUsage callback with actual API-returned token counts.
-    onTokenUsage?.call(mockInputTokens, mockOutputTokens, modelId);
+    // notifyTokenUsage callback with actual API-returned token counts.
+    notifyTokenUsage(mockInputTokens, mockOutputTokens, modelId);
     if (message.contains('Summarize what was covered')) {
       return Result.success(summaryResponse);
     }
@@ -112,15 +112,15 @@ class FakeLlmService extends LlmService {
       for (final chunk in streamChunks!) {
         yield chunk;
       }
-      // Simulate onTokenUsage invoked from _recordCompletion after the
+      // Simulate notifyTokenUsage invoked from _recordCompletion after the
       // streaming response completes.
-      onTokenUsage?.call(mockInputTokens, mockOutputTokens, modelId);
+      notifyTokenUsage(mockInputTokens, mockOutputTokens, modelId);
       return;
     }
     yield streamResponse;
-    // Simulate onTokenUsage invoked from _recordCompletion after the
+    // Simulate notifyTokenUsage invoked from _recordCompletion after the
     // streaming response completes.
-    onTokenUsage?.call(mockInputTokens, mockOutputTokens, modelId);
+    notifyTokenUsage(mockInputTokens, mockOutputTokens, modelId);
   }
 }
 
@@ -304,8 +304,8 @@ class _ToolCallFakeLlmService extends LlmService {
       final chunk = words[i] + (i < words.length - 1 ? ' ' : '');
       yield chunk;
     }
-    // Simulate onTokenUsage invoked from _recordCompletion after streaming.
-    onTokenUsage?.call(mockInputTokens, mockOutputTokens, modelId);
+    // Simulate notifyTokenUsage invoked from _recordCompletion after streaming.
+    notifyTokenUsage(mockInputTokens, mockOutputTokens, modelId);
   }
 }
 
@@ -1064,7 +1064,7 @@ void main() {
 
       test('totalTokensUsed reflects actual API token counts, not chars/4', () async {
         // Vision Next-Term §0: students must see actual token counts, not
-        // a chars/4 heuristic. The FakeLlmService simulates onTokenUsage
+        // a chars/4 heuristic. The FakeLlmService simulates notifyTokenUsage
         // being called with (inputTokens: 100, outputTokens: 200) for each
         // LLM call. After one sendMessage, totalTokensUsed should be 300.
         llmService.mockInputTokens = 100;
@@ -1087,7 +1087,7 @@ void main() {
         await manager.sendMessage('Hello').toList();
         await manager.sendMessage('Tell me more').toList();
 
-        // Each turn triggers one onTokenUsage call: 2 × (150 + 250) = 800
+        // Each turn triggers one notifyTokenUsage call: 2 × (150 + 250) = 800
         expect(manager.totalTokensUsed, equals(800));
       });
 
@@ -1100,6 +1100,45 @@ void main() {
 
         // 500 + 300 = 800, NOT response.length ~/ 4
         expect(manager.totalTokensUsed, equals(800));
+      });
+
+      test('two managers on one shared service both receive counts (#2182)',
+          () {
+        final secondManager = ConversationManager(
+          llmService: llmService,
+          modelId: 'test-model',
+          sessionId: 'second-session',
+          studentId: 'student-123',
+          topicTitle: 'Algebra Basics',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          exerciseEvaluator: exerciseEvaluator,
+          localeName: 'en',
+        );
+
+        llmService.notifyTokenUsage(10, 5, 'test-model');
+
+        // Neither manager silences the other: both were charged.
+        expect(manager.totalTokensUsed, equals(15));
+        expect(secondManager.totalTokensUsed, equals(15));
+
+        secondManager.dispose();
+        llmService.notifyTokenUsage(1, 1, 'test-model');
+
+        // Only the disposed manager stopped listening.
+        expect(secondManager.totalTokensUsed, equals(15));
+        expect(manager.totalTokensUsed, equals(17));
+      });
+
+      test('dispose is idempotent and stops further attribution (#2182)', () {
+        llmService.notifyTokenUsage(10, 5, 'test-model');
+        expect(manager.totalTokensUsed, equals(15));
+
+        manager.dispose();
+        manager.dispose();
+        llmService.notifyTokenUsage(100, 100, 'test-model');
+
+        expect(manager.totalTokensUsed, equals(15));
       });
     });
 
