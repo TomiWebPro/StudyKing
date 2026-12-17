@@ -63,6 +63,9 @@ void main() {
       final result = await engine.transcribeFile(filePath: '/test/file.mp3');
       expect(result.text, '');
       expect(result.extractionMethod, 'whisper_no_api_key');
+      // A missing key is a failure, not a clean empty transcript (#1397).
+      expect(result.errorMessage, isNotNull);
+      expect(result.isError, isTrue);
     });
 
     test('returns whisper_file_not_found for non-existent file', () async {
@@ -70,6 +73,9 @@ void main() {
       final result = await engine.transcribeFile(filePath: '/nonexistent/file.mp3');
       expect(result.text, '');
       expect(result.extractionMethod, 'whisper_file_not_found');
+      // A missing input file is a failure, not a clean empty transcript (#1397).
+      expect(result.errorMessage, isNotNull);
+      expect(result.isError, isTrue);
     });
 
     test('parses verbose JSON response correctly', () async {

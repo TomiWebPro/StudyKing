@@ -55,15 +55,18 @@ class WhisperApiAsrEngine implements AsrEngine {
       return const TranscriptionResult(
         text: '',
         extractionMethod: 'whisper_no_api_key',
+        errorMessage: 'Whisper API key is not configured',
       );
     }
 
     try {
       final file = File(filePath);
       if (!file.existsSync()) {
+        _logger.w('Whisper input file not found: $filePath');
         return const TranscriptionResult(
           text: '',
           extractionMethod: 'whisper_file_not_found',
+          errorMessage: 'Audio file not found for transcription',
         );
       }
 
