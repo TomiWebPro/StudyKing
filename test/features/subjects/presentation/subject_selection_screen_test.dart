@@ -12,6 +12,10 @@ import 'package:studyking/features/subjects/data/curriculum_seed_data.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/features/sessions/providers/session_providers.dart';
+import 'package:studyking/features/subjects/providers/subjects_list_provider.dart';
 import 'package:studyking/features/subjects/providers/subjects_repository_provider.dart';
 import 'package:studyking/features/subjects/presentation/subject_selection_screen.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
@@ -50,6 +54,12 @@ class _FakeSubjectRepository extends SubjectRepository {
 class _FakeSecureApiKeyService extends SecureApiKeyService {
   @override
   Future<Result<String>> getApiKey() async => Result.success('test-api-key');
+}
+
+class _FakeSessionRepository extends SessionRepository {
+  @override
+  Future<Result<List<Session>>> getBySubject(String subjectId) async =>
+      Result.success(const []);
 }
 
 class _FailingSubjectRepository extends SubjectRepository {
@@ -148,12 +158,17 @@ class _TestNotifier extends SubjectsRepositoryNotifier {
   Future<SubjectRepository> build() async => repo;
 }
 
-Widget _buildTestApp(SubjectRepository repo, {TestNavigatorObserver? navigatorObserver}) {
+Widget _buildTestApp(
+  SubjectRepository repo, {
+  TestNavigatorObserver? navigatorObserver,
+  List<Override> extraOverrides = const [],
+}) {
   return ProviderScope(
     overrides: [
       subjectsRepositoryProvider.overrideWith(() => _TestNotifier(repo)),
       secureApiKeyServiceProvider
           .overrideWith((ref) => _FakeSecureApiKeyService()),
+      ...extraOverrides,
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -502,6 +517,44 @@ void main() {
       expect(find.text('Subject created successfully'), findsOneWidget);
       expect(find.text('Upload Study Material'), findsOneWidget);
       expect(find.text('No thanks'), findsOneWidget);
+    });
+
+    testWidgets('saving a subject invalidates cached list and session counts (#2352)',
+        (tester) async {
+      final box = _FakeSubjectBox();
+      final repo = _FakeSubjectRepository(box);
+
+      await tester.pumpWidget(_buildTestApp(
+        repo,
+        extraOverrides: [
+          sessionRepositoryProvider.overrideWith((ref) => _FakeSessionRepository()),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(SubjectSelectionScreen)),
+      );
+      // Prime the caches exactly as the subject list screen does before
+      // the user opens the Add Subject form.
+      expect(await container.read(subjectListProvider.future), isEmpty);
+      expect(await container.read(subjectSessionCountsProvider.future), isEmpty);
+
+      await tester.enterText(find.byType(TextFormField).first, 'Biology');
+      await tester.pump();
+      await tester.tap(find.text('Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('No thanks'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final savedId = box._storage.keys.single;
+      final subjects = await container.read(subjectListProvider.future);
+      expect(subjects.map((s) => s.id), contains(savedId));
+      final counts = await container.read(subjectSessionCountsProvider.future);
+      expect(counts[savedId], 0,
+          reason: 'the new subject needs a count entry, not a missing one');
     });
 
     testWidgets('upload prompt dialog navigates to upload on Upload Study Material', (tester) async {

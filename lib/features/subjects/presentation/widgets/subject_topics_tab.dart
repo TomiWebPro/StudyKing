@@ -526,15 +526,23 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
     }
   }
 
+  /// Serializes reorder saves: a later drag waits for the in-flight save
+  /// instead of racing it over the same mutable list (#2356).
+  Future<void> _orderSaveQueue = Future<void>.value();
+
   void _onReorderItem(int oldIndex, int newIndex) {
     setState(() {
       final topic = _topics.removeAt(oldIndex);
       _topics.insert(newIndex, topic);
     });
-    _saveTopicOrder();
+    _orderSaveQueue = _orderSaveQueue.then((_) => _saveTopicOrder());
   }
 
   Future<void> _saveTopicOrder() async {
+    // Snapshot the order this save is responsible for: a later drag (or a
+    // topic add/delete) may mutate [_topics] while the writes below are
+    // awaited, so indexes into the live list cannot be trusted.
+    final ordered = List<Topic>.of(_topics);
     var failed = false;
     try {
       final topicRepo = ref.read(topicRepositoryProvider);
@@ -542,8 +550,7 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
       // global index, so siblings under different parents do not
       // interleave each other's ordering.
       final counters = <String?, int>{};
-      for (var i = 0; i < _topics.length; i++) {
-        final topic = _topics[i];
+      for (final topic in ordered) {
         final order = counters[topic.parentId] ?? 0;
         counters[topic.parentId] = order + 1;
         final updated = topic.copyWith(sortOrder: order);
@@ -553,7 +560,11 @@ class _SubjectTopicsTabState extends ConsumerState<SubjectTopicsTab> {
           _logger.w(
               'Failed to persist topic order for ${updated.id}: ${result.error}');
         } else {
-          _topics[i] = updated;
+          // Apply by id: the topic may have moved while the write awaited.
+          final index = _topics.indexWhere((t) => t.id == updated.id);
+          if (index != -1) {
+            _topics[index] = updated;
+          }
         }
       }
     } catch (e) {
