@@ -68,6 +68,7 @@ import '../../../core/data/atomic_box_batch.dart';
 import '../../../core/data/database_migration.dart';
 import '../../../core/data/hive_box_names.dart';
 import '../../../core/errors/result.dart';
+import '../../../core/services/llm_agent/agent_memory.dart';
 import '../../../core/utils/logger.dart';
 
 class DataBackupService {
@@ -169,7 +170,9 @@ class DataBackupService {
   /// student id are rewritten to the current one: `studentAvailability` and
   /// `planContext` are keyed by student id, and `agentMemory` keys embed it
   /// (`agent_fact_<id>_…`, `agent_session_<id>_…`, `agent_sessions_<id>`,
-  /// `agent_profile_<id>`). Without the remap those records would restore
+  /// `agent_profile_<id>`). The id segment is escaped when it contains `_`
+  /// or `\` (see [AgentMemoryKeySchema]). Without the remap those records
+  /// would restore
   /// under the old key and become invisible to the current student.
   ///
   /// The write phase is atomic: every touched box is snapshotted first, and
@@ -300,19 +303,11 @@ class DataBackupService {
     String previousId,
     String currentId,
   ) {
-    if (previousId.isEmpty) return key;
-    if (key == 'agent_profile_$previousId') return 'agent_profile_$currentId';
-    if (key == 'agent_sessions_$previousId') {
-      return 'agent_sessions_$currentId';
-    }
-    for (final prefix in ['agent_fact_', 'agent_session_']) {
-      if (!key.startsWith(prefix)) continue;
-      final rest = key.substring(prefix.length);
-      if (rest.startsWith('${previousId}_')) {
-        return '$prefix${currentId}_${rest.substring(previousId.length + 1)}';
-      }
-    }
-    return key;
+    return AgentMemoryKeySchema.remapStudentId(
+      key,
+      previousId: previousId,
+      currentId: currentId,
+    );
   }
 
   /// Writes all validated records, then removes stale records in overwrite
