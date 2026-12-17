@@ -523,7 +523,11 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       _showSuggestions = true;
       _hasInteracted = false;
     });
-    _memory?.clear();
+    // Drop the instance instead of clear()ing it: an in-flight
+    // compression from the previous answer can still insert its
+    // summary after the clear, re-priming the freshly reset
+    // conversation. The next send gets a brand-new memory (#1367).
+    _memory = null;
   }
 
   @override
