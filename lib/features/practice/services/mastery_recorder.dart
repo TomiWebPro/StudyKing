@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:uuid/uuid.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -209,8 +210,11 @@ class MasteryRecorder {
         now: now,
       );
 
+      // A timestamp-derived id collides when two attempts for the same
+      // question land in the same millisecond and the repository `put`
+      // overwrites the first one. A v4 uuid is unique per attempt.
       attempt = StudentAttempt(
-        id: '${questionId}_${now.millisecondsSinceEpoch}',
+        id: const Uuid().v4(),
         studentId: studentId,
         questionId: questionId,
         subjectId: subjectId,

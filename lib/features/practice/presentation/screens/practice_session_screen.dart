@@ -148,6 +148,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       srService: _srService,
       studentIdService: _studentIdService,
       subjectId: widget.args.subjectId,
+      clock: _clock,
     );
     _loadQuestions();
     _loadTopicsAndSources();
@@ -294,8 +295,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         return;
       }
       var dueQuestions = result.data!;
-      dueQuestions.sort((a, b) => (a.nextReview ?? DateTime.now())
-          .compareTo(b.nextReview ?? DateTime.now()));
+      final now = _clock.now();
+      dueQuestions.sort((a, b) =>
+          (a.nextReview ?? now).compareTo(b.nextReview ?? now));
       final count = PracticeSessionSizer.cappedCount(
         dueQuestions.length,
         preferredCount: widget.args.questionCount,
@@ -859,7 +861,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     // lookup re-enters _completeSession and must not double-count.
     if (_hasRecordedAdherence) return;
     _hasRecordedAdherence = true;
-    final elapsedMinutes = DateTime.now()
+    final elapsedMinutes = _clock.now()
         .difference(_sessionService.sessionStartTime)
         .inMinutes;
     final planOrchestrator = ref.read(planOrchestratorProvider);
