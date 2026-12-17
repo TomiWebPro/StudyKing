@@ -1812,4 +1812,424 @@ void main() {
       }
     });
   });
+
+  // --- #2327: a .txt upload must extract the file's text, never persist
+  // its `file://` URI path as the content. ---
+  group('DocumentExtractor txt file URI (#2327)', () {
+    Future<ExtractionResult> extractFromTextFile(
+      String fileName,
+      String content,
+      SourceType sourceType,
+    ) async {
+      final dir = await Directory.systemTemp.createTemp('sk_txt_2327');
+      try {
+        final path = '${dir.path}/$fileName';
+        await File(path).writeAsString(content);
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: sourceType,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('externalResource txt upload extracts file text, not its path',
+        () async {
+      const content =
+          'Photosynthesis converts light energy into chemical energy in plants.';
+      final result = await extractFromTextFile(
+        'notes.txt',
+        content,
+        SourceType.externalResource,
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, content);
+      expect(result.text, isNot(contains('file://')));
+      expect(result.extractionMethod, 'file_read');
+    });
+
+    test('short txt via document type extracts text below 50 chars', () async {
+      final result = await extractFromTextFile(
+        'short.txt',
+        'Short note.',
+        SourceType.document,
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, 'Short note.');
+      expect(result.text, isNot(contains('file://')));
+    });
+
+    test('lectureNotes file URI extracts file text, not its path', () async {
+      const content =
+          'Lecture notes about gravity and orbits around central masses.';
+      final result = await extractFromTextFile(
+        'lecture.txt',
+        content,
+        SourceType.lectureNotes,
+      );
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, content);
+      expect(result.text, isNot(contains('file://')));
+    });
+
+    test('missing txt file returns error instead of persisting URI', () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: 'file:///definitely/missing/sk-notes-2327.txt',
+        sourceType: SourceType.externalResource,
+      );
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.text, isNot(contains('file://')));
+    });
+
+    test('missing file via document type fails instead of rawContent fallback',
+        () async {
+      final extractor = buildExtractor(
+        const OcrExtractionResult(text: '', extractionMethod: 'x'),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: 'file:///definitely/missing/sk-notes-2327.txt',
+        sourceType: SourceType.document,
+      );
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.text, isNot(contains('file://')));
+    });
+
+    test('empty txt file returns error with empty text', () async {
+      final result = await extractFromTextFile(
+        'empty.txt',
+        '',
+        SourceType.externalResource,
+      );
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'file_empty');
+    });
+  });
+
+  // --- #2328: HTML extraction must keep sibling headings/paragraphs, not
+  // only the single top-scoring element's subtree. ---
+  group('DocumentExtractor HTML sibling content (#2328)', () {
+    test('keeps heading and both sibling paragraphs (issue example)', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><h1>Kinematics</h1>'
+        '<p>Velocity is the distance traveled per unit time by a moving object.</p>'
+        '<p>Acceleration is the rate of change of velocity.</p>'
+        '</body></html>',
+      );
+
+      expect(text, contains('Kinematics'));
+      expect(text, contains('Velocity is the distance'));
+      expect(text, contains('Acceleration is the rate'));
+      expect(
+        text.indexOf('Kinematics'),
+        lessThan(text.indexOf('Velocity is the distance')),
+        reason: text,
+      );
+      expect(
+        text.indexOf('Velocity is the distance'),
+        lessThan(text.indexOf('Acceleration is the rate')),
+        reason: text,
+      );
+    });
+
+    test('keeps heading outside a dominant article', () {
+      const longPara = 'Photosynthesis is the process by which green plants '
+          'convert sunlight, water, and carbon dioxide into oxygen and '
+          'glucose energy for growth.';
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><h1>Plant Biology</h1>'
+        '<article><p>$longPara</p></article>'
+        '</body></html>',
+      );
+
+      expect(text, contains('Plant Biology'));
+      expect(text, contains('Photosynthesis is the process'));
+    });
+
+    test('flat page with no dominant block keeps every paragraph', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body>'
+        '<p>First paragraph with enough text to be scored as a candidate.</p>'
+        '<p>Second paragraph with enough text to be scored as a candidate.</p>'
+        '<p>Third paragraph with enough text to be scored as a candidate.</p>'
+        '</body></html>',
+      );
+
+      expect(text, contains('First paragraph'));
+      expect(text, contains('Second paragraph'));
+      expect(text, contains('Third paragraph'));
+    });
+
+    test('still excludes script and nav when siblings are kept', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body>'
+        '<nav><p>Home navigation menu items for site browsing only.</p></nav>'
+        '<h1>Kinematics</h1>'
+        '<p>Velocity is the distance traveled per unit time by a moving object.</p>'
+        '<p>Acceleration is the rate of change of velocity over time.</p>'
+        '<script>window.tracker = true;</script>'
+        '</body></html>',
+      );
+
+      expect(text, contains('Kinematics'));
+      expect(text, contains('Velocity is the distance'));
+      expect(text, contains('Acceleration is the rate'));
+      expect(text, isNot(contains('navigation menu')));
+      expect(text, isNot(contains('window.tracker')));
+    });
+  });
+
+  // --- #2329: sparse XLSX rows must keep values under the correct headers
+  // (column index from the cell reference, gaps padded with empties). ---
+  group('DocumentExtractor XLSX sparse rows (#2329)', () {
+    Future<String> extractXlsx(
+      String sheetXml, {
+      String? sharedStringsXml,
+    }) async {
+      final archive = Archive();
+      final sheetBytes = utf8.encode(sheetXml);
+      archive.addFile(
+        ArchiveFile('xl/worksheets/sheet1.xml', sheetBytes.length, sheetBytes),
+      );
+      if (sharedStringsXml != null) {
+        final ssBytes = utf8.encode(sharedStringsXml);
+        archive.addFile(
+          ArchiveFile('xl/sharedStrings.xml', ssBytes.length, ssBytes),
+        );
+      }
+      final dir = await Directory.systemTemp.createTemp('sk_xlsx_2329');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/book.xlsx';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        return result.text;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    test('value after a missing cell stays under its header column', () async {
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="A1"><v>Name</v></c><c r="B1"><v>Age</v></c>'
+        '<c r="C1"><v>Score</v></c></row>'
+        '<row><c r="A2"><v>Ann</v></c><c r="C2"><v>90</v></c></row>'
+        '</sheetData></worksheet>',
+      );
+
+      final lines = text.split('\n');
+      expect(lines, contains('Name\tAge\tScore'), reason: text);
+      expect(lines, contains('Ann\t\t90'), reason: text);
+    });
+
+    test('explicit empty cell preserves following column positions', () async {
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="A1"><v>Name</v></c><c r="B1"/><c r="C1"><v>90</v></c></row>'
+        '</sheetData></worksheet>',
+      );
+
+      expect(text.split('\n'), contains('Name\t\t90'), reason: text);
+      expect(text.split('\t'), ['Name', '', '90'], reason: text);
+    });
+
+    test('shared string values keep column positions in sparse rows',
+        () async {
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>2</v></c></row>'
+        '<row><c r="A2" t="s"><v>1</v></c><c r="C2" t="s"><v>3</v></c></row>'
+        '</sheetData></worksheet>',
+        sharedStringsXml: '<sst>'
+            '<si><t>Name</t></si><si><t>Ann</t></si>'
+            '<si><t>Score</t></si><si><t>90</t></si>'
+            '</sst>',
+      );
+
+      final lines = text.split('\n');
+      expect(lines, contains('Name\tScore'), reason: text);
+      expect(lines, contains('Ann\t\t90'), reason: text);
+    });
+
+    test('columns beyond Z keep their index (AA)', () async {
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="A1"><v>first</v></c><c r="AA1"><v>lastcol</v></c></row>'
+        '</sheetData></worksheet>',
+      );
+
+      final cells = text.split('\n').single.split('\t');
+      expect(cells.length, 27, reason: text);
+      expect(cells[0], 'first');
+      expect(cells[1], isEmpty);
+      expect(cells[26], 'lastcol');
+    });
+
+    test('entirely empty rows are skipped', () async {
+      final text = await extractXlsx(
+        '<worksheet><sheetData>'
+        '<row><c r="A1"><v>x</v></c></row>'
+        '<row><c r="B2"/></row>'
+        '<row><c r="A3"><v>y</v></c></row>'
+        '</sheetData></worksheet>',
+      );
+
+      expect(text.split('\n'), ['x', 'y'], reason: text);
+    });
+  });
+
+  // --- #2584/#2585/#2586/#2588/#2589: office/HTML format edge cases. ---
+  group('DocumentExtractor format edge cases', () {
+    Future<String> extractOffice(
+      String fileName,
+      Map<String, String> parts,
+    ) async {
+      final archive = Archive();
+      parts.forEach((name, content) {
+        archive.addFile(
+          ArchiveFile(name, utf8.encode(content).length, utf8.encode(content)),
+        );
+      });
+      final dir = await Directory.systemTemp.createTemp('sk_formats');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/$fileName';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        return result.text;
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    String docxDocument(String bodyXml) =>
+        '<w:document xmlns:w="w" xmlns:r="r">'
+        '<w:body>$bodyXml</w:body></w:document>';
+
+    test('ignores tab-stop definitions in w:pPr (#2584)', () async {
+      final text = await extractOffice('tabs.docx', {
+        'word/document.xml': docxDocument(
+          '<w:p><w:r><w:t>Intro</w:t></w:r></w:p>'
+          '<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr>'
+          '<w:r><w:t>Hello</w:t></w:r></w:p>',
+        ),
+      });
+
+      expect(text, 'Intro\nHello');
+    });
+
+    test('renders w:altChunk HTML parts (#2585)', () async {
+      final text = await extractOffice('altchunk.docx', {
+        'word/document.xml': docxDocument('<w:altChunk r:id="htmlChunk"/>'),
+        'word/_rels/document.xml.rels':
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="htmlChunk" Type="aFChunk" '
+                'Target="afchunk1.html"/>'
+                '</Relationships>',
+        'word/afchunk1.html': '<html><body><p>ChunkText</p></body></html>',
+      });
+
+      expect(text, contains('ChunkText'));
+      expect('ChunkText'.allMatches(text).length, 1, reason: text);
+    });
+
+    test('renders w:altChunk RTF parts (#2585)', () async {
+      final text = await extractOffice('altchunk-rtf.docx', {
+        'word/document.xml': docxDocument('<w:altChunk r:id="rtfChunk"/>'),
+        'word/_rels/document.xml.rels':
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rtfChunk" Type="aFChunk" '
+                'Target="afchunk2.rtf"/>'
+                '</Relationships>',
+        'word/afchunk2.rtf': r'{\rtf1\ansi RtfChunkText\par}',
+      });
+
+      expect(text, contains('RtfChunkText'));
+    });
+
+    test('keeps figcaption text (#2586)', () {
+      final text = DocumentExtractor.stripHtmlToText(
+        '<html><body><figure><img src="x">'
+        '<figcaption>Growth curve</figcaption></figure></body></html>',
+      );
+
+      expect(text, 'Growth curve');
+    });
+
+    test('keeps ODT columns aligned after a covered cell (#2588)', () async {
+      final text = await extractOffice('covered.odt', {
+        'content.xml':
+            '<office:document-content xmlns:office="urn:o" '
+                'xmlns:text="urn:t" xmlns:table="urn:tbl">'
+                '<office:text><table:table>'
+                '<table:table-row>'
+                '<table:table-cell><text:p>Name</text:p></table:table-cell>'
+                '<table:table-cell table:number-columns-spanned="2">'
+                '<text:p>Score</text:p></table:table-cell>'
+                '<table:covered-table-cell/>'
+                '</table:table-row>'
+                '<table:table-row>'
+                '<table:table-cell><text:p>Ann</text:p></table:table-cell>'
+                '<table:table-cell><text:p>Math</text:p></table:table-cell>'
+                '<table:table-cell><text:p>90</text:p></table:table-cell>'
+                '</table:table-row>'
+                '</table:table></office:text></office:document-content>',
+      });
+
+      final rows = text.split('\n').where((l) => l.startsWith('|')).toList();
+      expect(rows.length, 3, reason: text);
+      expect(rows[0].split('|').length, rows[2].split('|').length,
+          reason: text);
+      expect(rows[2], contains('Math'));
+      expect(rows[2], contains('90'));
+    });
+
+    test('pads DOCX cells by w:gridSpan (#2589)', () async {
+      final text = await extractOffice('span.docx', {
+        'word/document.xml': docxDocument(
+          '<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr>'
+          '<w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc>'
+          '<w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
+        ),
+      });
+
+      expect(text.split('\n').first.trim(), '| A |  | B |');
+    });
+  });
 }

@@ -155,19 +155,31 @@ class SpacedRepetitionService {
   String _serializeSrData(QuestionSRData data) =>
       jsonEncode(data.toJson());
 
-  /// Get question due history
+  /// Get question due history.
+  ///
+  /// Attempts are stored under their own attempt id
+  /// (`${questionId}_${millisecondsSinceEpoch}`), so they must be looked up
+  /// by question id — never by attempt-box key.
   Future<Result<List<DateTime>>> getQuestionDueTimes(
       String questionId) async {
     try {
-      final attemptResult = await _attemptRepo.get(questionId);
-      final attempt = attemptResult.data;
-      if (attempt == null) {
+      final attemptsResult = await _attemptRepo.getByQuestion(questionId);
+      if (attemptsResult.isFailure) {
+        _logger.w(
+            'Error reading attempts for question $questionId',
+            attemptsResult.error);
+        return Result.failure(attemptsResult.error);
+      }
+      final attempts = attemptsResult.data;
+      if (attempts == null || attempts.isEmpty) {
         return Result.failure(SpacedRepetitionErrorCode.notFound.name);
       }
 
-      final timestamps = attempt.lastDueDate != null
-          ? [attempt.lastDueDate!]
-          : <DateTime>[];
+      final timestamps = attempts
+          .map((attempt) => attempt.lastDueDate)
+          .whereType<DateTime>()
+          .toList()
+        ..sort();
 
       return Result.success(timestamps);
     } catch (e) {
@@ -199,6 +211,39 @@ class SpacedRepetitionService {
     }
   }
 
+  /// Practiceable-question counts for many subjects in a single pass over
+  /// the question box (#2673).
+  ///
+  /// Uses exactly the predicate of [getPracticeQuestions] (never-scheduled
+  /// or past-due questions), so the counts match what per-subject
+  /// `getPracticeQuestions(subjectId).length` returned — at the cost of
+  /// one box scan instead of one scan per subject. Every requested
+  /// subject appears in the result, with 0 when nothing is due.
+  Future<Result<Map<String, int>>> getPracticeCountsBySubject(
+      List<String> subjectIds) async {
+    try {
+      if (!_questionRepo.isOpen) {
+        return Result.failure(SpacedRepetitionErrorCode.boxClosed.name);
+      }
+
+      final wanted = subjectIds.toSet();
+      final counts = <String, int>{
+        for (final subjectId in wanted) subjectId: 0,
+      };
+      final now = DateTime.now();
+      for (final q in _questionRepo.box.values) {
+        if (!wanted.contains(q.subjectId)) continue;
+        if (q.nextReview == null || q.nextReview!.isBefore(now)) {
+          counts[q.subjectId] = counts[q.subjectId]! + 1;
+        }
+      }
+      return Result.success(counts);
+    } catch (e) {
+      _logger.w('Error getting practice counts by subject', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   /// Get topic questions due for tracking
   Future<Result<List<Question>>> getTopicTimeDue(String topicId) async {
     try {
@@ -216,14 +261,34 @@ class SpacedRepetitionService {
     }
   }
 
-  /// Remove questions that are due for review (after completion)
+  /// Clear the review state of a question after its due review completes.
+  ///
+  /// The question itself (text, markscheme, variant links, ...) is kept; only
+  /// [Question.nextReview] and the serialized SM-2 state are reset, so the
+  /// question re-enters the normal practice pool instead of being deleted
+  /// from the bank.
   Future<Result<void>> removeDueQuestions(String questionId) async {
     try {
-      final deleteResult = await _questionRepo.delete(questionId);
-      if (deleteResult.isFailure) {
+      final questionResult = await _questionRepo.get(questionId);
+      if (questionResult.isFailure) {
         _logger.w(
-            'Failed to remove due question $questionId', deleteResult.error);
-        return Result.failure(deleteResult.error);
+            'Failed to read due question $questionId', questionResult.error);
+        return Result.failure(questionResult.error);
+      }
+      final question = questionResult.data;
+      if (question == null) {
+        return Result.failure(SpacedRepetitionErrorCode.notFound.name);
+      }
+
+      final updated = question.copyWith(
+        clearNextReview: true,
+        clearSrData: true,
+      );
+      final saveResult = await _questionRepo.save(questionId, updated);
+      if (saveResult.isFailure) {
+        _logger.w(
+            'Failed to reset review state for $questionId', saveResult.error);
+        return Result.failure(saveResult.error);
       }
       return Result.success(null);
     } catch (e) {

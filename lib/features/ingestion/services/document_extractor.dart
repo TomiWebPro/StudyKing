@@ -17,6 +17,7 @@ import 'package:studyking/core/data/extraction/pdf_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
 import 'package:studyking/core/data/models/source_figure.dart';
+import 'package:studyking/core/utils/youtube_url_utils.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/extraction_result.dart';
@@ -104,15 +105,22 @@ class DocumentExtractor {
         // A bare URL is not readable content: the student must scrape it first
         // (or paste real text). Never persist a URL string as `extractedText`
         // so downstream LLM stages never run on a URL as if it were material.
-        result = _looksLikeUrl(rawContent)
-            ? ExtractionResult(
-                text: '',
-                extractionMethod: 'web_no_content',
-                errorMessage: 'This web URL could not be scraped for readable '
-                    'content. Fetch the page text first or paste the material '
-                    'directly.',
-              )
-            : ExtractionResult(text: rawContent, extractionMethod: 'direct');
+        // A `file://` URI (e.g. a picked .txt upload) is not readable content
+        // either (#2327): read the referenced file instead of storing its path.
+        if (_isFileUri(rawContent)) {
+          result = _extractTextFile(rawContent);
+        } else {
+          result = _looksLikeUrl(rawContent)
+              ? ExtractionResult(
+                  text: '',
+                  extractionMethod: 'web_no_content',
+                  errorMessage:
+                      'This web URL could not be scraped for readable '
+                      'content. Fetch the page text first or paste the material '
+                      'directly.',
+                )
+              : ExtractionResult(text: rawContent, extractionMethod: 'direct');
+        }
         break;
       case SourceType.webPage:
         result = _extractWebPage(rawContent, sourceUrl);
@@ -191,6 +199,62 @@ class DocumentExtractor {
   static bool _looksLikeUrl(String value) {
     final v = value.trim();
     return v.startsWith('http://') || v.startsWith('https://');
+  }
+
+  /// True when [value] is a `file://` URI referencing a local file. Such
+  /// references are never readable content themselves (#2327): the file must
+  /// be opened, or extraction must fail explicitly, instead of persisting
+  /// the URI path as `extractedText`.
+  static bool _isFileUri(String value) => value.startsWith('file://');
+
+  /// Reads the plain-text file referenced by the `file://` URI [rawContent]
+  /// (#2327). Short files are returned verbatim — there is no minimum-length
+  /// gate — while a missing, empty, or unreadable file yields an explicit
+  /// error result with empty text rather than the URI itself.
+  ExtractionResult _extractTextFile(String rawContent) {
+    if (kIsWeb) {
+      return ExtractionResult(
+        text: '',
+        extractionMethod: 'file_web_unsupported',
+        errorMessage: 'Files cannot be read directly on web. '
+            'Open the file and paste its text instead.',
+      );
+    }
+    final filePath = rawContent.substring(7);
+    final file = File(filePath);
+    if (!file.existsSync()) {
+      _logger.w('Text file not found for file URI: $rawContent');
+      return ExtractionResult(
+        text: '',
+        extractionMethod: 'file_unreadable',
+        errorMessage: 'The file could not be found, so its text could not '
+            'be extracted. Pick the file again or paste its text directly.',
+      );
+    }
+    try {
+      final content = utf8.decode(file.readAsBytesSync(), allowMalformed: true);
+      if (content.trim().isEmpty) {
+        return ExtractionResult(
+          text: '',
+          extractionMethod: 'file_empty',
+          errorMessage: 'The file is empty, so there is no text to extract.',
+        );
+      }
+      final chunks = _chunkContent(content);
+      return ExtractionResult(
+        text: content,
+        extractionMethod: 'file_read',
+        pageCount: chunks.isNotEmpty ? chunks.length : null,
+        chunks: chunks,
+      );
+    } catch (e) {
+      _logger.w('Failed to read text file "$filePath": $e');
+      return ExtractionResult(
+        text: '',
+        extractionMethod: 'file_unreadable',
+        errorMessage: 'The file could not be read: $e',
+      );
+    }
   }
 
   // --- Figure (image/chart/diagram) extraction (Vision Next-Term section 4.1) ---
@@ -297,9 +361,12 @@ class DocumentExtractor {
     SourceType sourceType,
   ) async {
     if (kIsWeb && rawContent.startsWith('file://')) {
+      // #2327: never persist the `file://` URI itself as extracted text.
       return ExtractionResult(
-        text: rawContent,
+        text: '',
         extractionMethod: 'pdf_web_unsupported',
+        errorMessage: 'Files cannot be read directly on web. '
+            'Open the file and paste its text instead.',
       );
     }
 
@@ -358,6 +425,29 @@ class DocumentExtractor {
             }
           }
 
+          // Plain-text files (txt/md) are read verbatim at any length
+          // (#2327): the PDF extractor cannot read them, and the generic
+          // decode below used to require > 50 chars, letting short notes
+          // fall through to the rawContent fallback (the file URI itself).
+          if (extension == 'txt' || extension == 'md' || extension == 'markdown') {
+            final content = utf8.decode(bytes, allowMalformed: true);
+            if (content.trim().isEmpty) {
+              return ExtractionResult(
+                text: '',
+                extractionMethod: 'file_empty',
+                errorMessage:
+                    'The file is empty, so there is no text to extract.',
+              );
+            }
+            final chunks = _chunkContent(content);
+            return ExtractionResult(
+              text: content,
+              extractionMethod: 'file_read',
+              pageCount: chunks.isNotEmpty ? chunks.length : null,
+              chunks: chunks,
+            );
+          }
+
           if (!isZip) {
             final pdfResult = await _pdfExtractor.extractFromFile(filePath);
             String? pdfFailure;
@@ -413,11 +503,22 @@ class DocumentExtractor {
       }
     }
 
+    if (_isFileUri(rawContent)) {
+      // #2327: the file was missing, unreadable, empty, or decoded to too
+      // little text. Never fall back to persisting the `file://` URI itself
+      // as extracted text — fail explicitly with empty text instead.
+      _logger.w('Could not extract text from file URI: $rawContent');
+      return ExtractionResult(
+        text: '',
+        extractionMethod: 'file_unreadable',
+        errorMessage: 'The file could not be read. It may be missing, empty, '
+            'or in an unsupported format.',
+      );
+    }
+
     final split = _splitFallbackText(rawContent);
     final heading = _detectHeading(rawContent);
-    final extractionMethod = rawContent.startsWith('file://')
-        ? 'pdf_file_fallback'
-        : 'pdf_text_direct';
+    final extractionMethod = 'pdf_text_direct';
     if (split.isNotEmpty) {
       // Preserve the historical single-chunk shape (page range + heading)
       // when the content fits in one chunk.
@@ -589,7 +690,7 @@ class DocumentExtractor {
       );
     }
     final effectiveUrl = sourceUrl ?? rawContent;
-    if (effectiveUrl.contains('youtube.com') || effectiveUrl.contains('youtu.be')) {
+    if (isYouTubeUrl(effectiveUrl)) {
       return ExtractionResult(
         text: '',
         extractionMethod: 'youtube_transcript_missing',
@@ -734,14 +835,15 @@ class DocumentExtractor {
   /// Converts an HTML document into cleaned main-content text using a proper
   /// DOM parser. This is a Readability-style two-pass extraction: non-content
   /// subtrees (script/style/nav/aside/footer/...) are removed, the most text-
-  /// dense block is selected as the main content, and its text is rendered with
-  /// empty lines dropped. Falls back to naive tag-stripping if parsing
-  /// fails.
+  /// dense block is selected as the main content together with its relevant
+  /// sibling candidates and any headings outside it (#2328), and the result
+  /// is rendered with empty lines dropped. Falls back to naive tag-stripping
+  /// if parsing fails.
   static String stripHtmlToText(String html) {
     try {
       final doc = parse(html);
-      final main = _extractMainContentNode(doc);
-      return _renderMainText(main).trim();
+      final mains = _extractMainContentNodes(doc);
+      return mains.map(_renderMainText).join('\n\n').trim();
     } catch (e) {
       _logger.w('HTML DOM parse failed; falling back to tag strip', e);
       return _fallbackStripTags(html);
@@ -761,7 +863,6 @@ class DocumentExtractor {
     'template',
     'form',
     'button',
-    'figure',
   ];
 
   static const _boilerplateKeywords = [
@@ -806,13 +907,32 @@ class DocumentExtractor {
     'dt',
     'address',
     'caption',
+    'figcaption',
   };
 
-  /// Returns the DOM node that most likely holds the article's main content.
-  static Element _extractMainContentNode(Document doc) {
+  /// Minimum fraction of the winning candidate's score for a sibling
+  /// candidate to count as relevant main content (#2328).
+  static const double _siblingScoreThreshold = 0.2;
+
+  /// Returns the DOM node(s) that hold the article's main content (#2328).
+  ///
+  /// Rendering only the single top-scoring element silently drops sibling
+  /// headings/paragraphs on flat pages, so instead: when the winner holds
+  /// less than half of the (cleaned) document text the whole cleaned root is
+  /// used; otherwise every candidate scoring at least
+  /// [_siblingScoreThreshold] of the winner is kept, plus every heading
+  /// outside the kept subtrees, and the kept nodes are rendered via their
+  /// lowest common ancestor so document order and intermediate content
+  /// survive without duplicating nested candidates.
+  static List<Element> _extractMainContentNodes(Document doc) {
     for (final tag in _removeTags) {
       doc.querySelectorAll(tag).forEach((e) => e.remove());
     }
+    // Figures are kept so their `<figcaption>` text survives (#2586); only
+    // their media descendants are dropped.
+    doc
+        .querySelectorAll('figure img, figure svg, figure picture, figure video')
+        .forEach((e) => e.remove());
 
     doc.querySelectorAll('[class],[id],[role]').forEach((e) {
       final signature =
@@ -823,7 +943,7 @@ class DocumentExtractor {
     });
 
     final root = doc.body ?? doc.documentElement;
-    if (root == null) return doc.documentElement!;
+    if (root == null) return [doc.documentElement!];
 
     final candidates = <Element, double>{};
     final scoreNodes = root.querySelectorAll(
@@ -847,10 +967,79 @@ class DocumentExtractor {
       candidates[el] = score;
     }
 
-    if (candidates.isEmpty) return root;
-    return candidates.entries
+    if (candidates.isEmpty) return [root];
+
+    final winner = candidates.entries
         .reduce((a, b) => a.value >= b.value ? a : b)
         .key;
+    final rootTextLength = root.text.trim().length;
+    if (rootTextLength > 0 &&
+        winner.text.trim().length * 2 < rootTextLength) {
+      return [root];
+    }
+
+    final maxScore = candidates[winner] ?? 0;
+    final selected = <Element>[
+      for (final entry in candidates.entries)
+        if (entry.value >= maxScore * _siblingScoreThreshold) entry.key,
+    ];
+
+    // Headings outside every selected subtree (e.g. an `<h1>` before a
+    // dominant `<article>`) are main content too and must survive (#2328).
+    for (final heading in root.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+      if (heading.text.trim().isEmpty) continue;
+      if (selected.any((s) => _isSelfOrAncestor(s, heading))) continue;
+      selected.add(heading);
+    }
+
+    // Drop candidates nested inside another kept candidate so their text is
+    // not rendered twice (document order is preserved by querySelectorAll).
+    final deduped = <Element>[];
+    for (final el in selected) {
+      if (deduped.any((kept) => _isSelfOrAncestor(kept, el))) continue;
+      deduped.add(el);
+    }
+    deduped.removeWhere(
+      (el) => deduped.any(
+        (other) => !identical(other, el) && _isSelfOrAncestor(other, el),
+      ),
+    );
+
+    if (deduped.isEmpty) return [winner];
+    if (deduped.length == 1) return deduped;
+
+    final ancestor = _lowestCommonAncestor(deduped);
+    return ancestor != null ? [ancestor] : deduped;
+  }
+
+  /// True when [ancestor] is [node] itself or one of its ancestors.
+  static bool _isSelfOrAncestor(Element ancestor, Element node) {
+    Element? current = node;
+    while (current != null) {
+      if (identical(current, ancestor)) return true;
+      final parent = current.parentNode;
+      current = parent is Element ? parent : null;
+    }
+    return false;
+  }
+
+  /// The deepest element that contains every element in [elements], or null
+  /// when they live in disjoint trees.
+  static Element? _lowestCommonAncestor(List<Element> elements) {
+    if (elements.isEmpty) return null;
+    Element? common = elements.first;
+    for (final element in elements.skip(1)) {
+      Element? ancestor = element;
+      while (ancestor != null &&
+          common != null &&
+          !_isSelfOrAncestor(ancestor, common)) {
+        final parent = ancestor.parentNode;
+        ancestor = parent is Element ? parent : null;
+      }
+      common = ancestor;
+      if (common == null) return null;
+    }
+    return common;
   }
 
   static String _renderMainText(Element root) {
@@ -1052,6 +1241,8 @@ class DocumentExtractor {
           figures,
           seenImagePaths,
         );
+      } else if (localName == 'altChunk') {
+        _extractDocxAltChunk(child, archive, buffer);
       }
     }
   }
@@ -1081,6 +1272,10 @@ class DocumentExtractor {
           return;
         case 'del':
         case 'delText':
+          return;
+        case 'pPr':
+          // Paragraph properties carry tab-stop definitions (`w:tabs/w:tab`)
+          // that are not text; only run-level children produce content.
           return;
         default:
           for (final child in node.nodes) {
@@ -1166,7 +1361,15 @@ class DocumentExtractor {
             seenImagePaths,
           );
         }
+        final gridSpan = int.tryParse(
+              cell.findAllElements('w:gridSpan').firstOrNull?.getAttribute('w:val') ??
+                  '',
+            ) ??
+            1;
         cells.add(cellText.toString());
+        for (var i = 1; i < (gridSpan > 0 ? gridSpan : 1); i++) {
+          cells.add('');
+        }
       }
       rows.add(cells);
     }
@@ -1213,6 +1416,73 @@ class DocumentExtractor {
       _logger.w('Failed to resolve DOCX image relationship: $e');
     }
     return '';
+  }
+
+  /// Resolves an embedded `w:altChunk` part through
+  /// `word/_rels/document.xml.rels` and appends its text, so assembled DOCX
+  /// content is not silently dropped (#2585). HTML chunks go through
+  /// [stripHtmlToText], RTF chunks through the RTF extractor, and any other
+  /// part is kept as plain text.
+  void _extractDocxAltChunk(
+    XmlElement altChunk,
+    Archive archive,
+    StringBuffer buffer,
+  ) {
+    final rId = altChunk.getAttribute('r:id') ?? '';
+    if (rId.isEmpty) return;
+
+    final relsFile = archive.files.firstWhere(
+      (f) => f.name == 'word/_rels/document.xml.rels',
+      orElse: () => ArchiveFile('', 0, 0),
+    );
+    if (relsFile.size == 0) {
+      _logger.w('DOCX altChunk $rId skipped: document relationships missing');
+      return;
+    }
+
+    try {
+      final rels = XmlDocument.parse(utf8.decode(relsFile.content));
+      String? target;
+      for (final rel in rels.findAllElements('Relationship')) {
+        if (rel.getAttribute('Id') == rId) {
+          target = rel.getAttribute('Target');
+          break;
+        }
+      }
+      if (target == null || target.isEmpty) {
+        _logger.w('DOCX altChunk $rId skipped: relationship target missing');
+        return;
+      }
+
+      final partPath = _docxPartPath(target);
+      final part = archive.files
+          .where((f) => _normalizeZipPath(f.name) == partPath)
+          .firstOrNull;
+      if (part == null || part.size == 0) {
+        _logger.w('DOCX altChunk $rId skipped: part $partPath missing');
+        return;
+      }
+
+      final raw = utf8.decode(part.content, allowMalformed: true);
+      final extension = partPath.split('.').last.normalized;
+      final text = switch (extension) {
+        'html' || 'htm' => stripHtmlToText(raw),
+        'rtf' => _extractRtf(raw),
+        _ => raw.trim(),
+      };
+      if (text.isNotEmpty) buffer.writeln(text);
+    } catch (e) {
+      _logger.w('DOCX altChunk $rId extraction failed', e);
+    }
+  }
+
+  /// Resolves an OOXML relationship target to a normalized archive path.
+  /// Targets are relative to the `word/` part directory.
+  static String _docxPartPath(String target) {
+    final cleaned = target.startsWith('/') ? target.substring(1) : target;
+    return _normalizeZipPath(
+      cleaned.startsWith('word/') ? cleaned : 'word/$cleaned',
+    );
   }
 
   Map<int, String> _extractDocxFootnotes(Archive archive) {
@@ -1412,6 +1682,25 @@ class DocumentExtractor {
     return a.name.compareTo(b.name);
   }
 
+  /// Converts the column letters of an XLSX cell reference (`A1`, `Z3`,
+  /// `AA7`) to a 0-based column index (#2329). Returns null when the
+  /// reference carries no leading column letters.
+  static int? _xlsxColumnIndex(String? cellRef) {
+    if (cellRef == null) return null;
+    var column = 0;
+    var seenLetter = false;
+    for (var i = 0; i < cellRef.length; i++) {
+      final code = cellRef.codeUnitAt(i);
+      final isUpper = code >= 0x41 && code <= 0x5A;
+      final isLower = code >= 0x61 && code <= 0x7A;
+      if (!isUpper && !isLower) break;
+      seenLetter = true;
+      final letter = (isUpper ? code - 0x41 : code - 0x61) + 1;
+      column = column * 26 + letter;
+    }
+    return seenLetter ? column - 1 : null;
+  }
+
   /// The number at the end of an OOXML part name
   /// (`ppt/slides/slide10.xml` → 10), or null when the name does
   /// not end with a number.
@@ -1453,22 +1742,41 @@ class DocumentExtractor {
         final sheet = XmlDocument.parse(sheetXml);
 
         for (final row in sheet.findAllElements('row')) {
-          final cells = <String>[];
+          // #2329: place each value at its column index (parsed from the
+          // cell reference, e.g. `C1`) and pad gaps with empty strings.
+          // Skipping empty cells — or cells with no `<v>` at all — used to
+          // shift later values left into the wrong headers. Cells without
+          // a usable reference fall back to sequential position.
+          final cellsByColumn = <int, String>{};
+          var maxColumn = -1;
+          var nextColumn = 0;
           for (final cell in row.findAllElements('c')) {
-            final type = cell.getAttribute('t');
-            final value = cell.findElements('v').firstOrNull;
-            if (value == null) continue;
+            final column = _xlsxColumnIndex(cell.getAttribute('r')) ?? nextColumn;
+            nextColumn = column + 1;
+            if (column > maxColumn) maxColumn = column;
 
+            final type = cell.getAttribute('t');
+            final String cellText;
             if (type == 's') {
-              final ssIndex = int.tryParse(value.innerText) ?? -1;
-              cells.add(sharedStrings[ssIndex] ?? '');
+              final value = cell.findElements('v').firstOrNull;
+              final ssIndex =
+                  value != null ? int.tryParse(value.innerText) ?? -1 : -1;
+              cellText = sharedStrings[ssIndex] ?? '';
+            } else if (type == 'inlineStr') {
+              cellText =
+                  cell.findAllElements('t').map((t) => t.innerText).join();
             } else {
-              cells.add(value.innerText);
+              cellText = cell.findElements('v').firstOrNull?.innerText ?? '';
             }
+            cellsByColumn[column] = cellText;
           }
-          if (cells.isNotEmpty) {
-            buffer.writeln(cells.join('\t'));
-          }
+          if (maxColumn < 0) continue;
+          final cells = List<String>.generate(
+            maxColumn + 1,
+            (i) => cellsByColumn[i] ?? '',
+          );
+          if (cells.every((c) => c.isEmpty)) continue;
+          buffer.writeln(cells.join('\t'));
         }
       }
 
@@ -1743,12 +2051,28 @@ class DocumentExtractor {
     final rows = <List<String>>[];
     for (final row in table.findAllElements('table:table-row')) {
       final cells = <String>[];
-      for (final cell in row.findAllElements('table:table-cell')) {
+      for (final cell in row.childElements) {
+        final cellName = cell.name.local;
+        if (cellName != 'table-cell' && cellName != 'covered-table-cell') {
+          continue;
+        }
+        final repeat = int.tryParse(
+              cell.getAttribute('table:number-columns-repeated') ?? '1',
+            ) ??
+            1;
+        if (cellName == 'covered-table-cell') {
+          // ODF stores the covered half of a merged cell as
+          // table:covered-table-cell; emit placeholders so later cells stay
+          // under their real columns (#2588).
+          for (var i = 0; i < repeat; i++) {
+            cells.add('');
+          }
+          continue;
+        }
         final cellText = StringBuffer();
         for (final paragraph in cell.findAllElements('text:p')) {
           cellText.write(_odtParagraphText(paragraph));
         }
-        final repeat = int.tryParse(cell.getAttribute('table:number-columns-repeated') ?? '1') ?? 1;
         for (var i = 0; i < repeat; i++) {
           cells.add(cellText.toString());
         }

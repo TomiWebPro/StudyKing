@@ -11,7 +11,7 @@ import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart' show LlmUsageMeter;
 import 'package:studyking/core/services/prep_budget.dart'
-    show PrepBudget, PrepBudgetService, PrepCategory;
+    show PrepBudget, PrepBudgetService, PrepCategory, PrepReservation;
 import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -521,6 +521,43 @@ class IdleExecutor {
   /// No-op while another task is executing (the poll will pick it up).
   Future<void> retryDeferredNow() => _tryExecuteNext();
 
+  /// Re-queues the idle task that produced [task] after a portal Retry.
+  ///
+  /// Registered as [LlmTaskManager.onRetry] by the app-wide executor provider
+  /// (#2127): a retried prep task must actually run again, instead of the
+  /// manager creating a fresh `queued` [LlmTask] that no component ever
+  /// starts. The owning idle task is found through [LlmTask.sourceId], which
+  /// [_tryExecuteNext] stamps when it creates the parent task. Unknown or
+  /// already-evicted owners are logged and ignored - a retry never guesses.
+  Future<void> retryOwnedTask(LlmTask task) async {
+    final sourceId = task.sourceId;
+    if (sourceId == null) {
+      _logger.w(
+        'Retry requested for "${task.description}" but no idle task owns it; '
+        'ignoring',
+      );
+      return;
+    }
+    final index = _queue.indexWhere((t) => t.id == sourceId);
+    if (index == -1) {
+      _logger.w(
+        'Retry requested for idle task "$sourceId" but it is no longer '
+        'queued; ignoring',
+      );
+      return;
+    }
+    final idleTask = _queue[index];
+    idleTask
+      ..isCompleted = false
+      ..isRunning = false
+      ..error = null
+      ..deferredReason = null;
+    _logger.d('Re-queued idle task "$sourceId" after portal retry');
+    _persist();
+    _notify();
+    await _tryExecuteNext();
+  }
+
   /// Records that [task] is deferred and why, notifying portal listeners only
   /// when the reason actually changes (the poll re-runs gates every 30s).
   void _markDeferred(IdleTask task, PrepDeferralReason reason) {
@@ -699,6 +736,9 @@ class IdleExecutor {
     // estimate-based cap check still only applies when an estimate was
     // supplied, so a zero-estimate task on an enabled budget is not blocked
     // by an exhausted cap it never declared against.
+    // In-flight budget reservation held while this task runs (issue #1933);
+    // released on every exit path below.
+    PrepReservation? budgetReservation;
     if (_prepBudgetService != null && next.taskType != null) {
       final prepBudgetService = _prepBudgetService!;
       final category = PrepCategory.values.firstWhere(
@@ -706,18 +746,28 @@ class IdleExecutor {
         orElse: () => PrepCategory.background,
       );
       final estimatedTokens = next.estimatedInputTokens + next.estimatedOutputTokens;
-      if (!prepBudgetService.isEnabled ||
-          (estimatedTokens > 0 &&
-              !prepBudgetService.canSpend(category, estimatedTokens))) {
-        final reason = prepBudgetService.isEnabled
-            ? '${category.taskTypeKey} budget exhausted '
-                '(${prepBudgetService.remainingFor(category)} tokens remaining; '
-                'estimated $estimatedTokens needed, will retry on next poll)'
-            : 'prep master switch off (Prepare while I\'m away disabled; '
-                'estimated $estimatedTokens tokens, will retry on next poll)';
+      if (!prepBudgetService.isEnabled) {
+        final reason = 'prep master switch off (Prepare while I\'m away disabled; '
+            'estimated $estimatedTokens tokens, will retry on next poll)';
         _logger.d('Deferring task "${next.description}" - $reason');
         _markDeferred(next, PrepDeferralReason.budgetExhausted);
         return;
+      }
+      if (estimatedTokens > 0) {
+        // Atomic check-and-reserve (issue #1933): the estimate stays reserved
+        // while the task runs, so a concurrent prep task metering the same
+        // LlmUsageMeter cannot pass the cap check before this one records its
+        // spend. Released in the finally block below.
+        budgetReservation =
+            prepBudgetService.tryReserve(category, estimatedTokens);
+        if (budgetReservation == null) {
+          final reason = '${category.taskTypeKey} budget exhausted '
+              '(${prepBudgetService.remainingFor(category)} tokens remaining; '
+              'estimated $estimatedTokens needed, will retry on next poll)';
+          _logger.d('Deferring task "${next.description}" - $reason');
+          _markDeferred(next, PrepDeferralReason.budgetExhausted);
+          return;
+        }
       }
     }
 
@@ -740,6 +790,7 @@ class IdleExecutor {
           '(feature=${next.feature}, taskType=${next.taskType}, '
           'jobId=${next.jobId}); leaving queued for a later owner',
         );
+        budgetReservation?.release();
         _notify();
         return;
       }
@@ -766,6 +817,10 @@ class IdleExecutor {
           // the task-manager portal needs it to tell students WHAT the off-period
           // prep is doing, not just that a "background/background" job is running.
           description: next.description,
+          // Ownership link for portal Retry (#2127): the handler registered
+          // on the manager re-enqueues this exact idle task instead of
+          // queueing a dead LlmTask nobody starts.
+          sourceId: next.id,
         ) ??
         '';
     if (taskId.isNotEmpty) manager?.startTask(taskId);
@@ -838,7 +893,10 @@ class IdleExecutor {
         }
       }
       if (taskId.isNotEmpty) {
-        manager?.completeTask(
+        // Flagged as aggregated (#889): the parent carries this run's summed
+        // spend for display, but portal totals count the per-call children
+        // (which remain on the manager) once instead of parent + children.
+        manager?.completeAggregatedTask(
           taskId,
           tokensUsed: totalTokens,
           estimatedCost: totalCost,
@@ -877,6 +935,9 @@ class IdleExecutor {
       _logger.w('Idle task failed: ${next.description}', e);
       _persist();
     } finally {
+      // The task finished (success, failure or deferral): return the budget
+      // reservation so later prep can spend the tokens (issue #1933).
+      budgetReservation?.release();
       next.isRunning = false;
       _isExecuting = false;
       _notify();

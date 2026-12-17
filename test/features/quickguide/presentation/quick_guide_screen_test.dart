@@ -67,6 +67,26 @@ class _DelayedChatLlmService extends FakeLlmService {
   }
 }
 
+/// Hand-written fake whose [chatStream] emits `Hello` and then throws,
+/// simulating a connection drop after part of the answer streamed.
+class _PartialThenErrorLlmService extends FakeLlmService {
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async* {
+    yield 'Hello';
+    throw Exception('Simulated mid-stream error');
+  }
+}
+
 void main() {
   group('QuickGuideScreen', () {
     testWidgets('renders empty state when no messages exist', (tester) async {
@@ -639,6 +659,34 @@ void main() {
         findsOneWidget,
       );
     });
+
+    testWidgets(
+        'mid-stream error keeps the partial answer with an interruption notice (#2528)',
+        (tester) async {
+      final llm = _PartialThenErrorLlmService();
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(find.byType(TextField), 'Explain gravity');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // The partial answer survives, followed by the interruption notice.
+      expect(
+        find.textContaining('Hello\n\nResponse interrupted'),
+        findsOneWidget,
+      );
+      // The canned fallback is never concatenated onto the partial answer.
+      expect(
+        find.textContaining('Sure! I can help explain concepts'),
+        findsNothing,
+      );
+    });
   });
 
   group('QuickGuideScreen - custom configuration', () {
@@ -857,6 +905,73 @@ void main() {
 
       expect(find.byIcon(Icons.refresh), findsNothing);
       expect(find.text('Choose a study mode'), findsOneWidget);
+    });
+
+    testWidgets(
+        'clear is disabled while streaming and does not corrupt the '
+        'welcome message or resurrect the streamed answer', (tester) async {
+      final llm = FakeLlmService();
+      llm.chunks.addAll(['Partial answer', ' rest.']);
+      // Long per-chunk delay keeps the stream in flight while the
+      // test attempts to clear (the proven pattern in this file).
+      llm.chunkDelay = const Duration(milliseconds: 400);
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(find.byType(TextField), 'Stream question');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      // Still inside the first chunk delay: streaming is in flight.
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Clear is present (interaction happened) but disabled
+      // mid-stream; tapping it must not clear anything.
+      final clearButton = tester.widget<IconButton>(
+        find.widgetWithIcon(IconButton, Icons.refresh),
+      );
+      expect(clearButton.onPressed, isNull);
+      await tester.tap(find.byIcon(Icons.refresh), warnIfMissed: false);
+      await tester.pump();
+
+      expect(find.text('Stream question'), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.text('Partial answer rest.'), findsOneWidget);
+      final enabledClear = tester.widget<IconButton>(
+        find.widgetWithIcon(IconButton, Icons.refresh),
+      );
+      expect(enabledClear.onPressed, isNotNull);
+
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Stream question'), findsNothing);
+      expect(find.text('Partial answer rest.'), findsNothing);
+      expect(
+        find.textContaining(
+            'Hello! I\'m StudyKing\'s Quick Guide. Ask me anything'),
+        findsOneWidget,
+      );
+
+      // No late stream write resurrects the cleared answer over the
+      // welcome message.
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Partial answer rest.'), findsNothing);
+      expect(
+        find.textContaining(
+            'Hello! I\'m StudyKing\'s Quick Guide. Ask me anything'),
+        findsOneWidget,
+      );
     });
   });
 

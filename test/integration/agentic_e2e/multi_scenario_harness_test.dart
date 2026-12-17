@@ -149,7 +149,7 @@ void main() {
         script: [
           'TOOL_CALL: get_weak_topics\nARGUMENTS: {}',
           'TOOL_CALL: create_plan\nARGUMENTS: {"course": "Chemistry", "daysValue": 60, "hoursValue": 1}',
-          'TOOL_CALL: schedule_lesson\nARGUMENTS: {"topicId": "chem-atoms", "topicTitle": "Atoms", "subjectId": "chem", "scheduledTime": "2026-02-01T14:00:00Z", "durationMinutes": 30}',
+          'TOOL_CALL: schedule_lesson\nARGUMENTS: {"topicId": "chem-atoms", "topicTitle": "Atoms", "subjectId": "chem", "scheduledTime": "${DateTime.now().add(const Duration(days: 30)).toIso8601String()}", "durationMinutes": 30}',
           'TOOL_CALL: get_student_stats\nARGUMENTS: {}',
           'All done. Plan covers 60 days, lesson scheduled, stats shown.',
         ],
@@ -187,8 +187,8 @@ void main() {
           'Proceeding with empty arguments.',
         ],
         registryBuilder: () => ToolRegistry()..register(RecordingTool(name: 'record')),
-        passVerifier: (r) => r.toolCalls.length == 1 && r.content.isNotEmpty && r.error == null,
-        description: 'Malformed JSON args degrade gracefully',
+        passVerifier: (r) => r.toolCalls.isEmpty && r.content.isNotEmpty && r.error == null,
+        description: 'Malformed JSON args are not executed',
       ),
       _ScenarioDef(
         name: 'unknown_tool_error',

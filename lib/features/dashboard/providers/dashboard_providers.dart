@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/app_providers.dart';
+import 'package:studyking/core/providers/service_providers.dart'
+    show masteryImprovementTrackerProvider;
 import 'package:studyking/core/services/instrumentation_service.dart';
 import 'package:studyking/core/services/progress_export_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
@@ -41,6 +43,7 @@ final dashboardStudyProgressTrackerProvider = Provider<StudyProgressTracker>((re
 final dashboardInstrumentationServiceProvider = Provider<InstrumentationService>((ref) {
   return InstrumentationService(
     adherenceRepository: ref.read(engagementAdherenceRepoProvider),
+    improvementTracker: ref.read(masteryImprovementTrackerProvider),
   );
 });
 

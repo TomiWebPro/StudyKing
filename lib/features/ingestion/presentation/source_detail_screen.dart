@@ -136,6 +136,16 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
       Subject? subject;
       if (source.subjectId.isNotEmpty) {
         final subjectResult = await _subjectRepo.get(source.subjectId);
+        if (subjectResult.isFailure) {
+          _logger.w('Failed to load subject for source ${source.id}: ${subjectResult.error}');
+          if (mounted) {
+            setState(() {
+              _isLoading = false;
+              _error = _SourceLoadError.somethingWentWrong;
+            });
+          }
+          return;
+        }
         subject = subjectResult.data;
       }
 
@@ -355,7 +365,11 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
         classificationModelId: classificationModelId,
         summarizationModelId: summarizationModelId,
         generationModelId: generationModelId,
-        generateQuestions: source.generatedQuestionIds.isNotEmpty,
+        // Always regenerate questions on reprocess: a source whose
+        // question stage failed (empty bank) must be able to retry it,
+        // and an existing bank is regenerated too (keep-old only controls
+        // whether the old IDs are deleted via oldQuestionIds above).
+        generateQuestions: true,
         onProgress: (status, description) {
           if (mounted) setState(() { _reprocessingStage = description; });
         },
@@ -490,27 +504,32 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
       color: theme.colorScheme.onPrimaryContainer,
       fontWeight: FontWeight.bold,
     );
-    final lower = text.toLowerCase();
+    // Search the original text (not a lowercased copy): lowercasing can
+    // expand some code points (e.g. 'İ' -> 'i\u0307'), which would make
+    // indices into the lowercased string invalid for [text] and could throw
+    // a RangeError. Match offsets from a case-insensitive regex over [text]
+    // are indices into [text] by definition.
     final spans = <InlineSpan>[];
     var start = 0;
-    while (start < text.length) {
-      final index = lower.indexOf(normalizedQuery, start);
-      if (index == -1) {
-        spans.add(TextSpan(text: text.substring(start), style: baseStyle));
-        break;
-      }
-      if (index > start) {
+    for (final match in RegExp(
+      RegExp.escape(normalizedQuery),
+      caseSensitive: false,
+    ).allMatches(text)) {
+      if (match.start > start) {
         spans.add(
-          TextSpan(text: text.substring(start, index), style: baseStyle),
+          TextSpan(text: text.substring(start, match.start), style: baseStyle),
         );
       }
-      final end = index + normalizedQuery.length > text.length
-          ? text.length
-          : index + normalizedQuery.length;
       spans.add(
-        TextSpan(text: text.substring(index, end), style: highlightStyle),
+        TextSpan(
+          text: text.substring(match.start, match.end),
+          style: highlightStyle,
+        ),
       );
-      start = end;
+      start = match.end;
+    }
+    if (start < text.length) {
+      spans.add(TextSpan(text: text.substring(start), style: baseStyle));
     }
     return RichText(text: TextSpan(style: baseStyle, children: spans));
   }
@@ -678,6 +697,39 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                             icon: const Icon(Icons.refresh, size: 18),
                             label: Text(l10n.retry),
                             onPressed: _isReprocessing ? null : _reprocess,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                // #2742: non-failed sources can still carry a warning in
+                // errorMessage (e.g. extraction truncation). Surface it
+                // instead of showing a normally completed source.
+                if (status != ProcessingStatus.failed &&
+                    source.errorMessage.isNotEmpty)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.tertiaryContainer,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.warning_amber_outlined,
+                          color: theme.colorScheme.onTertiaryContainer,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            source.errorMessage,
+                            style: TextStyle(
+                              color: theme.colorScheme.onTertiaryContainer,
+                            ),
                           ),
                         ),
                       ],
@@ -1000,24 +1052,37 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
 
   void _showTopicPicker() {
     final l10n = AppLocalizations.of(context)!;
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(l10n.selectTopic, style: Theme.of(ctx).textTheme.titleMedium),
-          ),
-          ..._topics.map((t) => ListTile(
-                title: Text(t.title),
-                trailing: t.id == _source?.topicId ? const Icon(Icons.check) : null,
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _updateTopic(t.id);
-                },
-              )),
-        ],
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(ctx).height * 0.9,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(l10n.selectTopic, style: Theme.of(ctx).textTheme.titleMedium),
+            ),
+            Flexible(
+              child: ListView(
+                children: [
+                  ..._topics.map((t) => ListTile(
+                        title: Text(t.title),
+                        trailing: t.id == _source?.topicId ? const Icon(Icons.check) : null,
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _updateTopic(t.id);
+                        },
+                      )),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

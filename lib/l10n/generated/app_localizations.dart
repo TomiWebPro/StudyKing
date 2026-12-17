@@ -104,6 +104,12 @@ abstract class AppLocalizations {
   /// **'Could not load lessons.'**
   String get lessonsLoadFailed;
 
+  /// Could not load topics.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load topics.'**
+  String get topicsLoadFailed;
+
   /// Could not load lesson progress.
   ///
   /// In en, this message translates to:
@@ -1382,6 +1388,12 @@ abstract class AppLocalizations {
   /// **'Search models'**
   String get searchModels;
 
+  /// Empty state shown when the model search filters out every model
+  ///
+  /// In en, this message translates to:
+  /// **'No models match your search'**
+  String get noModelsMatch;
+
   /// Error message when model request times out
   ///
   /// In en, this message translates to:
@@ -1579,6 +1591,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Data restored successfully'**
   String get importSuccess;
+
+  /// How many backup records were actually written during restore
+  ///
+  /// In en, this message translates to:
+  /// **'{count,plural,=1{1 record restored} other{{count} records restored}}'**
+  String importRestoredRecords(int count);
+
+  /// How many backup records merge restore left untouched because their key already existed
+  ///
+  /// In en, this message translates to:
+  /// **'{count,plural,=1{1 record skipped} other{{count} records skipped}}'**
+  String importSkippedRecords(int count);
+
+  /// Shown instead of the success dialog when a restore applied no records
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing was restored: every selected record was skipped.'**
+  String get importNothingRestored;
+
+  /// Shown when clearing study data failed, with the boxes that could not be recovered
+  ///
+  /// In en, this message translates to:
+  /// **'Could not clear study data: {error}'**
+  String clearStudyDataFailed(String error);
 
   /// Error message when data restore fails
   ///
@@ -2786,6 +2822,12 @@ abstract class AppLocalizations {
   /// **'Session deleted'**
   String get sessionDeleted;
 
+  /// Snackbar shown when deleting a session whose timer is still running
+  ///
+  /// In en, this message translates to:
+  /// **'This session is still running. Stop the timer before deleting it.'**
+  String get sessionRunningCannotDelete;
+
   /// Undo action label
   ///
   /// In en, this message translates to:
@@ -3356,6 +3398,18 @@ abstract class AppLocalizations {
   /// **'Performance Metrics'**
   String get performanceMetrics;
 
+  /// Section header for per-subject study time breakdown
+  ///
+  /// In en, this message translates to:
+  /// **'Study Time by Subject'**
+  String get studyTimeBySubject;
+
+  /// Empty state for the per-subject study time breakdown
+  ///
+  /// In en, this message translates to:
+  /// **'No study time recorded yet'**
+  String get noStudyTimeRecorded;
+
   /// Number of days (e.g. for streak count)
   ///
   /// In en, this message translates to:
@@ -3577,6 +3631,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No sources available'**
   String get noSourcesAvailable;
+
+  /// Message when sources exist but none match the active filters
+  ///
+  /// In en, this message translates to:
+  /// **'No sources match the current filters'**
+  String get noSourcesMatchFilters;
 
   /// Label for confidence selector
   ///
@@ -4417,6 +4477,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'\nWould you like to reschedule any of these?'**
   String get mentorReschedulePrompt;
+
+  /// Clarification question when a planning request does not resolve to a specific scheduled lesson
+  ///
+  /// In en, this message translates to:
+  /// **'Which lesson do you mean? Please tell me the topic or time of the lesson you want to change:'**
+  String get mentorPlanningWhichLesson;
 
   /// Message showing recent session date
   ///
@@ -5432,6 +5498,12 @@ abstract class AppLocalizations {
   /// **'Regenerate Plan'**
   String get regeneratePlan;
 
+  /// Confirmation message before regenerating (overwriting) the current study plan
+  ///
+  /// In en, this message translates to:
+  /// **'Regenerate this plan? Your current schedule and pace will be replaced and this cannot be undone.'**
+  String get regeneratePlanConfirm;
+
   /// Button to view all scheduled lessons
   ///
   /// In en, this message translates to:
@@ -6380,6 +6452,12 @@ abstract class AppLocalizations {
   /// **'Redistribute'**
   String get redistribute;
 
+  /// Confirmation message before redistributing missed workload over the upcoming schedule
+  ///
+  /// In en, this message translates to:
+  /// **'Redistribute your missed workload? This will change your upcoming schedule.'**
+  String get redistributeConfirm;
+
   /// Pluralized topic count
   ///
   /// In en, this message translates to:
@@ -6962,6 +7040,30 @@ abstract class AppLocalizations {
   /// **'I was unable to schedule the lesson. Please try again or check your planner.'**
   String get mentorScheduleFail;
 
+  /// Message when scheduling a lesson fails with an actionable reason from the planner
+  ///
+  /// In en, this message translates to:
+  /// **'I couldn\'t schedule the lesson: {reason}'**
+  String mentorScheduleFailWithReason(String reason);
+
+  /// Message when a lesson booking is refused because of the daily study cap
+  ///
+  /// In en, this message translates to:
+  /// **'I couldn\'t book the lesson: it would exceed your {cap}-minute daily study cap ({planned} minutes are already planned for that day). Try a shorter lesson or another day.'**
+  String mentorScheduleCapExceeded(int cap, int planned);
+
+  /// No description provided for @mentorSchedulePickTopic.
+  ///
+  /// In en, this message translates to:
+  /// **'Topic for this lesson'**
+  String get mentorSchedulePickTopic;
+
+  /// Message when a confirmed lesson's topic cannot be resolved to an existing topic
+  ///
+  /// In en, this message translates to:
+  /// **'I couldn\'t find a topic called \"{topic}\", so I haven\'t booked anything. Please pick one of your existing topics and try again.'**
+  String mentorScheduleTopicNotFound(String topic);
+
   /// Result message when a lesson is scheduled via tool
   ///
   /// In en, this message translates to:
@@ -6979,6 +7081,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Invalid scheduledTime. Provide an ISO 8601 datetime string (e.g. 2025-01-31T14:00:00Z).'**
   String get toolScheduleLessonInvalidTime;
+
+  /// Error message when schedule_lesson receives a past or date-only scheduledTime
+  ///
+  /// In en, this message translates to:
+  /// **'scheduledTime must be in the future and include a time of day. Provide a future ISO 8601 datetime (e.g. 2025-01-31T14:00:00Z).'**
+  String get toolScheduleLessonPastTime;
 
   /// Result message when a rest day is scheduled via tool
   ///
@@ -7560,6 +7668,12 @@ abstract class AppLocalizations {
   /// **'{topicId}, {time}{completedSuffix}'**
   String lessonTimeStatus(String topicId, String time, String completedSuffix);
 
+  /// Date and time of a lesson row, shared by upcoming and missed lessons
+  ///
+  /// In en, this message translates to:
+  /// **'{date}, {time}'**
+  String lessonDateTime(String date, String time);
+
   /// AppBar title combining practice mode and subject name
   ///
   /// In en, this message translates to:
@@ -7589,6 +7703,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to export backup: {error}'**
   String backupExportFailedWithError(String error);
+
+  /// Warning shown before exporting a backup that skipped unopened data boxes
+  ///
+  /// In en, this message translates to:
+  /// **'These data sections could not be opened and will be missing from this backup: {boxes}. Export anyway?'**
+  String backupPartialWarning(String boxes);
 
   /// Error message when backup file format is invalid with details
   ///
@@ -8984,7 +9104,7 @@ abstract class AppLocalizations {
   /// Label for plan adherence in mentor context
   ///
   /// In en, this message translates to:
-  /// **'Plan adherence: {percent}%'**
+  /// **'Plan adherence: {percent}'**
   String mentorContextPlanAdherence(String percent);
 
   /// Label for low adherence warning in mentor context
@@ -9484,6 +9604,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to update dependencies: {error}'**
   String dependenciesUpdateFailed(String error);
+
+  /// Snackbar shown when a dependency edit would close a prerequisite cycle
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot save: this would create a circular dependency.'**
+  String get dependencyCycleBlocked;
+
+  /// Explains why some topics cannot be picked as prerequisites
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 topic is hidden because it already depends on this topic.} other{{count} topics are hidden because they already depend on this topic.}}'**
+  String prerequisiteCycleHidden(int count);
 
   /// Dialog title for topic deletion
   ///
@@ -10028,6 +10160,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Save Only'**
   String get saveOnly;
+
+  /// Checkbox label to save and reopen the create dialog for another question
+  ///
+  /// In en, this message translates to:
+  /// **'Save and add another'**
+  String get saveAndAddAnother;
 
   /// Button label to proceed despite a warning
   ///
@@ -11019,6 +11157,18 @@ abstract class AppLocalizations {
   /// **'Could not read this file. Make sure it\'s a valid PDF or document.'**
   String get pipelineErrorUnreadableFile;
 
+  /// Content pipeline error: duplicate upload with no known title
+  ///
+  /// In en, this message translates to:
+  /// **'This content was already uploaded. It was not uploaded again.'**
+  String get pipelineErrorDuplicate;
+
+  /// Content pipeline error: duplicate upload, naming the existing source title
+  ///
+  /// In en, this message translates to:
+  /// **'This content was already uploaded as \"{title}\". It was not uploaded again.'**
+  String pipelineErrorDuplicateTitle(String title);
+
   /// Content pipeline progress stage: extracting text
   ///
   /// In en, this message translates to:
@@ -11138,6 +11288,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{percent}%'**
   String prepCapPercent(int percent);
+
+  /// Tokens remaining in a preparation budget category
+  ///
+  /// In en, this message translates to:
+  /// **'{tokens} remaining'**
+  String prepRemainingTokens(String tokens);
+
+  /// Label for the estimated cost of one preparation budget category
+  ///
+  /// In en, this message translates to:
+  /// **'Category cost'**
+  String get prepCategoryCost;
 
   /// Caption shown when the preparation budget master switch is off
   ///
@@ -11378,6 +11540,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Create flip cards for spaced-repetition review'**
   String get generateFlashcardsFromContentHint;
+
+  /// Upload option to generate a slide deck from the uploaded material
+  ///
+  /// In en, this message translates to:
+  /// **'Generate slide deck from this content'**
+  String get generateSlideDecksFromContent;
+
+  /// Hint for the upload slide-deck generation option
+  ///
+  /// In en, this message translates to:
+  /// **'Creates a chapter-by-chapter slide deck from this material'**
+  String get generateSlideDecksFromContentHint;
 
   /// Label for the AI provider picker on the API configuration screen
   ///
