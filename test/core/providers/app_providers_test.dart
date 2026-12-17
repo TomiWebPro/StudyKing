@@ -50,6 +50,7 @@ import 'package:studyking/features/subjects/data/repositories/subject_repository
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import 'package:timezone/timezone.dart' as tz;
 import 'package:studyking/l10n/generated/app_localizations_es.dart';
 
 void main() {
@@ -809,6 +810,7 @@ class _SchedulerNotifications extends NotificationService {
     required String body,
     required TimeOfDay remindAt,
     String? payload,
+    tz.Location? location,
   }) async {
     dailyReminders++;
     return Result.success(null);

@@ -5558,6 +5558,24 @@ abstract class AppLocalizations {
   /// **'Plan adjustment suggested'**
   String get planAdjustmentTitle;
 
+  /// Action title for a mentor-proposed study plan awaiting UI confirmation
+  ///
+  /// In en, this message translates to:
+  /// **'Create study plan'**
+  String get createPlanActionTitle;
+
+  /// Details of a mentor-proposed study plan in the pending actions list
+  ///
+  /// In en, this message translates to:
+  /// **'A {days}-day plan for {course}'**
+  String createPlanActionDetail(String course, int days);
+
+  /// Rejection shown when the active plan differs from the one a pending action was proposed against
+  ///
+  /// In en, this message translates to:
+  /// **'The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.'**
+  String get planChangedSinceProposal;
+
   /// Fallback action title
   ///
   /// In en, this message translates to:
@@ -5953,6 +5971,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'A weekly summary of your study time, accuracy, weak areas, and badges.'**
   String get weeklyDigestDescription;
+
+  /// Caption in notification settings disclosing that proactive nudges are delivered in the foreground only
+  ///
+  /// In en, this message translates to:
+  /// **'Nudges and digests run while StudyKing is open and catch up when you next launch it. Only the daily reminder and lesson alarms are scheduled with the system, so they still fire while the app is closed.'**
+  String get foregroundDeliveryNotice;
 
   /// Body of revision reminder notification
   ///
@@ -11240,6 +11264,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This content was already uploaded as \"{title}\". It was not uploaded again.'**
   String pipelineErrorDuplicateTitle(String title);
+
+  /// Content pipeline error: the student cancelled the run
+  ///
+  /// In en, this message translates to:
+  /// **'Processing was cancelled.'**
+  String get pipelineErrorCancelled;
+
+  /// Button label while a cancelled upload waits for its run to end
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelling...'**
+  String get cancelling;
 
   /// Content pipeline progress stage: extracting text
   ///

@@ -1037,10 +1037,19 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
           Markscheme(questionId: question.id, correctAnswer: '');
       Markscheme? markscheme;
       if (correctOption != null && correctOption < options.length) {
-        markscheme = storedMarkscheme.copyWith(
-          correctAnswer: options[correctOption],
-          acceptableAnswers: const [],
-        );
+        final newCorrect = options[correctOption];
+        // Keep the stored alternative answers when the key still points at
+        // the same option (a text/difficulty edit). Only a retargeted key
+        // drops them, so a stale alternative can never keep grading the old
+        // answer as correct (#640).
+        final keyUnchanged =
+            storedMarkscheme.correctAnswer.normalized == newCorrect.normalized;
+        markscheme = keyUnchanged
+            ? storedMarkscheme.copyWith(correctAnswer: newCorrect)
+            : storedMarkscheme.copyWith(
+                correctAnswer: newCorrect,
+                acceptableAnswers: const [],
+              );
       } else if (correctOptions != null && correctOptions.isNotEmpty) {
         final correctTexts = correctOptions
             .where((i) => i < options.length)
@@ -1618,13 +1627,15 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
 
         final saved = await continueCreate();
 
-        if (!saveAndAddAnother || !mounted) break;
         if (!saved) {
           // The save failed: keep the draft and reopen the dialog with it
           // so the student can retry instead of losing the typed question,
-          // options and answer key (#1960).
+          // options and answer key (#1960, #645) - whether or not
+          // "Save and add another" is checked.
+          if (!mounted) return;
           continue;
         }
+        if (!saveAndAddAnother || !mounted) break;
 
         textController.clear();
         explanationController.clear();

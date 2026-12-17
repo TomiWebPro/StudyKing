@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/providers/app_providers.dart' show localeProvider, settingsRepositoryProvider;
+import 'package:studyking/core/providers/app_providers.dart' show localeProvider, settingsRepositoryProvider, apiKeyProvider, selectedModelProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
-import 'package:studyking/core/services/secure_api_key_service.dart' show SecureApiKeyService;
+import 'package:studyking/core/services/secure_api_key_service.dart' show ApiCredential, SecureApiKeyService;
 import 'package:studyking/features/settings/data/models/accessibility_preferences.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -822,6 +823,40 @@ void main() {
             reason: 'profile was cleared (fake falls back to the default profile)');
         expect(find.text('Profile deleted successfully'), findsOneWidget);
         await tester.pumpAndSettle();
+      });
+
+      testWidgets('delete-account purge resets the live LLM configuration (#1375)', (tester) async {
+        await fakeRepo.saveProfileData(UserProfile(
+          id: 'purge-cred-test',
+          name: 'Purge Cred Test',
+        ));
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 2000);
+        await tester.pumpWidget(buildProfileScreen(repo: fakeRepo));
+        await tester.pumpAndSettle();
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(ProfileScreen)),
+        );
+        container.read(apiKeyProvider.notifier).state =
+            const ApiCredential('sk-to-delete');
+        container.read(selectedModelProvider.notifier).state = 'model-to-delete';
+        expect(container.read(llmServiceProvider).config.apiKey, 'sk-to-delete');
+
+        await tester.dragUntilVisible(find.text('Delete').first,
+            find.byType(Scrollable).first, const Offset(0, -300));
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete').last);
+        await tester.pumpAndSettle();
+
+        expect(container.read(apiKeyProvider).isEmpty, isTrue);
+        expect(container.read(selectedModelProvider), isEmpty);
+        // Behavioural assertion: the service was rebuilt without the key, so
+        // it cannot keep using the deleted credential until restart.
+        expect(container.read(llmServiceProvider).config.apiKey, isEmpty);
       });
 
       testWidgets('failed purge keeps the dialog open and shows an error (#763)', (tester) async {

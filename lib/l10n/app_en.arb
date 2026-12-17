@@ -4307,6 +4307,22 @@
   "@planAdjustmentTitle": {
     "description": "Action title for plan adjustment suggestion"
   },
+  "createPlanActionTitle": "Create study plan",
+  "@createPlanActionTitle": {
+    "description": "Action title for a mentor-proposed study plan awaiting UI confirmation"
+  },
+  "createPlanActionDetail": "A {days}-day plan for {course}",
+  "@createPlanActionDetail": {
+    "description": "Details of a mentor-proposed study plan in the pending actions list",
+    "placeholders": {
+      "course": { "type": "String" },
+      "days": { "type": "int" }
+    }
+  },
+  "planChangedSinceProposal": "The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.",
+  "@planChangedSinceProposal": {
+    "description": "Rejection shown when the active plan differs from the one a pending action was proposed against"
+  },
   "actionNeeded": "Action needed",
   "@actionNeeded": {
     "description": "Fallback action title"
@@ -4629,6 +4645,10 @@
   "weeklyDigestDescription": "A weekly summary of your study time, accuracy, weak areas, and badges.",
   "@weeklyDigestDescription": {
     "description": "Settings toggle description for the weekly accountability digest"
+  },
+  "foregroundDeliveryNotice": "Nudges and digests run while StudyKing is open and catch up when you next launch it. Only the daily reminder and lesson alarms are scheduled with the system, so they still fire while the app is closed.",
+  "@foregroundDeliveryNotice": {
+    "description": "Caption in notification settings disclosing that proactive nudges are delivered in the foreground only"
   },
   "notificationTimeToReviewBody": "It's been {days} days since you practiced \"{topic}\".",
   "@notificationTimeToReviewBody": {
@@ -9004,6 +9024,14 @@
         "type": "String"
       }
     }
+  },
+  "pipelineErrorCancelled": "Processing was cancelled.",
+  "@pipelineErrorCancelled": {
+    "description": "Content pipeline error: the student cancelled the run"
+  },
+  "cancelling": "Cancelling...",
+  "@cancelling": {
+    "description": "Button label while a cancelled upload waits for its run to end"
   },
   "pipelineStageExtracting": "Extracting text from content...",
   "@pipelineStageExtracting": {

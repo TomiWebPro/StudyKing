@@ -81,7 +81,7 @@ class FakeSpacedRepetitionService extends SpacedRepetitionService {
   FakeSpacedRepetitionService()
       : super(
           questionRepo: FakeQuestionRepository(Result.success([])),
-          attemptRepo: AttemptRepository(),
+          attemptRepo: FakeAttemptRepository(),
         );
   final updateCalls = <UpdateNextReviewCall>[];
 

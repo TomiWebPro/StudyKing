@@ -131,6 +131,17 @@ class NotificationService {
     }
   }
 
+  /// Resolves the device's current time zone, for callers that must include
+  /// it in the identity of a scheduled reminder: a repeating OS alarm stays
+  /// bound to the zone it was armed in, so an unchanged wall-clock time in a
+  /// new zone is a different schedule and has to be re-armed (#1576).
+  ///
+  /// Falls back to UTC (logged) when the platform lookup fails, matching the
+  /// scheduling fallback (#881).
+  Future<Result<tz.Location>> resolveLocalLocation() async {
+    return Result.success(await _resolveLocalLocation());
+  }
+
   /// Lazily initializes the embedded time zone database and resolves the
   /// device's current time zone so scheduled alarms fire at the wall-clock
   /// time the user picked (not 24 hours from "now").
@@ -232,12 +243,19 @@ class NotificationService {
     return today;
   }
 
+  /// Arms the repeating daily reminder at [remindAt].
+  ///
+  /// [location] pins the zone the alarm is armed in. Callers that already
+  /// resolved the zone for their applied-spec check must pass it so the armed
+  /// alarm and the recorded spec cannot disagree (#1576); when omitted the
+  /// device zone is resolved here.
   Future<Result<void>> showDailyReminder({
     required int id,
     required String title,
     required String body,
     required TimeOfDay remindAt,
     String? payload,
+    tz.Location? location,
   }) async {
     try {
       final l10n = _l10n;
@@ -260,7 +278,7 @@ class NotificationService {
       );
 
       try {
-        final local = await _resolveLocalLocation();
+        final local = location ?? await _resolveLocalLocation();
         final scheduledDate = nextDailyOccurrence(
           tz.TZDateTime.now(local),
           remindAt,

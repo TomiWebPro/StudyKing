@@ -1995,6 +1995,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(800, 2000);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets(

@@ -1439,6 +1439,61 @@ void main() {
       });
     });
 
+    group('legacy credential preservation (#1371)', () {
+      test('extractLegacyCredentials collects keys from SettingsBox records', () {
+        final credentials = DataBackupService.extractLegacyCredentials([
+          {
+            '_backupKey': 'settings',
+            'apiKey': 'sk-primary',
+            'backupApiKey': 'sk-backup',
+            'themeMode': 0,
+            'fontSize': 16.0,
+            'apiBaseUrl': 'https://openrouter.ai/api/v1',
+          },
+        ]);
+        expect(credentials, {
+          'apiKey': 'sk-primary',
+          'backupApiKey': 'sk-backup',
+        });
+      });
+
+      test('extractLegacyCredentials ignores unrelated settings-box records', () {
+        final credentials = DataBackupService.extractLegacyCredentials([
+          {'_backupKey': 'apiKey', '_backupValue': 'sk-not-a-settings-payload'},
+          {'_backupKey': 'prepBudgetCaps', 'lesson_prep': 900},
+        ]);
+        expect(credentials, isEmpty);
+      });
+
+      test('extractLegacyCredentials ignores empty values', () {
+        final credentials = DataBackupService.extractLegacyCredentials([
+          {
+            DataBackupService.backupRecordTypeKey:
+                DataBackupService.settingsBoxRecordType,
+            'apiKey': '',
+            'backupApiKey': 'sk-backup',
+          },
+        ]);
+        expect(credentials, {'backupApiKey': 'sk-backup'});
+      });
+
+      test('decodeSettingsRecord strips the plaintext keys', () {
+        final decoded = DataBackupService.decodeSettingsRecord(
+          {
+            'apiKey': 'sk-primary',
+            'backupApiKey': 'sk-backup',
+            'themeMode': 0,
+            'fontSize': 16.0,
+            'apiBaseUrl': 'https://openrouter.ai/api/v1',
+          },
+          currentSettings: const {},
+        );
+        expect(decoded.containsKey('apiKey'), isFalse);
+        expect(decoded.containsKey('backupApiKey'), isFalse);
+        expect(decoded['apiBaseUrl'], 'https://openrouter.ai/api/v1');
+      });
+    });
+
     group('restoreData', () {
       test('restores data from a valid backup file', () async {
         final exportResult = await service.exportAllData(boxData: {

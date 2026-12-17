@@ -3317,6 +3317,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get planAdjustmentTitle => 'Plan adjustment suggested';
 
   @override
+  String get createPlanActionTitle => 'Create study plan';
+
+  @override
+  String createPlanActionDetail(String course, int days) {
+    return 'A $days-day plan for $course';
+  }
+
+  @override
+  String get planChangedSinceProposal =>
+      'The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.';
+
+  @override
   String get actionNeeded => 'Action needed';
 
   @override
@@ -3554,6 +3566,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get weeklyDigestDescription =>
       'A weekly summary of your study time, accuracy, weak areas, and badges.';
+
+  @override
+  String get foregroundDeliveryNotice =>
+      'Nudges and digests run while StudyKing is open and catch up when you next launch it. Only the daily reminder and lesson alarms are scheduled with the system, so they still fire while the app is closed.';
 
   @override
   String notificationTimeToReviewBody(int days, String topic) {
@@ -6926,6 +6942,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String pipelineErrorDuplicateTitle(String title) {
     return 'This content was already uploaded as \"$title\". It was not uploaded again.';
   }
+
+  @override
+  String get pipelineErrorCancelled => 'Processing was cancelled.';
+
+  @override
+  String get cancelling => 'Cancelling...';
 
   @override
   String get pipelineStageExtracting => 'Extracting text from content...';

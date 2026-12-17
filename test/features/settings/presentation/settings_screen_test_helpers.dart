@@ -203,6 +203,9 @@ class FakeLlmUsageMeter extends LlmUsageMeter {
 
 class FakeSecureApiKeyService extends SecureApiKeyService {
   bool clearAllCalled = false;
+  String? savedApiKey;
+  String? savedBackupApiKey;
+  bool failSaves = false;
 
   FakeSecureApiKeyService() : super();
 
@@ -213,11 +216,21 @@ class FakeSecureApiKeyService extends SecureApiKeyService {
   }
 
   @override
-  Future<Result<void>> saveApiKey(String key) async => Result.success(null);
+  Future<Result<void>> saveApiKey(String key) async {
+    savedApiKey = key;
+    return failSaves
+        ? Result.failure('Simulated secure save failure')
+        : Result.success(null);
+  }
   @override
   Future<Result<String>> getApiKey() async => Result.success('');
   @override
-  Future<Result<void>> saveBackupApiKey(String key) async => Result.success(null);
+  Future<Result<void>> saveBackupApiKey(String key) async {
+    savedBackupApiKey = key;
+    return failSaves
+        ? Result.failure('Simulated secure backup save failure')
+        : Result.success(null);
+  }
   @override
   Future<Result<String>> getBackupApiKey() async => Result.success('');
 }

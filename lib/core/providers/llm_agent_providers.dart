@@ -216,7 +216,13 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
       studentIdService: studentIdService,
     ),
     GenerateLessonBlocksTool(lessonAgentService: lessonAgentService, localeName: localeName),
-    CreatePlanTool(plannerService: plannerService, localeName: localeName),
+    // The proposal is persisted as a PendingAction the student confirms in the
+    // Planner UI; sharing the planner's repository keeps it in the same box.
+    CreatePlanTool(
+      plannerService: plannerService,
+      localeName: localeName,
+      pendingActionRepo: plannerService.pendingActionRepo,
+    ),
     ModifyPlanTool(plannerService: plannerService, localeName: localeName),
     // Vision Next-Term §3.1 (scenario_longterm_user_accelerates Step 2): add a
     // new subject to the student's existing plan. The callback loads the active

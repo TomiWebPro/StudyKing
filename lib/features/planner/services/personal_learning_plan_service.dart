@@ -1027,6 +1027,13 @@ class PersonalLearningPlanService {
   }
 
   Future<Result<void>> extendPlan(String studentId, int extraDays) async {
+    // Reject non-positive input before loading or saving (#1346): the loop
+    // adds no days for extraDays <= 0 while planDurationDays would still be
+    // adjusted, shrinking the duration below the real number of daily plans.
+    if (extraDays < 1) {
+      _logger.w('extendPlan rejected non-positive extraDays: $extraDays');
+      return Result.failure('extraDays must be at least 1');
+    }
     try {
       await _planRepository.init();
       final planResult = await _planRepository.loadPlan(studentId);

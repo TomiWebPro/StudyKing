@@ -749,6 +749,65 @@ void main() {
     );
 
     testWidgets(
+      'dismissing the sheet while the date picker is open does not setState after dispose (#1345)',
+      (tester) async {
+        await tester.pumpWidget(MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: Scaffold(
+            body: Center(
+              child: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () => showModalBottomSheet(
+                    context: context,
+                    isScrollControlled: true,
+                    builder: (_) => MediaQuery(
+                      data: const MediaQueryData(size: Size(400, 800)),
+                      child: LessonBookingSheet(
+                        topicId: 'topic-1',
+                        topicTitle: 'Algebra Basics',
+                        subjectId: 'subj-1',
+                        initialDate: DateTime(2026, 1, 10, 10, 0),
+                        onSchedule: _fakeSchedule,
+                      ),
+                    ),
+                  ),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        ));
+
+        await tester.tap(find.text('Open'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // Open the date picker from the sheet.
+        await tester.tap(find.text('Change').first);
+        await tester.pumpAndSettle();
+        expect(find.byType(DatePickerDialog), findsOneWidget);
+
+        // The sheet's route is removed programmatically while the picker
+        // is open, disposing the sheet State.
+        final sheetContext = tester.element(find.byType(LessonBookingSheet));
+        Navigator.of(sheetContext).removeRoute(ModalRoute.of(sheetContext)!);
+        await tester.pump();
+        expect(find.byType(LessonBookingSheet), findsNothing);
+
+        // Confirming a date completes the picker future after disposal.
+        // Without the mounted guard the callback calls setState on the
+        // disposed State and throws.
+        await tester.tap(find.widgetWithText(TextButton, 'OK'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
       'reschedule keeps the lesson time and duration despite saved availability defaults',
       (tester) async {
         // The box is opened in setUp (normal zone); seeding a

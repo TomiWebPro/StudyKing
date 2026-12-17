@@ -163,6 +163,7 @@ class _FakeContentPipeline extends ContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     if (processUploadShouldThrow) {
       throw Exception('Network error');
@@ -236,6 +237,7 @@ class _FailingPipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     return Result.failure('Upload failed: server error');
   }
@@ -289,22 +291,34 @@ class _ErrorPipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     processUploadCalled = true;
     return Result.failure(errorToReturn);
   }
 }
 
-/// Pipeline that reports progress and then blocks until [cancel] is called,
-/// returning the cancellation failure the real pipeline produces (#2538).
+/// Pipeline that reports progress and then blocks until its run is
+/// cancelled, returning the cancellation failure the real pipeline produces
+/// (#2538, #484).
 class _CancellablePipeline extends _FakeContentPipeline {
   final Completer<void> cancelled = Completer<void>();
   bool cancelCalled = false;
 
-  @override
-  void cancel() {
+  void _recordCancel() {
     cancelCalled = true;
     if (!cancelled.isCompleted) cancelled.complete();
+  }
+
+  @override
+  void cancel() {
+    _recordCancel();
+  }
+
+  @override
+  void cancelRun(PipelineCancelToken token) {
+    token.cancel();
+    _recordCancel();
   }
 
   @override
@@ -331,6 +345,7 @@ class _CancellablePipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     processFullPipelineCalled = true;
     onProgress?.call(ProcessingStatus.summarizing, 'Summarizing');
@@ -389,6 +404,7 @@ class _DelayedPipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     processUploadCalled = true;
     await completer.future;
@@ -441,6 +457,7 @@ class _StagedProgressPipeline extends _FakeContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     processUploadCalled = true;
     for (var i = 0; i < _stages.length; i++) {
@@ -617,12 +634,14 @@ Widget _buildWidget({
   TestNavigatorObserver? navigatorObserver,
   _Subjects? subjects,
   String? preselectedSubjectId,
+  List<Override> overrides = const [],
 }) {
   return ProviderScope(
     overrides: [
       if (subjects != null) subjectRepositoryProvider.overrideWithValue(subjects),
       whisperAsrEngineProvider.overrideWithValue(NoopAsrEngine()),
       ocrModeProvider.overrideWith((ref) => OcrMode.hybrid),
+      ...overrides,
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1401,6 +1420,56 @@ void main() {
         expect(pipeline.processUploadCalled, isTrue);
         expect(pipeline.lastTitle, 'Web Notes');
         expect(pipeline.lastContent, 'https://example.com/article');
+      });
+
+      testWidgets(
+          'picking a file after a URL submits the file with an empty sourceUrl',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+        final previousPlatform = FilePickerPlatform.instance;
+        FilePickerPlatform.instance = _FakeMultiFilePicker(1);
+        addTearDown(() => FilePickerPlatform.instance = previousPlatform);
+
+        await tester.pumpWidget(_buildWidget(
+          pipeline: pipeline,
+          // Force the legacy single-file path: the background bulk service
+          // would enqueue the file without ever building a sourceUrl.
+          overrides: [
+            bulkIngestionServiceProvider.overrideWith(
+              (ref) => throw StateError('bulk service disabled in this test'),
+            ),
+          ],
+        ));
+        await tester.pump();
+
+        // Enter URL mode with a URL, then pick a file.
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+        await tester.enterText(find.byType(TextField).first, 'Web Notes');
+        await tester.pump();
+        await enterTextInLastField(tester, 'https://example.com/stale');
+        await tester.pump();
+
+        await tester.ensureVisible(find.text('File'));
+        await tester.pump();
+        await tester.tap(find.text('File'));
+        await tester.pumpAndSettle();
+
+        // URL mode is cleared, so its hidden field is gone.
+        expect(find.text('https://example.com/stale'), findsNothing);
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+
+        expect(pipeline.processUploadCalled, isTrue);
+        // The picked file is the submitted content and the stale URL is not
+        // attached as its sourceUrl.
+        expect(pipeline.lastContent, 'file:///test/file_0.pdf');
+        expect(pipeline.lastSourceUrl, '');
       });
     });
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
@@ -931,7 +932,13 @@ class PlannerService {
       // failure is secondary: the session is already persisted, so it must
       // not fail the booking (#1861).
       try {
-        await _armLessonReminder(finalSession);
+        final armResult = await _armLessonReminder(finalSession);
+        if (armResult.isFailure) {
+          _logger.w(
+            'Failed to arm lesson reminder for booked session ${session.id}',
+            armResult.error,
+          );
+        }
       } catch (e) {
         _logger.w(
           'Failed to arm lesson reminder for booked session ${session.id}',
@@ -1084,35 +1091,57 @@ class PlannerService {
   /// `EngagementScheduler` can skip the lesson and avoid double-firing.
   /// Past lessons are skipped — they are handled by the missed-lessons
   /// flow, not upcoming reminders.
-  Future<void> _armLessonReminder(Session session) async {
+  ///
+  /// Returns success(true) when the OS alarm was armed, success(false) when
+  /// it was skipped (no notification service, or the lesson already
+  /// started), and failure when the alarm could not be scheduled.
+  Future<Result<bool>> _armLessonReminder(Session session) async {
     final ns = _notificationService;
-    if (ns == null) return;
-    if (!session.startTime.isAfter(DateTime.now())) return;
+    if (ns == null) return Result.success(false);
+    if (!session.startTime.isAfter(DateTime.now())) return Result.success(false);
     final result = await ns.scheduleLessonReminder(
       sessionId: session.id,
       lessonTitle:
           session.tutorMetadata?.topicTitle ?? session.topicId ?? 'Lesson',
       startTime: session.startTime,
     );
-    if (result.isSuccess) {
-      // Re-read before writing so a concurrent prep task that linked a lesson
-      // (lessonReady/lessonIds) is not overwritten by this stale snapshot.
-      final currentResult = await sessionRepo.get(session.id);
-      final current = currentResult.data ?? session;
-      final updated = current.copyWith(reminderScheduled: true);
-      final saveResult = await sessionRepo.save(updated.id, updated);
-      if (saveResult.isFailure) {
-        _logger.w(
-          'Failed to persist reminderScheduled flag for session ${session.id}',
-          saveResult.error,
-        );
-      }
-    } else {
+    if (result.isFailure) {
       _logger.w(
         'Failed to arm OS lesson reminder for session ${session.id}',
         result.error,
       );
+      return Result.failure(result.error);
     }
+    // Re-read before writing so a concurrent prep task that linked a lesson
+    // (lessonReady/lessonIds) is not overwritten by this stale snapshot.
+    final currentResult = await sessionRepo.get(session.id);
+    if (currentResult.isFailure) {
+      // Never persist the stale snapshot on a failed re-read: it would
+      // clobber a concurrent lessonReady/lessonIds write unobserved (#1578).
+      _logger.w(
+        'Failed to re-read session ${session.id} after arming its reminder; '
+        'leaving reminderScheduled unpersisted',
+        currentResult.error,
+      );
+      return Result.success(true);
+    }
+    final current = currentResult.data;
+    if (current == null) {
+      _logger.w(
+        'Session ${session.id} disappeared after arming its reminder; '
+        'leaving reminderScheduled unpersisted',
+      );
+      return Result.success(true);
+    }
+    final updated = current.copyWith(reminderScheduled: true);
+    final saveResult = await sessionRepo.save(updated.id, updated);
+    if (saveResult.isFailure) {
+      _logger.w(
+        'Failed to persist reminderScheduled flag for session ${session.id}',
+        saveResult.error,
+      );
+    }
+    return Result.success(true);
   }
 
   /// Cancels the OS-level lesson reminder armed for [sessionId] without
@@ -1304,10 +1333,28 @@ class PlannerService {
       // Cancel the old OS alarm (same notification id since the
       // session id is unchanged) and re-arm for the new start time.
       final ns = _notificationService;
+      var cancelFailed = false;
       if (ns != null) {
-        await ns.cancelLessonReminder(rescheduled.id);
+        final cancelResult = await ns.cancelLessonReminder(rescheduled.id);
+        if (cancelResult.isFailure) {
+          cancelFailed = true;
+          _logger.w(
+            'Failed to cancel old OS lesson reminder for session '
+            '${rescheduled.id}',
+            cancelResult.error,
+          );
+        }
       }
-      await _armLessonReminder(rescheduled);
+      final armResult = await _armLessonReminder(rescheduled);
+      if (cancelFailed && armResult.data != true) {
+        // The old alarm is still armed and the re-arm did not replace it
+        // (same notification id), so it would fire at the old time. Report
+        // the inconsistent reminder state instead of hiding it (#1578).
+        return Result.failure(
+          'Old lesson reminder for $sessionId could not be cancelled and '
+          'the new one was not armed; the stale alarm may still fire',
+        );
+      }
       return Result.success(saveResult.isSuccess);
     } catch (e) {
       _logger.w('Failed to reschedule lesson', e);
@@ -1456,6 +1503,51 @@ class PlannerService {
         );
         return Result.failure(claimResult.error);
       }
+
+      // This method is the student's explicit UI confirmation event (the
+      // Planner's Pending Actions accept button), so this is where a
+      // create-plan proposal reconciles the plan it was bound to (#2781/#166):
+      // re-read the active plan and reject the action when it changed. Tool
+      // results never carry a consumable token, so nothing else can commit
+      // the proposal.
+      if (action.actionType == PendingActionType.createPlan.name) {
+        final l10n = lookupAppLocalizations(Locale(_localeName));
+        final expected =
+            action.payload['expectedActivePlanId']?.toString().trim() ?? '';
+        await planContextRepo.init();
+        final activeResult = await planContextRepo.getActivePlanId(studentId);
+        if (activeResult.isFailure) {
+          _logger.w(
+            'Failed to re-read the active plan for pending action $actionId',
+            activeResult.error,
+          );
+          // Nothing was created: allow a retry once the plan store is readable.
+          final revertResult = await pendingActionRepo.markPending(actionId);
+          if (revertResult.isFailure) {
+            _logger.w(
+              'Failed to revert pending action $actionId to pending after unreadable active plan',
+              revertResult.error,
+            );
+          }
+          return Result.failure(activeResult.error);
+        }
+        final current = activeResult.data?.trim() ?? '';
+        if (current != expected) {
+          _logger.w(
+            'Active plan changed since the proposal '
+            '("$expected" -> "$current"); rejecting pending action $actionId',
+          );
+          final rejectResult = await pendingActionRepo.markRejected(actionId);
+          if (rejectResult.isFailure) {
+            _logger.w(
+              'Failed to mark pending action $actionId rejected after plan change',
+              rejectResult.error,
+            );
+          }
+          return Result.failure(l10n.planChangedSinceProposal);
+        }
+      }
+
       final executedResult = await actionExecutor.execute(
           action.copyWith(status: 'executing'));
       if (executedResult.isFailure) {
