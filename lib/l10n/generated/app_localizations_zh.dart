@@ -7771,4 +7771,99 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get unknownLlmProvider => '无法识别已保存的 AI 提供商';
+
+  @override
+  String get voiceStartFailed => '无法开始收听。请重试。';
+
+  @override
+  String get llmApiKeyEmpty => 'API 密钥为空';
+
+  @override
+  String get llmNoModelSelected => '未选择模型。请前往设置选择 AI 模型。';
+
+  @override
+  String get llmApiKeyInvalid => 'API 密钥无效或已过期。请在设置中更新。';
+
+  @override
+  String get llmAccessForbidden => '访问被拒绝。请检查 API 密钥权限。';
+
+  @override
+  String get llmModelNotFound => '未找到模型。请在设置中检查模型名称。';
+
+  @override
+  String get llmTooManyRequests => '请求过多。请稍候重试。';
+
+  @override
+  String llmServerError(String provider, String code) {
+    return '$provider 服务器错误（HTTP $code）。请稍后重试或切换提供商。';
+  }
+
+  @override
+  String llmApiError(String provider, String code) {
+    return '$provider API 错误（HTTP $code）';
+  }
+
+  @override
+  String get llmRateLimitExceeded => '请求过多。已超过单用户速率限制——请稍等片刻后重试。';
+
+  @override
+  String get llmBaseUrlRequired => '自定义提供商需要基础 URL';
+
+  @override
+  String get llmInsecureEndpoint => '提供商端点不安全或无效';
+
+  @override
+  String fileSizeBytes(String value) {
+    return '$value B';
+  }
+
+  @override
+  String fileSizeKilobytes(String value) {
+    return '$value KB';
+  }
+
+  @override
+  String fileSizeMegabytes(String value) {
+    return '$value MB';
+  }
+
+  @override
+  String practiceScoreSummary(String correct, String total) {
+    return '$correct / $total 正确';
+  }
+
+  @override
+  String practiceTopicAccuracy(String correct, String total, String percent) {
+    return '$correct/$total ($percent)';
+  }
+
+  @override
+  String inlinePracticeProgress(String current, String total) {
+    return '$current / $total';
+  }
+
+  @override
+  String practiceCorrectCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 正确',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get backupNotFound => '未找到备份文件';
+
+  @override
+  String get invalidBackupFormat => '备份文件格式无效';
+
+  @override
+  String get backupPasswordRequired => '此备份已加密。请输入密码。';
+
+  @override
+  String get backupDecryptionFailed => '无法解密备份。请检查密码。';
+
+  @override
+  String get backupFromNewerSchema => '此备份由较新版本的 App 创建。请更新 StudyKing 后重试。';
 }

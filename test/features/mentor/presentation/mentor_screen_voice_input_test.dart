@@ -89,7 +89,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(voiceService.transcriptionListenCount, 0);
-      expect(find.text('Microphone unavailable'), findsOneWidget);
+      // The raw service text is not surfaced (#2112): the screen shows the
+      // localized generic message instead.
+      expect(find.text('Could not start listening. Please try again.'),
+          findsOneWidget);
     });
 
     testWidgets('successful mic start forwards transcription to the input', (

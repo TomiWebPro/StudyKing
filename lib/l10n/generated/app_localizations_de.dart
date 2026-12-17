@@ -8205,4 +8205,113 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get unknownLlmProvider =>
       'Der gespeicherte KI-Anbieter wird nicht erkannt';
+
+  @override
+  String get voiceStartFailed =>
+      'Zuhören konnte nicht gestartet werden. Bitte versuche es erneut.';
+
+  @override
+  String get llmApiKeyEmpty => 'API-Schlüssel ist leer';
+
+  @override
+  String get llmNoModelSelected =>
+      'Kein Modell ausgewählt. Bitte gehe zu den Einstellungen und wähle ein KI-Modell.';
+
+  @override
+  String get llmApiKeyInvalid =>
+      'API-Schlüssel ungültig oder abgelaufen. Aktualisiere ihn in den Einstellungen.';
+
+  @override
+  String get llmAccessForbidden =>
+      'Zugriff verweigert. Prüfe die Berechtigungen deines API-Schlüssels.';
+
+  @override
+  String get llmModelNotFound =>
+      'Modell nicht gefunden. Prüfe den Modellnamen in den Einstellungen.';
+
+  @override
+  String get llmTooManyRequests =>
+      'Zu viele Anfragen. Warte und versuche es erneut.';
+
+  @override
+  String llmServerError(String provider, String code) {
+    return '$provider-Serverfehler (HTTP $code). Versuche es später erneut oder wechsle den Anbieter.';
+  }
+
+  @override
+  String llmApiError(String provider, String code) {
+    return '$provider-API-Fehler (HTTP $code)';
+  }
+
+  @override
+  String get llmRateLimitExceeded =>
+      'Zu viele Anfragen. Das benutzerbezogene Limit wurde überschritten – bitte warte einen Moment und versuche es erneut.';
+
+  @override
+  String get llmBaseUrlRequired =>
+      'Basis-URL für benutzerdefinierten Anbieter erforderlich';
+
+  @override
+  String get llmInsecureEndpoint =>
+      'Unsicherer oder ungültiger Anbieter-Endpunkt';
+
+  @override
+  String fileSizeBytes(String value) {
+    return '$value B';
+  }
+
+  @override
+  String fileSizeKilobytes(String value) {
+    return '$value KB';
+  }
+
+  @override
+  String fileSizeMegabytes(String value) {
+    return '$value MB';
+  }
+
+  @override
+  String practiceScoreSummary(String correct, String total) {
+    return '$correct / $total richtig';
+  }
+
+  @override
+  String practiceTopicAccuracy(String correct, String total, String percent) {
+    return '$correct/$total ($percent)';
+  }
+
+  @override
+  String inlinePracticeProgress(String current, String total) {
+    return '$current / $total';
+  }
+
+  @override
+  String practiceCorrectCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Richtig',
+      one: '1 Richtig',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get backupNotFound => 'Sicherungsdatei nicht gefunden';
+
+  @override
+  String get invalidBackupFormat =>
+      'Die Sicherungsdatei hat ein ungültiges Format';
+
+  @override
+  String get backupPasswordRequired =>
+      'Diese Sicherung ist geschützt. Gib ihr Passwort ein.';
+
+  @override
+  String get backupDecryptionFailed =>
+      'Entschlüsselung der Sicherung nicht möglich. Prüfe das Passwort.';
+
+  @override
+  String get backupFromNewerSchema =>
+      'Diese Sicherung wurde mit einer neueren App-Version erstellt. Aktualisiere StudyKing und versuche es erneut.';
 }

@@ -893,6 +893,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         currentModel: currentModel,
         llmProvider: llmProvider,
         apiBaseUrl: apiBaseUrl,
+        localeName: l10n.localeName,
         onModelSelected: (modelId) async {
           final saved = await _persistSettings(SettingsUpdate(selectedModel: modelId), l10n);
           if (saved) {
@@ -1736,16 +1737,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
         var sizeStr = '';
         if (kIsWeb) {
-          sizeStr = '0 B';
+          sizeStr = _formatFileSize(0, l10n);
         } else {
           try {
             final fileSize = await XFile(filePath).length();
-            final localeName = l10n.localeName;
-            sizeStr = fileSize > 1048576
-                ? '${formatDecimal(fileSize / 1048576, localeName, maxFractionDigits: 1)} MB'
-                : fileSize > 1024
-                    ? '${formatDecimal(fileSize / 1024, localeName, maxFractionDigits: 0)} KB'
-                    : '$fileSize B';
+            sizeStr = _formatFileSize(fileSize, l10n);
           } catch (e) {
             // The backup file was written; an unreadable size must neither
             // turn the export into a failure nor block sharing (#2199).
@@ -1952,7 +1948,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
           final message = error == DataBackupService.invalidBackupFormat
               ? l10n.invalidBackupFile
               : l10n.invalidBackupFileWithError(
-                  error ?? l10n.somethingWentWrong);
+                  (error == null
+                      ? l10n.somethingWentWrong
+                      : _localizedBackupError(l10n, error)));
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(message)),
           );
@@ -2597,6 +2595,7 @@ class _AiModelLoadingSheet extends StatefulWidget {
   final String currentModel;
   final LlmProvider llmProvider;
   final String apiBaseUrl;
+  final String localeName;
   final Future<bool> Function(String modelId) onModelSelected;
 
   const _AiModelLoadingSheet({
@@ -2604,6 +2603,7 @@ class _AiModelLoadingSheet extends StatefulWidget {
     required this.currentModel,
     required this.llmProvider,
     this.apiBaseUrl = '',
+    required this.localeName,
     required this.onModelSelected,
   });
 
@@ -2645,6 +2645,7 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
       apiKey: widget.apiKey,
       baseUrl: widget.apiBaseUrl,
       provider: widget.llmProvider,
+      localeName: widget.localeName,
     );
     try {
       final result = await modelService.fetchAvailableModels().timeout(
@@ -3448,5 +3449,42 @@ String _prepCategoryLabel(PrepCategory category, AppLocalizations l10n) {
       return l10n.prepCategoryEmbeddings;
     case PrepCategory.background:
       return l10n.prepCategoryBackground;
+  }
+}
+
+/// Locale-aware file size: the number uses the locale's separators and the
+/// unit comes from the ARB so translators can adjust it (#2084).
+String _formatFileSize(int bytes, AppLocalizations l10n) {
+  final localeName = l10n.localeName;
+  if (bytes > 1048576) {
+    return l10n.fileSizeMegabytes(
+      formatDecimal(bytes / 1048576, localeName, maxFractionDigits: 1),
+    );
+  }
+  if (bytes > 1024) {
+    return l10n.fileSizeKilobytes(
+      formatDecimal(bytes / 1024, localeName, maxFractionDigits: 0),
+    );
+  }
+  return l10n.fileSizeBytes(
+    formatDecimal(bytes.toDouble(), localeName, maxFractionDigits: 0),
+  );
+}
+
+/// Maps stable [DataBackupService] error codes to localized sentences so raw
+/// English codes never reach the user (#2084).
+String _localizedBackupError(AppLocalizations l10n, String error) {
+  if (error.startsWith('Backup_not_found')) return l10n.backupNotFound;
+  switch (error) {
+    case 'Invalid_backup_format':
+      return l10n.invalidBackupFormat;
+    case DataBackupService.passwordRequired:
+      return l10n.backupPasswordRequired;
+    case DataBackupService.decryptionFailed:
+      return l10n.backupDecryptionFailed;
+    case DataBackupService.newerSchema:
+      return l10n.backupFromNewerSchema;
+    default:
+      return error;
   }
 }
