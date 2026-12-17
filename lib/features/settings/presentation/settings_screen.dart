@@ -2211,12 +2211,12 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
   }
 
   Future<void> _loadModels() async {
+    final modelService = ModelListingService(
+      apiKey: widget.apiKey,
+      baseUrl: widget.apiBaseUrl,
+      provider: widget.llmProvider,
+    );
     try {
-      final modelService = ModelListingService(
-        apiKey: widget.apiKey,
-        baseUrl: widget.apiBaseUrl,
-        provider: widget.llmProvider,
-      );
       final result = await modelService.fetchAvailableModels().timeout(
         const Duration(seconds: 10),
       );
@@ -2250,6 +2250,10 @@ class _AiModelLoadingSheetState extends State<_AiModelLoadingSheet> {
           _isLoading = false;
         });
       }
+    } finally {
+      // Also runs on the timeout path, where the request was abandoned while
+      // still in flight: closing the client aborts it (#1421).
+      modelService.dispose();
     }
   }
 

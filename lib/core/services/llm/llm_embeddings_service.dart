@@ -4,6 +4,7 @@ import '../../../core/constants/app_api_config.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/utils/logger.dart';
+import '../../../core/utils/url_utils.dart';
 import 'llm_chat_service.dart' show LlmProvider;
 
 class EmbeddingService {
@@ -24,16 +25,16 @@ class EmbeddingService {
     switch (provider) {
       case LlmProvider.openRouter:
         final url = baseUrl.isNotEmpty ? baseUrl : ApiConfig.openRouterBaseUrlString;
-        return '$url/embeddings';
+        return '${stripTrailingSlashes(url)}/embeddings';
       case LlmProvider.ollama:
         final url = baseUrl.isNotEmpty ? baseUrl : ApiConfig.ollamaDefaultUrl;
-        return '$url/api/embeddings';
+        return '${stripTrailingSlashes(url)}/api/embeddings';
       case LlmProvider.openAI:
         final url = baseUrl.isNotEmpty ? baseUrl : ApiConfig.openAIDefaultUrl;
-        return '$url/embeddings';
+        return '${stripTrailingSlashes(url)}/embeddings';
       case LlmProvider.custom:
         final url = baseUrl.isNotEmpty ? baseUrl : ApiConfig.openAIDefaultUrl;
-        return '$url/embeddings';
+        return '${stripTrailingSlashes(url)}/embeddings';
     }
   }
 
