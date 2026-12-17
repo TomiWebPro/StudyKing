@@ -346,5 +346,33 @@ void main() {
         expect(find.text(label), findsOneWidget);
       }
     });
+
+    // #2454: once the answer is graded the toolbar must not edit it.
+    testWidgets('disabled toolbar does not insert symbols', (tester) async {
+      final controller = TextEditingController(text: 'x');
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(_buildTestApp(
+        MathInputToolbar(controller: controller, enabled: false),
+      ));
+
+      await tester.tap(find.text('xⁿ'));
+      await tester.pumpAndSettle();
+
+      expect(controller.text, 'x');
+    });
+
+    testWidgets('disabled toolbar renders inert symbol buttons', (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(_buildTestApp(
+        MathInputToolbar(controller: controller, enabled: false),
+      ));
+
+      final inkWells = tester.widgetList<InkWell>(find.byType(InkWell));
+      expect(inkWells, isNotEmpty);
+      expect(inkWells.every((w) => w.onTap == null), isTrue);
+    });
   });
 }

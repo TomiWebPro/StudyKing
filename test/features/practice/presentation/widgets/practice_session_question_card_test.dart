@@ -384,6 +384,33 @@ void main() {
       expect(captured, 'x^');
     });
 
+    // #2454: after submit the toolbar must not edit the graded math answer.
+    testWidgets('toolbar cannot edit a submitted math answer', (tester) async {
+      String? captured;
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.mathExpression),
+          currentAnswer: 'x^2',
+          isSubmitted: true,
+          isFeedbackVisible: true,
+          onAnswerSelected: (v) => captured = v,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final toolbar =
+          tester.widget<MathInputToolbar>(find.byType(MathInputToolbar));
+      expect(toolbar.enabled, isFalse);
+      final textField = tester.widget<TextField>(find.byType(TextField));
+      expect(textField.enabled, isFalse);
+
+      await tester.tap(find.text('xⁿ'));
+      await tester.pump();
+
+      expect(captured, isNull);
+      expect(textField.controller!.text, 'x^2');
+    });
+
     testWidgets('shows no options available for single choice without options', (tester) async {
       await tester.pumpWidget(buildApp(
         PracticeSessionQuestionCard(
