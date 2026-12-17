@@ -2893,6 +2893,18 @@ class AppLocalizationsEs extends AppLocalizations {
   String get notificationPreferences => 'Preferencias de notificaciones';
 
   @override
+  String get notifPlatformUnsupported =>
+      'Las notificaciones del sistema no son compatibles con esta plataforma.';
+
+  @override
+  String get notifPlatformLimited =>
+      'No se pueden programar recordatorios del sistema en esta plataforma; los recordatorios solo funcionan mientras la aplicación está abierta.';
+
+  @override
+  String get notifPermissionDenied =>
+      'Se denegó el permiso de notificaciones. Permítalo en la configuración del dispositivo para recibir recordatorios.';
+
+  @override
   String get dailyReminders => 'Recordatorios diarios';
 
   @override

@@ -32,6 +32,8 @@ and student progress intelligence into one cohesive system.
 - **Flutter SDK:** ^3.11.5 (see `pubspec.yaml`)
 - **Dart SDK:** ^3.11.5
 - **Platform support:** Linux, macOS, Windows, Web, Android, iOS
+  (OS notifications: Android, iOS and macOS; in-app reminders only on Linux;
+  not available on Windows or Web)
 
 ## Getting Started
 

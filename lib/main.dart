@@ -37,8 +37,10 @@ import 'package:studyking/features/teaching/data/repositories/conversation_repos
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 
 import 'core/routes/app_router.dart';
+import 'core/routes/notification_payload_router.dart';
 import 'core/routes/tab_navigator.dart';
 import 'core/services/engagement_scheduler.dart';
+import 'core/services/notification_service.dart';
 import 'core/services/study_progress_tracker.dart';
 import 'core/services/mastery_graph_service.dart';
 import 'core/services/plan_adherence_orchestrator.dart';
@@ -276,8 +278,15 @@ void main() async {
 /// [onSettingsLoaded] receives the persisted settings as soon as they are
 /// loaded, so the caller can apply them explicitly to the settings
 /// controller (#1790) instead of relying on provider creation order.
+///
+/// [notificationService] lets the caller share one service instance with the
+/// rest of the app so a tap handler installed here is not replaced by a
+/// later `init()` from another instance (#309). [onNotificationTap] receives
+/// every notification payload (tap while running or cold-start launch).
 Future<Result<void>> _runAppInitialization({
   void Function(SettingsBox)? onSettingsLoaded,
+  NotificationService? notificationService,
+  Function(String?)? onNotificationTap,
 }) async {
   SettingsBox? settings;
   try {
@@ -396,6 +405,24 @@ Future<Result<void>> _runAppInitialization({
       );
       final defaultL10n = lookupAppLocalizations(const Locale('en'));
 
+      // One shared notification service: the tap handler installed here is
+      // the one the plugin keeps calling, and the scheduler/settings reuse
+      // this instance instead of re-initializing the plugin with an
+      // unwired callback (#309).
+      final appNotificationService = notificationService ?? NotificationService();
+      appNotificationService.setAppLocalizations(defaultL10n);
+      if (onNotificationTap != null) {
+        final notifInitResult = await appNotificationService.init(
+          onNotificationTap: onNotificationTap,
+        );
+        if (notifInitResult.isFailure) {
+          _mainLogger.w(
+            'Failed to init NotificationService with tap handler: '
+            '${notifInitResult.error}',
+          );
+        }
+      }
+
       // The scheduler must address the persisted student; falling back to
       // the scheduler's `'default'` id silently attributes every nudge to
       // a student that never exists.
@@ -417,6 +444,7 @@ Future<Result<void>> _runAppInitialization({
           l10n: defaultL10n,
         ),
         masteryService: masteryService,
+        notificationService: appNotificationService,
         nudgeRepository: EngagementNudgeRepository(),
         adherenceRepository: PlanAdherenceRepository(),
         planOrchestrator: PlanAdherenceOrchestrator(l10n: defaultL10n),
@@ -656,6 +684,26 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   StartupRunHandle? _startupHandle;
   Timer? _autoBackupTimer;
 
+  /// Root navigator handle used by notification taps (#309).
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+
+  /// Payload tapped before the main app was on screen (cold start); it is
+  /// routed once the navigator exists.
+  String? _pendingNotificationPayload;
+
+  /// Routes a notification payload to its screen (#309). Called for taps
+  /// while running and for the launch payload read during startup.
+  void _handleNotificationPayload(String? payload) {
+    final route = notificationRouteForPayload(payload);
+    if (route == null) return;
+    final navigator = _navigatorKey.currentState;
+    if (navigator == null) {
+      _pendingNotificationPayload = payload;
+      return;
+    }
+    unawaited(navigator.pushNamed(route));
+  }
+
   @override
   void initState() {
     super.initState();
@@ -679,6 +727,8 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
 
     final initializer = widget.startupInitializer ??
         () => _runAppInitialization(
+              notificationService: ref.read(notificationServiceProvider),
+              onNotificationTap: _handleNotificationPayload,
               onSettingsLoaded: (settings) {
                 if (!mounted) return;
                 ref
@@ -875,6 +925,16 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       }
     });
 
+    // A payload tapped during startup (cold start from a notification) is
+    // delivered once the root navigator is mounted (#309).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final pending = _pendingNotificationPayload;
+      if (pending != null && _navigatorKey.currentState != null) {
+        _pendingNotificationPayload = null;
+        _handleNotificationPayload(pending);
+      }
+    });
+
     final systemBoldText = MediaQuery.boldTextOf(context) || settings.boldText;
     final systemHighContrast = MediaQuery.highContrastOf(context);
 
@@ -886,6 +946,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     final useHighContrast = systemHighContrast || settings.highContrastEnabled;
 
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       locale: locale,
       // onGenerateTitle's context sits below this MaterialApp, inside its
       // localization delegates, so appTitle resolves in the active

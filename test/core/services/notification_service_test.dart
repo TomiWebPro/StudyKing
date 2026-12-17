@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -1040,6 +1043,386 @@ void main() {
         final args = cancelCalls.single.arguments as Map<Object?, Object?>;
         expect(args['id'],
             NotificationService.lessonNotificationId('session-abc'));
+      });
+    });
+
+    group('launch payload dispatch (#309)', () {
+      test('dispatches the cold-start payload to the tap handler', () async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            switch (methodCall.method) {
+              case 'initialize':
+                return true;
+              case 'getNotificationAppLaunchDetails':
+                return <String, Object?>{
+                  'notificationLaunchedApp': true,
+                  'notificationResponse': <String, Object?>{
+                    'notificationId': 7,
+                    'actionId': null,
+                    'input': null,
+                    'notificationResponseType':
+                        NotificationResponseType.selectedNotification.index,
+                    'payload': 'open_mentor',
+                  },
+                };
+              default:
+                return null;
+            }
+          },
+        );
+        final taps = <String?>[];
+        final service = NotificationService();
+
+        final result = await service.init(onNotificationTap: taps.add);
+
+        expect(result.isSuccess, isTrue);
+        expect(taps, ['open_mentor']);
+      });
+
+      test('does not dispatch when the app was not launched from a notification',
+          () async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            switch (methodCall.method) {
+              case 'initialize':
+                return true;
+              case 'getNotificationAppLaunchDetails':
+                return <String, Object?>{'notificationLaunchedApp': false};
+              default:
+                return null;
+            }
+          },
+        );
+        final taps = <String?>[];
+        final service = NotificationService();
+
+        await service.init(onNotificationTap: taps.add);
+
+        expect(taps, isEmpty);
+      });
+    });
+
+    group('wrapper delivery results (#310)', () {
+      setUp(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            if (methodCall.method == 'initialize') return true;
+            if (methodCall.method == 'show') {
+              throw PlatformException(code: 'show_failed');
+            }
+            return null;
+          },
+        );
+      });
+
+      NotificationService serviceWithLocalizations() {
+        final service = NotificationService();
+        service.setAppLocalizations(AppLocalizationsEn());
+        return service;
+      }
+
+      test('showLessonReminder returns the failure from showNotification',
+          () async {
+        final result = await serviceWithLocalizations().showLessonReminder(
+          id: 1,
+          lessonTitle: 'Math',
+          startTime: DateTime.now(),
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, isNotNull);
+      });
+
+      test('showRevisionNudge returns the failure from showNotification',
+          () async {
+        final result = await serviceWithLocalizations().showRevisionNudge(
+          id: 2,
+          topicName: 'Algebra',
+          daysSinceLastPractice: 3,
+        );
+
+        expect(result.isFailure, isTrue);
+      });
+
+      test('showMentorMessage returns the failure from showNotification',
+          () async {
+        final result = await serviceWithLocalizations().showMentorMessage(
+          id: 3,
+          title: 'T',
+          body: 'B',
+        );
+
+        expect(result.isFailure, isTrue);
+      });
+    });
+
+    group('platform support (#312, #478)', () {
+      test('full support on Android, iOS and macOS', () {
+        for (final platform in [
+          TargetPlatform.android,
+          TargetPlatform.iOS,
+          TargetPlatform.macOS,
+        ]) {
+          expect(
+            NotificationService.supportFor(isWeb: false, platform: platform),
+            NotificationPlatformSupport.full,
+          );
+        }
+      });
+
+      test('Linux can display notifications but not schedule them', () {
+        expect(
+          NotificationService.supportFor(
+            isWeb: false,
+            platform: TargetPlatform.linux,
+          ),
+          NotificationPlatformSupport.inAppOnly,
+        );
+      });
+
+      test('Windows, Fuchsia and web are unsupported', () {
+        expect(
+          NotificationService.supportFor(
+            isWeb: false,
+            platform: TargetPlatform.windows,
+          ),
+          NotificationPlatformSupport.unsupported,
+        );
+        expect(
+          NotificationService.supportFor(
+            isWeb: false,
+            platform: TargetPlatform.fuchsia,
+          ),
+          NotificationPlatformSupport.unsupported,
+        );
+        expect(
+          NotificationService.supportFor(
+            isWeb: true,
+            platform: TargetPlatform.android,
+          ),
+          NotificationPlatformSupport.unsupported,
+        );
+      });
+
+      test('init returns failure on Windows instead of pretending success',
+          () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+        final service = NotificationService();
+
+        final result = await service.init();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('not supported'));
+      });
+
+      test('macOS initializes with macOS initialization settings (#312)',
+          () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+        final service = NotificationService();
+
+        final result = await service.init();
+
+        expect(result.isSuccess, isTrue);
+      });
+    });
+
+    group('Linux in-app fallback (#312)', () {
+      final List<MethodCall> notificationCalls = [];
+
+      setUp(() async {
+        notificationCalls.clear();
+        NotificationService.resetInAppTimers();
+        // Date formatting for the lesson-reminder body; the test may run
+        // alone, so do not rely on another group having initialized it.
+        await initializeDateFormatting();
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('flutter_timezone'),
+          (MethodCall methodCall) async {
+            if (methodCall.method == 'getLocalTimezone') {
+              return 'Europe/Berlin';
+            }
+            return null;
+          },
+        );
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            notificationCalls.add(methodCall);
+            switch (methodCall.method) {
+              case 'initialize':
+                return true;
+              case 'zonedSchedule':
+              case 'periodicallyShow':
+                throw UnimplementedError('not implemented on Linux');
+              default:
+                return null;
+            }
+          },
+        );
+      });
+
+      tearDown(NotificationService.resetInAppTimers);
+
+      test(
+          'daily reminder is delivered by an in-app timer when the OS cannot '
+          'schedule', () {
+        fakeAsync((async) {
+          final base = DateTime(2026, 1, 1, 8, 0);
+          final service = NotificationService(
+            platformSupport: NotificationPlatformSupport.inAppOnly,
+            now: () => base.add(async.elapsed),
+          );
+          service.setAppLocalizations(AppLocalizationsEn());
+          Result<void>? result;
+          unawaited(
+            service
+                .showDailyReminder(
+                  id: 11,
+                  title: 'T',
+                  body: 'B',
+                  remindAt: const TimeOfDay(hour: 9, minute: 0),
+                )
+                .then((r) => result = r),
+          );
+          async.flushMicrotasks();
+
+          expect(result?.isSuccess, isTrue);
+          // The OS path was tried; the unimplemented periodic fallback was
+          // not, and nothing is shown before the wall-clock time arrives.
+          expect(
+            notificationCalls.where((c) => c.method == 'zonedSchedule'),
+            hasLength(1),
+          );
+          expect(
+            notificationCalls.where((c) => c.method == 'periodicallyShow'),
+            isEmpty,
+          );
+          expect(notificationCalls.where((c) => c.method == 'show'), isEmpty);
+
+          async.elapse(const Duration(hours: 1));
+
+          expect(
+            notificationCalls.where((c) => c.method == 'show'),
+            hasLength(1),
+          );
+        });
+      });
+
+      test('lesson reminder is delivered by a one-shot in-app timer', () {
+        fakeAsync((async) {
+          // The OS-scheduling path clamps against the real wall clock, so
+          // anchor both the injected clock and the lesson to "now".
+          final base = DateTime.now();
+          final service = NotificationService(
+            platformSupport: NotificationPlatformSupport.inAppOnly,
+            now: () => base.add(async.elapsed),
+          );
+          service.setAppLocalizations(AppLocalizationsEn());
+          Result<int>? result;
+          unawaited(
+            service
+                .scheduleLessonReminder(
+                  sessionId: 'session-1',
+                  lessonTitle: 'Kinematics',
+                  startTime: base.add(const Duration(hours: 2)),
+                )
+                .then((r) => result = r),
+          );
+          async.flushMicrotasks();
+
+          expect(result?.isSuccess, isTrue);
+          expect(
+            result?.data,
+            NotificationService.lessonNotificationId('session-1'),
+          );
+          expect(
+            notificationCalls.where((c) => c.method == 'zonedSchedule'),
+            hasLength(1),
+          );
+          expect(notificationCalls.where((c) => c.method == 'show'), isEmpty);
+
+          async.elapse(const Duration(hours: 3));
+
+          expect(
+            notificationCalls.where((c) => c.method == 'show'),
+            hasLength(1),
+          );
+        });
+      });
+    });
+
+    group('Android notification permission (#313)', () {
+      setUp(NotificationService.resetPermissionState);
+
+      tearDown(NotificationService.resetPermissionState);
+
+      test('init requests POST_NOTIFICATIONS and records a denial', () async {
+        final calls = <String>[];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            calls.add(methodCall.method);
+            switch (methodCall.method) {
+              case 'initialize':
+                return true;
+              case 'requestNotificationsPermission':
+                return false;
+              default:
+                return null;
+            }
+          },
+        );
+        final service = NotificationService();
+
+        final result = await service.init();
+
+        expect(result.isSuccess, isTrue);
+        expect(calls, contains('requestNotificationsPermission'));
+        expect(service.notificationsPermissionGranted, isFalse);
+      });
+
+      test('a denied permission makes show and schedule report failure',
+          () async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('dexterous.com/flutter/local_notifications'),
+          (MethodCall methodCall) async {
+            switch (methodCall.method) {
+              case 'initialize':
+                return true;
+              case 'requestNotificationsPermission':
+                return false;
+              default:
+                return null;
+            }
+          },
+        );
+        final service = NotificationService();
+        service.setAppLocalizations(AppLocalizationsEn());
+        await service.init();
+
+        final shown =
+            await service.showNotification(id: 1, title: 'T', body: 'B');
+        final scheduled = await service.showDailyReminder(
+          id: 2,
+          title: 'T',
+          body: 'B',
+          remindAt: const TimeOfDay(hour: 9, minute: 0),
+        );
+
+        expect(shown.isFailure, isTrue);
+        expect(shown.error, contains('permission'));
+        expect(scheduled.isFailure, isTrue);
+        expect(scheduled.error, contains('permission'));
       });
     });
   });
