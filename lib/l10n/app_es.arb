@@ -2539,6 +2539,14 @@
   "@performanceMetrics": {
     "description": "Section header for performance metrics"
   },
+  "studyTimeBySubject": "Tiempo de estudio por materia",
+  "@studyTimeBySubject": {
+    "description": "Section header for per-subject study time breakdown"
+  },
+  "noStudyTimeRecorded": "Aún no hay tiempo de estudio registrado",
+  "@noStudyTimeRecorded": {
+    "description": "Empty state for the per-subject study time breakdown"
+  },
   "daysCount": "{count, plural, =1{1 día} other{{count} días}}",
   "@daysCount": {
     "description": "Number of days (e.g. for streak count)",

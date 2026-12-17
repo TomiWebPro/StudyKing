@@ -2004,6 +2004,12 @@ class AppLocalizationsEs extends AppLocalizations {
   String get performanceMetrics => 'Métricas de rendimiento';
 
   @override
+  String get studyTimeBySubject => 'Tiempo de estudio por materia';
+
+  @override
+  String get noStudyTimeRecorded => 'Aún no hay tiempo de estudio registrado';
+
+  @override
   String daysCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

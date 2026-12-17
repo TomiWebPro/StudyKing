@@ -3386,6 +3386,18 @@ abstract class AppLocalizations {
   /// **'Performance Metrics'**
   String get performanceMetrics;
 
+  /// Section header for per-subject study time breakdown
+  ///
+  /// In en, this message translates to:
+  /// **'Study Time by Subject'**
+  String get studyTimeBySubject;
+
+  /// Empty state for the per-subject study time breakdown
+  ///
+  /// In en, this message translates to:
+  /// **'No study time recorded yet'**
+  String get noStudyTimeRecorded;
+
   /// Number of days (e.g. for streak count)
   ///
   /// In en, this message translates to:
