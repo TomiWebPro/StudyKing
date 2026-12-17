@@ -29,7 +29,20 @@ class SessionTrackerScreen extends ConsumerStatefulWidget {
   final SessionRepository? sessionRepository;
   final String? fixedStudentId;
 
-  const SessionTrackerScreen({super.key, this.sessionRepository, this.fixedStudentId});
+  /// Optional injected dependencies for tests; production constructs the
+  /// real implementations.
+  final PlanRepository? planRepository;
+  final MasteryGraphService? masteryGraphService;
+  final InstrumentationService? instrumentationService;
+
+  const SessionTrackerScreen({
+    super.key,
+    this.sessionRepository,
+    this.fixedStudentId,
+    this.planRepository,
+    this.masteryGraphService,
+    this.instrumentationService,
+  });
 
   @override
   ConsumerState<SessionTrackerScreen> createState() => _SessionTrackerScreenState();
@@ -177,6 +190,10 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
   }
 
   void _startSession() {
+    // Never overwrite a live timer reference: a timer restarted on resume
+    // (didChangeAppLifecycleState) would otherwise keep firing next to the
+    // new one and survive dispose.
+    _timer?.cancel();
     setState(() {
       _isTrackingSession = true;
       _sessionStartTime = DateTime.now();
@@ -288,9 +305,15 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
 
     // Track plan adherence via InstrumentationService
     try {
-      final planRepo = PlanRepository();
-      await planRepo.init();
+      final planRepo = widget.planRepository ?? PlanRepository();
+      final planInit = await planRepo.init();
+      if (planInit.isFailure) {
+        _logger.w('Failed to initialize plan repository', planInit.error);
+      }
       final planResult = await planRepo.loadPlan(studentId);
+      if (planResult.isFailure) {
+        _logger.w('Failed to load plan for $studentId', planResult.error);
+      }
       final plan = planResult.data;
       if (plan != null) {
         final todayPlan = plan.dailyPlans.where((d) =>
@@ -298,9 +321,10 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
             d.date.month == DateTime.now().month &&
             d.date.day == DateTime.now().day).firstOrNull;
         if (todayPlan != null) {
-          final instrumentation = InstrumentationService(
-            adherenceRepository: PlanAdherenceRepository(),
-          );
+          final instrumentation = widget.instrumentationService ??
+              InstrumentationService(
+                adherenceRepository: PlanAdherenceRepository(),
+              );
           await instrumentation.init();
           final recordResult = await instrumentation.recordPlanAdherence(
             studentId: studentId,
@@ -321,14 +345,26 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
 
     // Track mastery improvement for topics practiced
     try {
-      final instrumentation = InstrumentationService();
-      await instrumentation.init();
-      final masteryService = MasteryGraphService();
-      await masteryService.init();
+      final masteryService = widget.masteryGraphService ?? MasteryGraphService();
+      final masteryInit = await masteryService.init();
+      if (masteryInit.isFailure) {
+        _logger.w('Failed to initialize mastery service', masteryInit.error);
+      }
       final weakResult = await masteryService.getWeakTopics(studentId);
-      if (weakResult.isSuccess) {
+      if (weakResult.isFailure) {
+        _logger.w('Failed to load weak topics for $studentId', weakResult.error);
+      } else {
+        final instrumentation =
+            widget.instrumentationService ?? InstrumentationService();
+        await instrumentation.init();
         for (final state in weakResult.data!) {
-          await instrumentation.trackMasteryImprovement(studentId, state.topicId);
+          final trackResult =
+              await instrumentation.trackMasteryImprovement(studentId, state.topicId);
+          if (trackResult.isFailure) {
+            _logger.w(
+                'Failed to track mastery improvement for $studentId/${state.topicId}',
+                trackResult.error);
+          }
         }
       }
     } catch (e) {
@@ -337,6 +373,9 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
 
     if (!mounted) return;
 
+    // The timer may have been restarted on resume while the End dialog was
+    // open; the saved session must not leave it running.
+    _timer?.cancel();
     setState(() {
       _isTrackingSession = false;
       _sessionStartTime = null;

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -12,7 +13,11 @@ import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController;
 import 'package:studyking/core/providers/service_providers.dart' show studentIdServiceProvider;
+import 'package:studyking/core/services/instrumentation_service.dart';
+import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
+import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import 'package:studyking/features/sessions/presentation/session_tracker_screen.dart';
 import 'package:studyking/features/sessions/presentation/widgets/session_analytics.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -129,6 +134,76 @@ class _FakeStudentIdService extends StudentIdService {
   Future<void> init() async {}
 }
 
+/// Hand-written fakes for the post-session tracking (#1662): the screen
+/// accepts these as optional injected dependencies.
+class _FakePlanRepository extends PlanRepository {
+  _FakePlanRepository({this.initError, this.loadError, this.plan});
+
+  final String? initError;
+  final String? loadError;
+  final PersonalLearningPlan? plan;
+
+  @override
+  Future<Result<void>> init() async =>
+      initError == null ? Result.success(null) : Result.failure(initError!);
+
+  @override
+  Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async =>
+      loadError == null ? Result.success(plan) : Result.failure(loadError!);
+}
+
+class _FakeMasteryGraphService extends MasteryGraphService {
+  _FakeMasteryGraphService({
+    this.initError,
+    this.weakTopicsError,
+    this.weakTopics = const [],
+  });
+
+  final String? initError;
+  final String? weakTopicsError;
+  final List<MasteryState> weakTopics;
+
+  @override
+  Future<Result<void>> init() async =>
+      initError == null ? Result.success(null) : Result.failure(initError!);
+
+  @override
+  Future<Result<List<MasteryState>>> getWeakTopics(String studentId,
+          {String? subjectId}) async =>
+      weakTopicsError == null
+          ? Result.success(weakTopics)
+          : Result.failure(weakTopicsError!);
+}
+
+class _FakeInstrumentationService extends InstrumentationService {
+  final List<String> adherenceRecords = [];
+  final List<String> trackedMastery = [];
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<void>> recordPlanAdherence({
+    required String studentId,
+    required int plannedQuestions,
+    required int actualQuestions,
+    required int plannedMinutes,
+    required int actualMinutes,
+    DateTime? date,
+  }) async {
+    adherenceRecords.add(
+        '$studentId:$plannedQuestions:$actualQuestions:$plannedMinutes:$actualMinutes');
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> trackMasteryImprovement(
+      String studentId, String topicId) async {
+    trackedMastery.add('$studentId/$topicId');
+    return Result.success(null);
+  }
+}
+
 class _FakeSettingsRepository extends SettingsRepository {
   @override
   Future<Result<SettingsBox>> getSettings() async => Result.success(SettingsBox());
@@ -145,7 +220,13 @@ class _FakeSettingsRepository extends SettingsRepository {
       Result.success(null);
 }
 
-Widget _buildTestApp(_FakeSessionRepository repository, {TestNavigatorObserver? navigatorObserver}) {
+Widget _buildTestApp(
+  _FakeSessionRepository repository, {
+  TestNavigatorObserver? navigatorObserver,
+  PlanRepository? planRepository,
+  MasteryGraphService? masteryGraphService,
+  InstrumentationService? instrumentationService,
+}) {
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
@@ -156,12 +237,37 @@ Widget _buildTestApp(_FakeSessionRepository repository, {TestNavigatorObserver? 
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
-      home: SessionTrackerScreen(sessionRepository: repository, fixedStudentId: 'test-student'),
+      home: SessionTrackerScreen(
+        sessionRepository: repository,
+        fixedStudentId: 'test-student',
+        planRepository: planRepository,
+        masteryGraphService: masteryGraphService,
+        instrumentationService: instrumentationService,
+      ),
       routes: {
         '/session-history': (_) => const Scaffold(body: Center(child: Text('Session History'))),
       },
     ),
   );
+}
+
+/// Drives a background/return cycle through the binding so the tracker's
+/// [WidgetsBindingObserver] receives [didChangeAppLifecycleState]. The full
+/// valid transition sequence is dispatched directly (rather than via a
+/// platform message) so the timers it creates stay inside the fake-async
+/// zone and a leaked one fails the test at teardown.
+void _backgroundAndReturn(WidgetTester tester) {
+  for (final state in const [
+    AppLifecycleState.inactive,
+    AppLifecycleState.hidden,
+    AppLifecycleState.paused,
+    AppLifecycleState.hidden,
+    AppLifecycleState.inactive,
+    AppLifecycleState.resumed,
+  ]) {
+    // ignore: invalid_use_of_protected_member
+    tester.binding.handleAppLifecycleStateChanged(state);
+  }
 }
 
 void main() {
@@ -923,6 +1029,172 @@ void main() {
 
       expect(repo.sessions, hasLength(1));
       expect(find.widgetWithText(ElevatedButton, 'Start'), findsOneWidget);
+    });
+  });
+
+  group('SessionTrackerScreen - timer lifecycle (#1663)', () {
+    setUp(() {
+      final binding = TestWidgetsFlutterBinding.ensureInitialized();
+      final view = binding.platformDispatcher.implicitView!;
+      view.physicalSize = const Size(1080, 2400);
+      view.devicePixelRatio = 1.0;
+    });
+
+    testWidgets('resumed timer is cancelled after saving', (tester) async {
+      final repo = _FakeSessionRepository();
+      // Fast fakes so the post-session tracking finishes under fake time
+      // and the tracker actually returns to the idle state after Save.
+      await tester.pumpWidget(_buildTestApp(
+        repo,
+        planRepository: _FakePlanRepository(),
+        masteryGraphService: _FakeMasteryGraphService(),
+        instrumentationService: _FakeInstrumentationService(),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Start'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'End'));
+      await tester.pumpAndSettle();
+      expect(find.text('Session Complete'), findsOneWidget);
+
+      // Backgrounding and returning while the End dialog is open restarts
+      // the periodic timer in didChangeAppLifecycleState.
+      _backgroundAndReturn(tester);
+      await tester.pump();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(repo.sessions, hasLength(1));
+      expect(find.text('Current Session'), findsNothing);
+
+      // If the resumed timer survived the save, this Start overwrites the
+      // only reference to it and the test fails at teardown with
+      // "A Timer is still pending even after the widget tree was disposed."
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Start'));
+      await tester.pump();
+      expect(find.text('Current Session'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    });
+  });
+
+  group('SessionTrackerScreen - post-session tracking Results (#1662)', () {
+    setUp(() {
+      final binding = TestWidgetsFlutterBinding.ensureInitialized();
+      final view = binding.platformDispatcher.implicitView!;
+      view.physicalSize = const Size(1080, 2400);
+      view.devicePixelRatio = 1.0;
+    });
+
+    testWidgets('logs init and read failures instead of dropping them',
+        (tester) async {
+      var logs = <String>[];
+      final original = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      try {
+        final repo = _FakeSessionRepository();
+        await tester.pumpWidget(_buildTestApp(
+          repo,
+          planRepository: _FakePlanRepository(
+            initError: 'plan box unavailable',
+            loadError: 'plan read failed',
+          ),
+          masteryGraphService: _FakeMasteryGraphService(
+            initError: 'mastery box unavailable',
+            weakTopicsError: 'mastery read failed',
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Start'));
+        await tester.pump();
+        await tester.tap(find.widgetWithText(ElevatedButton, 'End'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+        await tester.pumpAndSettle();
+
+        expect(repo.sessions, hasLength(1));
+        bool logged(String text) =>
+            logs.any((l) => l.contains('[W]') && l.contains(text));
+        expect(logged('Failed to initialize plan repository'), isTrue);
+        expect(logged('Failed to load plan for test-student'), isTrue);
+        expect(logged('Failed to initialize mastery service'), isTrue);
+        expect(logged('Failed to load weak topics for test-student'), isTrue);
+      } finally {
+        debugPrint = original;
+      }
+    });
+
+    testWidgets('records adherence and mastery tracking on success',
+        (tester) async {
+      final now = DateTime.now();
+      final instrumentation = _FakeInstrumentationService();
+      final repo = _FakeSessionRepository();
+
+      await tester.pumpWidget(_buildTestApp(
+        repo,
+        planRepository: _FakePlanRepository(
+          plan: PersonalLearningPlan(
+            studentId: 'test-student',
+            generatedAt: now,
+            dailyPlans: [
+              DailyPlan(
+                date: now,
+                dayNumber: 1,
+                priorityTopics: const [],
+                reviewQuestionIds: const [],
+                stretchGoalQuestionIds: const [],
+                targetQuestions: 10,
+                targetMinutes: 30,
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 10,
+              totalMinutes: 30,
+              newTopics: 1,
+              reviewTopics: 0,
+              estimatedCoverage: 0.1,
+              focusAreas: const [],
+            ),
+            recommendations: const [],
+          ),
+        ),
+        masteryGraphService: _FakeMasteryGraphService(
+          weakTopics: [
+            MasteryState(
+              studentId: 'test-student',
+              topicId: 'fractions',
+              accuracy: 0.4,
+              totalAttempts: 3,
+              lastAttempt: now,
+              lastUpdated: now,
+            ),
+          ],
+        ),
+        instrumentationService: instrumentation,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Start'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.tap(find.widgetWithText(ElevatedButton, 'End'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+          find.widgetWithText(TextField, 'Questions Answered'), '8');
+      await tester.enterText(
+          find.widgetWithText(TextField, 'Correct Answers'), '6');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(instrumentation.adherenceRecords, hasLength(1));
+      expect(instrumentation.adherenceRecords.single,
+          startsWith('test-student:10:8:30:'));
+      expect(instrumentation.trackedMastery, contains('test-student/fractions'));
     });
   });
 }
