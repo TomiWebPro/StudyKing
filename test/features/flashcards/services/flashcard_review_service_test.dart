@@ -458,5 +458,84 @@ void main() {
         expect(result.data, 0);
       });
     });
+
+    group('per-student review state (#1666)', () {
+      FlashcardReviewService forStudent(String studentId) =>
+          FlashcardReviewService(
+            flashcardRepository: repo,
+            studentId: studentId,
+          );
+
+      test('two student ids keep independent due dates and mastery', () async {
+        await repo.create(_createFlashcard(id: 'fc_1'));
+
+        await forStudent('student-a').recordReview(flashcardId: 'fc_1', grade: 5);
+
+        var card = (await repo.get('fc_1')).data!;
+        final stateA = card.reviewStateFor('student-a');
+        expect(stateA.mastery, 1.0);
+        expect(stateA.nextReview, isNotNull);
+        expect(card.reviewStateFor('student-b').nextReview, isNull);
+        expect(card.reviewStateFor('student-b').mastery, 0.0);
+
+        // A has reviewed the card; B has not, so it is due only for B.
+        expect(
+          (await forStudent('student-b').getDueFlashcards())
+              .data!
+              .map((c) => c.id),
+          contains('fc_1'),
+        );
+        expect(
+          (await forStudent('student-a').getDueFlashcards())
+              .data!
+              .map((c) => c.id),
+          isNot(contains('fc_1')),
+        );
+
+        // B's review never touches A's schedule or mastery.
+        await forStudent('student-b').recordReview(flashcardId: 'fc_1', grade: 0);
+
+        card = (await repo.get('fc_1')).data!;
+        expect(card.reviewStateFor('student-a').mastery, 1.0);
+        expect(card.reviewStateFor('student-a').nextReview, stateA.nextReview);
+        expect(card.reviewStateFor('student-b').mastery, 0.0);
+        expect(
+          card.reviewStateFor('student-b').nextReview,
+          isNot(stateA.nextReview),
+        );
+      });
+
+      test('legacy state is inherited until a student reviews, then kept',
+          () async {
+        final legacyNext = DateTime(2099, 1, 1);
+        await repo.create(
+          _createFlashcard(
+            id: 'fc_legacy',
+            nextReview: legacyNext,
+            mastery: 0.85,
+            srDataJson: '{"r":2,"ef":2.5,"pi":86400000,"lr":1750000000000}',
+          ),
+        );
+
+        await forStudent('student-a').recordReview(
+          flashcardId: 'fc_legacy',
+          grade: 5,
+        );
+
+        final card = (await repo.get('fc_legacy')).data!;
+        expect(
+          card.nextReview,
+          legacyNext,
+          reason: 'the legacy fields stay untouched as the migration source',
+        );
+        expect(card.mastery, 0.85);
+        expect(card.reviewStateFor('student-a').mastery, 1.0);
+        expect(card.reviewStateFor('student-a').nextReview, isNot(legacyNext));
+
+        // A student who never reviewed still inherits the original state.
+        expect(card.reviewStateFor('student-b').nextReview, legacyNext);
+        expect(card.reviewStateFor('student-b').mastery, 0.85);
+      });
+    });
   });
 }

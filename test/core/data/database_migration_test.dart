@@ -48,6 +48,39 @@ void main() {
       expect(box.get('version'), DatabaseMigration.currentVersionNum);
     });
 
+    test('runMigrations retries session rows kept by an incomplete migration',
+        () async {
+      HiveInitializer.registerAdapters();
+      final versions = await Hive.openBox<int>(DatabaseMigration.versionBoxName);
+      await versions.put('version', DatabaseMigration.currentVersionNum);
+      final focus = await Hive.openBox<String>(HiveBoxNames.focusSessions);
+      final typed = await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+      await focus.put('bad', 'not-json');
+
+      await DatabaseMigration.runMigrations();
+      expect(
+        versions.get(SessionMigrationService.flag),
+        isNull,
+        reason: 'the undecodable row is not migrated yet',
+      );
+      expect(focus.containsKey('bad'), isTrue);
+
+      // A later, fixed decoder (or a repaired row) is migrated on next start
+      // even though the schema version is already current.
+      await focus.put(
+        'bad',
+        jsonEncode({
+          'id': 'bad-1',
+          'startTime': '2025-01-01T10:00:00.000Z',
+          'plannedDurationMinutes': 25,
+        }),
+      );
+      await DatabaseMigration.runMigrations();
+
+      expect(typed.containsKey('bad-1'), isTrue);
+      expect(versions.get(SessionMigrationService.flag), 1);
+    });
+
     test('resumeSessionMigrationAfterRestore migrates legacy rows once',
         () async {
       HiveInitializer.registerAdapters();

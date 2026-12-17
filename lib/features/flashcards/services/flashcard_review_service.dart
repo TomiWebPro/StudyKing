@@ -10,11 +10,17 @@ class FlashcardReviewService {
   final FlashcardRepository _flashcardRepository;
   final SpacedRepetitionEngine _srEngine;
 
+  /// Student whose review state is read/written. Empty means "no identified
+  /// student": the pre-#1666 card-global fields are used.
+  final String _studentId;
+
   FlashcardReviewService({
     required FlashcardRepository flashcardRepository,
     SpacedRepetitionEngine? srEngine,
+    String studentId = '',
   }) : _flashcardRepository = flashcardRepository,
-       _srEngine = srEngine ?? SpacedRepetitionEngine();
+       _srEngine = srEngine ?? SpacedRepetitionEngine(),
+       _studentId = studentId;
 
   Future<Result<List<Flashcard>>> getDueFlashcards({
     String? subjectId,
@@ -23,6 +29,7 @@ class FlashcardReviewService {
   }) async {
     try {
       final reviewDate = asOf ?? DateTime.now();
+      final studentId = _studentId;
       final allResult = await _flashcardRepository.getAll();
       // A failed read must not masquerade as "no cards due": that would show a
       // cheerful empty state while the student's deck is actually unavailable.
@@ -33,7 +40,7 @@ class FlashcardReviewService {
       final all = allResult.data ?? const <Flashcard>[];
 
       final due = all.where((f) {
-        final nextReview = f.nextReview;
+        final nextReview = f.reviewStateFor(studentId).nextReview;
         final isDue = nextReview == null || nextReview.isBefore(reviewDate);
         if (subjectId != null && f.subjectId != subjectId) return false;
         if (topicId != null && f.topicId != topicId) return false;
@@ -41,9 +48,10 @@ class FlashcardReviewService {
       }).toList();
 
       due.sort(
-        (a, b) => (a.nextReview ?? DateTime(0)).compareTo(
-          b.nextReview ?? DateTime(0),
-        ),
+        (a, b) =>
+            (a.reviewStateFor(studentId).nextReview ?? DateTime(0)).compareTo(
+              b.reviewStateFor(studentId).nextReview ?? DateTime(0),
+            ),
       );
 
       return Result.success(due);
@@ -71,19 +79,25 @@ class FlashcardReviewService {
         return Result.failure('Flashcard not found');
       }
 
-      final srData = _deserializeSrData(flashcard);
+      final studentId = _studentId;
+      final state = flashcard.reviewStateFor(studentId);
+      final srData = _deserializeSrData(state, flashcardId);
       final srResult = _srEngine.scheduleReview(
         questionId: flashcardId,
         grade: grade,
         currentData: srData,
       );
 
-      final updated = flashcard.copyWith(
+      final now = DateTime.now();
+      final updatedState = FlashcardReviewState(
+        studentId: studentId,
+        cardId: flashcardId,
         nextReview: srResult.nextReview,
         srDataJson: _serializeSrData(srResult.updatedData),
         mastery: _gradeToMastery(grade),
-        updatedAt: DateTime.now(),
+        updatedAt: now,
       );
+      final updated = flashcard.withReviewState(updatedState);
 
       final saveResult = await _flashcardRepository.save(flashcardId, updated);
       if (saveResult.isFailure) {
@@ -118,22 +132,22 @@ class FlashcardReviewService {
     return 0.0;
   }
 
-  QuestionSRData _deserializeSrData(Flashcard flashcard) {
-    final json = flashcard.srDataJson;
+  QuestionSRData _deserializeSrData(FlashcardReviewState state, String cardId) {
+    final json = state.srDataJson;
     if (json == null || json.isEmpty) {
       // Cards created before srDataJson was persisted still carry their SM-2
       // schedule in nextReview/updatedAt/mastery. Seeding from that legacy
       // state keeps the card's interval instead of restarting it at the
       // 1-day interval on its first review after the upgrade.
-      final legacyNextReview = flashcard.nextReview;
+      final legacyNextReview = state.nextReview;
       if (legacyNextReview != null) {
         return _srEngine
             .migrateFromLegacy(
-              questionId: flashcard.id,
+              questionId: cardId,
               legacyNextReview: legacyNextReview,
-              legacyLastReview: flashcard.updatedAt,
+              legacyLastReview: state.updatedAt,
               totalAttempts: 0,
-              accuracy: flashcard.mastery,
+              accuracy: state.mastery,
             )
             .updatedData;
       }

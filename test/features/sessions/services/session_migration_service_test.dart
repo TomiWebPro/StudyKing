@@ -171,6 +171,110 @@ void main() {
       expect(sessionsBox.length, 3);
     });
 
+    group('migration done flag (#1645)', () {
+      test(
+        'unmigratable rows keep the flag unset and are retried',
+        () async {
+          await Hive.openBox<String>(HiveBoxNames.focusSessions);
+          await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+          final versions = await Hive.openBox<int>(HiveBoxNames.dbVersion);
+          final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
+          final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
+
+          focusBox.put(
+            'good',
+            jsonEncode(createFocusSessionJson(id: 'good-1')),
+          );
+          focusBox.put('bad', 'not-json');
+
+          await SessionMigrationService.migrateIfNeeded();
+
+          expect(sessionsBox.containsKey('good-1'), isTrue);
+          expect(
+            focusBox.containsKey('bad'),
+            isTrue,
+            reason: 'an undecodable row must be kept, never deleted',
+          );
+          expect(
+            versions.get(SessionMigrationService.flag),
+            isNull,
+            reason: 'setting the flag would strand the skipped row forever',
+          );
+
+          // A later, fixed decoder (or a repaired row) can still migrate it.
+          focusBox.put(
+            'bad',
+            jsonEncode(createFocusSessionJson(id: 'bad-1')),
+          );
+          await SessionMigrationService.migrateIfNeeded();
+
+          expect(sessionsBox.containsKey('bad-1'), isTrue);
+          expect(versions.get(SessionMigrationService.flag), 1);
+        },
+      );
+
+      test('a clean migration sets the flag and is not re-run', () async {
+        await Hive.openBox<String>(HiveBoxNames.focusSessions);
+        await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+        final versions = await Hive.openBox<int>(HiveBoxNames.dbVersion);
+        final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
+
+        focusBox.put('s1', jsonEncode(createFocusSessionJson(id: 'f1')));
+
+        await SessionMigrationService.migrateIfNeeded();
+        expect(versions.get(SessionMigrationService.flag), 1);
+
+        focusBox.put(
+          'late',
+          jsonEncode(createFocusSessionJson(id: 'late-1')),
+        );
+        await SessionMigrationService.migrateIfNeeded();
+
+        expect(focusBox.containsKey('late'), isTrue);
+        expect(
+          Hive.box<Session>(HiveBoxNames.sessionsTyped).containsKey('late-1'),
+          isFalse,
+          reason: 'a completed migration must not scan again',
+        );
+      });
+
+      test('rows already in the typed box do not block the flag', () async {
+        await Hive.openBox<String>(HiveBoxNames.focusSessions);
+        await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+        final versions = await Hive.openBox<int>(HiveBoxNames.dbVersion);
+        final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
+        final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
+
+        sessionsBox.put(
+          'dup-1',
+          Session(
+            id: 'dup-1',
+            studentId: 'existing',
+            startTime: DateTime(2025, 1, 15),
+            type: SessionType.focus,
+          ),
+        );
+        focusBox.put(
+          'dup',
+          jsonEncode(createFocusSessionJson(id: 'dup-1')),
+        );
+
+        await SessionMigrationService.migrateIfNeeded();
+
+        expect(
+          focusBox.containsKey('dup'),
+          isTrue,
+          reason: 'an existing ID collision is never discarded',
+        );
+        expect(
+          versions.get(SessionMigrationService.flag),
+          1,
+          reason: 'the session already exists in the typed box, so nothing '
+              'is stranded by marking the migration done',
+        );
+      });
+    });
+
     test(
       'completes without error when focus_sessions box does not exist',
       () async {
