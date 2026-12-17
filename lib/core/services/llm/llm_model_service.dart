@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/utils/logger.dart';
+import '../../../core/utils/url_utils.dart';
 import 'llm_chat_service.dart';
 
 class AiModel {
@@ -21,14 +22,28 @@ class AiModel {
   });
 
   factory AiModel.fromOpenRouter(dynamic data) {
-    String? id = data['id'] as String?;
-    String? name = data['name'] as String?;
-    dynamic providers = data['providers'] as Map?;
-    String? provider = providers?.values.isNotEmpty == true 
-        ? providers?.values.first['id'] as String?
-        : null;
-    String? contextLength = data['context_length']?.toString();
-    String? pricing = (data['pricing'] as Map?)?['prompt'] as String?;
+    // Parse defensively (#1425): one malformed record (numeric pricing,
+    // non-map provider values, non-string id, ...) must never abort the
+    // whole catalog, so no field is read with a hard cast.
+    final map = data is Map ? data : const <String, dynamic>{};
+    String? id = map['id']?.toString();
+    String? name = map['name']?.toString();
+    final providers = map['providers'];
+    String? provider;
+    if (providers is Map && providers.values.isNotEmpty) {
+      final firstProvider = providers.values.first;
+      if (firstProvider is Map) {
+        provider = firstProvider['id']?.toString();
+      }
+    }
+    String? contextLength = map['context_length']?.toString();
+    final pricingData = map['pricing'];
+    String? pricing;
+    if (pricingData is Map) {
+      pricing = pricingData['prompt']?.toString();
+    } else if (pricingData != null) {
+      pricing = pricingData.toString();
+    }
 
     id ??= 'unknown';
 
@@ -81,12 +96,12 @@ class AiModel {
     );
   }
 
-  factory AiModel.fromOpenAI(dynamic data) {
+  factory AiModel.fromOpenAI(dynamic data, {String provider = 'OpenAI'}) {
     final id = data['id'] as String? ?? 'unknown';
     return AiModel(
       id: id,
       name: id.replaceAll('-', ' ').replaceAll('_', ' '),
-      provider: 'OpenAI',
+      provider: provider,
     );
   }
 }
@@ -96,6 +111,7 @@ class ModelListingService {
   final String _baseUrl;
   final http.Client _httpClient;
   final LlmProvider? _provider;
+  bool _disposed = false;
   static final Logger _logger = const Logger('ModelListingService');
 
   ModelListingService({
@@ -108,6 +124,16 @@ class ModelListingService {
         _httpClient = httpClient ?? http.Client(),
         _provider = provider;
 
+  /// Closes the underlying [http.Client] and releases its connection pool
+  /// (#1421). Idempotent: [fetchAvailableModels] disposes the client when the
+  /// listing ends, and callers dispose again from their timeout handler so an
+  /// abandoned request is actually aborted.
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _httpClient.close();
+  }
+
   /// The single base URL used for both validation and the actual request
   /// for [activeProvider]: an explicitly configured [_baseUrl] (gateway /
   /// proxy) when present, otherwise the default host for the *active*
@@ -117,35 +143,35 @@ class ModelListingService {
   String _requestBaseUrl(LlmProvider activeProvider) {
     final configured = _baseUrl.trim();
     if (configured.isNotEmpty) {
-      return configured.replaceFirst(RegExp(r'/+$'), '');
+      return stripTrailingSlashes(configured);
     }
     switch (activeProvider) {
       case LlmProvider.ollama:
-        return ApiConfig.ollamaDefaultUrl;
+        return stripTrailingSlashes(ApiConfig.ollamaDefaultUrl);
       case LlmProvider.openAI:
-        return ApiConfig.openAIDefaultUrl;
+        return stripTrailingSlashes(ApiConfig.openAIDefaultUrl);
       case LlmProvider.openRouter:
-        return ApiConfig.openRouterBaseUrlString;
+        return stripTrailingSlashes(ApiConfig.openRouterBaseUrlString);
       case LlmProvider.custom:
         // No safe default exists for a custom endpoint: returning another
         // provider's host here would send the custom provider's key there.
         // Callers fail closed via the guard in [fetchAvailableModels].
-        return _baseUrl;
+        return stripTrailingSlashes(_baseUrl);
     }
   }
 
   Future<Result<List<AiModel>>> fetchAvailableModels({LlmProvider? provider}) async {
     final activeProvider = provider ?? _provider ?? LlmProvider.openRouter;
-    // A custom provider without an explicit base URL has nowhere safe to
-    // send the request: fail without performing any HTTP call so the custom
-    // key is never transmitted to another provider's host.
-    if (activeProvider == LlmProvider.custom && _baseUrl.isEmpty) {
-      return Result.failure('Base URL required for custom provider');
-    }
-    // Resolve once so the URL validated by the guard below is exactly the
-    // URL every _fetch*Models path requests.
-    final requestBaseUrl = _requestBaseUrl(activeProvider);
     try {
+      // A custom provider without an explicit base URL has nowhere safe to
+      // send the request: fail without performing any HTTP call so the custom
+      // key is never transmitted to another provider's host.
+      if (activeProvider == LlmProvider.custom && _baseUrl.isEmpty) {
+        return Result.failure('Base URL required for custom provider');
+      }
+      // Resolve once so the URL validated by the guard below is exactly the
+      // URL every _fetch*Models path requests.
+      final requestBaseUrl = _requestBaseUrl(activeProvider);
       if(!isAllowedEndpoint(requestBaseUrl,ollama:activeProvider==LlmProvider.ollama)) {
         return Result.failure('Insecure or invalid provider endpoint');
       }
@@ -157,11 +183,17 @@ class ModelListingService {
         case LlmProvider.openRouter:
           return Result.success(await _fetchOpenRouterModels(requestBaseUrl));
         case LlmProvider.custom:
-          return Result.success(await _fetchOpenAIModels(requestBaseUrl));
+          return Result.success(
+            await _fetchOpenAIModels(requestBaseUrl, providerLabel: 'Custom'),
+          );
       }
     } catch (e) {
       _logger.w('Error fetching models', e);
       return Result.failure(e.toString());
+    } finally {
+      // Every outcome (success, guard rejection, error) releases the client;
+      // on timeout the caller's dispose aborts the still-pending request.
+      dispose();
     }
   }
 
@@ -176,8 +208,22 @@ class ModelListingService {
 
     if (response.statusCode == 200) {
       final data = json.decode(response.body);
-      final models = data['data'] as List;
-      return models.map((model) => AiModel.fromOpenRouter(model)).toList();
+      final models = data is Map ? data['data'] : null;
+      if (models is! List) {
+        _logger.w('Malformed OpenRouter models response: no data list');
+        return [];
+      }
+      final parsed = <AiModel>[];
+      for (final model in models) {
+        // Skip one malformed record instead of losing the whole catalog
+        // (#1425); valid records around it are still returned.
+        if (model is! Map) {
+          _logger.w('Skipping malformed OpenRouter model record: $model');
+          continue;
+        }
+        parsed.add(AiModel.fromOpenRouter(model));
+      }
+      return parsed;
     } else {
       _logger.w('Failed to fetch OpenRouter models: ${response.statusCode}');
       return [];
@@ -199,7 +245,10 @@ class ModelListingService {
     }
   }
 
-  Future<List<AiModel>> _fetchOpenAIModels(String requestBaseUrl) async {
+  Future<List<AiModel>> _fetchOpenAIModels(
+    String requestBaseUrl, {
+    String providerLabel = 'OpenAI',
+  }) async {
     final response = await _httpClient.get(
       Uri.parse('$requestBaseUrl/models'),
       headers: {
@@ -210,7 +259,9 @@ class ModelListingService {
     if (response.statusCode == 200) {
       final data = json.decode(response.body);
       final models = data['data'] as List;
-      return models.map((model) => AiModel.fromOpenAI(model)).toList();
+      return models
+          .map((model) => AiModel.fromOpenAI(model, provider: providerLabel))
+          .toList();
     } else {
       _logger.w('Failed to fetch OpenAI models: ${response.statusCode}');
       return [];

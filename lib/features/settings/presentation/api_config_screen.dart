@@ -406,12 +406,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       _isLoadingModels = true;
       _modelLoadError = null;
     });
+    final service = ModelListingService(
+      apiKey: _apiKeyController.text.trim(),
+      baseUrl: _baseUrlController.text.trim(),
+      provider: _selectedProvider,
+    );
     try {
-      final service = ModelListingService(
-        apiKey: _apiKeyController.text.trim(),
-        baseUrl: _baseUrlController.text.trim(),
-        provider: _selectedProvider,
-      );
       final result =
           await service.fetchAvailableModels().timeout(Timeouts.apiCall);
       if (!mounted) return;
@@ -426,6 +426,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       _logger.w('Failed to load models', e);
       if (mounted) setState(() => _modelLoadError = l10n.somethingWentWrong);
     } finally {
+      // Also runs on the timeout path, where the request was abandoned while
+      // still in flight: closing the client aborts it (#1421).
+      service.dispose();
       if (mounted) setState(() => _isLoadingModels = false);
     }
   }

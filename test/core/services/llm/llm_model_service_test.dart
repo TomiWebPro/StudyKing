@@ -7,6 +7,12 @@ import 'package:studyking/core/services/llm/llm_model_service.dart';
 
 class _FakeHttpClient extends http.BaseClient {
   Future<http.Response> Function(http.Request)? handler;
+  int closeCount = 0;
+
+  @override
+  void close() {
+    closeCount++;
+  }
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -184,6 +190,40 @@ void main() {
         final model = AiModel.fromOpenRouter(data);
         expect(model.contextLength, isNull);
         expect(model.pricing, isNull);
+      });
+
+      group('defensive parsing (#1425)', () {
+        test('coerces numeric prompt pricing instead of throwing', () {
+          final data = {
+            'id': 'm',
+            'name': 'M',
+            'pricing': {'prompt': 0.5},
+          };
+          final model = AiModel.fromOpenRouter(data);
+          expect(model.pricing, '0.5');
+        });
+
+        test('falls back to Unknown when a provider value is not a map', () {
+          final data = {
+            'id': 'm',
+            'providers': {'some-key': 'not-a-map'},
+          };
+          final model = AiModel.fromOpenRouter(data);
+          expect(model.provider, 'Unknown');
+        });
+
+        test('survives non-string id and scalar pricing', () {
+          final data = {'id': 42, 'pricing': 0.25};
+          final model = AiModel.fromOpenRouter(data);
+          expect(model.id, '42');
+          expect(model.pricing, '0.25');
+        });
+
+        test('survives a non-map record', () {
+          final model = AiModel.fromOpenRouter('not-a-map');
+          expect(model.id, 'unknown');
+          expect(model.provider, 'Unknown');
+        });
       });
     });
 
@@ -673,6 +713,174 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(result.data!.length, 1);
         expect(result.data![0].id, 'custom-model');
+      });
+    });
+
+    group('malformed OpenRouter records (#1425)', () {
+      test('skips a malformed record and keeps valid models', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+              jsonEncode({
+                'data': [
+                  null,
+                  'not-a-record',
+                  {'id': 'good-model', 'name': 'Good Model'},
+                ],
+              }),
+              200,
+            );
+
+        final service = ModelListingService(apiKey: 'k', httpClient: client);
+        final result = await service
+            .fetchAvailableModels(provider: LlmProvider.openRouter);
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, hasLength(1));
+        expect(result.data!.single.id, 'good-model');
+      });
+
+      test('returns empty list when data is not a list', () async {
+        final client = _FakeHttpClient();
+        client.handler =
+            (_) async => http.Response(jsonEncode({'data': 'oops'}), 200);
+
+        final service = ModelListingService(apiKey: 'k', httpClient: client);
+        final result = await service
+            .fetchAvailableModels(provider: LlmProvider.openRouter);
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isEmpty);
+      });
+    });
+
+    group('http client lifecycle (#1421)', () {
+      test('closes the client when the listing finishes', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(jsonEncode({'data': []}), 200);
+
+        final service = ModelListingService(apiKey: 'k', httpClient: client);
+        await service.fetchAvailableModels();
+
+        expect(client.closeCount, 1);
+      });
+
+      test('closes the client when the request fails', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => throw Exception('boom');
+
+        final service = ModelListingService(apiKey: 'k', httpClient: client);
+        final result = await service.fetchAvailableModels();
+
+        expect(result.isFailure, isTrue);
+        expect(client.closeCount, 1);
+      });
+
+      test('dispose closes without a prior fetch (timeout path)', () {
+        final client = _FakeHttpClient();
+        final service = ModelListingService(apiKey: 'k', httpClient: client);
+
+        service.dispose();
+
+        expect(client.closeCount, 1);
+      });
+
+      test('dispose is idempotent', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(jsonEncode({'data': []}), 200);
+
+        final service = ModelListingService(apiKey: 'k', httpClient: client);
+        await service.fetchAvailableModels();
+        service.dispose();
+        service.dispose();
+
+        expect(client.closeCount, 1);
+      });
+    });
+
+    group('trailing-slash base URLs (#1426)', () {
+      test('strips trailing slash before appending /models', () async {
+        Uri? requestedUrl;
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          requestedUrl = request.url;
+          return http.Response(jsonEncode({'data': [{'id': 'm'}]}), 200);
+        };
+
+        final service = ModelListingService(
+          apiKey: 'k',
+          baseUrl: 'https://gateway.example.com/v1/',
+          httpClient: client,
+          provider: LlmProvider.openAI,
+        );
+        final result = await service.fetchAvailableModels();
+
+        expect(result.isSuccess, isTrue);
+        expect(requestedUrl!.path, '/v1/models');
+      });
+
+      test('strips trailing slash for the Ollama tags endpoint', () async {
+        Uri? requestedUrl;
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          requestedUrl = request.url;
+          return http.Response(jsonEncode({'models': [{'name': 'm'}]}), 200);
+        };
+
+        final service = ModelListingService(
+          apiKey: '',
+          baseUrl: 'http://localhost:11434/',
+          httpClient: client,
+          provider: LlmProvider.ollama,
+        );
+        await service.fetchAvailableModels();
+
+        expect(requestedUrl!.path, '/api/tags');
+      });
+    });
+
+    group('custom provider label (#1427)', () {
+      test('labels custom-endpoint models as Custom, not OpenAI', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+              jsonEncode({
+                'data': [
+                  {'id': 'gateway-model'},
+                ],
+              }),
+              200,
+            );
+
+        final service = ModelListingService(
+          apiKey: 'k',
+          baseUrl: 'https://models.example',
+          httpClient: client,
+          provider: LlmProvider.custom,
+        );
+        final result = await service.fetchAvailableModels();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.single.provider, 'Custom');
+      });
+
+      test('keeps the OpenAI label for the OpenAI branch', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+              jsonEncode({
+                'data': [
+                  {'id': 'gpt-4o'},
+                ],
+              }),
+              200,
+            );
+
+        final service = ModelListingService(
+          apiKey: 'k',
+          httpClient: client,
+          provider: LlmProvider.openAI,
+        );
+        final result = await service.fetchAvailableModels();
+
+        expect(result.data!.single.provider, 'OpenAI');
       });
     });
   });
