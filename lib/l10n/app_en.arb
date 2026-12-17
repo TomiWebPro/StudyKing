@@ -8998,6 +8998,10 @@
   "@prepDeferredBudget": {
     "description": "Reason shown for a prep job deferred because the category token cap is exhausted"
   },
+  "prepDeferredToolRequested": "Paused — the preparation tool asked to wait",
+  "@prepDeferredToolRequested": {
+    "description": "Reason shown for a prep job deferred at the tool's request without a more specific gate"
+  },
   "prepTryNow": "Try now",
   "@prepTryNow": {
     "description": "Button that asks the prep queue to run a deferred job immediately"

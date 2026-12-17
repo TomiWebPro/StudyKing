@@ -12,6 +12,7 @@ import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart' show LlmUsageMeter;
 import 'package:studyking/core/services/prep_budget.dart'
     show PrepBudget, PrepBudgetService, PrepCategory, PrepReservation;
+import 'package:studyking/core/services/prep_usage_aggregation.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -50,6 +51,12 @@ enum PrepDeferralReason {
 
   /// The category's preparation token budget is exhausted (§4.2/§4.4).
   budgetExhausted,
+
+  /// A prep tool asked to be deferred without naming one of the concrete
+  /// gates above (e.g. it hit an internal condition and returned the
+  /// deferrable marker). Keeps the portal honest: the task is paused, not
+  /// queued-and-about-to-run.
+  toolRequested,
 }
 
 PrepDeferralReason? _parseDeferralReason(Object? name) {
@@ -77,13 +84,39 @@ class IdleTask {
       if (result['success'] == true) return Result.success(null);
       final error = result['error'] ?? result['message'] ?? 'Prep tool returned failure';
       if (result['deferrable'] == true) {
-        return Result.failure('$deferrableMarker $error');
+        // Preserve the tool's own gate reason (when it names one) so the
+        // portal shows *why* the task is paused instead of a generic queued
+        // state (issue #1684).
+        final reason = _parseDeferralReason(result['deferralReason']);
+        final reasonPrefix = reason != null ? '${reason.name}:' : '';
+        return Result.failure('$deferrableMarker$reasonPrefix$error');
       }
       return Result.failure(error.toString());
     } catch (e, stackTrace) {
       _logger.w('Prep tool execution failed', e, stackTrace);
       return Result.failure(e.toString());
     }
+  }
+
+  /// Decodes a [runPrep] deferrable failure into the tool-supplied reason
+  /// (when present) and its human-readable message.
+  ///
+  /// The encoded shape is `deferrable:<reasonName>:<message>` when the tool
+  /// named a [PrepDeferralReason], or `deferrable:<message>` otherwise.
+  static ({PrepDeferralReason? reason, String message}) parseDeferrable(
+    String error,
+  ) {
+    final rest = error.startsWith(deferrableMarker)
+        ? error.substring(deferrableMarker.length)
+        : error;
+    final separator = rest.indexOf(':');
+    if (separator > 0) {
+      final reason = _parseDeferralReason(rest.substring(0, separator).trim());
+      if (reason != null) {
+        return (reason: reason, message: rest.substring(separator + 1).trim());
+      }
+    }
+    return (reason: null, message: rest.trim());
   }
 
   final String id;
@@ -845,10 +878,18 @@ class IdleExecutor {
           // The tool asked to be deferred (e.g. a budget/subject gate hit
           // inside the tool): keep the task queued for a later poll and do
           // NOT record a failed LlmTask — a deferral is not a failure.
+          final deferral = IdleTask.parseDeferrable(reason);
           _logger.d(
-            'Deferring idle task "${next.description}" (deferrable result)',
+            'Deferring idle task "${next.description}" (deferrable result: '
+            '${deferral.message})',
           );
           next.error = null;
+          // Portal-visible pause reason (issue #1684): the tool's own gate
+          // reason when it named one, otherwise a generic tool request.
+          _markDeferred(
+            next,
+            deferral.reason ?? PrepDeferralReason.toolRequested,
+          );
           if (taskId.isNotEmpty) {
             manager?.completeTask(taskId, tokensUsed: 0, estimatedCost: 0.0);
           }
@@ -872,58 +913,31 @@ class IdleExecutor {
       // task-manager portal surfaces real per-task token spend (vision
       // Next-Term §4.2 token transparency) without sweeping in concurrent
       // foreground work that merely overlapped the run (issue #575).
-      var totalTokens = 0;
-      var totalCost = 0.0;
-      // Track whether any of THIS run's per-call LlmTasks already recorded on
-      // the meter under a PrepCategory key. If so, those tokens are already
-      // attributed on the meter and the aggregate bridge must NOT re-record
-      // them - that would double-count the same physical tokens on the shared
-      // LlmUsageMeter, inflating totalPrepTokens() and burning per-category
-      // caps at 2x the real rate (Issue: idle-executor-aggregate-double-counts-meter).
-      var perCallHasPrepCategory = false;
-      if (manager != null) {
-        for (final t in manager.tasks) {
-          if (t.id == taskId || t.sessionId != attributionId) continue;
-          totalTokens += t.tokensUsed;
-          totalCost += t.estimatedCost;
-          if (t.taskType != null &&
-              PrepCategory.values.any((c) => c.taskTypeKey == t.taskType)) {
-            perCallHasPrepCategory = true;
-          }
-        }
-      }
+      //
+      // The bridge to LlmUsageMeter is per child (issue #2435): children
+      // already recorded under a PrepCategory key are counted once and never
+      // re-recorded (no double count), while non-prep children are bridged
+      // individually so a single prep-keyed sibling cannot suppress the
+      // metering of the rest of the run.
+      final usage = manager == null
+          ? const PrepRunUsage()
+          : PrepUsageAggregator.aggregateAndBridge(
+              tasks: manager.tasks,
+              parentTaskId: taskId.isNotEmpty ? taskId : attributionId,
+              attributionId: attributionId,
+              meter: _usageMeter,
+              bridgeFeature: next.feature ?? 'idle_executor',
+              bridgeTaskType: next.taskType ?? LlmTaskType.background.name,
+            );
       if (taskId.isNotEmpty) {
         // Flagged as aggregated (#889): the parent carries this run's summed
         // spend for display, but portal totals count the per-call children
         // (which remain on the manager) once instead of parent + children.
         manager?.completeAggregatedTask(
           taskId,
-          tokensUsed: totalTokens,
-          estimatedCost: totalCost,
+          tokensUsed: usage.totalTokens,
+          estimatedCost: usage.totalCost,
         );
-        // Bridge the parent task's feature/taskType onto the LlmUsageMeter so
-        // PrepBudgetService can attribute the spend under the correct prep
-        // category (Vision Next-Term §4.2). This is ONLY needed when per-call
-        // recordings did NOT already cover the tokens under a PrepCategory key
-        // - e.g. pipeline internal calls using non-prep features that resolve
-        // to classification/generation/summarization. When per-call recordings
-        // already used a PrepCategory key (e.g. 'pdf_ingestion' via the
-        // taskType override in chat()), re-recording would double-count the
-        // same physical tokens. Only recorded when tokens were actually
-        // consumed AND the aggregate is not redundant.
-        if (_usageMeter != null &&
-            totalTokens > 0 &&
-            !perCallHasPrepCategory) {
-          final inputTokens = totalTokens ~/ 2;
-          _usageMeter.recordUsage(
-            id: '${taskId}_aggregate_${DateTime.now().millisecondsSinceEpoch}',
-            feature: next.feature ?? 'idle_executor',
-            modelId: 'background',
-            inputTokens: inputTokens,
-            outputTokens: totalTokens - inputTokens,
-            taskType: next.taskType ?? LlmTaskType.background.name,
-          );
-        }
       }
       _persist();
     } catch (e) {

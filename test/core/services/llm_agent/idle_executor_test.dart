@@ -357,6 +357,29 @@ void main() {
       expect(result.error, startsWith(IdleTask.deferrableMarker));
     });
 
+    test('encodes the tool-supplied deferral reason for the executor', () async {
+      final result = await IdleTask.runPrep(
+        () async => {
+          'success': false,
+          'deferrable': true,
+          'deferralReason': PrepDeferralReason.budgetExhausted.name,
+          'error': 'Budget low',
+        },
+      );
+      expect(result.isFailure, isTrue);
+      final parsed = IdleTask.parseDeferrable(result.error!);
+      expect(parsed.reason, PrepDeferralReason.budgetExhausted);
+      expect(parsed.message, 'Budget low');
+    });
+
+    test('parseDeferrable keeps an unknown reason inside the message', () async {
+      final parsed = IdleTask.parseDeferrable(
+        '${IdleTask.deferrableMarker}notAReason: still the message',
+      );
+      expect(parsed.reason, isNull);
+      expect(parsed.message, 'notAReason: still the message');
+    });
+
     test('converts an exceptional future to failure', () async {
       final result = await IdleTask.runPrep(() => Future.error('Offline'));
       expect(result.isFailure, isTrue);
@@ -454,12 +477,40 @@ void main() {
           reason: 'a deferrable result keeps the task queued for a later poll');
       expect(executor.queue.first.error, isNull,
           reason: 'deferral is not a failure');
+      expect(executor.queue.first.deferredReason,
+          PrepDeferralReason.toolRequested,
+          reason: 'the portal must show why the task is paused');
       expect(executor.hasPendingTasks, isTrue);
       expect(
         manager.tasks.where((t) => t.status == LlmTaskStatus.failed),
         isEmpty,
         reason: 'a deferral must not create a failed LlmTask',
       );
+
+      executor.dispose();
+    });
+
+    test('a deferrable result carries the tool-supplied reason on the task',
+        () async {
+      final executor = IdleExecutor();
+
+      await executor.enqueuePrepTool(
+        'budget-gated prep job',
+        () async => {
+          'success': false,
+          'deferrable': true,
+          'deferralReason': PrepDeferralReason.budgetExhausted.name,
+          'error': 'Preparation budget exhausted',
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      expect(executor.queue.first.isCompleted, isFalse);
+      expect(executor.queue.first.error, isNull);
+      expect(executor.queue.first.deferredReason,
+          PrepDeferralReason.budgetExhausted);
 
       executor.dispose();
     });
@@ -1587,6 +1638,79 @@ void main() {
       expect(budget.totalPrepTokens(), equals(1200));
       // Classification tokens are live (non-prep).
       expect(budget.totalLiveTokens(), equals(1200));
+
+      executor.dispose();
+    });
+
+    test(
+        'mixed prep + non-prep run bridges exactly the non-prep children '
+        '(issue #2435)', () async {
+      final meter = LlmUsageMeter();
+      final manager = LlmTaskManager();
+      final budget = PrepBudgetService(
+        meter: meter,
+        budget: PrepBudget.defaults,
+      );
+
+      final executor = IdleExecutor(
+        llmTaskManager: manager,
+        usageMeter: meter,
+        prepBudgetService: budget,
+      );
+
+      await executor.enqueuePrepTool(
+        'mixed lesson prep run',
+        () async {
+          // Prep-keyed child: the per-call completion path already recorded
+          // it on the meter under its own category.
+          final prepId = manager.createTask(
+            feature: 'lesson_prep',
+            modelId: 'test-model',
+            taskType: 'lesson_prep',
+          );
+          manager.startTask(prepId);
+          manager.completeTask(prepId, tokensUsed: 300, estimatedCost: 0.001);
+          meter.recordUsage(
+            id: prepId,
+            feature: 'lesson_prep',
+            modelId: 'test-model',
+            inputTokens: 200,
+            outputTokens: 100,
+            taskType: 'lesson_prep',
+          );
+
+          // Non-prep child: no prep-category recording, so it must be
+          // bridged under the run's category.
+          final liveId = manager.createTask(
+            feature: 'pdf_ingestion',
+            modelId: 'test-model',
+            taskType: 'classification',
+          );
+          manager.startTask(liveId);
+          manager.completeTask(liveId, tokensUsed: 200, estimatedCost: 0.002);
+          return {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+      );
+
+      final parent = manager.tasks.firstWhere(
+        (t) => t.modelId == 'background',
+      );
+      expect(parent.tokensUsed, 500,
+          reason: 'the parent aggregates every child, prep or not');
+
+      final byType = meter.getTotalTokensPerTaskType();
+      expect(byType['lesson_prep'], 300,
+          reason: 'prep-keyed child recorded once, never bridged again');
+      expect(byType['pdf_ingestion'], 200,
+          reason: 'non-prep child bridged despite the prep-keyed sibling');
+
+      final spending = budget.spendingByCategory();
+      expect(spending[PrepCategory.lessonPrep], 300);
+      expect(spending[PrepCategory.pdfIngestion], 200);
+      expect(budget.totalPrepTokens(), 500);
 
       executor.dispose();
     });
