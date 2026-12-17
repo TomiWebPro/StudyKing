@@ -110,6 +110,16 @@ class EngagementNudgeModel extends HiveObject {
   }
 }
 
-enum NudgeType { overwork, revision, planAdjustment, lessonReminder, autoRegeneration }
+enum NudgeType {
+  overwork,
+  revision,
+  planAdjustment,
+  lessonReminder,
+  autoRegeneration,
+
+  /// Weak-topic warning. Persisted (not notification-only) so it shares the
+  /// per-day dedupe and daily cap of the nudge repository (#475).
+  weakTopics,
+}
 
 enum NudgeSeverity { low, medium, high }

@@ -1251,9 +1251,11 @@ class LlmService {
     final cost = estimatedCost > 0
         ? estimatedCost
         : UsageRecord.calculateTotalCost(inputTokens, outputTokens, 0);
-    _taskManager?.completeTask(
+    _taskManager?.completeTaskWithTokenSplit(
       taskId,
       tokensUsed: totalTokens,
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
       estimatedCost: cost,
     );
   }
@@ -1325,11 +1327,12 @@ class LlmService {
     int? evalCount,
     String? taskType,
     String? sessionId,
+    List<Map<String, dynamic>>? messages,
   }) {
     final inputTokens =
         (usage?['prompt_tokens'] as int?) ??
         promptEvalCount ??
-        _estimateInputTokens(message, systemPrompt);
+        _estimateInputTokens(message, systemPrompt, messages: messages);
     final outputTokens =
         (usage?['completion_tokens'] as int?) ??
         evalCount ??
@@ -1365,8 +1368,10 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
     try {
+      // The task prelude runs inside the try (#1492): if _beginTask throws
+      // the persisted task must be failed/cancelled, never left `running`.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final url = _openRouterUrl;
@@ -1419,6 +1424,7 @@ class LlmService {
           message: message,
           systemPrompt: systemPrompt,
           content: content ?? '',
+          messages: messages,
         );
         if (content == null) {
           const errorMsg = 'Provider returned no completion content';
@@ -1459,20 +1465,25 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
-
     // Hoisted above try so the catch block can meter partial output when
     // the stream fails mid-way (#389).
     String fullContent = '';
     Map<String, dynamic>? lastUsage;
     var sawTerminator = false;
+    // Declared before the try (#897) so the catch can estimate with the
+    // payload actually sent; assigned inside the try so a build failure is
+    // still caught and fails the persisted task (#887).
+    List<Map<String, dynamic>>? messages;
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
+      // The task prelude is part of that setup (#1492): a _beginTask throw
+      // must not escape before the finally that cancels the task.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final url = _openRouterUrl;
-      final messages = _buildMessages(
+      messages = _buildMessages(
         message: message,
         systemPrompt: systemPrompt,
         memory: memory,
@@ -1567,7 +1578,7 @@ class LlmService {
       }
       final (inputTokens, outputTokens) = _usageTokens(
         lastUsage,
-        estimatedInput: _estimateInputTokens(message, systemPrompt),
+        estimatedInput: _estimateInputTokens(message, systemPrompt, messages: messages),
         estimatedOutput: fullContent.length ~/ 4,
       );
       _recordCompletion(
@@ -1594,6 +1605,7 @@ class LlmService {
             usage: lastUsage,
             taskType: taskType,
             sessionId: sessionId,
+            messages: messages,
           );
         }
         _logger.w('LLM task cancelled in portal; stream aborted', e);
@@ -1610,6 +1622,7 @@ class LlmService {
           usage: lastUsage,
           taskType: taskType,
           sessionId: sessionId,
+          messages: messages,
         );
       }
       _failTask(taskId, e.toString());
@@ -1638,8 +1651,10 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
     try {
+      // The task prelude runs inside the try (#1492): if _beginTask throws
+      // the persisted task must be failed/cancelled, never left `running`.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
@@ -1688,7 +1703,7 @@ class LlmService {
         final content = rawContent is String ? rawContent : null;
         final inputTokens =
             data['prompt_eval_count'] as int? ??
-            _estimateInputTokens(message, systemPrompt);
+            _estimateInputTokens(message, systemPrompt, messages: ollamaMessages);
         final outputTokens =
             data['eval_count'] as int? ?? (content?.length ?? 0) ~/ 4;
         _recordCompletion(
@@ -1739,8 +1754,6 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
-
     // Hoisted above try so the catch block can meter partial output when
     // the stream fails mid-way (#389).
     String fullContent = '';
@@ -1748,13 +1761,20 @@ class LlmService {
     int? promptEvalCount;
     int? evalCount;
     var sawTerminator = false;
+    // Declared before the try (#897) so the catch can estimate with the
+    // payload actually sent; assigned inside the try so a build failure is
+    // still caught and fails the persisted task (#887).
+    List<Map<String, String>>? ollamaMessages;
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
+      // The task prelude is part of that setup (#1492): a _beginTask throw
+      // must not escape before the finally that cancels the task.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
-      final ollamaMessages = <Map<String, String>>[
+      ollamaMessages = <Map<String, String>>[
         {'role': 'system', 'content': systemPrompt},
       ];
       if (memory != null) {
@@ -1845,7 +1865,7 @@ class LlmService {
       }
       final (inputTokens, outputTokens) = _usageTokens(
         lastUsage,
-        estimatedInput: _estimateInputTokens(message, systemPrompt),
+        estimatedInput: _estimateInputTokens(message, systemPrompt, messages: ollamaMessages),
         estimatedOutput: fullContent.length ~/ 4,
         promptEvalCount: promptEvalCount,
         evalCount: evalCount,
@@ -1876,6 +1896,7 @@ class LlmService {
             evalCount: evalCount,
             taskType: taskType,
             sessionId: sessionId,
+            messages: ollamaMessages,
           );
         }
         _logger.w('LLM task cancelled in portal; stream aborted', e);
@@ -1894,6 +1915,7 @@ class LlmService {
           evalCount: evalCount,
           taskType: taskType,
           sessionId: sessionId,
+          messages: ollamaMessages,
         );
       }
       _failTask(taskId, e.toString());
@@ -1922,8 +1944,10 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
     try {
+      // The task prelude runs inside the try (#1492): if _beginTask throws
+      // the persisted task must be failed/cancelled, never left `running`.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
@@ -1972,6 +1996,7 @@ class LlmService {
           message: message,
           systemPrompt: systemPrompt,
           content: content ?? '',
+          messages: messages,
         );
         if (content == null) {
           const errorMsg = 'Provider returned no completion content';
@@ -2012,20 +2037,25 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
-
     // Hoisted above try so the catch block can meter partial output when
     // the stream fails mid-way (#389).
     String fullContent = '';
     Map<String, dynamic>? lastUsage;
     var sawTerminator = false;
+    // Declared before the try (#897) so the catch can estimate with the
+    // payload actually sent; assigned inside the try so a build failure is
+    // still caught and fails the persisted task (#887).
+    List<Map<String, dynamic>>? messages;
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
+      // The task prelude is part of that setup (#1492): a _beginTask throw
+      // must not escape before the finally that cancels the task.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
-      final messages = _buildMessages(
+      messages = _buildMessages(
         message: message,
         systemPrompt: systemPrompt,
         memory: memory,
@@ -2120,7 +2150,7 @@ class LlmService {
       }
       final (inputTokens, outputTokens) = _usageTokens(
         lastUsage,
-        estimatedInput: _estimateInputTokens(message, systemPrompt),
+        estimatedInput: _estimateInputTokens(message, systemPrompt, messages: messages),
         estimatedOutput: fullContent.length ~/ 4,
       );
       _recordCompletion(
@@ -2147,6 +2177,7 @@ class LlmService {
             usage: lastUsage,
             taskType: taskType,
             sessionId: sessionId,
+            messages: messages,
           );
         }
         _logger.w('LLM task cancelled in portal; stream aborted', e);
@@ -2163,6 +2194,7 @@ class LlmService {
           usage: lastUsage,
           taskType: taskType,
           sessionId: sessionId,
+          messages: messages,
         );
       }
       _failTask(taskId, e.toString());
@@ -2172,8 +2204,52 @@ class LlmService {
     }
   }
 
-  int _estimateInputTokens(String message, String systemPrompt) {
-    return (systemPrompt.length + message.length) ~/ 4;
+  /// Fixed per-image token estimate used when a provider payload carries
+  /// image parts but no usage block is returned (#897). Sized as a
+  /// low-detail image charge; the base64 payload itself is never counted
+  /// by characters, which would grossly overstate image turns.
+  static const int _imagePartTokenEstimate = 85;
+
+  /// Estimates input tokens from the actual messages payload built for
+  /// the request when [messages] is supplied — system prompt plus every
+  /// memory/history turn plus the newest turn, with image parts priced
+  /// at [_imagePartTokenEstimate] each (#897). Without a payload the
+  /// historic `(systemPrompt + message) ~/ 4` estimate is used, so
+  /// no-history calls are unchanged.
+  int _estimateInputTokens(
+    String message,
+    String systemPrompt, {
+    List<Map<String, dynamic>>? messages,
+  }) {
+    if (messages == null || messages.isEmpty) {
+      return (systemPrompt.length + message.length) ~/ 4;
+    }
+    var chars = 0;
+    var imageTokens = 0;
+    for (final entry in messages) {
+      final content = entry['content'];
+      if (content is String) {
+        chars += content.length;
+      } else if (content is List) {
+        for (final part in content) {
+          if (part is Map) {
+            final type = part['type'];
+            if (type == 'text') {
+              chars += (part['text'] as String? ?? '').length;
+            } else if (type == 'image_url' || type == 'image') {
+              imageTokens += _imagePartTokenEstimate;
+            }
+          }
+        }
+      }
+      // Ollama carries inline images under a separate `images` array on
+      // the message rather than as content parts.
+      final images = entry['images'];
+      if (images is List) {
+        imageTokens += images.length * _imagePartTokenEstimate;
+      }
+    }
+    return chars ~/ 4 + imageTokens;
   }
 
   /// Resolves input/output token counts from an optional provider usage map
@@ -2209,11 +2285,12 @@ class LlmService {
     required String message,
     required String systemPrompt,
     required String content,
+    List<Map<String, dynamic>>? messages,
   }) {
     final usage = responseData['usage'] as Map<String, dynamic>?;
     final (inputTokens, outputTokens) = _usageTokens(
       usage,
-      estimatedInput: _estimateInputTokens(message, systemPrompt),
+      estimatedInput: _estimateInputTokens(message, systemPrompt, messages: messages),
       // No usage block (or missing completion_tokens): estimate instead of
       // completing the task with 0/0 tokens so usage-less replies are still
       // metered (#389, #1686).

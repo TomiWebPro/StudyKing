@@ -685,14 +685,23 @@ class MentorContextBuilder {
     // Vision Next-Term §3.1: honor an explicit syllabus focus set by the
     // switch_syllabus_focus tool over implicit (upcoming-lesson) resolution.
     if (_focusService?.hasFocus == true) {
-      final focusSubjectId = _focusService!.subjectId;
-      final focusedGoal = goals.firstWhere(
-        (g) => g.subjectId == focusSubjectId,
-        orElse: () => goals.first,
+      final focus = _focusService!;
+      final focusedGoal =
+          goals.where((g) => g.subjectId == focus.subjectId).firstOrNull;
+      if (focusedGoal != null) {
+        _currentSyllabusContext =
+            '${l10n.mentorContextActiveSyllabus}: ${focusedGoal.subjectTitle}';
+        return;
+      }
+      // The focused subject is not part of the current plan (stale focus,
+      // e.g. after the student switched plans). Never present it as the
+      // active syllabus: clear it and fall back to implicit resolution
+      // instead of silently substituting the first goal (#1260).
+      _logger.w(
+        'Clearing syllabus focus "${focus.subjectId}": subject is not in '
+        'the current plan',
       );
-      _currentSyllabusContext =
-          '${l10n.mentorContextActiveSyllabus}: ${focusedGoal.subjectTitle}';
-      return;
+      focus.clearFocus();
     }
 
     final upcomingSubjectIds = upcomingLessons
@@ -702,11 +711,14 @@ class MentorContextBuilder {
 
     SyllabusGoal? activeGoal;
     if (upcomingSubjectIds.isNotEmpty) {
-      activeGoal = goals.firstWhere(
-        (g) => upcomingSubjectIds.contains(g.subjectId),
-        orElse: () => goals.first,
-      );
-    } else if (goals.length == 1) {
+      // No silent substitution: an upcoming lesson whose subject is not in
+      // the plan must resolve as ambiguous (or single-goal) below, never as
+      // the first goal (#1260).
+      activeGoal = goals
+          .where((g) => upcomingSubjectIds.contains(g.subjectId))
+          .firstOrNull;
+    }
+    if (activeGoal == null && goals.length == 1) {
       activeGoal = goals.first;
     }
 

@@ -46,9 +46,15 @@ class FakeContentPipeline extends ContentPipeline {
   /// Last `generateSlideDecks` flag forwarded by the bulk service (#2741).
   bool? lastGenerateSlideDecks;
 
-  /// Number of times [cancel] was invoked on the shared pipeline
-  /// (issue #1900: a pending-job cancel must not signal it).
+  /// Number of times a run-scoped cancel was signalled on the shared
+  /// pipeline (issues #1900/#484: a pending-job cancel must not signal it).
   int cancelCallCount = 0;
+
+  /// Tokens cancelled through [cancelRun], in order (#484).
+  final List<PipelineCancelToken> cancelledRunTokens = [];
+
+  /// Token passed to each [processFullPipeline] call, in order (#484).
+  final List<PipelineCancelToken?> capturedRunTokens = [];
 
   /// When set, [processFullPipeline] blocks until the completer fires,
   /// modelling a job cancelled while its pipeline run is in flight.
@@ -58,6 +64,13 @@ class FakeContentPipeline extends ContentPipeline {
   void cancel() {
     cancelCallCount++;
     super.cancel();
+  }
+
+  @override
+  void cancelRun(PipelineCancelToken token) {
+    cancelCallCount++;
+    cancelledRunTokens.add(token);
+    super.cancelRun(token);
   }
 
   @override
@@ -87,9 +100,11 @@ class FakeContentPipeline extends ContentPipeline {
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     callCount++;
     capturedTitles.add(title);
+    capturedRunTokens.add(cancelToken);
     lastGenerateSlideDecks = generateSlideDecks;
 
     onProgress?.call(ProcessingStatus.extracting, 'Extracting content');
@@ -772,6 +787,57 @@ void main() {
         expect(job.isPending, isFalse);
       });
 
+      test('a running job cancel hits only that run, and the next job starts '
+          'with a fresh token (#484)', () async {
+        pipeline.processGate = Completer<void>();
+
+        final enqueueFuture = service.enqueueBulk(
+          files: [
+            BulkUploadFile(
+              filePath: '/test/run1.pdf',
+              fileName: 'run1.pdf',
+              title: 'Run 1',
+              sourceType: SourceType.pdf,
+            ),
+            BulkUploadFile(
+              filePath: '/test/run2.pdf',
+              fileName: 'run2.pdf',
+              title: 'Run 2',
+              sourceType: SourceType.pdf,
+            ),
+          ],
+          studentId: 's',
+          classificationModelId: 'c',
+          summarizationModelId: 's2',
+          generationModelId: 'g',
+        );
+
+        // Let the sync executor enter the first pipeline run only.
+        await Future.delayed(Duration.zero);
+        expect(pipeline.callCount, 1);
+        final firstToken = pipeline.capturedRunTokens.single;
+        expect(firstToken, isNotNull);
+        expect(firstToken!.isCancelled, isFalse);
+
+        service.cancelJob(service.jobs.first.id);
+        expect(firstToken.isCancelled, isTrue);
+        expect(pipeline.cancelledRunTokens, contains(same(firstToken)));
+        expect(pipeline.cancelCallCount, 1);
+
+        pipeline.processGate!.complete();
+        await enqueueFuture;
+
+        expect(pipeline.callCount, 2);
+        final secondToken = pipeline.capturedRunTokens.last;
+        expect(secondToken, isNotNull);
+        expect(secondToken, isNot(same(firstToken)));
+        expect(
+          secondToken!.isCancelled,
+          isFalse,
+          reason: 'a new run must never inherit a cancelled run\'s token',
+        );
+      });
+
       test('completed job stays completed when cancel is called', () async {
         await service.enqueueBulk(
           files: [
@@ -1105,8 +1171,9 @@ void main() {
       if (hivePath.isNotEmpty) {
         try {
           await Directory(hivePath).delete(recursive: true);
-        } catch (_) {
+        } catch (e, stack) {
           // Best-effort cleanup.
+          printOnFailure('Failed to delete temp Hive directory: $e\n$stack');
         }
       }
     });

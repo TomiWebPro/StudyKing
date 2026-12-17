@@ -7,19 +7,36 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/features/sessions/services/session_export_service.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 
 /// Captures the [ShareParams] the export service hands to share_plus.
 class _CapturingSharePlatform extends SharePlatform {
   final calls = <ShareParams>[];
+
+  /// Bytes of every shared file, read while the file still exists: the
+  /// export service deletes its temp files as soon as sharing finishes
+  /// (#2186), so tests cannot read them afterwards.
+  final sharedFileBytes = <List<int>>[];
+
   bool fail = false;
+
+  /// What the platform reports for each share; tests override it to
+  /// simulate a dismissed sheet or a platform that cannot report.
+  ShareResultStatus status = ShareResultStatus.success;
 
   @override
   Future<ShareResult> share(ShareParams params) async {
     calls.add(params);
+    final files = params.files;
+    if (files != null) {
+      for (final file in files) {
+        sharedFileBytes.add(await file.readAsBytes());
+      }
+    }
     if (fail) throw Exception('share unavailable');
-    return const ShareResult('shared', ShareResultStatus.success);
+    return ShareResult('shared', status);
   }
 }
 
@@ -114,7 +131,9 @@ void main() {
 
   setUp(() {
     sharePlatform.calls.clear();
+    sharePlatform.sharedFileBytes.clear();
     sharePlatform.fail = false;
+    sharePlatform.status = ShareResultStatus.success;
   });
 
   group('SessionExportService', () {
@@ -201,12 +220,18 @@ void main() {
         expect(csv, contains('70.0'));
       });
 
-      test('shows 0.0 accuracy when no questions answered', () {
+      test('uses the PDF undefined token when no questions answered', () async {
         final sessions = [
           createSession(start: startTime),
         ];
         final csv = SessionExportService.sessionsToCSV(sessions);
-        expect(csv, contains('0.0'));
+        final accuracyField = csv.trim().split('\n').last.split(',').last;
+        expect(accuracyField, '-');
+
+        final bytes = await SessionExportService.sessionsToPDF(
+            sessions, AppLocalizationsEn());
+        final rendered = _extractPdfStrings(bytes).join(' ');
+        expect(rendered, contains('-'));
       });
 
       test('escapes commas in values', () {
@@ -804,9 +829,10 @@ void main() {
         expect(origin, isNotNull);
         expect(origin!.width, greaterThan(0));
         expect(origin.height, greaterThan(0));
-        // #2406: the shared CSV file carries the UTF-8 BOM.
-        final sharedBytes =
-            await sharePlatform.calls.single.files!.single.readAsBytes();
+        // #2406: the shared CSV file carries the UTF-8 BOM. The bytes were
+        // captured at share time because the service deletes the temp file
+        // once sharing finishes (#2186).
+        final sharedBytes = sharePlatform.sharedFileBytes.single;
         expect(sharedBytes.take(3).toList(), [0xEF, 0xBB, 0xBF]);
         final view = PlatformDispatcher.instance.implicitView!;
         final screen = Rect.fromLTWH(
@@ -891,6 +917,58 @@ void main() {
         final sharedPath = sharePlatform.calls.single.files!.single.path;
         expect(File(sharedPath).existsSync(), isFalse);
         expect(dir.listSync(), isEmpty);
+      });
+    });
+    group('share outcome is reported truthfully (#1334)', () {
+      final l10n = AppLocalizationsEn();
+
+      test('a dismissed share sheet is not reported as success', () async {
+        sharePlatform.status = ShareResultStatus.dismissed;
+        final dir = await Directory.systemTemp.createTemp('share_dismissed_');
+        addTearDown(() => dir.delete(recursive: true));
+
+        final result = await SessionExportService.shareCSV(
+          [createSession(start: startTime, end: endTime)],
+          'dismissed',
+          l10n: l10n,
+          directory: dir,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ShareOutcome.dismissed);
+        // The temp file is still cleaned up after the sheet closes (#2186).
+        expect(dir.listSync(), isEmpty);
+      });
+
+      test('an unavailable result is surfaced distinctly', () async {
+        sharePlatform.status = ShareResultStatus.unavailable;
+        final dir = await Directory.systemTemp.createTemp('share_unavailable_');
+        addTearDown(() => dir.delete(recursive: true));
+
+        final result = await SessionExportService.sharePDF(
+          [_createExportSession()],
+          'unavailable',
+          l10n,
+          directory: dir,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ShareOutcome.unavailable);
+      });
+
+      test('a confirmed share reports shared', () async {
+        final dir = await Directory.systemTemp.createTemp('share_shared_');
+        addTearDown(() => dir.delete(recursive: true));
+
+        final result = await SessionExportService.shareJSON(
+          [createSession(start: startTime, end: endTime)],
+          'shared',
+          l10n: l10n,
+          directory: dir,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ShareOutcome.shared);
       });
     });
   });

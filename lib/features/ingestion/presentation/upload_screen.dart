@@ -52,10 +52,22 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   List<Subject> _subjects = [];
   bool _subjectsLoadFailed = false;
   bool _isUploading = false;
+  // True between a cancel request and the moment the run actually ends: the
+  // upload stays in flight (buttons disabled) until the pipeline returns.
+  bool _isCancelling = false;
+  // Cancellation token of the current full-pipeline run (#484), so a cancel
+  // here never aborts an unrelated run on the shared pipeline.
+  PipelineCancelToken? _runToken;
+  // Set when the student deliberately cancels an in-flight upload. The
+  // pipeline then reports a cancellation failure, which must not
+  // be rendered as an upload error banner (#2538).
+  bool _userCancelled = false;
   _UploadError? _error;
   String _errorDetail = '';
   bool _uploadSucceeded = false;
   bool _useUrlInput = false;
+  bool _isFetchingUrl = false;
+  int _urlFetchGeneration = 0;
   bool _useFilePicker = false;
   bool _generateQuestions = true;
   bool _generateLessons = false;
@@ -172,6 +184,34 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     }
   }
 
+  /// Handles a failed pipeline result. A failure that arrives after a
+  /// deliberate user cancel is not an upload error (#2538): the progress
+  /// card is cleared without an "Upload failed" banner.
+  void _handlePipelineFailure(Object? error) {
+    _processingStopwatch.stop();
+    if (!mounted) return;
+    if (_userCancelled) {
+      _logger.w('Upload cancelled by user: $error');
+      setState(() {
+        _error = null;
+        _errorDetail = '';
+        _isUploading = false;
+        _isCancelling = false;
+        _runToken = null;
+        _processingStage = null;
+        _processingStageDescription = '';
+      });
+      return;
+    }
+    setState(() {
+      _error = _UploadError.uploadFailed;
+      _errorDetail = _friendlyUploadError(error);
+      _isUploading = false;
+      _isCancelling = false;
+      _runToken = null;
+    });
+  }
+
   Future<void> _pickFile() async {
     try {
       final result = await FilePicker.pickFiles(
@@ -191,6 +231,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               .map((pf) => XFile(pf.path ?? '', name: pf.name))
               .toList();
           _useFilePicker = true;
+          // A picked file supersedes URL mode: otherwise the hidden URL
+          // stays the submitted content and becomes the file's sourceUrl.
+          _useUrlInput = false;
         });
       }
     } catch (e) {
@@ -219,6 +262,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         setState(() {
           _selectedFiles = [photo];
           _useFilePicker = true;
+          // Same as _pickFile: a captured photo leaves URL mode, so a stale
+          // URL is not submitted as the content/sourceUrl of the upload.
+          _useUrlInput = false;
         });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.imageCaptured)),
@@ -380,10 +426,23 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
   Future<void> _fetchUrlContent(String url) async {
     final pipeline = _getPipeline();
+    // The fetch can outlive the input it was started for: the student may
+    // switch to paste mode, type, or start another fetch meanwhile. Tag each
+    // request and apply its response only while it is still the newest one
+    // and the input has not been edited or switched (#2235).
+    final generation = ++_urlFetchGeneration;
+    final contentAtRequest = _contentController.text;
+    setState(() => _isFetchingUrl = true);
 
     try {
       final result = await pipeline.fetchAndScrapeUrl(url);
       if (!mounted) return;
+      if (generation != _urlFetchGeneration ||
+          !_useUrlInput ||
+          _contentController.text != contentAtRequest) {
+        _logger.w('Discarded stale URL fetch response for $url');
+        return;
+      }
       final l10n = AppLocalizations.of(context)!;
       if (result.isSuccess && result.data != null) {
         setState(() {
@@ -402,7 +461,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       }
     } catch (e) {
       _logger.w('URL content fetch failed', e);
-      if (mounted) {
+      if (mounted && generation == _urlFetchGeneration) {
         final l10n = AppLocalizations.of(context)!;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -411,11 +470,21 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           ),
         );
       }
+    } finally {
+      if (mounted && generation == _urlFetchGeneration) {
+        setState(() => _isFetchingUrl = false);
+      }
     }
   }
 
   Future<void> _submitContent({bool fullPipeline = false}) async {
     if (_isUploading) return;
+    // A new submit supersedes the previous outcome: hide the stale success
+    // banner up front so every path (bulk enqueue included) starts clean.
+    // The banner is never cleared right after being shown (#1317).
+    if (_uploadSucceeded) {
+      setState(() => _uploadSucceeded = false);
+    }
     final title = _titleController.text.trim();
     final content = _useUrlInput
         ? _urlController.text.trim()
@@ -460,6 +529,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
     setState(() {
       _isUploading = true;
+      _isCancelling = false;
+      _userCancelled = false;
       _processingStage = null;
       _processingStageDescription = '';
       _processingStageIndex = 0;
@@ -575,6 +646,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             .where((s) => s != ProcessingStatus.pending && s != ProcessingStatus.failed)
             .map((s) => s.name)
             .toList();
+        final runToken = PipelineCancelToken();
+        _runToken = runToken;
         final result = await pipeline.processFullPipeline(
           title: title,
           content: actualContent,
@@ -608,15 +681,11 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               });
             }
           },
+          cancelToken: runToken,
         );
         if (!mounted) return;
         if (result.isFailure) {
-          setState(() {
-            _error = _UploadError.uploadFailed;
-            _errorDetail = _friendlyUploadError(result.error);
-            _isUploading = false;
-          });
-          _processingStopwatch.stop();
+          _handlePipelineFailure(result.error);
           return;
         }
         if (result.isSuccess && result.data != null) {
@@ -637,12 +706,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         );
         if (!mounted) return;
         if (result.isFailure) {
-          setState(() {
-            _error = _UploadError.uploadFailed;
-            _errorDetail = _friendlyUploadError(result.error);
-            _isUploading = false;
-          });
-          _processingStopwatch.stop();
+          _handlePipelineFailure(result.error);
           return;
         }
         if (result.isSuccess && result.data != null) {
@@ -655,6 +719,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       setState(() {
         _uploadSucceeded = true;
         _isUploading = false;
+        _isCancelling = false;
+        _runToken = null;
         _processingStage = null;
         _processingStageDescription = '';
         _titleController.clear();
@@ -703,7 +769,6 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             ),
           );
         }
-        setState(() => _uploadSucceeded = false);
       }
     } catch (e) {
       _logger.w('Upload failed', e);
@@ -713,6 +778,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         _error = _UploadError.uploadFailed;
         _errorDetail = _friendlyUploadError(e);
         _isUploading = false;
+        _isCancelling = false;
+        _runToken = null;
         _processingStage = null;
         _processingStageDescription = '';
       });
@@ -794,9 +861,15 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           ),
         ).then((confirmed) {
           if (confirmed == true && mounted) {
+            final runToken = _runToken;
             final pipeline = _getPipeline();
-            pipeline.cancel();
+            if (runToken != null) {
+              pipeline.cancelRun(runToken);
+            } else {
+              pipeline.cancel();
+            }
             setState(() {
+              _userCancelled = true;
               _isUploading = false;
               _processingStage = null;
               _processingStageDescription = '';
@@ -999,12 +1072,22 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                             Align(
                               alignment: AlignmentDirectional.centerEnd,
                               child: TextButton.icon(
-                                icon: const Icon(Icons.download, size: 18),
+                                icon: _isFetchingUrl
+                                    ? const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(Icons.download, size: 18),
                                 label: Text(l10n.fetchAndScrape),
-                                onPressed: () {
-                                  final url = _urlController.text.trim();
-                                  if (url.isNotEmpty) _fetchUrlContent(url);
-                                },
+                                onPressed: _isFetchingUrl
+                                    ? null
+                                    : () {
+                                        final url = _urlController.text.trim();
+                                        if (url.isNotEmpty) _fetchUrlContent(url);
+                                      },
                               ),
                             ),
                           ],
@@ -1208,15 +1291,28 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                               ),
                               TextButton.icon(
                                 icon: const Icon(Icons.close, size: 18),
-                                label: Text(l10n.cancel),
-                                  onPressed: () {
-                                    _getPipeline().cancel();
-                                    setState(() {
-                                      _isUploading = false;
-                                      _processingStage = null;
-                                      _processingStageDescription = '';
-                                    });
-                                  },
+                                label: Text(
+                                  _isCancelling ? l10n.cancelling : l10n.cancel,
+                                ),
+                                onPressed: _isCancelling
+                                    ? null
+                                    : () {
+                                        // Keep the upload in flight until the
+                                        // run actually ends (#484): only then
+                                        // does its continuation clear the
+                                        // progress card.
+                                        setState(() {
+                                          _userCancelled = true;
+                                          _isCancelling = true;
+                                        });
+                                        final runToken = _runToken;
+                                        final pipeline = _getPipeline();
+                                        if (runToken != null) {
+                                          pipeline.cancelRun(runToken);
+                                        } else {
+                                          pipeline.cancel();
+                                        }
+                                      },
                               ),
                             ],
                           ),

@@ -99,6 +99,25 @@ class _GatedStreamHttpClient extends http.BaseClient {
   }
 }
 
+/// Task manager whose task prelude throws after the task was registered and
+/// marked running, reproducing the #1492 leak: without the prelude inside the
+/// try/finally, the task would stay `running` forever.
+class _ThrowingPreludeTaskManager extends LlmTaskManager {
+  int cancelCalls = 0;
+
+  @override
+  void startTask(String taskId) {
+    super.startTask(taskId);
+    throw StateError('task prelude failure');
+  }
+
+  @override
+  void cancelTask(String taskId) {
+    cancelCalls++;
+    super.cancelTask(taskId);
+  }
+}
+
 void main() {
   late String hivePath;
 
@@ -764,6 +783,52 @@ void main() {
         expect(taskManager.tasks.length, 1);
         expect(taskManager.tasks.first.status, LlmTaskStatus.failed);
       });
+
+      test('insecure base URL leaves no running task (#1492)', () async {
+        final client = _FakeHttpClient();
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          baseUrl: 'http://insecure.example',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+        );
+
+        final result = await service.chat(message: 'Hi', modelId: 'm');
+
+        expect(result.isFailure, isTrue);
+        expect(taskManager.tasks, hasLength(1));
+        expect(taskManager.tasks.single.status, isNot(LlmTaskStatus.running));
+      });
+
+      test('a throwing task prelude never leaves the task running (#1492)',
+          () async {
+        final client = _FakeHttpClient();
+        final taskManager = _ThrowingPreludeTaskManager();
+        await taskManager.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+        );
+
+        final result = await service.chat(message: 'Hi', modelId: 'm');
+
+        expect(result.isFailure, isTrue);
+        expect(taskManager.tasks, hasLength(1),
+            reason: 'the task was registered before the prelude threw');
+        expect(taskManager.tasks.single.status, LlmTaskStatus.failed,
+            reason: 'the catch must finalize a task whose prelude threw');
+      });
     });
 
     group('usage meter integration', () {
@@ -1183,6 +1248,55 @@ void main() {
         await expectLater(stream, emitsError(isA<Exception>()));
         expect(taskManager.tasks.length, 1);
         expect(taskManager.tasks.first.status, LlmTaskStatus.failed);
+      });
+
+      test('insecure base URL leaves no running task on stream (#1492)',
+          () async {
+        final client = _FakeHttpClient();
+        final taskManager = LlmTaskManager();
+        await taskManager.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          baseUrl: 'http://insecure.example',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+        );
+
+        await expectLater(
+          service.chatStream(message: 'Hi', modelId: 'm'),
+          emitsError(isA<FormatException>()),
+        );
+        expect(taskManager.tasks, hasLength(1));
+        expect(taskManager.tasks.single.status, isNot(LlmTaskStatus.running));
+      });
+
+      test('a throwing task prelude never leaves the stream task running (#1492)',
+          () async {
+        final client = _FakeHttpClient();
+        final taskManager = _ThrowingPreludeTaskManager();
+        await taskManager.init();
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          taskManager: taskManager,
+        );
+
+        await expectLater(
+          service.chatStream(message: 'Hi', modelId: 'm'),
+          emitsError(isA<StateError>()),
+        );
+        expect(taskManager.tasks, hasLength(1));
+        expect(taskManager.tasks.single.status, isNot(LlmTaskStatus.running));
+        expect(taskManager.cancelCalls, 1,
+            reason: 'the finally must still run for a prelude throw');
       });
     });
 
@@ -2847,6 +2961,236 @@ void main() {
             4,
       );
       expect(records.first.outputTokens, content.length ~/ 4);
+    });
+
+    test('input estimate includes history actually sent when usage absent (#897)', () async {
+      final client = _FakeHttpClient();
+      client.handler = (_) async {
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {'message': {'content': 'OK'}}
+            ],
+          }),
+          200,
+          headers: {'Content-Type': 'application/json'},
+        );
+      };
+
+      final usageMeter = LlmUsageMeter();
+      await usageMeter.init();
+      const config = LlmConfiguration(
+        provider: LlmProvider.openAI,
+        apiKey: 'key',
+      );
+      final service = LlmService(
+        config: config,
+        httpClient: client,
+        usageMeter: usageMeter,
+      );
+      const systemPrompt = 'sysprompt';
+      const history = [
+        {'role': 'user', 'content': 'history user turn'},
+        {'role': 'assistant', 'content': 'history assistant reply'},
+      ];
+      final result = await service.chat(
+        message: 'Hi',
+        modelId: 'm',
+        systemPrompt: systemPrompt,
+        history: history,
+        feature: 'hist-estimate',
+      );
+
+      expect(result.isSuccess, isTrue);
+      final records = usageMeter.getRecords();
+      expect(records.length, 1);
+      final expectedChars = systemPrompt.length +
+          history.fold<int>(0, (sum, m) => sum + m['content']!.length) +
+          'Hi'.length;
+      expect(records.first.inputTokens, expectedChars ~/ 4);
+      expect(
+        records.first.inputTokens,
+        greaterThan((systemPrompt.length + 'Hi'.length) ~/ 4),
+      );
+    });
+
+    test('streaming input estimate includes history actually sent (#897)', () async {
+      final client = _FakeHttpClient();
+      client.handler = (_) async {
+        return http.Response(
+          'data: ${jsonEncode({"choices": [{"delta": {"content": "Hello"}}]})}\n'
+          'data: [DONE]\n'
+          '\n',
+          200,
+        );
+      };
+
+      final usageMeter = LlmUsageMeter();
+      await usageMeter.init();
+      const config = LlmConfiguration(
+        provider: LlmProvider.openRouter,
+        apiKey: 'key',
+      );
+      final service = LlmService(
+        config: config,
+        httpClient: client,
+        usageMeter: usageMeter,
+      );
+      const systemPrompt = 'sysprompt';
+      const history = [
+        {'role': 'user', 'content': 'earlier question here'},
+        {'role': 'assistant', 'content': 'earlier answer here'},
+      ];
+      final stream = service.chatStream(
+        message: 'Hi',
+        modelId: 'm',
+        systemPrompt: systemPrompt,
+        history: history,
+        feature: 'stream-hist-estimate',
+      );
+      await expectLater(stream, emitsInOrder(['Hello', emitsDone]));
+
+      final records = usageMeter.getRecords();
+      expect(records.length, 1);
+      final expectedChars = systemPrompt.length +
+          history.fold<int>(0, (sum, m) => sum + m['content']!.length) +
+          'Hi'.length;
+      expect(records.first.inputTokens, expectedChars ~/ 4);
+    });
+
+    test('input estimate prices an image_url part at a fixed estimate (#897)', () async {
+      final client = _FakeHttpClient();
+      client.handler = (_) async {
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {'message': {'content': 'Seen'}}
+            ],
+          }),
+          200,
+          headers: {'Content-Type': 'application/json'},
+        );
+      };
+
+      final usageMeter = LlmUsageMeter();
+      await usageMeter.init();
+      const config = LlmConfiguration(
+        provider: LlmProvider.openRouter,
+        apiKey: 'key',
+      );
+      final service = LlmService(
+        config: config,
+        httpClient: client,
+        usageMeter: usageMeter,
+      );
+      final result = await service.chatWithImage(
+        message: 'Look',
+        modelId: 'm',
+        imageDataUrl: 'data:image/png;base64,AAAA',
+        systemPrompt: 'sys',
+        feature: 'image-estimate',
+      );
+
+      expect(result.isSuccess, isTrue);
+      final records = usageMeter.getRecords();
+      expect(records.length, 1);
+      // 85-token fixed image charge; the base64 URL is not counted by chars.
+      expect(records.first.inputTokens, ('sys'.length + 'Look'.length) ~/ 4 + 85);
+    });
+
+    test('Ollama input estimate includes history and inline image (#897)', () async {
+      final client = _FakeHttpClient();
+      client.handler = (_) async {
+        return http.Response(
+          jsonEncode({'message': {'content': 'Ollama seen'}}),
+          200,
+          headers: {'Content-Type': 'application/json'},
+        );
+      };
+
+      final usageMeter = LlmUsageMeter();
+      await usageMeter.init();
+      const config = LlmConfiguration(
+        provider: LlmProvider.ollama,
+        apiKey: 'key',
+      );
+      final service = LlmService(
+        config: config,
+        httpClient: client,
+        usageMeter: usageMeter,
+      );
+      const systemPrompt = 'sys';
+      const history = [
+        {'role': 'user', 'content': 'previous turn'},
+      ];
+      final result = await service.chatWithImage(
+        message: 'Look',
+        modelId: 'm',
+        imageDataUrl: 'data:image/png;base64,AAAA',
+        systemPrompt: systemPrompt,
+        history: history,
+        feature: 'ollama-image-estimate',
+      );
+
+      expect(result.isSuccess, isTrue);
+      final records = usageMeter.getRecords();
+      expect(records.length, 1);
+      final expectedChars =
+          systemPrompt.length + 'previous turn'.length + 'Look'.length;
+      expect(records.first.inputTokens, expectedChars ~/ 4 + 85);
+    });
+
+    test('failed stream estimate includes history actually sent (#897)', () async {
+      final client = _FakeHttpClient();
+      client.handler = (_) async {
+        return http.Response(
+          'data: ${jsonEncode({"choices": [{"delta": {"content": "Hello"}}]})}\n'
+          'data: ${jsonEncode({"error": {"message": "backend blew up"}})}\n'
+          'data: [DONE]\n',
+          200,
+        );
+      };
+
+      final usageMeter = LlmUsageMeter();
+      await usageMeter.init();
+      const config = LlmConfiguration(
+        provider: LlmProvider.openRouter,
+        apiKey: 'key',
+      );
+      final service = LlmService(
+        config: config,
+        httpClient: client,
+        usageMeter: usageMeter,
+      );
+      const systemPrompt = 'sysprompt';
+      const history = [
+        {'role': 'user', 'content': 'earlier question here'},
+      ];
+      final stream = service.chatStream(
+        message: 'Hi',
+        modelId: 'm',
+        systemPrompt: systemPrompt,
+        history: history,
+        feature: 'fail-hist-estimate',
+      );
+      await expectLater(
+        stream,
+        emitsInOrder([
+          'Hello',
+          emitsError(
+            predicate(
+              (Object e) => e.toString().contains('backend blew up'),
+            ),
+          ),
+        ]),
+      );
+
+      final records = usageMeter.getRecords();
+      expect(records.length, 1);
+      expect(records.first.success, isFalse);
+      final expectedChars =
+          systemPrompt.length + 'earlier question here'.length + 'Hi'.length;
+      expect(records.first.inputTokens, expectedChars ~/ 4);
     });
   });
 

@@ -1,5 +1,5 @@
-import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/localization_helpers.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
@@ -21,6 +21,8 @@ class StudyProgressTracker {
   final MasteryGraphService _masteryService;
   final SessionRepository? _sessionRepo;
   final QuestionLookup? _questionRepo;
+  final BadgeService? _badgeService;
+  final Clock _clock;
   AppLocalizations _l10n;
 
   StudyProgressTracker({
@@ -28,11 +30,15 @@ class StudyProgressTracker {
     MasteryGraphService? masteryService,
     SessionRepository? sessionRepo,
     QuestionLookup? questionRepo,
+    BadgeService? badgeService,
+    Clock? clock,
     required AppLocalizations l10n,
   })  : _attemptRepo = attemptRepo,
         _masteryService = masteryService ?? MasteryGraphService(),
         _sessionRepo = sessionRepo,
         _questionRepo = questionRepo,
+        _badgeService = badgeService,
+        _clock = clock ?? SystemClock(),
         _l10n = l10n;
 
   void updateLocalization(AppLocalizations l10n) {
@@ -57,9 +63,27 @@ class StudyProgressTracker {
           ? totalTimeMs / totalAttempts
           : 0.0;
 
-      final now = DateTime.now();
-      final weekAgo = now.subtract(Timeouts.week);
-      final weeklyAttempts = attempts.where((a) => a.timestamp.isAfter(weekAgo)).length;
+      // One calendar-week window (Monday midnight to the next Monday
+      // midnight, from the canonical time_utils helpers) for every
+      // week-scoped figure: the rolling 7×24h window drifted across DST and
+      // disagreed with the adherence week, and mixing a rolling activity
+      // count with lifetime accuracy/hours under a "weekly" label was
+      // misleading in the digest (#1148).
+      final now = _clock.now();
+      final weekStart = startOfWeek(now);
+      final weekEnd = startOfNextWeek(now);
+      bool inWeek(DateTime moment) =>
+          !moment.isBefore(weekStart) && moment.isBefore(weekEnd);
+      final weeklyAttemptModels =
+          attempts.where((a) => inWeek(a.timestamp)).toList();
+      final weeklyAttempts = weeklyAttemptModels.length;
+      final weeklyCorrect =
+          weeklyAttemptModels.where((a) => a.isCorrect).length;
+      final weeklyAccuracy = weeklyAttempts > 0
+          ? (weeklyCorrect / weeklyAttempts * 100).round()
+          : 0;
+      final weeklyAttemptTimeMs = weeklyAttemptModels.fold<int>(
+          0, (sum, a) => sum + a.timeSpentMs);
 
       final today = now.dateOnly;
       final dailyAttempts = attempts.where((a) {
@@ -68,6 +92,7 @@ class StudyProgressTracker {
       }).length;
 
       var sessionTimeMs = 0;
+      var weeklySessionTimeMs = 0;
       var sessionCount = 0;
       var tutorSessionCount = 0;
       var focusSessionCount = 0;
@@ -84,11 +109,13 @@ class StudyProgressTracker {
               focusSessionCount++;
             }
             sessionTimeMs += s.actualDurationMs;
+            if (inWeek(s.startTime)) weeklySessionTimeMs += s.actualDurationMs;
           }
         }
       }
 
       final totalStudyTimeMs = totalTimeMs + sessionTimeMs;
+      final weeklyStudyTimeMs = weeklyAttemptTimeMs + weeklySessionTimeMs;
 
       return Result.success({
         'totalAttempts': totalAttempts,
@@ -96,6 +123,11 @@ class StudyProgressTracker {
         'accuracy': (accuracy * 100).round(),
         'avgTimePerQuestion': (avgTimePerQuestion / msPerSecond).round(),
         'totalStudyTimeHours': totalStudyTimeMs / 3600000,
+        // Week-scoped twins of `accuracy`/`totalStudyTimeHours`: the digest
+        // labels all its numbers as weekly, so it must read these instead of
+        // the lifetime values (#1148).
+        'weeklyAccuracy': weeklyAccuracy,
+        'weeklyStudyTimeHours': weeklyStudyTimeMs / 3600000,
         'weeklyActivity': weeklyAttempts,
         'dailyActivity': dailyAttempts,
         'topicsStudied': await _countDistinctTopicsStudied(attempts),
@@ -522,7 +554,7 @@ class StudyProgressTracker {
 
   Future<Result<List<Map<String, dynamic>>>> getBadges(String studentId) async {
     try {
-      final badgeService = BadgeService(
+      final badgeService = _badgeService ?? BadgeService(
         getStats: getOverallStats,
       );
       final badgesResult = await badgeService.getBadges(studentId);

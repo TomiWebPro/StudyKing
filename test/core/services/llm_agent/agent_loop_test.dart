@@ -1041,6 +1041,77 @@ void main() {
       expect(calls, ['searchQuestions']);
     });
 
+    test('inline-JSON tool call is plain text, never executed (#584)',
+        () async {
+      // #584 architect redirect (text-scraped-tool-call): the streaming path
+      // must not execute inline-JSON calls. The whole JSON is surfaced as
+      // ordinary prose instead of invoking the tool.
+      const scripted =
+          '{"tool": "searchQuestions", "arguments": {"topic": "math"}}';
+      final fakeLlm = _StreamingFakeLlmService([scripted]);
+      final registry = ToolRegistry()..register(_SearchTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final calls = <String>[];
+      final chunks = await loop.runStream(
+        userMessage: 'Find math questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          calls.add(call.toolName);
+        },
+      ).toList();
+
+      expect(calls, isEmpty,
+          reason: 'inline JSON must never invoke a tool in runStream');
+      expect(chunks.join(), scripted);
+    });
+
+    test('cancelling the subscription finalizes the agent task (#399)',
+        () async {
+      await Hive.openBox(HiveBoxNames.llmTasks);
+      await Hive.box(HiveBoxNames.llmTasks).clear();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      addTearDown(() async {
+        await taskManager.persistenceComplete;
+        Hive.box(HiveBoxNames.llmTasks).clear();
+      });
+
+      final fakeLlm = _TaskTrackingStreamingFakeLlmService(
+        ['Sure I can help with that'],
+        taskManager,
+        'mentor',
+      );
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+        taskManager: taskManager,
+      );
+
+      // Consume a single chunk, then cancel the subscription at the yield.
+      await loop
+          .runStream(
+            userMessage: 'Hello',
+            studentId: 's1',
+            systemPrompt: 'You are a tutor.',
+            feature: 'mentor',
+          )
+          .take(1)
+          .toList();
+
+      final agentTask = taskManager.tasks
+          .firstWhere((t) => t.status == LlmTaskStatus.failed);
+      expect(agentTask.endTime, isNotNull,
+          reason: 'a cancelled stream must not leave its task running');
+      expect(agentTask.error, contains('cancelled'));
+    });
+
     test('handles unknown tool in streaming mode', () async {
       final fakeLlm = _StreamingFakeLlmService([
         'TOOL_CALL: nonexistentTool\nARGUMENTS: {}',
@@ -1119,6 +1190,136 @@ void main() {
         (t) => t.endTime != null && t.taskType == 'mentor',
       );
       expect(agentTask.tokensUsed, greaterThan(0));
+    });
+  });
+
+  group('AgentLoop empty LLM reply (#1036)', () {
+    test('run retries once then fails with fallback instead of empty success', () async {
+      final fakeLlm = _FakeLlmService(['', '']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(fakeLlm.messageCalls, hasLength(2)); // initial + one retry
+      expect(response.content.trim(), isNotEmpty);
+      expect(response.content, contains("didn't receive a response"));
+      expect(response.error, 'Empty LLM reply');
+    });
+
+    test('run whitespace-only reply is not recorded as successful answer', () async {
+      final fakeLlm = _FakeLlmService(['   ', '']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(fakeLlm.messageCalls, hasLength(2));
+      expect(response.content.trim(), isNotEmpty);
+      expect(response.error, 'Empty LLM reply');
+    });
+
+    test('run succeeds when retry after empty reply returns real answer', () async {
+      final fakeLlm = _FakeLlmService(['', 'Real answer']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(fakeLlm.messageCalls, hasLength(2));
+      expect(response.content, 'Real answer');
+      expect(response.error, isNull);
+    });
+
+    test('runStream retries once then yields fallback instead of empty success', () async {
+      final fakeLlm = _StreamingFakeLlmService(['', '']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final chunks = await loop.runStream(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      ).toList();
+
+      expect(fakeLlm.messageCalls, hasLength(2));
+      expect(chunks.join().trim(), isNotEmpty);
+      expect(chunks.join(), contains("didn't receive a response"));
+    });
+
+    test('runStream succeeds when retry after empty reply returns real answer', () async {
+      final fakeLlm = _StreamingFakeLlmService(['', 'Real answer']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final chunks = await loop.runStream(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      ).toList();
+
+      expect(fakeLlm.messageCalls, hasLength(2));
+      expect(chunks.join(), contains('Real answer'));
+      expect(chunks.join(), isNot(contains("didn't receive a response")));
+    });
+
+    test('empty reply fails the agent task instead of completing it', () async {
+      await Hive.openBox(HiveBoxNames.llmTasks);
+      await Hive.box(HiveBoxNames.llmTasks).clear();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      addTearDown(() async {
+        await taskManager.persistenceComplete;
+        Hive.box(HiveBoxNames.llmTasks).clear();
+      });
+
+      final fakeLlm = _FakeLlmService(['', '']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+        taskManager: taskManager,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        feature: 'mentor',
+      );
+
+      expect(response.error, 'Empty LLM reply');
+      final agentTask = taskManager.tasks.firstWhere((t) => t.feature == 'mentor');
+      expect(agentTask.status, LlmTaskStatus.failed);
+      expect(agentTask.status, isNot(LlmTaskStatus.done));
+      expect(agentTask.error, contains('Empty LLM reply'));
     });
   });
 

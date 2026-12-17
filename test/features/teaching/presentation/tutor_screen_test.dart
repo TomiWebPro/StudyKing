@@ -746,6 +746,41 @@ void main() {
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
     });
 
+    for (final duration in [0, -5]) {
+      testWidgets(
+        'non-positive duration ($duration) uses the default and never ends the lesson (#2563)',
+        (tester) async {
+          final l10n = lookupAppLocalizations(const Locale('en'));
+          await tester.pumpWidget(_wrapApp(
+            TutorScreen(
+              topicId: '',
+              topicTitle: 'Algebra',
+              subjectId: 'math',
+              durationMinutes: duration,
+              tutorService: _FakeTutorService(),
+            ),
+          ));
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 2));
+          await tester.pump(const Duration(seconds: 2));
+
+          expect(tester.takeException(), isNull);
+          final progressBar = tester.widget<LinearProgressIndicator>(
+            find.byType(LinearProgressIndicator),
+          );
+          expect(progressBar.value, 0.0);
+          expect(find.text(l10n.remainingMinLabel(45)), findsOneWidget);
+          expect(find.text(l10n.lessonTimeEnded), findsNothing);
+
+          // One minute tick must not flip the lesson into its ending state.
+          await tester.pump(const Duration(minutes: 1));
+          await tester.pump();
+          expect(find.text(l10n.lessonTimeEnded), findsNothing);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+
     testWidgets('renders chat messages from manager', (tester) async {
       await tester.pumpWidget(_wrapApp(
         TutorScreen(

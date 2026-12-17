@@ -355,6 +355,15 @@
       }
     }
   },
+  "quickPracticeUpToQuestions": "{count, plural, =1{Hasta 1 pregunta, priorizada para usted} other{Hasta {count} preguntas, priorizadas para usted}}",
+  "@quickPracticeUpToQuestions": {
+    "description": "Quick practice subtitle when the session is capped and readiness-ordered",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "comingSoon": "Próximamente",
   "@comingSoon": {
     "description": "Label for unavailable features"
@@ -531,6 +540,15 @@
   "@accuracy": {
     "description": "Label for accuracy stat"
   },
+  "topicAccuracySemantics": "{percent} de exactitud",
+  "@topicAccuracySemantics": {
+    "description": "Screen-reader label for a topic's accuracy progress bar",
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
   "examConfiguration": "Configuración del examen",
   "@examConfiguration": {
     "description": "Heading for exam configuration screen"
@@ -706,11 +724,11 @@
   "@cancel": {
     "description": "Cancel button label"
   },
-  "selectAvatar": "Seleccionar avatar {iconKey}",
+  "selectAvatar": "Seleccionar avatar {avatarName}",
   "@selectAvatar": {
     "description": "Semantic label for avatar selection",
     "placeholders": {
-      "iconKey": {
+      "avatarName": {
         "type": "String"
       }
     }
@@ -3745,6 +3763,38 @@
   "@exportInstrumentationDetail": {
     "description": "Detail description for instrumentation export confirmation dialog"
   },
+  "exportAction": "Exportar",
+  "@exportAction": {
+    "description": "Confirm button label in export confirmation dialogs"
+  },
+  "exportCsvPrompt": "Exporte su informe de progreso completo como CSV.",
+  "@exportCsvPrompt": {
+    "description": "Imperative description for CSV export confirmation dialog"
+  },
+  "exportPdfPrompt": "Exporte su informe de progreso completo como PDF.",
+  "@exportPdfPrompt": {
+    "description": "Imperative description for PDF export confirmation dialog"
+  },
+  "exportJsonPrompt": "Exporte su informe de progreso completo como JSON.",
+  "@exportJsonPrompt": {
+    "description": "Imperative description for JSON export confirmation dialog"
+  },
+  "exportProgressCsvPrompt": "Exporte sus estadísticas de progreso como CSV.",
+  "@exportProgressCsvPrompt": {
+    "description": "Imperative description for progress CSV export confirmation dialog"
+  },
+  "exportInstrumentationPrompt": "Exporte sus datos de análisis de progreso.",
+  "@exportInstrumentationPrompt": {
+    "description": "Imperative description for instrumentation export confirmation dialog"
+  },
+  "exportCancelled": "Exportación cancelada",
+  "@exportCancelled": {
+    "description": "Neutral message when the share sheet is dismissed without sharing"
+  },
+  "shareResultUnavailable": "Se compartió, pero este dispositivo no puede confirmar el resultado",
+  "@shareResultUnavailable": {
+    "description": "Message when the platform cannot report the share outcome"
+  },
   "backupRestoreHint": "Para una copia de seguridad completa (materias, preguntas, configuraciones), vaya a Ajustes → Copia de seguridad y Restauración.",
   "@backupRestoreHint": {
     "description": "Hint text suggesting to use Settings for full data backup"
@@ -4270,6 +4320,22 @@
   "@planAdjustmentTitle": {
     "description": "Action title for plan adjustment suggestion"
   },
+  "createPlanActionTitle": "Crear plan de estudio",
+  "@createPlanActionTitle": {
+    "description": "Action title for a mentor-proposed study plan awaiting UI confirmation"
+  },
+  "createPlanActionDetail": "Un plan de {days} días para {course}",
+  "@createPlanActionDetail": {
+    "description": "Details of a mentor-proposed study plan in the pending actions list",
+    "placeholders": {
+      "course": { "type": "String" },
+      "days": { "type": "int" }
+    }
+  },
+  "planChangedSinceProposal": "El plan activo cambió desde que se hizo esta propuesta, así que no se creó nada. Pida a su mentor que proponga el plan de nuevo.",
+  "@planChangedSinceProposal": {
+    "description": "Rejection shown when the active plan differs from the one a pending action was proposed against"
+  },
   "actionNeeded": "Acción necesaria",
   "@actionNeeded": {
     "description": "Fallback action title"
@@ -4592,6 +4658,10 @@
   "weeklyDigestDescription": "Un resumen semanal de tu tiempo de estudio, precisión, áreas por mejorar e insignias.",
   "@weeklyDigestDescription": {
     "description": "Settings toggle description for the weekly accountability digest"
+  },
+  "foregroundDeliveryNotice": "Los avisos y resúmenes se ejecutan mientras StudyKing está abierto y se ponen al día la próxima vez que lo abra. Solo el recordatorio diario y las alarmas de lecciones los programa el sistema, por lo que siguen funcionando con la aplicación cerrada.",
+  "@foregroundDeliveryNotice": {
+    "description": "Caption in notification settings disclosing that proactive nudges are delivered in the foreground only"
   },
   "notificationTimeToReviewBody": "Han pasado {days} días desde que practicó \"{topic}\".",
   "@notificationTimeToReviewBody": {
@@ -5516,6 +5586,22 @@
   "dismissAllMissed": "Descartar todas las perdidas",
   "@dismissAllMissed": {
     "description": "Botón para descartar todas las lecciones perdidas"
+  },
+  "dismissSession": "Descartar sesión",
+  "@dismissSession": {
+    "description": "Acción de fila para descartar una sesión obsoleta"
+  },
+  "dismissStaleSessionConfirmation": "¿Está seguro de que desea descartar esta sesión? Se marcará como completada con el tiempo que ha estudiado hasta ahora.",
+  "@dismissStaleSessionConfirmation": {
+    "description": "Cuerpo de confirmación al descartar una sesión obsoleta"
+  },
+  "dismiss": "Descartar",
+  "@dismiss": {
+    "description": "Botón afirmativo que descarta la sesión obsoleta"
+  },
+  "keepSession": "Conservar sesión",
+  "@keepSession": {
+    "description": "Botón negativo que conserva la sesión obsoleta"
   },
   "missedLessonsCount": "Lecciones Perdidas ({count})",
   "@missedLessonsCount": {
@@ -6923,6 +7009,15 @@
   "noChunksAvailable": "No hay contenido estructurado disponible para esta fuente",
   "@noChunksAvailable": {
     "description": "Placeholder when source has no structured chunks"
+  },
+  "unreadableChunks": "{count, plural, =1{No se pudo leer 1 fragmento guardado} other{No se pudieron leer {count} fragmentos guardados}}",
+  "@unreadableChunks": {
+    "description": "Advertencia cuando parte del índice de fragmentos guardados de una fuente está dañado",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   },
   "chunkLabel": "Fragmento {number}",
   "@chunkLabel": {
@@ -8437,6 +8532,35 @@
     "@backupEncryptionPasswordHint": {
       "description": "Hint text for encryption password field"
     },
+    "backupPasswordConfirm": "Confirmar contraseña",
+    "@backupPasswordConfirm": {
+      "description": "Label for the backup password confirmation field"
+    },
+    "backupPasswordMismatch": "Las contraseñas no coinciden",
+    "@backupPasswordMismatch": {
+      "description": "Inline error when the backup password and its confirmation differ"
+    },
+    "backupPasswordTooShort": "Usa al menos {minLength} caracteres",
+    "@backupPasswordTooShort": {
+      "description": "Inline error when the backup encryption password is too short",
+      "placeholders": {
+        "minLength": {
+          "type": "int"
+        }
+      }
+    },
+    "showPassword": "Mostrar contraseña",
+    "@showPassword": {
+      "description": "Tooltip for the button that reveals a password field"
+    },
+    "hidePassword": "Ocultar contraseña",
+    "@hidePassword": {
+      "description": "Tooltip for the button that hides a password field"
+    },
+    "backupUnavailableOnWeb": "La copia de seguridad y la restauración no están disponibles en la versión web. Usa la app móvil o de escritorio.",
+    "@backupUnavailableOnWeb": {
+      "description": "Explains why backup actions are disabled on web"
+    },
     "practiceTheseTopics": "Practicar estos temas",
     "@practiceTheseTopics": {
       "description": "Button label in lesson summary to practice lesson topics in study hub"
@@ -8892,6 +9016,14 @@
         "type": "String"
       }
     }
+  },
+  "pipelineErrorCancelled": "El procesamiento fue cancelado.",
+  "@pipelineErrorCancelled": {
+    "description": "Content pipeline error: the student cancelled the run"
+  },
+  "cancelling": "Cancelando...",
+  "@cancelling": {
+    "description": "Button label while a cancelled upload waits for its run to end"
   },
   "pipelineStageExtracting": "Extrayendo texto del contenido...",
   "@pipelineStageExtracting": {

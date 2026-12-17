@@ -322,11 +322,16 @@ void main() {
       expect(cx.currentSyllabusContext, contains('Math'));
     });
 
-    test('focus matching an absent subjectId falls back to first goal', () {
-      // Focus on a subjectId that is not in goals → falls back to first goal.
-      focusService.setFocus('nonexistent');
+    test('focus matching an absent subjectId is cleared, not swapped for the first goal',
+        () {
+      // Focus on a subjectId that is not in goals → the stale focus must be
+      // cleared and never presented as the active syllabus (#1260).
+      focusService.setFocus('nonexistent', subjectTitle: 'History');
       cx.buildSyllabusContext(goals, [], l10n);
-      expect(cx.currentSyllabusContext, contains('Math'));
+      expect(cx.currentSyllabusContext, contains(l10n.mentorContextSyllabusGoals));
+      expect(cx.currentSyllabusContext, isNot(contains('Active syllabus')));
+      expect(cx.currentSyllabusContext, isNot(contains('History')));
+      expect(focusService.hasFocus, isFalse);
     });
 
     // #1048: expired focus days are no longer reported active — the
