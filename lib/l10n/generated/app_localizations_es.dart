@@ -4268,6 +4268,16 @@ class AppLocalizationsEs extends AppLocalizations {
   String get dismissAllMissed => 'Descartar todas las perdidas';
 
   @override
+  String get dismissSession => 'Descartar sesión';
+
+  @override
+  String get dismissStaleSessionConfirmation =>
+      '¿Está seguro de que desea descartar esta sesión? Se marcará como completada con el tiempo que ha estudiado hasta ahora.';
+
+  @override
+  String get keepSession => 'Conservar sesión';
+
+  @override
   String missedLessonsCount(int count) {
     return 'Lecciones Perdidas ($count)';
   }

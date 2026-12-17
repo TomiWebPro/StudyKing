@@ -357,13 +357,23 @@ class PlanAdherenceOrchestrator {
 
       if (plannedMinutes == 0 && plannedQuestions == 0) return Result.success(null);
 
-      final minRatio = plannedMinutes > 0
-          ? actualMinutes / plannedMinutes
-          : 1.0;
-      final qRatio = plannedQuestions > 0
-          ? actualQuestions / plannedQuestions
-          : 1.0;
-      final overallRatio = (minRatio * 0.6 + qRatio * 0.4).clamp(0.0, 1.5);
+      // Only dimensions with a positive target carry weight: an unplanned
+      // dimension must not contribute a full 1.0 and mask low adherence
+      // (#1599). With a single target the remaining dimension owns the whole
+      // ratio; with both, keep the 60/40 minutes/questions split.
+      final double overallRatio;
+      if (plannedMinutes > 0 && plannedQuestions > 0) {
+        overallRatio = (actualMinutes / plannedMinutes * 0.6 +
+                actualQuestions / plannedQuestions * 0.4)
+            .clamp(0.0, 1.5)
+            .toDouble();
+      } else if (plannedMinutes > 0) {
+        overallRatio =
+            (actualMinutes / plannedMinutes).clamp(0.0, 1.5).toDouble();
+      } else {
+        overallRatio =
+            (actualQuestions / plannedQuestions).clamp(0.0, 1.5).toDouble();
+      }
 
       if (overallRatio < criticalAdherenceThreshold) {
         return Result.success(_l10n?.adherenceLowToday(actualMinutes, plannedMinutes)

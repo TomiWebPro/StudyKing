@@ -3332,7 +3332,7 @@ abstract class AppLocalizations {
   /// **'Adjust Plan'**
   String get adjustPlan;
 
-  /// Button to dismiss a nudge
+  /// Affirmative button that dismisses the stale session
   ///
   /// In en, this message translates to:
   /// **'Dismiss'**
@@ -7015,6 +7015,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Dismiss All Missed'**
   String get dismissAllMissed;
+
+  /// Row action to dismiss a single stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss session'**
+  String get dismissSession;
+
+  /// Confirmation body when dismissing a stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.'**
+  String get dismissStaleSessionConfirmation;
+
+  /// Negative button that keeps the stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Keep session'**
+  String get keepSession;
 
   /// Section header for missed lessons with count
   ///

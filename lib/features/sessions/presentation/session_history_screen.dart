@@ -746,15 +746,15 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.staleSessionLabel),
-        content: Text(l10n.cancelLessonConfirmation),
+        content: Text(l10n.dismissStaleSessionConfirmation),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: Text(l10n.noThanks),
+            child: Text(l10n.keepSession),
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(l10n.cancel),
+            child: Text(l10n.dismiss),
           ),
         ],
       ),
@@ -893,7 +893,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                     TextButton.icon(
                       onPressed: () => _dismissStaleSession(session),
                       icon: const Icon(Icons.close, size: 16),
-                      label: Text(l10n.dismissAllMissed),
+                      label: Text(l10n.dismissSession),
                     )
                   else ...[
                     Text(
