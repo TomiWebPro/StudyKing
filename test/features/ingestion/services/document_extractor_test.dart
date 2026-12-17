@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
@@ -87,13 +88,17 @@ class FakeTranscriptionExtractor extends TranscriptionExtractor {
       const TranscriptionResult(text: '', extractionMethod: 'fake_transcription');
 }
 
-DocumentExtractor buildExtractor(OcrExtractionResult ocrResult) {
+DocumentExtractor buildExtractor(
+  OcrExtractionResult ocrResult, {
+  int? maxInputBytes,
+}) {
   return DocumentExtractor(
     modelId: 'm',
     localeName: 'en',
     ocrExtractor: FakeOcrExtractor(ocrResult),
     pdfExtractor: FakePdfExtractor(),
     transcriptionExtractor: FakeTranscriptionExtractor(),
+    maxInputBytes: maxInputBytes,
   );
 }
 
@@ -350,6 +355,58 @@ void main() {
       expect(result.truncated, isFalse);
       expect(result.chunks.length, 1);
       expect(result.chunks.single.text, 'Plain pdf text content here.');
+    });
+  });
+
+  // --- #494: oversized local files are rejected before being buffered. ---
+  group('DocumentExtractor input size guard (#494)', () {
+    test('rejects an oversized local file before reading it', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_input_494');
+      try {
+        final path = '${dir.path}/big.txt';
+        await File(path).writeAsString('x' * 4096);
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+          maxInputBytes: 1024,
+        );
+
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isTrue);
+        expect(result.extractionMethod, 'file_too_large');
+        expect(result.text, isEmpty);
+        expect(result.text, isNot(contains('file://')));
+        expect(result.errorMessage, contains('4 KB'));
+        expect(result.errorMessage, contains('1 KB'));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('reads a local file at or below the ceiling', () async {
+      final dir = await Directory.systemTemp.createTemp('sk_input_494_ok');
+      try {
+        final path = '${dir.path}/notes.txt';
+        const content = 'Below the ceiling, this text still reads fine.';
+        await File(path).writeAsString(content);
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+          maxInputBytes: 1024,
+        );
+
+        final result = await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.text, content);
+      } finally {
+        await dir.delete(recursive: true);
+      }
     });
   });
 
@@ -2098,6 +2155,127 @@ void main() {
 
       expect(result.isError, isFalse, reason: result.errorMessage);
       expect(result.text, contains('Plain chapter text & more'));
+    });
+  });
+
+  // --- #822: one undecodable chapter must not discard the whole book. ---
+  group('DocumentExtractor EPUB per-chapter resilience (#822)', () {
+    Future<ExtractionResult> extractEpub(Archive archive) async {
+      final dir = await Directory.systemTemp.createTemp('sk_epub_822');
+      try {
+        final zipBytes = ZipEncoder().encode(archive);
+        expect(zipBytes, isNotNull);
+        final path = '${dir.path}/book.epub';
+        await File(path).writeAsBytes(zipBytes!);
+
+        final extractor = buildExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        );
+        return await extractor.extractText(
+          rawContent: 'file://$path',
+          sourceType: SourceType.document,
+        );
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+
+    void addRawFile(Archive archive, String name, List<int> bytes) {
+      archive.addFile(ArchiveFile(name, bytes.length, bytes));
+    }
+
+    Archive buildEpub(Map<String, List<int>> chapters) {
+      final archive = Archive();
+      addRawFile(
+        archive,
+        'META-INF/container.xml',
+        utf8.encode(
+          '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" '
+          'version="1.0"><rootfiles>'
+          '<rootfile full-path="OEBPS/content.opf" '
+          'media-type="application/oebps-package+xml"/>'
+          '</rootfiles></container>',
+        ),
+      );
+      final manifest = StringBuffer();
+      final spine = StringBuffer();
+      var index = 0;
+      for (final name in chapters.keys) {
+        index++;
+        manifest.write(
+          '<item id="c$index" href="$name" '
+          'media-type="application/xhtml+xml"/>',
+        );
+        spine.write('<itemref idref="c$index"/>');
+      }
+      addRawFile(
+        archive,
+        'OEBPS/content.opf',
+        utf8.encode(
+          '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+          '<manifest>$manifest</manifest>'
+          '<spine>$spine</spine></package>',
+        ),
+      );
+      chapters.forEach((name, bytes) {
+        addRawFile(archive, 'OEBPS/$name', bytes);
+      });
+      return archive;
+    }
+
+    test('one malformed chapter does not empty the book and is logged',
+        () async {
+      final malformed = <int>[
+        ...utf8.encode('<html><body><p>Salvaged'),
+        0xFF, // invalid UTF-8 byte
+        ...utf8.encode(' chapter</p></body></html>'),
+      ];
+      final logs = <String>[];
+      final originalPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) =>
+          logs.add(message ?? '');
+      try {
+        final result = await extractEpub(buildEpub({
+          'chapter1.xhtml':
+              utf8.encode('<html><body><p>Good chapter</p></body></html>'),
+          'chapter2.xhtml': malformed,
+          'chapter3.xhtml':
+              utf8.encode('<html><body><p>Last chapter</p></body></html>'),
+        }));
+
+        expect(result.isError, isFalse, reason: result.errorMessage);
+        expect(result.text, contains('Good chapter'));
+        expect(result.text, contains('Salvaged'));
+        expect(result.text, contains('Last chapter'));
+        expect(
+          logs.any((line) => line.contains('not valid UTF-8')),
+          isTrue,
+          reason: logs.join('\n'),
+        );
+      } finally {
+        debugPrint = originalPrint;
+      }
+    });
+
+    test('UTF-16 BOM chapter decodes instead of polluting the result',
+        () async {
+      const utf16Text = 'UTF16 chapter text';
+      final utf16Bytes = <int>[0xFF, 0xFE]; // UTF-16 LE BOM
+      for (final unit in utf16Text.codeUnits) {
+        utf16Bytes
+          ..add(unit & 0xFF)
+          ..add(unit >> 8);
+      }
+
+      final result = await extractEpub(buildEpub({
+        'chapter1.xhtml':
+            utf8.encode('<html><body><p>UTF-8 chapter</p></body></html>'),
+        'chapter2.xhtml': utf16Bytes,
+      }));
+
+      expect(result.isError, isFalse, reason: result.errorMessage);
+      expect(result.text, contains('UTF-8 chapter'));
+      expect(result.text, contains(utf16Text));
     });
   });
 
