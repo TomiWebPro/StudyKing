@@ -35,5 +35,21 @@ double calculateAdherenceScore({
       ? (actualMinutes / plannedMinutes).clamp(0.0, adherenceMaxTimeScore)
       : adherenceDefaultScore;
 
-  return (questionScore * adherenceQuestionWeight + timeScore * adherenceTimeWeight).clamp(0.0, 1.0);
+  // Only weigh the dimensions the record actually reports (#1938). A
+  // dimension with no plan target does not exist, and a zero actual on one
+  // dimension while the other has activity means it was never reported
+  // (focus mode records minutes only, a quiz records questions only):
+  // scoring it as zero would make a perfect minutes-only day look like low
+  // adherence. Renormalize over the remaining weights instead.
+  var questionWeight = plannedQuestions > 0 ? adherenceQuestionWeight : 0.0;
+  var timeWeight = plannedMinutes > 0 ? adherenceTimeWeight : 0.0;
+  if (actualQuestions == 0 && actualMinutes > 0) questionWeight = 0.0;
+  if (actualMinutes == 0 && actualQuestions > 0) timeWeight = 0.0;
+
+  final totalWeight = questionWeight + timeWeight;
+  if (totalWeight == 0) return 0.0;
+
+  return ((questionScore * questionWeight + timeScore * timeWeight) /
+          totalWeight)
+      .clamp(0.0, 1.0);
 }

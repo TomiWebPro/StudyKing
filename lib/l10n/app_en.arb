@@ -60,6 +60,15 @@
   "@positiveDays": {
     "description": "Enter at least one day"
   },
+  "maxDays": "Enter at most {max} days",
+  "@maxDays": {
+    "description": "Validation error when the requested plan length exceeds the maximum",
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
   "hoursHelper": "Hours each day (1‑24)",
   "@hoursHelper": {
     "description": "Hours each day (1–24)"

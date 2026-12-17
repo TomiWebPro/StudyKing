@@ -1561,32 +1561,73 @@ class PlannerService {
         final newTotalDays = (plan.summary.totalMinutes / newTargetMinutesPerDay).ceil();
         final oldNonRestDays = plan.dailyPlans.where((d) => !d.isRestDay).length;
         if (newTotalDays < oldNonRestDays && newTotalDays > 0) {
-          final compressedPlans = plan.dailyPlans.where((d) => !d.isRestDay).toList();
-          final step = compressedPlans.length / newTotalDays;
+          // Anchor the compressed plan at today (never before the plan's
+          // first day), taken from the injected clock: compressing an old
+          // plan must not rebuild it entirely in the past (#2046).
+          final today = _clock.now().dateOnly;
+          final firstDay = plan.dailyPlans.first.date.dateOnly;
+          final anchor = today.isAfter(firstDay) ? today : firstDay;
+
+          // Keep only the study days still ahead of the student; when the
+          // whole plan is already in the past, keep every study day so the
+          // remaining topics are re-planned instead of silently lost.
+          final remainingStudyDays = plan.dailyPlans
+              .where((d) => !d.isRestDay && !d.date.dateOnly.isBefore(today))
+              .toList();
+          final sourceDays = remainingStudyDays.isNotEmpty
+              ? remainingStudyDays
+              : plan.dailyPlans.where((d) => !d.isRestDay).toList();
+
+          // Never stretch: when fewer study days remain than the new pace
+          // needs, build one day per remaining study day instead of empty
+          // days.
+          final daysToBuild = newTotalDays.clamp(1, sourceDays.length);
+          final step = sourceDays.length / daysToBuild;
+
+          // Rest days still ahead survive inside the new horizon at their
+          // calendar dates instead of being dropped by the rebuild.
+          final restDaysByDate = <DateTime, DailyPlan>{
+            for (final d in plan.dailyPlans)
+              if (d.isRestDay && !d.date.dateOnly.isBefore(anchor))
+                d.date.dateOnly: d,
+          };
+
           final newPlans = <DailyPlan>[];
-          final now = plan.dailyPlans.first.date;
-          for (var i = 0; i < newTotalDays; i++) {
-            final startIdx = (i * step).round();
-            final endIdx = ((i + 1) * step).round().clamp(0, compressedPlans.length);
-            final topics = compressedPlans.sublist(startIdx, endIdx)
-                .expand((d) => d.priorityTopics)
-                .toList();
+          var dayOffset = 0;
+          var builtDays = 0;
+          while (builtDays < daysToBuild) {
+            final date = addCalendarDays(anchor, dayOffset);
+            dayOffset++;
+            final restDay = restDaysByDate.remove(date);
+            if (restDay != null) {
+              newPlans.add(restDay.copyWith(dayNumber: newPlans.length + 1));
+              continue;
+            }
+            final startIdx = (builtDays * step).round();
+            final endIdx = ((builtDays + 1) * step).round().clamp(0, sourceDays.length);
+            final chunk = sourceDays.sublist(startIdx, endIdx);
             newPlans.add(DailyPlan(
-              date: addCalendarDays(now, i),
-              dayNumber: i + 1,
-              priorityTopics: topics,
-              reviewQuestionIds: [],
-              stretchGoalQuestionIds: [],
+              date: date,
+              dayNumber: newPlans.length + 1,
+              priorityTopics: chunk.expand((d) => d.priorityTopics).toList(),
+              reviewQuestionIds:
+                  chunk.expand((d) => d.reviewQuestionIds).toSet().toList(),
+              stretchGoalQuestionIds:
+                  chunk.expand((d) => d.stretchGoalQuestionIds).toSet().toList(),
               targetQuestions: newTargetMinutesPerDay.toInt() ~/ 4,
               targetMinutes: newTargetMinutesPerDay.round(),
               focus: 'Adjusted pace',
+              // A merged day is completed only when every source day it
+              // carries was completed; the flag is preserved, not reset.
+              isCompleted: chunk.isNotEmpty && chunk.every((d) => d.isCompleted),
             ));
+            builtDays++;
           }
           final updatedPlan = plan.copyWith(
             targetMinutesPerDay: newTargetMinutesPerDay,
             targetQuestionsPerDay: (plan.targetQuestionsPerDay * ratio).round().clamp(5, 50),
             dailyPlans: newPlans,
-            planDurationDays: newTotalDays,
+            planDurationDays: newPlans.length,
           );
           final saveResult = await planRepo.savePlan(updatedPlan);
           if (saveResult.isFailure) {
