@@ -84,6 +84,7 @@ import '../../../core/data/hive_box_names.dart';
 import '../../../core/data/hive_initializer.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/services/prep_budget.dart' show PrepCategory;
+import '../../../core/services/secure_api_key_service.dart';
 import '../../../core/services/llm_agent/agent_memory.dart';
 import '../../../core/services/llm_task_manager.dart' show LlmTask;
 import '../../../core/services/llm_usage_meter.dart'
@@ -205,6 +206,7 @@ class DataBackupService {
   /// Owner of the `plan_context` box writes; used to reconcile restored
   /// active-plan pointers (#3341).
   final PlanContextRepository _planContextRepository;
+
 
   /// Envelope marker added at export to records whose restore type cannot be
   /// derived from the box name alone. The settings box mixes a SettingsBox
@@ -2498,8 +2500,7 @@ class DataBackupService {
   /// Keys holding credential material in the settings box: the legacy
   /// `apiKey`/`backupApiKey` records and per-service `apiKey_<service>` ones.
   static bool _isSensitiveSettingsKey(Object? key) =>
-      key is String &&
-      (key == 'apiKey' || key == 'backupApiKey' || key.startsWith('apiKey_'));
+      SecureApiKeyService.isLegacySecretKey(key);
 
   /// Strips credential material from the settings records of [boxData]
   /// while keeping every other preference (theme, font size, accessibility

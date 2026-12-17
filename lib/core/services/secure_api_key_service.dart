@@ -208,7 +208,21 @@ class SecureApiKeyService {
     }
     return Result.success(null);
   }
+
+  /// Whether [name] is a settings-box entry that legacy builds used for a
+  /// plaintext API key: the primary `apiKey`, `backupApiKey` or a per-service
+  /// `apiKey_<service>`.
+  ///
+  /// The schema lives next to the secure storage that owns the keys, so the
+  /// startup migration and the backup restore classify entries identically
+  /// instead of each re-implementing it (#1484).
+  static bool isLegacySecretKey(Object? name) =>
+      name is String &&
+      (name == 'apiKey' || name == 'backupApiKey' || name.startsWith('apiKey_'));
+
+
 }
+
 
 
 /// A redacted reference for synchronous request builders. Sharing this
