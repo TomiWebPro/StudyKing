@@ -559,6 +559,45 @@ void main() {
 
       expect(observer.poppedRoutes, hasLength(1));
     });
+
+    testWidgets('reloads sessions when returning from history (#1205)',
+        (tester) async {
+      final now = DateTime.now();
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 'a', studentId: 'u1', subjectId: 'math',
+          startTime: now.subtract(const Duration(hours: 2)),
+          actualDurationMs: 600000,
+        ),
+        Session(
+          id: 'b', studentId: 'u1', subjectId: 'science',
+          startTime: now.subtract(const Duration(hours: 1)),
+          actualDurationMs: 600000,
+        ),
+      ]);
+      final observer = TestNavigatorObserver();
+
+      await tester.pumpWidget(_buildTestApp(repo, navigatorObserver: observer));
+      await tester.pumpAndSettle();
+      expect(find.text('2 of 2'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, 'View All'));
+      await tester.pumpAndSettle();
+      expect(
+        observer.pushedRoutes.any((r) => r.settings.name == '/session-history'),
+        isTrue,
+      );
+
+      // A session deleted in history is gone from the repository on return.
+      repo.sessions.removeWhere((s) => s.id == 'a');
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      // The tracker used to keep the stale rows until it was re-entered.
+      expect(find.text('1 of 1'), findsOneWidget);
+      expect(find.text('2 of 2'), findsNothing);
+    });
   });
 
   group('SessionTrackerScreen - Streak calculation', () {

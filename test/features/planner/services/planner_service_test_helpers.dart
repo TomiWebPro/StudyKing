@@ -549,7 +549,7 @@ class RecordingNotificationService extends NotificationService {
       Result.success(Set.of(pendingIds));
 
   @override
-  Future<Result<int>> scheduleLessonReminder({
+  Future<Result<int?>> scheduleLessonReminder({
     required String sessionId,
     required String lessonTitle,
     required DateTime startTime,

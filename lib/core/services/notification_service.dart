@@ -15,7 +15,16 @@ import '../utils/number_format_utils.dart';
 class NotificationService {
   static final _logger = const Logger('NotificationService');
 
-  NotificationService();
+  NotificationService({bool Function()? isDeliveryEnabled})
+      : _isDeliveryEnabled = isDeliveryEnabled;
+
+  /// Master-switch gate (#1221): the "Enable Notifications" setting is
+  /// injected here so every delivery path (immediate posts and OS-scheduled
+  /// alarms), not only the scheduler's per-channel checks, honors it.
+  /// Null means no gate: deliver everything (tests, early startup).
+  final bool Function()? _isDeliveryEnabled;
+
+  bool get _deliveryEnabled => _isDeliveryEnabled?.call() ?? true;
 
   @visibleForTesting
   FlutterLocalNotificationsPlugin plugin = FlutterLocalNotificationsPlugin();
@@ -178,6 +187,10 @@ class NotificationService {
     String? channelName,
   }) async {
     try {
+      if (!_deliveryEnabled) {
+        _logger.d('Notification $id suppressed: notifications disabled');
+        return Result.success(null);
+      }
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
       final androidDetails = AndroidNotificationDetails(
@@ -258,6 +271,10 @@ class NotificationService {
     tz.Location? location,
   }) async {
     try {
+      if (!_deliveryEnabled) {
+        _logger.d('Daily reminder $id suppressed: notifications disabled');
+        return Result.success(null);
+      }
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
       final androidDetails = AndroidNotificationDetails(
@@ -510,13 +527,20 @@ class NotificationService {
   /// final lead window.
   ///
   /// The derived ID (see [lessonNotificationId]) is returned so the caller
-  /// can track or cancel it later with [cancelLessonReminder].
-  Future<Result<int>> scheduleLessonReminder({
+  /// can track or cancel it later with [cancelLessonReminder]; a null
+  /// payload means the alarm was suppressed by the delivery gate (#1221).
+  Future<Result<int?>> scheduleLessonReminder({
     required String sessionId,
     required String lessonTitle,
     required DateTime startTime,
   }) async {
     try {
+      if (!_deliveryEnabled) {
+        _logger.d(
+          'Lesson reminder $sessionId suppressed: notifications disabled',
+        );
+        return Result.success(null);
+      }
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
 

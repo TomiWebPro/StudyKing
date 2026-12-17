@@ -1226,6 +1226,12 @@ class PlannerService {
       );
       return Result.failure(result.error);
     }
+    if (result.data == null) {
+      // The delivery gate suppressed the alarm (notifications disabled):
+      // do not persist reminderScheduled, or the scheduler would skip the
+      // lesson forever although no OS alarm exists (#1221).
+      return Result.success(false);
+    }
     // Re-read before writing so a concurrent prep task that linked a lesson
     // (lessonReady/lessonIds) is not overwritten by this stale snapshot.
     final currentResult = await sessionRepo.get(session.id);
