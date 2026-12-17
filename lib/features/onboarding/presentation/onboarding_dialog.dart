@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
@@ -104,12 +106,19 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              SizedBox(
-                height: 360,
-                child: PageView(
-                  controller: _pageController,
-                  onPageChanged: (page) => setState(() => _currentPage = page),
-                  children: pages,
+              // Preferred 360dp page area. Flexible lets it shrink when
+              // the viewport or text scale leaves less room, and every
+              // page scrolls internally, so short screens never overflow
+              // and the footer stays reachable (#1564).
+              Flexible(
+                child: SizedBox(
+                  height: 360,
+                  child: PageView(
+                    controller: _pageController,
+                    onPageChanged: (page) =>
+                        setState(() => _currentPage = page),
+                    children: pages,
+                  ),
                 ),
               ),
               const SizedBox(height: 16),
@@ -149,8 +158,14 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                 }),
               ),
               const SizedBox(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              // OverflowBar stacks the actions vertically when the
+              // row cannot fit (large text scale), instead of
+              // overflowing horizontally (#1564).
+              OverflowBar(
+                alignment: MainAxisAlignment.spaceBetween,
+                overflowAlignment: OverflowBarAlignment.center,
+                spacing: 8,
+                overflowSpacing: 8,
                 children: [
                   TextButton(
                     onPressed: _isSaving
@@ -173,76 +188,75 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                           )
                         : Text(l10n.skip),
                   ),
-                  Row(
-                    children: [
-                      if (_currentPage < pages.length - 1)
-                        FilledButton(
-                          onPressed: () {
-                            if (reduceMotion) {
-                              _pageController.jumpToPage(_currentPage + 1);
-                              return;
-                            }
-                            _pageController.nextPage(
-                              duration: const Duration(milliseconds: 300),
-                              curve: Curves.easeInOut,
-                            );
-                          },
-                          child: Text(l10n.next),
-                        )
-                      else
-                        FilledButton.icon(
-                          onPressed: _isSaving
-                              ? null
-                              : () async {
-                                  final completed =
-                                      await _completeOnboarding();
-                                  if (!completed || !context.mounted) return;
-                                  // The dialog route is the top route
-                                  // here; replacing it (instead of
-                                  // pushing on top) keeps the dialog
-                                  // from lingering under Dashboard.
-                                  Navigator.pushReplacementNamed(
-                                    context,
-                                    AppRoutes.dashboard,
-                                  );
-                                },
-                          icon: _isSaving
-                              ? SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: LoadingIndicator(
-                                    strokeWidth: 2,
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.onPrimary,
-                                  ),
-                                )
-                              : const Icon(Icons.rocket_launch),
-                          label: Text(
-                            _isSaving ? l10n.pleaseWait : l10n.getStarted,
-                          ),
-                        ),
-                    ],
-                  ),
+                  if (_currentPage < pages.length - 1)
+                    FilledButton(
+                      onPressed: () {
+                        if (reduceMotion) {
+                          _pageController.jumpToPage(_currentPage + 1);
+                          return;
+                        }
+                        _pageController.nextPage(
+                          duration: const Duration(milliseconds: 300),
+                          curve: Curves.easeInOut,
+                        );
+                      },
+                      child: Text(l10n.next),
+                    )
+                  else
+                    FilledButton.icon(
+                      onPressed: _isSaving
+                          ? null
+                          : () async {
+                              final completed = await _completeOnboarding();
+                              if (!completed || !context.mounted) return;
+                              // The dialog route is the top route
+                              // here; replacing it (instead of pushing
+                              // on top) keeps the dialog from lingering
+                              // under Dashboard.
+                              Navigator.pushReplacementNamed(
+                                context,
+                                AppRoutes.dashboard,
+                              );
+                            },
+                      icon: _isSaving
+                          ? SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: LoadingIndicator(
+                                strokeWidth: 2,
+                                color:
+                                    Theme.of(context).colorScheme.onPrimary,
+                              ),
+                            )
+                          : const Icon(Icons.rocket_launch),
+                      label: Text(
+                        _isSaving ? l10n.pleaseWait : l10n.getStarted,
+                      ),
+                    ),
                 ],
               ),
-              const SizedBox(height: 8),
-              Semantics(
-                button: true,
-                checked: _dontShowAgain,
-                label: l10n.dontShowAgain,
-                child: CheckboxListTile(
-                  value: _dontShowAgain,
-                  onChanged: (v) => setState(() => _dontShowAgain = v ?? false),
-                  title: Text(
-                    l10n.dontShowAgain,
-                    style: theme.textTheme.bodySmall,
+              // The opt-out belongs to the final page only, matching
+              // docs/features/onboarding.md (#2166).
+              if (_currentPage == pages.length - 1) ...[
+                const SizedBox(height: 8),
+                Semantics(
+                  button: true,
+                  checked: _dontShowAgain,
+                  label: l10n.dontShowAgain,
+                  child: CheckboxListTile(
+                    value: _dontShowAgain,
+                    onChanged: (v) =>
+                        setState(() => _dontShowAgain = v ?? false),
+                    title: Text(
+                      l10n.dontShowAgain,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
                   ),
-                  controlAffinity: ListTileControlAffinity.leading,
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
                 ),
-              ),
+              ],
             ],
           ),
         ),
@@ -291,7 +305,7 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
     final expanded = _apiKeyExpanded;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final availableHeight = constraints.maxHeight - 48;
+        final availableHeight = math.max(0.0, constraints.maxHeight - 48);
         return SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           physics: const ClampingScrollPhysics(),
@@ -333,11 +347,16 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                           color: theme.colorScheme.primary,
                         ),
                         const SizedBox(width: 4),
-                        Text(
-                          l10n.whatIsApiKey,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.primary,
-                            fontWeight: AppWeight.title,
+                        // Flexible so the label wraps instead of
+                        // overflowing at large text scales (#1564).
+                        Flexible(
+                          child: Text(
+                            l10n.whatIsApiKey,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.primary,
+                              fontWeight: AppWeight.title,
+                            ),
+                            textAlign: TextAlign.center,
                           ),
                         ),
                       ],
@@ -369,30 +388,42 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
     required String description,
     required ThemeData theme,
   }) {
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(icon, size: 80, color: theme.colorScheme.primary),
-          const SizedBox(height: 24),
-          Text(
-            title,
-            style: theme.textTheme.headlineSmall?.copyWith(
-              fontWeight: AppWeight.emphasis,
+    // Scrollable so the page survives a short viewport or large text
+    // scale; the minimum height keeps the content vertically centered
+    // when there is room (#1564).
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final availableHeight = math.max(0.0, constraints.maxHeight - 48);
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          physics: const ClampingScrollPhysics(),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: availableHeight),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 80, color: theme.colorScheme.primary),
+                const SizedBox(height: 24),
+                Text(
+                  title,
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: AppWeight.emphasis,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  description,
+                  style: theme.textTheme.bodyLarge?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
             ),
-            textAlign: TextAlign.center,
           ),
-          const SizedBox(height: 12),
-          Text(
-            description,
-            style: theme.textTheme.bodyLarge?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-            textAlign: TextAlign.center,
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

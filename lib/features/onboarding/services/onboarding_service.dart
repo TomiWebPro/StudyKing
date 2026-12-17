@@ -44,16 +44,6 @@ class OnboardingService {
     }
   }
 
-  Future<Result<bool>> isFirstLaunch() async {
-    try {
-      final completed = await _storage.getBool(onboardingKey);
-      return Result.success(!completed);
-    } catch (e) {
-      _logger.w('Failed to check first launch: $e');
-      return Result.success(true);
-    }
-  }
-
   Future<Result<void>> resetOnboarding() async {
     try {
       await _storage.setBool(onboardingKey, false);

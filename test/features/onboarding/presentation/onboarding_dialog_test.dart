@@ -39,6 +39,7 @@ Widget _buildTestApp(
   Widget widget, {
   bool reduceMotion = false,
   Locale locale = const Locale('en'),
+  double textScale = 1.0,
 }) {
   return ProviderScope(
     overrides: [
@@ -50,6 +51,12 @@ Widget _buildTestApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: locale,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: TextScaler.linear(textScale),
+        ),
+        child: child!,
+      ),
       home: Scaffold(body: widget),
       routes: {
         AppRoutes.dashboard: (_) => const Scaffold(
@@ -274,14 +281,20 @@ void main() {
       expect(find.byIcon(Icons.rocket_launch), findsOneWidget);
     });
 
-    testWidgets('shows dont-show-again checkbox', (tester) async {
+    testWidgets('dont-show-again checkbox only renders on the last page',
+        (tester) async {
       await tester.pumpWidget(_buildTestApp(const OnboardingDialog()));
+      await tester.pump();
+      expect(find.text("Don't show again"), findsNothing);
+      await navigateToLastPage(tester);
       await tester.pump();
       expect(find.text("Don't show again"), findsOneWidget);
     });
 
-    testWidgets('checkbox starts unchecked', (tester) async {
+    testWidgets('checkbox starts unchecked on the last page', (tester) async {
       await tester.pumpWidget(_buildTestApp(const OnboardingDialog()));
+      await tester.pump();
+      await navigateToLastPage(tester);
       await tester.pump();
       final checkbox = tester.widget<CheckboxListTile>(
         find.byType(CheckboxListTile),
@@ -291,6 +304,8 @@ void main() {
 
     testWidgets('checkbox toggles to checked on tap', (tester) async {
       await tester.pumpWidget(_buildTestApp(const OnboardingDialog()));
+      await tester.pump();
+      await navigateToLastPage(tester);
       await tester.pump();
       await tester.tap(find.text("Don't show again"));
       await tester.pump();
@@ -303,6 +318,8 @@ void main() {
     testWidgets('checkbox toggles back to unchecked on double tap',
         (tester) async {
       await tester.pumpWidget(_buildTestApp(const OnboardingDialog()));
+      await tester.pump();
+      await navigateToLastPage(tester);
       await tester.pump();
       await tester.tap(find.text("Don't show again"));
       await tester.pump();
@@ -528,9 +545,9 @@ void main() {
           _buildTestApp(OnboardingDialog(service: svc)),
         );
         await tester.pump();
-        await tester.tap(find.text("Don't show again"));
-        await tester.pump();
         await navigateToLastPage(tester);
+        await tester.pump();
+        await tester.tap(find.text("Don't show again"));
         await tester.pump();
         await tester.tap(find.text('Get Started'));
         await tester.pump();
@@ -799,6 +816,83 @@ void main() {
         );
       });
     });
+
+    group('small viewport (#1564)', () {
+      Future<void> pumpAt(
+        WidgetTester tester, {
+        required Size size,
+        required double textScale,
+      }) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          _buildTestApp(const OnboardingDialog(), textScale: textScale),
+        );
+        await tester.pump();
+      }
+
+      void expectOnScreen(WidgetTester tester, Finder finder) {
+        final size =
+            tester.view.physicalSize / tester.view.devicePixelRatio;
+        final rect = tester.getRect(finder);
+        expect(
+          rect.top >= 0 && rect.bottom <= size.height,
+          isTrue,
+          reason: 'Expected $finder at $rect to be inside $size',
+        );
+      }
+
+      testWidgets(
+        '320dp height at textScale 2.0 keeps every page and the footer '
+        'reachable without overflow',
+        (tester) async {
+          await pumpAt(
+            tester,
+            size: const Size(640, 320),
+            textScale: 2.0,
+          );
+
+          for (var page = 0; page < 6; page++) {
+            expect(tester.takeException(), isNull);
+            expect(find.text('Skip'), findsOneWidget);
+            expectOnScreen(tester, find.text('Skip'));
+
+            if (page < 5) {
+              expect(find.text('Next'), findsOneWidget);
+              expectOnScreen(tester, find.text('Next'));
+              await tester.tap(find.text('Next'));
+            } else {
+              expect(find.text('Get Started'), findsOneWidget);
+              expectOnScreen(tester, find.text('Get Started'));
+              expect(find.text("Don't show again"), findsOneWidget);
+              expectOnScreen(tester, find.text("Don't show again"));
+            }
+            await pumpThroughAnimation(tester);
+          }
+        },
+      );
+
+      testWidgets(
+        'page content becomes scrollable when the page area is squeezed',
+        (tester) async {
+          await pumpAt(
+            tester,
+            size: const Size(640, 320),
+            textScale: 2.0,
+          );
+
+          final scrollable = tester.state<ScrollableState>(
+            find.descendant(
+              of: find.byType(SingleChildScrollView).first,
+              matching: find.byType(Scrollable),
+            ),
+          );
+          expect(scrollable.position.maxScrollExtent, greaterThan(0));
+        },
+      );
+    });
   });
 
   group('ApiKeyBanner', () {
@@ -1038,9 +1132,9 @@ void main() {
           _buildTestApp(OnboardingDialog(service: service)),
         );
         await tester.pump();
-        await tester.tap(find.text("Don't show again"));
-        await tester.pump();
         await navigateToLastPage(tester);
+        await tester.pump();
+        await tester.tap(find.text("Don't show again"));
         await tester.pump();
         await tester.tap(find.text('Get Started'));
         await tester.pump();
@@ -1069,6 +1163,8 @@ void main() {
       await tester.pumpWidget(
         _buildTestApp(OnboardingDialog(service: service)),
       );
+      await tester.pump();
+      await navigateToLastPage(tester);
       await tester.pump();
       await tester.tap(find.text("Don't show again"));
       await tester.pump();

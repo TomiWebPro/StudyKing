@@ -34,8 +34,6 @@ void main() {
         await service.markCompleted();
         final needed = await service.isOnboardingNeeded();
         expect(needed.data, isFalse);
-        final firstLaunch = await service.isFirstLaunch();
-        expect(firstLaunch.data, isFalse);
       });
     });
 
@@ -43,19 +41,6 @@ void main() {
       test('persists dontShowAgain flag', () async {
         await service.markDontShowAgain();
         final result = await service.isOnboardingNeeded();
-        expect(result.data, isFalse);
-      });
-    });
-
-    group('isFirstLaunch', () {
-      test('returns true when no flags are set', () async {
-        final result = await service.isFirstLaunch();
-        expect(result.data, isTrue);
-      });
-
-      test('returns false after markCompleted', () async {
-        await service.markCompleted();
-        final result = await service.isFirstLaunch();
         expect(result.data, isFalse);
       });
     });
@@ -92,14 +77,6 @@ void main() {
         expect(result.data, isTrue);
       });
 
-      test('isFirstLaunch returns true when storage is empty', () async {
-        final svc = OnboardingService(
-          storage: InMemoryOnboardingStorage(),
-        );
-        final result = await svc.isFirstLaunch();
-        expect(result.data, isTrue);
-      });
-
       test('markCompleted sets key regardless of prior state', () async {
         final svc = OnboardingService(
           storage: InMemoryOnboardingStorage({
@@ -107,7 +84,7 @@ void main() {
           }),
         );
         await svc.markCompleted();
-        final result = await svc.isFirstLaunch();
+        final result = await svc.isOnboardingNeeded();
         expect(result.data, isFalse);
       });
     });

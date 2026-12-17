@@ -10,7 +10,3 @@ final onboardingNeededProvider = FutureProvider<bool>((ref) async {
   return result.data ?? true;
 });
 
-final isFirstLaunchProvider = FutureProvider<bool>((ref) async {
-  final result = await ref.read(onboardingServiceProvider).isFirstLaunch();
-  return result.data ?? true;
-});
