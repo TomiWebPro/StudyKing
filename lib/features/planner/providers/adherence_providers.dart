@@ -205,7 +205,10 @@ final todayAdherenceProvider =
       );
     }
 
-    final now = DateTime.now().dateOnly;
+    // Same injected clock as adherenceSummaryProvider above: both must
+    // agree on what "today" is so a pinned test date (or a DST boundary)
+    // resolves the plan day identically.
+    final now = ref.watch(clockProvider).now().dateOnly;
     int plannedMinutes = 0;
     int plannedQuestions = 0;
     for (final day in plan.dailyPlans) {

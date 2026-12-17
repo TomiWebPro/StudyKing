@@ -1,5 +1,6 @@
 import '../errors/result.dart';
 import '../utils/logger.dart';
+import '../utils/study_streak.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import '../utils/time_utils.dart';
@@ -143,7 +144,7 @@ class PlanAdherenceOrchestrator {
   }
 
   /// Minutes missed over the current low-adherence streak: for each day in
-  /// the streak (same calendar-day walk as
+  /// the streak (same complete-day shared walk as
   /// [PlanAdherenceRepository.getConsecutiveLowAdherenceDays]), add
   /// `max(0, planned - actual)` using that day's own target — the record's
   /// planned minutes, else the plan's per-day target for that date (0 on
@@ -170,8 +171,6 @@ class PlanAdherenceOrchestrator {
       // score is the mean adherenceScore (mirrors the repository streak).
       final plannedByDay = <DateTime, int>{};
       final actualByDay = <DateTime, int>{};
-      final scoreSumByDay = <DateTime, double>{};
-      final countByDay = <DateTime, int>{};
       for (final record in records) {
         final day = record.date.dateOnly;
         final planned = plannedByDay[day] ?? 0;
@@ -179,38 +178,32 @@ class PlanAdherenceOrchestrator {
           plannedByDay[day] = record.plannedMinutes;
         }
         actualByDay[day] = (actualByDay[day] ?? 0) + record.actualMinutes;
-        scoreSumByDay[day] = (scoreSumByDay[day] ?? 0.0) + record.adherenceScore;
-        countByDay[day] = (countByDay[day] ?? 0) + 1;
       }
 
-      var expected = DateTime.now().dateOnly;
-      if (!scoreSumByDay.containsKey(expected)) {
-        expected = DateTime(expected.year, expected.month, expected.day - 1);
-      }
+      final dayScores = meanScoreByDay(
+          records.map((r) => (date: r.date, score: r.adherenceScore)));
+      // Same complete-day walk as PlanAdherenceRepository: today is
+      // still accumulating sessions and never counts, so the missed
+      // window mirrors the streak exactly and cannot include a partial
+      // day the streak itself excluded (#2303).
+      final streakDays =
+          lowAdherenceStreakDays(dayScores, DateTime.now()).take(lowDays);
 
       var missed = 0;
-      var streak = 0;
-      while (streak < lowDays) {
-        final scoreSum = scoreSumByDay[expected];
-        if (scoreSum == null) break;
-        final dayScore = scoreSum / countByDay[expected]!;
-        if (dayScore >= 0.5) break;
-
-        final recordedPlanned = plannedByDay[expected] ?? 0;
+      for (final day in streakDays) {
+        final dayScore = dayScores[day]!;
+        final recordedPlanned = plannedByDay[day] ?? 0;
         final dayPlanned = recordedPlanned > 0
             ? recordedPlanned
-            : planTargetByDay[expected];
+            : planTargetByDay[day];
         if (dayPlanned != null) {
-          final shortfall = dayPlanned - (actualByDay[expected] ?? 0);
+          final shortfall = dayPlanned - (actualByDay[day] ?? 0);
           if (shortfall > 0) missed += shortfall;
         } else if (plan != null) {
           missed += ((1 - dayScore.clamp(0.0, 1.0)) *
                   plan.targetMinutesPerDay)
               .round();
         }
-
-        streak++;
-        expected = DateTime(expected.year, expected.month, expected.day - 1);
       }
       return missed;
     } catch (e) {
@@ -416,6 +409,21 @@ class PlanAdherenceOrchestrator {
         return Result.failure(
             initResult.error ?? 'Failed to init adherence repository');
       }
+      // Distinguish "no adherence data" from "zero adherence": the
+      // average alone is 0.0 for both, but a student with no records
+      // should get a neutral factor while a student who actually
+      // scored 0 must get the strongest cut (#2395).
+      final recordsResult =
+          await _adherenceRepository.getByStudent(studentId);
+      if (recordsResult.isFailure) {
+        _logger.w('_calculateAdjustmentFactor failed to read adherence '
+            'records', recordsResult.error);
+        return Result.failure(
+            recordsResult.error ?? 'Failed to read adherence records');
+      }
+      if ((recordsResult.data ?? const []).isEmpty) {
+        return Result.success(1.0);
+      }
       final avgResult = await _adherenceRepository.getAverageAdherence(studentId);
       if (avgResult.isFailure) {
         _logger.w('_calculateAdjustmentFactor failed to read average '
@@ -424,7 +432,8 @@ class PlanAdherenceOrchestrator {
             avgResult.error ?? 'Failed to read average adherence');
       }
       final avg = avgResult.data ?? 0.0;
-      if (avg <= 0.0) return Result.success(0.7);
+      // Monotonic in adherence: 0.0 never yields a heavier plan than
+      // 0.1 (both clamp to the 0.5 floor).
       return Result.success((avg + 0.3).clamp(0.5, 1.0));
     } catch (e) {
       _logger.w('_calculateAdjustmentFactor failed', e);

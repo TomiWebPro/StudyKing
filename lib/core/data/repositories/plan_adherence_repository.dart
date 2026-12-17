@@ -4,6 +4,7 @@ import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/study_streak.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 
@@ -84,39 +85,17 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       final metrics = metricsResult.data ?? [];
       if (metrics.isEmpty) return Result.success(0);
 
-      // Adherence records are written per finished session (several per
-      // day), so collapse to one mean score per calendar day first:
-      // three bad sessions on one day must count as a single low day.
-      final dayTotals = <DateTime, double>{};
-      final dayCounts = <DateTime, int>{};
-      for (final metric in metrics) {
-        final day = metric.date.dateOnly;
-        dayTotals[day] = (dayTotals[day] ?? 0.0) + metric.adherenceScore;
-        dayCounts[day] = (dayCounts[day] ?? 0) + 1;
-      }
-      final dayScores = <DateTime, double>{
-        for (final day in dayTotals.keys)
-          day: dayTotals[day]! / dayCounts[day]!,
-      };
-
-      // Walk back from today one calendar day at a time (construction,
-      // not Duration arithmetic, so DST days step correctly). A good
-      // day or a missing day breaks the chain, so stale records from
-      // weeks ago never surface as a current streak. If today has no
-      // record yet, yesterday's streak is still current; a latest
-      // record older than yesterday is stale and counts as 0.
-      var consecutive = 0;
-      var expected = _clock.now().dateOnly;
-      if (!dayScores.containsKey(expected)) {
-        expected = DateTime(expected.year, expected.month, expected.day - 1);
-      }
-      while (true) {
-        final score = dayScores[expected];
-        if (score == null || score >= threshold) break;
-        consecutive++;
-        expected = DateTime(expected.year, expected.month, expected.day - 1);
-      }
-      return Result.success(consecutive);
+      // Complete-day semantics live in the shared walk
+      // (core/utils/study_streak.dart): today is still accumulating
+      // sessions, so a low score today never extends the streak; a
+      // today already at/above the threshold ends it. Collapsing
+      // per-session rows to one mean score per day first keeps three
+      // bad sessions on one day counting as a single low day.
+      final dayScores = meanScoreByDay(
+          metrics.map((m) => (date: m.date, score: m.adherenceScore)));
+      final streakDays =
+          lowAdherenceStreakDays(dayScores, _clock.now(), threshold: threshold);
+      return Result.success(streakDays.length);
     } catch (e) {
       _logger.w(
           'getConsecutiveLowAdherenceDays failed for $studentId', e);
