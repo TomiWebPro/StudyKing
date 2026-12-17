@@ -6949,6 +6949,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get prepTryNow => 'Try now';
 
   @override
+  String get prepTryNowFailed =>
+      'Couldn\'t start this task — it will retry automatically';
+
+  @override
   String get tokenAllocation => 'Token allocation';
 
   @override

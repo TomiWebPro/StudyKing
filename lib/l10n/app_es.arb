@@ -8985,6 +8985,10 @@
   "@prepTryNow": {
     "description": "Button that asks the prep queue to run a deferred job immediately"
   },
+  "prepTryNowFailed": "No se pudo iniciar esta tarea; se reintentará automáticamente",
+  "@prepTryNowFailed": {
+    "description": "Snackbar shown when trying to run a queued prep job now fails unexpectedly"
+  },
   "tokenAllocation": "Distribución de tokens",
   "@tokenAllocation": {
     "description": "Section title for the prep-vs-live token allocation split"

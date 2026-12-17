@@ -7024,6 +7024,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get prepTryNow => 'Probar ahora';
 
   @override
+  String get prepTryNowFailed =>
+      'No se pudo iniciar esta tarea; se reintentará automáticamente';
+
+  @override
   String get tokenAllocation => 'Distribución de tokens';
 
   @override

@@ -11307,6 +11307,12 @@ abstract class AppLocalizations {
   /// **'Try now'**
   String get prepTryNow;
 
+  /// Snackbar shown when trying to run a queued prep job now fails unexpectedly
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t start this task — it will retry automatically'**
+  String get prepTryNowFailed;
+
   /// Section title for the prep-vs-live token allocation split
   ///
   /// In en, this message translates to:
