@@ -138,16 +138,55 @@ class LlmRetryConfig {
 class TokenBucket {
   final int _capacity;
   final Duration _refillInterval;
+
+  /// Monotonic time source: elapsed durations never go backwards, so a
+  /// wall-clock adjustment can neither stall nor burst the refill (#1825).
+  final Stopwatch _stopwatch;
+
+  /// Test hook (#1825): overrides [_stopwatch] so unit tests can drive time
+  /// deterministically. Must itself be monotonic.
+  final Duration Function()? _elapsedOverride;
+
   int _tokens;
-  DateTime _lastRefill;
+
+  /// The monotonic instant up to which refills have already been granted.
+  /// Advanced by whole intervals only, so the sub-interval remainder is
+  /// never discarded.
+  Duration _lastRefill;
 
   TokenBucket({
     required int capacity,
     required Duration refillInterval,
-  })  : _capacity = capacity,
-        _refillInterval = refillInterval,
+    @visibleForTesting Duration Function()? elapsed,
+  })  : _capacity = _validateCapacity(capacity),
+        _refillInterval = _validateRefillInterval(refillInterval),
         _tokens = capacity,
-        _lastRefill = DateTime.now();
+        _stopwatch = Stopwatch()..start(),
+        _elapsedOverride = elapsed,
+        _lastRefill = Duration.zero;
+
+  /// Configuration validation (#1950): a zero capacity can never grant a
+  /// token and a sub-millisecond interval used to divide by zero, so both
+  /// fail at construction instead of at the first throttled call.
+  static int _validateCapacity(int capacity) {
+    if (capacity < 1) {
+      throw ArgumentError.value(capacity, 'capacity', 'must be at least 1');
+    }
+    return capacity;
+  }
+
+  static Duration _validateRefillInterval(Duration refillInterval) {
+    if (refillInterval < const Duration(milliseconds: 1)) {
+      throw ArgumentError.value(
+        refillInterval,
+        'refillInterval',
+        'must be at least 1ms',
+      );
+    }
+    return refillInterval;
+  }
+
+  Duration get _elapsed => _elapsedOverride?.call() ?? _stopwatch.elapsed;
 
   bool tryConsume(int count) {
     _refill();
@@ -159,11 +198,15 @@ class TokenBucket {
   }
 
   void _refill() {
-    final elapsed = DateTime.now().difference(_lastRefill);
-    final tokensToAdd = elapsed.inMilliseconds ~/ _refillInterval.inMilliseconds;
+    final elapsed = _elapsed - _lastRefill;
+    final tokensToAdd =
+        elapsed.inMicroseconds ~/ _refillInterval.inMicroseconds;
     if (tokensToAdd > 0) {
       _tokens = (_tokens + tokensToAdd).clamp(0, _capacity);
-      _lastRefill = DateTime.now();
+      // Keep the remainder: advance by exactly the granted intervals rather
+      // than to "now", so polling more often than the interval never lowers
+      // the sustained rate (#1825).
+      _lastRefill += _refillInterval * tokensToAdd;
     }
   }
 }
@@ -266,10 +309,24 @@ class LlmService {
   @visibleForTesting
   static TokenBucket? debugBucketFor(String id) => _userBuckets[id];
 
-  /// Returns true if the last throttle call had to wait (i.e., it was active)
-  bool _lastThrottleWasActive = false;
+  /// Latched "a throttle call had to wait" indicator (#1949).
+  ///
+  /// [LlmService] is shared by concurrent callers (tutor, mentor,
+  /// background), so a single mutable "last call" flag was overwritten by
+  /// whichever call finished last: a concurrent unthrottled call could erase
+  /// the evidence that a sibling call waited on the bucket. The latch is only
+  /// ever raised by [_throttle] and is consumed by [wasThrottleActive], so a
+  /// reader after the turn still observes a throttle that happened anywhere
+  /// in it, while later turns start clean.
+  bool _throttleObserved = false;
 
-  bool get wasThrottleActive => _lastThrottleWasActive;
+  /// Returns true if any throttle call since the last read had to wait, then
+  /// clears the latch.
+  bool get wasThrottleActive {
+    final observed = _throttleObserved;
+    _throttleObserved = false;
+    return observed;
+  }
 
   LlmService({
     required this.config,
@@ -285,8 +342,11 @@ class LlmService {
        _usageMeter = usageMeter,
        _cache = cache,
        _retryConfig = retryConfig ?? const LlmRetryConfig(),
-       _bucketCapacity = rateLimitCapacity,
-       _bucketRefillInterval = rateLimitRefill;
+       // Validate eagerly (#1950): impossible bucket sizing must fail at
+       // construction, not on the first throttled call.
+       _bucketCapacity = TokenBucket._validateCapacity(rateLimitCapacity),
+       _bucketRefillInterval =
+           TokenBucket._validateRefillInterval(rateLimitRefill);
 
   bool _disposed = false;
 
@@ -345,18 +405,20 @@ class LlmService {
   }
 
   /// Enforce minimum interval between calls (B3) using token-bucket per-user
-  Future<void> _throttle() async {
+  /// Returns whether this call had to wait (#1949).
+  Future<bool> _throttle() async {
     final now = _callClock.elapsed;
     final startAt = now >= _nextCallAt ? now : _nextCallAt;
     _nextCallAt = startAt + _minCallInterval;
-    _lastThrottleWasActive = startAt > now;
-    if (_lastThrottleWasActive) {
+    var throttled = startAt > now;
+    if (throttled) {
+      _throttleObserved = true;
       await Future<void>.delayed(startAt - now);
     }
     // Per-user token bucket: wait until a token is available instead of
     // proceeding unthrottled after a fixed delay. Fails loudly after
     // [_bucketMaxWait] rather than silently ignoring the limit (#386).
-    if (_studentId.isEmpty) return;
+    if (_studentId.isEmpty) return throttled;
     final bucket = _ensureBucket(_studentId);
     final waitStart = DateTime.now();
     while (!bucket.tryConsume(1)) {
@@ -367,9 +429,11 @@ class LlmService {
           'please wait a moment and try again.',
         );
       }
-      _lastThrottleWasActive = true;
+      throttled = true;
+      _throttleObserved = true;
       await Future.delayed(_bucketPollInterval);
     }
+    return throttled;
   }
 
   /// Classifies whether an error string represents a transient error that is
@@ -1483,15 +1547,11 @@ class LlmService {
         // success, so the partial text is never cached as the answer.
         throw const _ProviderHttpError(502, 'Stream ended before completion');
       }
-      int inputTokens;
-      int outputTokens;
-      if (lastUsage != null) {
-        inputTokens = lastUsage['prompt_tokens'] as int? ?? 0;
-        outputTokens = lastUsage['completion_tokens'] as int? ?? 0;
-      } else {
-        inputTokens = _estimateInputTokens(message, systemPrompt);
-        outputTokens = fullContent.length ~/ 4;
-      }
+      final (inputTokens, outputTokens) = _usageTokens(
+        lastUsage,
+        estimatedInput: _estimateInputTokens(message, systemPrompt),
+        estimatedOutput: fullContent.length ~/ 4,
+      );
       _recordCompletion(
         taskId: taskId,
         feature: feature,
@@ -1754,16 +1814,13 @@ class LlmService {
         // success, so the partial text is never cached as the answer.
         throw const _ProviderHttpError(502, 'Stream ended before completion');
       }
-      int inputTokens;
-      int outputTokens;
-      if (lastUsage != null) {
-        inputTokens = lastUsage['prompt_tokens'] as int? ?? 0;
-        outputTokens = lastUsage['completion_tokens'] as int? ?? 0;
-      } else {
-        inputTokens =
-            promptEvalCount ?? _estimateInputTokens(message, systemPrompt);
-        outputTokens = evalCount ?? fullContent.length ~/ 4;
-      }
+      final (inputTokens, outputTokens) = _usageTokens(
+        lastUsage,
+        estimatedInput: _estimateInputTokens(message, systemPrompt),
+        estimatedOutput: fullContent.length ~/ 4,
+        promptEvalCount: promptEvalCount,
+        evalCount: evalCount,
+      );
       _recordCompletion(
         taskId: taskId,
         feature: feature,
@@ -2017,15 +2074,11 @@ class LlmService {
         // success, so the partial text is never cached as the answer.
         throw const _ProviderHttpError(502, 'Stream ended before completion');
       }
-      int inputTokens;
-      int outputTokens;
-      if (lastUsage != null) {
-        inputTokens = lastUsage['prompt_tokens'] as int? ?? 0;
-        outputTokens = lastUsage['completion_tokens'] as int? ?? 0;
-      } else {
-        inputTokens = _estimateInputTokens(message, systemPrompt);
-        outputTokens = fullContent.length ~/ 4;
-      }
+      final (inputTokens, outputTokens) = _usageTokens(
+        lastUsage,
+        estimatedInput: _estimateInputTokens(message, systemPrompt),
+        estimatedOutput: fullContent.length ~/ 4,
+      );
       _recordCompletion(
         taskId: taskId,
         feature: feature,
@@ -2079,6 +2132,29 @@ class LlmService {
     return (systemPrompt.length + message.length) ~/ 4;
   }
 
+  /// Resolves input/output token counts from an optional provider usage map
+  /// (#1686).
+  ///
+  /// A usage map that carries only some fields (e.g. just `total_tokens`) must
+  /// not zero the missing ones: each field falls back independently to the
+  /// provider-specific count or the local estimate, the same way the failure
+  /// path in [_recordStreamFailure] already does. A `null` map behaves like
+  /// an absent one.
+  (int, int) _usageTokens(
+    Map<String, dynamic>? usage, {
+    required int estimatedInput,
+    required int estimatedOutput,
+    int? promptEvalCount,
+    int? evalCount,
+  }) {
+    final inputTokens =
+        (usage?['prompt_tokens'] as int?) ?? promptEvalCount ?? estimatedInput;
+    final outputTokens = (usage?['completion_tokens'] as int?) ??
+        evalCount ??
+        estimatedOutput;
+    return (inputTokens, outputTokens);
+  }
+
   void _trackUsage(
     Map<String, dynamic> responseData,
     String modelId,
@@ -2091,33 +2167,25 @@ class LlmService {
     required String content,
   }) {
     final usage = responseData['usage'] as Map<String, dynamic>?;
-    if (usage != null) {
-      final inputTokens = usage['prompt_tokens'] as int? ?? 0;
-      final outputTokens = usage['completion_tokens'] as int? ?? 0;
-      // _recordCompletion now invokes onTokenUsage internally, so we no
-      // longer call config.onTokenUsage here — that would double-count on the
-      // non-streaming OpenRouter/OpenAI paths.
-      _recordCompletion(
-        taskId: taskId,
-        feature: feature,
-        modelId: modelId,
-        inputTokens: inputTokens,
-        outputTokens: outputTokens,
-        taskType: taskType,
-        sessionId: sessionId,
-      );
-    } else {
-      // No usage block: estimate instead of completing the task with 0/0
-      // tokens so usage-less replies are still metered (#389).
-      _recordCompletion(
-        taskId: taskId,
-        feature: feature,
-        modelId: modelId,
-        inputTokens: _estimateInputTokens(message, systemPrompt),
-        outputTokens: content.length ~/ 4,
-        taskType: taskType,
-        sessionId: sessionId,
-      );
-    }
+    final (inputTokens, outputTokens) = _usageTokens(
+      usage,
+      estimatedInput: _estimateInputTokens(message, systemPrompt),
+      // No usage block (or missing completion_tokens): estimate instead of
+      // completing the task with 0/0 tokens so usage-less replies are still
+      // metered (#389, #1686).
+      estimatedOutput: content.length ~/ 4,
+    );
+    // _recordCompletion now invokes onTokenUsage internally, so we no
+    // longer call config.onTokenUsage here — that would double-count on the
+    // non-streaming OpenRouter/OpenAI paths.
+    _recordCompletion(
+      taskId: taskId,
+      feature: feature,
+      modelId: modelId,
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
+      taskType: taskType,
+      sessionId: sessionId,
+    );
   }
 }
