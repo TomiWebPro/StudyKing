@@ -94,6 +94,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   static final Logger _logger = const Logger('SettingsScreen');
   final TextEditingController _modelSearchController = TextEditingController();
 
+  /// True while an import/restore is running: the import tile is disabled
+  /// and a second entry is rejected so two restores cannot interleave
+  /// (#2391).
+  bool _importInProgress = false;
+
   @override
   bool get wantKeepAlive => true;
 
@@ -484,7 +489,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     _tile(l10n.exportBackup, l10n.exportAllDataDescription,
                         Icons.backup, _exportBackup),
                     _tile(l10n.importBackup, l10n.importFromFileDescription,
-                        Icons.restore_page, _importBackup),
+                        Icons.restore_page, _importInProgress ? null : _importBackup),
                     _tile(l10n.autoBackup, l10n.autoBackupDescription,
                         Icons.schedule, () => _showAutoBackupDialog()),
                   ],
@@ -563,7 +568,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         ],
       );
 
-  Widget _tile(String title, String subtitle, IconData icon, VoidCallback onTap) {
+  Widget _tile(String title, String subtitle, IconData icon, VoidCallback? onTap) {
     return ListTile(
       leading: Icon(icon),
       title: Text(title),
@@ -1439,6 +1444,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   Future<void> _importBackup() async {
+    if (_importInProgress) return;
+    setState(() => _importInProgress = true);
+    try {
+      await _runImportBackup();
+    } finally {
+      if (mounted) setState(() => _importInProgress = false);
+    }
+  }
+
+  Future<void> _runImportBackup() async {
     final l10n = AppLocalizations.of(context)!;
     try {
       final pickResult = await FilePicker.pickFiles(
@@ -1497,9 +1512,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       }
 
       final data = result.data!
-        ..removeWhere((name, _) =>
-            !HiveBoxNames.allBackupBoxes.contains(name) ||
-            !Hive.isBoxOpen(name));
+        ..removeWhere((name, _) {
+          // Legacy identity boxes from pre-split backups stay in the list so
+          // the dialog can show them deselected; applyRestore skips them and
+          // the device student id stays authoritative (#2358).
+          if (DataBackupService.legacyBackupBoxes.contains(name)) return false;
+          return !HiveBoxNames.allBackupBoxes.contains(name) ||
+              !Hive.isBoxOpen(name);
+        });
       if (!mounted) return;
       if (data.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -1558,8 +1578,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
         }
         if (backupStudentId != null) break;
       }
-      final currentStudentId = ref.read(studentIdServiceProvider).getStudentId().data ?? '';
-      final idMismatch = backupStudentId != null && backupStudentId != currentStudentId;
+      final studentIdResult = ref.read(studentIdServiceProvider).getStudentId();
+      if (studentIdResult.isFailure) {
+        // A failed read must never degrade to '' : the import would relabel
+        // every record (and the remap keys) under an empty student (#2390).
+        _logger.w(
+          'Could not read the current student id; aborting the import',
+          studentIdResult.error,
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                l10n.importFailedWithError(
+                  studentIdResult.error ?? l10n.somethingWentWrong,
+                ),
+              ),
+            ),
+          );
+        }
+        return;
+      }
+      final currentStudentId = studentIdResult.data ?? '';
+      if (backupStudentId != null && currentStudentId.isEmpty) {
+        _logger.w('Current student id is empty; skipping the student-id remap');
+      }
+      final idMismatch = backupStudentId != null &&
+          currentStudentId.isNotEmpty &&
+          backupStudentId != currentStudentId;
 
       // Storage keys derived from the previous student id (availability and
       // plan-context entries, agent-memory keys). Passed to applyRestore so
@@ -1685,7 +1731,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   Future<Set<String>?> _showSelectiveRestoreDialog(
       AppLocalizations l10n, Map<String, List<Map<String, dynamic>>> data) async {
     final allKeys = data.keys.toList();
-    final selected = Set<String>.from(allKeys);
+    // Legacy identity boxes only restore as no-ops: deselect them so the
+    // default selection is a real restore (#2358).
+    final selected = Set<String>.from(
+      allKeys.where((key) => !DataBackupService.legacyBackupBoxes.contains(key)),
+    );
 
     return showDialog<Set<String>>(
       context: context,

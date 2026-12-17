@@ -98,6 +98,21 @@ class DataBackupService {
   /// legacy backups, where the settings payload has no [backupRecordTypeKey].
   static const _settingsBoxSentinels = {'themeMode', 'fontSize', 'apiBaseUrl'};
 
+  /// Boxes that older backup files still contain but that are no longer part
+  /// of [HiveBoxNames.allBackupBoxes] since the identity split: restoring
+  /// them could overwrite the device student id or the schema version.
+  /// [applyRestore] skips them as no-ops so a pre-split backup restores
+  /// instead of aborting (#2358).
+  static const Set<String> legacyBackupBoxes = {
+    HiveBoxNames.studentId,
+    HiveBoxNames.dbVersion,
+  };
+
+  /// True while an [applyRestore] is running. Two overlapping restores
+  /// snapshot and delete each other's records, so the second call is
+  /// rejected instead (#2391).
+  bool _restoreInProgress = false;
+
   /// Collects data from all open Hive boxes into a map of box name → records.
   Map<String, List<Map<String, dynamic>>> collectAllBoxData() {
     final data = <String, List<Map<String, dynamic>>>{};
@@ -188,10 +203,45 @@ class DataBackupService {
     required Object? Function(String, Map<String, dynamic>) deserialize,
     ({String previousId, String currentId})? studentIdRemap,
   }) async {
+    if (_restoreInProgress) {
+      _logger.w('Rejected overlapping restore: another one is still running');
+      return Result.failure('Restore already in progress');
+    }
+    _restoreInProgress = true;
+    try {
+      return await _applyRestoreUnlocked(
+        data,
+        merge: merge,
+        deserialize: deserialize,
+        studentIdRemap: studentIdRemap,
+      );
+    } finally {
+      _restoreInProgress = false;
+    }
+  }
+
+  Future<Result<RestoreOutcome>> _applyRestoreUnlocked(
+    Map<String, List<Map<String, dynamic>>> data, {
+    required bool merge,
+    required Object? Function(String, Map<String, dynamic>) deserialize,
+    ({String previousId, String currentId})? studentIdRemap,
+  }) async {
     final writes = <_RestoreWrite>[];
     var skippedRecords = 0;
     try {
       for (final entry in data.entries) {
+        if (legacyBackupBoxes.contains(entry.key)) {
+          // Pre-identity-split backups still carry these boxes. Restoring
+          // them could overwrite the device identity or schema version, so
+          // they are skipped as no-ops instead of aborting the whole restore
+          // (#2358).
+          _logger.i(
+            'Skipping legacy backup box ${entry.key}: '
+            'the device identity and schema version stay authoritative',
+          );
+          skippedRecords += entry.value.length;
+          continue;
+        }
         if (!HiveBoxNames.allBackupBoxes.contains(entry.key) ||
             !Hive.isBoxOpen(entry.key)) {
           return Result.failure('Unsupported backup box: ${entry.key}');
@@ -847,7 +897,8 @@ class RestoreOutcome {
   /// Records actually written to storage.
   final int appliedRecords;
 
-  /// Records left untouched because merge mode already had their key.
+  /// Records left untouched: merge mode already had their key, they had no
+  /// restorable key, or they belonged to a legacy identity box (#2358).
   final int skippedRecords;
 
   /// True when merge mode left every record untouched: nothing was written
