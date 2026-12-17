@@ -124,6 +124,14 @@ class _FakeDataBackupService extends DataBackupService {
     if (shouldFail) return Result.failure('Simulated clear study data error');
     return Result.success(null);
   }
+
+  bool clearStorageKeyCalled = false;
+
+  @override
+  Future<Result<void>> clearStorageKey() async {
+    clearStorageKeyCalled = true;
+    return Result.success(null);
+  }
 }
 
 /// Hand-written fake for the secure-storage purge step of delete-account (#763).
@@ -828,6 +836,8 @@ void main() {
 
         // Every promised purge step ran, not just the profile clear.
         expect(_fakeBackupService.clearStudyDataCalled, isTrue);
+        expect(_fakeBackupService.clearStorageKeyCalled, isTrue,
+            reason: 'the Hive data key is deleted with the account (#1184)');
         expect(_fakeSecureApiKeyService.clearAllCalled, isTrue);
         expect(fakeRepo.clearSettingsCalled, isTrue);
         final profileResult = await fakeRepo.getProfileData();
