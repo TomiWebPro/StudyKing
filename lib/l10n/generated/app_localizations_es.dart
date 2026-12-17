@@ -4268,6 +4268,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get dismissAllMissed => 'Descartar todas las perdidas';
 
   @override
+  String get dismissAllMissedConfirm =>
+      '¿Descartar todas las lecciones perdidas? Se marcarán como canceladas y no se puede deshacer.';
+
+  @override
   String missedLessonsCount(int count) {
     return 'Lecciones Perdidas ($count)';
   }

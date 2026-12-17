@@ -7016,6 +7016,12 @@ abstract class AppLocalizations {
   /// **'Dismiss All Missed'**
   String get dismissAllMissed;
 
+  /// Confirmation message before dismissing all missed lessons
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss all missed lessons? They will be marked as cancelled and this cannot be undone.'**
+  String get dismissAllMissedConfirm;
+
   /// Section header for missed lessons with count
   ///
   /// In en, this message translates to:
