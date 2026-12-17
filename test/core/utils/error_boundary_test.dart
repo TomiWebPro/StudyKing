@@ -101,6 +101,62 @@ void main() {
         ErrorWidget.builder = prevBuilder;
       }
     });
+
+    testWidgets(
+        'fallback persists across unrelated parent rebuilds (#1627)',
+        (tester) async {
+      final prevBuilder = ErrorWidget.builder;
+      ErrorWidget.builder = AppErrorWidgetBuilder.build;
+      try {
+        var throwingBuilds = 0;
+        late StateSetter rebuildParent;
+        await tester.pumpWidget(MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                rebuildParent = setState;
+                return Column(
+                  children: [
+                    const Text('Parent content'),
+                    Expanded(
+                      child: ErrorBoundary(
+                        child: Builder(
+                          builder: (_) {
+                            throwingBuilds++;
+                            throw Exception('boom');
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNotNull);
+        expect(find.text('Something went wrong'), findsOneWidget);
+        final buildsAfterError = throwingBuilds;
+
+        // A parent rebuild hands the boundary a brand-new child instance
+        // (Widget does not override ==).
+        rebuildParent(() {});
+        await tester.pumpAndSettle();
+
+        // The caught error is only cleared by the explicit retry: the
+        // fallback stays visible and the throwing subtree is not rebuilt.
+        expect(find.text('Something went wrong'), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
+        expect(throwingBuilds, buildsAfterError);
+        expect(tester.takeException(), isNull);
+      } finally {
+        ErrorWidget.builder = prevBuilder;
+      }
+    });
   });
 
   group('AppErrorWidgetBuilder', () {

@@ -2264,6 +2264,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get suggestedPromptMath => 'Ayuda con problemas de matemáticas';
 
   @override
+  String get quickGuideReplyNotSaved =>
+      'La respuesta no se pudo guardar en la memoria de la conversación, por lo que podría faltar cuando vuelva a abrir la aplicación.';
+
+  @override
   String get quickGuideHelpContent =>
       'Guía Rápida es su asistente de estudio con IA. Puede:\n\n• Hacer preguntas sobre cualquier materia\n• Solicitar explicaciones de conceptos\n• Obtener ayuda con problemas de práctica\n\n¡Solo escriba su pregunta y presione enviar!';
 
