@@ -40,6 +40,22 @@ class _BrokenTool extends AgentTool {
   }
 }
 
+/// Tool whose result cannot be JSON-encoded (`double.nan`), exercising the
+/// per-call encode fallback from #1925.
+class _NonEncodableResultTool extends AgentTool {
+  @override
+  String get name => 'nonEncodable';
+  @override
+  String get description => 'Returns a result JSON cannot encode';
+  @override
+  Map<String, dynamic> get parameters => {};
+
+  @override
+  Future<dynamic> execute(Map<String, dynamic> args) async {
+    return {'x': double.nan};
+  }
+}
+
 /// Hand-written fake that scripts LLM replies and records the
 /// conversation history and current message seen on each call.
 class _FakeLlmService extends LlmService {
@@ -483,6 +499,70 @@ void main() {
       final toolResultMessage = fakeLlm.messageCalls[1];
       expect(toolResultMessage, startsWith('Tool result for broken:'));
       expect(toolResultMessage, contains('error'));
+    });
+  });
+
+  group('non-encodable tool result (#1925)', () {
+    test('run: stringifies the result and continues the turn', () async {
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: nonEncodable\nARGUMENTS: {}',
+        'Done.',
+      ]);
+      final registry = ToolRegistry()..register(_NonEncodableResultTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Compute the average',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      // The turn must not end in an error: the model still gets a second turn.
+      expect(response.error, isNull);
+      expect(response.content, 'Done.');
+      expect(response.toolCalls, hasLength(1));
+      expect(response.toolCalls.first.result, contains('NaN'));
+
+      // The observation is the stringified fallback, not a dropped turn.
+      expect(fakeLlm.messageCalls, hasLength(2));
+      expect(fakeLlm.messageCalls[1], startsWith('Tool result for nonEncodable:'));
+      expect(fakeLlm.messageCalls[1], contains('NaN'));
+    });
+
+    test('runStream: stringifies the result and continues the turn', () async {
+      final fakeLlm = _StreamingFakeLlmService([
+        'TOOL_CALL: nonEncodable\nARGUMENTS: {}',
+        'Done.',
+      ]);
+      final registry = ToolRegistry()..register(_NonEncodableResultTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final seen = <AgentToolCall>[];
+      final chunks = await loop.runStream(
+        userMessage: 'Compute the average',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          seen.add(call);
+        },
+      ).toList();
+
+      expect(chunks.join(), isNot(contains('An error occurred')));
+      expect(chunks.join(), contains('Done.'));
+      expect(seen, hasLength(1));
+      expect(seen.first.result, contains('NaN'));
+
+      expect(fakeLlm.messageCalls, hasLength(2));
+      expect(fakeLlm.messageCalls[1], startsWith('Tool result for nonEncodable:'));
+      expect(fakeLlm.messageCalls[1], contains('NaN'));
     });
   });
 
