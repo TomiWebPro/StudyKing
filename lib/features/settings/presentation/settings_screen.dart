@@ -72,6 +72,7 @@ import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/features/settings/services/auto_backup_settings.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/learning_preference_model.dart';
 import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
@@ -869,9 +870,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
     try {
       final box = Hive.box(HiveBoxNames.settings);
-      final current = box.get('autoBackupIntervalDays', defaultValue: 0) as int;
-      final lastBackupStr = box.get('lastAutoBackupDate', defaultValue: '') as String;
-      final lastBackupPath = box.get('lastAutoBackupPath', defaultValue: '') as String;
+      // Malformed persisted values (a double interval, a non-ISO date, a
+      // path from another device) must neither crash this dialog nor
+      // silently disable auto-backup (#1488).
+      final current = AutoBackupSettings.intervalDays(box);
+      final lastBackupDate = AutoBackupSettings.lastBackupDate(box);
+      final lastBackupPath = AutoBackupSettings.lastBackupPath(box);
 
       showModalBottomSheet(
         context: context,
@@ -889,28 +893,44 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
               ),
             ),
             const Divider(),
-            if (lastBackupStr.isNotEmpty)
+            if (lastBackupDate != null)
               Padding(
                 padding: const EdgeInsetsDirectional.only(start: 16, top: 8, end: 16, bottom: 8),
                 child: Text(
-                  '${l10n.lastBackup}: ${DateFormat.yMd(l10n.localeName).format(DateTime.parse(lastBackupStr))}',
+                  '${l10n.lastBackup}: ${DateFormat.yMd(l10n.localeName).format(lastBackupDate)}',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
               ),
-            if (lastBackupPath.isNotEmpty)
+            if (lastBackupPath != null)
               Padding(
                 padding: const EdgeInsetsDirectional.only(start: 16, top: 0, end: 16, bottom: 8),
                 child: TextButton.icon(
                   onPressed: () async {
+                    final messenger = ScaffoldMessenger.of(ctx);
+                    final failureText = l10n.somethingWentWrong;
+                    final lastBackupFile = XFile(lastBackupPath);
+                    final dateLabel = lastBackupDate != null
+                        ? DateFormat.yMd(l10n.localeName).format(lastBackupDate)
+                        : lastBackupFile.name;
                     Navigator.pop(ctx);
-                    await SharePlus.instance.share(
-                      ShareParams(
-                        files: [XFile(lastBackupPath)],
-                        text: l10n.backupShareText(lastBackupStr.substring(0, 10)),
-                      ),
-                    );
+                    try {
+                      // XFile has no exists(); length() throws when the
+                      // file is missing so the share is not attempted.
+                      await lastBackupFile.length();
+                      await SharePlus.instance.share(
+                        ShareParams(
+                          files: [lastBackupFile],
+                          text: l10n.backupShareText(dateLabel),
+                        ),
+                      );
+                    } catch (e) {
+                      _logger.w('Failed to share last backup', e);
+                      messenger.showSnackBar(
+                        SnackBar(content: Text(failureText)),
+                      );
+                    }
                   },
                   icon: const Icon(Icons.share, size: 16),
                   label: Text(l10n.shareLastBackup, style: Theme.of(context).textTheme.bodySmall),

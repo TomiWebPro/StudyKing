@@ -111,6 +111,23 @@ class DataBackupService {
   /// legacy backups, where the settings payload has no [backupRecordTypeKey].
   static const _settingsBoxSentinels = {'themeMode', 'fontSize', 'apiBaseUrl'};
 
+  /// Number of generations kept for the default backup slot by
+  /// [exportAllData]: the newest `studyking_backup.skbak` plus
+  /// `studyking_backup.1.skbak` and `studyking_backup.2.skbak`.
+  ///
+  /// The previous backup is shifted into the generation slots before the
+  /// new file replaces the slot, so a backup made from an already corrupted
+  /// database cannot destroy the last known-good copy (#1487).
+  static const int backupRetentionCount = 3;
+
+  /// Boxes whose String records are JSON documents embedding the owning
+  /// student id. A cross-student restore must rewrite the id inside the
+  /// value too, not just the storage key (#1600).
+  static const _jsonStudentIdBoxes = {
+    HiveBoxNames.focusSessions,
+    HiveBoxNames.sessions,
+  };
+
   /// Collects data from all open Hive boxes.
   ///
   /// Boxes that are not open are reported in [BackupSnapshot.skippedBoxes]
@@ -203,6 +220,9 @@ class DataBackupService {
   /// or `\` (see [AgentMemoryKeySchema]). Without the remap those records
   /// would restore
   /// under the old key and become invisible to the current student.
+  /// JSON-encoded String values in `focusSessions` and the legacy `sessions`
+  /// box also have their embedded `studentId` rewritten, since for those the
+  /// id lives inside the value instead of the key.
   ///
   /// The write phase is atomic: every touched box is snapshotted first, and
   /// if any write or stale-record deletion throws, all touched boxes are
@@ -278,7 +298,11 @@ class DataBackupService {
           Object? value;
           try {
             value = record.containsKey('_backupValue')
-                ? _decodeBackupValue(record)
+                ? _decodeBackupValue(
+                    record,
+                    boxName: entry.key,
+                    studentIdRemap: studentIdRemap,
+                  )
                 : deserialize(entry.key, record);
           } catch (e, stackTrace) {
             if (merge) {
@@ -571,6 +595,10 @@ class DataBackupService {
         } else {
           await stagingFile.writeAsString(json, flush: true);
         }
+        // The default slot is shared by every automatic backup: shift the
+        // existing file into a generation slot first so the new payload only
+        // ever replaces a copy that is still restorable alongside it (#1487).
+        if (filename == null) await _rotateBackupGenerations(file);
         await stagingFile.rename(file.path);
       } finally {
         try {
@@ -589,6 +617,34 @@ class DataBackupService {
       _logger.w('Failed to export backup', e);
       return Result.failure(e.toString());
     }
+  }
+
+  /// File holding generation [generation] of the backup at [newest], where
+  /// generation 1 is one backup older than the newest.
+  static File _generationFile(File newest, int generation) {
+    final extension = path.extension(newest.path);
+    final base = path.basenameWithoutExtension(newest.path);
+    return File(path.join(newest.parent.path, '$base.$generation$extension'));
+  }
+
+  /// Shifts the existing backup into the generation slots so
+  /// [backupRetentionCount] restorable copies are kept in total.
+  ///
+  /// Runs before the new backup replaces [newest]. A failure here aborts the
+  /// export rather than overwriting the last known-good copy (#1487).
+  static Future<void> _rotateBackupGenerations(File newest) async {
+    if (!await newest.exists()) return;
+    final oldest = _generationFile(newest, backupRetentionCount - 1);
+    if (await oldest.exists()) await oldest.delete();
+    for (var generation = backupRetentionCount - 2;
+        generation >= 1;
+        generation--) {
+      final source = _generationFile(newest, generation);
+      if (await source.exists()) {
+        await source.rename(_generationFile(newest, generation + 1).path);
+      }
+    }
+    await newest.rename(_generationFile(newest, 1).path);
   }
 
   /// Runs [share] for the backup at [filePath] and, only after the share
@@ -809,12 +865,47 @@ class DataBackupService {
     }
   }
 
-  static Object? _decodeBackupValue(Map<String, dynamic> record) {
+  static Object? _decodeBackupValue(
+    Map<String, dynamic> record, {
+    String? boxName,
+    ({String previousId, String currentId})? studentIdRemap,
+  }) {
     final value = record['_backupValue'];
     if (record['_backupValueType'] == 'DateTime' && value is String) {
       return DateTime.tryParse(value) ?? value;
     }
+    if (studentIdRemap != null &&
+        boxName != null &&
+        value is String &&
+        _jsonStudentIdBoxes.contains(boxName)) {
+      return _remapEmbeddedStudentId(value, studentIdRemap) ?? value;
+    }
     return value;
+  }
+
+  /// Rewrites the `studentId` embedded in a JSON-encoded box value (focus
+  /// sessions and legacy session rows are stored as JSON strings, not as
+  /// records with a top-level `studentId` field).
+  ///
+  /// Returns null when the value is not a JSON object, has no string
+  /// `studentId`, or belongs to another student, so the caller keeps the
+  /// original string untouched.
+  static String? _remapEmbeddedStudentId(
+    String jsonValue,
+    ({String previousId, String currentId}) remap,
+  ) {
+    final (:previousId, :currentId) = remap;
+    if (previousId == currentId) return null;
+    try {
+      final decoded = jsonDecode(jsonValue);
+      if (decoded is! Map<String, dynamic>) return null;
+      if (decoded['studentId'] != previousId) return null;
+      decoded['studentId'] = currentId;
+      return jsonEncode(decoded);
+    } on FormatException catch (e) {
+      _logger.w('Could not remap embedded student id in backup value', e);
+      return null;
+    }
   }
 
   /// Decodes one settings-box backup record. Only the record tagged
