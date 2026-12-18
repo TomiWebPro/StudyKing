@@ -194,6 +194,40 @@ void main() {
       expect(result.error, 'simulated getAll failure');
     });
 
+    test('getBySession breaks generatedAt ties by id deterministically',
+        () async {
+      final sameTime = DateTime(2026, 1, 1);
+      await repo.saveRecap(
+          makeRecap(id: 'a', sessionId: 'sess-T', generatedAt: sameTime));
+      await repo.saveRecap(
+          makeRecap(id: 'b', sessionId: 'sess-T', generatedAt: sameTime));
+
+      final result = await repo.getBySession('sess-T');
+
+      expect(result.data?.id, 'b');
+    });
+
+    test('getByLesson propagates getAll failures', () async {
+      repo.failOnGetAll = true;
+      final result = await repo.getByLesson('L-X');
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'simulated getAll failure');
+    });
+
+    test('deleteForSession propagates getAll failures', () async {
+      repo.failOnGetAll = true;
+      final result = await repo.deleteForSession('sess-X');
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'simulated getAll failure');
+    });
+
+    test('getStudentRecaps propagates getAll failures', () async {
+      repo.failOnGetAll = true;
+      final result = await repo.getStudentRecaps('student-1');
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'simulated getAll failure');
+    });
+
     test('getBySession logs a warning instead of silently returning empty',
         () async {
       final logs = <String>[];

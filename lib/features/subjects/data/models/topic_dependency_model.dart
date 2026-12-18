@@ -95,16 +95,23 @@ class TopicDependency extends HiveObject {
     'sortOrder': sortOrder,
   };
 
+  /// Coerces a JSON weight map to doubles: restored legacy records carry
+  /// ints (`{'t0': 1}`), which a `Map<String, double>` cast rejects (#804).
+  static Map<String, double> _weightsFromJson(Map<dynamic, dynamic> raw) {
+    final weights = <String, double>{};
+    for (final entry in raw.entries) {
+      weights[entry.key.toString()] = (entry.value as num).toDouble();
+    }
+    return weights;
+  }
+
   factory TopicDependency.fromJson(Map<String, dynamic> json) => TopicDependency(
     topicId: json['topicId'] as String? ?? '',
     prerequisites: List<String>.from(json['prerequisites'] ?? []),
     downstreamTopics: List<String>.from(json['downstreamTopics'] ?? []),
     syllabusWeight: (json['syllabusWeight'] ?? 1.0).toDouble(),
     dependencyWeights: json['dependencyWeights'] != null
-        ? (json['dependencyWeights'] as Map<dynamic, dynamic>).map(
-            (key, value) =>
-                MapEntry(key.toString(), (value as num).toDouble()),
-          )
+        ? _weightsFromJson(json['dependencyWeights'] as Map<dynamic, dynamic>)
         : {},
     estimatedQuestions: json['estimatedQuestions'] ?? 10,
     estimatedMinutes: json['estimatedMinutes'] ?? 30,
