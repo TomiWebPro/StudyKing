@@ -3268,6 +3268,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get pdfNoBadges => 'Aún no hay insignias. ¡Sigue estudiando!';
 
   @override
+  String pdfSomeDataUnavailable(String sections) {
+    return 'No se pudieron cargar algunos datos y se muestran como cero o vacíos: $sections';
+  }
+
+  @override
   String pdfTotalAttemptsRecorded(int count) {
     return 'Intentos totales registrados: $count';
   }

@@ -4172,6 +4172,15 @@
   "@pdfNoBadges": {
     "description": "Empty state when no badges are earned in PDF"
   },
+  "pdfSomeDataUnavailable": "No se pudieron cargar algunos datos y se muestran como cero o vacíos: {sections}",
+  "@pdfSomeDataUnavailable": {
+    "description": "Warning in the comprehensive progress PDF when one or more data sources failed to load",
+    "placeholders": {
+      "sections": {
+        "type": "String"
+      }
+    }
+  },
   "pdfTotalAttemptsRecorded": "Intentos totales registrados: {count}",
   "@pdfTotalAttemptsRecorded": {
     "description": "Total attempts recorded count in PDF",

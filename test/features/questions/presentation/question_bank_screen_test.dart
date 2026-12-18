@@ -25,7 +25,6 @@ import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
-import 'package:studyking/core/utils/question_export_utils.dart' show QuestionExportUtils;
 import '../../../helpers/locale_switch_harness.dart';
 import '../../../helpers/navigator_observer_helper.dart';
 
@@ -173,9 +172,18 @@ class _FakePathProvider extends Fake
 class _CapturingSharePlatform extends SharePlatform {
   final calls = <ShareParams>[];
 
+  /// Contents of the shared files, read while the share sheet still has
+  /// them: the export utility deletes the temporary file afterwards.
+  final sharedContents = <String>[];
+
   @override
   Future<ShareResult> share(ShareParams params) async {
     calls.add(params);
+    for (final file in params.files ?? []) {
+      if (file.path.isNotEmpty && File(file.path).existsSync()) {
+        sharedContents.add(File(file.path).readAsStringSync());
+      }
+    }
     return const ShareResult('shared', ShareResultStatus.success);
   }
 }
@@ -2589,7 +2597,6 @@ void main() {
 
       // File IO is real: give it time, draining the app's continuation
       // between pumps, until the export reaches share_plus.
-      final exported = File('${tmpDir.path}/${QuestionExportUtils.csvFileName}');
       for (var i = 0; i < 50 && sharePlatform.calls.isEmpty; i++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 20)),
@@ -2598,14 +2605,25 @@ void main() {
       }
       expect(sharePlatform.calls, hasLength(1));
 
-      expect(exported.existsSync(), true);
-      // Real file IO must run outside the fake-async test zone.
-      final content = await tester.runAsync(() => exported.readAsString());
+      // #2206: every export gets its own file, and the temp file is
+      // removed once the share sheet is done with it.
+      final sharedPath = sharePlatform.calls.single.files!.single.path;
+      expect(sharedPath, startsWith('${tmpDir.path}/questions_export_'));
+      expect(sharedPath, endsWith('.csv'));
+      final content = sharePlatform.sharedContents.single;
       expect(content, contains('eq1'));
       expect(content, contains('eq2'));
       expect(content, contains('eq3'));
       // Header plus one row per question.
-      expect(content!.trim().split('\n'), hasLength(4));
+      expect(content.trim().split('\n'), hasLength(4));
+
+      for (var i = 0; i < 50 && tmpDir.listSync().isNotEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      expect(tmpDir.listSync(), isEmpty);
     });
 
     testWidgets('clearing the text and saving keeps the edit dialog open and persists nothing (#2456)',
