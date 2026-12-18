@@ -1459,10 +1459,10 @@ class ContentPipeline {
     return Result.failure(message);
   }
 
-  /// Repository counterpart of [canonicalTopicTitle] (#682): an exact
-  /// normalized title match always wins; otherwise the longest stored
-  /// title containing [topicTitle] wins (ties break on title, then id),
-  /// so the result never depends on Hive insertion order.
+  /// Repository counterpart of [matchesTopicTitle] (#682): an exact
+  /// normalized title match always wins; otherwise the longest stored title
+  /// containing [topicTitle] on token boundaries wins (ties break on title,
+  /// then id), so the result never depends on Hive insertion order.
   Topic? _bestMatchingTopic(
     String topicTitle,
     List<Topic> topics, {
@@ -1486,7 +1486,7 @@ class ContentPipeline {
       final normalizedTitle = topic.title.normalized;
       if (normalizedTitle.isEmpty) continue;
       if (normalizedTitle == normalizedNeedle) return topic;
-      if (normalizedTitle.contains(normalizedNeedle)) {
+      if (matchesTopicTitle(normalizedTitle, normalizedNeedle)) {
         final length = normalizedTitle.length;
         if (length > bestContainmentLength ||
             (length == bestContainmentLength &&
@@ -1560,6 +1560,14 @@ class ContentPipeline {
     return '';
   }
 
+  /// Resolves the classifier's answer to one of [possibleTopics] by exact
+  /// normalized key equality, then to a stored topic id.
+  ///
+  /// The classifier now answers with a candidate key (structured choice), so
+  /// the answer either is a candidate or is not a usable answer: no
+  /// substring/containment guessing is applied to it (#3304). Legacy stored
+  /// titles are still matched on token boundaries inside
+  /// [_findOrCreateTopicId] (#682).
   Future<String> _resolveClassifiedTopic(
     String classifiedTopicName,
     List<String> possibleTopics,
@@ -1567,9 +1575,12 @@ class ContentPipeline {
   ) async {
     if (classifiedTopicName.isEmpty) return '';
 
-    final topicTitle =
-        canonicalTopicTitle(classifiedTopicName, possibleTopics);
-    if (topicTitle == null) return '';
+    final normalizedAnswer = classifiedTopicName.normalized;
+    final topicTitle = possibleTopics.firstWhere(
+      (candidate) => candidate.normalized == normalizedAnswer,
+      orElse: () => '',
+    );
+    if (topicTitle.isEmpty) return '';
 
     return _findOrCreateTopicId(
       topicTitle,

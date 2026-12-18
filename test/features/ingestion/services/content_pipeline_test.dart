@@ -78,6 +78,26 @@ class FakeLlmService extends LlmService {
   }
 }
 
+/// A valid structured topic answer for the LLM classifier: a choice over the
+/// candidate keys `t0..tN` it was prompted with, never free text (#3304).
+String topicChoiceAnswer(
+  List<String> topics,
+  String title, {
+  double confidence = 0.9,
+}) {
+  final chosen = topics.indexOf(title);
+  assert(chosen >= 0, '$title is not one of $topics');
+  return jsonEncode({
+    'type': 'choice',
+    'choice': 't$chosen',
+    'confidence': confidence,
+    'probabilities': {
+      for (var i = 0; i < topics.length; i++) 't$i': i == chosen ? confidence : 0,
+      'unsure': 1 - confidence,
+    },
+  });
+}
+
 /// Hand-written fake that records the model ID and feature of every
 /// chat call so tests can assert per-task model routing.
 class ModelCapturingLlmService extends FakeLlmService {
@@ -2431,7 +2451,9 @@ void main() {
     test('single-chunk classification resolves the exact topic, not the '
         'superstring listed first', () async {
       final pipeline = ContentPipeline(
-        llmService: FakeLlmService('Biology'),
+        llmService: FakeLlmService(
+          topicChoiceAnswer(['Cell Biology', 'Biology'], 'Biology'),
+        ),
         sourceRepository: FakeSourceRepository(),
         topicRepository: FakeTopicRepository([
           topic('topic-cell', 'Cell Biology'),
@@ -2468,8 +2490,13 @@ void main() {
       expect(result.data!.topicId, 'topic-bio');
     });
 
-    test('resolves the longest containment match when no exact topic '
-        'exists', () async {
+    test('does not guess a classifier answer outside its candidate enum',
+        () async {
+      // possibleTopics is the classifier's enum: 'Biology' is not one of
+      // them, so it must not be resolved by substring containment into
+      // 'Marine Biology' (architect marker: classifier-answer-text-scraping,
+      // #3304). Legacy stored titles are still matched on token boundaries
+      // inside the repository search - covered by the next test.
       final pipeline = buildPipeline(
         docExtractor: FakeDocumentExtractor(
           ExtractionResult(
@@ -2505,9 +2532,7 @@ void main() {
       );
 
       expect(result.isSuccess, isTrue);
-      // 'Marine Biology' is the longest (most specific) title containing
-      // the classified 'Biology'.
-      expect(result.data!.topicId, 'topic-marine');
+      expect(result.data!.topicId, isEmpty);
     });
 
     test('repository lookup prefers the longest containing title when no '

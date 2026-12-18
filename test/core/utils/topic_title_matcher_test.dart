@@ -2,29 +2,32 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/utils/topic_title_matcher.dart';
 
 void main() {
-  group('canonicalTopicTitle', () {
-    const candidates = ['Biology', 'Physics'];
-
-    test('resolves case and punctuation variants to one candidate', () {
-      expect(canonicalTopicTitle('Biology', candidates), 'Biology');
-      expect(canonicalTopicTitle('biology.', candidates), 'Biology');
-      expect(canonicalTopicTitle('Topic: BIOLOGY', candidates), 'Biology');
-      expect(canonicalTopicTitle('  physics  ', candidates), 'Physics');
+  group('matchesTopicTitle', () {
+    test('matches whole tokens regardless of case and punctuation', () {
+      expect(matchesTopicTitle('Biology', 'biology.'), isTrue);
+      expect(matchesTopicTitle('Topic: BIOLOGY', 'biology'), isTrue);
+      expect(matchesTopicTitle('Cell Biology', 'biology'), isTrue);
+      expect(matchesTopicTitle('  Physics  ', 'physics'), isTrue);
     });
 
-    test('returns null when no candidate matches or input is empty', () {
-      expect(canonicalTopicTitle('Chemistry', candidates), isNull);
-      expect(canonicalTopicTitle('', candidates), isNull);
-      expect(canonicalTopicTitle('Biology', const []), isNull);
+    test('never matches inside a larger word (#3304)', () {
+      // Raw containment would match both: 'ai' is inside 'said' and 'math'
+      // is inside 'aftermath'. Token boundaries must reject them.
+      expect(matchesTopicTitle('said', 'AI'), isFalse);
+      expect(matchesTopicTitle('aftermath', 'Math'), isFalse);
+      expect(matchesTopicTitle('Biology', 'Bio'), isFalse);
     });
 
-    test('prefers the exact match, then the longest containment', () {
-      const overlapping = ['Bio', 'Biology', 'Molecular Biology'];
-      expect(canonicalTopicTitle('Biology', overlapping), 'Biology');
-      expect(
-        canonicalTopicTitle('molecular biology notes', overlapping),
-        'Molecular Biology',
-      );
+    test('requires every needle token as a contiguous run', () {
+      expect(matchesTopicTitle('Marine Cell Biology', 'cell biology'), isTrue);
+      expect(matchesTopicTitle('Cell Marine Biology', 'cell biology'), isFalse);
+      expect(matchesTopicTitle('Biology', ''), isFalse);
+      expect(matchesTopicTitle('', 'Biology'), isFalse);
+    });
+
+    test('tokenizes uncased scripts instead of comparing characters', () {
+      expect(matchesTopicTitle('第一章 绪论', '绪论'), isTrue);
+      expect(matchesTopicTitle('第一章 绪论', '第二章'), isFalse);
     });
   });
 }

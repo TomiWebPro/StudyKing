@@ -1,38 +1,38 @@
 import 'package:studyking/core/utils/string_extensions.dart';
 
-/// Resolves a classifier's free-text topic answer to the canonical candidate
-/// title it denotes.
+/// True when [needle] occurs in [haystack] as a contiguous run of whole
+/// tokens, ignoring case and punctuation.
 ///
-/// Classifiers answer in different text domains (Jev returns an exact
-/// candidate title, the LLM returns free text such as `Topic: Biology.`), so
-/// every answer must be resolved to one candidate *before* it is counted in a
-/// vote tally - otherwise `Biology` and `biology.` become two rival votes for
-/// the same topic.
-///
-/// An exact [StringExtension.normalized] match always wins; otherwise the
-/// longest candidate contained in (or containing) the answer wins, and ties
-/// break on the normalized title so the result never depends on list order.
-String? canonicalTopicTitle(String answer, Iterable<String> candidates) {
-  final normalizedNeedle = answer.normalized;
-  if (normalizedNeedle.isEmpty) return null;
-
-  String? bestContainment;
-  var bestContainmentLength = -1;
-  for (final candidate in candidates) {
-    final normalizedCandidate = candidate.normalized;
-    if (normalizedCandidate.isEmpty) continue;
-    if (normalizedCandidate == normalizedNeedle) return candidate;
-    if (normalizedCandidate.contains(normalizedNeedle) ||
-        normalizedNeedle.contains(normalizedCandidate)) {
-      final length = normalizedCandidate.length;
-      if (length > bestContainmentLength ||
-          (length == bestContainmentLength &&
-              bestContainment != null &&
-              normalizedCandidate.compareTo(bestContainment.normalized) < 0)) {
-        bestContainment = candidate;
-        bestContainmentLength = length;
+/// Used only to match legacy stored topic titles (#682): a stored title such
+/// as `Cell Biology` still matches the classified `biology`, while `AI` does
+/// not match `said` and `Math` does not match `aftermath`. Raw substring
+/// containment is deliberately not used - it cannot tell a whole word from a
+/// fragment inside an unrelated word (#3304).
+bool matchesTopicTitle(String haystack, String needle) {
+  final haystackTokens = _topicTokens(haystack);
+  final needleTokens = _topicTokens(needle);
+  if (needleTokens.isEmpty || needleTokens.length > haystackTokens.length) {
+    return false;
+  }
+  for (var start = 0;
+      start + needleTokens.length <= haystackTokens.length;
+      start++) {
+    var matches = true;
+    for (var offset = 0; offset < needleTokens.length; offset++) {
+      if (haystackTokens[start + offset] != needleTokens[offset]) {
+        matches = false;
+        break;
       }
     }
+    if (matches) return true;
   }
-  return bestContainment;
+  return false;
 }
+
+/// Splits [text] into comparable tokens: case-folded runs of letters/digits,
+/// so punctuation and separators never glue or split a word by accident.
+List<String> _topicTokens(String text) => text
+    .normalized
+    .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
+    .where((token) => token.isNotEmpty)
+    .toList();

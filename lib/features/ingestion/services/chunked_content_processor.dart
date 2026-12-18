@@ -4,9 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/jev_document_service.dart';
+import 'package:studyking/core/utils/classifier_choice.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
-import 'package:studyking/core/utils/topic_title_matcher.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -356,21 +356,19 @@ class ChunkedContentProcessor {
         ),
       );
 
-      // Every answer is resolved to one canonical candidate title before it
-      // is counted, and it is counted under the classifier that produced it.
-      // Jev returns an exact candidate title while the LLM returns free text,
-      // so raw answers are not comparable: "Biology" and "biology." must not
-      // become two rival votes for the same topic (#3304).
+      // Every answer is a validated structured choice over the candidate
+      // keys (never scraped prose), resolved to the canonical title by key
+      // equality and counted under the classifier that produced it. Jev and
+      // the LLM answer through the same contract, so their votes are
+      // comparable and "Biology" and "biology." cannot become two rival
+      // votes for the same topic (#3304).
       for (final result in results) {
         if (result == null) continue;
         final tally = result.fromJev ? jevTally : llmTally;
         tally.attempted++;
         final answer = result.answer;
         if (answer == null) continue;
-        final canonical = canonicalTopicTitle(answer, possibleTopics);
-        if (canonical != null) {
-          tally.votes[canonical] = (tally.votes[canonical] ?? 0) + 1;
-        }
+        tally.votes[answer] = (tally.votes[answer] ?? 0) + 1;
       }
 
       if (batchEnd < chunks.length) {
@@ -468,8 +466,14 @@ class ChunkedContentProcessor {
       final match = decision?.data?.topic;
       if (match != null) return (answer: match.title, fromJev: true);
 
+      // Same structured-choice contract as Jev: the model picks a candidate
+      // key, never writes prose that would have to be scraped for a title.
+      final criteria = {
+        for (final (index, title) in possibleTopics.indexed) 't$index': title,
+        'unsure': 'No listed topic clearly matches the content.',
+      };
       final prompt = l10n.classifyUserPrompt(
-        possibleTopics.join(', '),
+        criteria.entries.map((entry) => '${entry.key}: ${entry.value}').join('\n'),
         chunk.text,
       );
       final result = await _chatWithRetry(
@@ -486,11 +490,38 @@ class ChunkedContentProcessor {
         failedChunkCount++;
         return (answer: null, fromJev: false);
       }
-      return (answer: result.data!.trim(), fromJev: false);
+      final choice = parseClassifierChoice(
+        _decodeChoiceAnswer(result.data!),
+        criteria,
+      );
+      if (choice == null) {
+        _logger.d(
+          'Chunk ${chunk.chunkIndex}: answer was not a valid topic choice; '
+          'no vote cast',
+        );
+        return (answer: null, fromJev: false);
+      }
+      return (answer: criteria[choice.key], fromJev: false);
     } catch (e) {
       _logger.w('Chunk classification failed for chunk ${chunk.chunkIndex}', e);
       failedChunkCount++;
       return (answer: null, fromJev: false);
+    }
+  }
+
+  /// Decodes the LLM's choice answer: optional Markdown fences are stripped,
+  /// then the text must be JSON. Prose returns null - an answer is never
+  /// scraped for a topic mention (#3304).
+  Object? _decodeChoiceAnswer(String response) {
+    final cleaned = response
+        .replaceAll(RegExp(r'^```(?:json)?\s*', multiLine: true), '')
+        .replaceAll(RegExp(r'\s*```$', multiLine: true), '')
+        .trim();
+    try {
+      return jsonDecode(cleaned);
+    } catch (e) {
+      _logger.w('Classifier answer is not JSON; no vote cast', e);
+      return null;
     }
   }
 

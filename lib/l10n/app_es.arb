@@ -5919,11 +5919,11 @@
   "@evaluatorSystemPrompt": {
     "description": "System prompt for exercise evaluator"
   },
-  "classifySystemPrompt": "Usted es un clasificador de contenido. Responda solo con el nombre del tema.",
+  "classifySystemPrompt": "Usted es un clasificador de contenido. Responda solo con el objeto JSON de elección que pide el usuario.",
   "@classifySystemPrompt": {
     "description": "System prompt for content classification"
   },
-  "classifyUserPrompt": "Clasifique el siguiente contenido en uno de estos temas: {topics}.\n\nContenido:\n{content}\n\nDevuelva solo el nombre del tema más relevante de la lista. No explique. No añada texto adicional.",
+  "classifyUserPrompt": "Clasifique el siguiente contenido en uno de estos temas:\n{topics}\n\nContenido:\n{content}\n\nResponda con un solo objeto JSON: type debe ser \"choice\", choice debe ser una de las claves anteriores o \"unsure\", confidence un número de 0 a 1, y probabilities un objeto que contenga todas las claves asociadas a un número de 0 a 1 que sume 1. Use las claves, nunca los títulos de los temas. Elija \"unsure\" si ningún tema coincide claramente. No explique.",
   "@classifyUserPrompt": {
     "description": "User prompt for content classification",
     "placeholders": {

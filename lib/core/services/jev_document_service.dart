@@ -6,6 +6,7 @@ import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/core/utils/classifier_choice.dart';
 import 'package:studyking/core/utils/id_generator.dart';
 import 'package:studyking/core/utils/logger.dart';
 
@@ -137,8 +138,16 @@ class JevDocumentService {
         ),
     });
     return result.map((answers) {
-      final topic = _choice(answers['topic'], candidates, _descriptor.topicThreshold);
-      final material = _choice(answers['material'], _material, _descriptor.materialThreshold);
+      final topic = parseClassifierChoice(
+        answers['topic'],
+        candidates,
+        threshold: _descriptor.topicThreshold,
+      );
+      final material = parseClassifierChoice(
+        answers['material'],
+        _material,
+        threshold: _descriptor.materialThreshold,
+      );
       final title = titles[topic?.key];
       return (
         topic: title == null
@@ -161,7 +170,12 @@ class JevDocumentService {
     });
     return result.map(
       (answers) =>
-          _choice(answers['structure'], _structure, _descriptor.structureThreshold)?.key == 'ready',
+          parseClassifierChoice(
+            answers['structure'],
+            _structure,
+            threshold: _descriptor.structureThreshold,
+          )?.key ==
+          'ready',
     );
   }
 
@@ -173,29 +187,6 @@ class JevDocumentService {
             'in it. If uncertain, select unsure.',
         'criteria': criteria,
       };
-
-  ({String key, double confidence})? _choice(
-    Object? answer,
-    Map<String, String> criteria,
-    double threshold,
-  ) {
-    if (answer case {
-      'type': 'choice',
-      'choice': String choice,
-      'confidence': num confidence,
-      'probabilities': Map probabilities,
-    }) {
-      if (choice == 'unsure' ||
-          !criteria.containsKey(choice) ||
-          confidence < threshold ||
-          confidence > 1 ||
-          !_validDistribution(probabilities, criteria, choice, threshold)) {
-        return null;
-      }
-      return (key: choice, confidence: confidence.toDouble());
-    }
-    return null;
-  }
 
   Future<Result<Map<String, dynamic>>> _ask(
     Object state,
@@ -254,25 +245,5 @@ class JevDocumentService {
       _logger.w('Jev classification failed (${e.runtimeType}). Using LLM.');
       return Result.failure('Jev classification failed');
     }
-  }
-
-  bool _validDistribution(
-    Map probabilities,
-    Map<String, String> criteria,
-    String choice,
-    double threshold,
-  ) {
-    final best = probabilities[choice];
-    if (best is! num || best < threshold ||
-        probabilities.length != criteria.length) {
-      return false;
-    }
-    var total = 0.0;
-    for (final key in criteria.keys) {
-      final p = probabilities[key];
-      if (p is! num || p < 0 || p > 1 || p > best) return false;
-      total += p;
-    }
-    return (total - 1).abs() < 0.01;
   }
 }
