@@ -96,14 +96,13 @@ class SummaryRow extends StatelessWidget {
                 padding: tilePadding,
                 minLabelHeight: heights[1 ~/ columns],
                 icon: Icons.timer,
-                value: l10n.hoursAbbreviation(
-                  formatDecimal(
-                    totalHours,
-                    l10n.localeName,
-                    minFractionDigits: 1,
-                    maxFractionDigits: 1,
-                  ),
+                value: formatDecimal(
+                  totalHours,
+                  l10n.localeName,
+                  minFractionDigits: 1,
+                  maxFractionDigits: 1,
                 ),
+                unit: l10n.hoursUnit,
                 label: l10n.studyTime,
                 accent: Theme.of(context).colorScheme.primary,
               ),
