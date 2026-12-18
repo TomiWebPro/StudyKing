@@ -402,31 +402,36 @@ class SessionRepository extends Repository<Session> {
   }
 
   Future<Result<int>> getConsecutiveStudyDays() async {
-    return Result.capture(() async {
-      final allResult = await getAll();
-      if (allResult.isFailure) return 0;
-      final all = allResult.data!;
-      if (all.isEmpty) return 0;
-      final studyDays = all.where((s) =>
-        s.completed || s.actualDurationMs > 0
-      ).map((s) =>
-        s.startTime.dateOnly
-      ).toSet().toList()..sort((a, b) => b.compareTo(a));
-      int consecutive = 0;
-      final now = _clock.now();
-      final today = now.dateOnly;
-      for (var i = 0; i < studyDays.length; i++) {
-        // Calendar-day step: `Duration(days: i)` is an absolute 24h×i
-        // span, which lands on 23:00/01:00 across a DST transition and
-        // can never equal the calendar midnights stored in studyDays.
-        final expected = DateTime(today.year, today.month, today.day - i);
-        if (studyDays[i] == expected) {
-          consecutive++;
-        } else {
-          break;
-        }
+    final allResult = await getAll();
+    // A failed read is not a zero-day streak: callers would show 0 as truth.
+    if (allResult.isFailure) {
+      _logger.w(
+        'Failed to load sessions for the study-day streak',
+        allResult.error,
+      );
+      return Result.failure(allResult.error ?? 'Failed to load sessions');
+    }
+    final all = allResult.data ?? const <Session>[];
+    if (all.isEmpty) return Result.success(0);
+    final studyDays = all.where((s) =>
+      s.completed || s.actualDurationMs > 0
+    ).map((s) =>
+      s.startTime.dateOnly
+    ).toSet().toList()..sort((a, b) => b.compareTo(a));
+    int consecutive = 0;
+    final now = _clock.now();
+    final today = now.dateOnly;
+    for (var i = 0; i < studyDays.length; i++) {
+      // Calendar-day step: `Duration(days: i)` is an absolute 24h×i
+      // span, which lands on 23:00/01:00 across a DST transition and
+      // can never equal the calendar midnights stored in studyDays.
+      final expected = DateTime(today.year, today.month, today.day - i);
+      if (studyDays[i] == expected) {
+        consecutive++;
+      } else {
+        break;
       }
-      return consecutive;
-    }, context: 'getConsecutiveStudyDays');
+    }
+    return Result.success(consecutive);
   }
 }

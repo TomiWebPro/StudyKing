@@ -1336,5 +1336,16 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(result.data, 1);
     });
+
+    test('consecutive-day streak propagates a failed read instead of 0',
+        () async {
+      final failing = InMemorySessionRepository(
+        clock: _FakeClock(DateTime(2026, 3, 30, 12)),
+      );
+      failing.setFailNextOperations(true);
+      final result = await failing.getConsecutiveStudyDays();
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Simulated failure'));
+    });
   });
 }

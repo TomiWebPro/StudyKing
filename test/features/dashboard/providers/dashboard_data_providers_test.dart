@@ -449,13 +449,15 @@ void main() {
       expect(result.length, 2);
     });
 
-    test('returns empty list when getAllTopicMastery fails', () async {
+    test('propagates getAllTopicMastery failure as an async error', () async {
       final masteryService = _FakeMasteryGraphService(failAllMastery: true);
       final container = _createContainer(masteryService: masteryService);
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardAllMasteryProvider('s1').future);
-      expect(result, isEmpty);
+      await expectLater(
+        container.read(dashboardAllMasteryProvider('s1').future),
+        throwsStateError,
+      );
     });
   });
 
@@ -479,13 +481,15 @@ void main() {
       expect(result.masteredTopics, 2);
     });
 
-    test('returns null when getMasterySnapshot fails', () async {
+    test('propagates getMasterySnapshot failure as an async error', () async {
       final masteryService = _FakeMasteryGraphService(failSnapshot: true);
       final container = _createContainer(masteryService: masteryService);
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardMasterySnapshotProvider('s1').future);
-      expect(result, isNull);
+      await expectLater(
+        container.read(dashboardMasterySnapshotProvider('s1').future),
+        throwsStateError,
+      );
     });
   });
 
@@ -510,18 +514,17 @@ void main() {
       expect(result['preferredBlockType'], 'visual');
     });
 
-    test('returns null instead of throwing when insights cannot be read',
+    test('propagates a failed insights read instead of returning null',
         () async {
       final analytics = _FakeLearningMethodAnalyticsService()
         ..failInsights = true;
       final container = _createContainer(learningAnalytics: analytics);
       addTearDown(container.dispose);
 
-      final result = await container.read(
-        dashboardLearningInsightsProvider('s1').future,
+      await expectLater(
+        container.read(dashboardLearningInsightsProvider('s1').future),
+        throwsStateError,
       );
-
-      expect(result, isNull);
     });
   });
 
@@ -637,13 +640,15 @@ void main() {
       expect(result.plannedMinutes, 45);
     });
 
-    test('handles session repository error gracefully', () async {
+    test('propagates a session repository error', () async {
       final sessionRepo = _FakeSessionRepo(throwOnGetByDate: true);
       final container = _createContainer(sessionRepo: sessionRepo);
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardFocusStatsProvider('s1').future);
-      expect(result, isNull);
+      await expectLater(
+        container.read(dashboardFocusStatsProvider('s1').future),
+        throwsA(isA<Exception>()),
+      );
     });
 
     test('computes totalMs and totalSeconds correctly', () async {
@@ -872,13 +877,16 @@ void main() {
       expect(result, isEmpty);
     });
 
-    test('returns empty list on error from tracker', () async {
+    test('propagates tracker error instead of returning an empty list',
+        () async {
       final tracker = _FakeProgressTracker(failGetBadges: true);
       final container = _createContainer(tracker: tracker);
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardBadgesProvider('s1').future);
-      expect(result, isEmpty);
+      await expectLater(
+        container.read(dashboardBadgesProvider('s1').future),
+        throwsStateError,
+      );
     });
 
     test('handles badge with null fields gracefully', () async {
@@ -1030,24 +1038,28 @@ void main() {
       expect(result.topicWorkloads.length, 1);
     });
 
-    test('returns null on error', () async {
+    test('propagates an error instead of returning null', () async {
       final masteryService = _FakeMasteryGraphService(throwOnGetAllMastery: true);
       final container = _createContainer(masteryService: masteryService);
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardWorkloadProvider('s1').future);
-      expect(result, isNull);
+      await expectLater(
+        container.read(dashboardWorkloadProvider('s1').future),
+        throwsA(isA<Exception>()),
+      );
     });
   });
 
   group('dashboardSourceCountProvider', () {
-    test('returns 0 when source repository fails', () async {
+    test('propagates source repository failure', () async {
       final sourceRepo = _FakeSourceRepo(throwOnGetByStudent: true);
       final container = _createContainer(sourceRepo: sourceRepo);
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardSourceCountProvider('s1').future);
-      expect(result, 0);
+      await expectLater(
+        container.read(dashboardSourceCountProvider('s1').future),
+        throwsA(isA<Exception>()),
+      );
     });
   });
 
@@ -1086,13 +1098,15 @@ void main() {
       expect(result[1].subjectId, 'subj2');
     });
 
-    test('returns empty list when planner service throws', () async {
+    test('propagates planner service errors', () async {
       final plannerService = _FakePlannerService(loadExistingPlanThrows: true);
       final container = _createContainer(plannerServiceParam: plannerService);
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardSyllabusProgressProvider('s1').future);
-      expect(result, isEmpty);
+      await expectLater(
+        container.read(dashboardSyllabusProgressProvider('s1').future),
+        throwsA(isA<Exception>()),
+      );
     });
   });
 
@@ -1211,7 +1225,7 @@ void main() {
   });
 
   group('dashboardChecklistProgressProvider', () {
-    test('returns default ChecklistProgress when repositories fail', () async {
+    test('propagates repository failures instead of a default', () async {
       final subjectRepo = _FakeSubjectRepo(throwOnGetAll: true);
       final sourceRepo = _FakeSourceRepo(throwOnGetByStudent: true);
       final sessionRepo = _FakeSessionRepo(throwOnGetByDate: true);
@@ -1222,9 +1236,10 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardChecklistProgressProvider('s1').future);
-      expect(result, isA<ChecklistProgress>());
-      expect(result.isEmpty, isTrue);
+      await expectLater(
+        container.read(dashboardChecklistProgressProvider('s1').future),
+        throwsA(isA<Exception>()),
+      );
     });
   });
 
@@ -1332,13 +1347,15 @@ void main() {
       expect(result[1].compositeScore, 0.0);
     });
 
-    test('returns empty list when tracker fails', () async {
+    test('propagates tracker failure instead of an empty list', () async {
       final tracker = _FakeProgressTracker(throwOnGetDailyTrend: true);
       final container = _createContainer(tracker: tracker);
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardDailyTrendProvider('s1').future);
-      expect(result, isEmpty);
+      await expectLater(
+        container.read(dashboardDailyTrendProvider('s1').future),
+        throwsA(isA<Exception>()),
+      );
     });
   });
 }
