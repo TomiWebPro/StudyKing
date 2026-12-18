@@ -318,6 +318,19 @@ void main() {
         expect(result.error, contains('Plan context init failed'));
       });
 
+      test('loadPlan fails when reading the active plan pointer fails', () async {
+        final repo = PlanRepository(
+          planContextRepository: _FailingActiveIdPlanContextRepository(),
+        );
+        await repo.init();
+        await repo.savePlan(createPlan(planId: 'uuid-1'));
+
+        final result = await repo.loadPlan('student-1');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Reading active plan id failed'));
+      });
+
       test('hasPlan and deletePlan surface the pointer failure too', () async {
         final repo = PlanRepository(
           planContextRepository: _FailingPlanContextRepository(),
@@ -405,4 +418,14 @@ class _FailingPlanContextRepository extends PlanContextRepository {
   @override
   Future<Result<void>> init() async =>
       Result.failure('plan context box unavailable');
+}
+
+/// Plan-context repository that initializes but cannot read the pointer.
+class _FailingActiveIdPlanContextRepository extends PlanContextRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<String?>> getActivePlanId(String studentId) async =>
+      Result.failure('active plan id unreadable');
 }

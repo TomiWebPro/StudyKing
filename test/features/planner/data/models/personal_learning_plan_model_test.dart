@@ -138,11 +138,14 @@ void main() {
         final json = {
           'studentId': studentId,
           'generatedAt': now.toIso8601String(),
-          'dailyPlans': [],
+          // Non-map entries are skipped, not cast into a TypeError.
+          'dailyPlans': ['not-a-map'],
           'summary': 'not-a-map',
-          'recommendations': [],
+          'recommendations': ['not-a-map'],
         };
         final plan = PersonalLearningPlan.fromJson(json);
+        expect(plan.dailyPlans, isEmpty);
+        expect(plan.recommendations, isEmpty);
         expect(plan.summary.totalQuestions, 0);
         expect(plan.summary.totalMinutes, 0);
         expect(plan.summary.focusAreas, isEmpty);
