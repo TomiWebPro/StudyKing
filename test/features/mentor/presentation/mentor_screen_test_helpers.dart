@@ -13,7 +13,8 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
-import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorEngagementNudgeRepoProvider, mentorSessionRepositoryProvider, mentorProgressTrackerProvider;
+import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorEngagementNudgeRepoProvider, mentorSessionRepositoryProvider, mentorProgressTrackerProvider, mentorServiceProvider;
+import 'package:studyking/features/mentor/services/mentor_service.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, plannerProvider, PlannerNotifier;
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
@@ -108,6 +109,10 @@ class FakeNudgeRepo extends EngagementNudgeRepository {
   @override
   Future<Result<List<EngagementNudgeModel>>> getRecentByStudent(String studentId, {int limit = 10}) async => Result.success([]);
   @override
+  Future<Result<List<EngagementNudgeModel>>> getUnactedByStudent(String studentId) async => Result.success([]);
+  @override
+  Future<Result<void>> markActedUpon(String id) async => Result.success(null);
+  @override
   Future<Result<int>> getTodayCount(String studentId) async => Result.success(0);
 }
 
@@ -124,6 +129,12 @@ class ControllableNudgeRepo extends EngagementNudgeRepository {
 
   @override
   Future<Result<List<EngagementNudgeModel>>> getRecentByStudent(String studentId, {int limit = 10}) async => Result.success([]);
+
+  @override
+  Future<Result<List<EngagementNudgeModel>>> getUnactedByStudent(String studentId) async => Result.success([]);
+
+  @override
+  Future<Result<void>> markActedUpon(String id) async => Result.success(null);
 
   @override
   Future<Result<int>> getTodayCount(String studentId) async => Result.success(0);
@@ -177,6 +188,10 @@ class FakeLlmService extends LlmService {
   final bool shouldThrow;
   final Duration? responseDelay;
 
+  /// Last `systemPrompt` received by [chatStream], so tests can assert which
+  /// locale/config the MentorScreen service was built with (#1469).
+  String? lastSystemPrompt;
+
   /// Structured response returned from [chat] — consumed by
   /// MentorPlanningIntentResolver as the LLM tool-call decision. Defaults to
   /// no-match so ordinary chat tests flow through untouched.
@@ -202,7 +217,9 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
+    lastSystemPrompt = systemPrompt;
     if (shouldThrow) throw Exception('Simulated LLM error');
     if (responseDelay != null) await Future.delayed(responseDelay!);
     yield reply;
@@ -276,6 +293,10 @@ class ThrowingNudgeRepo extends EngagementNudgeRepository {
   @override
   Future<Result<List<EngagementNudgeModel>>> getRecentByStudent(String studentId, {int limit = 10}) async => Result.success([]);
   @override
+  Future<Result<List<EngagementNudgeModel>>> getUnactedByStudent(String studentId) async => Result.failure('Nudge fetch failure');
+  @override
+  Future<Result<void>> markActedUpon(String id) async => Result.success(null);
+  @override
   Future<Result<int>> getTodayCount(String studentId) async => Result.success(0);
 }
 
@@ -294,23 +315,53 @@ class FakeVoiceService extends VoiceService {
 }
 
 class NudgeReturningRepo extends EngagementNudgeRepository {
+  NudgeReturningRepo()
+      : nudges = [
+          EngagementNudgeModel(
+            id: 'nudge-1',
+            studentId: 'student-1',
+            nudgeType: 'reminder',
+            message: 'Time to study!',
+            sentAt: DateTime.now(),
+            severity: 'low',
+          ),
+        ];
+
+  final List<EngagementNudgeModel> nudges;
+
+  /// IDs passed to [markActedUpon], so tests can assert a shown nudge is
+  /// marked as acted upon (#1254).
+  final List<String> markedIds = [];
+
   @override
   Future<void> init() async {}
+
   @override
   Future<Result<void>> create(EngagementNudgeModel nudge) async => Result.success(null);
+
   @override
   Future<Result<List<EngagementNudgeModel>>> getRecentByStudent(String studentId, {int limit = 10}) async {
-    return Result.success([
-      EngagementNudgeModel(
-        id: 'nudge-1',
-        studentId: studentId,
-        nudgeType: 'reminder',
-        message: 'Time to study!',
-        sentAt: DateTime.now(),
-        severity: 'low',
-      ),
-    ]);
+    return Result.success(nudges.take(limit).toList());
   }
+
+  @override
+  Future<Result<List<EngagementNudgeModel>>> getUnactedByStudent(String studentId) async {
+    return Result.success(nudges.where((n) => !n.wasActedUpon).toList());
+  }
+
+  @override
+  Future<Result<void>> markActedUpon(String id) async {
+    markedIds.add(id);
+    final idx = nudges.indexWhere((n) => n.id == id);
+    if (idx >= 0) {
+      nudges[idx] = nudges[idx].copyWith(
+        wasActedUpon: true,
+        actedUponAt: DateTime.now(),
+      );
+    }
+    return Result.success(null);
+  }
+
   @override
   Future<Result<int>> getTodayCount(String studentId) async => Result.success(0);
 }
@@ -359,7 +410,7 @@ class FakeLongTermMemory extends LongTermMemory {
   Future<String> buildMemoryContext(String studentId) async => '';
 
   @override
-  Future<String> generateAndStoreSummary({
+  Future<Result<String>> generateAndStoreSummary({
     required LlmService llmService,
     required String modelId,
     required String studentId,
@@ -369,7 +420,7 @@ class FakeLongTermMemory extends LongTermMemory {
     int exerciseCount = 0,
     int correctCount = 0,
     double confidenceRating = 0.0,
-  }) async => '';
+  }) async => Result.success('');
 }
 
 class FakeProgressTracker extends StudyProgressTracker {
@@ -417,6 +468,8 @@ Widget buildMentorTestApp({
   TestNavigatorObserver? navigatorObserver,
   VoiceService? voiceService,
   TopicRepository? topicRepository,
+  PlannerService? plannerService,
+  MentorService? mentorService,
 }) {
   return ProviderScope(
     overrides: [
@@ -429,7 +482,11 @@ Widget buildMentorTestApp({
       settingsProvider.overrideWith(
         (ref) => settingsController ?? SettingsController(FakeSettingsRepo()),
       ),
-      plannerServiceProvider.overrideWithValue(FakePlannerService()),
+      plannerServiceProvider.overrideWithValue(
+        plannerService ?? FakePlannerService(),
+      ),
+      if (mentorService != null)
+        mentorServiceProvider.overrideWith((ref, studentId) => mentorService),
       if (plannerNotifier != null)
         plannerProvider.overrideWith((ref) => plannerNotifier),
       mentorEngagementNudgeRepoProvider.overrideWithValue(
@@ -525,6 +582,12 @@ class NudgeThrowingRepo extends EngagementNudgeRepository {
     throw Exception('Nudge fetch failure');
   }
   @override
+  Future<Result<List<EngagementNudgeModel>>> getUnactedByStudent(String studentId) async {
+    throw Exception('Nudge fetch failure');
+  }
+  @override
+  Future<Result<void>> markActedUpon(String id) async => Result.success(null);
+  @override
   Future<Result<int>> getTodayCount(String studentId) async => Result.success(0);
 }
 
@@ -533,10 +596,14 @@ class FakePlannerNotifier extends PlannerNotifier {
   String? createdGoal;
   int? createdDays;
 
+  /// When set, [createRoadmap] returns this instead of a created roadmap
+  /// (e.g. `Result.failure(...)` to exercise the mentor screen's error path).
+  Result<RoadmapModel?>? roadmapResultOverride;
+
   FakePlannerNotifier() : super(FakePlannerService());
 
   @override
-  Future<void> createRoadmap({
+  Future<Result<RoadmapModel?>> createRoadmap({
     required String goal,
     required int days,
     required AppLocalizations l10n,
@@ -545,6 +612,14 @@ class FakePlannerNotifier extends PlannerNotifier {
     didCreateRoadmap = true;
     createdGoal = goal;
     createdDays = days;
+    final override = roadmapResultOverride;
+    if (override != null) return override;
+    return Result.success(RoadmapModel(
+      id: 'roadmap-test',
+      studentId: 'student-1',
+      goal: goal,
+      createdAt: DateTime.now(),
+    ));
   }
 }
 

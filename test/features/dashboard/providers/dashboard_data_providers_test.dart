@@ -424,9 +424,11 @@ class _FakeFocusSessionRepo extends FocusSessionRepository {
   bool used = false;
 
   @override
-  Future<Result<FocusSession?>> getLatest(String studentId) async {
+  Future<Result<PartialResult<FocusSession?>>> getLatest(
+    String studentId,
+  ) async {
     used = true;
-    return Result.success(null);
+    return Result.success(const PartialResult(null));
   }
 }
 

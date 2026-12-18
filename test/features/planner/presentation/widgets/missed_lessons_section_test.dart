@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
@@ -51,10 +52,13 @@ class _FakePlannerService extends PlannerService {
   }
 }
 
-Widget buildApp(Widget widget) {
+Widget buildApp(Widget widget, {PlannerState? state}) {
   return ProviderScope(
     overrides: [
-      plannerServiceProvider.overrideWithValue(_FakePlannerService()),
+      if (state == null)
+        plannerServiceProvider.overrideWithValue(_FakePlannerService())
+      else
+        plannerProvider.overrideWith((ref) => _SeededPlannerNotifier(state)),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -63,6 +67,12 @@ Widget buildApp(Widget widget) {
       home: Scaffold(body: widget),
     ),
   );
+}
+
+class _SeededPlannerNotifier extends PlannerNotifier {
+  _SeededPlannerNotifier(PlannerState initial) : super(_FakePlannerService()) {
+    state = initial;
+  }
 }
 
 void main() {
@@ -77,6 +87,49 @@ void main() {
       await tester.pumpWidget(buildApp(const MissedLessonsSection()));
 
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('shows the date of each missed lesson, not only the time',
+        (tester) async {
+      final lessons = [
+        Session(
+          id: 'missed-a',
+          studentId: 'student-1',
+          topicId: 'topic-a',
+          startTime: DateTime(2026, 12, 15, 9),
+        ),
+        Session(
+          id: 'missed-b',
+          studentId: 'student-1',
+          topicId: 'topic-b',
+          startTime: DateTime(2026, 12, 20, 9),
+        ),
+      ];
+      await tester.pumpWidget(buildApp(
+        const MissedLessonsSection(),
+        state: PlannerState(missedLessons: lessons),
+      ));
+
+      final firstDate = DateFormat.MMMd('en').format(lessons[0].startTime);
+      final secondDate = DateFormat.MMMd('en').format(lessons[1].startTime);
+      final time = DateFormat.jm('en').format(lessons[0].startTime);
+      expect(firstDate, isNot(secondDate));
+      expect(find.textContaining(firstDate), findsOneWidget);
+      expect(find.textContaining(secondDate), findsOneWidget);
+      expect(find.textContaining(time), findsNWidgets(2));
+    });
+
+    testWidgets('shows an error with retry, not all caught up, when the read '
+        'failed', (tester) async {
+      // #525: a failed session read must never render as "all caught up".
+      await tester.pumpWidget(buildApp(
+        const MissedLessonsSection(),
+        state: const PlannerState(missedLessonsFailed: true),
+      ));
+
+      expect(find.byIcon(Icons.check_circle), findsNothing);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
     });
   });
 }

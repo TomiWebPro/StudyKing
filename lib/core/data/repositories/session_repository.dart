@@ -241,19 +241,27 @@ class SessionRepository extends Repository<Session> {
   /// `subjectId`. Sessions without a `subjectId` are omitted from the map.
   /// This powers the per-subject study-time breakdown injected into the mentor
   /// context (Vision Next-Term §3.1, `scenario_multisubject_juggling.md`).
+  ///
+  /// Uses the same day bounds and [SessionRepository._durationMsOnDay] split as
+  /// [getTodayDurationMs], so the map is a true partition of the day's total:
+  /// a running session contributes its elapsed time and a midnight-spanning
+  /// session only the share inside today.
   Future<Result<Map<String, int>>> getTodayDurationBySubject(
       String studentId) async {
-    final todayResult = await getByDate(studentId, _clock.now());
-    return todayResult.map((sessions) {
-      final bySubject = <String, int>{};
-      for (final s in sessions) {
-        final subjectId = s.subjectId;
-        if (subjectId != null && subjectId.isNotEmpty) {
-          bySubject[subjectId] = (bySubject[subjectId] ?? 0) + s.actualDurationMs;
-        }
-      }
-      return bySubject;
-    });
+    final allResult = await getAll();
+    if (allResult.isFailure) return Result.failure(allResult.error);
+    final now = _clock.now();
+    final dayStart = now.dateOnly;
+    final dayEnd = DateTime(dayStart.year, dayStart.month, dayStart.day + 1);
+    final bySubject = <String, int>{};
+    for (final s in allResult.data!) {
+      if (s.studentId != studentId) continue;
+      final subjectId = s.subjectId;
+      if (subjectId == null || subjectId.isEmpty) continue;
+      bySubject[subjectId] = (bySubject[subjectId] ?? 0) +
+          _durationMsOnDay(s, dayStart, dayEnd, now);
+    }
+    return Result.success(bySubject);
   }
 
   Future<Result<bool>> hasSchedulingConflict({
@@ -320,13 +328,18 @@ class SessionRepository extends Repository<Session> {
   Future<Result<int>> getWeeklyDurationMs(
       {required String studentId, required SessionType? type}) async {
     return Result.capture(() async {
+      // Calendar week (Monday midnight to Monday midnight) from the canonical
+      // helpers: a rolling 7×24h window drifts by an hour across DST and
+      // disagrees with the digest/adherence week (#1148).
       final now = _clock.now();
-      final weekAgo = now.subtract(Timeouts.week);
+      final weekStart = startOfWeek(now);
+      final weekEnd = startOfNextWeek(now);
       final all = box.values.toList();
       return all
           .where((s) =>
               s.studentId == studentId &&
-              s.startTime.isAfter(weekAgo) &&
+              !s.startTime.isBefore(weekStart) &&
+              s.startTime.isBefore(weekEnd) &&
               (type == null || s.type == type))
           .fold<int>(0, (sum, s) => sum + s.actualDurationMs);
     }, context: 'getWeeklyDurationMs');

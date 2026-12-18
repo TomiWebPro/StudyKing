@@ -91,6 +91,16 @@ class MentorWellbeingService {
       });
 
     final todayNudgesResult = await _nudgeRepo.getTodayCount(_studentId);
+    if (todayNudgesResult.isFailure) {
+      // Fail closed (#1347): a failed count read is not an empty day.
+      // Treating it as zero would lift the daily cap and let a storage
+      // error create up to maxPerStudentPerDay nudges.
+      _logger.w(
+        'Failed to read today\'s nudge count; skipping nudge generation',
+        todayNudgesResult.error,
+      );
+      return messages;
+    }
     final todayNudges = todayNudgesResult.data ?? 0;
     final remaining =
         EngagementNudgeRepository.maxPerStudentPerDay - todayNudges;

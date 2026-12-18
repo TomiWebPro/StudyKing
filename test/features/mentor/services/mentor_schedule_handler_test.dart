@@ -126,16 +126,34 @@ class _FakeTopicRepo extends TopicRepository {
 class _FakePendingActionRepo extends PendingActionRepository {
   final List<PendingActionModel> _actions = [];
   Result<void>? _createResult;
+  int createCalls = 0;
 
   List<PendingActionModel> get createdActions => List.unmodifiable(_actions);
 
   void setCreateResult(Result<void> result) => _createResult = result;
 
+  void seed(PendingActionModel action) => _actions.add(action);
+
   @override
   Future<Result<void>> init() async => Result.success(null);
 
   @override
+  Future<Result<PendingActionModel?>> get(String key) async {
+    return Result.success(_actions.where((a) => a.id == key).firstOrNull);
+  }
+
+  @override
+  Future<Result<List<PendingActionModel>>> getPending(String studentId) async {
+    return Result.success(
+      _actions
+          .where((a) => a.studentId == studentId && a.status == 'pending')
+          .toList(),
+    );
+  }
+
+  @override
   Future<Result<void>> create(PendingActionModel action) async {
+    createCalls++;
     final forced = _createResult;
     if (forced != null) return forced;
     _actions.add(action);
@@ -483,6 +501,125 @@ void main() {
         expect(result.data, contains('Algebra'));
       });
 
+      test('two concurrent calls create one pending action and one message',
+          () async {
+        final lesson = Session(
+          id: 'planner-uuid-1',
+          studentId: 'test-student',
+          subjectId: 'math',
+          topicId: 't1',
+          type: SessionType.tutoring,
+          startTime: DateTime.now().add(const Duration(hours: 2)),
+          plannedDurationMinutes: 45,
+          tutorMetadata: TutorMetadata(topicTitle: 'Algebra'),
+        );
+        final planner = _FakePlannerService()
+          ..addSession(lesson)
+          ..setScheduledLessons([lesson])
+          ..setHasConflict(false);
+        final fakePending = _FakePendingActionRepo();
+        final memory = ConversationMemory();
+        final handler = _createHandler(
+          plannerService: planner,
+          pendingActionRepo: fakePending,
+          memory: memory,
+        );
+
+        final results = await Future.wait([
+          handler.suggestReschedule('planner-uuid-1'),
+          handler.suggestReschedule('planner-uuid-1'),
+        ]);
+
+        expect(results.every((r) => r.isSuccess), isTrue);
+        expect(fakePending.createdActions, hasLength(1),
+            reason: 'the second concurrent call must not mint an action');
+        expect(
+          memory.messages.where((m) => m.content.contains('rescheduling')),
+          hasLength(1),
+          reason: 'the second concurrent call must not add a message',
+        );
+      });
+
+      test('a repeat call for the same session reuses the pending action',
+          () async {
+        final lesson = Session(
+          id: 'planner-uuid-1',
+          studentId: 'test-student',
+          subjectId: 'math',
+          topicId: 't1',
+          type: SessionType.tutoring,
+          startTime: DateTime.now().add(const Duration(hours: 2)),
+          plannedDurationMinutes: 45,
+          tutorMetadata: TutorMetadata(topicTitle: 'Algebra'),
+        );
+        final planner = _FakePlannerService()
+          ..addSession(lesson)
+          ..setScheduledLessons([lesson])
+          ..setHasConflict(false);
+        final fakePending = _FakePendingActionRepo();
+        final memory = ConversationMemory();
+        final handler = _createHandler(
+          plannerService: planner,
+          pendingActionRepo: fakePending,
+          memory: memory,
+        );
+
+        final first = await handler.suggestReschedule('planner-uuid-1');
+        final second = await handler.suggestReschedule('planner-uuid-1');
+
+        expect(first.isSuccess, isTrue);
+        expect(second.isSuccess, isTrue);
+        expect(fakePending.createdActions, hasLength(1));
+        expect(fakePending.createCalls, equals(1));
+        expect(fakePending.createdActions.single.id,
+            equals('resched_planner-uuid-1'));
+        expect(
+          memory.messages.where((m) => m.content.contains('rescheduling')),
+          hasLength(1),
+        );
+      });
+
+      test('does not overwrite a reschedule action that is executing',
+          () async {
+        final lesson = Session(
+          id: 'planner-uuid-1',
+          studentId: 'test-student',
+          subjectId: 'math',
+          topicId: 't1',
+          type: SessionType.tutoring,
+          startTime: DateTime.now().add(const Duration(hours: 2)),
+          plannedDurationMinutes: 45,
+          tutorMetadata: TutorMetadata(topicTitle: 'Algebra'),
+        );
+        final planner = _FakePlannerService()
+          ..addSession(lesson)
+          ..setScheduledLessons([lesson])
+          ..setHasConflict(false);
+        final fakePending = _FakePendingActionRepo()
+          ..seed(PendingActionModel(
+            id: 'resched_planner-uuid-1',
+            studentId: 'test-student',
+            actionType: PendingActionType.reschedule.name,
+            topicTitle: 'Algebra',
+            sessionId: 'planner-uuid-1',
+            payload: {
+              'scheduledTime': DateTime(2027, 1, 2, 10).toIso8601String(),
+            },
+            status: 'executing',
+          ));
+        final handler = _createHandler(
+          plannerService: planner,
+          pendingActionRepo: fakePending,
+        );
+
+        final result = await handler.suggestReschedule('planner-uuid-1');
+
+        expect(result.isSuccess, isTrue);
+        expect(fakePending.createCalls, equals(0),
+            reason: 'an executing action must never be overwritten by a '
+                'new pending one under the deterministic id');
+      });
+
       test('returns failure when pending action create fails', () async {
         final tutorRepo = _FakeTutorSessionRepo();
         tutorRepo.addSession(TutorSession(
@@ -665,7 +802,7 @@ void main() {
       test('reads stored duration from Hive', () async {
         Hive.init(Directory.systemTemp.path);
         final box = await Hive.openBox(HiveBoxNames.settings);
-        await box.put('defaultScheduleDuration', 45);
+        await box.put('settings', {'sessionDurationMinutes': 45});
 
         final handler = _createHandler();
         final proposal = handler.extractScheduleProposal('Math', 0);
@@ -678,7 +815,7 @@ void main() {
       test('clamps duration exceeding 480 to default', () async {
         Hive.init(Directory.systemTemp.path);
         final box = await Hive.openBox(HiveBoxNames.settings);
-        await box.put('defaultScheduleDuration', 500);
+        await box.put('settings', {'sessionDurationMinutes': 500});
 
         final handler = _createHandler();
         final proposal = handler.extractScheduleProposal('Math', 0);
@@ -691,7 +828,7 @@ void main() {
       test('clamps non-positive duration to default', () async {
         Hive.init(Directory.systemTemp.path);
         final box = await Hive.openBox(HiveBoxNames.settings);
-        await box.put('defaultScheduleDuration', 0);
+        await box.put('settings', {'sessionDurationMinutes': 0});
 
         final handler = _createHandler();
         final proposal = handler.extractScheduleProposal('Math', 0);
