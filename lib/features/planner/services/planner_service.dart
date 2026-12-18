@@ -1454,11 +1454,42 @@ class PlannerService {
     required String sessionId,
     required DateTime newStartTime,
     int durationMinutes = defaultSessionDurationMinutes,
+    DateTime? expectedStartTime,
   }) async {
     try {
       await sessionRepo.init();
       final result = await sessionRepo.get(sessionId);
       if (result.isFailure || result.data == null) return Result.success(false);
+      // Stale-original guard (#363): the confirmation may be accepted long
+      // after it was proposed. Refuse to move a session that was completed,
+      // cancelled or already moved elsewhere, so the student never loses
+      // the lesson they actually had. `expectedStartTime` is the start the
+      // proposal was based on; absent only for legacy actions.
+      final session = result.data!;
+      if (session.completed ||
+          session.status == SessionStatus.completed ||
+          session.status == SessionStatus.cancelled) {
+        _logger.w(
+          'rescheduleLesson refused for $sessionId: session is already '
+          '${session.status.name}',
+        );
+        return Result.failure(
+          'Session $sessionId is already ${session.status.name}; '
+          'it can no longer be rescheduled',
+        );
+      }
+      if (expectedStartTime != null &&
+          !session.startTime.isAtSameMomentAs(expectedStartTime)) {
+        _logger.w(
+          'rescheduleLesson refused for $sessionId: session moved from '
+          '${expectedStartTime.toIso8601String()} to '
+          '${session.startTime.toIso8601String()} after the proposal',
+        );
+        return Result.failure(
+          'Session $sessionId changed since this reschedule was proposed; '
+          'nothing was moved',
+        );
+      }
       // Daily-cap gate (#814): the moved lesson must not push the target
       // day past the cap (its own current minutes are excluded).
       final capMinutes = _resolveDailyCapMinutes();

@@ -398,6 +398,100 @@ void main() {
       expect(result.data, isFalse);
     });
 
+    test('refuses when the session start changed since the proposal',
+        () async {
+      await service.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final stored = (await service.getScheduledLessons()).data!.first;
+      final result = await service.rescheduleLesson(
+        sessionId: stored.id,
+        newStartTime: DateTime.now().add(const Duration(days: 3)),
+        durationMinutes: 45,
+        expectedStartTime:
+            stored.startTime.subtract(const Duration(hours: 1)),
+      );
+      expect(result.isFailure, isTrue);
+      final after = (await sessionRepo.get(stored.id)).data!;
+      expect(after.startTime, stored.startTime,
+          reason: 'a stale proposal must never move the session');
+    });
+
+    test('refuses a completed session', () async {
+      await service.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final stored = (await sessionRepo.get(
+              (await service.getScheduledLessons()).data!.first.id))
+          .data!;
+      await sessionRepo.save(
+        stored.id,
+        stored.copyWith(completed: true, status: SessionStatus.completed),
+      );
+      final result = await service.rescheduleLesson(
+        sessionId: stored.id,
+        newStartTime: DateTime.now().add(const Duration(days: 3)),
+        durationMinutes: 45,
+      );
+      expect(result.isFailure, isTrue);
+      final after = (await sessionRepo.get(stored.id)).data!;
+      expect(after.startTime, stored.startTime);
+    });
+
+    test('refuses a cancelled session', () async {
+      await service.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final stored = (await sessionRepo.get(
+              (await service.getScheduledLessons()).data!.first.id))
+          .data!;
+      await sessionRepo.save(
+        stored.id,
+        stored.copyWith(
+          completed: false,
+          status: SessionStatus.cancelled,
+        ),
+      );
+      final result = await service.rescheduleLesson(
+        sessionId: stored.id,
+        newStartTime: DateTime.now().add(const Duration(days: 3)),
+        durationMinutes: 45,
+      );
+      expect(result.isFailure, isTrue);
+      final after = (await sessionRepo.get(stored.id)).data!;
+      expect(after.startTime, stored.startTime);
+    });
+
+    test('matching expected start still reschedules (idempotent retry)',
+        () async {
+      await service.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final stored = (await service.getScheduledLessons()).data!.first;
+      final newTime = DateTime.now().add(const Duration(days: 3));
+      final result = await service.rescheduleLesson(
+        sessionId: stored.id,
+        newStartTime: newTime,
+        durationMinutes: 45,
+        expectedStartTime: stored.startTime,
+      );
+      expect(result.data, isTrue);
+      final after = (await sessionRepo.get(stored.id)).data!;
+      expect(after.startTime, newTime);
+    });
+
     test('returns failure when get session throws', () async {
       await service.scheduleLesson(
         topicId: 'topic-1',
