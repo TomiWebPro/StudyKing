@@ -650,6 +650,25 @@ void main() {
       expect(result.data, isNull);
     });
 
+    test('getConsecutiveLowAdherenceDaysForPlan returns failure when box throws',
+        () async {
+      final repo = PlanAdherenceRepository();
+      repo.attachBox(_ThrowingAdherenceBox());
+      final result =
+          await repo.getConsecutiveLowAdherenceDaysForPlan('test', 'plan-a');
+      // Distinguishable from a genuine 0-day streak.
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+    });
+
+    test('getByDateRangeForPlan returns failure when box throws', () async {
+      final repo = PlanAdherenceRepository();
+      repo.attachBox(_ThrowingAdherenceBox());
+      final result = await repo.getByDateRangeForPlan(
+          'test', 'plan-a', DateTime(2024, 6, 1), DateTime(2024, 7, 1));
+      expect(result.isFailure, isTrue);
+    });
+
     test('getToday returns failure when box throws', () async {
       final repo = PlanAdherenceRepository();
       repo.attachBox(_ThrowingAdherenceBox());
