@@ -20,6 +20,14 @@ void main() {
       expect(result.data, equals({'a': 1}));
     });
 
+    test('outer fence wins over inner fences inside JSON strings', () {
+      const payload = '{"content": "```line Distance\\nt | d\\n```"}';
+      final result = LlmJson.decode('```json\n$payload\n```', context: 'test');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, equals({'content': '```line Distance\nt | d\n```'}));
+    });
+
     test('decodes prose-wrapped fenced JSON', () {
       final result = LlmJson.decode(
         'Here are your cards:\n```json\n[{"front": "Q", "back": "A"}]\n```\nEnjoy!',

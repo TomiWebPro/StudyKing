@@ -1,24 +1,26 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_flutter/hive_flutter.dart';
+import 'package:hive/hive.dart' show Box;
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
-import 'package:studyking/core/data/hive_initializer.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
+import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController;
 import 'package:studyking/core/providers/service_providers.dart'
-    show instrumentationServiceProvider, masteryImprovementTrackerProvider, studentIdServiceProvider;
+    show
+        instrumentationServiceProvider,
+        masteryImprovementTrackerProvider,
+        studentIdServiceProvider;
+import 'package:studyking/features/planner/providers/plan_repository_provider.dart';
 import 'package:studyking/core/services/instrumentation_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
@@ -211,6 +213,17 @@ class _FakeMasteryGraphService extends MasteryGraphService {
   }
 }
 
+/// In-memory plan storage: the tracker's end-of-session adherence block
+/// reads it, so a widget test never opens the real Hive box.
+class _FakePlanRepository extends PlanRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async =>
+      Result.success(null);
+}
+
 class _FakeSettingsRepository extends SettingsRepository {
   @override
   Future<Result<SettingsBox>> getSettings() async => Result.success(SettingsBox());
@@ -237,6 +250,7 @@ Widget _buildTestApp(
       settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
       subjectRepositoryProvider.overrideWithValue(subjectRepository ?? _FakeSubjectRepository()),
       studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
+      planRepositoryProvider.overrideWithValue(_FakePlanRepository()),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -251,26 +265,13 @@ Widget _buildTestApp(
 }
 
 void main() {
-  late String hivePath;
-
-  setUpAll(() async {
-    hivePath = (await Directory.systemTemp.createTemp('tracker_test_')).path;
-    Hive.init(hivePath);
-  });
-
-  tearDownAll(() async {
-    await Hive.close();
-    if (hivePath.isNotEmpty) {
-      await Directory(hivePath).delete(recursive: true);
-    }
-  });
-
   group('SessionTrackerScreen', () {
     setUp(() {
       final binding = TestWidgetsFlutterBinding.ensureInitialized();
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows loading indicator initially', (tester) async {
@@ -558,6 +559,45 @@ void main() {
 
       expect(observer.poppedRoutes, hasLength(1));
     });
+
+    testWidgets('reloads sessions when returning from history (#1205)',
+        (tester) async {
+      final now = DateTime.now();
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 'a', studentId: 'u1', subjectId: 'math',
+          startTime: now.subtract(const Duration(hours: 2)),
+          actualDurationMs: 600000,
+        ),
+        Session(
+          id: 'b', studentId: 'u1', subjectId: 'science',
+          startTime: now.subtract(const Duration(hours: 1)),
+          actualDurationMs: 600000,
+        ),
+      ]);
+      final observer = TestNavigatorObserver();
+
+      await tester.pumpWidget(_buildTestApp(repo, navigatorObserver: observer));
+      await tester.pumpAndSettle();
+      expect(find.text('2 of 2'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, 'View All'));
+      await tester.pumpAndSettle();
+      expect(
+        observer.pushedRoutes.any((r) => r.settings.name == '/session-history'),
+        isTrue,
+      );
+
+      // A session deleted in history is gone from the repository on return.
+      repo.sessions.removeWhere((s) => s.id == 'a');
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      // The tracker used to keep the stale rows until it was re-entered.
+      expect(find.text('1 of 1'), findsOneWidget);
+      expect(find.text('2 of 2'), findsNothing);
+    });
   });
 
   group('SessionTrackerScreen - Streak calculation', () {
@@ -566,6 +606,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('calculates streak for consecutive days', (tester) async {
@@ -731,6 +772,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('skip creates session with zero stats', (tester) async {
@@ -766,19 +808,12 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets(
         'two ended sessions with changed accuracy persist one improvement metric',
         (tester) async {
-      // Pre-open the plan box so the end-of-session plan-adherence block
-      // completes inside the fake-async test zone (a real box open would
-      // wait on platform storage forever). runAsync runs it in the real zone.
-      await tester.runAsync(() async {
-        HiveInitializer.registerAdapters();
-        await Hive.openBox<PersonalLearningPlan>(HiveBoxNames.learningPlans);
-      });
-
       final repo = _FakeSessionRepository();
       final recordingBox = _RecordingBox();
       final tracker = MasteryImprovementTracker(box: recordingBox);
@@ -788,6 +823,7 @@ void main() {
           settingsProvider.overrideWith((ref) => SettingsController(_FakeSettingsRepository())),
           subjectRepositoryProvider.overrideWithValue(_FakeSubjectRepository()),
           studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
+          planRepositoryProvider.overrideWithValue(_FakePlanRepository()),
           masteryImprovementTrackerProvider.overrideWithValue(tracker),
           masteryGraphServiceProvider.overrideWithValue(_FakeMasteryGraphService()),
           instrumentationServiceProvider.overrideWith((ref) => InstrumentationService(
@@ -839,6 +875,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows subject names for the per-subject study time',
@@ -894,6 +931,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows current session after start', (tester) async {
@@ -915,6 +953,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('disposes without error', (tester) async {
@@ -949,6 +988,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('end session does not crash when plan/mastery services unavailable', (tester) async {
@@ -977,6 +1017,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows validation error for non-numeric input', (tester) async {
@@ -1078,6 +1119,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('double tap on End persists exactly one session', (tester) async {

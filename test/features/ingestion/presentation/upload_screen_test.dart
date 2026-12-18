@@ -105,6 +105,7 @@ class _FakeContentPipeline extends ContentPipeline {
   bool fetchAndScrapeUrlCalled = false;
   String? lastFetchUrl;
   bool? lastGenerateSlideDecks;
+  bool? lastSyllabusMode;
   bool fetchAndScrapeReturnsSuccess = true;
   String? fetchAndScrapeContent;
   bool processUploadShouldThrow = false;
@@ -158,11 +159,13 @@ class _FakeContentPipeline extends ContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
+    bool syllabusMode = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     if (processUploadShouldThrow) {
       throw Exception('Network error');
@@ -170,6 +173,7 @@ class _FakeContentPipeline extends ContentPipeline {
     processUploadCalled = true;
     processFullPipelineCalled = true;
     lastGenerateSlideDecks = generateSlideDecks;
+    lastSyllabusMode = syllabusMode;
     lastTitle = title;
     lastContent = content;
     lastSourceType = type;
@@ -231,11 +235,13 @@ class _FailingPipeline extends _FakeContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
+    bool syllabusMode = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     return Result.failure('Upload failed: server error');
   }
@@ -284,14 +290,73 @@ class _ErrorPipeline extends _FakeContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
+    bool syllabusMode = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     processUploadCalled = true;
     return Result.failure(errorToReturn);
+  }
+}
+
+/// Pipeline that reports progress and then blocks until its run is
+/// cancelled, returning the cancellation failure the real pipeline produces
+/// (#2538, #484).
+class _CancellablePipeline extends _FakeContentPipeline {
+  final Completer<void> cancelled = Completer<void>();
+  bool cancelCalled = false;
+
+  void _recordCancel() {
+    cancelCalled = true;
+    if (!cancelled.isCompleted) cancelled.complete();
+  }
+
+  @override
+  void cancel() {
+    _recordCancel();
+  }
+
+  @override
+  void cancelRun(PipelineCancelToken token) {
+    token.cancel();
+    _recordCancel();
+  }
+
+  @override
+  Future<Result<Source>> processFullPipeline({
+    required String title,
+    required String content,
+    required SourceType type,
+    required String studentId,
+    required String classificationModelId,
+    required String summarizationModelId,
+    required String generationModelId,
+    String subjectId = '',
+    String topicId = '',
+    String syllabusId = '',
+    String sourceUrl = '',
+    String language = '',
+    List<String> possibleTopics = const [],
+    bool generateQuestions = false,
+    bool generateLessons = false,
+    bool generateSlideDecks = false,
+    bool generateFlashcards = false,
+    bool syllabusMode = false,
+    QuestionDataValidator? validator,
+    List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
+    ProcessingProgressCallback? onProgress,
+    String? existingSourceId,
+    List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
+  }) async {
+    processFullPipelineCalled = true;
+    onProgress?.call(ProcessingStatus.summarizing, 'Summarizing');
+    await cancelled.future;
+    return Result.failure('Pipeline cancelled');
   }
 }
 
@@ -340,11 +405,13 @@ class _DelayedPipeline extends _FakeContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
+    bool syllabusMode = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     processUploadCalled = true;
     await completer.future;
@@ -392,11 +459,13 @@ class _StagedProgressPipeline extends _FakeContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
+    bool syllabusMode = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) async {
     processUploadCalled = true;
     for (var i = 0; i < _stages.length; i++) {
@@ -417,6 +486,19 @@ class _ThrowingFetchPipeline extends _FakeContentPipeline {
   @override
   Future<Result<String>> fetchAndScrapeUrl(String url) async {
     throw Exception('Network error');
+  }
+}
+
+/// Pipeline fake whose URL fetch stays in flight until the test completes it,
+/// so a response can arrive after the student changed the input (#2235).
+class _PendingFetchPipeline extends _FakeContentPipeline {
+  final pending = Completer<Result<String>>();
+
+  @override
+  Future<Result<String>> fetchAndScrapeUrl(String url) {
+    fetchAndScrapeUrlCalled = true;
+    lastFetchUrl = url;
+    return pending.future;
   }
 }
 
@@ -471,11 +553,18 @@ class _FixedJobsBulkService extends BulkIngestionService {
   List<BulkIngestionJob> get jobs => List.unmodifiable(_fixedJobs);
 }
 
-/// A [FilePickerPlatform] fake that returns a configurable number of files.
+/// A [FilePickerPlatform] fake that returns a configurable number of files
+/// and records the extensions the picker was allowed to return.
 class _FakeMultiFilePicker extends FilePickerPlatform {
   final int fileCount;
+  final List<String>? fileNames;
+  List<String>? lastAllowedExtensions;
 
-  _FakeMultiFilePicker(this.fileCount);
+  _FakeMultiFilePicker(this.fileCount, {this.fileNames});
+
+  _FakeMultiFilePicker.named(List<String> names)
+      : fileCount = names.length,
+        fileNames = names;
 
   @override
   Future<FilePickerResult?> pickFiles({
@@ -492,10 +581,13 @@ class _FakeMultiFilePicker extends FilePickerPlatform {
     bool readSequential = false,
     bool cancelUploadOnWindowBlur = true,
   }) async {
+    lastAllowedExtensions = allowedExtensions;
+    final names =
+        fileNames ?? List.generate(fileCount, (i) => 'file_$i.pdf');
     return FilePickerResult(
-      List.generate(fileCount, (i) => PlatformFile(
-            path: '/test/file_$i.pdf',
-            name: 'file_$i.pdf',
+      List.generate(names.length, (i) => PlatformFile(
+            path: '/test/${names[i]}',
+            name: names[i],
             size: 1024,
           )),
     );
@@ -560,12 +652,18 @@ Widget _buildWidget({
   TestNavigatorObserver? navigatorObserver,
   _Subjects? subjects,
   String? preselectedSubjectId,
+  bool bulkServiceUnavailable = false,
+  List<Override> overrides = const [],
 }) {
   return ProviderScope(
     overrides: [
       if (subjects != null) subjectRepositoryProvider.overrideWithValue(subjects),
+      if (bulkServiceUnavailable)
+        bulkIngestionServiceProvider.overrideWith(
+            (ref) => throw StateError('bulk ingestion unavailable')),
       whisperAsrEngineProvider.overrideWithValue(NoopAsrEngine()),
       ocrModeProvider.overrideWith((ref) => OcrMode.hybrid),
+      ...overrides,
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -583,6 +681,12 @@ Widget _buildWidget({
 }
 
 void main() {
+  Future<void> enterTextInLastField(WidgetTester tester, String text) async {
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.last, text);
+    await tester.pump();
+  }
+
   group('Upload subject preselection', () {
     final subject = Subject(id: 's1', name: 'Math');
     for (final scenario in ['delayed', 'deleted', 'duplicate', 'empty']) {
@@ -729,13 +833,6 @@ void main() {
       await tester.ensureVisible(uploadButton);
       await tester.pump();
       await tester.tap(uploadButton);
-      await tester.pump();
-    }
-
-    Future<void> enterTextInLastField(
-        WidgetTester tester, String text) async {
-      final fields = find.byType(TextField);
-      await tester.enterText(fields.last, text);
       await tester.pump();
     }
 
@@ -889,6 +986,33 @@ void main() {
         expect(pipeline.lastTitle, 'Saved Notes');
       });
 
+      testWidgets('Save Only failure is surfaced, never a success state',
+          (tester) async {
+        // The plain processUpload branch (Save Only) has its own failure
+        // handler: it must show the friendly error and no success banner.
+        final pipeline = _ErrorPipeline('TimeoutException: request timed out');
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Saved Notes');
+        await tester.pump();
+        final contentFields = find.byType(TextField);
+        await tester.enterText(contentFields.last, 'Content to save only');
+        await tester.pump();
+
+        final saveOnlyButton =
+            find.widgetWithText(OutlinedButton, 'Save Only');
+        await tester.ensureVisible(saveOnlyButton);
+        await tester.pump();
+        await tester.tap(saveOnlyButton);
+        await tester.pumpAndSettle();
+
+        expect(pipeline.processUploadCalled, isTrue);
+        expect(find.textContaining('The AI service timed out'), findsOneWidget);
+        expect(find.text('Content uploaded successfully!'), findsNothing);
+      });
+
       testWidgets('shows success message after successful upload',
           (tester) async {
         final pipeline = _FakeContentPipeline();
@@ -900,7 +1024,37 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
 
-        expect(find.text('Content uploaded successfully!'), findsOneWidget);
+        expect(find.text('Content uploaded successfully!'), findsWidgets);
+      });
+
+      // #1317: the success banner was reset in the same synchronous
+      // continuation that set it, so no frame ever rendered it.
+      testWidgets('success banner survives after the snackbars are gone (#1317)',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await enterTextAndSubmit(tester, title: 'Title', content: 'Content');
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        // The transient snackbar and the in-page banner both show it.
+        expect(find.text('Content uploaded successfully!'), findsWidgets);
+
+        // Dismiss the snackbars: only the in-page banner may remain.
+        tester
+            .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+            .clearSnackBars();
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Content uploaded successfully!'),
+          findsOneWidget,
+          reason: 'the success banner must stay after the snackbar expires',
+        );
+        expect(find.byIcon(Icons.check_circle), findsOneWidget);
       });
 
       testWidgets('shows error display container when pipeline fails',
@@ -1028,7 +1182,43 @@ void main() {
         pipeline.completer.complete();
         await tester.pump();
 
-        expect(find.text('Content uploaded successfully!'), findsOneWidget);
+        expect(find.text('Content uploaded successfully!'), findsWidgets);
+      });
+
+      testWidgets(
+          'cancelling an upload shows no upload-failed banner (#2538)',
+          (tester) async {
+        final pipeline = _CancellablePipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Test Title');
+        await tester.pump();
+        await tester.enterText(find.byType(TextField).last, 'Test Content');
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+        await tester.pump();
+
+        // Progress was reported, so the card with Cancel is on screen.
+        expect(find.text('Cancel'), findsOneWidget);
+
+        await tester.ensureVisible(find.text('Cancel'));
+        await tester.pump();
+        await tester.tap(find.text('Cancel'));
+        await tester.pump();
+        await tester.pump();
+
+        expect(pipeline.cancelCalled, isTrue);
+        // The pipeline's cancellation failure must not render as an error.
+        expect(find.textContaining('Upload failed'), findsNothing);
+        expect(find.textContaining('Pipeline cancelled'), findsNothing);
       });
 
       testWidgets(
@@ -1083,7 +1273,7 @@ void main() {
         pipeline.gates.last.complete();
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
-        expect(find.text('Content uploaded successfully!'), findsOneWidget);
+        expect(find.text('Content uploaded successfully!'), findsWidgets);
       });
     });
 
@@ -1184,6 +1374,62 @@ void main() {
           debugPrint = original;
         }
       });
+
+      testWidgets(
+          'ignores a late fetch response after switching mode and typing',
+          (tester) async {
+        final pipeline = _PendingFetchPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+        await enterTextInLastField(tester, 'https://example.com/notes');
+
+        await tester.tap(find.text('Fetch & Scrape'));
+        await tester.pump();
+
+        // While the fetch is in flight the student switches to paste mode
+        // and types their own text.
+        await tester.tap(find.text('Paste Text'));
+        await tester.pump();
+        await enterTextInLastField(tester, 'typed while fetching');
+
+        // The slow response now arrives: it must not clobber the typed text.
+        pipeline.pending.complete(Result.success('Fetched content'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(find.text('typed while fetching'), findsOneWidget);
+        expect(find.text('Fetched content'), findsNothing);
+        expect(find.text('URL content fetched successfully'), findsNothing);
+      });
+
+      testWidgets('disables Fetch & Scrape while a fetch is in flight',
+          (tester) async {
+        final pipeline = _PendingFetchPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+        await enterTextInLastField(tester, 'https://example.com/notes');
+
+        await tester.tap(find.text('Fetch & Scrape'));
+        await tester.pump();
+
+        TextButton fetchButton() => tester.widget<TextButton>(
+            find.widgetWithText(TextButton, 'Fetch & Scrape'));
+        expect(fetchButton().onPressed, isNull);
+
+        pipeline.pending.complete(Result.success('Fetched content'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(fetchButton().onPressed, isNotNull);
+      });
     });
 
     group('subject loading', () {
@@ -1225,6 +1471,56 @@ void main() {
         expect(pipeline.processUploadCalled, isTrue);
         expect(pipeline.lastTitle, 'Web Notes');
         expect(pipeline.lastContent, 'https://example.com/article');
+      });
+
+      testWidgets(
+          'picking a file after a URL submits the file with an empty sourceUrl',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+        final previousPlatform = FilePickerPlatform.instance;
+        FilePickerPlatform.instance = _FakeMultiFilePicker(1);
+        addTearDown(() => FilePickerPlatform.instance = previousPlatform);
+
+        await tester.pumpWidget(_buildWidget(
+          pipeline: pipeline,
+          // Force the legacy single-file path: the background bulk service
+          // would enqueue the file without ever building a sourceUrl.
+          overrides: [
+            bulkIngestionServiceProvider.overrideWith(
+              (ref) => throw StateError('bulk service disabled in this test'),
+            ),
+          ],
+        ));
+        await tester.pump();
+
+        // Enter URL mode with a URL, then pick a file.
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+        await tester.enterText(find.byType(TextField).first, 'Web Notes');
+        await tester.pump();
+        await enterTextInLastField(tester, 'https://example.com/stale');
+        await tester.pump();
+
+        await tester.ensureVisible(find.text('File'));
+        await tester.pump();
+        await tester.tap(find.text('File'));
+        await tester.pumpAndSettle();
+
+        // URL mode is cleared, so its hidden field is gone.
+        expect(find.text('https://example.com/stale'), findsNothing);
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+
+        expect(pipeline.processUploadCalled, isTrue);
+        // The picked file is the submitted content and the stale URL is not
+        // attached as its sourceUrl.
+        expect(pipeline.lastContent, 'file:///test/file_0.pdf');
+        expect(pipeline.lastSourceUrl, '');
       });
     });
 
@@ -1690,7 +1986,9 @@ void main() {
 
           expect(bulkService.jobs, hasLength(1));
           expect(bulkService.jobs.single.sourceType, SourceType.syllabus);
+          expect(bulkService.jobs.single.syllabusMode, isTrue);
           expect(pipeline.lastSourceType, SourceType.syllabus);
+          expect(pipeline.lastSyllabusMode, isTrue);
         } finally {
           FilePickerPlatform.instance = previousPlatform;
         }
@@ -1755,6 +2053,285 @@ void main() {
         expect(find.text('Cancel'), findsNothing);
         expect(find.text('Retry'), findsNothing);
         expect(find.byIcon(Icons.close), findsNothing);
+      });
+
+      testWidgets('failed job shows the recorded failure reason (#2603)',
+          (tester) async {
+        BulkIngestionJob failedJob(String id, String fileName, String error) =>
+            BulkIngestionJob(
+              id: id,
+              fileName: fileName,
+              title: fileName,
+              filePath: '/test/$fileName',
+              sourceType: SourceType.pdf,
+              studentId: 'test-student',
+              classificationModelId: 'test-model',
+              summarizationModelId: 'test-model',
+              generationModelId: 'test-model',
+            )
+              ..status = BulkJobStatus.failed
+              ..description = 'Failed'
+              ..error = error;
+
+        final bulkService = _FixedJobsBulkService([
+          failedJob('job-timeout', 'slow.pdf', 'TimeoutException: timed out'),
+          failedJob('job-duplicate', 'dup.pdf', 'DUPLICATE:src_1:Chapter 5'),
+          failedJob('job-extraction', 'broken.pdf', 'Could not read pdf'),
+        ]);
+
+        await tester.pumpWidget(
+            _buildWidgetWithBulkService(bulkService: bulkService));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Failed'), findsNWidgets(3));
+        expect(
+          find.text(
+              "Could not read this file. Make sure it's a valid PDF or document."),
+          findsOneWidget,
+        );
+        // The reason is rendered, localized - not just the generic tile.
+        expect(
+          find.text(
+              'The AI service timed out. Check your internet connection or try a different model.'),
+          findsOneWidget,
+        );
+        expect(
+          find.text(
+              'This content was already uploaded as "Chapter 5". It was not uploaded again.'),
+          findsOneWidget,
+        );
+        // Raw internal codes never reach the student.
+        expect(find.textContaining('DUPLICATE:'), findsNothing);
+        expect(find.textContaining('TimeoutException'), findsNothing);
+      });
+    });
+  });
+
+  group('syllabus mode with media (#2605)', () {
+    testWidgets('bulk image/audio keep their extraction type and syllabus flag',
+        (tester) async {
+      final pipeline = _FakeContentPipeline();
+      final bulkService = BulkIngestionService(
+        pipeline: pipeline,
+        idleExecutor: _SyncIdleExecutor(),
+      );
+      final previousPlatform = FilePickerPlatform.instance;
+      FilePickerPlatform.instance =
+          _FakeMultiFilePicker.named(['photo.jpg', 'talk.mp3']);
+
+      try {
+        await tester.pumpWidget(_buildWidgetWithBulkService(
+          bulkService: bulkService,
+        ));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Syllabus media');
+        await tester.pump();
+        await tester.tap(find.text('File'));
+        await tester.pump();
+
+        final syllabusTile =
+            find.widgetWithText(CheckboxListTile, 'Upload as syllabus');
+        await tester.ensureVisible(syllabusTile);
+        await tester.pump();
+        await tester.tap(syllabusTile);
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pumpAndSettle();
+
+        expect(bulkService.jobs, hasLength(2));
+        // Media keeps its real type so OCR / ASR runs instead of the
+        // document extractor...
+        expect(bulkService.jobs[0].sourceType, SourceType.image);
+        expect(bulkService.jobs[1].sourceType, SourceType.audio);
+        // ...while syllabus intent is carried separately.
+        expect(bulkService.jobs.every((j) => j.syllabusMode), isTrue);
+        expect(pipeline.lastSourceType, SourceType.audio);
+        expect(pipeline.lastSyllabusMode, isTrue);
+      } finally {
+        FilePickerPlatform.instance = previousPlatform;
+      }
+    });
+
+    testWidgets('single-file audio keeps its extraction type and syllabus flag',
+        (tester) async {
+      final pipeline = _FakeContentPipeline();
+      final previousPlatform = FilePickerPlatform.instance;
+      FilePickerPlatform.instance = _FakeMultiFilePicker.named(['lecture.mp3']);
+
+      try {
+        await tester.pumpWidget(_buildWidget(
+          pipeline: pipeline,
+          bulkServiceUnavailable: true,
+        ));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Lecture');
+        await tester.pump();
+        await tester.tap(find.text('File'));
+        await tester.pump();
+
+        final syllabusTile =
+            find.widgetWithText(CheckboxListTile, 'Upload as syllabus');
+        await tester.ensureVisible(syllabusTile);
+        await tester.pump();
+        await tester.tap(syllabusTile);
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Noop ASR in tests triggers the capability warning for audio.
+        final proceed = find.text('Proceed Anyway');
+        if (proceed.evaluate().isNotEmpty) {
+          await tester.tap(proceed);
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+
+        expect(pipeline.lastSourceType, SourceType.audio);
+        expect(pipeline.lastSyllabusMode, isTrue);
+      } finally {
+        FilePickerPlatform.instance = previousPlatform;
+      }
+    });
+
+    group('supported file formats (#497)', () {
+      testWidgets('file picker allows every implemented document format',
+          (tester) async {
+        final picker = _FakeMultiFilePicker(1);
+        final previousPlatform = FilePickerPlatform.instance;
+        FilePickerPlatform.instance = picker;
+
+        try {
+          await tester.pumpWidget(_buildWidget());
+          await tester.pump();
+
+          await tester.ensureVisible(find.text('File'));
+          await tester.pump();
+          await tester.tap(find.text('File'));
+          await tester.pump();
+
+          final allowed = picker.lastAllowedExtensions ?? const <String>[];
+          expect(
+            allowed,
+            containsAll(<String>[
+              'pdf', 'txt', 'md', 'docx', 'epub', 'xlsx', 'pptx', 'odt',
+              'pages', 'numbers', 'key', 'rtf', 'jpg', 'mp3', 'mp4',
+            ]),
+          );
+        } finally {
+          FilePickerPlatform.instance = previousPlatform;
+        }
+      });
+
+      testWidgets('spreadsheet and slide-deck picks enqueue as documents',
+          (tester) async {
+        final bulkService = BulkIngestionService(
+          pipeline: _FakeContentPipeline(),
+          idleExecutor: _SyncIdleExecutor(),
+        );
+        final previousPlatform = FilePickerPlatform.instance;
+        FilePickerPlatform.instance = _FakeMultiFilePicker(
+          0,
+          fileNames: ['question-bank.xlsx', 'deck.pptx'],
+        );
+
+        try {
+          await tester.pumpWidget(
+              _buildWidgetWithBulkService(bulkService: bulkService));
+          await tester.pump();
+
+          await tester.ensureVisible(find.text('File'));
+          await tester.pump();
+          await tester.tap(find.text('File'));
+          await tester.pump();
+
+          await tester.enterText(find.byType(TextField).first, 'Bank');
+          await tester.pump();
+
+          final uploadButton =
+              find.widgetWithText(FilledButton, 'Upload & Analyze');
+          await tester.ensureVisible(uploadButton);
+          await tester.pump();
+          await tester.tap(uploadButton);
+          await tester.pump();
+          await tester.pumpAndSettle();
+
+          expect(bulkService.totalCount, 2);
+          expect(
+            bulkService.jobs.map((job) => job.sourceType),
+            everyElement(SourceType.document),
+          );
+        } finally {
+          FilePickerPlatform.instance = previousPlatform;
+        }
+      });
+    });
+
+    group('video URL inference (#498)', () {
+      for (final url in <String>[
+        'https://vimeo.com/123456789',
+        'https://cdn.example.com/lecture.m3u8',
+      ]) {
+        testWidgets('routes $url to the video extraction path',
+            (tester) async {
+          final pipeline = _FakeContentPipeline();
+
+          await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+          await tester.pump();
+
+          await tester.tap(find.text('URL / Link'));
+          await tester.pump();
+
+          await tester.enterText(find.byType(TextField).first, 'Video Notes');
+          await tester.pump();
+          await enterTextInLastField(tester, url);
+
+          final saveOnlyButton =
+              find.widgetWithText(OutlinedButton, 'Save Only');
+          await tester.ensureVisible(saveOnlyButton);
+          await tester.pump();
+          await tester.tap(saveOnlyButton);
+          await tester.pump();
+
+          expect(pipeline.processUploadCalled, isTrue);
+          expect(pipeline.lastSourceType, SourceType.video);
+          expect(pipeline.lastSourceUrl, url);
+        });
+      }
+
+      testWidgets('keeps plain web URLs as external resources',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Web Notes');
+        await tester.pump();
+        await enterTextInLastField(tester, 'https://example.com/article');
+
+        final saveOnlyButton = find.widgetWithText(OutlinedButton, 'Save Only');
+        await tester.ensureVisible(saveOnlyButton);
+        await tester.pump();
+        await tester.tap(saveOnlyButton);
+        await tester.pump();
+
+        expect(pipeline.lastSourceType, SourceType.externalResource);
       });
     });
   });

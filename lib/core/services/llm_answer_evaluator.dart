@@ -46,6 +46,12 @@ abstract class MultimodalLlmClient {
   });
 }
 
+/// Abstraction over a text-only LLM capable of grading free-text answers
+/// (e.g. an ASR transcript that does not match the markscheme verbatim).
+abstract class TextLlmClient {
+  Future<Result<LlmEvaluation>> evaluateText({required String prompt});
+}
+
 /// Abstraction over an audio transcription service.
 abstract class TranscriptionService {
   Future<Result<String>> transcribe(String audioData);
@@ -70,6 +76,16 @@ class UnavailableTranscriptionService extends TranscriptionService {
   @override
   Future<Result<String>> transcribe(String audioData) async {
     return Result.failure('Transcription service is not configured');
+  }
+}
+
+/// Default text-grading client used when none is wired up. It reports failure
+/// so the evaluator flags the answer for manual review instead of committing
+/// an ungraded string mismatch as an incorrect verdict.
+class UnavailableTextLlmClient extends TextLlmClient {
+  @override
+  Future<Result<LlmEvaluation>> evaluateText({required String prompt}) async {
+    return Result.failure('Text LLM grading client is not configured');
   }
 }
 
@@ -114,6 +130,19 @@ class LlmGradingMultimodalClient extends MultimodalLlmClient {
     if (mediaBase64.trim().isEmpty) {
       return Result.failure('No media provided for evaluation');
     }
+    // The chat channel used here attaches an `image_url` content part (and
+    // Ollama an `images` entry), so only image media may go through it. A
+    // PDF/DOCX sent as an image data URL is rejected or silently ignored by
+    // the provider (#1943): refuse it explicitly so the caller falls back to
+    // manual review instead of pretending the document was graded.
+    if (!_isImageMediaType(mediaType)) {
+      _logger.w(
+        'Refusing non-image media type "$mediaType" for the image grading channel',
+      );
+      return Result.failure(
+        'Unsupported media type for image grading: $mediaType',
+      );
+    }
     final imageDataUrl = 'data:$mediaType;base64,$mediaBase64';
     final message = '$prompt\n\n'
         'The student submission is attached as an image.';
@@ -144,6 +173,65 @@ class LlmGradingMultimodalClient extends MultimodalLlmClient {
     }
   }
 }
+
+/// A [TextLlmClient] backed by the configured [LlmService].
+///
+/// Used to grade free-text answers (e.g. ASR transcripts) that do not match
+/// the markscheme verbatim: exact matching stays the fast correct path, and
+/// only a mismatch costs a text LLM call. The response is parsed with
+/// [parseGradingResponse]; anything unparseable is reported as a failure so
+/// the evaluator flags the answer for manual review instead of committing an
+/// ungraded verdict (#2141).
+class LlmGradingTextClient extends TextLlmClient {
+  static final Logger _logger = const Logger('LlmGradingTextClient');
+
+  final LlmService _llmService;
+  final String _modelId;
+  final String localeName;
+
+  LlmGradingTextClient({
+    required LlmService llmService,
+    required String modelId,
+    this.localeName = 'en',
+  })  : _llmService = llmService,
+        _modelId = modelId;
+
+  @override
+  Future<Result<LlmEvaluation>> evaluateText({required String prompt}) async {
+    if (prompt.trim().isEmpty) {
+      return Result.failure('No prompt provided for evaluation');
+    }
+    try {
+      final chatResult = await _llmService.chat(
+        message: prompt,
+        modelId: _modelId,
+        systemPrompt: LlmGradingMultimodalClient.gradingSystemPrompt,
+        localeName: localeName,
+        feature: 'evaluation',
+      );
+      if (chatResult.isFailure) {
+        _logger.w('Text grading LLM call failed', chatResult.error);
+        return Result.failure(chatResult.error ?? 'Text grading LLM call failed');
+      }
+      final evaluation = parseGradingResponse(chatResult.data!);
+      if (evaluation == null) {
+        _logger.w('Text grading LLM response was not valid grading JSON');
+        return Result.failure(
+          'Text grading LLM response could not be parsed as grading JSON',
+        );
+      }
+      return Result.success(evaluation);
+    } catch (e) {
+      _logger.w('Text grading LLM evaluation threw unexpectedly', e);
+      return Result.failure('Text grading LLM evaluation failed: $e');
+    }
+  }
+}
+
+/// Whether [mediaType] denotes an image that the multimodal chat channel can
+/// actually send as an `image_url` content part.
+bool _isImageMediaType(String mediaType) =>
+    mediaType.normalized.startsWith('image/');
 
 /// Logger for the grading-response parsing helpers below.
 /// Top-level (like the provider files) because the helpers
@@ -271,6 +359,7 @@ class LlmAnswerEvaluator {
   static final Logger _logger = const Logger('LlmAnswerEvaluator');
 
   final MultimodalLlmClient _llmClient;
+  final TextLlmClient _textLlmClient;
   final TranscriptionService _transcriptionService;
   final ValidationMessagesForEvaluator _messages;
   final double lowConfidenceThreshold;
@@ -279,8 +368,10 @@ class LlmAnswerEvaluator {
     required MultimodalLlmClient llmClient,
     required TranscriptionService transcriptionService,
     required ValidationMessagesForEvaluator messages,
+    TextLlmClient? textLlmClient,
     this.lowConfidenceThreshold = 0.5,
   })  : _llmClient = llmClient,
+        _textLlmClient = textLlmClient ?? UnavailableTextLlmClient(),
         _transcriptionService = transcriptionService,
         _messages = messages;
 
@@ -366,12 +457,32 @@ class LlmAnswerEvaluator {
 
     final transcript = transcriptResult.data!;
 
-    final isMatch = _isTypedMatch(transcript, markscheme);
-    return Result.success(EvaluationResult(
-      isCorrect: isMatch,
-      score: isMatch ? 1.0 : 0.0,
-      feedback: isMatch ? _messages.correct : _messages.incorrect,
-    ));
+    // Exact match stays the fast correct path: no paid LLM call for answers
+    // that already match the markscheme or an acceptable answer.
+    if (_isTypedMatch(transcript, markscheme)) {
+      return Result.success(EvaluationResult(
+        isCorrect: true,
+        score: 1.0,
+        feedback: _messages.correct,
+      ));
+    }
+
+    // Free ASR text is paraphrased and error-prone, so a string mismatch alone
+    // must never be committed as an incorrect verdict (it would drive SM-2 and
+    // mastery). Grade the transcript with the text LLM instead; when that is
+    // unavailable or low-confidence the answer goes to manual review (#2141).
+    final llmResult = await _textLlmClient.evaluateText(
+      prompt: _buildTranscriptPrompt(transcript, markscheme),
+    );
+    if (llmResult.isFailure) {
+      _logger.w(
+        'Audio transcript LLM grading failed; flagging manual review',
+        llmResult.error,
+      );
+      return Result.success(_manualReview(_messages.specialHandlingRequired));
+    }
+
+    return Result.success(_fromLlm(llmResult.data!));
   }
 
   EvaluationResult _fromLlm(LlmEvaluation ev) {
@@ -416,6 +527,19 @@ class LlmAnswerEvaluator {
     }
     buffer.writeln('Decide whether the student response is correct, assign a score '
         'between 0 and 1, and report your confidence between 0 and 1.');
+    return buffer.toString();
+  }
+
+  /// Prompt for grading an ASR transcript against the markscheme. The
+  /// transcript is explicitly labelled as speech recognition output so the
+  /// grader tolerates homophones and missing punctuation instead of treating
+  /// them as wrong answers. LLM-facing, so it stays `en` invariant.
+  String _buildTranscriptPrompt(String transcript, Markscheme markscheme) {
+    final buffer = StringBuffer(_buildPrompt('transcribed audio answer', markscheme));
+    buffer.writeln(
+      'Student transcript (speech recognition output; it may paraphrase the '
+      'answer or contain recognition errors): $transcript',
+    );
     return buffer.toString();
   }
 

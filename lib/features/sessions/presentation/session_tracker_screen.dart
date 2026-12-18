@@ -20,7 +20,7 @@ import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
-import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
+import 'package:studyking/features/planner/providers/plan_repository_provider.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/presentation/utils/session_utils.dart';
 import 'package:studyking/features/sessions/presentation/widgets/session_analytics.dart';
@@ -408,7 +408,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
 
     // Track plan adherence via InstrumentationService
     try {
-      final planRepo = PlanRepository();
+      final planRepo = ref.read(planRepositoryProvider);
       await planRepo.init();
       final planResult = await planRepo.loadPlan(studentId);
       final plan = planResult.data;
@@ -657,8 +657,16 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                       Semantics(
                         label: l10n.viewAll,
                         child: TextButton(
-                          onPressed: () {
-                            Navigator.pushNamed(context, AppRoutes.sessionHistory);
+                          onPressed: () async {
+                            // Sessions can be deleted, undone or dismissed in
+                            // history, so reload on return: the tracker only
+                            // read them in initState before (#1205).
+                            await Navigator.pushNamed(
+                              context,
+                              AppRoutes.sessionHistory,
+                            );
+                            if (!mounted) return;
+                            await _loadSessions();
                           },
                           child: Text(l10n.viewAll),
                         ),

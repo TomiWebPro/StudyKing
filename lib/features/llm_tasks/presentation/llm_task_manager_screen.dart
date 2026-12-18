@@ -624,7 +624,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                       label: Text(l10n.prepTryNow),
                     ),
                   TextButton.icon(
-                    onPressed: () => queue.cancel(task.id),
+                    onPressed: () => queue.cancel(task),
                     icon: const Icon(Icons.close, size: 18),
                     label: Text(l10n.cancelTask),
                     style: TextButton.styleFrom(foregroundColor: cs.error),

@@ -1,8 +1,10 @@
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/services/student_id_service.dart';
+import 'package:studyking/core/utils/logger.dart';
 
 class GetStudentStatsTool extends AgentTool {
+  static final Logger _logger = const Logger('GetStudentStatsTool');
   final StudyProgressTracker _progressTracker;
   final StudentIdService _studentIdService;
 
@@ -28,8 +30,24 @@ class GetStudentStatsTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final studentId = _studentIdService.getStudentId().data ?? '';
+    final studentIdResult = _studentIdService.getStudentId();
+    if (studentIdResult.isFailure) {
+      _logger.w('Failed to resolve student id', studentIdResult.error);
+      return {
+        'success': false,
+        'error': studentIdResult.error ?? 'Failed to resolve student id',
+      };
+    }
+    final studentId = studentIdResult.data ?? '';
     final statsResult = await _progressTracker.getOverallStats(studentId);
+    if (statsResult.isFailure) {
+      // A failed stats read must not look like a student with zero activity.
+      _logger.w('Failed to load overall stats', statsResult.error);
+      return {
+        'success': false,
+        'error': statsResult.error ?? 'Failed to load student stats',
+      };
+    }
     final stats = statsResult.data ?? <String, dynamic>{};
     return {
       'totalAttempts': stats['totalAttempts'] ?? 0,

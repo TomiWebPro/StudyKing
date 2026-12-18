@@ -91,6 +91,15 @@ class _FocusTimerWidgetState extends State<FocusTimerWidget>
     }
   }
 
+  /// Label for the standalone live region. It changes only on pause/complete
+  /// transitions (and is empty while running), so a per-second rebuild never
+  /// re-announces the countdown (#1376).
+  String _liveAnnouncement(AppLocalizations l10n, bool isComplete) {
+    if (widget.isPaused) return l10n.timerPaused;
+    if (isComplete) return l10n.timerDone;
+    return '';
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -146,56 +155,71 @@ class _FocusTimerWidgetState extends State<FocusTimerWidget>
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
-                    SizedBox(
-                      width: size,
-                      height: size,
-                      child: CircularProgressIndicator(
-                        value: progress,
-                        strokeWidth: 12,
-                        backgroundColor: cs.surfaceContainerHighest,
-                        valueColor: AlwaysStoppedAnimation<Color>(
-                          isComplete ? cs.primary : progressColor,
+                    // The ring is visual only: its progressBar node would
+                    // duplicate the time information (#1376).
+                    ExcludeSemantics(
+                      child: SizedBox(
+                        width: size,
+                        height: size,
+                        child: CircularProgressIndicator(
+                          value: progress,
+                          strokeWidth: 12,
+                          backgroundColor: cs.surfaceContainerHighest,
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            isComplete ? cs.primary : progressColor,
+                          ),
                         ),
                       ),
                     ),
+                    // The countdown is readable on demand but NOT a live
+                    // region: it changes every tick and would be announced
+                    // nonstop (#1376).
                     Semantics(
-                      liveRegion: true,
                       label: widget.isPaused
                           ? '${l10n.timerPaused}, ${formatTimer(Duration(seconds: remaining), l10n: l10n)}'
                           : isComplete
                               ? '${l10n.timerDone}, ${formatTimer(Duration(seconds: remaining), l10n: l10n)}'
                               : '${l10n.timerRemaining}, ${formatTimer(Duration(seconds: remaining), l10n: l10n)}',
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              formatTimer(Duration(seconds: remaining), l10n: l10n),
-                              style: theme.textTheme.displaySmall?.copyWith(
-                                fontWeight: AppWeight.emphasis,
-                                color: isComplete ? cs.primary : null,
+                      child: ExcludeSemantics(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                formatTimer(Duration(seconds: remaining), l10n: l10n),
+                                style: theme.textTheme.displaySmall?.copyWith(
+                                  fontWeight: AppWeight.emphasis,
+                                  color: isComplete ? cs.primary : null,
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            widget.isPaused
-                                ? l10n.timerPaused
-                                : isComplete
-                                    ? l10n.timerDone
-                                    : l10n.timerRemaining,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: widget.isPaused
-                                  ? cs.tertiary
+                            const SizedBox(height: 4),
+                            Text(
+                              widget.isPaused
+                                  ? l10n.timerPaused
                                   : isComplete
-                                      ? cs.primary
-                                      : cs.onSurfaceVariant,
-                              fontWeight: AppWeight.title,
+                                      ? l10n.timerDone
+                                      : l10n.timerRemaining,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: widget.isPaused
+                                    ? cs.tertiary
+                                    : isComplete
+                                        ? cs.primary
+                                        : cs.onSurfaceVariant,
+                                fontWeight: AppWeight.title,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
+                    ),
+                    // Announcements only on pause/complete transitions: the
+                    // label stays put while the countdown ticks (#1376).
+                    Semantics(
+                      liveRegion: true,
+                      label: _liveAnnouncement(l10n, isComplete),
+                      child: const SizedBox.expand(),
                     ),
                   ],
                 ),

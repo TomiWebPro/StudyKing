@@ -148,6 +148,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       srService: _srService,
       studentIdService: _studentIdService,
       subjectId: widget.args.subjectId,
+      clock: _clock,
     );
     _loadQuestions();
     _loadTopicsAndSources();
@@ -199,6 +200,14 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         return;
       }
       var filteredQuestions = result.data!;
+      final sourceId = widget.args.sourceId;
+      if (sourceId != null && sourceId.isNotEmpty) {
+        // Source practice must serve only questions linked to the selected
+        // source (#637); `sourceId` used to be ignored entirely.
+        filteredQuestions = filteredQuestions
+            .where((q) => q.sourceIds.contains(sourceId))
+            .toList();
+      }
       if (widget.args.topicId != null && widget.args.topicId!.isNotEmpty) {
         filteredQuestions = filteredQuestions.where((q) => q.topicId == widget.args.topicId).toList();
       }
@@ -294,8 +303,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         return;
       }
       var dueQuestions = result.data!;
-      dueQuestions.sort((a, b) => (a.nextReview ?? DateTime.now())
-          .compareTo(b.nextReview ?? DateTime.now()));
+      final now = _clock.now();
+      dueQuestions.sort((a, b) =>
+          (a.nextReview ?? now).compareTo(b.nextReview ?? now));
       final count = PracticeSessionSizer.cappedCount(
         dueQuestions.length,
         preferredCount: widget.args.questionCount,
@@ -314,20 +324,42 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   Future<void> _retryLoadQuestions() => _loadQuestions();
 
   Future<void> _loadTopicsAndSources() async {
+    // Each list is replaced only when its read succeeds: a failed init or
+    // read must not overwrite the dialog lists with empty ones (a
+    // Result.failure never throws, so a catch block cannot see it).
+    List<Topic>? topics;
+    List<Source>? sources;
     try {
-      await _topicRepo.init();
-      await _sourceRepo.init();
-      final topicsResult = await _topicRepo.getBySubject(widget.args.subjectId);
-      final sourcesResult = await _sourceRepo.getAll();
-      if (mounted) {
-        setState(() {
-          _topics = topicsResult.data ?? [];
-          _sources = sourcesResult.data ?? [];
-        });
+      final topicsInit = await _topicRepo.init();
+      if (topicsInit.isFailure) {
+        _logger.w('Failed to initialize topic repository for create dialog', topicsInit.error);
+      } else {
+        final topicsResult = await _topicRepo.getBySubject(widget.args.subjectId);
+        if (topicsResult.isFailure) {
+          _logger.w('Failed to load topics for create dialog', topicsResult.error);
+        } else {
+          topics = topicsResult.data;
+        }
       }
     } catch (e) {
-      _logger.w('Failed to load topics and sources for create dialog', e);
+      _logger.w('Failed to load topics for create dialog', e);
     }
+    try {
+      await _sourceRepo.init();
+      final sourcesResult = await _sourceRepo.getAll();
+      if (sourcesResult.isFailure) {
+        _logger.w('Failed to load sources for create dialog', sourcesResult.error);
+      } else {
+        sources = sourcesResult.data;
+      }
+    } catch (e) {
+      _logger.w('Failed to load sources for create dialog', e);
+    }
+    if (!mounted) return;
+    setState(() {
+      _topics = topics ?? _topics;
+      _sources = sources ?? _sources;
+    });
   }
 
   void _initializeSession() {
@@ -667,12 +699,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       final shouldFinalize = await _showMistakeReview();
       if (!shouldFinalize) return;
       if (!mounted) return;
-      final breakdown = _computeTopicBreakdown();
-      Navigator.pop(context, PracticeSessionResult(
-        questionsAnswered: _questions.length,
-        correctAnswers: _correctAnswers,
-        topicBreakdown: breakdown,
-      ));
+      // Finalise in place like the mistake-free path so a session with
+      // mistakes also shows the inline results screen (#2565). The
+      // PracticeSessionResult pop now happens only when the student
+      // leaves the results screen (see the PopScope in build).
+      await _finalizeSession();
     } else {
       await _finalizeSession();
       // _finalizeSession only marks the session complete when the auto-save
@@ -859,7 +890,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     // lookup re-enters _completeSession and must not double-count.
     if (_hasRecordedAdherence) return;
     _hasRecordedAdherence = true;
-    final elapsedMinutes = DateTime.now()
+    final elapsedMinutes = _clock.now()
         .difference(_sessionService.sessionStartTime)
         .inMinutes;
     final planOrchestrator = ref.read(planOrchestratorProvider);
@@ -1232,7 +1263,12 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                                     _buildConfidenceSelector(),
                                     SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                                     PracticeSessionNavButtons(
-                                      onPrevious: _previousQuestion,
+                                      // Disabled on the first question: a
+                                      // tappable-but-inert Previous button
+                                      // gives no feedback (#2568).
+                                      onPrevious: _currentIndex > 0
+                                          ? _previousQuestion
+                                          : null,
                                       onNext: _nextQuestion,
                                     ),
                                   ],

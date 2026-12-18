@@ -1,7 +1,9 @@
 import 'dart:async' show Completer;
 import 'dart:convert';
+import 'dart:io' show File;
 import 'package:crypto/crypto.dart' show sha256;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -47,6 +49,21 @@ class _QuestionValidationOutcome {
   /// re-read question was rejected — unreadable questions stay pending and
   /// do not count either way.
   bool get allRejected => needsReviewCount > 0 && validatedCount == 0;
+}
+
+/// Cooperative cancellation token for a single [ContentPipeline] run (#484).
+///
+/// Every run owns its own token. Cancelling one run can never abort another
+/// (queued or later) run, and a cancelled run can never be revived by
+/// starting a new one: a token is never reset, only replaced per run.
+class PipelineCancelToken {
+  bool _cancelled = false;
+
+  bool get isCancelled => _cancelled;
+
+  void cancel() {
+    _cancelled = true;
+  }
 }
 
 class ContentPipeline {
@@ -109,7 +126,19 @@ class ContentPipeline {
         _localeName = localeName,
         _feature = feature;
 
-  bool _cancelled = false;
+  /// Token of the run currently executing, if any (#484). Used to scope
+  /// cancellation to the run in flight instead of a flag shared by all runs.
+  PipelineCancelToken? _activeRunToken;
+
+  /// Token of the most recently submitted run, including one still queued
+  /// behind [_activeRunToken] (#484).
+  PipelineCancelToken? _latestRunToken;
+
+  /// Source id owned by each submitted run, keyed by its cancel token
+  /// (#2602). Lets a caller cancel exactly the run that owns a deleted
+  /// source instead of aborting unrelated ingestion work.
+  final Map<PipelineCancelToken, String> _runSourceIds =
+      <PipelineCancelToken, String>{};
 
   /// Tail of the run queue: completes when the currently executing
   /// [processFullPipeline] run has finished. New runs chain onto it, so at
@@ -118,14 +147,14 @@ class ContentPipeline {
 
   /// Runs [action] after every previously queued run has finished.
   ///
-  /// This pipeline holds mutable per-run state - the cooperative cancel flag
-  /// ([_cancelled]), the chunked processor's cancel flag and
-  /// `failedChunkCount`, and [_failedQuestionSaveCount]. Two concurrent runs
-  /// (e.g. a bulk-queue job and a foreground upload sharing the singleton)
-  /// would clobber each other: a second run's `reset()` zeroes the first
-  /// run's counters so it can complete as success while its chunks failed,
-  /// and its `_cancelled = false` resurrects a run its owner just cancelled
-  /// (#2334). Serialising the users removes the whole class of races.
+  /// This pipeline holds mutable per-run state - the chunked processor's
+  /// cancel flag and `failedChunkCount`, and [_failedQuestionSaveCount]. Two
+  /// concurrent runs (e.g. a bulk-queue job and a foreground upload sharing
+  /// the singleton) would clobber each other: a second run's `reset()`
+  /// zeroes the first run's counters so it can complete as success while its
+  /// chunks failed (#2334). Cancellation is per-run via [PipelineCancelToken]
+  /// (#484), so serialising the users removes the remaining whole class of
+  /// races.
   Future<T> _serialised<T>(Future<T> Function() action) {
     final released = Completer<void>();
     final previous = _runTail;
@@ -140,9 +169,41 @@ class ContentPipeline {
   /// surfaced on the source instead of silently dropping the questions.
   int _failedQuestionSaveCount = 0;
 
+  /// Cancels the run in flight and the most recently submitted one, if any.
+  ///
+  /// Callers that own a specific run should pass a [PipelineCancelToken] to
+  /// [processFullPipeline] and cancel that token via [cancelRun] instead:
+  /// cancelling one run must never abort an unrelated run (#484).
   void cancel() {
-    _cancelled = true;
-    _chunkedProcessor.cancel();
+    final active = _activeRunToken;
+    final latest = _latestRunToken;
+    if (active != null) cancelRun(active);
+    if (latest != null && !identical(latest, active)) cancelRun(latest);
+  }
+
+  /// Cancels exactly the run that owns [token] (#484).
+  ///
+  /// When [token] belongs to the run in flight, the chunked processor is
+  /// signalled too so an in-progress chunk loop stops at its next chunk.
+  void cancelRun(PipelineCancelToken token) {
+    token.cancel();
+    if (identical(_activeRunToken, token)) {
+      _chunkedProcessor.cancel();
+    }
+  }
+
+  /// Cancels exactly the run(s) that own [sourceId] (#2602).
+  ///
+  /// Used when a source is deleted: only the ingestion run that could
+  /// re-save it must stop, never a run processing another source.
+  void cancelForSource(String sourceId) {
+    final tokens = _runSourceIds.entries
+        .where((entry) => entry.value == sourceId)
+        .map((entry) => entry.key)
+        .toList();
+    for (final token in tokens) {
+      cancelRun(token);
+    }
   }
 
   Future<Result<Source>> processUpload({
@@ -157,8 +218,16 @@ class ContentPipeline {
     String language = '',
   }) async {
     try {
-      final contentHash = _computeContentHash(content);
-      final duplicate = await _findDuplicateByHash(contentHash);
+      final contentHash = await _computeContentHash(content);
+      final duplicateResult = await _findDuplicateByHash(contentHash, studentId);
+      if (duplicateResult.isFailure) {
+        _logger.w(
+          'Failed to check for duplicate content',
+          duplicateResult.error,
+        );
+        return Result.failure(duplicateResult.error);
+      }
+      final duplicate = duplicateResult.data;
       if (duplicate != null) {
         return Result.failure(
           'DUPLICATE:${duplicate.id}:${duplicate.title}',
@@ -193,22 +262,49 @@ class ContentPipeline {
     }
   }
 
-  String _computeContentHash(String content) {
-    final bytes = utf8.encode(content);
-    return sha256.convert(bytes).toString();
+  /// Hashes the material a source actually represents (#1313).
+  ///
+  /// File uploads carry a `file://` URI as [content]; hashing that string
+  /// only covers the path, so a changed file at the same path looked like a
+  /// duplicate and a moved file looked new. Hash the file bytes instead,
+  /// falling back to the URI hash when the file cannot be read (extraction
+  /// will surface a readable error for that case anyway).
+  Future<String> _computeContentHash(String content) async {
+    if (!kIsWeb && content.startsWith('file://')) {
+      final path = content.substring('file://'.length);
+      try {
+        final bytes = await File(path).readAsBytes();
+        return sha256.convert(bytes).toString();
+      } catch (e) {
+        _logger.w(
+          'Failed to read $path for duplicate hashing; hashing the URI instead',
+          e,
+        );
+      }
+    }
+    return sha256.convert(utf8.encode(content)).toString();
   }
 
-  Future<Source?> _findDuplicateByHash(String hash) async {
-    try {
-      final allResult = await _sourceRepository.getAll();
-      final all = allResult.data ?? [];
-      for (final s in all) {
-        if (s.contentHash == hash) return s;
-      }
-    } catch (e) {
-      _logger.w('Failed to check duplicates', e);
+  /// Finds a source with the same content hash for the same student (#1313).
+  ///
+  /// The student scope matters: every student shares one Hive box, so an
+  /// unscoped match rejected student B's upload as a duplicate of student
+  /// A's source and leaked A's title in the error. A failed read propagates
+  /// instead of being treated as "no duplicate".
+  Future<Result<Source?>> _findDuplicateByHash(
+    String hash,
+    String studentId,
+  ) async {
+    final allResult = await _sourceRepository.getAll();
+    if (allResult.isFailure) {
+      return Result.failure(allResult.error ?? 'Failed to load sources');
     }
-    return null;
+    for (final s in allResult.data ?? <Source>[]) {
+      if (s.contentHash != hash) continue;
+      if (s.studentId != studentId) continue;
+      return Result.success(s);
+    }
+    return Result.success(null);
   }
 
   /// Classifies a raw failure before localization (#1099). The returned
@@ -216,8 +312,16 @@ class ContentPipeline {
   /// structured kind, never on the localized display string.
   ResultErrorKind errorKindFor(dynamic error) => classifyResultError(error);
 
-  String userFriendlyError(dynamic error) {
-    final l10n = _l10n;
+  String userFriendlyError(dynamic error) =>
+      userFriendlyErrorMessage(error, _l10n);
+
+  /// Maps a raw pipeline error to a student-readable, localized message.
+  ///
+  /// Static so UI that holds only a raw job error (e.g. the bulk job tile)
+  /// can translate it without constructing a pipeline. Raw internal codes
+  /// such as `DUPLICATE:<sourceId>:<title>` never reach the student.
+  static String userFriendlyErrorMessage(
+      dynamic error, AppLocalizations l10n) {
     final msg = error.toString();
     // Duplicate uploads are reported internally as
     // `DUPLICATE:<sourceId>:<title>` (#944); never surface the raw code
@@ -231,7 +335,7 @@ class ContentPipeline {
           ? l10n.pipelineErrorDuplicate
           : l10n.pipelineErrorDuplicateTitle(duplicateTitle);
     }
-    switch (errorKindFor(error)) {
+    switch (classifyResultError(error)) {
       case ResultErrorKind.timeout:
         return l10n.pipelineErrorTimeout;
       case ResultErrorKind.rateLimited:
@@ -253,8 +357,9 @@ class ContentPipeline {
   /// Processes [content] through the full ingestion pipeline.
   ///
   /// Runs are serialised onto this shared instance (#2334): the second
-  /// caller waits until the first run finishes, so per-run cancellation and
-  /// failure counters can never leak between runs.
+  /// caller waits until the first run finishes, so failure counters can
+  /// never leak between runs. Pass a [PipelineCancelToken] via [cancelToken]
+  /// to cancel exactly this run (#484).
   Future<Result<Source>> processFullPipeline({
     required String title,
     required String content,
@@ -273,14 +378,22 @@ class ContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
+    // Syllabus intent carried separately from [type] (#2605): media inputs
+    // keep their real type so OCR/ASR runs, while topic extraction still
+    // treats the extracted text as a syllabus.
+    bool syllabusMode = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = _defaultAllowedTypes,
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    PipelineCancelToken? cancelToken,
   }) {
-    return _serialised(
-      () => _processFullPipeline(
+    final runToken = cancelToken ?? PipelineCancelToken();
+    _latestRunToken = runToken;
+    return _serialised(() {
+      _activeRunToken = runToken;
+      return _processFullPipeline(
         title: title,
         content: content,
         type: type,
@@ -298,13 +411,19 @@ class ContentPipeline {
         generateLessons: generateLessons,
         generateSlideDecks: generateSlideDecks,
         generateFlashcards: generateFlashcards,
+        syllabusMode: syllabusMode,
         validator: validator,
         allowedQuestionTypes: allowedQuestionTypes,
         onProgress: onProgress,
         existingSourceId: existingSourceId,
         oldQuestionIds: oldQuestionIds,
-      ),
-    );
+        runToken: runToken,
+      ).whenComplete(() {
+        if (identical(_activeRunToken, runToken)) _activeRunToken = null;
+        if (identical(_latestRunToken, runToken)) _latestRunToken = null;
+        _runSourceIds.remove(runToken);
+      });
+    });
   }
 
   Future<Result<Source>> _processFullPipeline({
@@ -325,19 +444,38 @@ class ContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
+    bool syllabusMode = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = _defaultAllowedTypes,
     ProcessingProgressCallback? onProgress,
     String? existingSourceId,
     List<String> oldQuestionIds = const [],
+    required PipelineCancelToken runToken,
   }) async {
-    _cancelled = false;
+    if (runToken.isCancelled) {
+      // A cancel issued while this run was queued: never create a source
+      // for work the student already cancelled (#484).
+      _logger.d('Pipeline run cancelled before starting');
+      return Result.failure(_l10n.pipelineErrorCancelled);
+    }
     final sourceId = existingSourceId ?? IdGenerator.generate('src');
+    // Register the source this run owns before any await (#2602): a delete
+    // arriving mid-run must find and cancel exactly this token.
+    _runSourceIds[runToken] = sourceId;
     Source source;
     try {
-      final contentHash = _computeContentHash(content);
+      final contentHash = await _computeContentHash(content);
       if (existingSourceId == null) {
-        final duplicate = await _findDuplicateByHash(contentHash);
+        final duplicateResult =
+            await _findDuplicateByHash(contentHash, studentId);
+        if (duplicateResult.isFailure) {
+          _logger.w(
+            'Failed to check for duplicate content',
+            duplicateResult.error,
+          );
+          return Result.failure(duplicateResult.error);
+        }
+        final duplicate = duplicateResult.data;
         if (duplicate != null && duplicate.id != sourceId) {
           return Result.failure(
             'DUPLICATE:${duplicate.id}:${duplicate.title}',
@@ -418,7 +556,7 @@ class ContentPipeline {
     Source updated = source;
 
     try {
-      if (_cancelled) return Result.failure('Pipeline cancelled');
+      if (runToken.isCancelled) return await _cancelledRunResult(updated);
       onProgress?.call(ProcessingStatus.extracting, _l10n.pipelineStageExtracting);
       updated = _updateStatus(updated, ProcessingStatus.extracting);
       final extractionResult = await _documentExtractor.extractText(
@@ -426,6 +564,11 @@ class ContentPipeline {
         sourceType: type,
         sourceUrl: sourceUrl,
       );
+
+      // A cancel issued while extraction was awaited wins over whatever
+      // extraction returned: the source must end terminal with a cancel
+      // message, not stuck or mislabelled (#380, #1312).
+      if (runToken.isCancelled) return await _cancelledRunResult(updated);
 
       // Vision integrity (agent_must_read.md §9, Vision Next-Term §3.1): never
       // persist a raw URL/path as `extractedText`. When extraction could not
@@ -525,7 +668,7 @@ class ContentPipeline {
 
       _chunkedProcessor.reset();
 
-      if (_cancelled) return Result.failure('Pipeline cancelled');
+      if (runToken.isCancelled) return await _cancelledRunResult(updated);
       if (possibleTopics.isNotEmpty) {
         onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageClassifyingTopic);
         updated = _updateStatus(updated, ProcessingStatus.classifying);
@@ -567,7 +710,8 @@ class ContentPipeline {
           }
         }
         _logger.d('Stage 2 complete: topic classified');
-      } else if (subjectId.isNotEmpty && type == SourceType.syllabus) {
+      } else if (subjectId.isNotEmpty &&
+          (type == SourceType.syllabus || syllabusMode)) {
         onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageExtractingSyllabusTopics);
         updated = _updateStatus(updated, ProcessingStatus.classifying);
         final extractedTopicIds = await _extractTopicsFromSyllabus(
@@ -585,7 +729,7 @@ class ContentPipeline {
         }
       }
 
-      if (_cancelled) return Result.failure('Pipeline cancelled');
+      if (runToken.isCancelled) return await _cancelledRunResult(updated);
       onProgress?.call(ProcessingStatus.summarizing, _l10n.pipelineStageSummarizing);
       updated = _updateStatus(updated, ProcessingStatus.summarizing);
 
@@ -613,7 +757,7 @@ class ContentPipeline {
       }
       _logger.d('Stage 3 complete: summary generated');
 
-      if (_cancelled) return Result.failure('Pipeline cancelled');
+      if (runToken.isCancelled) return await _cancelledRunResult(updated);
       if (generateQuestions) {
         onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingQuestions);
         updated = _updateStatus(updated, ProcessingStatus.generatingQuestions);
@@ -737,7 +881,7 @@ class ContentPipeline {
           'Stage 4 complete: ${questionIds.length} questions generated',
         );
 
-        if (_cancelled) return Result.failure('Pipeline cancelled');
+        if (runToken.isCancelled) return await _cancelledRunResult(updated);
         onProgress?.call(ProcessingStatus.validating, _l10n.pipelineStageValidatingQuestions);
         updated = _updateStatus(updated, ProcessingStatus.validating);
         // #2746: the validating stage really validates — every persisted
@@ -792,7 +936,7 @@ class ContentPipeline {
         }
       }
 
-      if (_cancelled) return Result.failure('Pipeline cancelled');
+      if (runToken.isCancelled) return await _cancelledRunResult(updated);
       if (generateLessons) {
         if (_lessonAgentService != null && updated.topicId.isNotEmpty) {
           onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingLesson);
@@ -854,7 +998,7 @@ class ContentPipeline {
         }
       }
 
-      if (_cancelled) return Result.failure('Pipeline cancelled');
+      if (runToken.isCancelled) return await _cancelledRunResult(updated);
       if (generateSlideDecks) {
         if (_slideDeckGenerator != null && updated.topicId.isNotEmpty) {
           onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingSlideDeck);
@@ -912,7 +1056,7 @@ class ContentPipeline {
         }
       }
 
-      if (_cancelled) return Result.failure('Pipeline cancelled');
+      if (runToken.isCancelled) return await _cancelledRunResult(updated);
       if (generateFlashcards) {
         if (_flashcardGenerator != null && updated.topicId.isNotEmpty) {
           onProgress?.call(ProcessingStatus.generatingFlashcards, _l10n.pipelineStageGeneratingFlashcards);
@@ -1022,7 +1166,7 @@ class ContentPipeline {
         );
       }
 
-      if (_cancelled) return Result.failure('Pipeline cancelled');
+      if (runToken.isCancelled) return await _cancelledRunResult(updated);
       onProgress?.call(ProcessingStatus.completed, _l10n.pipelineStageComplete);
       updated = _updateStatus(updated, ProcessingStatus.completed);
       final completionSave = await _saveSource(updated);
@@ -1254,6 +1398,31 @@ class ContentPipeline {
     return result;
   }
 
+  /// Persists a terminal, retryable state for a cancelled run and returns
+  /// the failure (#380, #1312).
+  ///
+  /// Returning on a cancel checkpoint without saving left the source at its
+  /// last intermediate status forever, with no error message and no retry
+  /// affordance. `failed` is the terminal status the UI already offers a
+  /// retry for.
+  Future<Result<Source>> _cancelledRunResult(Source source) async {
+    final message = _l10n.pipelineErrorCancelled;
+    final cancelled = source.copyWith(
+      processingStatus: ProcessingStatus.failed.name,
+      errorMessage: source.errorMessage.isEmpty
+          ? message
+          : '${source.errorMessage} $message',
+    );
+    final saveResult = await _saveSource(cancelled);
+    if (saveResult.isFailure) {
+      return Result.failure(saveResult.error);
+    }
+    _logger.d(
+      'Pipeline cancelled for source ${source.id}; terminal status persisted',
+    );
+    return Result.failure(message);
+  }
+
   /// Picks the topic title an LLM/classification answer refers to (#682).
   ///
   /// An exact normalized match always wins, regardless of list order.
@@ -1423,6 +1592,13 @@ class ContentPipeline {
           chunks: chunks,
           modelId: generationModelId,
           questionParser: QuestionParser(),
+          // Caps inside the processor must count only questions this
+          // pipeline would actually persist (#1776).
+          questionValidator: (qData) => _isValidGeneratedQuestion(
+            qData,
+            validator: validator,
+            allowedTypes: allowedTypes,
+          ),
         );
 
       final seenTexts = <String>{};
@@ -1729,15 +1905,23 @@ class ContentPipeline {
       final response = result.data!;
 
       final parsed = _parseQuestionResponse(response);
-      // Single-chunk path: this chunk represents the whole source, so apply the
-      // per-chunk cap to prevent a dense page from flooding the bank in one
-      // call. Excess is logged for follow-up prep.
-      final clamped = parsed.take(ChunkedContentProcessor.maxQuestionsPerChunk).toList();
-      if (parsed.length > ChunkedContentProcessor.maxQuestionsPerChunk) {
+      // Validate before capping (#1776): invalid items must not consume
+      // the per-chunk cap. The cap then bounds valid questions only;
+      // overflow is dropped, not queued.
+      final valid = parsed
+          .where(
+            (qData) => _isValidGeneratedQuestion(
+              qData,
+              validator: validator,
+              allowedTypes: allowedTypes,
+            ),
+          )
+          .toList();
+      final clamped = valid.take(ChunkedContentProcessor.maxQuestionsPerChunk).toList();
+      if (valid.length > ChunkedContentProcessor.maxQuestionsPerChunk) {
         _logger.i(
-          'Clamping ${parsed.length} generated questions to per-chunk cap of '
-          '${ChunkedContentProcessor.maxQuestionsPerChunk}; overflow queued '
-          'for follow-up prep',
+          'Clamping ${valid.length} valid generated questions to per-chunk cap of '
+          '${ChunkedContentProcessor.maxQuestionsPerChunk}; overflow dropped',
         );
       }
       for (final qData in clamped) {
