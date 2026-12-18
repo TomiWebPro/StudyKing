@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
+import 'package:studyking/core/utils/answer_comparator.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../core/widgets/rich_content_renderer.dart';
@@ -32,9 +33,10 @@ class SingleAnswerWidget extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         ...options.map((option) {
-          final isIncorrect =
-              isSubmitted && correctAnswer != null &&
-              option == selectedAnswer && option != correctAnswer;
+          final isIncorrect = isSubmitted &&
+              correctAnswer != null &&
+              _isSelectedOption(option) &&
+              !_isCorrectOption(option);
           return Padding(
             padding: EdgeInsets.only(bottom: ResponsiveUtils
                 .verticalSpacing(context) * 0.75),
@@ -109,12 +111,13 @@ class SingleAnswerWidget extends StatelessWidget {
   }
 
   Widget _buildFeedbackContent(BuildContext context, AppLocalizations l10n) {
+    final isSelectionCorrect = _answersMatch(selectedAnswer, correctAnswer);
     return Container(
       key: ValueKey('feedback_${selectedAnswer}_$correctAnswer'),
       margin: EdgeInsets.only(top: ResponsiveUtils.verticalSpacing(context) * 1.5),
       padding: ResponsiveUtils.cardPadding(context),
       decoration: BoxDecoration(
-        color: selectedAnswer == correctAnswer
+        color: isSelectionCorrect
           ? Theme.of(context).colorScheme.tertiary.withValues(alpha: 0.15)
           : Theme.of(context).colorScheme.errorContainer,
         borderRadius: BorderRadius.circular(8),
@@ -122,20 +125,20 @@ class SingleAnswerWidget extends StatelessWidget {
       child: Row(
         children: [
           Icon(
-            selectedAnswer == correctAnswer
+            isSelectionCorrect
               ? Icons.check_circle
               : Icons.error_outline,
-            color: selectedAnswer == correctAnswer
+            color: isSelectionCorrect
               ? Theme.of(context).colorScheme.tertiary
               : Theme.of(context).colorScheme.onErrorContainer,
           ),
           const SizedBox(width: 8),
           Text(
-            selectedAnswer == correctAnswer
+            isSelectionCorrect
               ? l10n.correctFeedback
               : l10n.incorrectFeedback,
             style: TextStyle(
-              color: selectedAnswer == correctAnswer
+              color: isSelectionCorrect
                 ? Theme.of(context).colorScheme.tertiary
                 : Theme.of(context).colorScheme.onErrorContainer,
               fontWeight: AppWeight.emphasis,
@@ -143,9 +146,9 @@ class SingleAnswerWidget extends StatelessWidget {
           ),
           const Spacer(),
           Text(
-            selectedAnswer == correctAnswer ? l10n.selectedRightOption : l10n.tryAgain,
+            isSelectionCorrect ? l10n.selectedRightOption : l10n.tryAgain,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: selectedAnswer == correctAnswer
+              color: isSelectionCorrect
                   ? null
                   : Theme.of(context).colorScheme.onErrorContainer,
             ),
@@ -155,13 +158,23 @@ class SingleAnswerWidget extends StatelessWidget {
     );
   }
 
+  bool _isSelectedOption(String option) => selectedAnswer == option;
+
+  bool _isCorrectOption(String option) =>
+      correctAnswer != null && _answersMatch(option, correctAnswer);
+
+  /// Normalized answer comparison shared with the grading path
+  /// ([AnswerComparator]) so UI verdicts agree with the markscheme verdict.
+  static bool _answersMatch(String? a, String? b) =>
+      a != null && b != null && AnswerComparator.areEquivalent(a, b);
+
   String _optionSemanticsLabel(String option, AppLocalizations l10n) {
     if (!isSubmitted || correctAnswer == null) return option;
     final buf = StringBuffer(option);
-    if (option == correctAnswer) {
+    if (_isCorrectOption(option)) {
       buf.write(', ${l10n.correctFeedback}');
     }
-    if (option == selectedAnswer && option != correctAnswer) {
+    if (_isSelectedOption(option) && !_isCorrectOption(option)) {
       buf.write(', ${l10n.incorrectFeedback}');
     }
     return buf.toString();
@@ -169,10 +182,10 @@ class SingleAnswerWidget extends StatelessWidget {
 
   Color _getOptionColor(BuildContext context, String option) {
     if (isSubmitted && correctAnswer != null) {
-      if (option == correctAnswer) {
+      if (_isCorrectOption(option)) {
         return Theme.of(context).colorScheme.tertiaryContainer;
       }
-      if (option == selectedAnswer) {
+      if (_isSelectedOption(option)) {
         return Theme.of(context).colorScheme.errorContainer;
       }
     }

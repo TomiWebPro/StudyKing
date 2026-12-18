@@ -4,6 +4,7 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
 
 /// Refresh mastery analysis as an off-period prep task (Vision Next-Term
@@ -59,10 +60,20 @@ class RefreshMasteryTool extends PrepTool {
       };
 
   @override
-  int get estimatedInputTokens => 500;
-
-  @override
-  int get estimatedOutputTokens => 500;
+  TokenEstimate estimateTokens(
+    Map<String, dynamic> args, {
+    Map<String, dynamic> context = const {},
+  }) {
+    // Light task: the payload is the student scope plus the mastery summary
+    // the service reads; no LLM call is made.
+    return TokenEstimator.estimateCall(
+      input: {
+        'tool': name,
+        'schema': parameters,
+        'arguments': args,
+      },
+    );
+  }
 
   @override
   PrepCpuClass get cpuClass => PrepCpuClass.light;
@@ -85,7 +96,7 @@ class RefreshMasteryTool extends PrepTool {
     // proceed even when a category cap is exhausted — the check is advisory
     // — but we log so the student can see budget pressure in the task manager.
     final budget = _budgetService;
-    if (budget != null && !budget.canSpend(prepCategory, estimatedTotalTokens)) {
+    if (budget != null && !budget.canSpend(prepCategory, estimateTokens(args).total)) {
       _logger.d(
         'Mastery refresh proceeding despite budget pressure for '
         '${prepCategory.taskTypeKey} (light task, no LLM call)',
