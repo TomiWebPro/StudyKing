@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -1628,6 +1629,40 @@ void main() {
           isNot(contains('fakeBase64Data')),
           reason: 'the text prompt must not carry the raw base64 blob',
         );
+      });
+
+      test('declares png for a PNG drawing payload (#3311)', () async {
+        // The drawing canvas encodes PNG (drawing_capture.dart); the declared
+        // media type must follow the bytes instead of hardcoding JPEG.
+        final png = base64Encode(const [
+          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, //
+          0x00, 0x00, 0x00, 0x0D,
+        ]);
+
+        await manager.processImage(png).toList();
+
+        expect(llmService.lastImageDataUrl, 'data:image/png;base64,$png');
+      });
+
+      test('declares jpeg for a JPEG photo payload (#3311)', () async {
+        final jpeg = base64Encode(const [
+          0xFF, 0xD8, 0xFF, 0xE0, //
+          0x00, 0x10, 0x4A, 0x46,
+        ]);
+
+        await manager.processImage(jpeg).toList();
+
+        expect(llmService.lastImageDataUrl, 'data:image/jpeg;base64,$jpeg');
+      });
+
+      test('an explicit media type wins over sniffing (#3311)', () async {
+        final png = base64Encode(const [
+          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, //
+        ]);
+
+        await manager.processImage(png, mediaType: 'image/png').toList();
+
+        expect(llmService.lastImageDataUrl, 'data:image/png;base64,$png');
       });
 
       test(
