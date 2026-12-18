@@ -11,7 +11,12 @@ class _FakeTopicRepository extends TopicRepository {
 
   @override
   Future<Result<Topic?>> get(String key) async {
-    if (failGet) return Result.failure('simulated topic box failure');
+    if (failGet) {
+      return Result.failure(
+        'simulated topic box failure',
+        errorKind: ResultErrorKind.network,
+      );
+    }
     return Result.success(topics[key]);
   }
 }
@@ -68,6 +73,8 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(result.error, contains('simulated topic box failure'));
+      expect(result.errorKind, ResultErrorKind.network,
+          reason: 'the structured kind is propagated, not flattened');
     });
   });
 }

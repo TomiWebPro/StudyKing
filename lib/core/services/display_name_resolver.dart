@@ -25,7 +25,7 @@ class DisplayNameResolver {
     final result = await _topicRepository.get(topicId);
     if (result.isFailure) {
       _logger.w('Failed to resolve topic title for "$topicId"', result.error);
-      return Result.failure(result.error);
+      return Result.failure(result.error, errorKind: result.errorKind);
     }
     final title = result.data?.title;
     if (title == null || title.trim().isEmpty) {
