@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -330,6 +331,25 @@ class FakeMasteryRecorder extends MasteryRecorder {
   }
 }
 
+/// Hand-written fake [MasteryRecorder] whose attempt writes always fail, so
+/// TutorService's orphan-question compensation can be asserted (#2109).
+class FailingMasteryRecorder extends FakeMasteryRecorder {
+  @override
+  Future<Result<void>> recordAttempt({
+    required String studentId,
+    required String questionId,
+    required String subjectId,
+    required String topicId,
+    required bool isCorrect,
+    required int timeSpentMs,
+    required int confidence,
+    required String userAnswer,
+    DateTime? timestamp,
+  }) async {
+    return Result.failure('Simulated attempt write failure');
+  }
+}
+
 /// Hand-written fake [LearningMethodAnalyticsService] that captures method
 /// recordings in memory so TutorService's lesson-end learning-method loop can
 /// be asserted without Hive (agent_must_read.md §7).
@@ -419,14 +439,48 @@ class FixedClock extends Clock {
   DateTime now() => fixedTime;
 }
 
+/// [TutorService] that captures the [TutorSession] rebuilt by the restored
+/// prep-task reconstructor instead of running real prep, so the id's clock
+/// source can be asserted (#2257).
+class CapturingTutorService extends TutorService {
+  CapturingTutorService({
+    required super.database,
+    required super.llmService,
+    required super.masteryService,
+    required super.spacedRepetitionService,
+    required super.modelId,
+    required super.exerciseEvaluator,
+    required super.conversationRepository,
+    super.clock,
+  });
+
+  final List<TutorSession> reconstructedSessions = [];
+
+  @override
+  Future<Map<String, dynamic>> generateNextTopicLesson(
+    TutorSession session,
+  ) async {
+    reconstructedSessions.add(session);
+    return {'success': true};
+  }
+}
+
 class FakeQuestionRepository extends QuestionRepository {
   final List<Question> _createdQuestions = [];
+  final List<String> deletedQuestionIds = [];
 
   List<Question> get createdQuestions => List.unmodifiable(_createdQuestions);
 
   @override
   Future<Result<void>> create(Question question) async {
     _createdQuestions.add(question);
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> delete(String key) async {
+    deletedQuestionIds.add(key);
+    _createdQuestions.removeWhere((q) => q.id == key);
     return Result.success(null);
   }
 }
@@ -554,10 +608,17 @@ class CapturingLessonRecapRepository extends LessonRecapRepository {
 class FakeSessionRepository extends SessionRepository {
   final List<Session> _savedSessions = [];
 
+  /// When true, [save] reports a failure without persisting, so a failed
+  /// lesson-link write can be asserted (#2101).
+  bool shouldFailSave = false;
+
   List<Session> get savedSessions => List.unmodifiable(_savedSessions);
 
   @override
   Future<Result<void>> save(String key, Session session) async {
+    if (shouldFailSave) {
+      return Result.failure('Simulated session save failure');
+    }
     _savedSessions.add(session);
     return Result.success(null);
   }
@@ -2997,6 +3058,72 @@ void main() {
 
         executor.dispose();
       });
+
+      test('restored prep session id comes from the injected clock (#2257)',
+          () async {
+        final fixed = DateTime(2026, 1, 2, 3, 4, 5, 678);
+        var shouldDefer = true; // keep enqueued tasks from running eagerly
+        final executor = IdleExecutor(
+          llmTaskManager: LlmTaskManager(),
+          shouldDeferForQuietHours: (_) => shouldDefer,
+        );
+        final llmAgent = LlmAgent(
+          loop: FakeAgentLoop(),
+          toolRegistry: ToolRegistry(),
+          memoryStore: FakeAgentMemoryStore(),
+          idleExecutor: executor,
+          studentId: 'student-1',
+        );
+        final service = CapturingTutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          clock: FixedClock(fixed),
+        );
+        service.llmAgent = llmAgent;
+
+        // Two restored lesson-prep tasks: both must rebuild their session id
+        // from the fixed clock instead of wall-clock time.
+        for (var i = 0; i < 2; i++) {
+          await service.llmAgent!.enqueuePrepTask(
+            'Next topic lesson prep',
+            () async => {'success': true},
+            requiresHeavy: true,
+            feature: PrepCategory.lessonPrep.taskTypeKey,
+            taskType: PrepCategory.lessonPrep.taskTypeKey,
+            subjectId: 'math',
+            payload: jsonEncode({
+              'kind': 'next_topic_lesson_prep',
+              'studentId': 'student-1',
+            }),
+          );
+        }
+        await Future.delayed(Duration.zero);
+        expect(executor.queue.length, equals(2));
+
+        // Simulate process restart: closures are not serialised.
+        for (final task in executor.queue) {
+          task.taskFn = null;
+        }
+        shouldDefer = false;
+        while (executor.hasPendingTasks) {
+          await executor.processNext();
+          await Future.delayed(Duration.zero);
+        }
+
+        final expectedId = 'restored_${fixed.millisecondsSinceEpoch}';
+        expect(service.reconstructedSessions, hasLength(2));
+        for (final session in service.reconstructedSessions) {
+          expect(session.id, equals(expectedId));
+          expect(session.startTime, equals(fixed));
+        }
+
+        executor.dispose();
+      });
     });
 
     group('getLessonHistory', () {
@@ -3462,6 +3589,45 @@ void main() {
 
         expect(masteryRecorder.recordedAttempts, hasLength(1));
         expect(masteryRecorder.recordedAttempts.first.isCorrect, isTrue);
+      });
+    });
+
+    group('failed exercise attempt compensation', () {
+      test('deletes the persisted question when recording the attempt fails',
+          () async {
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: FailingMasteryRecorder(),
+          learningAnalytics: learningAnalytics,
+        );
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+        manager.phase = ConversationPhase.exercise;
+        await manager.sendMessage('correct').toList();
+
+        expect(manager.evaluatedExercises.last.evaluable, isTrue);
+
+        final result = await service.endLesson();
+
+        expect(result.isSuccess, isTrue);
+        // The question had to exist while the recorder ran, so it was
+        // persisted first and compensated away on failure: no orphan bank
+        // question without an attempt/SM-2/mastery state remains (#2109).
+        expect(fakeQuestionRepo.deletedQuestionIds, hasLength(1));
+        expect(fakeQuestionRepo.createdQuestions, isEmpty);
       });
     });
 
@@ -4050,6 +4216,116 @@ void main() {
           fakeTool.executedArgs.first['topicId'],
           equals('weak_topic_id'),
         );
+      });
+
+      test('skips a scheduled lesson without a topicId instead of throwing',
+          () async {
+        // Session.topicId is nullable repository data: a legacy/manual booking
+        // must be skipped gracefully, not force-unwrapped (#2192).
+        await fakeSessionRepo.save(
+          'sched-no-topic',
+          Session(
+            id: 'sched-no-topic',
+            studentId: 'student-1',
+            subjectId: 'chem',
+            type: SessionType.tutoring,
+            startTime: DateTime.now().add(const Duration(days: 1)),
+          ),
+        );
+        final fakeTool = FakePreGenerateLessonTool(
+          lessonRepository: fakeLessonRepo,
+        );
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          lessonRepository: fakeLessonRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          preGenerateLessonTool: fakeTool,
+        );
+
+        final result = await service.generateNextTopicLesson(TutorSession(
+          id: 'session-1',
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'current-topic',
+          topicTitle: 'Current Topic',
+          startTime: DateTime.now(),
+        ));
+
+        expect(result['success'], isTrue);
+        expect(result['skipped'], isTrue);
+        expect(result['reason'], equals('missing_topic_id'));
+        expect(fakeTool.executedArgs, isEmpty);
+        expect(fakeLessonRepo.createdLessons, isEmpty);
+      });
+
+      test(
+          'reports prep failure when the lesson cannot be linked to the '
+          'booking', () async {
+        // The lesson was generated but the link write failed: reporting
+        // success would orphan it and pay for it again on the next run
+        // (#2101).
+        await fakeSessionRepo.save(
+          'sched-link-fail',
+          Session(
+            id: 'sched-link-fail',
+            studentId: 'student-1',
+            subjectId: 'chem',
+            topicId: 'sched-topic',
+            type: SessionType.tutoring,
+            startTime: DateTime.now().add(const Duration(days: 1)),
+            lessonReady: false,
+          ),
+        );
+        fakeSessionRepo.shouldFailSave = true;
+
+        final fakeTool = FakePreGenerateLessonTool(
+          lessonRepository: fakeLessonRepo,
+        );
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          lessonRepository: fakeLessonRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          preGenerateLessonTool: fakeTool,
+        );
+
+        final result = await service.generateNextTopicLesson(TutorSession(
+          id: 'session-1',
+          studentId: 'student-1',
+          subjectId: 'chem',
+          topicId: 'current-topic',
+          topicTitle: 'Current Topic',
+          startTime: DateTime.now(),
+        ));
+
+        expect(result['success'], isFalse);
+        expect(result['error'], isNotNull);
+        // The generated (orphan) lesson id is surfaced in the result and in
+        // the error so a retry can reconcile it instead of regenerating.
+        expect(result['lessonId'], isNotEmpty);
+        expect(
+          result['error'].toString(),
+          contains(result['lessonId'] as String),
+        );
+        expect(fakeLessonRepo.createdLessons, isNotEmpty);
+
+        // The booking was never marked ready, so startLesson cannot consume
+        // the orphan lesson.
+        fakeSessionRepo.shouldFailSave = false;
+        final booking = (await fakeSessionRepo.get('sched-link-fail')).data!;
+        expect(booking.lessonReady, isFalse);
+        expect(booking.lessonIds, isEmpty);
       });
     });
   });
