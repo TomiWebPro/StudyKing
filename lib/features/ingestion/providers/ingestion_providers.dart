@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_config.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
@@ -17,7 +18,7 @@ import 'package:studyking/features/ingestion/services/document_extractor.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
 import 'package:studyking/features/ingestion/services/web_scraper.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
-import 'package:studyking/features/lessons/providers/lesson_providers.dart' show lessonAgentServiceProvider;
+import 'package:studyking/features/lessons/providers/lesson_providers.dart' show lessonAgentServiceProvider, slideDeckGeneratorProvider;
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/flashcards/services/flashcard_generator.dart';
@@ -41,7 +42,11 @@ final whisperAsrEngineProvider = Provider<AsrEngine>((ref) {
     return NoopAsrEngine();
   }
   if (whisperApiKey != null && whisperApiKey.isNotEmpty) {
-    return WhisperApiAsrEngine(apiKey: whisperApiKey);
+    final engine = WhisperApiAsrEngine(apiKey: whisperApiKey);
+    // The engine is shared by the pipeline, the standalone extractor and the
+    // document extractor; this provider is its single owner.
+    ref.onDispose(engine.dispose);
+    return engine;
   }
   return NoopAsrEngine();
 });
@@ -55,23 +60,27 @@ final transcriptionExtractorProvider = Provider<TranscriptionExtractor>((ref) {
   final modelId =
       ref.watch(modelRouterProvider).resolve(LlmTaskType.transcription);
   final asrEngine = ref.watch(whisperAsrEngineProvider);
-  return TranscriptionExtractor(
+  final extractor = TranscriptionExtractor(
     llmService: llmService,
     modelId: modelId,
     localeName: locale.languageCode,
     asrEngine: asrEngine,
   );
+  ref.onDispose(extractor.dispose);
+  return extractor;
 });
 
 final transcriptionPipelineProvider = Provider<TranscriptionPipeline>((ref) {
   final extractor = ref.watch(transcriptionExtractorProvider);
   final asrEngine = ref.watch(whisperAsrEngineProvider);
   final llmService = ref.watch(llmServiceProvider);
-  return TranscriptionPipeline(
+  final pipeline = TranscriptionPipeline(
     extractor: extractor,
     asrEngine: asrEngine,
     llmService: llmService,
   );
+  ref.onDispose(pipeline.dispose);
+  return pipeline;
 });
 
 final documentExtractorProvider = Provider<DocumentExtractor>((ref) {
@@ -150,6 +159,7 @@ final contentPipelineProvider = Provider<ContentPipeline>((ref) {
     topicRepository: topicRepository,
     questionRepository: questionRepository,
     lessonAgentService: ref.watch(lessonAgentServiceProvider),
+    slideDeckGenerator: ref.watch(slideDeckGeneratorProvider),
     flashcardGenerator: ref.watch(flashcardGeneratorProvider),
     documentExtractor: documentExtractor,
     webScraper: webScraper,

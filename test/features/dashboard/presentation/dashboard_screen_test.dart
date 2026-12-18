@@ -42,6 +42,7 @@ import 'package:studyking/features/practice/services/spaced_repetition_engine.da
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
@@ -244,7 +245,7 @@ class FakeTopicRepository extends TopicRepository {
 
 class FakeSessionRepository extends SessionRepository {
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     return Result.success([]);
   }
 }
@@ -260,6 +261,11 @@ class _FakeDashboardSpacedRepetitionService extends SpacedRepetitionService {
   @override
   Future<Result<int>> getSubjectDueCount(String subjectId) async {
     return Result.success(0);
+  }
+
+  @override
+  Future<Result<List<Question>>> getQuestionsDueForReview({DateTime? asOf}) async {
+    return Result.success([]);
   }
 }
 
@@ -278,6 +284,15 @@ class _FakeDashboardQuestionRepo extends QuestionRepository {
           updatedAt: DateTime(2025, 1, 1),
         ),
       ]);
+}
+
+/// No questions at all, so the workload card contributes nothing to
+/// `hasAnyData` - the state of a brand-new student (#1255).
+class _EmptyQuestionRepository extends QuestionRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+  @override
+  Future<Result<List<Question>>> getAll() async => Result.success([]);
 }
 
 class _FakeReadinessScorer extends ReadinessScorer {
@@ -313,6 +328,13 @@ class _FakeDashboardSubjectRepo extends SubjectRepository {
 
   @override
   Future<Result<List<Subject>>> getAll() async => Result.success([]);
+}
+
+/// In-memory settings store so [SettingsController] never opens the real
+/// Hive-backed repository in a widget test.
+class _FakeDashboardSettingsRepo extends SettingsRepository {
+  @override
+  Future<Result<SettingsBox>> getSettings() async => Result.success(SettingsBox());
 }
 
 class FakePlanAdherenceRepository extends PlanAdherenceRepository {
@@ -383,6 +405,7 @@ Widget _buildTestApp(
   InstrumentationService? instrumentation,
   TopicRepository? topicRepo,
   PlanAdherenceRepository? adherenceRepo,
+  QuestionRepository? questionRepo,
   Future<void>? dashboardReady,
   Future<ChecklistProgress>? checklist,
   bool populatedOptionalCards = false,
@@ -390,7 +413,7 @@ Widget _buildTestApp(
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith(
-        (ref) => SettingsController(SettingsRepository()),
+        (ref) => SettingsController(_FakeDashboardSettingsRepo()),
       ),
       dashboardInitProvider.overrideWith(
         (ref) => dashboardReady ?? Future.value(),
@@ -423,7 +446,9 @@ Widget _buildTestApp(
         _FakeDashboardSubjectRepo(),
       ),
       readinessScorerProvider.overrideWithValue(_FakeReadinessScorer()),
-      questionRepositoryProvider.overrideWithValue(_FakeDashboardQuestionRepo()),
+      questionRepositoryProvider.overrideWithValue(
+        questionRepo ?? _FakeDashboardQuestionRepo(),
+      ),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -452,7 +477,7 @@ Widget _buildTestAppWithRoutes(
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith(
-        (ref) => SettingsController(SettingsRepository()),
+        (ref) => SettingsController(_FakeDashboardSettingsRepo()),
       ),
       dashboardInitProvider.overrideWith((ref) => Future.value()),
       ..._optionalCardOverrides(),
@@ -666,6 +691,59 @@ void main() {
           }
         });
       }
+    });
+
+    group('first-run placeholder (#1255)', () {
+      testWidgets('fresh student sees the first-run placeholder instead of zero cards',
+          (tester) async {
+        await tester.pumpWidget(_buildTestApp(
+          const TickerMode(
+            enabled: false,
+            child: DashboardScreen(studentId: 'student-1'),
+          ),
+          checklist: Future.value(const ChecklistProgress()),
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(),
+          topicRepo: defaultTopicRepo,
+          questionRepo: _EmptyQuestionRepository(),
+          adherenceRepo: FakePlanAdherenceRepository(),
+        ));
+        await tester.pumpAndSettle();
+
+        // Providers resolve, but every value is a zero object: a fresh
+        // student must see the placeholder, not a wall of zero cards.
+        expect(
+          find.text("You'll see your stats here once you start learning!"),
+          findsOneWidget,
+        );
+        expect(find.byType(ExportSection), findsNothing);
+      });
+
+      testWidgets('any real activity keeps the normal dashboard cards',
+          (tester) async {
+        await tester.pumpWidget(_buildTestApp(
+          const TickerMode(
+            enabled: false,
+            child: DashboardScreen(studentId: 'student-1'),
+          ),
+          checklist: Future.value(const ChecklistProgress()),
+          masteryService: FakeMasteryGraphService(),
+          tracker: FakeStudyProgressTracker(overallStats: {
+            'totalAttempts': 5,
+            'accuracy': 60,
+          }),
+          topicRepo: defaultTopicRepo,
+          questionRepo: _EmptyQuestionRepository(),
+          adherenceRepo: FakePlanAdherenceRepository(),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text("You'll see your stats here once you start learning!"),
+          findsNothing,
+        );
+        expect(find.byType(ExportSection), findsOneWidget);
+      });
     });
 
     group('header', () {
@@ -957,7 +1035,7 @@ void main() {
     });
 
     group('data loading failure paths', () {
-      testWidgets('getAllTopicMastery failure leaves _allMastery empty', (tester) async {
+      testWidgets('getAllTopicMastery failure shows mastery card error', (tester) async {
         final mastery = FakeMasteryGraphService(
           failGetAllMastery: true,
           snapshot: {
@@ -982,11 +1060,12 @@ void main() {
         expect(find.text('Weak Areas (Accuracy < 60%)'), findsNothing);
         expect(
           find.text('No topic data yet. Start studying to see your progress!'),
-          findsOneWidget,
+          findsNothing,
         );
+        expect(find.text('Could not load the dashboard.'), findsWidgets);
       });
 
-      testWidgets('getMasterySnapshot failure defaults to zeros', (tester) async {
+      testWidgets('getMasterySnapshot failure shows mastery card error', (tester) async {
         final mastery = FakeMasteryGraphService(
           failGetSnapshot: true,
           allMastery: [
@@ -1003,9 +1082,11 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        expect(find.text('Mastery Overview'), findsAtLeast(1));
-        expect(find.text('0'), findsAtLeast(1));
+        // The snapshot card renders its error widget instead of a zeroed
+        // mastery overview.
+        expect(find.text('Mastery Overview'), findsNothing);
         expect(find.text('Topic Performance'), findsAtLeast(1));
+        expect(find.text('Could not load the dashboard.'), findsWidgets);
       });
     });
 
@@ -1919,6 +2000,38 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Export CSV'), findsOneWidget);
+      });
+
+      testWidgets(
+          'mastery read error shows card error with retry, not empty mastery states',
+          (tester) async {
+        final masteryService = FakeMasteryGraphService(failGetAllMastery: true);
+
+        await tester.pumpWidget(_buildTestApp(
+          DashboardScreen(studentId: 'student-1'),
+          masteryService: masteryService,
+          tracker: FakeStudyProgressTracker(),
+          instrumentation: FakeInstrumentationService(),
+          topicRepo: FakeTopicRepository(),
+          checklist: Future.value(const ChecklistProgress(
+            hasSubjects: true,
+            hasSources: true,
+            hasPracticeSessions: true,
+            hasScheduledLessons: true,
+          )),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Could not load the dashboard.'), findsWidgets);
+        expect(find.text('Retry'), findsWidgets);
+        expect(
+          find.text('No weak areas found. Keep up the great work!'),
+          findsNothing,
+        );
+        expect(
+          find.text('No topic data yet. Start studying to see your progress!'),
+          findsNothing,
+        );
       });
     });
 
