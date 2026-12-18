@@ -1326,21 +1326,28 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   Widget _buildSummaryRow() {
     final l10n = AppLocalizations.of(context)!;
     final totalDue = _dueCounts.values.fold(0, (a, b) => a + b);
+    // Below xs the cards are narrow enough that left-aligned content fills
+    // them; from sm up each card owns a full column, so center the KPI ink
+    // instead of stranding it against the left edge (#227).
+    final startAligned = ResponsiveUtils.breakpointOf(context).isXs;
     return _metrics([
           MetricCard(accent: Theme.of(context).colorScheme.primary,
             icon: Icons.today,
             label: l10n.questionsToday,
             value: formatCompactNumber(_questionsToday, l10n.localeName),
+            startAligned: startAligned,
           ),
           MetricCard(accent: Theme.of(context).colorScheme.tertiary,
             icon: Icons.schedule,
             label: l10n.dueForReview,
             value: formatCompactNumber(totalDue, l10n.localeName),
+            startAligned: startAligned,
           ),
           MetricCard(accent: Theme.of(context).colorScheme.secondary,
             icon: Icons.book,
             label: l10n.subjects,
             value: formatCompactNumber(_subjects.length, l10n.localeName),
+            startAligned: startAligned,
           ),
     ]);
   }
@@ -1380,6 +1387,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
         ),
       );
     }
+    final startAligned = ResponsiveUtils.breakpointOf(context).isXs;
     return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1391,16 +1399,19 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                   _weeklyAccuracy.toDouble(),
                   l10n.localeName,
                 ),
+                startAligned: startAligned,
               ),
               MetricCard(accent: Theme.of(context).colorScheme.tertiary,
                 icon: Icons.calendar_today,
                 label: l10n.thisWeek,
                 value: l10n.questionsCountLabel(_weeklyActivity),
+                startAligned: startAligned,
               ),
               MetricCard(accent: Theme.of(context).colorScheme.secondary,
                 icon: Icons.local_fire_department,
                 label: l10n.currentStreak,
                 value: l10n.daysCount(_practiceStreak),
+                startAligned: startAligned,
               ),
             ]),
             if (_weakTopicCount > 0 ||

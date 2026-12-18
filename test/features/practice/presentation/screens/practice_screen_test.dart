@@ -17,6 +17,9 @@ import 'package:studyking/core/errors/result.dart';
 
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/prerequisite_check_service.dart';
+import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/widgets/gradient_container.dart';
+import 'package:studyking/core/widgets/metric_card.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_screen.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart';
@@ -2040,6 +2043,114 @@ void main() {
             sessionPushes.single.settings.arguments as PracticeSessionArgs;
         expect(args.topicId, 't1');
         expect(args.orderedQuestionIds, contains('original-q'));
+      });
+    });
+
+    // #227: from sm up each KPI card owns a full column, so the KPI ink must
+    // be centered in the card; at xs it must stay start-aligned as before.
+    group('KPI alignment (#227)', () {
+      // Painted KPI ink: icon + value (the FittedBox's fitted box, since the
+      // Text inside it reports its unscaled layout rect) + label text.
+      Rect inkBounds(WidgetTester tester, Finder card) {
+        final rects = <Rect>[];
+        void add(Finder finder) {
+          for (final element in finder.evaluate()) {
+            final box = element.renderObject! as RenderBox;
+            rects.add(box.localToGlobal(Offset.zero) & box.size);
+          }
+        }
+
+        add(find.descendant(of: card, matching: find.byType(Icon)));
+        add(find.descendant(of: card, matching: find.byType(FittedBox)));
+        for (final element
+            in find.descendant(of: card, matching: find.byType(Text)).evaluate()) {
+          if (element.findAncestorWidgetOfExactType<FittedBox>() != null) {
+            continue;
+          }
+          final box = element.renderObject! as RenderBox;
+          rects.add(box.localToGlobal(Offset.zero) & box.size);
+        }
+        return rects.reduce((a, b) => a.expandToInclude(b));
+      }
+
+      for (final width in [375.0, 768.0, 1200.0]) {
+        final xs = width < ResponsiveUtils.xsMax;
+        testWidgets(
+            'KPI ink ${xs ? 'hugs the start' : 'is centered'} at ${width.toInt()}px',
+            (tester) async {
+          tester.view.physicalSize = Size(width, 800);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          final box = _FakeSubjectBox()
+            ..addSubject(_subject(id: '1', name: 'Math'));
+          await tester.pumpWidget(
+            _buildTestApp(subjectRepo: _FakeSubjectRepository(box)),
+          );
+          await tester.pumpAndSettle();
+
+          final cards = find.byType(MetricCard);
+          expect(cards, findsWidgets);
+          for (var i = 0; i < cards.evaluate().length; i++) {
+            final card = cards.at(i);
+            final cardRect = tester.getRect(
+              find.descendant(
+                of: card,
+                matching: find.byType(GradientContainer),
+              ),
+            );
+            final ink = inkBounds(tester, card);
+            if (xs) {
+              // The wrapped label already spans the card width at 375px, so
+              // the union center cannot distinguish alignment; the icon is
+              // the unambiguous start-aligned child.
+              final icon = tester.getRect(
+                find.descendant(of: card, matching: find.byType(Icon)),
+              );
+              expect(icon.center.dx, lessThan(cardRect.center.dx - 8),
+                  reason: 'KPI card $i should stay start-aligned at '
+                      '${width}px');
+            } else {
+              expect(
+                (ink.center.dx - cardRect.center.dx).abs(),
+                lessThanOrEqualTo(8),
+                reason: 'KPI card $i should be centered at ${width}px',
+              );
+            }
+          }
+        });
+      }
+
+      testWidgets('KPI content stays centered and overflow-free at 2.0x text',
+          (tester) async {
+        tester.view.physicalSize = const Size(768, 800);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+        final box = _FakeSubjectBox()
+          ..addSubject(_subject(id: '1', name: 'Math'));
+        await tester.pumpWidget(
+          _buildTestApp(subjectRepo: _FakeSubjectRepository(box)),
+        );
+        await tester.pumpAndSettle();
+
+        final cards = find.byType(MetricCard);
+        expect(cards, findsWidgets);
+        for (var i = 0; i < cards.evaluate().length; i++) {
+          final card = cards.at(i);
+          final cardRect = tester.getRect(
+            find.descendant(of: card, matching: find.byType(GradientContainer)),
+          );
+          final ink = inkBounds(tester, card);
+          expect(
+            (ink.center.dx - cardRect.center.dx).abs(),
+            lessThanOrEqualTo(8),
+            reason: 'KPI card $i should be centered at 2.0x text',
+          );
+        }
+        expect(tester.takeException(), isNull);
       });
     });
   });
