@@ -183,6 +183,12 @@ void main() {
       expect(block.options, ['A', 'B']);
     });
 
+    test('non-string persisted option entries are stringified on read', () {
+      final fields = _blockFields()..[12] = ['A', null, 3];
+      final block = LessonBlockAdapter().read(_FieldMapReader(fields));
+      expect(block.options, ['A', '', '3']);
+    });
+
     test('in-range slide index reads the matching slide type', () {
       final block = LessonBlockAdapter().read(
         _FieldMapReader(_blockFields(slideIndex: SlideType.formula.index)),

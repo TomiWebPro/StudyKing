@@ -663,7 +663,7 @@ void main() {
                 'slideType': 'quiz',
                 'content': 'Q',
                 'answerKey': ['A', 'B'],
-                'options': 42,
+                'options': 'A',
                 'sectionOrder': 2,
               },
               {
@@ -671,6 +671,7 @@ void main() {
                 'content': 123,
                 'sectionTitle': 7,
                 'sectionOrder': '3',
+                'options': 42,
               },
             ]));
           }
@@ -692,11 +693,12 @@ void main() {
         expect(chapter.blocks[1].content, 'Q');
         expect(chapter.blocks[1].sectionOrder, 2);
         expect(chapter.blocks[1].answerKey, 'A||B');
-        expect(chapter.blocks[1].options, isEmpty);
+        expect(chapter.blocks[1].options, ['A']);
         expect(chapter.blocks[2].slideType, SlideType.concept);
         expect(chapter.blocks[2].content, '123');
         expect(chapter.blocks[2].sectionTitle, '7');
         expect(chapter.blocks[2].sectionOrder, 3);
+        expect(chapter.blocks[2].options, isEmpty);
         expect(
           chapter.blocks.any((b) => b.content.contains('Content for')),
           isFalse,

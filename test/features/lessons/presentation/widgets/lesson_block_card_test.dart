@@ -583,6 +583,29 @@ void main() {
       expect(find.byIcon(Icons.check_circle), findsOneWidget);
     });
 
+    testWidgets('keyless structured-option quiz reports a null correctness',
+        (tester) async {
+      final reported = <bool?>[];
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(
+          block: block(
+            type: LessonBlockType.quiz,
+            content: 'Pick one?',
+            options: const ['A', 'B'],
+          ),
+          onAnswered: (_, isCorrect) => reported.add(isCorrect),
+        ),
+      ));
+
+      await tester.tap(find.text('A'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pump();
+
+      expect(reported, [null]);
+      expect(find.text('Answer submitted for review'), findsOneWidget);
+    });
+
     testWidgets('legacy block persisted without options still uses the dash fallback',
         (tester) async {
       final legacy = LessonBlock.fromJson({

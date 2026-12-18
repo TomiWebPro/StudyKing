@@ -768,6 +768,14 @@ void main() {
         expect(LessonBlock.fromJson(json).options, isNull);
       });
 
+      test('fromJson stringifies non-string option entries', () {
+        final json = {
+          'id': 'b1', 'subjectId': 's1', 'lessonId': 'l1',
+          'type': 4, 'content': 'Q', 'options': ['A', null, 3],
+        };
+        expect(LessonBlock.fromJson(json).options, ['A', '', '3']);
+      });
+
       test('roundtrip preserves options', () {
         final original = LessonBlock(
           id: 'b1', subjectId: 's1', lessonId: 'l1',
