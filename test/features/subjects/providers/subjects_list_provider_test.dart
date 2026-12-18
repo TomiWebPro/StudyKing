@@ -139,7 +139,8 @@ void main() {
       expect(subjects, isEmpty);
     });
 
-    test('returns empty list when repository getAll fails', () async {
+    test('propagates repository getAll failure as an error, not an empty list',
+        () async {
       final fakeRepo = _FakeSubjectRepository();
       fakeRepo.throwOnGetAll = true;
 
@@ -150,9 +151,12 @@ void main() {
       ]);
       addTearDown(container.dispose);
 
-      final subjects = await container.read(subjectListProvider.future);
-
-      expect(subjects, isEmpty);
+      await expectLater(
+        container.read(subjectListProvider.future),
+        throwsA(isA<StateError>()),
+      );
+      expect(container.read(subjectListProvider).hasError, isTrue);
+      expect(container.read(subjectListProvider).hasValue, isFalse);
     });
 
     test('injected fake repo is used by the provider', () async {

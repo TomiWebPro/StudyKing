@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
@@ -95,6 +96,9 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
 
   Future<void> _generatePlan() async {
     final l10nGen = AppLocalizations.of(context)!;
+    // Capture the notifier before any await: this tab is disposed when
+    // switched offscreen, and `ref` must not be used after disposal.
+    final plannerNotifier = ref.read(plannerProvider.notifier);
 
     if (_useMultiSyllabus) {
       final validEntries = _syllabusEntries
@@ -117,8 +121,8 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
         return;
       }
 
+      final topicRepo = ref.read(topicRepositoryProvider);
       for (final entry in validEntries) {
-        final topicRepo = ref.read(topicRepositoryProvider);
         await topicRepo.init();
         final topicsResult = await topicRepo.getBySubject(
           entry.selectedSubjectId!,
@@ -174,15 +178,13 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
         );
       }
 
-      await ref
-          .read(plannerProvider.notifier)
-          .generatePlanFromSyllabus(
-            syllabusGoals: syllabusGoals,
-            daysValue: dims.days.clamp(1, 365),
-            hoursValue: overallHours,
-            name: _planNameController.text.trim(),
-            l10n: l10nGen,
-          );
+      await plannerNotifier.generatePlanFromSyllabus(
+        syllabusGoals: syllabusGoals,
+        daysValue: dims.days.clamp(1, 365),
+        hoursValue: overallHours,
+        name: _planNameController.text.trim(),
+        l10n: l10nGen,
+      );
       return;
     }
 
@@ -235,15 +237,13 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
       return;
     }
 
-    await ref
-        .read(plannerProvider.notifier)
-        .generatePlan(
-          course: selectedSubject.name,
-          daysValue: daysValue,
-          hoursValue: hoursValue,
-          name: _planNameController.text.trim(),
-          l10n: l10nGen,
-        );
+    await plannerNotifier.generatePlan(
+      course: selectedSubject.name,
+      daysValue: daysValue,
+      hoursValue: hoursValue,
+      name: _planNameController.text.trim(),
+      l10n: l10nGen,
+    );
   }
 
   @override
