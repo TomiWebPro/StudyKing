@@ -1303,5 +1303,79 @@ void main() {
       expect(find.byType(TextField), findsOneWidget);
       expect(find.text('Dark Label'), findsOneWidget);
     });
+
+    testWidgets('chips render readable label colors across states and themes', (
+      WidgetTester tester,
+    ) async {
+      double contrastRatio(Color a, Color b) {
+        final lumA = a.computeLuminance() + 0.05;
+        final lumB = b.computeLuminance() + 0.05;
+        return lumA > lumB ? lumA / lumB : lumB / lumA;
+      }
+
+      for (final theme in [AppTheme.lightTheme(), AppTheme.darkTheme()]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            themeAnimationDuration: Duration.zero,
+            home: Scaffold(
+              body: Column(
+                children: [
+                  ChoiceChip(
+                    label: const Text('Unselected Choice'),
+                    selected: false,
+                    onSelected: (_) {},
+                  ),
+                  ChoiceChip(
+                    label: const Text('Selected Choice'),
+                    selected: true,
+                    onSelected: (_) {},
+                  ),
+                  const ChoiceChip(
+                    label: Text('Disabled Choice'),
+                    selected: false,
+                    onSelected: null,
+                  ),
+                  ActionChip(
+                    label: const Text('Action Chip'),
+                    onPressed: () {},
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        final unselectedStyle = DefaultTextStyle.of(
+          tester.element(find.text('Unselected Choice')),
+        ).style;
+        final selectedStyle = DefaultTextStyle.of(
+          tester.element(find.text('Selected Choice')),
+        ).style;
+        final disabledStyle = DefaultTextStyle.of(
+          tester.element(find.text('Disabled Choice')),
+        ).style;
+        final actionStyle = DefaultTextStyle.of(
+          tester.element(find.text('Action Chip')),
+        ).style;
+
+        expect(unselectedStyle.color, theme.colorScheme.onSurfaceVariant);
+        expect(selectedStyle.color, theme.colorScheme.onSecondaryContainer);
+        expect(disabledStyle.color, theme.colorScheme.onSurface);
+        expect(actionStyle.color, theme.colorScheme.onSurfaceVariant);
+
+        expect(
+          contrastRatio(unselectedStyle.color!, theme.colorScheme.surface),
+          greaterThanOrEqualTo(4.5),
+        );
+        expect(
+          contrastRatio(
+            selectedStyle.color!,
+            theme.colorScheme.secondaryContainer,
+          ),
+          greaterThanOrEqualTo(4.5),
+        );
+      }
+    });
   });
 }

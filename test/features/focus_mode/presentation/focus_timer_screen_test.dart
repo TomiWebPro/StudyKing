@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/focus_mode/presentation/focus_timer_screen.dart';
 import 'package:studyking/features/focus_mode/presentation/widgets/focus_timer_widget.dart';
 import 'package:studyking/features/focus_mode/providers/focus_mode_providers.dart' show focusSessionRepositoryProvider, studyTimerServiceProvider;
@@ -830,6 +831,7 @@ Widget _buildTestApp(
   SettingsRepository? settingsRepo,
   MediaQueryData? mediaQueryData,
   Locale? locale,
+  ThemeData? theme,
 }) {
   return ProviderScope(
     overrides: [
@@ -847,6 +849,7 @@ Widget _buildTestApp(
     child: MediaQuery(
       data: mediaQueryData ?? const MediaQueryData(size: Size(800, 2000)),
       child: MaterialApp(
+        theme: theme,
         locale: locale,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
@@ -2241,6 +2244,86 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
 
         expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
+  group('FocusTimerScreen - chip theme colors', () {
+    testWidgets(
+      'study hub Type and Questions choice chips use readable themed label and icon colors',
+      (tester) async {
+        final theme = AppTheme.lightTheme();
+        await tester.pumpWidget(
+          _buildTestApp(
+            const FocusTimerScreen(),
+            theme: theme,
+            subjectRepo: _FakeSubjectRepo(
+              subjects: [Subject(id: 's1', name: 'Math')],
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final selectedTypeChip =
+            find.widgetWithText(ChoiceChip, 'Spaced Repetition');
+        final unselectedTypeChip =
+            find.widgetWithText(ChoiceChip, 'Quick Practice');
+
+        // Selected session type defaults to Spaced Repetition; unselected includes Quick Practice.
+        final selectedTypeStyle = DefaultTextStyle.of(
+          tester.element(
+            find.descendant(
+              of: selectedTypeChip,
+              matching: find.text('Spaced Repetition'),
+            ),
+          ),
+        ).style;
+        final unselectedTypeStyle = DefaultTextStyle.of(
+          tester.element(
+            find.descendant(
+              of: unselectedTypeChip,
+              matching: find.text('Quick Practice'),
+            ),
+          ),
+        ).style;
+        expect(selectedTypeStyle.color, theme.colorScheme.onSecondaryContainer);
+        expect(unselectedTypeStyle.color, theme.colorScheme.onSurfaceVariant);
+
+        final selectedIcon = tester.widget<Icon>(
+          find.descendant(
+            of: selectedTypeChip,
+            matching: find.byIcon(Icons.replay),
+          ),
+        );
+        final unselectedIcon = tester.widget<Icon>(
+          find.descendant(
+            of: unselectedTypeChip,
+            matching: find.byIcon(Icons.quickreply),
+          ),
+        );
+        expect(selectedIcon.color, theme.colorScheme.onSecondaryContainer);
+        expect(unselectedIcon.color, theme.colorScheme.onSurfaceVariant);
+
+        // Selected question count defaults to 10; unselected includes 5.
+        final selectedCountStyle = DefaultTextStyle.of(
+          tester.element(
+            find.descendant(
+              of: find.widgetWithText(ChoiceChip, '10'),
+              matching: find.text('10'),
+            ),
+          ),
+        ).style;
+        final unselectedCountStyle = DefaultTextStyle.of(
+          tester.element(
+            find.descendant(
+              of: find.widgetWithText(ChoiceChip, '5'),
+              matching: find.text('5'),
+            ),
+          ),
+        ).style;
+        expect(selectedCountStyle.color, theme.colorScheme.onSecondaryContainer);
+        expect(unselectedCountStyle.color, theme.colorScheme.onSurfaceVariant);
       },
     );
   });
