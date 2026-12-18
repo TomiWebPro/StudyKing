@@ -75,6 +75,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     yield 'Mock tutor response for: $message';
   }
@@ -115,6 +116,7 @@ class _SlowStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     yield 'partial tutor reply';
     await Future.delayed(const Duration(seconds: 2));
@@ -168,6 +170,7 @@ class _MidStreamFailureLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     _streamCalls++;
     if (_streamCalls == 1) {
@@ -434,6 +437,7 @@ class _FailFirstStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     _streamCalls++;
     if (_streamCalls == 1) {
