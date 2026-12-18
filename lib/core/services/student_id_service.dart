@@ -27,14 +27,12 @@ class StudentIdService {
   final Clock _clock;
   Box? _box;
   String? _cachedId;
-  int? _capturedDaysSinceLastActivity;
 
   Box? get _activeBox {
     if (_box?.isOpen == true) return _box;
     if (_box != null) {
       _box = null;
       _cachedId = null;
-      _capturedDaysSinceLastActivity = null;
     }
     if (Hive.isBoxOpen(_boxName)) _box = Hive.box(_boxName);
     return _box;
@@ -72,16 +70,30 @@ class StudentIdService {
     return null;
   }
 
+  /// Records real activity (session completion, app resume, or the
+  /// periodic in-use heartbeat) as of the current clock.
+  ///
+  /// Callers must NOT invoke this at app launch: the launch-time
+  /// absence gates (welcome-back banner, plan auto-extension,
+  /// adherence deviation) read [getDaysSinceLastActivity] against
+  /// the previous session's timestamp, and overwriting it at
+  /// launch would report every launch as "active today".
+  ///
+  /// The stored value stays a local ISO string (not an export):
+  /// [getDaysSinceLastActivity] counts calendar days on local
+  /// dates, so the local wall-clock fields must be preserved.
   Future<void> updateLastActivity() async {
-    _capturedDaysSinceLastActivity = getDaysSinceLastActivity();
     final now = _clock.now();
     await _activeBox?.put(_lastActivityKey, now.toIso8601String());
   }
 
   int getDaysSinceLastActivity() {
-    if (_capturedDaysSinceLastActivity != null) {
-      return _capturedDaysSinceLastActivity!;
-    }
+    // Always computed from the current clock against the latest
+    // recorded activity. The previous implementation froze the
+    // launch-time value for the whole process lifetime, so a
+    // long-running session kept reporting the pre-launch absence
+    // (firing the welcome-back banner and absence deviations) no
+    // matter how much the user studied in the meantime.
     final last = getLastActivityAt();
     if (last == null) return -1;
     // Calendar-day count, not elapsed 24h periods:

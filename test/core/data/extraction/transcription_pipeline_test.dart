@@ -132,8 +132,36 @@ Uint8List _buildSyntheticMp3(int numFrames) {
   return bytes;
 }
 
+/// Records whether [close] was called, so ownership tests can assert that a
+/// consumer never closes an injected client.
+class _TrackingHttpClient extends http.BaseClient {
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    return http.StreamedResponse(Stream.value(const <int>[]), 200);
+  }
+
+  @override
+  void close() {
+    closed = true;
+  }
+}
+
 void main() {
   group('TranscriptionPipeline', () {
+    test('dispose does not close an injected http client', () {
+      final client = _TrackingHttpClient();
+      final pipeline = TranscriptionPipeline(
+        extractor: TranscriptionExtractor(modelId: 'test-model', localeName: 'en'),
+        httpClient: client,
+      );
+
+      pipeline.dispose();
+
+      expect(client.closed, isFalse);
+    });
+
     test('processes YouTube URL through extractor', () async {
       final mockClient = _MockHttpClient((_) async => http.Response('', 404));
       final extractor = TranscriptionExtractor(
@@ -148,6 +176,42 @@ void main() {
       );
 
       expect(result.text, '');
+      expect(result.extractionMethod, 'youtube_no_transcript');
+      pipeline.dispose();
+    });
+
+    test('routes mixed-case YouTube URLs to the transcript path', () async {
+      final mockClient = _MockHttpClient((_) async => http.Response('', 404));
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: mockClient,
+      );
+      final pipeline = TranscriptionPipeline(extractor: extractor);
+
+      final result = await pipeline.transcribe(
+        rawContent: 'https://www.YouTube.com/watch?v=abc123',
+      );
+
+      // The transcript path converges on youtube_no_transcript; the download
+      // path would have returned pipeline_no_handler (no ASR/LLM configured).
+      expect(result.extractionMethod, 'youtube_no_transcript');
+      pipeline.dispose();
+    });
+
+    test('routes youtube-nocookie.com URLs to the transcript path', () async {
+      final mockClient = _MockHttpClient((_) async => http.Response('', 404));
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: mockClient,
+      );
+      final pipeline = TranscriptionPipeline(extractor: extractor);
+
+      final result = await pipeline.transcribe(
+        rawContent: 'https://www.youtube-nocookie.com/watch?v=abc123',
+      );
+
       expect(result.extractionMethod, 'youtube_no_transcript');
       pipeline.dispose();
     });
@@ -1294,6 +1358,126 @@ void main() {
       expect(result.text, '');
       expect(result.isError, isTrue);
       expect(result.extractionMethod, 'audio_download_timeout');
+      pipeline.dispose();
+    });
+
+    test('failed URL download reports a download error, not pipeline_no_handler',
+        () async {
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (_) async => const TranscriptionResult(
+          text: 'should not happen',
+          extractionMethod: 'whisper_api',
+        ),
+      );
+
+      final mockClient = _StreamableMockHttpClient(
+        (request) async => http.StreamedResponse(Stream.value([]), 404),
+      );
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: mockClient,
+      );
+
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        httpClient: mockClient,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'https://example.com/audio.mp3',
+      );
+
+      expect(result.text, '');
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'audio_download_failed');
+      expect(result.extractionMethod, isNot('pipeline_no_handler'));
+      expect(result.errorMessage, contains('404'));
+      pipeline.dispose();
+    });
+
+    test('all-empty chunked ASR reports chunked_asr_empty, not file-too-large',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('pipeline_chunk_empty_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final largeFile = File('${dir.path}/large.mp3');
+      await largeFile.writeAsBytes(_buildSyntheticMp3(1200)); // ~31s -> 2 chunks
+
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (_) async => const TranscriptionResult(
+          text: '',
+          extractionMethod: 'whisper_api',
+        ),
+      );
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+      );
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        maxFileSizeBytes: 1024,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'file://${largeFile.path}',
+      );
+
+      expect(result.text, '');
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'chunked_asr_empty');
+      expect(result.extractionMethod, isNot('asr_file_too_large'));
+      expect(result.errorMessage, isNotNull);
+      pipeline.dispose();
+    });
+
+    test(
+        'all-empty chunked URL ASR reports chunked_asr_empty, not file-too-large',
+        () async {
+      final mp3Bytes = _buildSyntheticMp3(1200); // ~31s -> 2 chunks
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (_) async => const TranscriptionResult(
+          text: '',
+          extractionMethod: 'whisper_api',
+        ),
+      );
+
+      final mockClient = _StreamableMockHttpClient(
+        (request) async => http.StreamedResponse(
+          Stream.value(mp3Bytes),
+          200,
+          contentLength: mp3Bytes.length,
+          headers: {'content-type': 'audio/mpeg'},
+        ),
+      );
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: mockClient,
+      );
+
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        httpClient: mockClient,
+        maxFileSizeBytes: 1024,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'https://example.com/lecture.mp3',
+      );
+
+      expect(result.extractionMethod, 'chunked_asr_empty');
+      expect(result.extractionMethod, isNot('asr_file_too_large'));
+      expect(result.isError, isTrue);
       pipeline.dispose();
     });
   });

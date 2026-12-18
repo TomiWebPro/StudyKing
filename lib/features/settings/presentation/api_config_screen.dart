@@ -243,6 +243,56 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       final backupBaseUrl = _backupBaseUrlController.text.trim();
       final backupModel = _backupModelController.text.trim();
 
+      void showSaveError() {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.unableToSaveApiConfig),
+            backgroundColor: errorColor,
+          ),
+        );
+      }
+
+      // Capture each Result: a failure does not throw, so ignoring them made
+      // the screen report success and pop even though nothing was persisted
+      // (#1373).
+      final settingsSaved =
+          await ref.read(settingsProvider.notifier).updateSettings(
+                SettingsUpdate(
+                  apiKey: apiKey,
+                  apiBaseUrl: baseUrl,
+                  selectedModel: model,
+                  llmProviderName: _selectedProvider.name,
+                  backupLlmProviderName: _selectedBackupProvider.name,
+                  backupApiKey: backupApiKey,
+                  backupBaseUrl: backupBaseUrl,
+                  backupModel: backupModel,
+                ),
+              );
+      if (settingsSaved.isFailure) {
+        _logger.w('Failed to save API settings', settingsSaved.error);
+        showSaveError();
+        return;
+      }
+
+      final secureService = ref.read(secureApiKeyServiceProvider);
+      final apiKeySaved = await secureService.saveApiKey(apiKey);
+      if (apiKeySaved.isFailure) {
+        _logger.w('Failed to save API key', apiKeySaved.error);
+        showSaveError();
+        return;
+      }
+      final backupKeySaved =
+          await secureService.saveBackupApiKey(backupApiKey);
+      if (backupKeySaved.isFailure) {
+        _logger.w('Failed to save backup API key', backupKeySaved.error);
+        showSaveError();
+        return;
+      }
+
+      // Mirror into the live providers only after every write succeeded, so a
+      // failed save cannot leave the UI (or llmServiceProvider) on values that
+      // were never persisted.
       ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey);
       ref.read(apiBaseUrlProvider.notifier).state = baseUrl;
       ref.read(llmProviderProvider.notifier).state = _selectedProvider;
@@ -251,33 +301,6 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       ref.read(backupApiKeyProvider.notifier).state = ApiCredential(backupApiKey);
       ref.read(backupBaseUrlProvider.notifier).state = backupBaseUrl;
       ref.read(backupModelProvider.notifier).state = backupModel;
-      final persistResult = await ref.read(settingsProvider.notifier).updateSettings(
-            SettingsUpdate(
-              apiKey: apiKey,
-              apiBaseUrl: baseUrl,
-              selectedModel: model,
-              llmProviderName: _selectedProvider.name,
-              backupLlmProviderName: _selectedBackupProvider.name,
-              backupApiKey: backupApiKey,
-              backupBaseUrl: backupBaseUrl,
-              backupModel: backupModel,
-            ),
-          );
-      if (persistResult.isFailure) {
-        _logger.w('Failed to persist API config: ${persistResult.error}');
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(l10n.unableToSaveApiConfig),
-            backgroundColor: errorColor,
-          ),
-        );
-        return;
-      }
-
-      final secureService = ref.read(secureApiKeyServiceProvider);
-      await secureService.saveApiKey(apiKey);
-      await secureService.saveBackupApiKey(backupApiKey);
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -316,6 +339,25 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     }
   }
 
+  /// Persists the outcome of a connection test so the Settings health tile can
+  /// show the real latency or the failure reason instead of always claiming a
+  /// 0ms success (#1372). A null [latencyMs]/[error] keeps the previous value.
+  Future<void> _recordConnectionTestResult({int? latencyMs, String? error}) async {
+    try {
+      final result = await ref.read(settingsProvider.notifier).updateSettings(
+            SettingsUpdate(
+              lastConnectionTestMs: latencyMs,
+              lastLlmError: error ?? '',
+            ),
+          );
+      if (result.isFailure) {
+        _logger.w('Failed to record connection test result', result.error);
+      }
+    } catch (e) {
+      _logger.w('Failed to record connection test result', e);
+    }
+  }
+
   Future<void> _testConnection() async {
     final l10n = AppLocalizations.of(context)!;
     final errorColor = Theme.of(context).colorScheme.error;
@@ -343,6 +385,20 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       };
       final endpoint = (baseUrl.isEmpty ? defaultUrl : baseUrl)
           .replaceFirst(RegExp(r'/+$'), '');
+      // Never send the API key to an endpoint that fails the shared guard.
+      // Mirrors the enforcement in LlmService._baseUrl and ModelListingService.
+      if (!isAllowedEndpoint(endpoint, ollama: isOllama)) {
+        _logger.w('Connection test blocked: disallowed endpoint', endpoint);
+        await _recordConnectionTestResult(error: 'Blocked endpoint: $endpoint');
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.connectionFailed(l10n.somethingWentWrong)),
+            backgroundColor: errorColor,
+          ),
+        );
+        return;
+      }
       final model = _selectedModel;
       final response = await http.post(
         Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
@@ -366,16 +422,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
       if (!mounted) return;
 
-      final testedAtMs = DateTime.now().millisecondsSinceEpoch;
       if (response.statusCode == 200) {
-        // Persist the real outcome: the health tile renders the last test
-        // time instead of a fabricated 0ms latency (#2643).
-        final persistResult = await ref.read(settingsProvider.notifier).updateSettings(
-          SettingsUpdate(lastConnectionTestMs: testedAtMs, lastLlmError: ''),
+        // Store the measured latency; '' clears a previous failure so the
+        // health tile flips back to the success state.
+        await _recordConnectionTestResult(
+          latencyMs: stopwatch.elapsedMilliseconds,
         );
-        if (persistResult.isFailure) {
-          _logger.w('Failed to persist connection test result: ${persistResult.error}');
-        }
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -384,32 +436,18 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           ),
         );
       } else {
-        final errorMessage = 'HTTP ${response.statusCode}';
-        final persistResult = await ref.read(settingsProvider.notifier).updateSettings(
-          SettingsUpdate(lastConnectionTestMs: testedAtMs, lastLlmError: errorMessage),
-        );
-        if (persistResult.isFailure) {
-          _logger.w('Failed to persist connection test failure: ${persistResult.error}');
-        }
+        await _recordConnectionTestResult(error: 'HTTP ${response.statusCode}');
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(l10n.connectionFailed(errorMessage)),
+            content: Text(l10n.connectionFailed('HTTP ${response.statusCode}')),
             backgroundColor: errorColor,
           ),
         );
       }
     } catch (e) {
       _logger.w('Connection test failed', e);
-      final persistResult = await ref.read(settingsProvider.notifier).updateSettings(
-        SettingsUpdate(
-          lastConnectionTestMs: DateTime.now().millisecondsSinceEpoch,
-          lastLlmError: e.toString(),
-        ),
-      );
-      if (persistResult.isFailure) {
-        _logger.w('Failed to persist connection test error: ${persistResult.error}');
-      }
+      await _recordConnectionTestResult(error: e.toString());
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -648,6 +686,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     VoidCallback? onToggleVisibility,
   }) {
     final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final hintStyle = theme.textTheme.bodyLarge?.copyWith(
+      color: theme.inputDecorationTheme.hintStyle?.color ??
+          theme.colorScheme.onSurfaceVariant,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -661,23 +704,30 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           ),
         ),
         const SizedBox(height: 8),
-        TextField(
-          controller: controller,
-          obscureText: obscureText,
-          decoration: InputDecoration(
-            hintText: hint,
-            border: const OutlineInputBorder(),
-            suffixIcon: onToggleVisibility == null
-                ? null
-                : IconButton(
-                    icon: Icon(
-                      obscureText ? Icons.visibility : Icons.visibility_off,
+        // The heading above is a separate node, so the field itself carries
+        // the accessible name; the example hint stays visual only (#2710).
+        Semantics(
+          label: title,
+          child: TextField(
+            controller: controller,
+            obscureText: obscureText,
+            decoration: InputDecoration(
+              hint: ExcludeSemantics(
+                child: Text(hint, style: hintStyle),
+              ),
+              border: const OutlineInputBorder(),
+              suffixIcon: onToggleVisibility == null
+                  ? null
+                  : IconButton(
+                      icon: Icon(
+                        obscureText ? Icons.visibility : Icons.visibility_off,
+                      ),
+                      tooltip: l10n.toggleVisibility,
+                      onPressed: onToggleVisibility,
                     ),
-                    tooltip: l10n.toggleVisibility,
-                    onPressed: onToggleVisibility,
-                  ),
+            ),
+            textInputAction: TextInputAction.next,
           ),
-          textInputAction: TextInputAction.next,
         ),
         const SizedBox(height: 4),
         Text(

@@ -51,15 +51,25 @@ class PracticeModeSheet extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 12),
-              ...subjects.map((subject) => PracticeModeOption(
-                icon: Icons.school,
-                title: subject.name,
-                subtitle: subject.code ?? l10n.noCode,
-                onTap: () {
-                  Navigator.pop(context);
-                  onSubjectSelected(subject);
-                },
-              )),
+              // The sheet is capped at a fraction of the screen height, so a
+              // long syllabus list must scroll instead of clipping the lower
+              // subjects out of reach.
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: subjects
+                      .map((subject) => PracticeModeOption(
+                            icon: Icons.school,
+                            title: subject.name,
+                            subtitle: subject.code ?? l10n.noCode,
+                            onTap: () {
+                              Navigator.pop(context);
+                              onSubjectSelected(subject);
+                            },
+                          ))
+                      .toList(),
+                ),
+              ),
             ],
             const SizedBox(height: 16),
           ],

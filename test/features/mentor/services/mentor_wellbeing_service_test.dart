@@ -28,10 +28,10 @@ class _FakeSessionRepo extends SessionRepository {
   Future<Result<List<Session>>> getAll() async => Result.success(_allSessions);
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async => Result.success(_todaySessions);
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async => Result.success(_todaySessions);
 
   @override
-  Future<Result<int>> getTodayDurationMs() async => Result.success(_todayDurationMs);
+  Future<Result<int>> getTodayDurationMs(String studentId) async => Result.success(_todayDurationMs);
 
   @override
   Future<Result<int>> getConsecutiveStudyDays() async {
@@ -46,7 +46,7 @@ class _DateAwareSessionRepo extends _FakeSessionRepo {
   List<Session> yesterdaySessions = [];
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final day = DateTime(date.year, date.month, date.day);
@@ -570,6 +570,40 @@ void main() {
 
           final result = await service.checkWellbeingAndGenerateNudges();
           expect(result.data, isA<List<String>>());
+
+          await box.clear();
+          await box.close();
+        });
+
+        test('creates no nudges when the count read fails (fail closed, #1347)',
+            () async {
+          // A failed count read used to be treated as zero, lifting the
+          // daily cap: a storage error could create up to four nudges.
+          Hive.init(Directory.systemTemp.path);
+          final box = await Hive.openBox(HiveBoxNames.settings);
+          await box.delete('dailyCapMinutes');
+
+          final now = DateTime.now();
+          final sessionRepo = _FakeSessionRepo();
+          sessionRepo.setTodaySessions([
+            completedLateSession(
+              'late-1',
+              DateTime(now.year, now.month, now.day, 23, 0),
+            ),
+          ]);
+
+          final nudgeRepo = _FakeNudgeRepo();
+          nudgeRepo.setThrowOnGetTodayCount();
+
+          final service = _createService(
+            sessionRepository: sessionRepo,
+            nudgeRepo: nudgeRepo,
+          );
+
+          final result = await service.checkWellbeingAndGenerateNudges();
+          expect(result.isSuccess, isTrue);
+          expect(result.data, isEmpty);
+          expect(nudgeRepo.createdNudges, isEmpty);
 
           await box.clear();
           await box.close();
