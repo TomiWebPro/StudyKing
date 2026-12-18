@@ -89,7 +89,7 @@ void main() {
       final guard = InFlightGuard();
       final completer = Completer<void>();
 
-      guard.run('k', () => completer.future);
+      unawaited(guard.run('k', () => completer.future));
 
       expect(guard.tryEnter('k'), isFalse);
 
