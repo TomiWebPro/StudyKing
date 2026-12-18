@@ -9510,5 +9510,18 @@
   "transcriptionDownloadTimeout": "Timed out downloading the audio. Try again, or download the file locally and import it.",
   "@transcriptionDownloadTimeout": {
     "description": "Error when downloading audio from a URL stalls"
+  },
+  "mentorCheckinFrequency": "Mentor check-in frequency",
+  "@mentorCheckinFrequency": {
+    "description": "Settings tile for how often the proactive mentor wellbeing check runs"
+  },
+  "mentorCheckinFrequencyDaysValue": "{count,plural,=0{Off} =1{Every day} other{Every {count} days}}",
+  "@mentorCheckinFrequencyDaysValue": {
+    "description": "Mentor check-in cadence value; 0 disables the check",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   }
 }
