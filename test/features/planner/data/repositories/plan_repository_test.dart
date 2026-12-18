@@ -497,13 +497,6 @@ class _FailingActiveIdPlanContextRepository extends PlanContextRepository {
       Result.failure('active plan id unreadable');
 }
 
-/// Plan-context repository whose pointer can be read but not cleared.
-class _FailingClearPlanContextRepository extends PlanContextRepository {
-  @override
-  Future<Result<void>> clearActivePlanId(String studentId) async =>
-      Result.failure('active plan id not clearable');
-}
-
 /// Plan-context repository that resolves the pointer but cannot clear it.
 class _FailingClearPlanContextRepository extends PlanContextRepository {
   @override
