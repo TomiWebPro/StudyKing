@@ -3,7 +3,6 @@ import 'package:studyking/core/providers/app_providers.dart' show databaseProvid
 import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider, spacedRepetitionServiceProvider, masteryRecorderProvider;
 import 'package:studyking/core/providers/llm_agent_providers.dart' show longTermMemoryProvider;
 import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider, modelRouterProvider, llmTaskManagerProvider, llmUsageMeterProvider;
-import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart' show prepBudgetServiceProvider;
@@ -56,7 +55,7 @@ final exerciseEvaluatorProvider = Provider<ExerciseEvaluator>((ref) {
 final preGenerateLessonToolProvider = Provider<PreGenerateLessonTool?>((ref) {
   final llmService = ref.watch(llmServiceProvider);
   final config = llmService.config;
-  if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
+  if (config.apiKey.isEmpty && config.provider.requiresApiKey) {
     return null;
   }
   return PreGenerateLessonTool(

@@ -82,9 +82,6 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     }
   }
 
-  static bool _requiresApiKey(LlmProvider provider) =>
-      provider != LlmProvider.ollama;
-
   static String _defaultUrlFor(LlmProvider provider) {
     switch (provider) {
       case LlmProvider.openRouter:
@@ -225,7 +222,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     final l10n = AppLocalizations.of(context)!;
     final errorColor = Theme.of(context).colorScheme.error;
     final successColor = Theme.of(context).colorScheme.primary;
-    if (_apiKeyController.text.trim().isEmpty && _requiresApiKey(_selectedProvider)) {
+    if (_apiKeyController.text.trim().isEmpty && _selectedProvider.requiresApiKey) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(l10n.apiKeyCannotBeEmpty),
@@ -391,7 +388,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
     final provider = _selectedProvider;
     final isOllama = provider == LlmProvider.ollama;
-    if (apiKey.isEmpty && _requiresApiKey(provider)) {
+    if (apiKey.isEmpty && provider.requiresApiKey) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.apiKeyCannotBeEmpty), backgroundColor: errorColor),
       );

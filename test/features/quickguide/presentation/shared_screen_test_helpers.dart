@@ -21,10 +21,12 @@ class FakeLlmService extends LlmService {
   String? capturedFeature;
   ConversationMemory? capturedMemory;
 
-  FakeLlmService({String apiKey = 'fake-key-for-testing'})
-      : super(
+  FakeLlmService({
+    String apiKey = 'fake-key-for-testing',
+    LlmProvider provider = LlmProvider.openRouter,
+  }) : super(
           config: LlmConfiguration(
-            provider: LlmProvider.openRouter,
+            provider: provider,
             apiKey: apiKey,
           ),
         );

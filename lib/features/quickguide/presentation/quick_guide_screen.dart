@@ -114,6 +114,13 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     return ref.read(llmServiceProvider);
   }
 
+  /// A cloud provider without a key cannot answer; a local provider
+  /// (Ollama) needs none, so it must never show the key gate (#1348).
+  bool get _needsApiKey {
+    final config = _getLlmService().config;
+    return config.apiKey.isEmpty && config.provider.requiresApiKey;
+  }
+
   Future<void> _sendMessage() async {
     final text = _textController.text.trim();
     if (text.isEmpty || _isStreaming) return;
@@ -164,7 +171,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     final buffer = StringBuffer();
     try {
       final llm = _getLlmService();
-      if (llm.config.apiKey.isEmpty) {
+      if (llm.config.apiKey.isEmpty && llm.config.provider.requiresApiKey) {
         await _showNoApiKeyMessage(l10n, tutorMessageId);
         if (mounted) {
           final idx = _indexOfMessage(tutorMessageId);
@@ -444,8 +451,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
           constraints: BoxConstraints(maxWidth: ResponsiveUtils.formMaxWidth + ResponsiveUtils.screenPadding(context).horizontal),
           child: Column(
           children: [
-            if (_getLlmService().config.apiKey.isEmpty)
-              _buildApiKeyBanner(l10n, theme),
+            if (_needsApiKey) _buildApiKeyBanner(l10n, theme),
             if (_showSuggestions && !_hasInteracted && widget.showModeNavigation)
               const ModeNavigationWidget(),
             Expanded(

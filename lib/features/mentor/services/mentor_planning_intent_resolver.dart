@@ -222,7 +222,7 @@ class LlmMentorPlanningIntentResolver implements MentorPlanningIntentResolver {
     List<MentorTopicCandidate> topicCandidates = const [],
   }) async {
     final config = _llmService.config;
-    if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
+    if (config.apiKey.isEmpty && config.provider.requiresApiKey) {
       _logger.w(
         'Mentor planning intent resolution skipped: no API key configured',
       );

@@ -357,5 +357,20 @@ void main() {
       expect(result.isFailure, isTrue);
       expect(llm.callCount, equals(0));
     });
+
+    test('keyless local provider resolves without an API key', () async {
+      final llm = ScriptedLlmService(
+        [Result.success('{"intent":"schedule","topicTitle":"math"}')],
+        config: const LlmConfiguration(
+          provider: LlmProvider.ollama,
+          apiKey: '',
+        ),
+      );
+      final result = await resolverFor(
+        llm,
+      ).resolve(message: 'schedule a math lesson', candidates: candidates);
+      expect(result.isSuccess, isTrue);
+      expect(llm.callCount, equals(1));
+    });
   });
 }

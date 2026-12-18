@@ -600,6 +600,52 @@ void main() {
       );
     });
 
+    testWidgets('keyless local provider sends without an API key',
+        (tester) async {
+      final llm = FakeLlmService(apiKey: '', provider: LlmProvider.ollama);
+      llm.chunks.add('Local answer');
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(
+          llmService: llm,
+          showModeNavigation: false,
+        ),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // The key banner is for cloud providers only (#1348).
+      expect(find.byIcon(Icons.key), findsNothing);
+
+      await tester.enterText(find.byType(TextField), 'Explain fractions');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(llm.streamConsumed, isTrue);
+      expect(find.text('Local answer'), findsOneWidget);
+    });
+
+    testWidgets('cloud provider without a key shows the API key banner',
+        (tester) async {
+      final llm = FakeLlmService(apiKey: '');
+
+      await tester.pumpWidget(buildTestApp(
+        screen: QuickGuideScreen(
+          llmService: llm,
+          showModeNavigation: false,
+        ),
+        llmService: llm,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byIcon(Icons.key), findsOneWidget);
+    });
+
     testWidgets('fallback maps "explain" keyword correctly', (tester) async {
       final llm = FakeLlmService()..shouldThrow = true;
       await tester.pumpWidget(buildTestApp(

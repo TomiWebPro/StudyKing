@@ -753,7 +753,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   Future<void> _showAiModelSelection(String currentModel, String apiKey, LlmProvider llmProvider, String apiBaseUrl) async {
     final l10n = AppLocalizations.of(context)!;
-    if (apiKey.isEmpty && llmProvider != LlmProvider.ollama) {
+    if (apiKey.isEmpty && llmProvider.requiresApiKey) {
       showDialog(
         context: context,
         builder: (_) => AlertDialog(

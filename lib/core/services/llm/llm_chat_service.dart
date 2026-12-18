@@ -18,7 +18,22 @@ import '../../../features/settings/data/models/settings_model.dart' show UsageRe
 import 'llm_response_cache.dart' show LlmResponseCache;
 import 'model_router.dart' show LlmTaskType;
 
-enum LlmProvider { openRouter, ollama, openAI, custom }
+enum LlmProvider {
+  openRouter,
+  ollama,
+  openAI,
+  custom;
+
+  /// Whether the model runs on the device without a remote API. Local
+  /// providers need no credentials and must never be blocked by a key gate.
+  bool get isLocal => this == LlmProvider.ollama;
+
+  /// Whether this provider needs an API key before it can be used. The one
+  /// place the keyless-provider rule lives: every credential gate asks this
+  /// instead of comparing against a provider list, so a new local provider is
+  /// added here once (#1348).
+  bool get requiresApiKey => !isLocal;
+}
 
 class LlmConfiguration {
   final LlmProvider provider;
@@ -69,8 +84,7 @@ class LlmConfiguration {
 
   bool get hasBackup =>
       backupProvider != null &&
-      (backupProvider == LlmProvider.ollama ||
-          backupApiKey?.isNotEmpty == true);
+      (!backupProvider!.requiresApiKey || backupApiKey?.isNotEmpty == true);
 
   LlmConfiguration copyWithBackup({
     LlmProvider? backupProvider,
@@ -1084,7 +1098,7 @@ class LlmService {
     // no Authorization header, so the fail-fast below applies only to cloud
     // providers (agent_must_read.md local-first + offline support;
     // dry-run scenario_new_user_learn_chemistry step 3).
-    if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
+    if (config.apiKey.isEmpty && config.provider.requiresApiKey) {
       return Result.failure('API key is empty');
     }
     if (modelId.isEmpty) {
@@ -1221,7 +1235,7 @@ class LlmService {
   }) async* {
     // Mirrors chat(): keyless local providers (Ollama) stay usable without
     // a key; cloud providers still surface the setup prompt.
-    if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
+    if (config.apiKey.isEmpty && config.provider.requiresApiKey) {
       yield const LlmStreamContent(
         'API key not configured. Please set up an API key in Settings to use AI features.',
       );

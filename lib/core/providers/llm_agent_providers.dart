@@ -496,7 +496,7 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
   // loop (dry-run scenario_new_user_learn_chemistry step 3). Cloud providers
   // still require a key.
   if (llmService.config.apiKey.isEmpty &&
-      llmService.config.provider != LlmProvider.ollama) {
+      llmService.config.provider.requiresApiKey) {
     return null;
   }
 
