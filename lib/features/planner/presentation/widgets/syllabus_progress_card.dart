@@ -129,6 +129,9 @@ class SyllabusProgressCard extends StatelessWidget {
         .length;
 
     final progress = totalTopics > 0 ? masteredCount / totalTopics : 0.0;
+    // One semantic color for one value: the shared progress ramp never paints
+    // ordinary progress as an error, and the bar and the percent label agree.
+    final progressColor = AppTheme.progressColor(progress, context);
 
     return Card(
       child: Padding(
@@ -176,7 +179,7 @@ class SyllabusProgressCard extends StatelessWidget {
                   ),
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     fontWeight: AppWeight.emphasis,
-                    color: Theme.of(context).colorScheme.primary,
+                    color: progressColor,
                   ),
                 ),
               ],
@@ -191,9 +194,7 @@ class SyllabusProgressCard extends StatelessWidget {
                 backgroundColor: Theme.of(
                   context,
                 ).colorScheme.surfaceContainerHighest,
-                valueColor: AlwaysStoppedAnimation<Color>(
-                  _getProgressColor(context, progress),
-                ),
+                valueColor: AlwaysStoppedAnimation<Color>(progressColor),
               ),
             ),
             if (masteredCount == 0 && totalTopics > 0) ...[
@@ -264,12 +265,6 @@ class SyllabusProgressCard extends StatelessWidget {
       if (state.topicId.isNotEmpty) return state.topicId;
     }
     return null;
-  }
-
-  Color _getProgressColor(BuildContext context, double value) {
-    if (value >= 0.8) return Theme.of(context).colorScheme.primary;
-    if (value >= 0.5) return Theme.of(context).colorScheme.tertiary;
-    return Theme.of(context).colorScheme.error;
   }
 }
 
