@@ -120,6 +120,21 @@ void main() {
     test('getVariantFamily fails when base is missing', () async {
       final result = await repository.getVariantFamily('ghost');
       expect(result.isFailure, isTrue);
+      expect(result.error, contains('Question_not_found: ghost'));
+    });
+
+    test(
+        'getVariantFamily propagates a read failure instead of reporting '
+        'not found', () async {
+      final throwing = QuestionRepository()..attachBox(_ThrowingGetBox());
+
+      final result = await throwing.getVariantFamily('q1');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Box get error'),
+          reason: 'the original read error must reach the caller');
+      expect(result.error, isNot(contains('Question_not_found')),
+          reason: 'a storage failure is not a missing question');
     });
 
     test('linkVariant cross-links base and variant', () async {
@@ -140,6 +155,31 @@ void main() {
       expect(base.variantGroupId, 'g-new');
       expect(variant.variantGroupId, 'g-new');
       expect(variant.variantIds, contains('base'));
+    });
+
+    test('linkVariant bumps updatedAt on both linked questions', () async {
+      await repository.create(_q('base'));
+      await repository.create(_q('v1'));
+
+      final linkResult = await repository.linkVariant(
+        baseId: 'base',
+        variantId: 'v1',
+        groupId: 'g-new',
+      );
+
+      expect(linkResult.isSuccess, isTrue);
+      final base = (await repository.get('base')).data!;
+      final variant = (await repository.get('v1')).data!;
+      expect(
+        base.updatedAt.isAfter(DateTime(2026, 1, 1)),
+        isTrue,
+        reason: 'a new variant link must look modified to sync/export',
+      );
+      expect(
+        variant.updatedAt.isAfter(DateTime(2026, 1, 1)),
+        isTrue,
+        reason: 'a new variant link must look modified to sync/export',
+      );
     });
 
     test('linkVariant rejects linking a question to itself', () async {
@@ -201,6 +241,51 @@ class _ClosedBox implements Box<Question> {
 
   @override
   Future<int> clear() async => 0;
+
+  @override
+  bool containsKey(dynamic key) => false;
+
+  @override
+  Stream<BoxEvent> watch({dynamic key}) => const Stream.empty();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Box whose reads throw, like a corrupted Hive box.
+class _ThrowingGetBox implements Box<Question> {
+  @override
+  bool get isOpen => true;
+
+  @override
+  String get name => 'questions';
+
+  @override
+  int get length => 0;
+
+  @override
+  bool get isNotEmpty => false;
+
+  @override
+  bool get isEmpty => true;
+
+  @override
+  Iterable<Question> get values => throw Exception('Box values error');
+
+  @override
+  Question? get(dynamic key, {Question? defaultValue}) =>
+      throw Exception('Box get error');
+
+  @override
+  Future<void> put(dynamic key, Question value) async =>
+      throw Exception('Box put error');
+
+  @override
+  Future<void> delete(dynamic key) async =>
+      throw Exception('Box delete error');
+
+  @override
+  Future<int> clear() async => throw Exception('Box clear error');
 
   @override
   bool containsKey(dynamic key) => false;

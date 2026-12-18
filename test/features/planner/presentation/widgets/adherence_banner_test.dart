@@ -145,14 +145,12 @@ void main() {
 
       await tester.tap(find.text('Redistribute'));
       await tester.pumpAndSettle();
-      // The banner now gates Redistribute behind a confirmation dialog;
-      // confirm inside the dialog before asserting the captured minutes.
-      await tester.tap(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.widgetWithText(TextButton, 'Redistribute'),
-        ),
-      );
+      // Confirm the destructive-action dialog (#970-#973) before the
+      // redistribute is dispatched with the missed minutes.
+      await tester.tap(find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(TextButton, 'Redistribute'),
+      ));
       await tester.pumpAndSettle();
 
       expect(capturing.capturedMissedMinutes, 15);
@@ -173,14 +171,12 @@ void main() {
 
       await tester.tap(find.text('Redistribute'));
       await tester.pumpAndSettle();
-      // The banner now gates Redistribute behind a confirmation dialog;
-      // confirm inside the dialog before asserting the captured minutes.
-      await tester.tap(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.widgetWithText(TextButton, 'Redistribute'),
-        ),
-      );
+      // Confirm the destructive-action dialog (#970-#973) before the
+      // redistribute is dispatched with the missed minutes.
+      await tester.tap(find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(TextButton, 'Redistribute'),
+      ));
       await tester.pumpAndSettle();
 
       expect(capturing.capturedMissedMinutes, 180);

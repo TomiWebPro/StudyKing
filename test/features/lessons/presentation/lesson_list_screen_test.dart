@@ -79,8 +79,12 @@ Widget _buildTestApp({
   bool shouldThrow = false,
   TestNavigatorObserver? navigatorObserver,
   _FakeSessionRepository? sessionRepository,
+  _FakeLessonRepository? lessonRepository,
+  WidgetBuilder? lessonDetailBuilder,
+  WidgetBuilder? tutorBuilder,
 }) {
-  final lessonRepo = _FakeLessonRepository(lessons: lessons);
+  final lessonRepo =
+      lessonRepository ?? _FakeLessonRepository(lessons: lessons);
   lessonRepo.shouldThrow = shouldThrow;
   final sessionRepo =
       sessionRepository ?? _FakeSessionRepository(sessions: sessions);
@@ -103,13 +107,15 @@ Widget _buildTestApp({
         if (settings.name == AppRoutes.lessonDetail) {
           return MaterialPageRoute(
             settings: settings,
-            builder: (_) => const Scaffold(body: Text('Lesson Detail')),
+            builder: lessonDetailBuilder ??
+                (_) => const Scaffold(body: Text('Lesson Detail')),
           );
         }
         if (settings.name == AppRoutes.tutor) {
           return MaterialPageRoute(
             settings: settings,
-            builder: (_) => const Scaffold(body: Text('Tutor Screen')),
+            builder: tutorBuilder ??
+                (_) => const Scaffold(body: Text('Tutor Screen')),
           );
         }
         return null;
@@ -808,6 +814,140 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(observer.poppedRoutes, hasLength(1));
+    });
+  });
+
+  // #2346: returning from a pushed screen must reload lessons + statuses.
+  group('LessonListScreen reload on return (#2346)', () {
+    Lesson lesson(String id, String title) => Lesson(
+          id: id,
+          subjectId: 's1',
+          title: title,
+          topicId: 't1',
+          blocks: [_introBlock],
+          createdAt: DateTime(2026),
+        );
+
+    testWidgets('return from lesson detail refreshes tutor status chip',
+        (tester) async {
+      final now = DateTime.now();
+      final sessions = <Session>[];
+      final observer = TestNavigatorObserver();
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: [lesson('l1', 'Lesson 1')],
+          sessions: sessions,
+          navigatorObserver: observer,
+          lessonDetailBuilder: (ctx) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () {
+                sessions.add(
+                  Session(
+                    id: 's1',
+                    studentId: 'test-student',
+                    subjectId: 's1',
+                    topicId: 't1',
+                    lessonIds: ['l1'],
+                    type: SessionType.tutoring,
+                    startTime: now,
+                    endTime: now.add(const Duration(minutes: 30)),
+                    completed: true,
+                    status: SessionStatus.completed,
+                  ),
+                );
+                Navigator.pop(ctx);
+              },
+              child: const Text('CompleteAndBack'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Lesson 1'), findsOneWidget);
+      expect(find.text('Completed'), findsNothing);
+
+      await tester.tap(find.text('Lesson 1'));
+      await tester.pumpAndSettle();
+      expect(find.text('CompleteAndBack'), findsOneWidget);
+
+      await tester.tap(find.text('CompleteAndBack'));
+      await tester.pumpAndSettle();
+
+      expect(
+        observer.poppedRoutes.any(
+          (r) => r.settings.name == AppRoutes.lessonDetail,
+        ),
+        isTrue,
+      );
+      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+      expect(find.text('Completed'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('return from tutor refreshes newly generated lessons',
+        (tester) async {
+      final lessons = <Lesson>[];
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessons: lessons,
+          tutorBuilder: (ctx) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () {
+                lessons.add(lesson('l-new', 'Generated Lesson'));
+                Navigator.pop(ctx);
+              },
+              child: const Text('AddLessonAndBack'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('No lessons yet'), findsOneWidget);
+
+      await tester.tap(find.text('Start AI Tutoring'));
+      await tester.pumpAndSettle();
+      expect(find.text('AddLessonAndBack'), findsOneWidget);
+
+      await tester.tap(find.text('AddLessonAndBack'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No lessons yet'), findsNothing);
+      expect(find.text('Generated Lesson'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('failed reload on return surfaces error-retry widget',
+        (tester) async {
+      final lessonRepo = _FakeLessonRepository(
+        lessons: [lesson('l1', 'Lesson 1')],
+      );
+      await tester.pumpWidget(
+        _buildTestApp(
+          lessonRepository: lessonRepo,
+          lessonDetailBuilder: (ctx) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () {
+                lessonRepo.failLoad = true;
+                Navigator.pop(ctx);
+              },
+              child: const Text('FailAndBack'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Lesson 1'), findsOneWidget);
+
+      await tester.tap(find.text('Lesson 1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('FailAndBack'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ErrorRetryWidget), findsOneWidget);
+      expect(find.text('Could not load lessons.'), findsOneWidget);
+      expect(find.text('Lesson 1'), findsNothing);
+      expect(find.text('No lessons yet'), findsNothing);
+      expect(tester.takeException(), isNull);
     });
   });
 
