@@ -138,6 +138,8 @@ class SourceChunkIndex {
   SourceChunkIndex(List<Source> sources)
       : _sources = List<Source>.unmodifiable(sources);
 
+  static final Logger _logger = const Logger('SourceChunkIndex');
+
   final List<Source> _sources;
 
   /// Parsed chunks per source id, filled lazily on first search so a source
@@ -148,11 +150,24 @@ class SourceChunkIndex {
   /// chunk so the mentor prompt stays bounded.
   static const int _maxExcerptLength = 300;
 
-  List<SourceChunk> _chunksFor(Source source) =>
-      _chunksBySourceId[source.id] ??= SourceChunk.parseWithFallback(
-        source.chunks,
-        source.extractedText,
+  List<SourceChunk> _chunksFor(Source source) {
+    final cached = _chunksBySourceId[source.id];
+    if (cached != null) return cached;
+    final parsed = SourceChunk.parseWithFallback(
+      source.chunks,
+      source.extractedText,
+    );
+    // Corrupt entries are kept out of the search but never hidden: they
+    // are logged once per source so a lost citation can be traced (#1964).
+    if (parsed.hasCorruption) {
+      _logger.w(
+        'Source ${source.id}: ${parsed.corruptCount} unreadable chunk '
+        'entries; searching ${parsed.chunks.length} recovered chunks',
+        parsed.firstError,
       );
+    }
+    return _chunksBySourceId[source.id] = parsed.chunks;
+  }
 
   /// Searches the parsed chunks for [query] (normalised-substring matching,
   /// the same strategy as [SourceRepository.searchChunks]). Repeated searches

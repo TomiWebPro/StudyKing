@@ -255,11 +255,22 @@ class LongTermMemory {
     return buffer.toString();
   }
 
+  /// Clears everything LongTermMemory holds for [studentId]: the agent-memory
+  /// entries (facts, profile, session summaries/index) and the pending action
+  /// items. Both stores are attempted so one failing box cannot leave the
+  /// other half of the student's memory behind; the first failure is returned.
   Future<Result<void>> clearStudentMemory(String studentId) async {
-    final result = await _store.clearStudentMemory(studentId);
-    if (result.isFailure) {
-      _logger.w('Failed to clear student memory for $studentId', result.error);
+    final memoryResult = await _store.clearStudentMemory(studentId);
+    if (memoryResult.isFailure) {
+      _logger.w('Failed to clear student memory for $studentId', memoryResult.error);
     }
-    return result;
+
+    final pendingResult = await _pendingActionRepo.clearAll(studentId);
+    if (pendingResult.isFailure) {
+      _logger.w(
+          'Failed to clear pending actions for $studentId', pendingResult.error);
+    }
+
+    return memoryResult.isFailure ? memoryResult : pendingResult;
   }
 }

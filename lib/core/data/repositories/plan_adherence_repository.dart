@@ -1,9 +1,9 @@
-import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 
@@ -44,17 +44,23 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       String studentId, DateTime start, DateTime end) async {
     return Result.capture(() async {
       final byStudent = filterBy((m) => m.studentId, studentId);
+      // Half-open [start, end): an inclusive start keeps a record exactly on
+      // the window's first midnight, and an exclusive end keeps consecutive
+      // windows disjoint.
       return byStudent
-          .where((m) => m.date.isAfter(start) && m.date.isBefore(end))
+          .where((m) => !m.date.isBefore(start) && m.date.isBefore(end))
           .toList()
         ..sort((a, b) => b.date.compareTo(a.date));
     }, context: 'getByDateRange');
   }
 
   Future<Result<List<PlanAdherenceModel>>> getWeekly(String studentId) async {
-    final now = DateTime.now();
-    final weekAgo = now.subtract(Timeouts.week);
-    return getByDateRange(studentId, weekAgo, now);
+    // The same calendar-week window as the digest and the tracker: a rolling
+    // 7×24h span shifts by an hour across DST and disagrees with them
+    // (#1148). Half-open [start, next start) so a record exactly at Monday
+    // midnight belongs to exactly one week.
+    final now = _clock.now();
+    return getByDateRange(studentId, startOfWeek(now), startOfNextWeek(now));
   }
 
   Future<Result<double>> getAverageAdherence(String studentId) async {
@@ -69,7 +75,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
   }
 
   Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId,
-      {double threshold = 0.5}) async {
+      {double threshold = lowAdherenceThreshold}) async {
     try {
       final metricsResult = await getByStudent(studentId);
       if (metricsResult.isFailure) {

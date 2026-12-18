@@ -7,10 +7,12 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 import 'package:studyking/core/utils/date_utils.dart';
+import 'package:studyking/core/utils/csv_encoding.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/pdf_fonts.dart';
 import 'package:studyking/core/utils/share_origin.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
@@ -406,7 +408,7 @@ class ProgressExportService {
     }, context: 'exportComprehensivePDF');
   }
 
-  Future<Result<void>> shareComprehensiveCSV(
+  Future<Result<ShareOutcome>> shareComprehensiveCSV(
     String studentId,
     String filename,
     AppLocalizations l10n, {
@@ -416,27 +418,27 @@ class ProgressExportService {
     if (csvResult.isFailure) {
       _logger.w(
           'exportComprehensiveCSV failed for $studentId: ${csvResult.error}');
-      return csvResult;
+      return Result.failure(csvResult.error ?? 'Failed to export CSV');
     }
     try {
-      await SharePlus.instance.share(
+      final shareResult = await SharePlus.instance.share(
         ShareParams(
           files: [
-            XFile.fromData(Uint8List.fromList(utf8.encode(csvResult.data!)), name: '$filename.csv', mimeType: 'text/csv'),
+            XFile.fromData(csvBytes(csvResult.data!), name: '$filename.csv', mimeType: 'text/csv'),
           ],
           text: l10n.pdfProgressReport,
           sharePositionOrigin:
               sharePositionOrigin ?? defaultSharePositionOrigin(),
         ),
       );
-      return Result.success(null);
+      return Result.success(shareResult.outcome);
     } catch (e) {
       _logger.w('Failed to share CSV for $studentId: $e', e);
       return Result.failure('Failed to share CSV: $e');
     }
   }
 
-  Future<Result<void>> shareComprehensiveJSON(
+  Future<Result<ShareOutcome>> shareComprehensiveJSON(
     String studentId,
     String filename,
     AppLocalizations l10n, {
@@ -479,7 +481,7 @@ class ProgressExportService {
         'badges': badges,
       });
 
-      await SharePlus.instance.share(
+      final shareResult = await SharePlus.instance.share(
         ShareParams(
           files: [
             XFile.fromData(Uint8List.fromList(utf8.encode(json)), name: '$filename.json', mimeType: 'application/json'),
@@ -489,10 +491,11 @@ class ProgressExportService {
               sharePositionOrigin ?? defaultSharePositionOrigin(),
         ),
       );
+      return shareResult.outcome;
     }, context: 'shareComprehensiveJSON');
   }
 
-  Future<Result<void>> shareComprehensivePDF(
+  Future<Result<ShareOutcome>> shareComprehensivePDF(
     String studentId,
     String filename,
     AppLocalizations l10n, {
@@ -502,10 +505,10 @@ class ProgressExportService {
     if (pdfResult.isFailure) {
       _logger.w(
           'exportComprehensivePDF failed for $studentId: ${pdfResult.error}');
-      return pdfResult;
+      return Result.failure(pdfResult.error ?? 'Failed to export PDF');
     }
     try {
-      await SharePlus.instance.share(
+      final shareResult = await SharePlus.instance.share(
         ShareParams(
           files: [
             XFile.fromData(Uint8List.fromList(pdfResult.data!), name: '$filename.pdf', mimeType: 'application/pdf'),
@@ -515,7 +518,7 @@ class ProgressExportService {
               sharePositionOrigin ?? defaultSharePositionOrigin(),
         ),
       );
-      return Result.success(null);
+      return Result.success(shareResult.outcome);
     } catch (e) {
       _logger.w('Failed to share PDF for $studentId: $e', e);
       return Result.failure('Failed to share PDF: $e');

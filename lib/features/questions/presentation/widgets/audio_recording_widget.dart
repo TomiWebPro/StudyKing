@@ -1,20 +1,40 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+/// Resolves the app-owned directory recordings are written to.
+///
+/// App-owned storage (application support) survives OS cache cleanup, unlike
+/// `Directory.systemTemp` whose files the OS may purge at any time. The
+/// resolver is injectable so widget tests can point it at a temp directory.
+typedef RecordingDirectoryResolver = Future<Directory> Function();
+
+Future<Directory> _defaultRecordingDirectory() async {
+  final support = await getApplicationSupportDirectory();
+  final dir = Directory(p.join(support.path, 'recordings'));
+  await dir.create(recursive: true);
+  return dir;
+}
 
 class AudioRecordingWidget extends StatefulWidget {
   final String? currentAnswer;
   final bool isSubmitted;
   final ValueChanged<String?> onAnswerChanged;
 
+  /// Overrides the app-owned recording directory in tests.
+  final RecordingDirectoryResolver? recordingDirectoryResolver;
+
   const AudioRecordingWidget({
     super.key,
     this.currentAnswer,
     this.isSubmitted = false,
     required this.onAnswerChanged,
+    this.recordingDirectoryResolver,
   });
 
   @override
@@ -27,6 +47,29 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget> {
   bool _isRecording = false;
   StreamSubscription<Amplitude>? _amplitudeSubscription;
   String? _localAnswer;
+  int _recordingSequence = 0;
+
+  Future<Directory> _resolveRecordingDirectory() =>
+      (widget.recordingDirectoryResolver ?? _defaultRecordingDirectory)();
+
+  /// Deletes the file of a replaced recording so re-recording does not leave
+  /// orphaned audio behind (#1466). Only files inside the app-owned
+  /// recordings directory are touched: an answer path that came from
+  /// elsewhere is never deleted.
+  Future<void> _deleteReplacedRecording(String newPath) async {
+    final previous = _localAnswer;
+    if (previous == null || previous.isEmpty || previous == newPath) return;
+    try {
+      final dir = await _resolveRecordingDirectory();
+      final file = File(previous);
+      if (!p.isWithin(dir.path, file.path)) return;
+      if (file.existsSync()) {
+        file.deleteSync();
+      }
+    } catch (e) {
+      _logger.w('Failed to delete replaced recording', e);
+    }
+  }
 
   @override
   void initState() {
@@ -58,6 +101,8 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget> {
         _amplitudeSubscription = null;
         setState(() => _isRecording = false);
         if (path != null && path.isNotEmpty) {
+          await _deleteReplacedRecording(path);
+          if (!mounted) return;
           setState(() => _localAnswer = path);
           widget.onAnswerChanged(path);
         }
@@ -71,7 +116,10 @@ class _AudioRecordingWidgetState extends State<AudioRecordingWidget> {
       try {
         if (await _audioRecorder.hasPermission()) {
           if (!mounted) return;
-          final path = '${Directory.systemTemp.path}/recording_${DateTime.now().millisecondsSinceEpoch}.m4a';
+          final dir = await _resolveRecordingDirectory();
+          if (!mounted) return;
+          final path =
+              '${dir.path}/recording_${DateTime.now().millisecondsSinceEpoch}_${_recordingSequence++}.m4a';
           await _audioRecorder.start(const RecordConfig(), path: path);
           if (!mounted) return;
           setState(() => _isRecording = true);

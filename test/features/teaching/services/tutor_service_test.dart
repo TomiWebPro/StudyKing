@@ -419,6 +419,19 @@ class FixedClock extends Clock {
   DateTime now() => fixedTime;
 }
 
+/// Clock whose [now] can be moved forward, so a test lesson can take time
+/// without waiting for it.
+class MutableClock extends Clock {
+  MutableClock(this._now);
+
+  DateTime _now;
+
+  void advance(Duration duration) => _now = _now.add(duration);
+
+  @override
+  DateTime now() => _now;
+}
+
 class FakeQuestionRepository extends QuestionRepository {
   final List<Question> _createdQuestions = [];
 
@@ -539,6 +552,18 @@ class FailingLessonRecapRepository extends LessonRecapRepository {
   }
 }
 
+/// Hand-written fake [LessonRecapRepository] that captures saved recaps so
+/// tests can assert which lesson id a recap was stored under (#1853).
+class CapturingLessonRecapRepository extends LessonRecapRepository {
+  final List<LessonRecapModel> saved = [];
+
+  @override
+  Future<Result<void>> saveRecap(LessonRecapModel recap) async {
+    saved.add(recap);
+    return Result.success(null);
+  }
+}
+
 class FakeSessionRepository extends SessionRepository {
   final List<Session> _savedSessions = [];
 
@@ -559,7 +584,14 @@ class FakeSessionRepository extends SessionRepository {
 
   @override
   Future<Result<List<Session>>> getAll() async {
-    return Result.success(List.from(_savedSessions));
+    // Hive `put` overwrites by key: serve the latest write per session id so
+    // real repository projections (e.g. getTodayDurationMs) never see the
+    // same session twice.
+    final latest = <String, Session>{};
+    for (final s in _savedSessions) {
+      latest[s.id] = s;
+    }
+    return Result.success(latest.values.toList());
   }
 
   /// Serves scheduled (planned) sessions from the in-memory store so prep
@@ -1690,6 +1722,138 @@ void main() {
       });
     });
 
+    // #1853: starting the tutor from a lesson detail screen must reuse the
+    // opened lesson (never create a duplicate), so the recap endLesson stores
+    // is keyed to the id the detail screen reads back.
+    group('startLesson with opened lesson (#1853)', () {
+      Lesson buildOpenedLesson({String id = 'opened-lesson-1'}) {
+        return Lesson(
+          id: id,
+          subjectId: 'math',
+          title: 'Algebra',
+          topicId: 'topic-1',
+          blocks: [
+            LessonBlock(
+              id: 'ob1',
+              subjectId: 'math',
+              lessonId: id,
+              type: LessonBlockType.text,
+              content: 'Opened lesson content',
+              order: 0,
+            ),
+            LessonBlock(
+              id: 'ob2',
+              subjectId: 'math',
+              lessonId: id,
+              type: LessonBlockType.exercise,
+              content: 'Opened lesson exercise',
+              answerKey: 'x = 2',
+              order: 1,
+            ),
+          ],
+          difficulty: 3,
+          generatedBy: GeneratedBy.manual,
+          createdAt: DateTime.now(),
+        );
+      }
+
+      TutorService serviceWithFakeRepo(
+        FakeLessonRepository fakeLessonRepo, {
+        LessonRecapService? recapService,
+      }) {
+        return TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          lessonRepository: fakeLessonRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          lessonRecapService: recapService,
+        );
+      }
+
+      test('reuses the opened lesson and creates no duplicate', () async {
+        final fakeLessonRepo = FakeLessonRepository();
+        final opened = buildOpenedLesson();
+        await fakeLessonRepo.create(opened);
+        final service = serviceWithFakeRepo(fakeLessonRepo);
+
+        final callsBefore = llmService.chatCalls;
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          openedLessonId: opened.id,
+          localeName: 'en',
+        )).data!;
+
+        expect(service.currentLessonBlocks, isNotNull);
+        expect(
+          service.currentLessonBlocks!.map((b) => b.id),
+          orderedEquals(['ob1', 'ob2']),
+        );
+        expect(manager.lessonPlan, isNull);
+        expect(llmService.chatCalls - callsBefore, equals(0));
+        // Only the lesson that already existed: no duplicate row created.
+        expect(fakeLessonRepo.createdLessons, hasLength(1));
+      });
+
+      test('falls back to live generation when the opened lesson is missing',
+          () async {
+        final fakeLessonRepo = FakeLessonRepository();
+        final service = serviceWithFakeRepo(fakeLessonRepo);
+
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          openedLessonId: 'does-not-exist',
+          localeName: 'en',
+        )).data!;
+
+        expect(manager.lessonPlan, isNotNull);
+        expect(service.currentLessonBlocks, isNotNull);
+        expect(service.currentLessonBlocks, isNotEmpty);
+      });
+
+      test('endLesson stores the recap under the opened lesson id', () async {
+        final fakeLessonRepo = FakeLessonRepository();
+        final opened = buildOpenedLesson();
+        await fakeLessonRepo.create(opened);
+        final recapRepo = CapturingLessonRecapRepository();
+        final service = serviceWithFakeRepo(
+          fakeLessonRepo,
+          recapService: LessonRecapService(
+            llmService: llmService,
+            modelId: 'test-model',
+            repository: recapRepo,
+            localeName: 'en',
+          ),
+        );
+
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Algebra',
+          openedLessonId: opened.id,
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+
+        final result = await service.endLesson();
+
+        expect(result.isSuccess, isTrue);
+        expect(recapRepo.saved, hasLength(1));
+        expect(recapRepo.saved.single.lessonId, opened.id);
+      });
+    });
+
     group('endLesson', () {
       test('does nothing when no active lesson', () async {
         await tutorService.endLesson();
@@ -2518,6 +2682,77 @@ void main() {
         // the armed one-shot OS reminder was cancelled.
         expect(saved.reminderScheduled, isFalse);
         expect(planner.cancelledReminders, equals(['scheduled-1']));
+      });
+
+      test(
+          'booked lesson leaves one completed Session and counts its '
+          'duration once (#1445)', () async {
+        final clock = MutableClock(DateTime.now());
+        final service = TutorService(
+          database: database,
+          llmService: llmService,
+          masteryService: masteryService,
+          spacedRepetitionService: FakeSpacedRepetitionService(),
+          modelId: 'test-model',
+          exerciseEvaluator: exerciseEvaluator,
+          conversationRepository: conversationRepo,
+          planOrchestrator: FakePlanAdherenceOrchestrator(),
+          masteryRecorder: masteryRecorder,
+          learningAnalytics: learningAnalytics,
+          clock: clock,
+        );
+        await fakeSessionRepo.save(
+          'scheduled-1',
+          Session(
+            id: 'scheduled-1',
+            studentId: 'student-1',
+            subjectId: 'math',
+            topicId: 'topic-1',
+            type: SessionType.tutoring,
+            startTime: clock.now().subtract(const Duration(minutes: 40)),
+            plannedDurationMinutes: 30,
+            completed: false,
+            tutorMetadata: TutorMetadata(topicTitle: 'Fractions'),
+          ),
+        );
+
+        final manager = (await service.startLesson(
+          studentId: 'student-1',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          topicTitle: 'Fractions',
+          durationMinutes: 30,
+          scheduledSessionId: 'scheduled-1',
+          localeName: 'en',
+        )).data!;
+        await manager.sendMessage('Hello').toList();
+
+        clock.advance(const Duration(minutes: 30));
+        await service.endLesson();
+
+        // Latest write per id, mirroring the Hive-backed repository.
+        final latest = <String, Session>{};
+        for (final s in fakeSessionRepo.savedSessions) {
+          latest[s.id] = s;
+        }
+        // Exactly one Session row for the lesson: the booked record merged
+        // with the tutor outcome, not a second tutoring row keyed by the
+        // tutor session id.
+        expect(latest, hasLength(1));
+        final lessonRow = latest['scheduled-1']!;
+        expect(lessonRow.status, SessionStatus.completed);
+        expect(lessonRow.completed, isTrue);
+        expect(lessonRow.tutorSessionId, isNotNull);
+        expect(
+          lessonRow.actualDurationMs,
+          const Duration(minutes: 30).inMilliseconds,
+        );
+
+        // Today's study time grows by the lesson duration once, not by the
+        // booked wall-clock interval on top of it.
+        final today =
+            (await fakeSessionRepo.getTodayDurationMs('student-1')).data!;
+        expect(today, const Duration(minutes: 30).inMilliseconds);
       });
     });
 

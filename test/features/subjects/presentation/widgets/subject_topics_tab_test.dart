@@ -26,6 +26,9 @@ class _FakeTopicRepository extends TopicRepository {
   bool throwOnDelete = false;
   bool createReturnsFailure = false;
   bool deleteReturnsFailure = false;
+  Duration createDelay = Duration.zero;
+  int _activeCreates = 0;
+  int maxConcurrentCreates = 0;
 
   void seed(Topic topic) => _storage[topic.id] = topic;
   bool hasKey(String id) => _storage.containsKey(id);
@@ -41,10 +44,21 @@ class _FakeTopicRepository extends TopicRepository {
 
   @override
   Future<Result<void>> create(Topic topic) async {
-    if (throwOnCreate) throw Exception('Create failed');
-    if (createReturnsFailure) return Result.failure('write failed');
-    _storage[topic.id] = topic;
-    return Result.success(null);
+    _activeCreates++;
+    if (_activeCreates > maxConcurrentCreates) {
+      maxConcurrentCreates = _activeCreates;
+    }
+    try {
+      if (createDelay > Duration.zero) {
+        await Future<void>.delayed(createDelay);
+      }
+      if (throwOnCreate) throw Exception('Create failed');
+      if (createReturnsFailure) return Result.failure('write failed');
+      _storage[topic.id] = topic;
+      return Result.success(null);
+    } finally {
+      _activeCreates--;
+    }
   }
 
   @override
@@ -1002,6 +1016,70 @@ void main() {
       final calculusY = tester.getTopLeft(find.text('Calculus')).dy;
       final algebraY = tester.getTopLeft(find.text('Algebra')).dy;
       expect(calculusY, lessThan(algebraY));
+    });
+
+    testWidgets(
+        'overlapping reorders are serialized and the latest order wins (#2356)',
+        (tester) async {
+      fakeTopicRepo.seedAll([
+        Topic(
+          id: 't-1',
+          subjectId: 'sub-1',
+          title: 'Algebra',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+        Topic(
+          id: 't-2',
+          subjectId: 'sub-1',
+          title: 'Geometry',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+        Topic(
+          id: 't-3',
+          subjectId: 'sub-1',
+          title: 'Calculus',
+          description: 'Desc',
+          syllabusText: 'Syllabus',
+        ),
+      ]);
+      // Slow writes so the second drag lands while the first save is
+      // still awaiting Hive.
+      fakeTopicRepo.createDelay = const Duration(milliseconds: 100);
+
+      await tester.pumpWidget(_buildTestApp(
+        topicRepo: fakeTopicRepo,
+        subjectRepo: fakeSubjectRepo,
+        depRepo: fakeDepRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      // First drag: Calculus to the top -> [t-3, t-1, t-2].
+      tester
+          .widget<ReorderableListView>(find.byType(ReorderableListView))
+          .onReorderItem!(2, 0);
+      await tester.pump(const Duration(milliseconds: 20));
+      // Second drag before the first save finishes: Geometry to the top
+      // -> [t-2, t-3, t-1].
+      tester
+          .widget<ReorderableListView>(find.byType(ReorderableListView))
+          .onReorderItem!(2, 0);
+      // The queued saves are timer-driven; no frame is scheduled while
+      // they await Hive writes, so pumpAndSettle alone would return
+      // before they finish.
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+
+      // Saves never overlap: the second save waits for the first.
+      expect(fakeTopicRepo.maxConcurrentCreates, 1);
+
+      // Persisted order matches the final on-screen order, with no
+      // duplicated/stale sortOrder values.
+      final persisted = (await fakeTopicRepo.getAll()).data!.toList()
+        ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+      expect(persisted.map((t) => t.id).toList(), ['t-2', 't-3', 't-1']);
+      expect(persisted.map((t) => t.sortOrder).toList(), [0, 1, 2]);
     });
 
     testWidgets('first prerequisite edge records downstream, no empty rows (#717)',

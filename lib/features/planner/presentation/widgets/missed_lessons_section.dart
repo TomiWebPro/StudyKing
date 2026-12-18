@@ -14,6 +14,32 @@ class MissedLessonsSection extends ConsumerWidget {
     final state = ref.watch(plannerProvider);
     final missedLessons = state.missedLessons;
 
+    if (state.missedLessonsFailed) {
+      // #525: a failed read is not "all caught up" -- surface the error
+      // and let the student retry.
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Icon(Icons.error_outline,
+                size: AppIconSize.inline,
+                color: Theme.of(context).colorScheme.error),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(l10n.somethingWentWrong,
+                  style: Theme.of(context).textTheme.bodyMedium),
+            ),
+            TextButton(
+              onPressed: () {
+                ref.read(plannerProvider.notifier).loadMissedLessons();
+              },
+              child: Text(l10n.retry),
+            ),
+          ],
+        ),
+      );
+    }
+
     if (missedLessons.isEmpty) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
