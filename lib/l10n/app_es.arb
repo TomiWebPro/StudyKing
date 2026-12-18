@@ -8028,7 +8028,7 @@
         "localeName": { "type": "String" }
       }
     },
-    "lessonBuildPrompt": "Genera un plan de lección estructurado para el tema: \"{topicTitle}\". Incluye diapositivas (conceptos clave), ejemplos, ejercicios y un resumen. Responde en {localeName}. Formatea tu respuesta como un arreglo JSON de bloques, cada uno con campos \"type\" (slide, text, example, exercise, quiz, summary) y \"content\".",
+    "lessonBuildPrompt": "Genera un plan de lección estructurado para el tema: \"{topicTitle}\". Incluye diapositivas (conceptos clave), ejemplos, ejercicios y un resumen. Responde en {localeName}. Formatea tu respuesta como un arreglo JSON de bloques, cada uno con campos \"type\" (slide, text, example, exercise, quiz, summary) y \"content\". Para los bloques de quiz incluye también \"answerKey\" (la respuesta correcta; usa \"||\" entre alternativas) y \"options\" (un arreglo JSON de etiquetas de opción; omítelo o usa un arreglo vacío para preguntas abiertas).",
     "@lessonBuildPrompt": {
       "description": "Prompt for generating lesson blocks from LLM",
       "placeholders": {
@@ -8107,6 +8107,10 @@
     "incorrectAnswer": "Respuesta incorrecta",
     "@incorrectAnswer": {
       "description": "Feedback shown when quiz answer is incorrect"
+    },
+    "answerSubmittedForReview": "Respuesta enviada para revisión",
+    "@answerSubmittedForReview": {
+      "description": "Feedback shown when a quiz has no answer key and the answer is kept for manual review instead of being graded"
     },
     "loadingWithEllipsis": "Cargando...",
     "@loadingWithEllipsis": {
