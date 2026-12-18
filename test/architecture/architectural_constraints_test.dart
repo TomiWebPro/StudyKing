@@ -445,11 +445,32 @@ void main() {
         'lib/features/focus_mode/data/repositories/focus_session_repository.dart': 1,
         'lib/features/teaching/data/repositories/lesson_feedback_repository.dart': 0,
         'lib/features/practice/services/exam_session_service.dart': 0,
-        'lib/features/settings/services/data_backup_service.dart': 4,
+        // Private helpers whose every caller in this file converts the error
+        // to Result.failure: _applyRestoreWrites throws _AtomicBatchException
+        // (1) and _openBackupBox rethrows HiveError (1) into restore/collect
+        // catches, and the crypto parsers (_deriveKey/_decryptData/
+        // _decryptEnvelope/_decryptLegacyData) throw FormatException/
+        // ArgumentError (5) caught by restoreData around compute().
+        'lib/features/settings/services/data_backup_service.dart': 7,
         'lib/core/services/learning_method_analytics_service.dart': 1,
         // Provider-stream internals: typed provider/cancellation errors are
-        // thrown and rethrown to the streaming callers that handle them.
-        'lib/core/services/llm/llm_chat_service.dart': 33,
+        // thrown and rethrown to the streaming callers that handle them
+        // (20 rethrows after cleanup/partial persistence, 12
+        // _ProviderHttpError throws kept typed for the retry loop and
+        // converted back to Result.failure, 3 _LlmTaskCancelled, 1
+        // rate-limit StateError, 1 endpoint FormatException, 2 ArgumentError
+        // constructor validations).
+        'lib/core/services/llm/llm_chat_service.dart': 39,
+        // Storage adapter logs and rethrows; OnboardingService, its only
+        // production caller, converts that to Result.failure because the
+        // OnboardingStorage interface returns Future<void>.
+        'lib/features/onboarding/services/onboarding_storage.dart': 1,
+        // Stream generator rethrows after failing the agent-turn task so
+        // callers see the error instead of persisting it as assistant text.
+        'lib/core/services/llm_agent/agent_loop.dart': 1,
+        // Documented synchronous convenience over tryResolve for provider
+        // wiring; tryResolve is the Result-returning API.
+        'lib/core/services/llm/model_router.dart': 1,
         // Throw inside Result.capture is converted to a Result.failure.
         'lib/core/services/secure_api_key_service.dart': 1,
         // Private _ensureBox helper; every caller in this file catches.
