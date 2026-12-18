@@ -383,29 +383,22 @@ class TranscriptionPipeline {
         index++;
       });
 
-      if (summary.failure != null && index == 0) {
+      if (index == 0) {
+        // `forEachChunk` returns a success summary only after emitting at
+        // least one chunk, so zero chunks always carries a failure; `!` keeps
+        // a future contract violation loud instead of reporting a wrong cause.
+        final chunkFailure = summary.failure!;
         _logger.w(
           'Pipeline: chunker could not split audio — '
-          '${summary.failure!.debugDescription}',
+          '${chunkFailure.debugDescription}',
         );
         return TranscriptionResult(
           text: '',
           extractionMethod: 'asr_unsupported_format',
           failure: TranscriptionFailure(
             TranscriptionErrorCode.audioChunkFailed,
-            params: {
-              'chunkerCode': summary.failure!.code,
-              ...summary.failure!.params,
-            },
+            params: {'chunkerCode': chunkFailure.code, ...chunkFailure.params},
           ),
-        );
-      }
-      if (index == 0) {
-        _logger.w('Pipeline: chunker produced no chunks');
-        return const TranscriptionResult(
-          text: '',
-          extractionMethod: 'asr_unsupported_format',
-          failure: TranscriptionFailure(TranscriptionErrorCode.audioChunkFailed),
         );
       }
 
