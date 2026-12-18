@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
@@ -18,6 +19,7 @@ import 'package:studyking/features/mentor/providers/mentor_providers.dart'
     show mentorServiceProvider;
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/in_flight_guard.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -71,6 +73,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   List<Session> _upcomingLessons = [];
   bool _isLoadingUpcoming = false;
   Timer? _throttleTimer;
+  // Defense-in-depth re-entrancy guard for the reschedule entry paths; the
+  // service-side idempotency in MentorScheduleHandler is authoritative.
+  final InFlightGuard _rescheduleGuard = InFlightGuard();
+
+  String _rescheduleKey(String sessionId) => 'reschedule:$sessionId';
 
   @override
   void initState() {
@@ -91,58 +98,65 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
 
   Future<void> _loadUnreadNudges() async {
     try {
-      final recentNudgesResult = await _mentorService.getRecentNudges(limit: 5);
-      if (recentNudgesResult.isFailure) {
-        _logger.w('Failed to load pending messages', recentNudgesResult.error);
+      // Only unacted-upon nudges: showing the latest nudges regardless of
+      // wasActedUpon replayed the same ones on every Mentor entry (#1254).
+      final unactedResult = await _mentorService.getUnactedNudges();
+      if (unactedResult.isFailure) {
+        _logger.w('Failed to load pending messages', unactedResult.error);
         return;
       }
-      final recentNudges = recentNudgesResult.data ?? [];
-      if (recentNudges.isNotEmpty && mounted) {
-        final l10n = _localizations(context);
-        setState(() {
-          final nudgeMessages = recentNudges
-              .map(
-                (n) => ChatMessageData(
-                  message: ConversationMessage(
-                    id: 'nudge_${n.id}',
-                    sessionId: 'mentor',
-                    role: MessageRole.system,
-                    type: MessageType.text,
-                    content: n.message,
-                    timestamp: DateTime.now(),
-                  ),
-                  isComplete: true,
-                ),
-              )
-              .toList();
-          if (nudgeMessages.isNotEmpty) {
-            _messages.addAll([
-              ChatMessageData(
+      // Cap what one entry shows; the rest stay unacted for the next entry.
+      final nudges = (unactedResult.data ?? []).take(5).toList();
+      if (nudges.isEmpty || !mounted) return;
+      final l10n = _localizations(context);
+      setState(() {
+        final nudgeMessages = nudges
+            .map(
+              (n) => ChatMessageData(
                 message: ConversationMessage(
-                  id: 'while_away',
+                  id: 'nudge_${n.id}',
                   sessionId: 'mentor',
                   role: MessageRole.system,
                   type: MessageType.text,
-                  content: l10n.whileYouWereAway,
+                  content: n.message,
                   timestamp: DateTime.now(),
                 ),
                 isComplete: true,
               ),
-              ...nudgeMessages,
-              ChatMessageData(
-                message: ConversationMessage(
-                  id: 'while_away_end',
-                  sessionId: 'mentor',
-                  role: MessageRole.system,
-                  type: MessageType.text,
-                  content: l10n.endOfPendingMessages,
-                  timestamp: DateTime.now(),
-                ),
-                isComplete: true,
-              ),
-            ]);
-          }
-        });
+            )
+            .toList();
+        _messages.addAll([
+          ChatMessageData(
+            message: ConversationMessage(
+              id: 'while_away',
+              sessionId: 'mentor',
+              role: MessageRole.system,
+              type: MessageType.text,
+              content: l10n.whileYouWereAway,
+              timestamp: DateTime.now(),
+            ),
+            isComplete: true,
+          ),
+          ...nudgeMessages,
+          ChatMessageData(
+            message: ConversationMessage(
+              id: 'while_away_end',
+              sessionId: 'mentor',
+              role: MessageRole.system,
+              type: MessageType.text,
+              content: l10n.endOfPendingMessages,
+              timestamp: DateTime.now(),
+            ),
+            isComplete: true,
+          ),
+        ]);
+      });
+      // Mark each shown nudge acted upon so it appears exactly once.
+      for (final nudge in nudges) {
+        final markResult = await _mentorService.markNudgeActedUpon(nudge.id);
+        if (markResult.isFailure) {
+          _logger.w('Failed to mark nudge ${nudge.id} as shown', markResult.error);
+        }
       }
     } catch (e) {
       _logger.w('Failed to load pending messages', e);
@@ -468,30 +482,37 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
       } else if (rescheduleSessionId != null) {
         _mentorService.clearPendingReschedule();
         if (!mounted) return;
-        final l10n = _localizations(context);
-        final result = await _mentorService.suggestReschedule(
-          rescheduleSessionId,
-        );
-        final content = result.isSuccess
-            ? result.data!
-            : (result.error ?? l10n.errorOccurred);
-        if (mounted) {
-          setState(() {
-            _messages.add(
-              ChatMessageData(
-                message: ConversationMessage(
-                  id: 'resched_${DateTime.now().millisecondsSinceEpoch}',
-                  sessionId: 'mentor',
-                  role: MessageRole.mentor,
-                  type: MessageType.text,
-                  content: content,
-                  timestamp: DateTime.now(),
-                ),
-                isComplete: true,
-              ),
+        final key = _rescheduleKey(rescheduleSessionId);
+        if (_rescheduleGuard.tryEnter(key)) {
+          try {
+            final l10n = _localizations(context);
+            final result = await _mentorService.suggestReschedule(
+              rescheduleSessionId,
             );
-          });
-          _scrollToBottom();
+            final content = result.isSuccess
+                ? result.data!
+                : (result.error ?? l10n.errorOccurred);
+            if (mounted) {
+              setState(() {
+                _messages.add(
+                  ChatMessageData(
+                    message: ConversationMessage(
+                      id: 'resched_${DateTime.now().millisecondsSinceEpoch}',
+                      sessionId: 'mentor',
+                      role: MessageRole.mentor,
+                      type: MessageType.text,
+                      content: content,
+                      timestamp: DateTime.now(),
+                    ),
+                    isComplete: true,
+                  ),
+                );
+              });
+              _scrollToBottom();
+            }
+          } finally {
+            _rescheduleGuard.leave(key);
+          }
         }
       } else if (plan != null) {
         _mentorService.clearPendingPlan();
@@ -1251,6 +1272,11 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
   }
 
   Future<void> _onRescheduleLesson(Session lesson) async {
+    final key = _rescheduleKey(lesson.id);
+    // Defense-in-depth (#2299): a double tap must not reach the service
+    // twice; MentorScheduleHandler is idempotent per session regardless.
+    if (!_rescheduleGuard.tryEnter(key)) return;
+    setState(() {});
     try {
       final l10n = _localizations(context);
       final result = await _mentorService.suggestReschedule(lesson.id);
@@ -1287,6 +1313,9 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
           ),
         );
       }
+    } finally {
+      _rescheduleGuard.leave(key);
+      if (mounted) setState(() {});
     }
   }
 
@@ -1341,7 +1370,12 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       TextButton.icon(
-                        onPressed: () => _onRescheduleLesson(lesson),
+                        onPressed:
+                            _rescheduleGuard.isInFlight(
+                              _rescheduleKey(lesson.id),
+                            )
+                            ? null
+                            : () => _onRescheduleLesson(lesson),
                         icon: const Icon(
                           Icons.refresh,
                           size: AppIconSize.small,

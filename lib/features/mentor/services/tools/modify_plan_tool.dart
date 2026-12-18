@@ -459,6 +459,19 @@ class ModifyPlanTool extends AgentTool {
     }
 
     final planResult = await _plannerService.loadExistingPlan();
+    // A failed load is NOT "no plan" (failure-as-empty): report the read
+    // failure instead of steering the caller into creating a fresh plan.
+    if (planResult.isFailure) {
+      _logger.w(
+        'modify_plan extend could not load the active plan: '
+        '${planResult.error}',
+      );
+      return {
+        'success': false,
+        'message': l10n.toolModifyPlanError,
+        'error': planResult.error ?? l10n.toolModifyPlanError,
+      };
+    }
     final plan = planResult.data;
     if (plan == null) {
       return {

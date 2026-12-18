@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io' show File;
 import 'dart:typed_data';
+import 'dart:ui' show Locale;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
@@ -9,6 +10,7 @@ import 'package:html/parser.dart' show parse;
 
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/transcription_failure_message.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
@@ -22,6 +24,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/extraction_result.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class DocumentExtractor {
   static final Logger _logger = const Logger('DocumentExtractor');
@@ -37,6 +40,13 @@ class DocumentExtractor {
   /// builds a single giant prompt from one oversized chunk, and the capped
   /// chunk list (not just the text) fits the per-source ceiling above.
   static const int maxCharsPerChunk = 3000;
+
+  /// Default byte ceiling for a local file read fully into memory for
+  /// extraction (#494). A few-hundred-MB scan would otherwise be buffered
+  /// whole (plus a second full PDF parse copy) before [maxCharsPerSource]
+  /// ever applies, risking OOM on mobile. Oversized inputs are rejected
+  /// before any bytes are read.
+  static const int maxInputBytesDefault = 100 * 1024 * 1024;
 
   static final _headingPatterns = [
     RegExp(r'^#{1,6}\s+(.+)$', multiLine: true),
@@ -65,6 +75,14 @@ class DocumentExtractor {
   final TranscriptionPipeline? _transcriptionPipeline;
   final String modelId;
 
+  /// Byte ceiling applied to local files before they are read; see
+  /// [maxInputBytesDefault]. Injectable so tests can exercise the guard
+  /// without writing a 100 MB fixture.
+  final int maxInputBytes;
+
+  /// Locale used to localize typed data-layer failures at this boundary.
+  final String _localeName;
+
   DocumentExtractor({
     PdfExtractor? pdfExtractor,
     OcrExtractor? ocrExtractor,
@@ -75,7 +93,10 @@ class DocumentExtractor {
     required String localeName,
     OcrMode ocrMode = OcrMode.hybrid,
     AsrEngine? asrEngine,
-  })  : _pdfExtractor = pdfExtractor ?? PdfExtractor(),
+    int? maxInputBytes,
+  })  : _localeName = localeName,
+        _pdfExtractor = pdfExtractor ?? PdfExtractor(),
+        maxInputBytes = maxInputBytes ?? maxInputBytesDefault,
         _ocrExtractor = ocrExtractor ??
             OcrExtractor(
               mode: ocrMode,
@@ -280,6 +301,14 @@ class DocumentExtractor {
     }
   }
 
+  /// Human-readable byte count for user-facing size-limit messages (#494).
+  /// Integer arithmetic only, so it needs no locale-specific formatting.
+  static String _formatBytes(int bytes) {
+    if (bytes >= 1024 * 1024) return '${bytes ~/ (1024 * 1024)} MB';
+    if (bytes >= 1024) return '${bytes ~/ 1024} KB';
+    return '$bytes bytes';
+  }
+
   // --- Figure (image/chart/diagram) extraction (Vision Next-Term section 4.1) ---
 
   /// Converts PDF image XObjects into [SourceFigure]s so figures survive
@@ -393,6 +422,24 @@ class DocumentExtractor {
       );
     }
 
+    if (_looksLikeUrl(rawContent) || rawContent.startsWith('data:')) {
+      // A URL, or a web-picked file's base64 data URL, is a reference to
+      // content -- not readable content itself (#1393). Persisting it as
+      // `extractedText` would feed the URL/encoded blob to the LLM as if it
+      // were study material, so fail explicitly with empty text instead.
+      _logger.w(
+        'Refusing to persist a URL/data URL as extracted document text '
+        '(input length ${rawContent.length})',
+      );
+      return ExtractionResult(
+        text: '',
+        extractionMethod: 'pdf_url_unsupported',
+        errorMessage: 'This input is a URL or an encoded file, not readable '
+            'document text. Open or fetch the file first, or paste the '
+            'material directly.',
+      );
+    }
+
     if (rawContent.isEmpty) {
       return ExtractionResult(text: '', extractionMethod: 'pdf_empty');
     }
@@ -400,9 +447,25 @@ class DocumentExtractor {
     if (rawContent.startsWith('file://')) {
       final filePath = rawContent.substring(7);
       final file = File(filePath);
-      if (file.existsSync()) {
+      if (await file.exists()) {
         try {
-          final bytes = file.readAsBytesSync();
+          // #494: reject oversized inputs before buffering the whole file
+          // (and before the PDF parser makes its second full copy).
+          final fileLength = await file.length();
+          if (fileLength > maxInputBytes) {
+            _logger.w(
+              'Rejecting "$filePath": $fileLength bytes exceeds the '
+              '$maxInputBytes-byte ingestion ceiling',
+            );
+            return ExtractionResult(
+              text: '',
+              extractionMethod: 'file_too_large',
+              errorMessage: 'This file is ${_formatBytes(fileLength)}, above '
+                  'the ${_formatBytes(maxInputBytes)} limit for a single '
+                  'source. Split or compress it and try again.',
+            );
+          }
+          final bytes = await file.readAsBytes();
           final isZip = bytes.length >= 4 &&
               bytes[0] == 0x50 && bytes[1] == 0x4B &&
               bytes[2] == 0x03 && bytes[3] == 0x04;
@@ -691,6 +754,16 @@ class DocumentExtractor {
     );
   }
 
+  /// Resolves a typed transcription failure to a localized message for the
+  /// persisted [ExtractionResult.errorMessage] the UI renders verbatim.
+  String _transcriptionFailureMessage(TranscriptionFailure failure) {
+    final locale = Locale(_localeName);
+    final l10n = AppLocalizations.delegate.isSupported(locale)
+        ? lookupAppLocalizations(locale)
+        : null;
+    return transcriptionFailureMessage(failure, l10n);
+  }
+
   Future<ExtractionResult> _extractVideo(
     String rawContent,
     String? sourceUrl,
@@ -716,7 +789,7 @@ class DocumentExtractor {
       return ExtractionResult(
         text: '',
         extractionMethod: result.extractionMethod,
-        errorMessage: result.errorMessage ?? 'Transcription failed',
+        errorMessage: _transcriptionFailureMessage(result.failure!),
         durationSeconds: result.durationSeconds,
       );
     }
@@ -772,7 +845,7 @@ class DocumentExtractor {
       return ExtractionResult(
         text: '',
         extractionMethod: result.extractionMethod,
-        errorMessage: result.errorMessage ?? 'Transcription failed',
+        errorMessage: _transcriptionFailureMessage(result.failure!),
         durationSeconds: result.durationSeconds,
       );
     }
@@ -1582,17 +1655,23 @@ class DocumentExtractor {
   }
 
   (String, List<SourceFigure>) _extractEpub(Archive archive) {
-    String readFileContent(Archive archive, String path) {
+    List<int>? readFileBytes(Archive archive, String path) {
       final file = archive.files.firstWhere(
         (f) => f.name == path,
         orElse: () => ArchiveFile('', 0, 0),
       );
-      if (file.size == 0) return '';
-      return utf8.decode(file.content, allowMalformed: true);
+      if (file.size == 0) return null;
+      final content = file.content;
+      return content is List<int> ? content : null;
     }
 
     try {
-      final containerXml = readFileContent(archive, 'META-INF/container.xml');
+      final containerBytes = readFileBytes(archive, 'META-INF/container.xml');
+      if (containerBytes == null) return ('', const []);
+      final containerXml = _decodeEpubContent(
+        containerBytes,
+        path: 'META-INF/container.xml',
+      );
       if (containerXml.isEmpty) return ('', const []);
 
       final container = XmlDocument.parse(containerXml);
@@ -1606,7 +1685,9 @@ class DocumentExtractor {
       final opfPath = _resolveEpubHref('', opfPathRaw);
       if (opfPath.isEmpty) return ('', const []);
 
-      final opfContent = readFileContent(archive, opfPath);
+      final opfBytes = readFileBytes(archive, opfPath);
+      if (opfBytes == null) return ('', const []);
+      final opfContent = _decodeEpubContent(opfBytes, path: opfPath);
       if (opfContent.isEmpty) return ('', const []);
 
       final opf = XmlDocument.parse(opfContent);
@@ -1639,30 +1720,52 @@ class DocumentExtractor {
         }
 
         final fullPath = _resolveEpubHref(opfDir, href);
-        final content = readFileContent(archive, fullPath);
-        if (content.isEmpty) {
-          _logger.w(
-            'EPUB spine item "$ref" (href "$href") resolved to '
-            '"$fullPath" which is missing or empty in the archive; '
-            'skipping it',
-          );
-          continue;
-        }
-        // XHTML chapters usually carry an <html> root, but spine fragments
-        // without one are still text content: strip markup with the DOM-based
-        // stripper when markup is present (it decodes entities, drops
-        // script/style and keeps block boundaries) and keep the raw text
-        // otherwise instead of dropping it (#1906).
-        final stripped =
-            content.contains('<') ? stripHtmlToText(content) : content.trim();
-        if (stripped.isEmpty) {
+        // #822: one bad spine item must never discard the chapters already
+        // accumulated. Each item is read, decoded and stripped in isolation;
+        // a failing item is logged and skipped, and the buffer is always
+        // returned with the partial success that precedes it.
+        try {
+          final chapterBytes = readFileBytes(archive, fullPath);
+          if (chapterBytes == null) {
+            _logger.w(
+              'EPUB spine item "$ref" (href "$href") resolved to '
+              '"$fullPath" which is missing or empty in the archive; '
+              'skipping it',
+            );
+            continue;
+          }
+          final content = _decodeEpubContent(chapterBytes, path: fullPath);
+          if (content.isEmpty) {
+            _logger.w(
+              'EPUB spine item "$ref" (href "$href", resolved "$fullPath") '
+              'is empty; skipping it',
+            );
+            continue;
+          }
+          // XHTML chapters usually carry an <html> root, but spine fragments
+          // without one are still text content: strip markup with the DOM-based
+          // stripper when markup is present (it decodes entities, drops
+          // script/style and keeps block boundaries) and keep the raw text
+          // otherwise instead of dropping it (#1906).
+          final stripped = content.contains('<')
+              ? stripHtmlToText(content)
+              : content.trim();
+          if (stripped.isEmpty) {
+            _logger.w(
+              'EPUB spine item "$ref" (href "$href", resolved "$fullPath") '
+              'contains no readable text; skipping it',
+            );
+            continue;
+          }
+          buffer.writeln(stripped);
+        } catch (e, stackTrace) {
           _logger.w(
             'EPUB spine item "$ref" (href "$href", resolved "$fullPath") '
-            'contains no readable text; skipping it',
+            'failed to extract; skipping it',
+            e,
+            stackTrace,
           );
-          continue;
         }
-        buffer.writeln(stripped);
       }
 
       return (buffer.toString().trim(), const []);
@@ -1670,6 +1773,53 @@ class DocumentExtractor {
       _logger.w('EPUB extraction failed: $e');
       return ('', const []);
     }
+  }
+
+  /// Decodes an EPUB part's bytes to text (#822). XML is UTF-8 by default,
+  /// but a spine item may legally be UTF-16 (BOM-prefixed), and one malformed
+  /// byte must never discard the whole book: a UTF-8 BOM is dropped, UTF-16
+  /// LE/BE BOMs are decoded as UTF-16, and anything else is decoded as UTF-8,
+  /// salvaging the readable remainder with U+FFFD when it is not valid UTF-8
+  /// (the failure is logged rather than thrown).
+  static String _decodeEpubContent(List<int> bytes, {required String path}) {
+    if (bytes.isEmpty) return '';
+    if (bytes.length >= 2) {
+      if (bytes[0] == 0xFF && bytes[1] == 0xFE) {
+        return _decodeUtf16(bytes, littleEndian: true);
+      }
+      if (bytes[0] == 0xFE && bytes[1] == 0xFF) {
+        return _decodeUtf16(bytes, littleEndian: false);
+      }
+    }
+    final data = bytes.length >= 3 &&
+            bytes[0] == 0xEF &&
+            bytes[1] == 0xBB &&
+            bytes[2] == 0xBF
+        ? bytes.sublist(3)
+        : bytes;
+    try {
+      return utf8.decode(data);
+    } on FormatException catch (e) {
+      _logger.w(
+        'EPUB part "$path" is not valid UTF-8 ($e); '
+        'keeping it with replacement characters',
+      );
+      return utf8.decode(data, allowMalformed: true);
+    }
+  }
+
+  /// Decodes UTF-16 code units after a BOM (#822). [String.fromCharCodes]
+  /// accepts UTF-16 code units, so surrogate pairs survive.
+  static String _decodeUtf16(List<int> bytes, {required bool littleEndian}) {
+    final units = <int>[];
+    for (var i = 2; i + 1 < bytes.length; i += 2) {
+      units.add(
+        littleEndian
+            ? bytes[i] | (bytes[i + 1] << 8)
+            : (bytes[i] << 8) | bytes[i + 1],
+      );
+    }
+    return String.fromCharCodes(units);
   }
 
   /// Compares OOXML part files (e.g. `slide2.xml` vs `slide10.xml`)

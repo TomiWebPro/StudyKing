@@ -15,6 +15,7 @@ class StudyTimerService {
   final SessionRepository _repository;
   final NotificationService? _notificationService;
   final Clock _clock;
+  final StudentIdService? _studentIdService;
   /// Explicit student id for tests/embeddable callers; production resolves
   /// the current profile from [StudentIdService.shared] (same pattern as
   /// `PlannerService.fixedStudentId`).
@@ -39,10 +40,12 @@ class StudyTimerService {
     required SessionRepository repository,
     NotificationService? notificationService,
     Clock? clock,
+    StudentIdService? studentIdService,
     this.fixedStudentId,
   })  : _repository = repository,
         _notificationService = notificationService,
-        _clock = clock ?? SystemClock();
+        _clock = clock ?? SystemClock(),
+        _studentIdService = studentIdService;
 
   /// The profile whose sessions this timer reads and writes. Every
   /// per-student repository read is scoped to it (#2876).
@@ -452,6 +455,11 @@ class StudyTimerService {
       );
       return Result.failure(saveResult.error);
     }
+
+    // A completed session is real activity: refresh lastActivityAt
+    // so absence gates reflect this session, not the app launch.
+    await (_studentIdService ?? StudentIdService.shared)
+        .updateLastActivity();
 
     final completed = completingSession;
     final elapsedMs = completingSession.actualDurationMs;
