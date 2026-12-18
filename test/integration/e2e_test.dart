@@ -136,6 +136,25 @@ class _IntegrationFakeLlmService extends LlmService {
   }) async* {
     yield 'This is an integration test response about ${message.split(" ").last}.';
   }
+
+  @override
+  Stream<LlmStreamEvent> chatStreamEvents({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
+  }) async* {
+    yield LlmStreamContent(
+      'This is an integration test response about ${message.split(" ").last}.',
+    );
+    yield const LlmStreamDone();
+  }
 }
 
 class _FakeSettingsRepository extends SettingsRepository {

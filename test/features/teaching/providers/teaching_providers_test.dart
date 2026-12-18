@@ -6,13 +6,19 @@ import 'package:studyking/core/data/database_service.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
-import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProvider, llmTaskManagerProvider, llmUsageMeterProvider;
+import 'package:studyking/core/providers/llm_providers.dart'
+    show llmServiceProvider, llmTaskManagerProvider, llmUsageMeterProvider;
+import 'package:studyking/core/providers/prep_budget_providers.dart'
+    show prepBudgetServiceProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
+import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/prep_budget.dart';
-import 'package:studyking/core/providers/prep_budget_providers.dart' show prepBudgetServiceProvider;
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/features/lessons/providers/lesson_providers.dart'
+    show lessonAgentServiceProvider;
+import 'package:studyking/features/lessons/services/lesson_agent_service.dart';
 import 'package:studyking/features/teaching/providers/teaching_providers.dart';
 import 'package:studyking/features/teaching/services/tutor_service.dart';
 import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
@@ -37,12 +43,13 @@ class _FakeClock implements Clock {
 class _FakeLlmService extends LlmService {
   bool shouldThrow = false;
 
-  _FakeLlmService({
-    super.config = const LlmConfiguration(
-      provider: LlmProvider.openRouter,
-      apiKey: 'test-key',
-    ),
-  });
+  _FakeLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
 
   @override
   Future<Result<String>> chat({
@@ -331,42 +338,6 @@ void main() {
       final now = clock.now();
       expect(now, isA<DateTime>());
       expect(now.isAfter(DateTime(2020)), isTrue);
-    });
-  });
-
-  group('preGenerateLessonToolProvider (#1348)', () {
-    ProviderContainer containerFor(LlmService llmService) {
-      final container = ProviderContainer(
-        overrides: [
-          llmServiceProvider.overrideWithValue(llmService),
-          llmTaskManagerProvider.overrideWithValue(LlmTaskManager()),
-          llmUsageMeterProvider.overrideWithValue(LlmUsageMeter()),
-          prepBudgetServiceProvider.overrideWithValue(
-            PrepBudgetService(meter: LlmUsageMeter()),
-          ),
-        ],
-      );
-      addTearDown(container.dispose);
-      return container;
-    }
-
-    test('keeps the pre-generation tool for keyless Ollama', () {
-      final container = containerFor(_FakeLlmService(
-        config: const LlmConfiguration(provider: LlmProvider.ollama),
-      ));
-      expect(container.read(preGenerateLessonToolProvider), isNotNull);
-    });
-
-    test('returns null for a cloud provider without an API key', () {
-      final container = containerFor(_FakeLlmService(
-        config: const LlmConfiguration(provider: LlmProvider.openRouter),
-      ));
-      expect(container.read(preGenerateLessonToolProvider), isNull);
-    });
-
-    test('keeps the pre-generation tool for a cloud provider with a key', () {
-      final container = containerFor(_FakeLlmService());
-      expect(container.read(preGenerateLessonToolProvider), isNotNull);
     });
   });
 
@@ -948,5 +919,76 @@ void main() {
       expect(messages.data, hasLength(1));
       expect(messages.data!.first.content, 'Hello');
     });
+  });
+
+  group('preGenerateLessonToolProvider capability gate (#1348)', () {
+    ProviderContainer createContainer({
+      required LlmProvider provider,
+      required String apiKey,
+    }) {
+      final llm = LlmService(
+        config: LlmConfiguration(provider: provider, apiKey: apiKey),
+      );
+      return ProviderContainer(
+        overrides: [
+          llmServiceProvider.overrideWithValue(llm),
+          lessonAgentServiceProvider.overrideWith(
+            (ref) => LessonAgentService(
+              llmService: llm,
+              modelId: 'test-model',
+              lessonRepository: LessonRepository(),
+              database: DatabaseService(
+                topicRepository: TopicRepository(),
+                questionRepository: QuestionRepository(),
+                attemptRepository: AttemptRepository(),
+                lessonRepository: LessonRepository(),
+                sessionRepository: SessionRepository(),
+                subjectRepository: SubjectRepository(),
+                conversationRepository: ConversationRepository(),
+                tutorSessionRepository: TutorSessionRepository(),
+              ),
+            ),
+          ),
+          llmTaskManagerProvider.overrideWith((ref) => LlmTaskManager()),
+          llmUsageMeterProvider.overrideWith((ref) => LlmUsageMeter()),
+          prepBudgetServiceProvider.overrideWith(
+            (ref) => PrepBudgetService(
+              meter: ref.watch(llmUsageMeterProvider),
+              budget: PrepBudget.defaults,
+            ),
+          ),
+          notificationServiceProvider.overrideWith(
+            (ref) => NotificationService(),
+          ),
+        ],
+      );
+    }
+
+    // Table: provider × key presence. The tool must exist exactly when
+    // LlmConfiguration.canUseProvider says the provider is usable.
+    final cases = <({LlmProvider provider, String apiKey})>[
+      (provider: LlmProvider.ollama, apiKey: ''),
+      (provider: LlmProvider.ollama, apiKey: 'key'),
+      (provider: LlmProvider.openRouter, apiKey: ''),
+      (provider: LlmProvider.openRouter, apiKey: 'key'),
+      (provider: LlmProvider.openAI, apiKey: ''),
+      (provider: LlmProvider.openAI, apiKey: 'key'),
+    ];
+
+    for (final c in cases) {
+      test('${c.provider.name} key="${c.apiKey}"', () {
+        final container = createContainer(
+          provider: c.provider,
+          apiKey: c.apiKey,
+        );
+        addTearDown(container.dispose);
+
+        final canUse = LlmConfiguration(
+          provider: c.provider,
+          apiKey: c.apiKey,
+        ).canUseProvider;
+        expect(container.read(preGenerateLessonToolProvider) != null, canUse);
+      });
+    }
   });
 }

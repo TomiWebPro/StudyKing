@@ -47,17 +47,14 @@ final exerciseEvaluatorProvider = Provider<ExerciseEvaluator>((ref) {
 /// produces real structured lesson blocks (slides, examples, exercises, recap)
 /// instead of a one-line placeholder (Vision Next-Term §4.1, §4.3).
 ///
-/// Returns null when no API key is configured for a cloud provider — the
-/// TutorService falls back to a minimal placeholder in that case, matching
-/// the null-agent guard pattern used by `llmAgentProvider`. Keyless local
-/// providers (Ollama) support the chat path without a key, so the tool stays
-/// wired for them (#1348).
+/// Returns null when the configured provider cannot be used (no API key for
+/// a cloud provider) — the TutorService falls back to a minimal placeholder
+/// in that case, matching the null-agent guard pattern used by
+/// `llmAgentProvider`. Keyless local providers (Ollama) stay enabled
+/// (#1348).
 final preGenerateLessonToolProvider = Provider<PreGenerateLessonTool?>((ref) {
   final llmService = ref.watch(llmServiceProvider);
-  final config = llmService.config;
-  if (config.apiKey.isEmpty && config.provider.requiresApiKey) {
-    return null;
-  }
+  if (!llmService.config.canUseProvider) return null;
   return PreGenerateLessonTool(
     lessonAgentService: ref.watch(lessonAgentServiceProvider),
     taskManager: ref.watch(llmTaskManagerProvider),

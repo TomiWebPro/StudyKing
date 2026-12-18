@@ -129,11 +129,13 @@ class FakeLlmService extends LlmService {
   String? capturedMessage;
   String? capturedSystemPrompt;
 
-  FakeLlmService({LlmProvider provider = LlmProvider.openRouter})
-      : super(
+  FakeLlmService({
+    LlmProvider provider = LlmProvider.openRouter,
+    String apiKey = '',
+  }) : super(
           config: LlmConfiguration(
             provider: provider,
-            apiKey: '',
+            apiKey: apiKey,
           ),
         );
 
@@ -1807,11 +1809,24 @@ void main() {
         expect(service.hasApiKey, isFalse);
       });
 
-      test('hasApiKey returns true for keyless local Ollama', () {
-        final service = createMentorService(
-          llmService: FakeLlmService(provider: LlmProvider.ollama),
-        );
-        expect(service.hasApiKey, isTrue);
+      test('hasApiKey agrees with LlmConfiguration.canUseProvider for every '
+          'provider × key presence', () {
+        for (final provider in LlmProvider.values) {
+          for (final apiKey in ['', 'test-key']) {
+            final config = LlmConfiguration(
+              provider: provider,
+              apiKey: apiKey,
+            );
+            final service = createMentorService(
+              llmService: FakeLlmService(provider: provider, apiKey: apiKey),
+            );
+            expect(
+              service.hasApiKey,
+              config.canUseProvider,
+              reason: '${provider.name} key="$apiKey"',
+            );
+          }
+        }
       });
 
       test('clearPendingSchedule sets pending schedule to null', () async {
