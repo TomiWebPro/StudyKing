@@ -2072,6 +2072,24 @@ abstract class AppLocalizations {
   /// **'Pie Chart'**
   String get pieChart;
 
+  /// Table chart title fallback
+  ///
+  /// In en, this message translates to:
+  /// **'Table'**
+  String get tableChart;
+
+  /// Flowchart diagram title fallback
+  ///
+  /// In en, this message translates to:
+  /// **'Flowchart'**
+  String get flowchart;
+
+  /// Empty state for a chart with no data points
+  ///
+  /// In en, this message translates to:
+  /// **'No data'**
+  String get noData;
+
   /// Section title for LLM validation
   ///
   /// In en, this message translates to:

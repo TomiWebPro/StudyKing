@@ -1232,6 +1232,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pieChart => 'Pie Chart';
 
   @override
+  String get tableChart => 'Table';
+
+  @override
+  String get flowchart => 'Flowchart';
+
+  @override
+  String get noData => 'No data';
+
+  @override
   String get llmValidation => 'LLM Validation';
 
   @override
