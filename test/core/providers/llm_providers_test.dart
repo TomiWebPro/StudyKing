@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:studyking/core/services/secure_api_key_service.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -51,8 +51,22 @@ void main() {
   });
 
   tearDownAll(() async {
-    await Hive.close();
-    Directory(hivePath).deleteSync(recursive: true);
+    try {
+      await Hive.close();
+    } on PathNotFoundException catch (error, stackTrace) {
+      // Hive 2.2's VM backend deletes each box's lock file during close
+      // without tolerating one that is already gone. A failed open's
+      // unawaited cleanup close (the same race documented in
+      // HiveInitializer._open) can delete it first, failing this teardown
+      // even though every box actually closed. The temp dir is removed
+      // below, so nothing leaks.
+      debugPrint(
+        'Ignoring Hive lock-file race during teardown: $error\n$stackTrace',
+      );
+    } finally {
+      final dir = Directory(hivePath);
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    }
   });
 
   group('llm providers - default values', () {
