@@ -40,6 +40,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     if (shouldThrow) throw Exception('Simulated LLM error');
     capturedSystemPrompt = systemPrompt;

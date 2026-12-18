@@ -20,6 +20,7 @@ import '../../../l10n/generated/app_localizations.dart';
 import '../../../core/utils/csv_encoding.dart';
 import '../../../core/utils/pdf_fonts.dart';
 import '../../../core/utils/share_origin.dart';
+import '../../../core/utils/share_outcome.dart';
 import '../../../core/utils/study_utils.dart';
 import '../../../core/utils/logger.dart';
 
@@ -48,8 +49,8 @@ class SessionExportService {
         'Duration (min),Planned Duration (min),Questions Answered,Correct,Accuracy (%)');
 
     for (final s in sessions) {
-      final startStr = s.startTime.toIso8601String();
-      final endStr = s.endTime?.toIso8601String() ?? '';
+      final startStr = s.startTime.toUtc().toIso8601String();
+      final endStr = s.endTime?.toUtc().toIso8601String() ?? '';
       final durationMin = (s.actualDurationMs / msPerMinute).toStringAsFixed(1);
       // Undefined, not zero: a session with no answered questions must not
       // read as "everything wrong" in spreadsheets. Matches the PDF's '-'
@@ -289,7 +290,7 @@ class SessionExportService {
     }
   }
 
-  static Future<Result<void>> shareCSV(
+  static Future<Result<ShareOutcome>> shareCSV(
     List<Session> sessions,
     String filename, {
     required AppLocalizations l10n,
@@ -299,7 +300,7 @@ class SessionExportService {
     final origin = sharePositionOrigin ?? defaultSharePositionOrigin();
     if (kIsWeb) {
       try {
-        await SharePlus.instance.share(
+        final shareResult = await SharePlus.instance.share(
           ShareParams(
             files: [
               XFile.fromData(sessionsCsvBytes(sessions), name: '$filename.csv', mimeType: 'text/csv'),
@@ -308,7 +309,7 @@ class SessionExportService {
             sharePositionOrigin: origin,
           ),
         );
-        return Result.success(null);
+        return Result.success(shareResult.outcome);
       } catch (e) {
         _logger.w('Failed to share CSV on web', e);
         return Result.failure(e.toString());
@@ -320,14 +321,14 @@ class SessionExportService {
     }
     final file = writeResult.data!;
     try {
-      await SharePlus.instance.share(
+      final shareResult = await SharePlus.instance.share(
         ShareParams(
           files: [XFile(file.path)],
           text: l10n.shareSessionsText,
           sharePositionOrigin: origin,
         ),
       );
-      return Result.success(null);
+      return Result.success(shareResult.outcome);
     } catch (e) {
       _logger.w('Failed to share CSV file', e);
       return Result.failure(e.toString());
@@ -336,7 +337,7 @@ class SessionExportService {
     }
   }
 
-  static Future<Result<void>> shareJSON(
+  static Future<Result<ShareOutcome>> shareJSON(
     List<Session> sessions,
     String filename, {
     required AppLocalizations l10n,
@@ -347,7 +348,7 @@ class SessionExportService {
     if (kIsWeb) {
       try {
         final json = jsonEncode(sessionsToJSON(sessions));
-        await SharePlus.instance.share(
+        final shareResult = await SharePlus.instance.share(
           ShareParams(
             files: [
               XFile.fromData(
@@ -360,7 +361,7 @@ class SessionExportService {
             sharePositionOrigin: origin,
           ),
         );
-        return Result.success(null);
+        return Result.success(shareResult.outcome);
       } catch (e) {
         _logger.w('Failed to share JSON on web', e);
         return Result.failure(e.toString());
@@ -372,14 +373,14 @@ class SessionExportService {
     }
     final file = writeResult.data!;
     try {
-      await SharePlus.instance.share(
+      final shareResult = await SharePlus.instance.share(
         ShareParams(
           files: [XFile(file.path)],
           text: l10n.shareSessionsText,
           sharePositionOrigin: origin,
         ),
       );
-      return Result.success(null);
+      return Result.success(shareResult.outcome);
     } catch (e) {
       _logger.w('Failed to share JSON file', e);
       return Result.failure(e.toString());
@@ -388,7 +389,7 @@ class SessionExportService {
     }
   }
 
-  static Future<Result<void>> sharePDF(
+  static Future<Result<ShareOutcome>> sharePDF(
     List<Session> sessions,
     String filename,
     AppLocalizations l10n, {
@@ -401,7 +402,7 @@ class SessionExportService {
     if (kIsWeb) {
       try {
         final pdfBytes = await sessionsToPDF(sessions, l10n, subjectNames: subjectNames);
-        await SharePlus.instance.share(
+        final shareResult = await SharePlus.instance.share(
           ShareParams(
             files: [
               XFile.fromData(
@@ -414,7 +415,7 @@ class SessionExportService {
             sharePositionOrigin: origin,
           ),
         );
-        return Result.success(null);
+        return Result.success(shareResult.outcome);
       } catch (e) {
         _logger.w('Failed to share PDF on web', e);
         return Result.failure(e.toString());
@@ -426,14 +427,14 @@ class SessionExportService {
     }
     final file = writeResult.data!;
     try {
-      await SharePlus.instance.share(
+      final shareResult = await SharePlus.instance.share(
         ShareParams(
           files: [XFile(file.path)],
           text: shareL10n?.shareSessionsText ?? l10n.shareSessionsText,
           sharePositionOrigin: origin,
         ),
       );
-      return Result.success(null);
+      return Result.success(shareResult.outcome);
     } catch (e) {
       _logger.w('Failed to share PDF file', e);
       return Result.failure(e.toString());

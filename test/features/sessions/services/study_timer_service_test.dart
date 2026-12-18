@@ -6,6 +6,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/services/notification_service.dart';
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 
@@ -91,12 +92,23 @@ class FakeSessionRepository extends SessionRepository {
 class TestableStudyTimerService extends StudyTimerService {
   int _dailyCapMinutes = 0;
 
-  TestableStudyTimerService({required super.repository});
+  TestableStudyTimerService({required super.repository, super.studentIdService});
 
   void setDailyCapMinutes(int value) => _dailyCapMinutes = value;
 
   @override
   Future<Result<int>> getDailyCapMinutes() async => Result.success(_dailyCapMinutes);
+}
+
+/// Counts activity refreshes so completion tests can assert the
+/// lastActivityAt heartbeat without touching Hive.
+class _CountingStudentIdService extends StudentIdService {
+  int updateLastActivityCalls = 0;
+
+  @override
+  Future<void> updateLastActivity() async {
+    updateLastActivityCalls++;
+  }
 }
 
 /// A point in time [ago] before now, clamped to the current calendar
@@ -284,6 +296,21 @@ void main() {
         expect(storedResult.data!.completed, isTrue);
       });
 
+      // #1370: a completed session must carry its real elapsed time, not 0,
+      // or today-stats and the summary card under-count study time.
+      test('records the elapsed time as actualDurationMs on completion', () async {
+        await service.startSession(
+          plannedDurationMinutes: 25,
+          studentId: 'student-1',
+        );
+        service.reconcileElapsedMs(120000);
+        final result = await service.completeSession();
+        expect(result.isSuccess, true);
+        expect(result.data!.actualDurationMs, 120000);
+        final storedResult = await repository.get(result.data!.id);
+        expect(storedResult.data!.actualDurationMs, 120000);
+      });
+
       test('fires onSessionComplete callback', () async {
         Session? captured;
         service.addOnSessionComplete((session) {
@@ -313,6 +340,19 @@ void main() {
         expect(service.currentSession, isNull);
         expect(service.elapsedMs, 0);
         expect(service.isPaused, isFalse);
+      });
+
+      test('refreshes lastActivityAt when a session completes', () async {
+        final studentIdService = _CountingStudentIdService();
+        final svc = TestableStudyTimerService(
+          repository: repository,
+          studentIdService: studentIdService,
+        );
+        addTearDown(svc.dispose);
+        await svc.startSession(plannedDurationMinutes: 25);
+        final result = await svc.completeSession();
+        expect(result.isSuccess, isTrue);
+        expect(studentIdService.updateLastActivityCalls, 1);
       });
       test('shows the session-complete notification with the elapsed minutes',
           () async {

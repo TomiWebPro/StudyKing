@@ -81,7 +81,7 @@ void main() {
         final json = model.toJson();
         expect(json['id'], id);
         expect(json['studentId'], studentId);
-        expect(json['date'], date.toIso8601String());
+        expect(json['date'], date.toUtc().toIso8601String());
         expect(json['plannedQuestions'], 20);
         expect(json['actualQuestions'], 15);
         expect(json['plannedMinutes'], 60);
@@ -145,7 +145,9 @@ void main() {
         final restored = PlanAdherenceModel.fromJson(original.toJson());
         expect(restored.id, original.id);
         expect(restored.studentId, original.studentId);
-        expect(restored.date, original.date);
+        // toJson serializes UTC, so compare instants, not zones.
+        expect(restored.date.millisecondsSinceEpoch,
+            original.date.millisecondsSinceEpoch);
         expect(restored.plannedQuestions, original.plannedQuestions);
         expect(restored.actualQuestions, original.actualQuestions);
         expect(restored.plannedMinutes, original.plannedMinutes);

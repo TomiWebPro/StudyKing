@@ -12,6 +12,7 @@ import 'package:pointycastle/export.dart'
     show HMac, Pbkdf2Parameters, PBKDF2KeyDerivator, SHA256Digest;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart' show ShareResult;
 import 'package:studyking/core/data/models/learning_preference_model.dart'
     show LearningPreference;
 import 'package:studyking/core/data/models/mastery_state_model.dart'
@@ -67,9 +68,11 @@ import 'package:studyking/features/teaching/data/models/tutor_session_model.dart
 import '../../../core/data/atomic_box_batch.dart';
 import '../../../core/data/database_migration.dart';
 import '../../../core/data/hive_box_names.dart';
+import '../../../core/data/hive_initializer.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/services/llm_agent/agent_memory.dart';
 import '../../../core/utils/logger.dart';
+import '../../../core/utils/share_outcome.dart';
 
 /// Where an exported backup is written.
 ///
@@ -484,6 +487,21 @@ class DataBackupService {
     return Result.failure('Could not clear study data: ${failure.message}');
   }
 
+  /// Deletes the Hive data key and encrypted box files after the study data
+  /// was cleared, so the cleared data cannot be decrypted anymore.
+  ///
+  /// Account deletion calls this last: it closes Hive, so every box-backed
+  /// purge step must have finished first (#1184).
+  Future<Result<void>> clearStorageKey() async {
+    try {
+      await HiveInitializer.clearStorageKey();
+      return Result.success(null);
+    } catch (e, stackTrace) {
+      _logger.w('Could not clear the Hive storage key', e, stackTrace);
+      return Result.failure('Could not clear the storage key: $e');
+    }
+  }
+
   _BackupBox<dynamic> _openBackupBox(String name) {
     try {
       return _BackupBox(Hive.box<dynamic>(name));
@@ -671,19 +689,22 @@ class DataBackupService {
     await newest.rename(_generationFile(newest, 1).path);
   }
 
-  /// Runs [share] for the backup at [filePath] and, only after the share
-  /// completes successfully, deletes the (temporary) backup file so a full
+  /// Runs [share] for the backup at [filePath] and, once the share-sheet
+  /// interaction completes, deletes the (temporary) backup file so a full
   /// copy of the study database does not linger in the temp directory
-  /// (#921). When [share] throws, the file is kept so the user can retry,
-  /// and the failure is returned as a [Result] for the caller to surface.
+  /// (#921). The platform's [ShareResult] is mapped to a [ShareOutcome] so
+  /// callers never report a dismissed sheet as a completed backup (#1334).
+  /// When [share] throws, the file is kept so the user can retry, and the
+  /// failure is returned as a [Result] for the caller to surface.
   /// A cleanup failure after a successful share is logged, not surfaced:
   /// the user already has their backup.
-  Future<Result<void>> shareBackupFileAndCleanup({
+  Future<Result<ShareOutcome>> shareBackupFileAndCleanup({
     required String filePath,
-    required Future<void> Function() share,
+    required Future<ShareResult> Function() share,
   }) async {
+    final ShareOutcome outcome;
     try {
-      await share();
+      outcome = (await share()).outcome;
     } catch (e, stackTrace) {
       _logger.w(
         'Could not share backup file; keeping it for retry',
@@ -693,7 +714,7 @@ class DataBackupService {
       return Result.failure('Could not share backup: $e');
     }
     await _deleteBackupFile(filePath);
-    return Result.success(null);
+    return Result.success(outcome);
   }
 
   Future<void> _deleteBackupFile(String filePath) async {
@@ -1031,6 +1052,38 @@ class DataBackupService {
     }
   }
 
+  /// Plaintext credential fields a legacy settings record may still carry.
+  ///
+  /// Older builds persisted the LLM keys inside the settings JSON; current
+  /// models keep them in secure storage only.
+  static const legacyCredentialKeys = ['apiKey', 'backupApiKey'];
+
+  /// Collects plaintext API keys embedded in legacy settings [records].
+  ///
+  /// Only records that [decodeSettingsRecord] treats as a [SettingsBox]
+  /// payload are inspected, because only those get rewritten without their
+  /// keys. The result maps each credential name (`apiKey`, `backupApiKey`)
+  /// to its value so the caller can move it into secure storage before the
+  /// restore strips it (#1371).
+  static Map<String, String> extractLegacyCredentials(
+    List<Map<String, dynamic>> records,
+  ) {
+    final credentials = <String, String>{};
+    for (final record in records) {
+      final tag = record[backupRecordTypeKey];
+      final isSettingsPayload = tag == settingsBoxRecordType ||
+          (tag == null && _isSettingsBoxPayload(record));
+      if (!isSettingsPayload) continue;
+      for (final name in legacyCredentialKeys) {
+        final value = record[name];
+        if (value is String && value.isNotEmpty) {
+          credentials[name] = value;
+        }
+      }
+    }
+    return credentials;
+  }
+
   /// Decodes one settings-box backup record. Only the record tagged
   /// [settingsBoxRecordType] at export (or, for untagged legacy backups, a
   /// record shaped like `SettingsBox.toJson`) goes through
@@ -1087,6 +1140,41 @@ class DataBackupService {
     final record = Map<String, dynamic>.of(json)
       ..remove(backupRecordTypeKey);
     return MasteryImprovementMetric.fromJson(record);
+  }
+
+  /// Keys holding credential material in the settings box: the legacy
+  /// `apiKey`/`backupApiKey` records and per-service `apiKey_<service>` ones.
+  static bool _isSensitiveSettingsKey(Object? key) =>
+      key is String &&
+      (key == 'apiKey' || key == 'backupApiKey' || key.startsWith('apiKey_'));
+
+  /// Strips credential material from the settings records of [boxData]
+  /// while keeping every other preference (theme, font size, accessibility
+  /// flags, prep-budget caps, quiet hours, ...).
+  ///
+  /// The "exclude sensitive data" export option used to drop the whole
+  /// settings box, so restoring such a backup silently reset every
+  /// preference (#2077). Records keyed by a sensitive name are dropped
+  /// entirely; sensitive fields inside an otherwise safe record (legacy
+  /// settings maps that merged credentials into the `settings` payload) are
+  /// removed in place.
+  static void stripSensitiveSettings(
+    Map<String, List<Map<String, dynamic>>> boxData,
+  ) {
+    final records = boxData[HiveBoxNames.settings];
+    if (records == null) return;
+    final kept = <Map<String, dynamic>>[];
+    for (final record in records) {
+      if (_isSensitiveSettingsKey(record['_backupKey'])) continue;
+      final sanitized = Map<String, dynamic>.of(record)
+        ..removeWhere((key, _) => _isSensitiveSettingsKey(key));
+      kept.add(sanitized);
+    }
+    if (kept.isEmpty) {
+      boxData.remove(HiveBoxNames.settings);
+    } else {
+      boxData[HiveBoxNames.settings] = kept;
+    }
   }
 
   static bool _isSettingsBoxPayload(Map<String, dynamic> record) =>

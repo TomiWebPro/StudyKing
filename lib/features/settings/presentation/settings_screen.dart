@@ -1,4 +1,3 @@
-import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -24,11 +23,11 @@ import 'package:studyking/core/services/llm/llm_model_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/providers/service_providers.dart';
-import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/source_model.dart';
@@ -60,7 +59,7 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:studyking/features/onboarding/providers/onboarding_providers.dart';
 import 'package:studyking/core/providers/app_providers.dart'
-    show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, engagementSchedulerProvider;
+    show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider, engagementSchedulerProvider, notificationServiceProvider;
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/providers/shared_providers.dart' show databaseProvider;
@@ -68,7 +67,8 @@ import 'package:studyking/core/providers/study_progress_provider.dart' show stud
 import 'package:studyking/features/subjects/providers/subjects_list_provider.dart' show subjectListProvider;
 import 'package:studyking/features/practice/providers/practice_providers.dart' show masteryGraphServiceProvider;
 import 'package:studyking/features/mentor/providers/mentor_providers.dart' show mentorServiceProvider;
-import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, llmUsageRevisionProvider, backupApiKeyProvider, backupModelProvider;
+import 'package:studyking/core/providers/llm_providers.dart' show llmTaskManagerProvider, llmUsageMeterProvider, llmUsageRevisionProvider;
+import 'package:studyking/features/settings/presentation/llm_config_reset.dart';
 import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/services/prep_budget.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
@@ -415,6 +415,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                     await _persistSettings(SettingsUpdate(weeklyDigestEnabled: value), l10n);
                   },
                 ),
+                // Proactive batches run from in-app timers; only the daily
+                // reminder and lesson alarms are OS-scheduled, so the
+                // foreground-only limitation must be visible here (#1723).
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Text(
+                    l10n.foregroundDeliveryNotice,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
               ],
               ListTile(
                 leading: const Icon(Icons.notifications),
@@ -424,8 +434,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
                 onTap: () async {
                   final scheduler = ref.read(engagementSchedulerProvider);
                   try {
-                    await scheduler.runDailyChecksNow();
-                    if (context.mounted) {
+                    final result = await scheduler.runDailyChecksNow();
+                    if (!context.mounted) return;
+                    if (result.isFailure) {
+                      // runDailyChecksNow reports failures as Result, not by
+                      // throwing: without this branch a failed check would
+                      // still show the success snackbar (#1222).
+                      _logger.w('Nudge check run failed', result.error);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(l10n.nudgeCheckFailed)),
+                      );
+                    } else {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(content: Text(l10n.nudgeCheckComplete)),
                       );
@@ -611,20 +630,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   }
 
   Widget _buildHealthTile(AppLocalizations l10n, SettingsBox settings) {
+    // lastConnectionTestMs now stores the measured latency of the last
+    // successful test, so it can be rendered directly (#1372).
     final hasBeenTested = settings.lastConnectionTestMs > 0;
     final hasError = settings.lastLlmError.isNotEmpty;
     final cs = Theme.of(context).colorScheme;
-    final healthColor = hasBeenTested
-        ? (hasError ? cs.error : cs.primary)
-        : cs.onSurfaceVariant;
-    final healthIcon = hasBeenTested
-        ? (hasError ? Icons.error_outline : Icons.check_circle)
-        : Icons.help_outline;
-    final healthLabel = hasBeenTested
-        ? (hasError
-            ? l10n.errorOccurred
-            : l10n.connectionSuccessful(0))
-        : l10n.notTested;
+    final healthColor = hasError
+        ? cs.error
+        : hasBeenTested
+            ? cs.primary
+            : cs.onSurfaceVariant;
+    final healthIcon = hasError
+        ? Icons.error_outline
+        : hasBeenTested
+            ? Icons.check_circle
+            : Icons.help_outline;
+    final healthLabel = hasError
+        ? l10n.errorOccurred
+        : hasBeenTested
+            ? l10n.connectionSuccessful(settings.lastConnectionTestMs)
+            : l10n.notTested;
 
     return ListTile(
       leading: Icon(healthIcon, color: healthColor),
@@ -977,7 +1002,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       // are enabled, but re-check the persisted setting so an alarm can
       // never be registered while the feature is switched off.
       if (!ref.read(settingsProvider).dailyReminderEnabled) return;
-      final notifService = NotificationService();
+      final notifService = ref.read(notificationServiceProvider);
       notifService.setAppLocalizations(l10n);
       await notifService.init();
       final reminderResult = await notifService.showDailyReminder(
@@ -1243,9 +1268,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       }
       var boxData = snapshot.data!.boxData;
 
-      // If user chose to exclude sensitive data
+      // If user chose to exclude sensitive data, strip only credential
+      // material: dropping the whole settings box also lost theme, font,
+      // accessibility and prep-budget preferences on restore (#2077).
       if (includeSensitive == true) {
-        boxData.remove(HiveBoxNames.settings);
+        DataBackupService.stripSensitiveSettings(boxData);
       } else {
         final proceed = await showDialog<bool>(
           context: context,
@@ -1501,8 +1528,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             );
           }
         } else if (mounted) {
+          // A dismissed share sheet is not a completed backup (#1334).
+          final message = switch (shareResult.data!) {
+            ShareOutcome.shared => l10n.backupExported,
+            ShareOutcome.dismissed => l10n.exportCancelled,
+            ShareOutcome.unavailable => l10n.shareResultUnavailable,
+          };
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.backupExported)),
+            SnackBar(content: Text(message)),
           );
         }
       } else {
@@ -1731,6 +1764,36 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
             if (record.containsKey('studentId') && record['studentId'] is String) {
               record['studentId'] = currentStudentId;
             }
+          }
+        }
+      }
+
+      // A legacy settings record may still carry plaintext API keys: older
+      // builds persisted them in the settings JSON. Move them into secure
+      // storage before the restore rewrites the record without them, so a
+      // backup restore cannot silently discard the keys (#1371).
+      final legacyCredentials = DataBackupService.extractLegacyCredentials(
+        filteredData[HiveBoxNames.settings] ?? const [],
+      );
+      if (legacyCredentials.isNotEmpty) {
+        final secure = ref.read(secureApiKeyServiceProvider);
+        for (final entry in legacyCredentials.entries) {
+          final saved = entry.key == 'apiKey'
+              ? await secure.saveApiKey(entry.value)
+              : await secure.saveBackupApiKey(entry.value);
+          if (saved.isFailure) {
+            _logger.w(
+              'Failed to preserve legacy ${entry.key} during restore',
+              saved.error,
+            );
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                content: Text(l10n.importFailedWithError(
+                  saved.error ?? l10n.somethingWentWrong,
+                )),
+              ));
+            }
+            return;
           }
         }
       }
@@ -2162,10 +2225,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       );
       return;
     }
-    ref.read(apiKeyProvider.notifier).state = const ApiCredential('');
-    ref.read(selectedModelProvider.notifier).state = '';
-    ref.read(backupApiKeyProvider.notifier).state = const ApiCredential('');
-    ref.read(backupModelProvider.notifier).state = '';
+    resetLlmConfig(ref);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.signOutComplete)));
     Navigator.of(context).popUntil((route) => route.isFirst);
   }

@@ -25,7 +25,9 @@ import 'package:studyking/features/subjects/data/repositories/subject_repository
 import 'package:studyking/features/teaching/data/models/tutor_session_model.dart';
 import 'package:studyking/features/teaching/data/repositories/tutor_session_repository.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
+import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
+import 'package:studyking/features/planner/data/repositories/pending_action_repository.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -154,6 +156,50 @@ class FakeMasteryGraphService extends MasteryGraphService {
           (allMastery.isNotEmpty
               ? allMastery.first
               : MasteryState.initial(studentId: studentId, topicId: topicId)));
+}
+
+/// In-memory [PendingActionRepository] for tool tests: the tool persists the
+/// student's pending confirmation here instead of a Hive box.
+class FakePendingActionRepository extends PendingActionRepository {
+  final Map<String, PendingActionModel> actions = {};
+  bool failOnInit = false;
+  bool failOnCreate = false;
+  bool failOnGetPending = false;
+
+  @override
+  Future<Result<void>> init() async => failOnInit
+      ? Result.failure('pending action store unavailable')
+      : Result.success(null);
+
+  @override
+  Future<Result<void>> create(PendingActionModel action) async {
+    if (failOnCreate) return Result.failure('create pending action failed');
+    actions[action.id] = action;
+    return Result.success(null);
+  }
+
+  @override
+  Future<Result<List<PendingActionModel>>> getPending(String studentId) async {
+    if (failOnGetPending) return Result.failure('read pending actions failed');
+    return Result.success(
+      actions.values
+          .where((a) => a.studentId == studentId && a.status == 'pending')
+          .toList(),
+    );
+  }
+
+  @override
+  Future<Result<PendingActionModel?>> get(String id) async =>
+      Result.success(actions[id]);
+
+  @override
+  Future<Result<void>> markRejected(String id) async {
+    final action = actions[id];
+    if (action != null) {
+      actions[id] = action.copyWith(status: 'rejected');
+    }
+    return Result.success(null);
+  }
 }
 
 class FakeQuestionRepository extends QuestionRepository {
@@ -339,6 +385,13 @@ class FakePlannerService extends PlannerService {
   // PlannerService._persistGeneratedPlan activating the new plan.
   String? activePlanId;
   bool activePlanIdShouldFail = false;
+
+  /// CreatePlanTool persists proposals under the planner's student id; the
+  /// real getter reads the shared StudentIdService singleton, so tests pin it.
+  String? studentIdOverride;
+
+  @override
+  String get studentId => studentIdOverride ?? super.studentId;
 
   // markRestDay (Wellbeing rest-day scheduling tool, Vision §3.1)
   bool markRestDayResult = true;

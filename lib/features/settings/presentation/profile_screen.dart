@@ -10,6 +10,7 @@ import 'package:studyking/core/errors/result.dart' show Result;
 import 'package:studyking/core/providers/secure_api_key_provider.dart' show secureApiKeyServiceProvider;
 import 'package:studyking/features/settings/providers/settings_providers.dart' show dataBackupServiceProvider;
 import '../data/models/user_profile_model.dart';
+import 'llm_config_reset.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../core/utils/logger.dart';
 import '../../../../core/utils/string_extensions.dart';
@@ -64,6 +65,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   // so fields the form does not edit round-trip instead of being dropped.
   UserProfile? _loadedProfile;
   String _language = 'en';
+  // Language last known to be persisted in the profile, so backing out
+  // without Save can restore the app locale instead of keeping the preview
+  // (#2076).
+  String _persistedLanguage = 'en';
 
   @override
   void initState() {
@@ -128,6 +133,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           _notificationsEnabled = effectiveNotifications;
           _persistedNotificationsEnabled = effectiveNotifications;
           _language = effectiveLanguage;
+          _persistedLanguage = effectiveLanguage;
         });
         ref.read(localeProvider.notifier).state = Locale(effectiveLanguage);
       } else if (mounted) {
@@ -137,6 +143,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           _avatarIconKey = 'Icons.person';
           _notificationsEnabled = effectiveNotifications;
           _persistedNotificationsEnabled = effectiveNotifications;
+          _persistedLanguage = ref.read(localeProvider).languageCode;
         });
       }
     } catch (e) {
@@ -236,6 +243,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       }
 
       _loadedProfile = profile;
+      _persistedLanguage = _language;
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -435,7 +443,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       );
     }
 
-    return Scaffold(
+    return PopScope(
+      // The language dropdown previews instantly; without Save the persisted
+      // locale must win again when the screen is left (#2076).
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop && _language != _persistedLanguage) {
+          ref.read(localeProvider.notifier).state = Locale(_persistedLanguage);
+        }
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: Text(l10n.profile),
         actions: [
@@ -607,6 +623,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ],
         ),
       ),
+      ),
     );
   }
 
@@ -633,6 +650,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 'API keys': () => ref.read(secureApiKeyServiceProvider).clearAll(),
                 'settings': settingsRepository.clearSettings,
                 'profile': settingsRepository.clearProfile,
+                // Last: this closes Hive and deletes its key, so every
+                // box-backed step above must finish first (#1184).
+                'storage key': () => ref.read(dataBackupServiceProvider).clearStorageKey(),
               };
               for (final step in purgeSteps.entries) {
                 final result = await step.value();
@@ -647,6 +667,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 }
               }
               if (!context.mounted) return;
+              // Drop the in-memory LLM configuration too: the purge above
+              // deleted the keys from storage, and llmServiceProvider would
+              // otherwise keep serving them until restart (#1375).
+              resetLlmConfig(ref);
               Navigator.of(context).pop();
               if (!context.mounted) return;
               ScaffoldMessenger.of(context).showSnackBar(

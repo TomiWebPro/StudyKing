@@ -9,11 +9,14 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/services/badge_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/sessions/presentation/utils/session_utils.dart';
@@ -37,6 +40,14 @@ class SessionHistoryScreen extends StatefulWidget {
   final QuestionRepository? questionRepository;
   final MasteryGraphService? masteryGraphService;
 
+  /// Injectable subject lookup used by the subject filter and the PDF
+  /// export; tests substitute an in-memory fake so no Hive box is read.
+  final SubjectRepository? subjectRepository;
+
+  /// Injectable badge lookup for the comprehensive export; tests
+  /// substitute a fake so no Hive box is opened.
+  final BadgeService? badgeService;
+
   const SessionHistoryScreen({
     super.key,
     this.sessionRepository,
@@ -45,6 +56,8 @@ class SessionHistoryScreen extends StatefulWidget {
     this.attemptRepository,
     this.questionRepository,
     this.masteryGraphService,
+    this.subjectRepository,
+    this.badgeService,
   });
 
   @override
@@ -188,7 +201,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     final subjectIds = sessions.map((s) => s.subjectId).nonNulls.toSet();
     if (subjectIds.isEmpty) return const {};
     try {
-      final subjectRepo = SubjectRepository();
+      final subjectRepo = widget.subjectRepository ?? SubjectRepository();
       await subjectRepo.init();
       final result = await subjectRepo.getAll();
       if (result.isFailure) {
@@ -230,10 +243,12 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
         case 'csv':
           final csvResult = await SessionExportService.shareCSV(sessions, filename, l10n: l10n, sharePositionOrigin: shareOrigin);
           if (mounted) {
-            if (csvResult.isSuccess) {
+            if (csvResult.isSuccess && csvResult.data == ShareOutcome.shared) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.sessionHistoryExportedCsv)),
               );
+            } else if (csvResult.isSuccess) {
+              _showShareOutcome(l10n, csvResult.data!);
             } else {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
@@ -244,10 +259,12 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
           final subjectNames = await _loadSubjectNames(sessions);
           final pdfResult = await SessionExportService.sharePDF(sessions, filename, l10n, subjectNames: subjectNames, sharePositionOrigin: shareOrigin);
           if (mounted) {
-            if (pdfResult.isSuccess) {
+            if (pdfResult.isSuccess && pdfResult.data == ShareOutcome.shared) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.sessionHistoryExportedPdf)),
               );
+            } else if (pdfResult.isSuccess) {
+              _showShareOutcome(l10n, pdfResult.data!);
             } else {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
@@ -257,10 +274,12 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
         case 'json':
           final jsonResult = await SessionExportService.shareJSON(sessions, filename, l10n: l10n, sharePositionOrigin: shareOrigin);
           if (mounted) {
-            if (jsonResult.isSuccess) {
+            if (jsonResult.isSuccess && jsonResult.data == ShareOutcome.shared) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.sessionHistoryExportedJson)),
               );
+            } else if (jsonResult.isSuccess) {
+              _showShareOutcome(l10n, jsonResult.data!);
             } else {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
@@ -308,12 +327,14 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
             final tracker = StudyProgressTracker(
               attemptRepo: attemptRepo,
               questionRepo: questionRepo,
+              badgeService: widget.badgeService,
               l10n: l10n,
             );
             final exportService = ProgressExportService(
               attemptRepo: attemptRepo,
               masteryService: masteryService,
               tracker: tracker,
+              topicRepository: TopicRepository(),
             );
             final compFilename = 'comprehensive_report_${DateTime.now().millisecondsSinceEpoch}';
             final compResult = switch (format) {
@@ -323,13 +344,15 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                 await exportService.shareComprehensivePDF(studentId, compFilename, l10n, sharePositionOrigin: shareOrigin),
               'comprehensive_json' =>
                 await exportService.shareComprehensiveJSON(studentId, compFilename, l10n, sharePositionOrigin: shareOrigin),
-              _ => Result<void>.failure('Unsupported export format'),
+              _ => Result<ShareOutcome>.failure('Unsupported export format'),
             };
             if (mounted) {
-              if (compResult.isSuccess) {
+              if (compResult.isSuccess && compResult.data == ShareOutcome.shared) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text(l10n.comprehensiveReportExported)),
                 );
+              } else if (compResult.isSuccess) {
+                _showShareOutcome(l10n, compResult.data!);
               } else {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
@@ -352,6 +375,22 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+    );
+  }
+
+  /// Feedback for a share that completed without a confirmed target: a
+  /// dismissed sheet exported nothing, and an unavailable status means the
+  /// platform cannot report what happened - neither is a success (#1334).
+  void _showShareOutcome(AppLocalizations l10n, ShareOutcome outcome) {
+    if (!mounted) return;
+    final message = switch (outcome) {
+      ShareOutcome.shared => null,
+      ShareOutcome.dismissed => l10n.exportCancelled,
+      ShareOutcome.unavailable => l10n.shareResultUnavailable,
+    };
+    if (message == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
     );
   }
 
@@ -961,7 +1000,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     final subjectIds = _allSessions.map((s) => s.subjectId).nonNulls.toSet().toList()..sort();
     if (subjectIds.isEmpty) return;
 
-    final subjectRepo = SubjectRepository();
+    final subjectRepo = widget.subjectRepository ?? SubjectRepository();
     await subjectRepo.init();
     final subjectNames = <String, String>{};
     for (final id in subjectIds) {

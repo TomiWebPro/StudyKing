@@ -207,14 +207,37 @@ void main() {
     });
 
     testWidgets('loads unread nudges after initialization', (tester) async {
+      final nudgeRepo = NudgeReturningRepo();
       await tester.pumpWidget(buildMentorTestApp(
-        nudgeRepo: NudgeReturningRepo(),
+        nudgeRepo: nudgeRepo,
       ));
       await tester.pumpAndSettle();
 
       expect(find.text('--- While you were away ---'), findsOneWidget);
       expect(find.text('Time to study!'), findsOneWidget);
       expect(find.text('--- End of pending messages ---'), findsOneWidget);
+      // A shown nudge is marked acted upon exactly once (#1254).
+      expect(nudgeRepo.markedIds, ['nudge-1']);
+      expect(nudgeRepo.nudges.single.wasActedUpon, isTrue);
+    });
+
+    testWidgets('a shown nudge is not replayed on the next Mentor entry (#1254)',
+        (tester) async {
+      final nudgeRepo = NudgeReturningRepo();
+
+      await tester.pumpWidget(buildMentorTestApp(nudgeRepo: nudgeRepo));
+      await tester.pumpAndSettle();
+      expect(find.text('Time to study!'), findsOneWidget);
+
+      // Leave the screen (state disposed), then enter the Mentor tab again
+      // with the same repository: the nudge was already shown once.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(buildMentorTestApp(nudgeRepo: nudgeRepo));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Time to study!'), findsNothing);
+      expect(find.text('--- While you were away ---'), findsNothing);
     });
 
     testWidgets('nudge loading exception does not crash the screen', (tester) async {

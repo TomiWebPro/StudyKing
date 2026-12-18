@@ -320,6 +320,55 @@ void main() {
       expect(result.chunks, isEmpty);
       expect(result.errorMessage, isNotNull);
     });
+
+    test('truncated WAV data chunk returns an error instead of throwing', () {
+      // 48-byte file whose header declares 16 data bytes but holds only 4
+      // (the reproduced RangeError from #1299).
+      final bytes = _buildSyntheticWav(dataBytes: 4);
+      final dataTag = _indexOf(bytes, 'data'.codeUnits);
+      expect(dataTag, greaterThan(0));
+      bytes.setRange(dataTag + 4, dataTag + 8, _packLe(16, 4));
+
+      final result = AudioChunker(targetSeconds: 30).chunk(bytes);
+
+      expect(result.isSuccess, isFalse);
+      expect(result.chunks, isEmpty);
+      expect(result.errorMessage, isNotNull);
+      expect(result.errorMessage, contains('truncated'));
+    });
+
+    test('streaming WAV data size 0xFFFFFFFF errors instead of throwing', () {
+      // Streaming writers leave a placeholder size in the data chunk.
+      final bytes = _buildSyntheticWav(dataBytes: 4);
+      final dataTag = _indexOf(bytes, 'data'.codeUnits);
+      bytes.setRange(dataTag + 4, dataTag + 8, _packLe(0xFFFFFFFF, 4));
+
+      final result = AudioChunker(targetSeconds: 30).chunk(bytes);
+
+      expect(result.isSuccess, isFalse);
+      expect(result.chunks, isEmpty);
+      expect(result.errorMessage, isNotNull);
+    });
+
+    test('WAV fmt chunk shorter than 16 bytes errors instead of throwing', () {
+      // A genuinely short fmt chunk (12 payload bytes) followed by data.
+      final bb = BytesBuilder()
+        ..add(Uint8List.fromList('RIFF'.codeUnits))
+        ..add(_packLe(0, 4))
+        ..add(Uint8List.fromList('WAVE'.codeUnits))
+        ..add(Uint8List.fromList('fmt '.codeUnits))
+        ..add(_packLe(12, 4))
+        ..add(Uint8List(12))
+        ..add(Uint8List.fromList('data'.codeUnits))
+        ..add(_packLe(4, 4))
+        ..add(Uint8List(4));
+      final bytes = Uint8List.fromList(bb.toBytes());
+
+      final result = AudioChunker(targetSeconds: 30).chunk(bytes);
+
+      expect(result.isSuccess, isFalse);
+      expect(result.errorMessage, contains('fmt chunk is truncated'));
+    });
   });
 
   group('AudioChunker ISO bitrate tables (#815)', () {

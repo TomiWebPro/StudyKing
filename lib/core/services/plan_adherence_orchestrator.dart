@@ -282,6 +282,14 @@ class PlanAdherenceOrchestrator {
     try {
       await _adherenceRepository.init();
       final metricsResult = await _adherenceRepository.getByStudent(studentId);
+      if (metricsResult.isFailure) {
+        _logger.w(
+          'getAdherenceReport failed to read adherence records for $studentId',
+          metricsResult.error,
+        );
+        return Result.failure(
+            metricsResult.error ?? 'Failed to read adherence records');
+      }
       final metrics = metricsResult.data ?? [];
       if (metrics.isEmpty) {
         return Result.success({
@@ -292,14 +300,44 @@ class PlanAdherenceOrchestrator {
         });
       }
 
-      final avgAdherence = metrics.fold<double>(0.0, (s, m) => s + m.adherenceScore) / metrics.length;
-      final lowDays = metrics.where((m) => m.adherenceScore < lowAdherenceThreshold).length;
+      // Adherence rows are written per finished session (several per day),
+      // so collapse to one mean score per calendar day before computing any
+      // day-based stat: three bad sessions on one day must count as a single
+      // low day, exactly as getConsecutiveLowAdherenceDays and the adherence
+      // summary provider already do (#1338).
+      final dayTotals = <DateTime, double>{};
+      final dayCounts = <DateTime, int>{};
+      for (final metric in metrics) {
+        final day = metric.date.dateOnly;
+        dayTotals[day] = (dayTotals[day] ?? 0.0) + metric.adherenceScore;
+        dayCounts[day] = (dayCounts[day] ?? 0) + 1;
+      }
+      final dayScores = <DateTime, double>{
+        for (final day in dayTotals.keys)
+          day: dayTotals[day]! / dayCounts[day]!,
+      };
+      final totalDays = dayScores.length;
+      final avgAdherence = dayScores.values
+              .fold<double>(0.0, (sum, score) => sum + score) /
+          totalDays;
+      final lowDays = dayScores.values
+          .where((score) => score < lowAdherenceThreshold)
+          .length;
+
       final weeklyResult = await _adherenceRepository.getWeekly(studentId);
+      if (weeklyResult.isFailure) {
+        _logger.w(
+          'getAdherenceReport failed to read weekly adherence for $studentId',
+          weeklyResult.error,
+        );
+        return Result.failure(
+            weeklyResult.error ?? 'Failed to read weekly adherence');
+      }
       final weekly = weeklyResult.data ?? [];
       final weeklyTrend = weekly.map((m) => m.adherenceScore).toList();
 
       return Result.success({
-        'totalDays': metrics.length,
+        'totalDays': totalDays,
         'averageAdherence': avgAdherence,
         'lowAdherenceDays': lowDays,
         'weeklyTrend': weeklyTrend,

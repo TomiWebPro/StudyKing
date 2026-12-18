@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -19,14 +20,64 @@ class ChunkedContentProcessor {
 
   /// Per-chunk question cap (K). A single dense page can yield hundreds of
   /// questions from one LLM call; we keep at most this many per chunk so token
-  /// spend and the question bank are bounded. Excess is logged as follow-up prep
-  /// (agent_must_read.md §9: generated content must not be blindly trusted).
+  /// spend and the question bank are bounded. The cap is applied AFTER
+  /// validation and dedupe (#1776) so invalid/duplicate items never consume
+  /// it; overflow beyond the cap is dropped (not queued).
   static const int maxQuestionsPerChunk = 8;
 
-  /// Per-source question cap (M). Total questions produced for a single source
-  /// across all chunks; once reached, remaining chunks are skipped (early break
-  /// saves tokens) and the overflow is logged for follow-up prep.
+  /// Per-source question cap (M). Total valid, unique questions kept for a
+  /// single source across all chunks; once reached, remaining chunks are
+  /// skipped (early break saves tokens). Overflow is dropped, not queued.
   static const int maxQuestionsPerSource = 48;
+
+  /// Question types accepted by the default structural validator. Mirrors
+  /// ContentPipeline's default allowed types; callers that need custom
+  /// rules pass their own validator to [generateQuestionsFromChunks].
+  static const List<String> _defaultAllowedTypes = [
+    'singleChoice',
+    'multiChoice',
+    'typedAnswer',
+    'mathExpression',
+    'essay',
+    'canvas',
+    'graphDrawing',
+    'stepByStep',
+    'fileUpload',
+    'audioRecording',
+  ];
+
+  /// Structural validity check mirroring ContentPipeline's default rules
+  /// (non-empty text/explanation, known type, choice options + correct
+  /// answer present, correct answer present for typed/essay types).
+  /// Used only when no caller-supplied validator is given.
+  static bool isStructurallyValidQuestion(Map<String, dynamic> qData) {
+    final text = qData['text'] as String? ?? '';
+    if (text.isEmpty) return false;
+    final typeStr = qData['type'] as String? ?? 'singleChoice';
+    if (!_defaultAllowedTypes.contains(typeStr)) return false;
+    switch (typeStr) {
+      case 'singleChoice':
+      case 'multiChoice':
+        final options =
+            (qData['options'] as List<dynamic>?)?.cast<String>() ?? [];
+        if (options.length < 2) return false;
+        final correctAnswer = qData['correctAnswer'] as String? ?? '';
+        if (correctAnswer.isEmpty) return false;
+        if (!options.contains(correctAnswer)) return false;
+        break;
+      case 'typedAnswer':
+      case 'mathExpression':
+      case 'essay':
+        final correctAnswer = qData['correctAnswer'] as String? ?? '';
+        if (correctAnswer.isEmpty) return false;
+        break;
+      default:
+        break;
+    }
+    final explanation = qData['explanation'] as String? ?? '';
+    if (explanation.isEmpty) return false;
+    return true;
+  }
 
   /// Maximum number of retry attempts for transient LLM failures (e.g. 429
   /// rate-limit, timeouts). Per-chunk failures that exhaust retries are
@@ -122,6 +173,10 @@ class ChunkedContentProcessor {
       }
     }
 
+    assert(
+      chunks.every((c) => c.text.length <= maxCharsPerChunk),
+      'splitIntoChunks produced a chunk over $maxCharsPerChunk characters',
+    );
     return chunks;
   }
 
@@ -447,13 +502,25 @@ class ChunkedContentProcessor {
     }
   }
 
+  /// Generates questions for [chunks], applying the per-chunk (K) and
+  /// per-source (M) caps only to questions that pass validation and are
+  /// not duplicates (#1776). [questionValidator], when supplied by the
+  /// pipeline, is the authoritative validity check; otherwise
+  /// [isStructurallyValidQuestion] is used. Dedupe is by normalized text
+  /// across the whole source. Overflow is dropped, not queued.
   Future<List<ChunkQuestionResult>> generateQuestionsFromChunks({
     required List<SourceChunk> chunks,
     required String modelId,
     required QuestionParser questionParser,
+    bool Function(Map<String, dynamic> questionData)? questionValidator,
   }) async {
+    final isValid = questionValidator ?? isStructurallyValidQuestion;
     final allResults = <ChunkQuestionResult>[];
+    final seenTexts = <String>{};
+    final perChunkCounts = <int, int>{};
+    var droppedOverCap = 0;
 
+    outer:
     for (var i = 0; i < chunks.length; i += _parallelBatchSize) {
       if (_cancelled) break;
       final batchEnd = (i + _parallelBatchSize).clamp(0, chunks.length);
@@ -464,26 +531,35 @@ class ChunkedContentProcessor {
           chunk: chunk,
           modelId: modelId,
           questionParser: questionParser,
+          isValid: isValid,
         )),
       );
 
+      // Caps are applied here, after per-chunk validation (#1776), in
+      // chunk order: skip duplicates, enforce the per-chunk cap K, then
+      // the per-source cap M.
       for (final result in results) {
-        allResults.addAll(result);
-      }
-
-      // Per-source cap (M): once we have enough questions for this source,
-      // stop processing remaining chunks — this saves tokens on dense inputs —
-      // and clamp to the cap. The overflow is logged for follow-up prep.
-      if (allResults.length >= maxQuestionsPerSource) {
-        if (allResults.length > maxQuestionsPerSource) {
-          _logger.i(
-            'Capping question bank for this source to $maxQuestionsPerSource '
-            '(generated ${allResults.length}); remaining questions queued '
-            'for follow-up prep',
-          );
-          allResults.removeRange(maxQuestionsPerSource, allResults.length);
+        for (final item in result) {
+          if (allResults.length >= maxQuestionsPerSource) {
+            droppedOverCap++;
+            continue;
+          }
+          final chunkCount = perChunkCounts[item.chunkIndex] ?? 0;
+          if (chunkCount >= maxQuestionsPerChunk) {
+            // Do not mark dropped items as seen: a later chunk may still
+            // keep the same text (up to its own per-chunk cap).
+            droppedOverCap++;
+            continue;
+          }
+          final text = item.questionData['text'] as String? ?? '';
+          if (!seenTexts.add(text.normalized)) {
+            _logger.d('Skipping duplicate question: $text');
+            continue;
+          }
+          perChunkCounts[item.chunkIndex] = chunkCount + 1;
+          allResults.add(item);
         }
-        break;
+        if (allResults.length >= maxQuestionsPerSource) break outer;
       }
 
       if (batchEnd < chunks.length) {
@@ -491,6 +567,13 @@ class ChunkedContentProcessor {
       }
     }
 
+    if (droppedOverCap > 0) {
+      _logger.i(
+        'Dropped $droppedOverCap valid questions over the per-chunk/'
+        'per-source caps (K=$maxQuestionsPerChunk, '
+        'M=$maxQuestionsPerSource); kept ${allResults.length} for this source',
+      );
+    }
     return allResults;
   }
 
@@ -498,6 +581,7 @@ class ChunkedContentProcessor {
     required SourceChunk chunk,
     required String modelId,
     required QuestionParser questionParser,
+    required bool Function(Map<String, dynamic> questionData) isValid,
   }) async {
     try {
       final l10n = lookupAppLocalizations(Locale(_localeName));
@@ -519,17 +603,17 @@ class ChunkedContentProcessor {
       final response = result.data!;
 
       final parsed = questionParser.parse(response);
-      // Per-chunk cap (K): clamp a dense page's response so the bank is not
-      // flooded in a single call; overflow is logged for follow-up prep.
-      final clamped = parsed.take(maxQuestionsPerChunk).toList();
-      if (parsed.length > maxQuestionsPerChunk) {
-        _logger.i(
-          'Clamping ${parsed.length} questions from chunk ${chunk.chunkIndex} '
-          'to per-chunk cap of $maxQuestionsPerChunk; overflow queued '
-          'for follow-up prep',
+      // Validate BEFORE any cap (#1776): invalid items must not consume
+      // the per-chunk cap and push valid items beyond it out of the bank.
+      // The caps themselves are applied by generateQuestionsFromChunks.
+      final valid = parsed.where(isValid).toList();
+      if (valid.length != parsed.length) {
+        _logger.d(
+          'Skipped ${parsed.length - valid.length} invalid questions '
+          'from chunk ${chunk.chunkIndex} before applying caps',
         );
       }
-      return clamped.map((qData) => ChunkQuestionResult(
+      return valid.map((qData) => ChunkQuestionResult(
         questionData: qData,
         chunkIndex: chunk.chunkIndex,
       )).toList();

@@ -4898,6 +4898,54 @@ abstract class AppLocalizations {
   /// **'Progress Analytics: plan adherence and mastery improvement metrics for analysis.'**
   String get exportInstrumentationDetail;
 
+  /// Confirm button label in export confirmation dialogs
+  ///
+  /// In en, this message translates to:
+  /// **'Export'**
+  String get exportAction;
+
+  /// Imperative description for CSV export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your full progress report as CSV.'**
+  String get exportCsvPrompt;
+
+  /// Imperative description for PDF export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your full progress report as PDF.'**
+  String get exportPdfPrompt;
+
+  /// Imperative description for JSON export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your full progress report as JSON.'**
+  String get exportJsonPrompt;
+
+  /// Imperative description for progress CSV export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your progress statistics as CSV.'**
+  String get exportProgressCsvPrompt;
+
+  /// Imperative description for instrumentation export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your progress analytics data.'**
+  String get exportInstrumentationPrompt;
+
+  /// Neutral message when the share sheet is dismissed without sharing
+  ///
+  /// In en, this message translates to:
+  /// **'Export cancelled'**
+  String get exportCancelled;
+
+  /// Message when the platform cannot report the share outcome
+  ///
+  /// In en, this message translates to:
+  /// **'Shared, but this device cannot confirm the result'**
+  String get shareResultUnavailable;
+
   /// Hint text suggesting to use Settings for full data backup
   ///
   /// In en, this message translates to:
@@ -5558,6 +5606,24 @@ abstract class AppLocalizations {
   /// **'Plan adjustment suggested'**
   String get planAdjustmentTitle;
 
+  /// Action title for a mentor-proposed study plan awaiting UI confirmation
+  ///
+  /// In en, this message translates to:
+  /// **'Create study plan'**
+  String get createPlanActionTitle;
+
+  /// Details of a mentor-proposed study plan in the pending actions list
+  ///
+  /// In en, this message translates to:
+  /// **'A {days}-day plan for {course}'**
+  String createPlanActionDetail(String course, int days);
+
+  /// Rejection shown when the active plan differs from the one a pending action was proposed against
+  ///
+  /// In en, this message translates to:
+  /// **'The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.'**
+  String get planChangedSinceProposal;
+
   /// Fallback action title
   ///
   /// In en, this message translates to:
@@ -5953,6 +6019,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'A weekly summary of your study time, accuracy, weak areas, and badges.'**
   String get weeklyDigestDescription;
+
+  /// Caption in notification settings disclosing that proactive nudges are delivered in the foreground only
+  ///
+  /// In en, this message translates to:
+  /// **'Nudges and digests run while StudyKing is open and catch up when you next launch it. Only the daily reminder and lesson alarms are scheduled with the system, so they still fire while the app is closed.'**
+  String get foregroundDeliveryNotice;
 
   /// Body of revision reminder notification
   ///
@@ -10329,6 +10401,30 @@ abstract class AppLocalizations {
   /// **'Marks this upload as a syllabus for structured topic generation'**
   String get syllabusUploadToggleHint;
 
+  /// Marker shown next to a suggested curriculum that has seed topics
+  ///
+  /// In en, this message translates to:
+  /// **'Curriculum topics available'**
+  String get curriculumTopicsAvailable;
+
+  /// Shown after creating a subject whose name matches no curriculum seed
+  ///
+  /// In en, this message translates to:
+  /// **'No curriculum topics found for \"{name}\". You can add topics manually.'**
+  String noCurriculumTopicsFor(String name);
+
+  /// Inline error in the source detail topic card when topics cannot be read
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to load topics'**
+  String get failedToLoadTopics;
+
+  /// Shown when Undo finds the deleted source was recreated meanwhile and must not be overwritten
+  ///
+  /// In en, this message translates to:
+  /// **'Undo skipped: this source already exists again.'**
+  String get undoSkippedSourceExists;
+
   /// Section title for backup AI provider configuration
   ///
   /// In en, this message translates to:
@@ -11240,6 +11336,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This content was already uploaded as \"{title}\". It was not uploaded again.'**
   String pipelineErrorDuplicateTitle(String title);
+
+  /// Content pipeline error: the student cancelled the run
+  ///
+  /// In en, this message translates to:
+  /// **'Processing was cancelled.'**
+  String get pipelineErrorCancelled;
+
+  /// Button label while a cancelled upload waits for its run to end
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelling...'**
+  String get cancelling;
 
   /// Content pipeline progress stage: extracting text
   ///

@@ -40,6 +40,43 @@ class AppTouchTargetsExtension extends ThemeExtension<AppTouchTargetsExtension> 
   int get hashCode => largeTouchTargets.hashCode;
 }
 
+/// Resolves chip label colors across widget states so setting a custom
+/// [ChipThemeData.labelStyle] in [AppTheme] does not drop Material 3's
+/// foreground colors and fall back to white text.
+class _ChipLabelColor extends WidgetStateColor {
+  _ChipLabelColor({
+    required this.defaultColor,
+    required this.selectedColor,
+    required this.disabledColor,
+  }) : super(defaultColor.toARGB32());
+
+  final Color defaultColor;
+  final Color selectedColor;
+  final Color disabledColor;
+
+  @override
+  Color resolve(Set<WidgetState> states) {
+    if (states.contains(WidgetState.disabled)) {
+      return disabledColor;
+    }
+    if (states.contains(WidgetState.selected)) {
+      return selectedColor;
+    }
+    return defaultColor;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _ChipLabelColor &&
+          defaultColor == other.defaultColor &&
+          selectedColor == other.selectedColor &&
+          disabledColor == other.disabledColor;
+
+  @override
+  int get hashCode => Object.hash(defaultColor, selectedColor, disabledColor);
+}
+
 class AppTheme {
   static TextTheme createTextTheme(double fontSize) {
     return TextTheme(
@@ -299,7 +336,16 @@ class AppTheme {
       ),
       chipTheme: ChipThemeData(
         shape: AppRadius.roundedSm,
-        labelStyle: createTextTheme(fontSize).labelSmall,
+        // Setting labelStyle overrides Material 3 chip defaults, so include
+        // a state-aware color rather than leaving color null (which causes
+        // Flutter's DefaultTextStyle inside RawChip to paint white text).
+        labelStyle: createTextTheme(fontSize).labelSmall?.copyWith(
+          color: _ChipLabelColor(
+            defaultColor: colorScheme.onSurfaceVariant,
+            selectedColor: colorScheme.onSecondaryContainer,
+            disabledColor: colorScheme.onSurface,
+          ),
+        ),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
         labelPadding: EdgeInsets.symmetric(
           horizontal: 8,

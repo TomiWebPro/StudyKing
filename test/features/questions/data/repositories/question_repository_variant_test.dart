@@ -157,6 +157,31 @@ void main() {
       expect(variant.variantIds, contains('base'));
     });
 
+    test('linkVariant bumps updatedAt on both linked questions', () async {
+      await repository.create(_q('base'));
+      await repository.create(_q('v1'));
+
+      final linkResult = await repository.linkVariant(
+        baseId: 'base',
+        variantId: 'v1',
+        groupId: 'g-new',
+      );
+
+      expect(linkResult.isSuccess, isTrue);
+      final base = (await repository.get('base')).data!;
+      final variant = (await repository.get('v1')).data!;
+      expect(
+        base.updatedAt.isAfter(DateTime(2026, 1, 1)),
+        isTrue,
+        reason: 'a new variant link must look modified to sync/export',
+      );
+      expect(
+        variant.updatedAt.isAfter(DateTime(2026, 1, 1)),
+        isTrue,
+        reason: 'a new variant link must look modified to sync/export',
+      );
+    });
+
     test('linkVariant rejects linking a question to itself', () async {
       await repository.create(_q('base'));
       final result = await repository.linkVariant(

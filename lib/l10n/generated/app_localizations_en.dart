@@ -2935,6 +2935,33 @@ class AppLocalizationsEn extends AppLocalizations {
       'Progress Analytics: plan adherence and mastery improvement metrics for analysis.';
 
   @override
+  String get exportAction => 'Export';
+
+  @override
+  String get exportCsvPrompt => 'Export your full progress report as CSV.';
+
+  @override
+  String get exportPdfPrompt => 'Export your full progress report as PDF.';
+
+  @override
+  String get exportJsonPrompt => 'Export your full progress report as JSON.';
+
+  @override
+  String get exportProgressCsvPrompt =>
+      'Export your progress statistics as CSV.';
+
+  @override
+  String get exportInstrumentationPrompt =>
+      'Export your progress analytics data.';
+
+  @override
+  String get exportCancelled => 'Export cancelled';
+
+  @override
+  String get shareResultUnavailable =>
+      'Shared, but this device cannot confirm the result';
+
+  @override
   String get backupRestoreHint =>
       'For a full data backup (subjects, questions, settings), go to Settings → Backup & Restore.';
 
@@ -3317,6 +3344,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get planAdjustmentTitle => 'Plan adjustment suggested';
 
   @override
+  String get createPlanActionTitle => 'Create study plan';
+
+  @override
+  String createPlanActionDetail(String course, int days) {
+    return 'A $days-day plan for $course';
+  }
+
+  @override
+  String get planChangedSinceProposal =>
+      'The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.';
+
+  @override
   String get actionNeeded => 'Action needed';
 
   @override
@@ -3554,6 +3593,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get weeklyDigestDescription =>
       'A weekly summary of your study time, accuracy, weak areas, and badges.';
+
+  @override
+  String get foregroundDeliveryNotice =>
+      'Nudges and digests run while StudyKing is open and catch up when you next launch it. Only the daily reminder and lesson alarms are scheduled with the system, so they still fire while the app is closed.';
 
   @override
   String notificationTimeToReviewBody(int days, String topic) {
@@ -6378,6 +6421,21 @@ class AppLocalizationsEn extends AppLocalizations {
       'Marks this upload as a syllabus for structured topic generation';
 
   @override
+  String get curriculumTopicsAvailable => 'Curriculum topics available';
+
+  @override
+  String noCurriculumTopicsFor(String name) {
+    return 'No curriculum topics found for \"$name\". You can add topics manually.';
+  }
+
+  @override
+  String get failedToLoadTopics => 'Failed to load topics';
+
+  @override
+  String get undoSkippedSourceExists =>
+      'Undo skipped: this source already exists again.';
+
+  @override
   String get backupProvider => 'Backup Provider';
 
   @override
@@ -6926,6 +6984,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String pipelineErrorDuplicateTitle(String title) {
     return 'This content was already uploaded as \"$title\". It was not uploaded again.';
   }
+
+  @override
+  String get pipelineErrorCancelled => 'Processing was cancelled.';
+
+  @override
+  String get cancelling => 'Cancelling...';
 
   @override
   String get pipelineStageExtracting => 'Extracting text from content...';
