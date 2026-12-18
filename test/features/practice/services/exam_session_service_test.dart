@@ -956,6 +956,17 @@ void main() {
       expect(result.data, isNull);
     });
 
+    test('returns failure when the student id is empty', () async {
+      // An empty id must never degrade into "no filter" and show every
+      // profile's exams (#1498).
+      studentIdService.setStudentId('');
+      final result = await ExamSessionService.getSavedExamResults(
+        studentIdService: studentIdService,
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+    });
+
     test('saved exam results are readable after reopening the Hive box', () async {
       // Earlier tests may have opened the box through HiveInitializer (with
       // the app cipher); start from a clean plaintext box so the round-trip

@@ -215,6 +215,7 @@ void main() {
         // values are the single source both paths use.
         expect(MasteryState.reviewUrgencyFor(0, 0.2), closeTo(0.1, 1e-9));
         expect(MasteryState.reviewUrgencyFor(1, 0.2), closeTo(0.3, 1e-9));
+        expect(MasteryState.reviewUrgencyFor(3, 0.2), closeTo(0.54, 1e-9));
         expect(MasteryState.reviewUrgencyFor(5, 0.2), closeTo(0.73, 1e-9));
         expect(MasteryState.reviewUrgencyFor(30, 0.2), closeTo(0.92, 1e-9));
         expect(MasteryState.reviewUrgencyFor(30, 5.0), 1.0, reason: 'clamped');
