@@ -483,6 +483,25 @@ class FailingLinkSubjectRepository extends SubjectRepository {
       Result.failure('simulated subject link failure');
 }
 
+/// SubjectRepository that records topic links and succeeds.
+class RecordingLinkSubjectRepository extends SubjectRepository {
+  RecordingLinkSubjectRepository() : super();
+
+  final List<(String subjectId, String topicId)> links = [];
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<void>> addTopicToSubject(
+    String subjectId,
+    String topicId,
+  ) async {
+    links.add((subjectId, topicId));
+    return Result.success(null);
+  }
+}
+
 /// TopicRepository whose writes always fail, to verify the pipeline does
 /// not link or return topic ids that were never persisted.
 class FailingCreateTopicRepository extends FakeTopicRepository {
@@ -2685,6 +2704,86 @@ void main() {
     });
   });
 
+  // --- syllabus intent carried separately from the extraction type (#2605) ---
+  group('ContentPipeline syllabus mode (#2605)', () {
+    ContentPipeline buildPipeline({
+      required StoringTopicRepository topicRepo,
+      required SubjectRepository subjectRepo,
+    }) =>
+        ContentPipeline(
+          llmService: FakeLlmService('["Algebra"]'),
+          sourceRepository: FakeSourceRepository(),
+          topicRepository: topicRepo,
+          questionRepository: FakeQuestionRepository(),
+          subjectRepository: subjectRepo,
+          documentExtractor: FakeDocumentExtractor(ExtractionResult(
+            text: 'syllabus text from OCR',
+            extractionMethod: 'mlkit_ocr',
+          )),
+          webScraper: FakeWebScraper(
+            Result.success(ScrapedPage(
+              content: '',
+              metadata: const PageMetadata(),
+            )),
+          ),
+          chunkedProcessor: FakeChunkedContentProcessor(
+            ClassificationResult(topicId: '', confidence: 0),
+          ),
+          transcriptionModelId: 'm',
+          localeName: 'en',
+        );
+
+    test('image type with syllabusMode still extracts syllabus topics',
+        () async {
+      final topicRepo = StoringTopicRepository();
+      final subjectRepo = RecordingLinkSubjectRepository();
+      final pipeline =
+          buildPipeline(topicRepo: topicRepo, subjectRepo: subjectRepo);
+
+      // An image keeps SourceType.image so OCR runs; the syllabus intent
+      // arrives as a separate flag and still drives topic extraction.
+      final result = await pipeline.processFullPipeline(
+        title: 'Syllabus photo',
+        content: 'file:///tmp/photo.jpg',
+        type: SourceType.image,
+        studentId: 's1',
+        subjectId: 'sub1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+        syllabusMode: true,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(topicRepo.stored, hasLength(1));
+      expect(subjectRepo.links, hasLength(1));
+      expect(result.data!.topicId, isNotEmpty);
+    });
+
+    test('image type without syllabusMode does not extract syllabus topics',
+        () async {
+      final topicRepo = StoringTopicRepository();
+      final subjectRepo = RecordingLinkSubjectRepository();
+      final pipeline =
+          buildPipeline(topicRepo: topicRepo, subjectRepo: subjectRepo);
+
+      final result = await pipeline.processFullPipeline(
+        title: 'Plain photo',
+        content: 'file:///tmp/photo.jpg',
+        type: SourceType.image,
+        studentId: 's1',
+        subjectId: 'sub1',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(topicRepo.stored, isEmpty);
+      expect(subjectRepo.links, isEmpty);
+    });
+  });
+
   group('ContentPipeline topic auto-creation failures', () {
     late Directory hiveDir;
 
@@ -4019,6 +4118,66 @@ void main() {
       expect(secondResult.error, cancelledMessage);
       expect(extractor.calls, 1,
           reason: 'the cancelled queued run never reached extraction');
+    });
+
+    test('cancelForSource cancels only the run that owns the deleted source',
+        () async {
+      final gate = Completer<void>();
+      final extractor = BlockingDocumentExtractor(gate);
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: extractor,
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final deletedRun = pipeline.processFullPipeline(
+        title: 'Deleted',
+        content: 'content one',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+      // The run announced the source it owns before extracting, so a
+      // delete can find it while the run is in flight (#2602).
+      final deletedSourceId = sourceRepo.lastCreatedId!;
+      expect(extractor.calls, 1);
+
+      final unrelatedRun = pipeline.processFullPipeline(
+        title: 'Unrelated',
+        content: 'content two',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+
+      pipeline.cancelForSource(deletedSourceId);
+
+      gate.complete();
+      final deletedResult = await deletedRun;
+      final unrelatedResult = await unrelatedRun;
+
+      final cancelledMessage =
+          lookupAppLocalizations(const Locale('en')).pipelineErrorCancelled;
+      expect(deletedResult.isFailure, isTrue);
+      expect(deletedResult.error, cancelledMessage);
+      expect(unrelatedResult.isSuccess, isTrue,
+          reason: 'the unrelated run for another source must complete');
     });
   });
 }

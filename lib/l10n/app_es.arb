@@ -8334,6 +8334,25 @@
     "@syllabusUploadToggleHint": {
       "description": "Hint text for syllabus upload checkbox"
     },
+    "curriculumTopicsAvailable": "Temas del plan de estudios disponibles",
+    "@curriculumTopicsAvailable": {
+      "description": "Marker shown next to a suggested curriculum that has seed topics"
+    },
+    "noCurriculumTopicsFor": "No se encontraron temas del plan de estudios para \"{name}\". Puede agregar temas manualmente.",
+    "@noCurriculumTopicsFor": {
+      "description": "Shown after creating a subject whose name matches no curriculum seed",
+      "placeholders": {
+        "name": { "type": "String" }
+      }
+    },
+    "failedToLoadTopics": "No se pudieron cargar los temas",
+    "@failedToLoadTopics": {
+      "description": "Inline error in the source detail topic card when topics cannot be read"
+    },
+    "undoSkippedSourceExists": "Deshacer omitido: este recurso ya existe de nuevo.",
+    "@undoSkippedSourceExists": {
+      "description": "Shown when Undo finds the deleted source was recreated meanwhile and must not be overwritten"
+    },
     "backupProvider": "Proveedor de respaldo",
     "@backupProvider": {
       "description": "Section title for backup AI provider configuration"

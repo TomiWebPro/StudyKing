@@ -105,6 +105,7 @@ class _FakeContentPipeline extends ContentPipeline {
   bool fetchAndScrapeUrlCalled = false;
   String? lastFetchUrl;
   bool? lastGenerateSlideDecks;
+  bool? lastSyllabusMode;
   bool fetchAndScrapeReturnsSuccess = true;
   String? fetchAndScrapeContent;
   bool processUploadShouldThrow = false;
@@ -158,6 +159,7 @@ class _FakeContentPipeline extends ContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
+    bool syllabusMode = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
@@ -171,6 +173,7 @@ class _FakeContentPipeline extends ContentPipeline {
     processUploadCalled = true;
     processFullPipelineCalled = true;
     lastGenerateSlideDecks = generateSlideDecks;
+    lastSyllabusMode = syllabusMode;
     lastTitle = title;
     lastContent = content;
     lastSourceType = type;
@@ -232,6 +235,7 @@ class _FailingPipeline extends _FakeContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
+    bool syllabusMode = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
@@ -286,6 +290,7 @@ class _ErrorPipeline extends _FakeContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
+    bool syllabusMode = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
@@ -340,6 +345,7 @@ class _CancellablePipeline extends _FakeContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
+    bool syllabusMode = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
@@ -399,6 +405,7 @@ class _DelayedPipeline extends _FakeContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
+    bool syllabusMode = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
@@ -452,6 +459,7 @@ class _StagedProgressPipeline extends _FakeContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
+    bool syllabusMode = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const ['singleChoice', 'multiChoice', 'typedAnswer', 'mathExpression', 'essay'],
     ProcessingProgressCallback? onProgress,
@@ -554,6 +562,10 @@ class _FakeMultiFilePicker extends FilePickerPlatform {
 
   _FakeMultiFilePicker(this.fileCount, {this.fileNames});
 
+  _FakeMultiFilePicker.named(List<String> names)
+      : fileCount = names.length,
+        fileNames = names;
+
   @override
   Future<FilePickerResult?> pickFiles({
     String? dialogTitle,
@@ -640,11 +652,15 @@ Widget _buildWidget({
   TestNavigatorObserver? navigatorObserver,
   _Subjects? subjects,
   String? preselectedSubjectId,
+  bool bulkServiceUnavailable = false,
   List<Override> overrides = const [],
 }) {
   return ProviderScope(
     overrides: [
       if (subjects != null) subjectRepositoryProvider.overrideWithValue(subjects),
+      if (bulkServiceUnavailable)
+        bulkIngestionServiceProvider.overrideWith(
+            (ref) => throw StateError('bulk ingestion unavailable')),
       whisperAsrEngineProvider.overrideWithValue(NoopAsrEngine()),
       ocrModeProvider.overrideWith((ref) => OcrMode.hybrid),
       ...overrides,
@@ -665,6 +681,12 @@ Widget _buildWidget({
 }
 
 void main() {
+  Future<void> enterTextInLastField(WidgetTester tester, String text) async {
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.last, text);
+    await tester.pump();
+  }
+
   group('Upload subject preselection', () {
     final subject = Subject(id: 's1', name: 'Math');
     for (final scenario in ['delayed', 'deleted', 'duplicate', 'empty']) {
@@ -811,13 +833,6 @@ void main() {
       await tester.ensureVisible(uploadButton);
       await tester.pump();
       await tester.tap(uploadButton);
-      await tester.pump();
-    }
-
-    Future<void> enterTextInLastField(
-        WidgetTester tester, String text) async {
-      final fields = find.byType(TextField);
-      await tester.enterText(fields.last, text);
       await tester.pump();
     }
 
@@ -1971,7 +1986,9 @@ void main() {
 
           expect(bulkService.jobs, hasLength(1));
           expect(bulkService.jobs.single.sourceType, SourceType.syllabus);
+          expect(bulkService.jobs.single.syllabusMode, isTrue);
           expect(pipeline.lastSourceType, SourceType.syllabus);
+          expect(pipeline.lastSyllabusMode, isTrue);
         } finally {
           FilePickerPlatform.instance = previousPlatform;
         }
@@ -2037,6 +2054,156 @@ void main() {
         expect(find.text('Retry'), findsNothing);
         expect(find.byIcon(Icons.close), findsNothing);
       });
+
+      testWidgets('failed job shows the recorded failure reason (#2603)',
+          (tester) async {
+        BulkIngestionJob failedJob(String id, String fileName, String error) =>
+            BulkIngestionJob(
+              id: id,
+              fileName: fileName,
+              title: fileName,
+              filePath: '/test/$fileName',
+              sourceType: SourceType.pdf,
+              studentId: 'test-student',
+              classificationModelId: 'test-model',
+              summarizationModelId: 'test-model',
+              generationModelId: 'test-model',
+            )
+              ..status = BulkJobStatus.failed
+              ..description = 'Failed'
+              ..error = error;
+
+        final bulkService = _FixedJobsBulkService([
+          failedJob('job-timeout', 'slow.pdf', 'TimeoutException: timed out'),
+          failedJob('job-duplicate', 'dup.pdf', 'DUPLICATE:src_1:Chapter 5'),
+          failedJob('job-extraction', 'broken.pdf', 'Could not read pdf'),
+        ]);
+
+        await tester.pumpWidget(
+            _buildWidgetWithBulkService(bulkService: bulkService));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Failed'), findsNWidgets(3));
+        expect(
+          find.text(
+              "Could not read this file. Make sure it's a valid PDF or document."),
+          findsOneWidget,
+        );
+        // The reason is rendered, localized - not just the generic tile.
+        expect(
+          find.text(
+              'The AI service timed out. Check your internet connection or try a different model.'),
+          findsOneWidget,
+        );
+        expect(
+          find.text(
+              'This content was already uploaded as "Chapter 5". It was not uploaded again.'),
+          findsOneWidget,
+        );
+        // Raw internal codes never reach the student.
+        expect(find.textContaining('DUPLICATE:'), findsNothing);
+        expect(find.textContaining('TimeoutException'), findsNothing);
+      });
+    });
+  });
+
+  group('syllabus mode with media (#2605)', () {
+    testWidgets('bulk image/audio keep their extraction type and syllabus flag',
+        (tester) async {
+      final pipeline = _FakeContentPipeline();
+      final bulkService = BulkIngestionService(
+        pipeline: pipeline,
+        idleExecutor: _SyncIdleExecutor(),
+      );
+      final previousPlatform = FilePickerPlatform.instance;
+      FilePickerPlatform.instance =
+          _FakeMultiFilePicker.named(['photo.jpg', 'talk.mp3']);
+
+      try {
+        await tester.pumpWidget(_buildWidgetWithBulkService(
+          bulkService: bulkService,
+        ));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Syllabus media');
+        await tester.pump();
+        await tester.tap(find.text('File'));
+        await tester.pump();
+
+        final syllabusTile =
+            find.widgetWithText(CheckboxListTile, 'Upload as syllabus');
+        await tester.ensureVisible(syllabusTile);
+        await tester.pump();
+        await tester.tap(syllabusTile);
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pumpAndSettle();
+
+        expect(bulkService.jobs, hasLength(2));
+        // Media keeps its real type so OCR / ASR runs instead of the
+        // document extractor...
+        expect(bulkService.jobs[0].sourceType, SourceType.image);
+        expect(bulkService.jobs[1].sourceType, SourceType.audio);
+        // ...while syllabus intent is carried separately.
+        expect(bulkService.jobs.every((j) => j.syllabusMode), isTrue);
+        expect(pipeline.lastSourceType, SourceType.audio);
+        expect(pipeline.lastSyllabusMode, isTrue);
+      } finally {
+        FilePickerPlatform.instance = previousPlatform;
+      }
+    });
+
+    testWidgets('single-file audio keeps its extraction type and syllabus flag',
+        (tester) async {
+      final pipeline = _FakeContentPipeline();
+      final previousPlatform = FilePickerPlatform.instance;
+      FilePickerPlatform.instance = _FakeMultiFilePicker.named(['lecture.mp3']);
+
+      try {
+        await tester.pumpWidget(_buildWidget(
+          pipeline: pipeline,
+          bulkServiceUnavailable: true,
+        ));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Lecture');
+        await tester.pump();
+        await tester.tap(find.text('File'));
+        await tester.pump();
+
+        final syllabusTile =
+            find.widgetWithText(CheckboxListTile, 'Upload as syllabus');
+        await tester.ensureVisible(syllabusTile);
+        await tester.pump();
+        await tester.tap(syllabusTile);
+        await tester.pump();
+
+        final uploadButton =
+            find.widgetWithText(FilledButton, 'Upload & Analyze');
+        await tester.ensureVisible(uploadButton);
+        await tester.pump();
+        await tester.tap(uploadButton);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Noop ASR in tests triggers the capability warning for audio.
+        final proceed = find.text('Proceed Anyway');
+        if (proceed.evaluate().isNotEmpty) {
+          await tester.tap(proceed);
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+
+        expect(pipeline.lastSourceType, SourceType.audio);
+        expect(pipeline.lastSyllabusMode, isTrue);
+      } finally {
+        FilePickerPlatform.instance = previousPlatform;
+      }
     });
 
     group('supported file formats (#497)', () {
