@@ -13,16 +13,18 @@ void sharedUninitializedTests() {
       expect(result.isFailure, isTrue);
     });
 
-    test('returns failure when calling saveApiKey before init', () async {
+    // #2082: the API-key methods delegate to secure storage and never touch
+    // the settings box, so they must succeed even before init.
+    test('saveApiKey succeeds before init (secure storage only)', () async {
       final repo = SettingsRepository();
       final result = await repo.saveApiKey(service: 'default', key: 'key');
-      expect(result.isFailure, isTrue);
+      expect(result.isSuccess, isTrue);
     });
 
-    test('returns failure when calling getApiKey before init', () async {
+    test('getApiKey succeeds before init (secure storage only)', () async {
       final repo = SettingsRepository();
       final result = await repo.getApiKey(service: 'default');
-      expect(result.isFailure, isTrue);
+      expect(result.isSuccess, isTrue);
     });
 
     test('returns failure when calling getProfileData before init', () async {

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' show Rect;
 
 import 'package:intl/intl.dart';
+import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
@@ -11,10 +12,14 @@ import 'package:studyking/core/utils/csv_encoding.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/pdf_fonts.dart';
+import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/core/utils/share_origin.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/core/utils/study_utils.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
@@ -38,6 +43,7 @@ class ProgressExportService {
   final StudyProgressTracker _tracker;
   final MasteryGraphService _masteryService;
   final AttemptRepository _attemptRepo;
+  final TopicRepository? _topicRepository;
 
   static double _toDouble(dynamic value) {
     if (value is num) return value.toDouble();
@@ -48,9 +54,11 @@ class ProgressExportService {
     required StudyProgressTracker tracker,
     required MasteryGraphService masteryService,
     required AttemptRepository attemptRepo,
+    TopicRepository? topicRepository,
   })  : _tracker = tracker,
         _masteryService = masteryService,
-        _attemptRepo = attemptRepo;
+        _attemptRepo = attemptRepo,
+        _topicRepository = topicRepository;
 
   Future<Result<String>> exportComprehensiveJSON(String studentId, AppLocalizations l10n) async {
     return Result.capture(() async {
@@ -77,7 +85,7 @@ class ProgressExportService {
       final badges = badgesResult.data ?? [];
 
       return jsonEncode({
-        'exportDate': DateTime.now().toIso8601String(),
+        'exportDate': DateTime.now().toUtc().toIso8601String(),
         'overallStats': overallStats,
         'topicMastery': masteryStates.map((ms) => ms.toJson()).toList(),
         'attempts': attempts.map((a) => {
@@ -85,7 +93,7 @@ class ProgressExportService {
           'subjectId': a.subjectId,
           'isCorrect': a.isCorrect,
           'timeSpentMs': a.timeSpentMs,
-          'timestamp': a.timestamp.toIso8601String(),
+          'timestamp': a.timestamp.toUtc().toIso8601String(),
         }).toList(),
         'badges': badges,
       });
@@ -139,7 +147,7 @@ class ProgressExportService {
       for (final ms in masteryStates) {
         final level = _masteryLevelLabelEn(ms.masteryLevel);
         buffer.writeln(
-            '${ms.topicId},${ms.totalAttempts},${ms.correctAttempts},${(ms.accuracy * 100).toStringAsFixed(1)}%,$level,${ms.lastAttempt.toIso8601String()},${(ms.reviewUrgency * 100).toStringAsFixed(0)}%');
+            '${ms.topicId},${ms.totalAttempts},${ms.correctAttempts},${(ms.accuracy * 100).toStringAsFixed(1)}%,$level,${ms.lastAttempt.toUtc().toIso8601String()},${(ms.reviewUrgency * 100).toStringAsFixed(0)}%');
       }
 
       buffer.writeln();
@@ -148,7 +156,7 @@ class ProgressExportService {
           'Question ID,Subject ID,Correct,Time (s),Timestamp');
       for (final a in attempts) {
         buffer.writeln(
-            '${a.questionId},${a.subjectId},${a.isCorrect},${a.timeSpentMs ~/ msPerSecond},${a.timestamp.toIso8601String()}');
+            '${a.questionId},${a.subjectId},${a.isCorrect},${a.timeSpentMs ~/ msPerSecond},${a.timestamp.toUtc().toIso8601String()}');
       }
 
       buffer.writeln();
@@ -156,8 +164,12 @@ class ProgressExportService {
       buffer.writeln(
           'Week,Attempts,Accuracy (%),Improvement (%)');
       for (final t in trend) {
+        // Week label from the canonical ISO computation on the
+        // week's start date, so the CSV can never disagree with the
+        // tracker's own week-year/week-number fields.
+        final isoWeek = isoWeekYearAndNumber(t['weekStart'] as DateTime);
         buffer.writeln(
-            '${t['week']}-W${t['weekNumber']},${t['attempts']},${t['accuracy']},${t['improvement']}');
+            '${isoWeek.year}-W${isoWeek.week.toString().padLeft(2, '0')},${t['attempts']},${t['accuracy']},${t['improvement']}');
       }
 
       buffer.writeln();
@@ -166,7 +178,7 @@ class ProgressExportService {
           'Badge Name,Description,Date Unlocked');
       for (final b in badges) {
         buffer.writeln(
-            '"${b['name']}","${b['description']}","${b['unlockedAt']}"');
+            '"${b['name']}","${b['description']}","${_utcIsoString(b['unlockedAt'])}"');
       }
 
       return buffer.toString();
@@ -185,6 +197,97 @@ class ProgressExportService {
       MasteryLevel.proficient => 'Proficient',
       MasteryLevel.expert => 'Expert',
     };
+  }
+
+  /// Resolves display titles for the PDF mastery table.
+  ///
+  /// The PDF is user-facing, so it shows the topic name rather than
+  /// the opaque storage id (`topic_<epoch>_<n>`). The raw id is used
+  /// only as a fallback when no [TopicRepository] is configured, the
+  /// lookup fails, or the topic no longer exists.
+  Future<Map<String, String>> _resolveTopicTitles(
+    List<MasteryState> states,
+  ) async {
+    final titles = <String, String>{};
+    for (final ms in states) {
+      titles[ms.topicId] = ms.topicId;
+    }
+    final repo = _topicRepository;
+    if (repo == null) return titles;
+    for (final topicId in titles.keys.toList()) {
+      final result = await repo.get(topicId);
+      if (result.isFailure) {
+        _logger.w(
+            'Topic lookup failed for $topicId in PDF export: ${result.error}');
+        continue;
+      }
+      final topic = result.data;
+      if (topic != null && topic.title.isNotEmpty) {
+        titles[topicId] = topic.title;
+      }
+    }
+    return titles;
+  }
+
+  /// Row cells for the PDF mastery table: topic display title first,
+  /// then attempts/correct/accuracy/level/review-urgency formatted
+  /// for the user's locale.
+  @visibleForTesting
+  static List<List<String>> masteryTableRows(
+    List<MasteryState> states,
+    Map<String, String> topicTitles,
+    AppLocalizations l10n,
+  ) {
+    return states.map((ms) {
+      final level = switch (ms.masteryLevel) {
+        MasteryLevel.novice => l10n.masteryLevelNovice,
+        MasteryLevel.browsing => l10n.masteryLevelBrowsing,
+        MasteryLevel.developing => l10n.masteryLevelDeveloping,
+        MasteryLevel.proficient => l10n.masteryLevelProficient,
+        MasteryLevel.expert => l10n.masteryLevelExpert,
+      };
+      return [
+        topicTitles[ms.topicId] ?? ms.topicId,
+        '${ms.totalAttempts}',
+        '${ms.correctAttempts}',
+        formatPercent(ms.accuracy * 100, l10n.localeName,
+            minFractionDigits: 1, maxFractionDigits: 1),
+        level,
+        formatPercent(ms.reviewUrgency * 100, l10n.localeName,
+            minFractionDigits: 0, maxFractionDigits: 0),
+      ];
+    }).toList();
+  }
+
+  /// Locale-formatted badge "Date Unlocked" cell for the PDF.
+  ///
+  /// Accepts the ISO string produced by `getBadges` (or a raw
+  /// [DateTime]) and renders it for `l10n.localeName` instead of
+  /// printing the raw ISO-8601 value. Unparseable values fall back
+  /// to their raw string form.
+  @visibleForTesting
+  static String badgeDateCell(dynamic value, AppLocalizations l10n) {
+    final parsed = switch (value) {
+      DateTime dt => dt,
+      String s => DateTime.tryParse(s),
+      _ => null,
+    };
+    if (parsed == null) return value == null ? '' : '$value';
+    return localizedDateTime(parsed, l10n.localeName);
+  }
+
+  /// UTC ISO-8601 rendering of a [DateTime] or ISO string value for
+  /// CSV/JSON data exports. Data exports must carry an explicit UTC
+  /// offset (`Z`) so timestamps stay unambiguous off-device;
+  /// unparseable values fall back to their raw string form.
+  static String _utcIsoString(dynamic value) {
+    final parsed = switch (value) {
+      DateTime dt => dt,
+      String s => DateTime.tryParse(s),
+      _ => null,
+    };
+    return parsed?.toUtc().toIso8601String() ??
+        (value == null ? '' : '$value');
   }
 
   /// Renders the "Recent Activity" date range for the comprehensive PDF,
@@ -228,6 +331,7 @@ class ProgressExportService {
       _logger.w('getBadges failed for $studentId: ${badgesResult.error}');
     }
     final badges = badgesResult.data ?? [];
+    final topicTitles = await _resolveTopicTitles(masteryStates);
 
     final pdf = pw.Document(theme: await PdfFonts.theme());
 
@@ -301,23 +405,7 @@ class ProgressExportService {
                 l10n.pdfTableLevel,
                 l10n.csvColReviewUrgency,
               ],
-              data: masteryStates.map((ms) {
-                final level = switch (ms.masteryLevel) {
-                  MasteryLevel.novice => l10n.masteryLevelNovice,
-                  MasteryLevel.browsing => l10n.masteryLevelBrowsing,
-                  MasteryLevel.developing => l10n.masteryLevelDeveloping,
-                  MasteryLevel.proficient => l10n.masteryLevelProficient,
-                  MasteryLevel.expert => l10n.masteryLevelExpert,
-                };
-                return [
-                  ms.topicId,
-                  '${ms.totalAttempts}',
-                  '${ms.correctAttempts}',
-                  formatPercent(ms.accuracy * 100, l10n.localeName, minFractionDigits: 1, maxFractionDigits: 1),
-                  level,
-                  formatPercent(ms.reviewUrgency * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0),
-                ];
-              }).toList(),
+              data: masteryTableRows(masteryStates, topicTitles, l10n),
               headerStyle: pw.TextStyle(
                 fontWeight: pw.FontWeight.bold,
                 fontSize: 10,
@@ -353,7 +441,7 @@ class ProgressExportService {
                 return [
                   '${b['name']}',
                   '${b['description']}',
-                  '${b['unlockedAt']}',
+                  badgeDateCell(b['unlockedAt'], l10n),
                 ];
               }).toList(),
               headerStyle: pw.TextStyle(
@@ -407,7 +495,7 @@ class ProgressExportService {
     }, context: 'exportComprehensivePDF');
   }
 
-  Future<Result<void>> shareComprehensiveCSV(
+  Future<Result<ShareOutcome>> shareComprehensiveCSV(
     String studentId,
     String filename,
     AppLocalizations l10n, {
@@ -417,33 +505,27 @@ class ProgressExportService {
     if (csvResult.isFailure) {
       _logger.w(
           'exportComprehensiveCSV failed for $studentId: ${csvResult.error}');
-      return csvResult;
+      return Result.failure(csvResult.error ?? 'Failed to export CSV');
     }
-    try {
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [
-            XFile.fromData(csvBytes(csvResult.data!), name: '$filename.csv', mimeType: 'text/csv'),
-          ],
-          text: l10n.pdfProgressReport,
-          sharePositionOrigin:
-              sharePositionOrigin ?? defaultSharePositionOrigin(),
-        ),
-      );
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to share CSV for $studentId: $e', e);
-      return Result.failure('Failed to share CSV: $e');
-    }
+    return ShareHelper.shareWithOutcome(
+      ShareParams(
+        files: [
+          XFile.fromData(csvBytes(csvResult.data!), name: '$filename.csv', mimeType: 'text/csv'),
+        ],
+        text: l10n.pdfProgressReport,
+        sharePositionOrigin:
+            sharePositionOrigin ?? defaultSharePositionOrigin(),
+      ),
+    );
   }
 
-  Future<Result<void>> shareComprehensiveJSON(
+  Future<Result<ShareOutcome>> shareComprehensiveJSON(
     String studentId,
     String filename,
     AppLocalizations l10n, {
     Rect? sharePositionOrigin,
   }) async {
-    return Result.capture(() async {
+    final jsonResult = await Result.capture(() async {
       final overallStatsResult = await _tracker.getOverallStats(studentId);
       if (overallStatsResult.isFailure) {
         _logger.w('getOverallStats failed for $studentId: ${overallStatsResult.error}');
@@ -467,7 +549,7 @@ class ProgressExportService {
       final badges = badgesResult.data ?? [];
 
       final json = jsonEncode({
-        'exportDate': DateTime.now().toIso8601String(),
+        'exportDate': DateTime.now().toUtc().toIso8601String(),
         'overallStats': overallStats,
         'topicMastery': masteryStates.map((ms) => ms.toJson()).toList(),
         'attempts': attempts.map((a) => {
@@ -475,25 +557,29 @@ class ProgressExportService {
           'subjectId': a.subjectId,
           'isCorrect': a.isCorrect,
           'timeSpentMs': a.timeSpentMs,
-          'timestamp': a.timestamp.toIso8601String(),
+          'timestamp': a.timestamp.toUtc().toIso8601String(),
         }).toList(),
         'badges': badges,
       });
 
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [
-            XFile.fromData(Uint8List.fromList(utf8.encode(json)), name: '$filename.json', mimeType: 'application/json'),
-          ],
-          text: l10n.pdfProgressReport,
-          sharePositionOrigin:
-              sharePositionOrigin ?? defaultSharePositionOrigin(),
-        ),
-      );
+      return json;
     }, context: 'shareComprehensiveJSON');
+    if (jsonResult.isFailure) {
+      return Result.failure(jsonResult.error);
+    }
+    return ShareHelper.shareWithOutcome(
+      ShareParams(
+        files: [
+          XFile.fromData(Uint8List.fromList(utf8.encode(jsonResult.data!)), name: '$filename.json', mimeType: 'application/json'),
+        ],
+        text: l10n.pdfProgressReport,
+        sharePositionOrigin:
+            sharePositionOrigin ?? defaultSharePositionOrigin(),
+      ),
+    );
   }
 
-  Future<Result<void>> shareComprehensivePDF(
+  Future<Result<ShareOutcome>> shareComprehensivePDF(
     String studentId,
     String filename,
     AppLocalizations l10n, {
@@ -503,23 +589,17 @@ class ProgressExportService {
     if (pdfResult.isFailure) {
       _logger.w(
           'exportComprehensivePDF failed for $studentId: ${pdfResult.error}');
-      return pdfResult;
+      return Result.failure(pdfResult.error ?? 'Failed to export PDF');
     }
-    try {
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [
-            XFile.fromData(Uint8List.fromList(pdfResult.data!), name: '$filename.pdf', mimeType: 'application/pdf'),
-          ],
-          text: l10n.pdfProgressReport,
-          sharePositionOrigin:
-              sharePositionOrigin ?? defaultSharePositionOrigin(),
-        ),
-      );
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to share PDF for $studentId: $e', e);
-      return Result.failure('Failed to share PDF: $e');
-    }
+    return ShareHelper.shareWithOutcome(
+      ShareParams(
+        files: [
+          XFile.fromData(Uint8List.fromList(pdfResult.data!), name: '$filename.pdf', mimeType: 'application/pdf'),
+        ],
+        text: l10n.pdfProgressReport,
+        sharePositionOrigin:
+            sharePositionOrigin ?? defaultSharePositionOrigin(),
+      ),
+    );
   }
 }

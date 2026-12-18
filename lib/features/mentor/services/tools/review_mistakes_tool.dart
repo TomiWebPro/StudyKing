@@ -144,18 +144,28 @@ class ReviewMistakesTool extends AgentTool {
       };
     }
 
-    final mistakes = (result.data ?? []).take(limit).toList();
+    final allMistakes = result.data ?? const <MistakeEntry>[];
+    final mistakes = allMistakes.take(limit).toList();
+    final hasMore = allMistakes.length > mistakes.length;
 
     return {
       'success': true,
       'subjectId': subjectId,
-      'totalFound': mistakes.length,
+      // totalFound is the pre-truncation count so the mentor can say how
+      // many mistakes actually exist; `returned`/`hasMore` make the
+      // truncation visible instead of silently hiding it (#1420).
+      'totalFound': allMistakes.length,
+      'returned': mistakes.length,
+      'hasMore': hasMore,
       'mistakes': mistakes
           .map((m) => _mistakeEntryToJson(m, studentId))
           .toList(),
-      'message': mistakes.isNotEmpty
-          ? 'Found ${mistakes.length} mistakes with explanations for $subjectId.'
-          : 'No recent mistakes found for $subjectId.',
+      'message': mistakes.isEmpty
+          ? 'No recent mistakes found for $subjectId.'
+          : hasMore
+              ? 'Showing ${mistakes.length} of ${allMistakes.length} mistakes '
+                  'with explanations for $subjectId.'
+              : 'Found ${mistakes.length} mistakes with explanations for $subjectId.',
     };
   }
 

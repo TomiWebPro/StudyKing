@@ -76,14 +76,21 @@ final llmAnswerEvaluatorProvider = Provider<LlmAnswerEvaluator>((ref) {
   // Rich answers include drawings/graphs, so the grading client must reach a
   // model that can actually see the submission.
   final router = ref.watch(modelRouterProvider);
+  final evaluationModelId = router.resolve(LlmTaskType.evaluation);
   final modelId = router.resolveMultimodal(
-    preferredModelId: router.resolve(LlmTaskType.evaluation),
+    preferredModelId: evaluationModelId,
   );
   final asrEngine = ref.watch(whisperAsrEngineProvider);
   return LlmAnswerEvaluator(
     llmClient: LlmGradingMultimodalClient(
       llmService: llmService,
       modelId: modelId,
+    ),
+    // ASR transcripts are graded by text: a paraphrase mismatch must reach
+    // the LLM (or manual review), never an automatic incorrect verdict (#2141).
+    textLlmClient: LlmGradingTextClient(
+      llmService: llmService,
+      modelId: evaluationModelId,
     ),
     transcriptionService: WhisperTranscriptionService(asrEngine: asrEngine),
     messages: ValidationMessagesForEvaluator.english,

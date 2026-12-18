@@ -574,6 +574,40 @@ void main() {
           await box.clear();
           await box.close();
         });
+
+        test('creates no nudges when the count read fails (fail closed, #1347)',
+            () async {
+          // A failed count read used to be treated as zero, lifting the
+          // daily cap: a storage error could create up to four nudges.
+          Hive.init(Directory.systemTemp.path);
+          final box = await Hive.openBox(HiveBoxNames.settings);
+          await box.delete('dailyCapMinutes');
+
+          final now = DateTime.now();
+          final sessionRepo = _FakeSessionRepo();
+          sessionRepo.setTodaySessions([
+            completedLateSession(
+              'late-1',
+              DateTime(now.year, now.month, now.day, 23, 0),
+            ),
+          ]);
+
+          final nudgeRepo = _FakeNudgeRepo();
+          nudgeRepo.setThrowOnGetTodayCount();
+
+          final service = _createService(
+            sessionRepository: sessionRepo,
+            nudgeRepo: nudgeRepo,
+          );
+
+          final result = await service.checkWellbeingAndGenerateNudges();
+          expect(result.isSuccess, isTrue);
+          expect(result.data, isEmpty);
+          expect(nudgeRepo.createdNudges, isEmpty);
+
+          await box.clear();
+          await box.close();
+        });
       });
 
       group('streak messages', () {

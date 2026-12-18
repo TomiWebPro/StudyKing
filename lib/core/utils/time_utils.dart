@@ -119,9 +119,81 @@ DateTime addCalendarDays(DateTime date, int days) =>
     DateTime(date.year, date.month, date.day + days, date.hour, date.minute,
         date.second);
 
+/// Whole calendar days from [b]'s local date to [a]'s local date (`a - b`).
+///
+/// The computation runs on UTC-normalized dates, so a DST transition
+/// (a 23h or 25h calendar day) cannot shift the result the way elapsed-time
+/// `difference().inDays` does. This is the single canonical copy of the
+/// day-diff that features used to re-derive privately (#479, #1586, #1588).
+int calendarDaysBetween(DateTime a, DateTime b) {
+  final utcA = DateTime.utc(a.year, a.month, a.day);
+  final utcB = DateTime.utc(b.year, b.month, b.day);
+  return utcA.difference(utcB).inDays;
+}
+
+/// The next local occurrence of [hour]:[minute] strictly after [now].
+///
+/// Uses calendar-day arithmetic (`DateTime(y, m, d + 1, ...)`) instead of
+/// adding a fixed 24h duration: the requested wall-clock time is preserved
+/// across a DST transition instead of drifting by an hour.
+DateTime nextDailyOccurrence(DateTime now, int hour, int minute) {
+  final today = DateTime(now.year, now.month, now.day, hour, minute);
+  if (today.isAfter(now)) return today;
+  return DateTime(now.year, now.month, now.day + 1, hour, minute);
+}
+
+/// Local midnight starting the calendar week (Monday) that contains [date].
+///
+/// This is the one owner of "this calendar week": adherence, session and
+/// digest windows all derive from it instead of hand-rolling a rolling
+/// 7×24h duration anchored on the wall clock (#1148).
+DateTime startOfWeek(DateTime date) =>
+    DateTime(date.year, date.month, date.day - (date.weekday - DateTime.monday));
+
+/// Exclusive end (next Monday's local midnight) of the calendar week that
+/// contains [date]. A half-open `[startOfWeek, startOfNextWeek)` window keeps
+/// consecutive weeks disjoint and is DST-safe because both bounds are
+/// calendar midnights.
+DateTime startOfNextWeek(DateTime date) => addCalendarDays(startOfWeek(date), 7);
+
+/// Whether [moment] falls in the same local calendar week as [now].
+bool isInSameWeek(DateTime moment, DateTime now) {
+  final start = startOfWeek(now);
+  return !moment.isBefore(start) && moment.isBefore(startOfNextWeek(now));
+}
+
 extension DateTimeX on DateTime {
   bool isSameDay(DateTime other) =>
       year == other.year && month == other.month && day == other.day;
 
   DateTime get dateOnly => DateTime(year, month, day);
+}
+/// ISO 8601 week-year and week number (1-53) of the week containing
+/// [date].
+///
+/// Weeks run Monday-Sunday and week 1 is the week containing the
+/// year's first Thursday, so the ISO week-year is the calendar year
+/// of that Thursday: Monday 2025-12-29 is 2026-W01, not 2025-W01.
+/// This is the single implementation every feature should use
+/// instead of re-deriving week labels from months or calendar years.
+///
+/// The arithmetic runs on UTC midnights: [DateTime.difference]
+/// measures elapsed time, and between the year's first Thursday and
+/// a later Thursday a DST transition makes the span 7k days ± 1h,
+/// which truncates to 7k-1 and yields a week number one too few.
+/// UTC has no DST, so the day count is exact in every timezone.
+({int year, int week}) isoWeekYearAndNumber(DateTime date) {
+  final utcDate = DateTime.utc(date.year, date.month, date.day);
+  final thursday =
+      utcDate.add(Duration(days: DateTime.thursday - utcDate.weekday));
+  // 4 January is always in ISO week 1, so the Thursday of its week
+  // is the week-1 anchor even when 1 January itself is a Friday or
+  // Saturday (whose Thursday falls in the previous year).
+  final jan4 = DateTime.utc(thursday.year, 1, 4);
+  final firstThursday =
+      jan4.add(Duration(days: DateTime.thursday - jan4.weekday));
+  return (
+    year: thursday.year,
+    week: 1 + thursday.difference(firstThursday).inDays ~/ 7,
+  );
 }

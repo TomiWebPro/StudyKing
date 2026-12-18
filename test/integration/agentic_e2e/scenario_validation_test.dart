@@ -1047,7 +1047,7 @@ void main() {
         plannerService: PlannerService(
           planRepo: FakePlanRepository(),
           masteryService: MasteryGraphService(),
-          topicRepository: FakeTopicRepository(),
+          topicRepository: seededTopicRepository({'frac-1': 'math'}),
           fixedStudentId: 'adaptive-student',
         ),
         localeName: 'en',
@@ -1583,7 +1583,7 @@ void main() {
         plannerService: PlannerService(
           planRepo: FakePlanRepository(),
           masteryService: MasteryGraphService(),
-          topicRepository: FakeTopicRepository(),
+          topicRepository: seededTopicRepository({'phys-quanta': 'physics'}),
           fixedStudentId: 'multi-student',
         ),
         localeName: 'en',
@@ -1806,7 +1806,7 @@ void main() {
         plannerService: PlannerService(
           planRepo: FakePlanRepository(),
           masteryService: MasteryGraphService(),
-          topicRepository: FakeTopicRepository(),
+          topicRepository: seededTopicRepository({'frac-1': 'math'}),
           fixedStudentId: 'mistake-student',
         ),
         localeName: 'en',

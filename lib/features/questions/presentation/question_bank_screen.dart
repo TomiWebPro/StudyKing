@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -29,6 +30,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:studyking/core/widgets/dialog_utils.dart';
 import 'package:studyking/core/utils/question_export_utils.dart';
 import 'package:studyking/core/utils/question_import_utils.dart';
+import 'package:studyking/core/utils/share_helper.dart';
 
 class QuestionBankScreen extends ConsumerStatefulWidget {
   final String? initialQuestionId;
@@ -195,6 +197,42 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
   int _indexOfOption(List<String> options, String text) {
     final target = text.normalized;
     return options.indexWhere((o) => o.normalized == target);
+  }
+
+  /// Resolves a stored multi-choice key to option indices (#2442).
+  ///
+  /// Producers disagree on shape: variant generation and CSV import store
+  /// `correctAnswer` comma-joined (`'Beta,Delta'`, the separator
+  /// `validateMCQAnswer` splits on), other paths may use `'||'`, and this
+  /// dialog stores the first correct option in `correctAnswer` with the
+  /// rest in `acceptableAnswers`. Matching the whole stored text first
+  /// keeps an option whose own text contains a comma intact; only a key
+  /// that matches no option whole falls back to splitting on `','`/`'||'`
+  /// (the variant-service separator), unioned with every
+  /// `acceptableAnswers` entry resolved the same way.
+  Set<int> _multiChoiceCorrectIndices(
+    List<String> options,
+    Markscheme markscheme,
+  ) {
+    final indices = <int>{};
+    for (final text in [
+      markscheme.correctAnswer,
+      ...markscheme.acceptableAnswers,
+    ]) {
+      final whole = _indexOfOption(options, text);
+      if (whole >= 0) {
+        indices.add(whole);
+        continue;
+      }
+      for (final piece in text
+          .split(RegExp(r'\|\||,'))
+          .map((p) => p.trim())
+          .where((p) => p.isNotEmpty)) {
+        final idx = _indexOfOption(options, piece);
+        if (idx >= 0) indices.add(idx);
+      }
+    }
+    return indices;
   }
 
   /// Filters empty [rawOptions] out and remaps correct-option indices that
@@ -438,9 +476,17 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       result.data!,
       sharePositionOrigin: _sharePositionOrigin(),
     );
-    if (shareResult.isFailure && mounted) {
+    if (!mounted) return;
+    if (shareResult.isFailure) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+      );
+      return;
+    }
+    final message = ShareHelper.outcomeMessage(l10n, shareResult.data!);
+    if (message != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
       );
     }
   }
@@ -667,13 +713,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         selectedCorrectOption = optIdx;
       }
       if (question.type == QuestionType.multiChoice) {
-        for (final text in [
-          correct,
-          ...question.markscheme!.acceptableAnswers,
-        ]) {
-          final idx = _indexOfOption(question.options, text);
-          if (idx >= 0) selectedCorrectOptions.add(idx);
-        }
+        selectedCorrectOptions.addAll(
+          _multiChoiceCorrectIndices(question.options, question.markscheme!),
+        );
       } else if (!_isChoiceType(question.type.name)) {
         correctAnswerController.text = correct;
         acceptableAnswersController.text =
@@ -817,7 +859,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                       if (selectedType == QuestionType.singleChoice.name)
                         RadioGroup<int?>(
                           groupValue: selectedCorrectOption,
-                          onChanged: (v) => setInnerState(() => selectedCorrectOption = v),
+                          onChanged: (v) => setInnerState(() {
+                            selectedCorrectOption = v;
+                            answerKeyError = false;
+                          }),
                           child: Column(
                             children: List.generate(optionControllers.length, (i) {
                               final controller = optionControllers[i];
@@ -868,6 +913,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                     setInnerState(() {
                                       if (v == true) {
                                         selectedCorrectOptions.add(i);
+                                        answerKeyError = false;
                                       } else {
                                         selectedCorrectOptions.remove(i);
                                       }
@@ -1033,10 +1079,19 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
           Markscheme(questionId: question.id, correctAnswer: '');
       Markscheme? markscheme;
       if (correctOption != null && correctOption < options.length) {
-        markscheme = storedMarkscheme.copyWith(
-          correctAnswer: options[correctOption],
-          acceptableAnswers: const [],
-        );
+        final newCorrect = options[correctOption];
+        // Keep the stored alternative answers when the key still points at
+        // the same option (a text/difficulty edit). Only a retargeted key
+        // drops them, so a stale alternative can never keep grading the old
+        // answer as correct (#640).
+        final keyUnchanged =
+            storedMarkscheme.correctAnswer.normalized == newCorrect.normalized;
+        markscheme = keyUnchanged
+            ? storedMarkscheme.copyWith(correctAnswer: newCorrect)
+            : storedMarkscheme.copyWith(
+                correctAnswer: newCorrect,
+                acceptableAnswers: const [],
+              );
       } else if (correctOptions != null && correctOptions.isNotEmpty) {
         final correctTexts = correctOptions
             .where((i) => i < options.length)
@@ -1215,6 +1270,19 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         );
       }
 
+      // Defense in depth (#1464): never persist a choice question without a
+      // key, no matter which UI path produced it - practice refuses such a
+      // question and MCQ validation always fails.
+      if (_isChoiceType(selectedType) && markscheme == null) {
+        _logger.w('Refusing to create choice question without a correct option');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.correctAnswerRequired)),
+          );
+        }
+        return false;
+      }
+
       final question = Question(
         id: questionId,
         text: textController.text.trim(),
@@ -1323,7 +1391,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                       )).toList(),
                       onChanged: (v) {
                         selectedType = v ?? QuestionType.singleChoice.name;
-                        setInnerState(() {});
+                        setInnerState(() => answerKeyError = false);
                       },
                     ),
                     const SizedBox(height: 12),
@@ -1393,7 +1461,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                       if (selectedType == QuestionType.singleChoice.name)
                         RadioGroup<int?>(
                           groupValue: selectedCorrectOption,
-                          onChanged: (v) => setInnerState(() => selectedCorrectOption = v),
+                          onChanged: (v) => setInnerState(() {
+                            selectedCorrectOption = v;
+                            answerKeyError = false;
+                          }),
                           child: Column(
                             children: List.generate(optionControllers.length, (i) {
                               final controller = optionControllers[i];
@@ -1444,6 +1515,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                                     setInnerState(() {
                                       if (v == true) {
                                         selectedCorrectOptions.add(i);
+                                        answerKeyError = false;
                                       } else {
                                         selectedCorrectOptions.remove(i);
                                       }
@@ -1489,6 +1561,17 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                         icon: const Icon(Icons.add, size: 18),
                         label: Text(l10n.addOption),
                       ),
+                      if (answerKeyError)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            l10n.correctAnswerRequired,
+                            style: TextStyle(
+                              color: Theme.of(ctx).colorScheme.error,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
                       const Divider(),
                     ],
                     if (!_isChoiceType(selectedType)) ...[
@@ -1549,10 +1632,21 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                 ),
                 FilledButton(
                   onPressed: () {
+                    final isSingle =
+                        selectedType == QuestionType.singleChoice.name;
+                    final isMulti =
+                        selectedType == QuestionType.multiChoice.name;
                     if (textController.text.trim().isEmpty) return;
-                    if ((selectedType == QuestionType.singleChoice.name ||
-                        selectedType == QuestionType.multiChoice.name) &&
+                    if ((isSingle || isMulti) &&
                         optionControllers.any((c) => c.text.trim().isEmpty)) {
+                      return;
+                    }
+                    // A choice question without a correct option can never be
+                    // answered: practice refuses it and MCQ validation always
+                    // fails (#1464). Block the save instead of persisting it.
+                    if ((isSingle && selectedCorrectOption == null) ||
+                        (isMulti && selectedCorrectOptions.isEmpty)) {
+                      setInnerState(() => answerKeyError = true);
                       return;
                     }
                     if (!_isChoiceType(selectedType) &&
@@ -1575,13 +1669,15 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
 
         final saved = await continueCreate();
 
-        if (!saveAndAddAnother || !mounted) break;
         if (!saved) {
           // The save failed: keep the draft and reopen the dialog with it
           // so the student can retry instead of losing the typed question,
-          // options and answer key (#1960).
+          // options and answer key (#1960, #645) - whether or not
+          // "Save and add another" is checked.
+          if (!mounted) return;
           continue;
         }
+        if (!saveAndAddAnother || !mounted) break;
 
         textController.clear();
         explanationController.clear();
@@ -1858,7 +1954,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                 ),
                 const SizedBox(width: 8),
                 _filterChip(
-                  label: _modelFilter == null ? l10n.allTypes : (_modelFilter! ? l10n.manual : l10n.aiGenerated),
+                  label: _modelFilter == null ? l10n.allModels : (_modelFilter! ? l10n.manual : l10n.aiGenerated),
                   selected: _modelFilter != null,
                   onTap: () => _showModelFilter(l10n),
                   onClear: _modelFilter != null ? () => setState(() => _modelFilter = null) : null,
@@ -1952,7 +2048,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         mainAxisSize: MainAxisSize.min,
         children: [
           ListTile(
-            title: Text(l10n.allTypes),
+            title: Text(l10n.allModels),
             trailing: _modelFilter == null ? const Icon(Icons.check) : null,
             onTap: () {
               Navigator.pop(ctx);
