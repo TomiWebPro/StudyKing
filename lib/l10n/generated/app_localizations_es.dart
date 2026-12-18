@@ -4591,11 +4591,11 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get classifySystemPrompt =>
-      'Usted es un clasificador de contenido. Responda solo con el nombre del tema.';
+      'Usted es un clasificador de contenido. Responda solo con el objeto JSON de elección que pide el usuario.';
 
   @override
   String classifyUserPrompt(String topics, String content) {
-    return 'Clasifique el siguiente contenido en uno de estos temas: $topics.\n\nContenido:\n$content\n\nDevuelva solo el nombre del tema más relevante de la lista. No explique. No añada texto adicional.';
+    return 'Clasifique el siguiente contenido en uno de estos temas:\n$topics\n\nContenido:\n$content\n\nResponda con un solo objeto JSON: type debe ser \"choice\", choice debe ser una de las claves anteriores o \"unsure\", confidence un número de 0 a 1, y probabilities un objeto que contenga todas las claves asociadas a un número de 0 a 1 que sume 1. Use las claves, nunca los títulos de los temas. Elija \"unsure\" si ningún tema coincide claramente. No explique.';
   }
 
   @override
@@ -6516,6 +6516,16 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get backupApiKey => 'Clave API de respaldo';
+
+  @override
+  String get jevTopicClassification => 'Preparación de documentos con Jev';
+
+  @override
+  String get jevApiKey => 'Clave de API de TypeSafe (opcional)';
+
+  @override
+  String get jevApiKeyDescription =>
+      'Al añadir una clave, se envían el texto extraído y los nombres de los temas a TypeSafe para clasificar temas, detectar texto de relleno y verificar las secciones de los documentos importados por el mentor. Su modelo de lenguaje se encarga de los casos dudosos y los errores. Borre la clave para desactivar Jev.';
 
   @override
   String get backupApiKeyDescription =>

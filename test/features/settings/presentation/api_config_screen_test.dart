@@ -103,6 +103,13 @@ final fakeApiRepo = FakeSettingsRepository();
 
 class FakeSecureApiKeyService extends SecureApiKeyService {
   bool failSaves = false;
+  String? savedJevKey;
+
+  @override
+  Future<Result<void>> saveForService(String service, String key) async {
+    if (service == 'jev') savedJevKey = key;
+    return Result.success(null);
+  }
 
   FakeSecureApiKeyService() : super();
   @override
@@ -1221,6 +1228,31 @@ void main() {
     });
 
     group('State Updates', () {
+      testWidgets('saves an optional masked Jev key separately', (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(800, 3500);
+        addTearDown(tester.view.reset);
+        final secure = FakeSecureApiKeyService();
+        await tester.pumpWidget(buildApiConfigScreen(
+          initialApiKey: 'primary',
+          secureApiKeyService: secure,
+        ));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Document preparation with Jev'));
+        await tester.pumpAndSettle();
+        final field = find.byType(TextField).last;
+        expect(tester.widget<TextField>(field).obscureText, isTrue);
+        await tester.enterText(field, ' jeV-Test ');
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(ApiConfigScreen)), listen: false,
+        );
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pumpAndSettle();
+        expect(secure.savedJevKey, 'jeV-Test');
+        expect(scope.read(jevApiKeyProvider).reveal(), 'jeV-Test');
+        expect(scope.read(apiKeyProvider).reveal(), 'primary');
+      });
+
       testWidgets('loads and saves both credentials without losing case', (tester) async {
         tester.view.devicePixelRatio = 1.0;
         tester.view.physicalSize = const Size(800, 3500);

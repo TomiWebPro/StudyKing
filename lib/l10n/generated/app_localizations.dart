@@ -7473,13 +7473,13 @@ abstract class AppLocalizations {
   /// System prompt for content classification
   ///
   /// In en, this message translates to:
-  /// **'You are a content classifier. Respond only with the topic name.'**
+  /// **'You are a content classifier. Answer only with the JSON choice object requested by the user.'**
   String get classifySystemPrompt;
 
   /// User prompt for content classification
   ///
   /// In en, this message translates to:
-  /// **'Classify the following content into one of these topics: {topics}.\n\nContent:\n{content}\n\nReturn only the single most relevant topic name from the list. Do not explain. Do not add extra text.'**
+  /// **'Classify the following content into one of these topics:\n{topics}\n\nContent:\n{content}\n\nAnswer with one JSON object: type must be \"choice\", choice must be one of the keys above or \"unsure\", confidence a number from 0 to 1, probabilities an object containing every key mapped to a number from 0 to 1 that sums to 1. Use the keys, never the topic titles. Choose \"unsure\" if no topic clearly matches. Do not explain.'**
   String classifyUserPrompt(String topics, String content);
 
   /// System prompt for content summarization
@@ -10448,6 +10448,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Backup API Key'**
   String get backupApiKey;
+
+  /// No description provided for @jevTopicClassification.
+  ///
+  /// In en, this message translates to:
+  /// **'Document preparation with Jev'**
+  String get jevTopicClassification;
+
+  /// No description provided for @jevApiKey.
+  ///
+  /// In en, this message translates to:
+  /// **'TypeSafe API key (optional)'**
+  String get jevApiKey;
+
+  /// No description provided for @jevApiKeyDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Adding a key sends extracted text and topic names to TypeSafe to classify topics, identify boilerplate and check section breaks in mentor imports. Your LLM handles uncertain cases and errors. Clear the key to disable Jev.'**
+  String get jevApiKeyDescription;
 
   /// Description text for backup API key
   ///
