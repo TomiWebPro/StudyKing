@@ -6421,6 +6421,21 @@ class AppLocalizationsEn extends AppLocalizations {
       'Marks this upload as a syllabus for structured topic generation';
 
   @override
+  String get curriculumTopicsAvailable => 'Curriculum topics available';
+
+  @override
+  String noCurriculumTopicsFor(String name) {
+    return 'No curriculum topics found for \"$name\". You can add topics manually.';
+  }
+
+  @override
+  String get failedToLoadTopics => 'Failed to load topics';
+
+  @override
+  String get undoSkippedSourceExists =>
+      'Undo skipped: this source already exists again.';
+
+  @override
   String get backupProvider => 'Backup Provider';
 
   @override

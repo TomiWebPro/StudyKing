@@ -32,6 +32,7 @@ class _DelayedErrorLlmService extends FakeLlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     await Future<void>.delayed(errorDelay);
     throw Exception('Simulated stream error after delay');
@@ -103,6 +104,7 @@ class _PartialThenErrorLlmService extends FakeLlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     yield 'Hello';
     throw Exception('Simulated mid-stream error');

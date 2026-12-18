@@ -134,6 +134,12 @@ class ContentPipeline {
   /// behind [_activeRunToken] (#484).
   PipelineCancelToken? _latestRunToken;
 
+  /// Source id owned by each submitted run, keyed by its cancel token
+  /// (#2602). Lets a caller cancel exactly the run that owns a deleted
+  /// source instead of aborting unrelated ingestion work.
+  final Map<PipelineCancelToken, String> _runSourceIds =
+      <PipelineCancelToken, String>{};
+
   /// Tail of the run queue: completes when the currently executing
   /// [processFullPipeline] run has finished. New runs chain onto it, so at
   /// most one run executes at a time (#2334).
@@ -183,6 +189,20 @@ class ContentPipeline {
     token.cancel();
     if (identical(_activeRunToken, token)) {
       _chunkedProcessor.cancel();
+    }
+  }
+
+  /// Cancels exactly the run(s) that own [sourceId] (#2602).
+  ///
+  /// Used when a source is deleted: only the ingestion run that could
+  /// re-save it must stop, never a run processing another source.
+  void cancelForSource(String sourceId) {
+    final tokens = _runSourceIds.entries
+        .where((entry) => entry.value == sourceId)
+        .map((entry) => entry.key)
+        .toList();
+    for (final token in tokens) {
+      cancelRun(token);
     }
   }
 
@@ -292,8 +312,16 @@ class ContentPipeline {
   /// structured kind, never on the localized display string.
   ResultErrorKind errorKindFor(dynamic error) => classifyResultError(error);
 
-  String userFriendlyError(dynamic error) {
-    final l10n = _l10n;
+  String userFriendlyError(dynamic error) =>
+      userFriendlyErrorMessage(error, _l10n);
+
+  /// Maps a raw pipeline error to a student-readable, localized message.
+  ///
+  /// Static so UI that holds only a raw job error (e.g. the bulk job tile)
+  /// can translate it without constructing a pipeline. Raw internal codes
+  /// such as `DUPLICATE:<sourceId>:<title>` never reach the student.
+  static String userFriendlyErrorMessage(
+      dynamic error, AppLocalizations l10n) {
     final msg = error.toString();
     // Duplicate uploads are reported internally as
     // `DUPLICATE:<sourceId>:<title>` (#944); never surface the raw code
@@ -307,7 +335,7 @@ class ContentPipeline {
           ? l10n.pipelineErrorDuplicate
           : l10n.pipelineErrorDuplicateTitle(duplicateTitle);
     }
-    switch (errorKindFor(error)) {
+    switch (classifyResultError(error)) {
       case ResultErrorKind.timeout:
         return l10n.pipelineErrorTimeout;
       case ResultErrorKind.rateLimited:
@@ -350,6 +378,10 @@ class ContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
+    // Syllabus intent carried separately from [type] (#2605): media inputs
+    // keep their real type so OCR/ASR runs, while topic extraction still
+    // treats the extracted text as a syllabus.
+    bool syllabusMode = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = _defaultAllowedTypes,
     ProcessingProgressCallback? onProgress,
@@ -379,6 +411,7 @@ class ContentPipeline {
         generateLessons: generateLessons,
         generateSlideDecks: generateSlideDecks,
         generateFlashcards: generateFlashcards,
+        syllabusMode: syllabusMode,
         validator: validator,
         allowedQuestionTypes: allowedQuestionTypes,
         onProgress: onProgress,
@@ -388,6 +421,7 @@ class ContentPipeline {
       ).whenComplete(() {
         if (identical(_activeRunToken, runToken)) _activeRunToken = null;
         if (identical(_latestRunToken, runToken)) _latestRunToken = null;
+        _runSourceIds.remove(runToken);
       });
     });
   }
@@ -410,6 +444,7 @@ class ContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
+    bool syllabusMode = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = _defaultAllowedTypes,
     ProcessingProgressCallback? onProgress,
@@ -424,6 +459,9 @@ class ContentPipeline {
       return Result.failure(_l10n.pipelineErrorCancelled);
     }
     final sourceId = existingSourceId ?? IdGenerator.generate('src');
+    // Register the source this run owns before any await (#2602): a delete
+    // arriving mid-run must find and cancel exactly this token.
+    _runSourceIds[runToken] = sourceId;
     Source source;
     try {
       final contentHash = await _computeContentHash(content);
@@ -672,7 +710,8 @@ class ContentPipeline {
           }
         }
         _logger.d('Stage 2 complete: topic classified');
-      } else if (subjectId.isNotEmpty && type == SourceType.syllabus) {
+      } else if (subjectId.isNotEmpty &&
+          (type == SourceType.syllabus || syllabusMode)) {
         onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageExtractingSyllabusTopics);
         updated = _updateStatus(updated, ProcessingStatus.classifying);
         final extractedTopicIds = await _extractTopicsFromSyllabus(

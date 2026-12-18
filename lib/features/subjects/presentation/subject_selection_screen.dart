@@ -126,6 +126,13 @@ class _SubjectSelectionScreenState
       final seedEntry = !widget.isEditing
           ? findSeedEntry(_nameController.text.trim())
           : null;
+      if (seedEntry == null && !widget.isEditing && mounted) {
+        // Do not leave the student guessing why the new subject is empty:
+        // suggestions are broader than the seeded curricula (#2601).
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.noCurriculumTopicsFor(subject.name))),
+        );
+      }
       if (seedEntry != null && mounted) {
         try {
           final topicRepo = ref.read(topicRepositoryProvider);

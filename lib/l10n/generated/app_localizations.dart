@@ -10401,6 +10401,30 @@ abstract class AppLocalizations {
   /// **'Marks this upload as a syllabus for structured topic generation'**
   String get syllabusUploadToggleHint;
 
+  /// Marker shown next to a suggested curriculum that has seed topics
+  ///
+  /// In en, this message translates to:
+  /// **'Curriculum topics available'**
+  String get curriculumTopicsAvailable;
+
+  /// Shown after creating a subject whose name matches no curriculum seed
+  ///
+  /// In en, this message translates to:
+  /// **'No curriculum topics found for \"{name}\". You can add topics manually.'**
+  String noCurriculumTopicsFor(String name);
+
+  /// Inline error in the source detail topic card when topics cannot be read
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to load topics'**
+  String get failedToLoadTopics;
+
+  /// Shown when Undo finds the deleted source was recreated meanwhile and must not be overwritten
+  ///
+  /// In en, this message translates to:
+  /// **'Undo skipped: this source already exists again.'**
+  String get undoSkippedSourceExists;
+
   /// Section title for backup AI provider configuration
   ///
   /// In en, this message translates to:

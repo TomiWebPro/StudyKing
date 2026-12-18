@@ -418,7 +418,7 @@ class MentorService {
         _memory.getHistory(),
       );
       if (messages.length < 2) return;
-      await ltm.generateAndStoreSummary(
+      final summaryResult = await ltm.generateAndStoreSummary(
         llmService: _llmService,
         modelId: _modelId,
         studentId: _studentId,
@@ -426,6 +426,12 @@ class MentorService {
         conversationMessages: messages,
         topicTitle: 'Mentor Session',
       );
+      if (summaryResult.isFailure) {
+        _logger.w(
+          'Failed to store mentor session summary',
+          summaryResult.error,
+        );
+      }
     } catch (e) {
       _logger.w('Failed to store mentor session summary', e);
     }
