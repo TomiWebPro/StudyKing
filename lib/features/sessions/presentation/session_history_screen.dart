@@ -1051,20 +1051,26 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            // Explicit '' sentinel for Clear (#1755): a bare pop returns
+            // null, indistinguishable from barrier/back dismissal.
+            onPressed: () => Navigator.pop(context, ''),
             child: Text(l10n.clearFilterLabel),
           ),
         ],
       ),
     );
 
-    if (!mounted) return;
+    // #1755: null means dismissed (barrier/back) — leave the active
+    // filter untouched, mirroring the date picker's `picked != null`
+    // guard. The '' sentinel from Clear maps back to null.
+    if (selected == null || !mounted) return;
     setState(() {
       // Keep the id for filtering, but display the resolved subject name:
       // production ids are generated (subject_1729...) and must never be
       // shown as the filter label (#1958).
-      _selectedSubject = selected;
-      _selectedSubjectName = selected != null ? subjectNames[selected] : null;
+      // #1755: the '' sentinel from Clear maps back to null.
+      _selectedSubject = selected.isEmpty ? null : selected;
+      _selectedSubjectName = selected.isEmpty ? null : subjectNames[selected];
     });
     _filterSessions();
   }

@@ -1415,6 +1415,43 @@ void main() {
       expect(find.byType(Dismissible), findsNWidgets(2));
     });
 
+    testWidgets('barrier dismissal leaves active subject filter unchanged (#1755)', (tester) async {
+      final now = DateTime.now();
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 's1', studentId: 'u1', subjectId: 'math',
+          startTime: now, actualDurationMs: 600000,
+          type: SessionType.manual,
+        ),
+        Session(
+          id: 's2', studentId: 'u1', subjectId: 'science',
+          startTime: now, actualDurationMs: 600000,
+          type: SessionType.manual,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Filter by Subject'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('math'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dismissible), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, 'math'), findsOneWidget);
+
+      // Reopen and dismiss via the barrier: filter must survive.
+      await tester.tap(find.widgetWithText(OutlinedButton, 'math'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.widgetWithText(OutlinedButton, 'math'), findsOneWidget);
+      expect(find.byType(Dismissible), findsOneWidget);
+    });
+
     testWidgets('shows subject name in filter button after selection', (tester) async {
       final now = DateTime.now();
       final repo = _FakeSessionRepository(seed: [
