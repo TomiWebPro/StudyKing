@@ -132,6 +132,19 @@ void main() {
       );
     });
 
+    test('prose-wrapped JSON is parsed through the shared decoder', () async {
+      // The old private fence stripper failed on prose around the object;
+      // the shared LlmJson decoder extracts the JSON span.
+      final llm = ScriptedLlmService([
+        Result.success(
+          'Sure, here is the decision: {"intents":["confusion"]} Hope it helps!',
+        ),
+      ]);
+      final result = await classifyStudent(llm, 'no entiendo nada');
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.has(ConversationIntent.confusion), isTrue);
+    });
+
     test('invalid JSON is a failure, not a guessed decision', () async {
       final llm = ScriptedLlmService([
         Result.success('not json at all'),

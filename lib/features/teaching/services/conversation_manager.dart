@@ -472,7 +472,16 @@ class ConversationManager {
       // (AGENTS.md binding rule; architect marker
       // keyword-intent-conversation-phase). A failed/unavailable decision is
       // no-match: the message flows on untouched and nothing is guessed.
-      final studentIntent = await _classifyStudentMessage(content);
+      //
+      // An exercise-answer turn is graded by [_evaluateExerciseResponse]:
+      // its text is an answer, not a phase/confusion/pace signal, so the
+      // decision is never consumed (exercise-request detection is skipped for
+      // these turns, confusion counting is skipped for graded answers, and
+      // pacing is score-driven). Skipping the classifier saves one LLM
+      // round-trip per answer.
+      final studentIntent = beganInExercisePhase
+          ? ConversationIntentDecision.none
+          : await _classifyStudentMessage(content);
       final isUnderstandingSignal =
           studentIntent.has(ConversationIntent.continueConversation);
       final isConfusionSignal =
@@ -693,7 +702,7 @@ class ConversationManager {
     if (_pendingExerciseQuestionCapture) {
       _lastExerciseQuestion = assistantContent;
       _pendingExerciseQuestionCapture = false;
-    } else if (phase != ConversationPhase.closing &&
+    } else if (_phaseConsumesPosedExercise &&
         await _assistantReplyPosesExercise(assistantContent)) {
       // #1007: the tutor posed an exercise inline during a normal lesson
       // turn (the student never typed an exercise keyword). Enter the
@@ -1181,6 +1190,15 @@ class ConversationManager {
       _pendingExerciseQuestionCapture = true;
     }
   }
+
+  /// Whether the current phase can act on a tutor reply posing an exercise.
+  ///
+  /// Every live phase consumes it: the capture below stores the posed
+  /// question so the next student message is graded against it, and the
+  /// feedback/adaptive-review re-entry paths grade further answers against
+  /// that stored question. Only a closing lesson cannot act on it, so the
+  /// classification LLM call is skipped there.
+  bool get _phaseConsumesPosedExercise => phase != ConversationPhase.closing;
 
   /// Whether an assistant reply actually poses an exercise to the student
   /// (#1007), decided by the LLM tool call: a reply that merely mentions

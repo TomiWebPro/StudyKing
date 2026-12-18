@@ -2521,8 +2521,12 @@ void main() {
         intentResolver
             .scriptStudent(decided(ConversationIntent.exerciseRequest));
         await manager.sendMessage('give me an exercise').toList();
-
+        // The answer turn is graded without a classifier call.
         await manager.sendMessage('4').toList();
+
+        // The next feedback-phase message IS classified and receives the
+        // pending question as context.
+        await manager.sendMessage('wait, is it 5?').toList();
 
         expect(intentResolver.lastPendingExerciseQuestion,
             equals('Solve: what is 2 + 2?'));
@@ -2538,6 +2542,44 @@ void main() {
         await manager.sendMessage('slow down, I mean take your time').toList();
 
         expect(manager.adaptivePace, equals(before));
+      });
+
+      test('an exercise-answer turn spends no student-intent LLM call',
+          () async {
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
+        await manager.sendMessage('give me an exercise').toList();
+        expect(manager.phase, equals(ConversationPhase.exercise));
+        final callsBeforeAnswer = intentResolver.studentCallCount;
+
+        await manager.sendMessage('4').toList();
+
+        // The answer turn is graded; its intents are never consumed, so the
+        // classifier must not be called at all (one round-trip saved per
+        // answer).
+        expect(manager.phase, equals(ConversationPhase.feedback));
+        expect(intentResolver.studentCallCount, equals(callsBeforeAnswer));
+      });
+
+      test('a feedback turn still classifies the student message once',
+          () async {
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        intentResolver
+            .scriptStudent(decided(ConversationIntent.exerciseRequest));
+        await manager.sendMessage('give me an exercise').toList();
+        await manager.sendMessage('4').toList();
+        expect(manager.phase, equals(ConversationPhase.feedback));
+        final callsBeforeFeedback = intentResolver.studentCallCount;
+
+        await manager.sendMessage('wait, is it 5?').toList();
+
+        // Feedback consumes the decision (pending-question re-entry reads
+        // continue/confusion/exercise intents): exactly one call.
+        expect(
+          intentResolver.studentCallCount,
+          equals(callsBeforeFeedback + 1),
+        );
       });
     });
   });
