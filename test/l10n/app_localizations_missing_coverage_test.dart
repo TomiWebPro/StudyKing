@@ -2252,7 +2252,7 @@ void main() {
 
     test('Mentor Other', () {
       expect(l10n.mentor, 'Mentor');
-      expect(l10n.mentorAccuracy, 'Exactitud');
+      expect(l10n.mentorAccuracy, 'Precisión');
       expect(l10n.mentorActivityCheckError, 'Tuve problemas al verificar su actividad. ¿Cómo puedo ayudarle hoy?');
       expect(l10n.mentorApiKeyMissing, 'Servicio de IA no configurado.');
       expect(l10n.mentorAreasNeedingAttention, '\nÁreas que necesitan atención:');
@@ -2697,7 +2697,7 @@ void main() {
     test('aboutLegalese', () => expect(l10n.aboutLegalese, '© 2026 StudyKing.'));
     test('aboutVersion', () => expect(l10n.aboutVersion, 'v1.0.0'));
     test('acceleratePace', () => expect(l10n.acceleratePace, 'El estudiante lo está haciendo bien. Acelere el ritmo.'));
-    test('accuracy', () => expect(l10n.accuracy, 'Exactitud'));
+    test('accuracy', () => expect(l10n.accuracy, 'Precisión'));
     test('accuracyTrend', () => expect(l10n.accuracyTrend, 'Tendencia de precisión'));
     test('achievements', () => expect(l10n.achievements, 'Logros'));
     test('actionAccepted', () => expect(l10n.actionAccepted, 'Acción aceptada'));

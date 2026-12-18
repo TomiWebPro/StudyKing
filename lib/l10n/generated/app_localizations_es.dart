@@ -492,11 +492,11 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get accuracy => 'Exactitud';
+  String get accuracy => 'Precisión';
 
   @override
   String topicAccuracySemantics(String percent) {
-    return '$percent de exactitud';
+    return '$percent de precisión';
   }
 
   @override
@@ -2782,7 +2782,7 @@ class AppLocalizationsEs extends AppLocalizations {
       '¡Listo! Los cambios se han realizado en su horario.';
 
   @override
-  String get mentorAccuracy => 'Exactitud';
+  String get mentorAccuracy => 'Precisión';
 
   @override
   String get mentorBadges => 'Insignias';
