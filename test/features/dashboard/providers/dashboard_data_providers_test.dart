@@ -211,7 +211,7 @@ class _FakeSessionRepo extends SessionRepository {
         _throwOnGetByDate = throwOnGetByDate;
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     if (_throwOnGetByDate) throw Exception('getByDate error');
     final start = DateTime(date.year, date.month, date.day);
     final end = start.add(const Duration(days: 1));
@@ -386,9 +386,11 @@ class _FakeFocusSessionRepo extends FocusSessionRepository {
   bool used = false;
 
   @override
-  Future<Result<FocusSession?>> getLatest(String studentId) async {
+  Future<Result<PartialResult<FocusSession?>>> getLatest(
+    String studentId,
+  ) async {
     used = true;
-    return Result.success(null);
+    return Result.success(const PartialResult(null));
   }
 }
 
@@ -447,13 +449,19 @@ void main() {
       expect(result.length, 2);
     });
 
-    test('returns empty list when getAllTopicMastery fails', () async {
+    test('propagates getAllTopicMastery failure as an async error, not []',
+        () async {
       final masteryService = _FakeMasteryGraphService(failAllMastery: true);
       final container = _createContainer(masteryService: masteryService);
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardAllMasteryProvider('s1').future);
-      expect(result, isEmpty);
+      final provider = dashboardAllMasteryProvider('s1');
+      await expectLater(
+        container.read(provider.future),
+        throwsA(isA<StateError>()),
+      );
+      expect(container.read(provider).hasError, isTrue);
+      expect(container.read(provider).hasValue, isFalse);
     });
   });
 
@@ -477,13 +485,18 @@ void main() {
       expect(result.masteredTopics, 2);
     });
 
-    test('returns null when getMasterySnapshot fails', () async {
+    test('propagates getMasterySnapshot failure as an async error, not null',
+        () async {
       final masteryService = _FakeMasteryGraphService(failSnapshot: true);
       final container = _createContainer(masteryService: masteryService);
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardMasterySnapshotProvider('s1').future);
-      expect(result, isNull);
+      final provider = dashboardMasterySnapshotProvider('s1');
+      await expectLater(
+        container.read(provider.future),
+        throwsA(isA<StateError>()),
+      );
+      expect(container.read(provider).hasError, isTrue);
     });
   });
 
@@ -842,6 +855,19 @@ void main() {
       final result = await container.read(dashboardTopicNamesProvider('s1').future);
       expect(result, isEmpty);
     });
+
+    test('propagates mastery read failure instead of an empty map', () async {
+      final masteryService = _FakeMasteryGraphService(failAllMastery: true);
+      final container = _createContainer(masteryService: masteryService);
+      addTearDown(container.dispose);
+
+      final provider = dashboardTopicNamesProvider('s1');
+      await expectLater(
+        container.read(provider.future),
+        throwsA(isA<StateError>()),
+      );
+      expect(container.read(provider).hasError, isTrue);
+    });
   });
 
   group('dashboardBadgesProvider', () {
@@ -1028,13 +1054,17 @@ void main() {
       expect(result.topicWorkloads.length, 1);
     });
 
-    test('returns null on error', () async {
+    test('propagates mastery read error instead of returning null', () async {
       final masteryService = _FakeMasteryGraphService(throwOnGetAllMastery: true);
       final container = _createContainer(masteryService: masteryService);
       addTearDown(container.dispose);
 
-      final result = await container.read(dashboardWorkloadProvider('s1').future);
-      expect(result, isNull);
+      final provider = dashboardWorkloadProvider('s1');
+      await expectLater(
+        container.read(provider.future),
+        throwsA(isA<Exception>()),
+      );
+      expect(container.read(provider).hasError, isTrue);
     });
   });
 

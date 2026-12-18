@@ -438,6 +438,7 @@ class SlideDeckGenerator {
             content: map['content']?.toString() ?? '',
             order: order++,
             answerKey: _coerceAnswerKey(map['answerKey']),
+            options: _coerceOptions(map['options']),
             chapterTitle: chapterTitle,
             sectionTitle: map['sectionTitle']?.toString(),
             chapterOrder: chapterIndex,
@@ -465,6 +466,24 @@ class SlideDeckGenerator {
       return value.map((e) => e?.toString() ?? '').join('||');
     }
     return value.toString();
+  }
+
+  /// Coerces the LLM `options` field into a list of choice labels.
+  ///
+  /// A JSON array is the contract; a bare string is tolerated as a single
+  /// option so a badly typed field does not discard the choices. Anything
+  /// else means "no options", which the UI treats as authoritative.
+  static List<String> _coerceOptions(dynamic value) {
+    if (value is List) {
+      return value
+          .map((option) => option?.toString().trim() ?? '')
+          .where((option) => option.isNotEmpty)
+          .toList();
+    }
+    if (value is String && value.trim().isNotEmpty) {
+      return [value.trim()];
+    }
+    return const [];
   }
 
   static int? _coerceSectionOrder(dynamic value) {
@@ -762,7 +781,9 @@ class SlideDeckGenerator {
         '- "content": the slide content (markdown-style text)\n'
         '- "sectionTitle": which section this slide belongs to (from the section list)\n'
         '- "sectionOrder": numeric order within the chapter\n'
-        '- "answerKey": (for quiz slides only) the correct answer\n\n'
+        '- "answerKey": (for quiz slides only) the correct answer\n'
+        '- "options": (for quiz slides only) a JSON array of answer choices; '
+        'an empty array for open-ended questions\n\n'
         'Return ONLY the JSON array, no explanation.';
   }
 

@@ -103,6 +103,8 @@ Flashcard _createFlashcard({
   String subjectId = 'sub_1',
   DateTime? nextReview,
   String? srDataJson,
+  DateTime? updatedAt,
+  double mastery = 0.0,
 }) {
   final now = DateTime(2026, 7, 23);
   return Flashcard(
@@ -113,8 +115,9 @@ Flashcard _createFlashcard({
     front: 'What is $id?',
     back: 'Answer for $id',
     createdAt: now,
-    updatedAt: now,
+    updatedAt: updatedAt ?? now,
     nextReview: nextReview,
+    mastery: mastery,
     srDataJson: srDataJson,
   );
 }
@@ -221,6 +224,56 @@ void main() {
         expect(updated.nextReview!.isAfter(DateTime.now()), isTrue);
         expect(updated.srDataJson, isNotNull);
         expect(updated.mastery, 0.85);
+      });
+
+      test('keeps the legacy interval when srDataJson is null but nextReview is set',
+          () async {
+        final now = DateTime.now();
+        await repo.create(
+          _createFlashcard(
+            id: 'fc_legacy',
+            nextReview: now.add(const Duration(days: 10)),
+            updatedAt: now.subtract(const Duration(days: 1)),
+            mastery: 0.85,
+          ),
+        );
+
+        final result = await service.recordReview(
+          flashcardId: 'fc_legacy',
+          grade: 4,
+        );
+        expect(result.isSuccess, isTrue);
+
+        final updated = (await repo.get('fc_legacy')).data!;
+        expect(
+          updated.nextReview!.difference(now),
+          greaterThan(const Duration(days: 10)),
+          reason: 'SM-2 must grow the persisted 10-day interval, '
+              'not restart the card at the 1-day interval',
+        );
+        final reloaded = QuestionSRData.fromJson(
+          jsonDecode(updated.srDataJson!) as Map<String, dynamic>,
+        );
+        expect(reloaded.repetitions, greaterThan(3));
+        expect(reloaded.reviewLog, hasLength(2));
+      });
+
+      test('a genuinely new card still starts at the 1-day interval',
+          () async {
+        final now = DateTime.now();
+        await repo.create(_createFlashcard(id: 'fc_new'));
+
+        final result = await service.recordReview(
+          flashcardId: 'fc_new',
+          grade: 4,
+        );
+        expect(result.isSuccess, isTrue);
+
+        final updated = (await repo.get('fc_new')).data!;
+        expect(
+          updated.nextReview!.difference(now).inHours,
+          inInclusiveRange(23, 25),
+        );
       });
 
       test('returns failure for non-existent flashcard', () async {
