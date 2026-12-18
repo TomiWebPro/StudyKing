@@ -935,8 +935,16 @@ void main() {
 
         await tester.pumpWidget(sessionApp(result: Result.success(questions)));
         await tester.tap(find.text('Open Session'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpAndSettle();
+
+        // The scorer decides the presentation order, so capture the first
+        // question instead of assuming which one it is.
+        final firstQuestion = find.text('First question').evaluate().isNotEmpty
+            ? 'First question'
+            : 'Second question';
+        final secondQuestion = firstQuestion == 'First question'
+            ? 'Second question'
+            : 'First question';
 
         await tester.enterText(find.byType(TextField).first, 'a');
         await tester.pump();
@@ -944,18 +952,17 @@ void main() {
         await tester.ensureVisible(find.text(_l10n.submitAnswer));
         await tester.pumpAndSettle();
         await tester.tap(find.text(_l10n.submitAnswer));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
-
-        await tester.ensureVisible(find.text(_l10n.next));
-
         await tester.pumpAndSettle();
 
+        await tester.ensureVisible(find.text(_l10n.next));
+        await tester.pumpAndSettle();
         await tester.tap(find.text(_l10n.next));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
+        // Settle the card cross-fade before typing: the outgoing card (with
+        // its submitted, now disabled field) is still in the tree until the
+        // transition ends, and typing must target the current question.
+        await tester.pumpAndSettle();
 
-        expect(find.text('Second question'), findsOneWidget);
+        expect(find.text(secondQuestion), findsOneWidget);
 
         await tester.enterText(find.byType(TextField).first, 'b');
         await tester.pump();
@@ -963,18 +970,14 @@ void main() {
         await tester.ensureVisible(find.text(_l10n.submitAnswer));
         await tester.pumpAndSettle();
         await tester.tap(find.text(_l10n.submitAnswer));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
-
-        await tester.ensureVisible(find.text(_l10n.previous));
-
         await tester.pumpAndSettle();
 
+        await tester.ensureVisible(find.text(_l10n.previous));
+        await tester.pumpAndSettle();
         await tester.tap(find.text(_l10n.previous));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpAndSettle();
 
-        expect(find.text('First question'), findsOneWidget);
+        expect(find.text(firstQuestion), findsOneWidget);
       });
 
       testWidgets('previous is disabled on question 1 and enabled afterwards (#2568)', (tester) async {
