@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -272,7 +273,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
             children: [
               Icon(Icons.check_circle, size: 48, color: theme.colorScheme.primary),
               const SizedBox(height: 16),
-              Text(l10n.correctFeedback, style: theme.textTheme.titleLarge?.copyWith(fontWeight: AppWeight.emphasis)),
+              Text(l10n.practiceComplete, style: theme.textTheme.titleLarge?.copyWith(fontWeight: AppWeight.emphasis)),
               const SizedBox(height: 12),
               Text('${formatDecimal(_correctCount.toDouble(), l10n.localeName, minFractionDigits: 0)} / ${formatDecimal(_questions.length.toDouble(), l10n.localeName, minFractionDigits: 0)} ${l10n.correct}',
                 style: theme.textTheme.headlineMedium?.copyWith(

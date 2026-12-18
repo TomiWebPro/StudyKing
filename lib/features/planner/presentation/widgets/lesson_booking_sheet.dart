@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:intl/intl.dart';
@@ -16,6 +17,9 @@ class LessonBookingSheet extends StatefulWidget {
   final Future<void> Function(DateTime scheduledTime, int durationMinutes)
       onSchedule;
   final PlannerService? plannerService;
+  /// Test hook: injects the availability repository. Production builds use
+  /// the Hive-backed [StudentAvailabilityRepository] when this is null.
+  final StudentAvailabilityRepository? availabilityRepository;
   final DateTime? initialDate;
   final int? initialDuration;
   final String? excludeSessionId;
@@ -28,6 +32,7 @@ class LessonBookingSheet extends StatefulWidget {
     required this.subjectId,
     required this.onSchedule,
     this.plannerService,
+    this.availabilityRepository,
     this.initialDate,
     this.initialDuration,
     this.excludeSessionId,
@@ -80,11 +85,33 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
 
   Future<void> _loadAvailability() async {
     try {
-      final repo = StudentAvailabilityRepository();
-      await repo.init();
+      final repo =
+          widget.availabilityRepository ?? StudentAvailabilityRepository();
+      final initResult = await repo.init();
+      if (initResult.isFailure) {
+        // The sheet keeps its initial time/duration; never pretend the
+        // saved availability was read.
+        _logger.w(
+          'Failed to initialize availability repository',
+          initResult.error,
+        );
+        return;
+      }
       final availabilityResult = await repo.getByStudent(
         widget.plannerService?.studentId ?? '',
       );
+      if (availabilityResult.isFailure) {
+        _logger.w('Failed to load availability', availabilityResult.error);
+        if (mounted) {
+          final l10n = AppLocalizations.of(context)!;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.errorOccurred)),
+          );
+        }
+        // Skip applying defaults: they would silently book on invented
+        // availability (#2552).
+        return;
+      }
       final availability = availabilityResult.data;
       if (availability != null && mounted) {
         setState(() {
@@ -118,6 +145,20 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
+
+    // One clock anchor for the picker bounds: _selectedDate comes from the
+    // injected clock (or initialDate), so firstDate/lastDate must come from
+    // that same clock instead of wall time, or showDatePicker asserts when
+    // the two disagree (pinned clock, past reschedule, sheet open across
+    // midnight) (#1587).
+    final now = (widget.clock ?? SystemClock()).now();
+    final firstDate = DateTime(now.year, now.month, now.day);
+    final lastDate = firstDate.add(Timeouts.bookingHorizon);
+    // Clamp only the picker's starting date into the valid range; the
+    // scheduled time itself is not silently changed.
+    final pickerInitialDate = _selectedDate.isBefore(firstDate)
+        ? firstDate
+        : (_selectedDate.isAfter(lastDate) ? lastDate : _selectedDate);
 
     return Padding(
       padding: EdgeInsets.only(
@@ -159,10 +200,13 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
               onPressed: () async {
                 final picked = await showDatePicker(
                   context: context,
-                  initialDate: _selectedDate,
-                  firstDate: DateTime.now(),
-                  lastDate: DateTime.now().add(Timeouts.bookingHorizon),
+                  initialDate: pickerInitialDate,
+                  firstDate: firstDate,
+                  lastDate: lastDate,
                 );
+                // The sheet route can be removed while the picker is open;
+                // resuming after that must not setState on a disposed State.
+                if (!mounted) return;
                 if (picked != null) {
                   setState(() => _selectedDate = picked);
                   _checkConflicts(_buildScheduledTime());
@@ -181,6 +225,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
                   context: context,
                   initialTime: _selectedTime,
                 );
+                if (!mounted) return;
                 if (picked != null) {
                   setState(() => _selectedTime = picked);
                   _checkConflicts(_buildScheduledTime());
@@ -284,6 +329,7 @@ class _LessonBookingSheetState extends State<LessonBookingSheet> {
   }
 
   Future<void> _checkConflicts(DateTime time) async {
+    if (!mounted) return;
     final service = widget.plannerService;
     if (service == null) return;
     setState(() => _isCheckingConflict = true);
