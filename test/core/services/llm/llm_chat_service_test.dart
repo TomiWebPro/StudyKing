@@ -215,19 +215,24 @@ void main() {
   });
 
   group('LlmProvider capability', () {
-    test('Ollama is local and needs no API key', () {
-      expect(LlmProvider.ollama.isLocal, isTrue);
-      expect(LlmProvider.ollama.requiresApiKey, isFalse);
+    test('Ollama is keyless and needs no API key', () {
+      expect(LlmConfiguration.isKeylessProvider(LlmProvider.ollama), isTrue);
+      expect(LlmConfiguration.requiresApiKeyFor(LlmProvider.ollama), isFalse);
+      const config = LlmConfiguration(provider: LlmProvider.ollama);
+      expect(config.requiresApiKey, isFalse);
+      expect(config.canUseProvider, isTrue);
     });
 
-    test('remote providers are not local and require an API key', () {
+    test('remote providers require an API key', () {
       for (final provider in [
         LlmProvider.openRouter,
         LlmProvider.openAI,
         LlmProvider.custom,
       ]) {
-        expect(provider.isLocal, isFalse, reason: '$provider');
-        expect(provider.requiresApiKey, isTrue, reason: '$provider');
+        expect(LlmConfiguration.isKeylessProvider(provider), isFalse,
+            reason: '$provider');
+        expect(LlmConfiguration.requiresApiKeyFor(provider), isTrue,
+            reason: '$provider');
       }
     });
   });
