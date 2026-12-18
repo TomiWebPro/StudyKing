@@ -159,9 +159,12 @@ class IngestPdfToKbTool extends PrepTool {
     }
 
     // Vision §4.2: respect the preparation budget before spending tokens.
+    // Atomic check-and-reserve (issue #1933): the estimate is held while the
+    // task runs so a concurrent prep task cannot pass the same cap check.
     final budget = _budgetService;
-    if (budget != null &&
-        !budget.canSpend(prepCategory, estimatedTotalTokens)) {
+    final budgetReservation =
+        budget?.tryReserve(prepCategory, estimatedTotalTokens);
+    if (budget != null && budgetReservation == null) {
       _logger.w(
         'PDF ingestion denied: prep budget exhausted for ${prepCategory.taskTypeKey}',
       );
@@ -252,6 +255,8 @@ class IngestPdfToKbTool extends PrepTool {
       _logger.w('PDF ingestion failed: $e', e);
       if (taskId.isNotEmpty) _taskManager?.failTask(taskId, e.toString());
       return {'success': false, 'error': e.toString()};
+    } finally {
+      budgetReservation?.release();
     }
   }
 
@@ -289,6 +294,31 @@ class IngestPdfToKbTool extends PrepTool {
     if (sourceChunks.isEmpty) return Result.success('');
 
     final body = sourceChunks.map((chunk) => chunk.text).join('\n\n');
+    final contentHash = sha256.convert(utf8.encode(rawText)).toString();
+
+    // Dedupe within this student's sources before spending storage (and
+    // future retrieval noise) on a document that is already ingested: a
+    // deferred/repeated mentor run must return the existing source id, not a
+    // second copy of the same source and chunks (#1419).
+    final existing = await repository.getByStudent(studentId);
+    if (existing.isFailure) {
+      // Best effort: a failed lookup must not lose the newly parsed document.
+      _logger.w(
+        'Knowledge-base duplicate check failed for $studentId; proceeding',
+        existing.error,
+      );
+    } else {
+      for (final candidate in existing.data ?? const <Source>[]) {
+        if (candidate.contentHash == contentHash) {
+          _logger.d(
+            'Knowledge base already ingested: reusing ${candidate.id} '
+            'for $studentId',
+          );
+          return Result.success(candidate.id);
+        }
+      }
+    }
+
     final source = Source(
       id: IdGenerator.generate('src'),
       title: _resolveTitle(title, sourceChunks, rawText),
@@ -303,7 +333,7 @@ class IngestPdfToKbTool extends PrepTool {
       extractionMethod: 'agent_kb_parse',
       chunks: jsonEncode(sourceChunks.map((chunk) => chunk.toJson()).toList()),
       createdAt: DateTime.now(),
-      contentHash: sha256.convert(utf8.encode(rawText)).toString(),
+      contentHash: contentHash,
     );
 
     final saved = await repository.create(source);
