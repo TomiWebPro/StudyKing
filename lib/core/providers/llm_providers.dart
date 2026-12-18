@@ -1,3 +1,5 @@
+import 'package:studyking/core/services/live_voice.dart';
+import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -159,3 +161,14 @@ final llmServiceProvider = Provider<LlmService>((ref) {
   return service;
 });
 
+/// Resolve only a direct native BYOK account. Never forward a proxy key.
+final liveVoiceFactoryProvider = Provider<LiveVoice Function()?>((ref) {
+  final base = ref.watch(apiBaseUrlProvider).trim().replaceFirst(RegExp(r'/+$'), '');
+  final key = ref.watch(apiKeyProvider);
+  final url = base.isEmpty ? ApiConfig.openAIDefaultUrl : base;
+  if (kIsWeb || ref.watch(llmProviderProvider) != LlmProvider.openAI ||
+      key.isEmpty || url != 'https://api.openai.com/v1') {
+    return null;
+  }
+  return () => OpenAiLiveVoice(key);
+});

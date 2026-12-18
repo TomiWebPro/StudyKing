@@ -383,6 +383,17 @@ void main() {
       );
     });
 
+    test('call turns enter lesson history without grading', () async {
+      final result = await manager.recordCall([
+        (student: true, text: 'Can you repeat?'),
+        (student: false, text: 'Divide both sides.'),
+      ]);
+      expect(result.isSuccess, isTrue);
+      expect(manager.messages.map((m) => m.role), [MessageRole.student, MessageRole.tutor]);
+      expect(manager.messages.last.content, 'Divide both sides.');
+      expect(manager.exerciseCount, 0);
+    });
+
     group('initial state', () {
       test('starts with default values', () {
         expect(manager.messages, isEmpty);

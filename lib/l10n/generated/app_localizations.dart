@@ -98,6 +98,96 @@ abstract class AppLocalizations {
     Locale('es'),
   ];
 
+  /// No description provided for @lessonByCall.
+  ///
+  /// In en, this message translates to:
+  /// **'Lesson by call'**
+  String get lessonByCall;
+
+  /// No description provided for @callConsent.
+  ///
+  /// In en, this message translates to:
+  /// **'Start a billed internet call? The provider receives audio, lesson goals, topic and up to six recent text messages. A transcript joins your lesson history. Keep StudyKing open. Leaving the app ends the call.'**
+  String get callConsent;
+
+  /// No description provided for @liveMute.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute'**
+  String get liveMute;
+
+  /// No description provided for @liveUnmute.
+  ///
+  /// In en, this message translates to:
+  /// **'Unmute'**
+  String get liveUnmute;
+
+  /// No description provided for @liveMuted.
+  ///
+  /// In en, this message translates to:
+  /// **'Muted · Call time is still billed.'**
+  String get liveMuted;
+
+  /// No description provided for @liveVoice.
+  ///
+  /// In en, this message translates to:
+  /// **'Live voice'**
+  String get liveVoice;
+
+  /// No description provided for @liveUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Use the native app and configure a direct OpenAI API key with GPT-Live access in Settings. You can continue in chat.'**
+  String get liveUnavailable;
+
+  /// No description provided for @liveConsent.
+  ///
+  /// In en, this message translates to:
+  /// **'Start a billed call? The provider receives microphone audio, the topic and up to six recent text messages. Interrupt anytime. This call won’t update your chat, grades or plan.'**
+  String get liveConsent;
+
+  /// No description provided for @liveConnecting.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting microphone…'**
+  String get liveConnecting;
+
+  /// No description provided for @liveActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Microphone on · Speak whenever you’re ready.'**
+  String get liveActive;
+
+  /// No description provided for @liveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Live voice stopped. Check microphone permissions, connection and API limits.'**
+  String get liveFailed;
+
+  /// No description provided for @liveDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Check your API key and model access.'**
+  String get liveDenied;
+
+  /// No description provided for @liveEnd.
+  ///
+  /// In en, this message translates to:
+  /// **'End call'**
+  String get liveEnd;
+
+  /// No description provided for @liveEnded.
+  ///
+  /// In en, this message translates to:
+  /// **'Call ended'**
+  String get liveEnded;
+
+  /// No description provided for @liveBusy.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop recording before starting live voice.'**
+  String get liveBusy;
+
   /// Could not load lessons.
   ///
   /// In en, this message translates to:
