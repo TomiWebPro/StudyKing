@@ -400,6 +400,7 @@ class StubLessonAgentService implements LessonAgentService {
 class FakePlanContextRepository extends PlanContextRepository {
   final Map<String, String> _active = {};
   bool failOnGetActive = false;
+  bool failOnSetActive = false;
   bool failOnClear = false;
 
   @override
@@ -413,6 +414,7 @@ class FakePlanContextRepository extends PlanContextRepository {
 
   @override
   Future<Result<void>> setActivePlanId(String studentId, String planId) async {
+    if (failOnSetActive) return Result.failure('set active plan failed');
     _active[studentId] = planId;
     return Result.success(null);
   }

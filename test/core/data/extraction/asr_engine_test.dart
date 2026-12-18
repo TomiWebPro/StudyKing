@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/data/extraction/asr_engine.dart';
+import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 
 class _MockHttpClient extends http.BaseClient {
   final Future<http.Response> Function(Uri url) _onGet;
@@ -93,7 +94,7 @@ void main() {
       expect(result.text, '');
       expect(result.extractionMethod, 'whisper_no_api_key');
       // A missing key is a failure, not a clean empty transcript (#1397).
-      expect(result.errorMessage, isNotNull);
+      expect(result.failure?.code, TranscriptionErrorCode.asrNotConfigured);
       expect(result.isError, isTrue);
     });
 
@@ -103,7 +104,7 @@ void main() {
       expect(result.text, '');
       expect(result.extractionMethod, 'whisper_file_not_found');
       // A missing input file is a failure, not a clean empty transcript (#1397).
-      expect(result.errorMessage, isNotNull);
+      expect(result.failure?.code, TranscriptionErrorCode.audioFileNotFound);
       expect(result.isError, isTrue);
     });
 
@@ -192,7 +193,8 @@ void main() {
 
         expect(result.text, '');
         expect(result.extractionMethod, 'whisper_api_error');
-        expect(result.errorMessage, contains('Whisper API error: 400'));
+        expect(result.failure?.code, TranscriptionErrorCode.asrHttpError);
+        expect(result.failure?.params['statusCode'], 400);
         engine.dispose();
       } finally {
         dir.deleteSync(recursive: true);
