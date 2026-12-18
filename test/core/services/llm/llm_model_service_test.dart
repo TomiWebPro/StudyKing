@@ -161,7 +161,7 @@ void main() {
           'providers': null,
         };
         final model = AiModel.fromOpenRouter(data);
-        expect(model.provider, equals('Unknown'));
+        expect(model.provider, equals('test'));
       });
 
       test('handles empty provider map type', () {
@@ -171,7 +171,64 @@ void main() {
           'providers': <String, String>{},
         };
         final model = AiModel.fromOpenRouter(data);
-        expect(model.provider, equals('Unknown'));
+        expect(model.provider, equals('test'));
+      });
+
+      test('parses real-shaped OpenRouter payload (#582)', () {
+        // Shape returned by https://openrouter.ai/api/v1/models: there is no
+        // `providers` key, only the namespaced id and `top_provider` metadata.
+        final data = {
+          'id': 'anthropic/claude-3.5-sonnet',
+          'canonical_slug': 'anthropic/claude-3.5-sonnet',
+          'name': 'Anthropic: Claude 3.5 Sonnet',
+          'created': 1728413088,
+          'description': 'Claude 3.5 Sonnet model',
+          'context_length': 200000,
+          'architecture': {
+            'modality': 'text+image->text',
+            'input_modalities': ['text', 'image'],
+            'output_modalities': ['text'],
+            'tokenizer': 'Claude',
+            'instruct_type': null,
+          },
+          'pricing': {
+            'prompt': '0.000003',
+            'completion': '0.000015',
+            'request': '0',
+            'image': '0.00408',
+          },
+          'top_provider': {
+            'context_length': 200000,
+            'max_completion_tokens': 8192,
+            'is_moderated': false,
+          },
+          'per_request_limits': null,
+        };
+        final model = AiModel.fromOpenRouter(data);
+        expect(model.id, 'anthropic/claude-3.5-sonnet');
+        expect(model.name, 'Anthropic: Claude 3.5 Sonnet');
+        expect(model.provider, 'anthropic');
+        expect(model.provider, isNot('Unknown'));
+        expect(model.contextLength, '200000');
+        expect(model.pricing, '0.000003');
+      });
+
+      test('providers map takes precedence over id prefix', () {
+        final data = {
+          'id': 'vendor/model',
+          'name': 'Test',
+          'providers': {
+            'some-key': {'id': 'CustomProvider'},
+          },
+        };
+        final model = AiModel.fromOpenRouter(data);
+        expect(model.provider, 'CustomProvider');
+      });
+
+      test('falls back to Unknown for an id without vendor prefix', () {
+        final data = {'id': 'bare-model', 'name': 'Bare'};
+        final model = AiModel.fromOpenRouter(data);
+        expect(model.provider, 'Unknown');
       });
 
       test('sets default id to unknown when id is null', () {
@@ -194,12 +251,31 @@ void main() {
         expect(model.id, 'gpt-4');
         expect(model.name, 'gpt 4');
         expect(model.provider, 'Unknown');
+        expect(model.vendor, isEmpty);
+      });
+
+      test('derives both provider and name from a namespaced id (#582)', () {
+        final model = AiModel.fromId('anthropic/claude-3.5-sonnet');
+        expect(model.provider, 'anthropic');
+        expect(model.name, 'claude 3.5 sonnet');
+        expect(model.vendor, 'anthropic');
+      });
+
+      test('agrees with fromOpenRouter on provider and name for the same id',
+          () {
+        const id = 'anthropic/claude-3.5-sonnet';
+        final fromId = AiModel.fromId(id);
+        final fromOpenRouter = AiModel.fromOpenRouter({'id': id});
+        expect(fromOpenRouter.provider, fromId.provider);
+        expect(fromOpenRouter.name, fromId.name);
+        expect(fromOpenRouter.vendor, fromId.vendor);
       });
 
       test('creates from provider/id format', () {
         final model = AiModel.fromId('openrouter/gpt-4-turbo');
         expect(model.id, 'openrouter/gpt-4-turbo');
         expect(model.name, 'gpt 4 turbo');
+        expect(model.provider, 'openrouter');
       });
 
       test('handles id with special characters', () {
@@ -233,6 +309,42 @@ void main() {
         final model = AiModel(id: 'test-id', name: 'Test Name', provider: 'TestProv');
         expect(model.toString(), 'AiModel(id: test-id, name: Test Name, provider: TestProv)');
       });
+    });
+  });
+
+  group('ModelIdentity', () {
+    test('parses vendor and model from a namespaced id', () {
+      final identity = ModelIdentity.parse('anthropic/claude-3.5-sonnet');
+      expect(identity.vendor, 'anthropic');
+      expect(identity.model, 'claude-3.5-sonnet');
+      expect(identity.hasVendor, isTrue);
+    });
+
+    test('keeps nested segments in the model part', () {
+      final identity = ModelIdentity.parse('vendor/family/model');
+      expect(identity.vendor, 'vendor');
+      expect(identity.model, 'family/model');
+    });
+
+    test('treats an unnamespaced id as model only', () {
+      final identity = ModelIdentity.parse('gpt-4');
+      expect(identity.vendor, isEmpty);
+      expect(identity.model, 'gpt-4');
+      expect(identity.hasVendor, isFalse);
+    });
+
+    test('treats an empty vendor prefix as no vendor', () {
+      final identity = ModelIdentity.parse('/model');
+      expect(identity.vendor, isEmpty);
+      expect(identity.hasVendor, isFalse);
+      expect(identity.model, 'model');
+    });
+
+    test('displayName normalizes separators', () {
+      expect(
+        ModelIdentity.parse('v/claude-3:opus_turbo').displayName,
+        'claude 3opus turbo',
+      );
     });
   });
 
