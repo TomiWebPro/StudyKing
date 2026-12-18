@@ -314,28 +314,29 @@ Route<dynamic>? onGenerateRoute(RouteSettings routeSettings, [StudentIdService? 
         routeSettings,
       );
     case AppRoutes.contentLibrary:
-      final subjectId = routeSettings.arguments as String?;
+      final subjectId = routeSettings.arguments;
+      if (subjectId is! String?) return _errorRoute(routeSettings);
       return _materialPageRoute(
         ContentLibraryScreen(preselectedSubjectId: subjectId),
         routeSettings,
       );
     case AppRoutes.sourceDetail:
-      final sourceId = routeSettings.arguments as String?;
-      if (sourceId != null) {
-        return _materialPageRoute(
-          SourceDetailScreen(sourceId: sourceId),
-          routeSettings,
-        );
-      }
-      return _errorRoute(routeSettings);
+      final sourceId = routeSettings.arguments;
+      if (sourceId is! String) return _errorRoute(routeSettings);
+      return _materialPageRoute(
+        SourceDetailScreen(sourceId: sourceId),
+        routeSettings,
+      );
     case AppRoutes.questionBank:
-      final initialQuestionId = routeSettings.arguments as String?;
+      final initialQuestionId = routeSettings.arguments;
+      if (initialQuestionId is! String?) return _errorRoute(routeSettings);
       return _materialPageRoute(
         QuestionBankScreen(initialQuestionId: initialQuestionId),
         routeSettings,
       );
     case AppRoutes.flashcards:
-      final subjectId = routeSettings.arguments as String?;
+      final subjectId = routeSettings.arguments;
+      if (subjectId is! String?) return _errorRoute(routeSettings);
       return _materialPageRoute(
         FlashcardReviewScreen(subjectId: subjectId),
         routeSettings,

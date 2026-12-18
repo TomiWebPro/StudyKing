@@ -497,7 +497,7 @@ void main() {
         return PlannerService(
           planRepo: FakePlanRepository(),
           masteryService: MasteryGraphService(),
-          topicRepository: FakeTopicRepository(),
+          topicRepository: seededTopicRepository({'topic-1': 'physics'}),
           fixedStudentId: studentId,
         );
       }
@@ -704,7 +704,7 @@ void main() {
           plannerService: PlannerService(
             planRepo: FakePlanRepository(),
             masteryService: MasteryGraphService(),
-            topicRepository: FakeTopicRepository(),
+            topicRepository: seededTopicRepository({'chem-atoms': 'chem'}),
             fixedStudentId: 'scenario-student',
           ),
           localeName: 'en',

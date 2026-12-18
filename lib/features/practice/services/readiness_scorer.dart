@@ -4,6 +4,7 @@ import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/features/questions/services/variant_mastery_rules.dart';
 
 /// Calendar-day difference `a - b` in whole days. Both
 /// arguments are local timestamps; the computation is done
@@ -22,11 +23,22 @@ class ScoredQuestion {
   final MasteryState? topicMastery;
   final QuestionMasteryState? questionMastery;
 
+  /// Concept-level verdict from [VariantMasteryRules] over the question's
+  /// variant family: true once the student has demonstrated understanding
+  /// across enough distinct variants of the same concept.
+  final bool conceptMastered;
+
+  /// Concept-level mastery in [0, 1] from [VariantMasteryRules] (average of
+  /// attempted family members); 0 when no family member was attempted.
+  final double conceptMasteryLevel;
+
   const ScoredQuestion({
     required this.question,
     required this.score,
     this.topicMastery,
     this.questionMastery,
+    this.conceptMastered = false,
+    this.conceptMasteryLevel = 0.0,
   });
 }
 
@@ -79,6 +91,12 @@ class ReadinessScorer {
   /// the practice session to re-test the *concept* (via a different surface
   /// form) rather than repeating the exact question the student failed.
   static const double wrongVariantBoost = 0.15;
+
+  /// Score removed from a question whose variant family is already
+  /// concept-mastered ([VariantMasteryRules.isConceptMastered]): the
+  /// concept has been proven across distinct surface forms, so it needs
+  /// less urgent re-testing than an unmastered one.
+  static const double conceptMasteredPenalty = 0.2;
 
   /// Ids of questions the student recently answered incorrectly. When provided,
   /// the scorer prefers showing a variant of any related concept so the student
@@ -146,6 +164,13 @@ class ReadinessScorer {
     final idToQuestion = {for (final q in questions) q.id: q};
     final wrongSet = wrongQuestionIds ?? const <String>{};
 
+    final byGroupId = <String, List<Question>>{};
+    for (final q in questions) {
+      if (q.variantGroupId.isNotEmpty) {
+        (byGroupId[q.variantGroupId] ??= []).add(q);
+      }
+    }
+
     final scored = questions.map((q) {
       final topicMastery = _topicMasteryMap[q.topicId];
       final questionMastery = _questionMasteryMap[q.id];
@@ -153,11 +178,21 @@ class ReadinessScorer {
       final relatedToWrong =
           wrongSet.isNotEmpty && _isRelatedToWrong(q, idToQuestion, wrongSet);
 
+      // Concept-level mastery over the whole variant family (base +
+      // siblings), so a concept proven across distinct surface forms is
+      // deprioritized as a unit instead of per-question.
+      final familyMasteries = _familyMasteriesFor(q, byGroupId);
+      final conceptMastered =
+          VariantMasteryRules.isConceptMastered(familyMasteries);
+      final conceptLevel =
+          VariantMasteryRules.conceptMasteryLevel(familyMasteries);
+
       final score = _computeScore(
         question: q,
         topicMastery: topicMastery,
         questionMastery: questionMastery,
         relatedToWrong: relatedToWrong,
+        conceptMastered: conceptMastered,
       );
 
       return ScoredQuestion(
@@ -165,6 +200,8 @@ class ReadinessScorer {
         score: score,
         topicMastery: topicMastery,
         questionMastery: questionMastery,
+        conceptMastered: conceptMastered,
+        conceptMasteryLevel: conceptLevel,
       );
     }).toList();
 
@@ -204,6 +241,30 @@ class ReadinessScorer {
     // not ready for, matching the practice tool's urgency-first ordering.
     topics.sort((a, b) => a.readinessScore.compareTo(b.readinessScore));
     return topics;
+  }
+
+  /// Per-variant mastery states for [question]'s family: every question in
+  /// the same `variantGroupId` (from the scored input), plus any ids named
+  /// in `variantIds` links (so a lone family member still aggregates
+  /// siblings that are not in this scoring batch). Members with no mastery
+  /// record yet are simply absent — the rules treat them as unattempted.
+  List<QuestionMasteryState> _familyMasteriesFor(
+    Question question,
+    Map<String, List<Question>> byGroupId,
+  ) {
+    final ids = <String>{question.id, ...question.variantIds};
+    if (question.variantGroupId.isNotEmpty) {
+      final members =
+          byGroupId[question.variantGroupId] ?? const <Question>[];
+      for (final member in members) {
+        ids.add(member.id);
+        ids.addAll(member.variantIds);
+      }
+    }
+    return [
+      for (final id in ids)
+        if (_questionMasteryMap[id] != null) _questionMasteryMap[id]!,
+    ];
   }
 
   /// True when [question] belongs to the same variant family as any question the
@@ -262,6 +323,7 @@ class ReadinessScorer {
     MasteryState? topicMastery,
     QuestionMasteryState? questionMastery,
     bool relatedToWrong = false,
+    bool conceptMastered = false,
   }) {
     final now = DateTime.now();
     double score = 0.0;
@@ -304,6 +366,10 @@ class ReadinessScorer {
 
     if (relatedToWrong) {
       score += wrongVariantBoost;
+    }
+
+    if (conceptMastered) {
+      score -= conceptMasteredPenalty;
     }
 
     return score.clamp(0.0, 1.0);
