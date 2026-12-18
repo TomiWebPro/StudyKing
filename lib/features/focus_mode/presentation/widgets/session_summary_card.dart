@@ -17,12 +17,16 @@ class SessionSummaryCard extends StatelessWidget {
   final List<Session> recentSessions;
   final FocusSession? lastPracticeSession;
 
+  /// Topic id -> display title for the mastery-delta list.
+  final Map<String, String> topicTitles;
+
   const SessionSummaryCard({
     super.key,
     this.todayStats,
     this.weeklyMs = 0,
     this.recentSessions = const [],
     this.lastPracticeSession,
+    this.topicTitles = const {},
   });
 
   @override
@@ -152,7 +156,10 @@ class SessionSummaryCard extends StatelessWidget {
   }
 
   Widget _buildPracticePerformance(BuildContext context, ThemeData theme, ColorScheme cs, AppLocalizations l10n) {
-    return PracticePerformanceCard(session: lastPracticeSession!);
+    return PracticePerformanceCard(
+      session: lastPracticeSession!,
+      topicTitles: topicTitles,
+    );
   }
 
   static IconData _statusIcon(SessionStatus status) => switch (status) {

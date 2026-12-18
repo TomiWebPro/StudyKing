@@ -1,3 +1,5 @@
+// ignore_for_file: discarded_futures, unawaited_futures
+import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -14,7 +16,7 @@ import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
-    show backupLlmProviderProvider, backupApiKeyProvider, backupBaseUrlProvider, backupModelProvider;
+    show jevApiKeyProvider, backupLlmProviderProvider, backupApiKeyProvider, backupBaseUrlProvider, backupModelProvider;
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/constants/timeouts.dart';
@@ -32,6 +34,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   final TextEditingController _apiKeyController = TextEditingController();
   final TextEditingController _baseUrlController = TextEditingController();
 
+  final _jevApiKeyController = TextEditingController();
+  String _initialJevApiKey = '';
+  bool _obscureJevApiKey = true;
   final TextEditingController _backupApiKeyController = TextEditingController();
   final TextEditingController _backupBaseUrlController = TextEditingController();
   final TextEditingController _backupModelController = TextEditingController();
@@ -143,6 +148,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     _loadCurrentValues();
     _apiKeyController.addListener(_onFieldChanged);
     _baseUrlController.addListener(_onFieldChanged);
+    _jevApiKeyController.addListener(_onFieldChanged);
     _backupApiKeyController.addListener(_onFieldChanged);
     _backupBaseUrlController.addListener(_onFieldChanged);
     _backupModelController.addListener(_onFieldChanged);
@@ -152,11 +158,13 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   void dispose() {
     _apiKeyController.removeListener(_onFieldChanged);
     _baseUrlController.removeListener(_onFieldChanged);
+    _jevApiKeyController.removeListener(_onFieldChanged);
     _backupApiKeyController.removeListener(_onFieldChanged);
     _backupBaseUrlController.removeListener(_onFieldChanged);
     _backupModelController.removeListener(_onFieldChanged);
     _apiKeyController.dispose();
     _baseUrlController.dispose();
+    _jevApiKeyController.dispose();
     _backupApiKeyController.dispose();
     _backupBaseUrlController.dispose();
     _backupModelController.dispose();
@@ -173,6 +181,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           _baseUrlController.text != _initialBaseUrl ||
           _selectedProvider != _initialProvider ||
           _selectedModel != _initialSelectedModel ||
+          _jevApiKeyController.text != _initialJevApiKey ||
           _backupApiKeyController.text != _initialBackupApiKey ||
           _backupBaseUrlController.text != _initialBackupBaseUrl ||
           _backupModelController.text != _initialBackupModel ||
@@ -199,6 +208,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       _initialProvider = provider;
       _initialSelectedModel = model;
       _selectedBackupProvider = backupProvider;
+      _initialJevApiKey = ref.read(jevApiKeyProvider).reveal();
+      _jevApiKeyController.text = _initialJevApiKey;
       _backupApiKeyController.text = backupApiKey;
       _backupBaseUrlController.text = backupBaseUrl;
       _backupModelController.text = backupModel;
@@ -239,10 +250,72 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     try {
       final apiKey = _apiKeyController.text.trim();
       final baseUrl = _baseUrlController.text.trim();
+      final jevApiKey = _jevApiKeyController.text.trim();
       final backupApiKey = _backupApiKeyController.text.trim();
       final backupBaseUrl = _backupBaseUrlController.text.trim();
       final backupModel = _backupModelController.text.trim();
 
+      void showSaveError() {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.unableToSaveApiConfig),
+            backgroundColor: errorColor,
+          ),
+        );
+      }
+
+      // Capture each Result: a failure does not throw, so ignoring them made
+      // the screen report success and pop even though nothing was persisted
+      // (#1373).
+      final settingsSaved =
+          await ref.read(settingsProvider.notifier).updateSettings(
+                SettingsUpdate(
+                  apiKey: apiKey,
+                  apiBaseUrl: baseUrl,
+                  selectedModel: model,
+                  backupLlmProviderName: _selectedBackupProvider.name,
+                  backupApiKey: backupApiKey,
+                  backupBaseUrl: backupBaseUrl,
+                  backupModel: backupModel,
+                ),
+                llmProvider: _selectedProvider,
+              );
+      if (settingsSaved.isFailure) {
+        _logger.w('Failed to save API settings', settingsSaved.error);
+        showSaveError();
+        return;
+      }
+
+      final secureService = ref.read(secureApiKeyServiceProvider);
+      final apiKeySaved = await secureService.saveApiKey(apiKey);
+      if (apiKeySaved.isFailure) {
+        _logger.w('Failed to save API key', apiKeySaved.error);
+        showSaveError();
+        return;
+      }
+      final backupKeySaved =
+          await secureService.saveBackupApiKey(backupApiKey);
+      if (backupKeySaved.isFailure) {
+        _logger.w('Failed to save backup API key', backupKeySaved.error);
+        showSaveError();
+        return;
+      }
+
+      if (jevApiKey != _initialJevApiKey) {
+        final saved = await secureService.saveForService(
+            JevClassifierDescriptor.credentialService, jevApiKey);
+        if (saved.isFailure) {
+          _logger.w('Failed to save Jev API key');
+          showSaveError();
+          return;
+        }
+        ref.read(jevApiKeyProvider.notifier).state = ApiCredential(jevApiKey);
+      }
+
+      // Mirror into the live providers only after every write succeeded, so a
+      // failed save cannot leave the UI (or llmServiceProvider) on values that
+      // were never persisted.
       ref.read(apiKeyProvider.notifier).state = ApiCredential(apiKey);
       ref.read(apiBaseUrlProvider.notifier).state = baseUrl;
       ref.read(llmProviderProvider.notifier).state = _selectedProvider;
@@ -251,22 +324,6 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       ref.read(backupApiKeyProvider.notifier).state = ApiCredential(backupApiKey);
       ref.read(backupBaseUrlProvider.notifier).state = backupBaseUrl;
       ref.read(backupModelProvider.notifier).state = backupModel;
-      await ref.read(settingsProvider.notifier).updateSettings(
-            SettingsUpdate(
-              apiKey: apiKey,
-              apiBaseUrl: baseUrl,
-              selectedModel: model,
-              backupLlmProviderName: _selectedBackupProvider.name,
-              backupApiKey: backupApiKey,
-              backupBaseUrl: backupBaseUrl,
-              backupModel: backupModel,
-            ),
-            llmProvider: _selectedProvider,
-          );
-
-      final secureService = ref.read(secureApiKeyServiceProvider);
-      await secureService.saveApiKey(apiKey);
-      await secureService.saveBackupApiKey(backupApiKey);
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -282,6 +339,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         _initialBaseUrl = baseUrl;
         _initialProvider = _selectedProvider;
         _initialSelectedModel = model;
+        _initialJevApiKey = jevApiKey;
         _initialBackupApiKey = backupApiKey;
         _initialBackupBaseUrl = backupBaseUrl;
         _initialBackupModel = backupModel;
@@ -302,6 +360,25 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       if (mounted) {
         setState(() => _isSaving = false);
       }
+    }
+  }
+
+  /// Persists the outcome of a connection test so the Settings health tile can
+  /// show the real latency or the failure reason instead of always claiming a
+  /// 0ms success (#1372). A null [latencyMs]/[error] keeps the previous value.
+  Future<void> _recordConnectionTestResult({int? latencyMs, String? error}) async {
+    try {
+      final result = await ref.read(settingsProvider.notifier).updateSettings(
+            SettingsUpdate(
+              lastConnectionTestMs: latencyMs,
+              lastLlmError: error ?? '',
+            ),
+          );
+      if (result.isFailure) {
+        _logger.w('Failed to record connection test result', result.error);
+      }
+    } catch (e) {
+      _logger.w('Failed to record connection test result', e);
     }
   }
 
@@ -332,6 +409,20 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       };
       final endpoint = (baseUrl.isEmpty ? defaultUrl : baseUrl)
           .replaceFirst(RegExp(r'/+$'), '');
+      // Never send the API key to an endpoint that fails the shared guard.
+      // Mirrors the enforcement in LlmService._baseUrl and ModelListingService.
+      if (!isAllowedEndpoint(endpoint, ollama: isOllama)) {
+        _logger.w('Connection test blocked: disallowed endpoint', endpoint);
+        await _recordConnectionTestResult(error: 'Blocked endpoint: $endpoint');
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.connectionFailed(l10n.somethingWentWrong)),
+            backgroundColor: errorColor,
+          ),
+        );
+        return;
+      }
       final model = _selectedModel;
       final response = await http.post(
         Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
@@ -356,9 +447,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       if (!mounted) return;
 
       if (response.statusCode == 200) {
-        ref.read(settingsProvider.notifier).updateSettings(SettingsUpdate(
-          lastConnectionTestMs: DateTime.now().millisecondsSinceEpoch,
-        ));
+        // Store the measured latency; '' clears a previous failure so the
+        // health tile flips back to the success state.
+        await _recordConnectionTestResult(
+          latencyMs: stopwatch.elapsedMilliseconds,
+        );
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(l10n.connectionSuccessful(stopwatch.elapsedMilliseconds)),
@@ -366,6 +460,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           ),
         );
       } else {
+        await _recordConnectionTestResult(error: 'HTTP ${response.statusCode}');
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(l10n.connectionFailed('HTTP ${response.statusCode}')),
@@ -374,8 +470,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         );
       }
     } catch (e) {
-      if (!mounted) return;
       _logger.w('Connection test failed', e);
+      await _recordConnectionTestResult(error: e.toString());
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(l10n.connectionFailed(l10n.somethingWentWrong)),
@@ -575,6 +672,24 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               hint: l10n.backupModelHint,
               description: l10n.backupModelDescription,
             ),
+            const Divider(height: 32),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: Text(l10n.jevTopicClassification),
+              initiallyExpanded: _initialJevApiKey.isNotEmpty,
+              children: [
+                _buildApiSection(
+                  title: l10n.jevApiKey,
+                  controller: _jevApiKeyController,
+                  hint: 'TypeSafe',
+                  description: l10n.jevApiKeyDescription,
+                  obscureText: _obscureJevApiKey,
+                  onToggleVisibility: () => setState(() {
+                    _obscureJevApiKey = !_obscureJevApiKey;
+                  }),
+                ),
+              ],
+            ),
             const SizedBox(height: 32),
             SizedBox(
               width: double.infinity,
@@ -613,6 +728,11 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     VoidCallback? onToggleVisibility,
   }) {
     final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final hintStyle = theme.textTheme.bodyLarge?.copyWith(
+      color: theme.inputDecorationTheme.hintStyle?.color ??
+          theme.colorScheme.onSurfaceVariant,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -626,23 +746,30 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           ),
         ),
         const SizedBox(height: 8),
-        TextField(
-          controller: controller,
-          obscureText: obscureText,
-          decoration: InputDecoration(
-            hintText: hint,
-            border: const OutlineInputBorder(),
-            suffixIcon: onToggleVisibility == null
-                ? null
-                : IconButton(
-                    icon: Icon(
-                      obscureText ? Icons.visibility : Icons.visibility_off,
+        // The heading above is a separate node, so the field itself carries
+        // the accessible name; the example hint stays visual only (#2710).
+        Semantics(
+          label: title,
+          child: TextField(
+            controller: controller,
+            obscureText: obscureText,
+            decoration: InputDecoration(
+              hint: ExcludeSemantics(
+                child: Text(hint, style: hintStyle),
+              ),
+              border: const OutlineInputBorder(),
+              suffixIcon: onToggleVisibility == null
+                  ? null
+                  : IconButton(
+                      icon: Icon(
+                        obscureText ? Icons.visibility : Icons.visibility_off,
+                      ),
+                      tooltip: l10n.toggleVisibility,
+                      onPressed: onToggleVisibility,
                     ),
-                    tooltip: l10n.toggleVisibility,
-                    onPressed: onToggleVisibility,
-                  ),
+            ),
+            textInputAction: TextInputAction.next,
           ),
-          textInputAction: TextInputAction.next,
         ),
         const SizedBox(height: 4),
         Text(

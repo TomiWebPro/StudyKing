@@ -17,11 +17,17 @@ class ValidationResult {
   final double? score;
   final String? feedback;
 
+  /// True when the deterministic validator cannot grade this answer
+  /// type and the verdict must come from the LLM evaluator (or a human)
+  /// instead. Such results are never correct by default.
+  final bool needsManualReview;
+
   ValidationResult({
     required this.isCorrect,
     required this.explanation,
     this.score,
     this.feedback,
+    this.needsManualReview = false,
   });
 }
 
@@ -484,9 +490,12 @@ class QuestionAnswerValidator {
       case QuestionType.singleChoice:
         final normalizedCorrect = markscheme.correctAnswer.normalized;
         final normalizedUser = userAnswer.normalized;
+        final isCorrect = normalizedUser == normalizedCorrect;
         return ValidationResult(
-          isCorrect: normalizedUser == normalizedCorrect,
-          explanation: (markscheme.explanation?.isNotEmpty ?? false) ? markscheme.explanation! : msgs.incorrect,
+          isCorrect: isCorrect,
+          explanation: (markscheme.explanation?.isNotEmpty ?? false)
+              ? markscheme.explanation!
+              : (isCorrect ? msgs.correct : msgs.incorrect),
         );
       case QuestionType.multiChoice:
         final userAnswers = userAnswer.split(',').map((a) => a.normalized).toList();
@@ -495,7 +504,9 @@ class QuestionAnswerValidator {
             correctAnswers.every((a) => userAnswers.contains(a));
         return ValidationResult(
           isCorrect: isAllCorrect,
-          explanation: (markscheme.explanation?.isNotEmpty ?? false) ? markscheme.explanation! : msgs.someAnswersIncorrect(''),
+          explanation: (markscheme.explanation?.isNotEmpty ?? false)
+              ? markscheme.explanation!
+              : (isAllCorrect ? msgs.correct : msgs.someAnswersIncorrect('')),
         );
       default:
         return validateTypedAnswer(userAnswer, markscheme, messages: msgs);
@@ -591,7 +602,16 @@ class QuestionAnswerValidator {
       if (data == null || data.isEmpty) {
         return ValidationResult(isCorrect: false, explanation: msgs.noDrawingDetected);
       }
-      return ValidationResult(isCorrect: true, explanation: msgs.drawingDetected);
+      // The synchronous validator can only tell that *something* was
+      // drawn; it cannot judge whether the drawing is correct. Never
+      // auto-grade a decodable squiggle as correct: the verdict must
+      // come from the LLM evaluator (see evaluateRichAnswer), so flag
+      // manual review instead.
+      return ValidationResult(
+        isCorrect: false,
+        explanation: msgs.specialHandlingRequired,
+        needsManualReview: true,
+      );
     } catch (e) {
       AnswerValidationService._logger.w('Error validating graph drawing', e);
       return ValidationResult(isCorrect: false, explanation: msgs.invalidDrawingData);
@@ -661,26 +681,16 @@ class QuestionAnswerValidator {
     if (answer.trim().isEmpty) {
       return ValidationResult(isCorrect: false, explanation: msgs.pleaseProvideAnswer);
     }
-    // Without a markscheme correctAnswer to compare against, flag for manual review
-    // rather than auto-correcting any non-empty submission.
-    if (markscheme == null || markscheme.correctAnswer.isEmpty) {
-      return ValidationResult(
-        isCorrect: false,
-        explanation: msgs.specialHandlingRequired,
-      );
-    }
-    // Check if the file name/reference contains expected content from markscheme
-    final normalizedUser = answer.normalized;
-    final normalizedExpected = markscheme.correctAnswer.normalized;
-    if (normalizedUser.contains(normalizedExpected)) {
-      return ValidationResult(
-        isCorrect: true,
-        explanation: msgs.correct,
-      );
-    }
+    // The answer is a file name/path reference, not readable content.
+    // Matching the expected answer against the file name would grade
+    // the filename instead of the uploaded work, so the synchronous
+    // validator never produces a verdict here: the LLM evaluator reads
+    // the file (see evaluateRichAnswer), and without it this needs
+    // manual review.
     return ValidationResult(
       isCorrect: false,
-      explanation: msgs.incorrect,
+      explanation: msgs.specialHandlingRequired,
+      needsManualReview: true,
     );
   }
 
@@ -689,26 +699,15 @@ class QuestionAnswerValidator {
     if (answer.trim().isEmpty) {
       return ValidationResult(isCorrect: false, explanation: msgs.pleaseProvideAnswer);
     }
-    // Without a markscheme correctAnswer to compare against, flag for manual review
-    // rather than auto-correcting any non-empty submission.
-    if (markscheme == null || markscheme.correctAnswer.isEmpty) {
-      return ValidationResult(
-        isCorrect: false,
-        explanation: msgs.specialHandlingRequired,
-      );
-    }
-    // Compare transcript reference against markscheme expected answer
-    final normalizedUser = answer.normalized;
-    final normalizedExpected = markscheme.correctAnswer.normalized;
-    if (normalizedUser.contains(normalizedExpected)) {
-      return ValidationResult(
-        isCorrect: true,
-        explanation: msgs.correct,
-      );
-    }
+    // The answer is a recording file path, not a transcript. Comparing
+    // the path string with the markscheme can never grade the spoken
+    // answer, and this synchronous validator has no transcription
+    // engine; audio must be transcribed by the LLM evaluator (see
+    // evaluateRichAnswer), so flag manual review instead.
     return ValidationResult(
       isCorrect: false,
-      explanation: msgs.incorrect,
+      explanation: msgs.specialHandlingRequired,
+      needsManualReview: true,
     );
   }
 }
