@@ -1455,12 +1455,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         (correct: correct, total: total, perTopic: perTopic);
   }
 
-  void _closeInlinePracticeFromHeader() {
+  Future<void> _closeInlinePracticeFromHeader() async {
     final pending = _inlinePracticePendingSummary;
     if (pending != null && !_savingSummary) {
       // Completed practice: the X must not drop the FocusSession that
       // Close would persist, and must not persist a second one (#2198).
-      _onInlinePracticeComplete(pending.correct, pending.total, pending.perTopic);
+      await _onInlinePracticeComplete(
+          pending.correct, pending.total, pending.perTopic);
       return;
     }
     setState(() {
