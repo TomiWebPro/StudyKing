@@ -41,6 +41,48 @@ class PendingActionRepository extends Repository<PendingActionModel> {
     }
   }
 
+  /// Atomically claims a still-pending action for execution by moving
+  /// it to `executing` before any side effect runs. Fails (and writes
+  /// nothing) when the action is missing or no longer pending, so a
+  /// double tap / second accept can never execute it twice.
+  Future<Result<void>> markExecuting(String id) =>
+      _transitionStatus(id, fromStatus: 'pending', toStatus: 'executing');
+
+  /// Reverts a claimed `executing` action back to `pending` after a
+  /// failed (not-yet-executed) attempt so the user can retry it.
+  Future<Result<void>> markPending(String id) =>
+      _transitionStatus(id, fromStatus: 'executing', toStatus: 'pending');
+
+  Future<Result<void>> _transitionStatus(
+    String id, {
+    required String fromStatus,
+    required String toStatus,
+  }) async {
+    try {
+      final action = box.get(id);
+      if (action == null) {
+        _logger.w('Pending action $id not found for status $toStatus');
+        return Result.failure('Pending action $id not found');
+      }
+      if (action.status != fromStatus) {
+        _logger.w(
+            'Pending action $id is ${action.status}, expected $fromStatus');
+        return Result.failure(
+            'Pending action $id is not $fromStatus (status: ${action.status})');
+      }
+      final result =
+          await super.save(id, action.copyWith(status: toStatus));
+      if (result.isFailure) {
+        _logger.w(
+            'Failed to set pending action $id to $toStatus', result.error);
+      }
+      return result;
+    } catch (e) {
+      _logger.w('Failed to set pending action $id to $toStatus', e);
+      return Result.failure(e.toString());
+    }
+  }
+
   Future<Result<void>> markRejected(String id) async {
     try {
       final action = box.get(id);
@@ -59,15 +101,28 @@ class PendingActionRepository extends Repository<PendingActionModel> {
   Future<Result<void>> clearAll(String studentId) async {
     try {
       final actions = filterBy((a) => a.studentId, studentId);
-      for (final action in actions) {
-        final result = await super.delete(action.id);
-        if (result.isFailure) {
-          _logger.w(
-              'Failed to clear pending action ${action.id}', result.error);
-          return result;
+      if (actions.isEmpty) return Result.success(null);
+      final snapshot = <String, PendingActionModel>{
+        for (final action in actions) action.id: action,
+      };
+      try {
+        // One bulk write: Hive applies deleteAll as a single keystore
+        // transaction, so it either lands or it does not.
+        await box.deleteAll(snapshot.keys);
+        await box.flush();
+        return Result.success(null);
+      } catch (e) {
+        _logger.w('Bulk clear failed; restoring removed actions', e);
+        // Roll back whatever the failed bulk delete removed so the caller
+        // never sees a half-cleared box.
+        for (final entry in snapshot.entries) {
+          if (!box.containsKey(entry.key)) {
+            await box.put(entry.key, entry.value);
+          }
         }
+        await box.flush();
+        return Result.failure('Failed to clear pending actions: $e');
       }
-      return Result.success(null);
     } catch (e) {
       _logger.w('Failed to clear pending actions for $studentId', e);
       return Result.failure(e.toString());

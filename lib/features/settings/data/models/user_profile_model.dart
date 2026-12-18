@@ -40,7 +40,9 @@ class UserProfile extends HiveObject {
     this.learningGoal,
     this.preferredStudyTime,
     this.notificationsEnabled = true,
-    this.language = 'en',
+    // '' means "no language chosen yet" so first-launch device-locale
+    // detection in main.dart can run instead of a baked-in 'en' default.
+    this.language = '',
     this.accessibilityPrefs,
   });
 
@@ -56,17 +58,22 @@ class UserProfile extends HiveObject {
         'accessibilityPrefs': accessibilityPrefs?.toJson(),
       };
 
+  /// Type-guards an optional string field so one malformed value in a
+  /// profile record or backup drops that field instead of aborting the
+  /// whole restore with a [TypeError] (#1700).
+  static String? _stringOrNull(Object? value) => value is String ? value : null;
+
   factory UserProfile.fromJson(Map<String, dynamic> json) => UserProfile(
         id: json['id'] is String ? json['id'] as String : '',
         name: json['name'] is String ? json['name'] as String : '',
-        studentId: json['studentId'] as String?,
-        avatarIcon: json['avatarIcon'] as String?,
-        learningGoal: json['learningGoal'] as String?,
-        preferredStudyTime: json['preferredStudyTime'] as String?,
+        studentId: _stringOrNull(json['studentId']),
+        avatarIcon: _stringOrNull(json['avatarIcon']),
+        learningGoal: _stringOrNull(json['learningGoal']),
+        preferredStudyTime: _stringOrNull(json['preferredStudyTime']),
         notificationsEnabled: json['notificationsEnabled'] is bool
             ? json['notificationsEnabled'] as bool
             : true,
-        language: json['language'] is String ? json['language'] as String : 'en',
+        language: json['language'] is String ? json['language'] as String : '',
         accessibilityPrefs: json['accessibilityPrefs'] is Map
             ? AccessibilityPreferences.fromJson(
                 json['accessibilityPrefs'] as Map<String, dynamic>)

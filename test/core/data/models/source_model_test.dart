@@ -258,6 +258,7 @@ void main() {
           'createdAt': '2024-01-15T10:30:00.000',
           'figuresJson': '[{"pageNumber":1,"bytes":"abc","caption":"Chart"}]',
           'topicConfidence': '0.91',
+          'topicClassifier': 'jev',
         };
 
         final source = Source.fromJson(json);
@@ -282,6 +283,7 @@ void main() {
         expect(source.createdAt, DateTime(2024, 1, 15, 10, 30));
         expect(source.figuresJson, contains('Chart'));
         expect(source.topicConfidence, '0.91');
+        expect(source.topicClassifier, 'jev');
       });
 
       test('handles null createdAt', () {

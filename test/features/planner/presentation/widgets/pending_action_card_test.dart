@@ -66,6 +66,55 @@ void main() {
       expect(find.byIcon(Icons.tune), findsOneWidget);
     });
 
+    testWidgets('renders createPlan action with course and duration',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        PendingActionCard(
+          action: PendingActionModel(
+            id: 'a11',
+            studentId: 's1',
+            actionType: 'createPlan',
+            topicTitle: 'Mathematics',
+            payload: {
+              'args': {
+                'course': 'Mathematics',
+                'daysValue': 7,
+                'hoursValue': 2,
+                'replaceExisting': false,
+              },
+              'expectedActivePlanId': '',
+            },
+          ),
+          onAccept: () {},
+          onDismiss: () {},
+        ),
+      ));
+
+      expect(find.text('Create study plan'), findsOneWidget);
+      expect(find.text('A 7-day plan for Mathematics'), findsOneWidget);
+      expect(find.byIcon(Icons.playlist_add), findsOneWidget);
+    });
+
+    testWidgets('createPlan falls back to topic title on malformed payload',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        PendingActionCard(
+          action: PendingActionModel(
+            id: 'a12',
+            studentId: 's1',
+            actionType: 'createPlan',
+            topicTitle: 'Chemistry',
+            payload: const {'args': 'not-a-map'},
+          ),
+          onAccept: () {},
+          onDismiss: () {},
+        ),
+      ));
+
+      expect(find.text('Create study plan'), findsOneWidget);
+      expect(find.text('Chemistry'), findsOneWidget);
+    });
+
     testWidgets('renders unknown action type with fallback', (tester) async {
       await tester.pumpWidget(buildApp(
         PendingActionCard(
@@ -151,6 +200,36 @@ void main() {
 
       await tester.tap(find.byIcon(Icons.cancel_outlined));
       expect(dismissed, isTrue);
+    });
+
+    testWidgets('disables accept and dismiss while accepting',
+        (tester) async {
+      bool accepted = false;
+      bool dismissed = false;
+      await tester.pumpWidget(buildApp(
+        PendingActionCard(
+          action: PendingActionModel(
+            id: 'a10',
+            studentId: 's1',
+            actionType: 'schedule',
+          ),
+          isAccepting: true,
+          onAccept: () => accepted = true,
+          onDismiss: () => dismissed = true,
+        ),
+      ));
+
+      final acceptButton = tester.widget<IconButton>(
+          find.widgetWithIcon(IconButton, Icons.check_circle));
+      final dismissButton = tester.widget<IconButton>(
+          find.widgetWithIcon(IconButton, Icons.cancel_outlined));
+      expect(acceptButton.onPressed, isNull);
+      expect(dismissButton.onPressed, isNull);
+
+      await tester.tap(find.byIcon(Icons.check_circle));
+      await tester.pump();
+      expect(accepted, isFalse);
+      expect(dismissed, isFalse);
     });
 
     testWidgets('renders dismiss and accept tooltips', (tester) async {

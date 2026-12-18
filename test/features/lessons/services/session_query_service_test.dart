@@ -26,11 +26,13 @@ class _FakeSessionRepository extends SessionRepository {
 
 class _FakeTopicRepository extends TopicRepository {
   final Map<String, Topic> _topics = {};
+  String? getError;
 
   void addTopic(Topic t) => _topics[t.id] = t;
 
   @override
   Future<Result<Topic?>> get(String id) async {
+    if (getError != null) return Result.failure(getError);
     return Result.success(_topics[id]);
   }
 }
@@ -141,6 +143,35 @@ void main() {
       expect(topics.length, 1);
       expect(topics.first.title, 'Algebra');
     });
+
+    test('omits successfully-looked-up missing topics', () async {
+      final now = DateTime(2025, 6, 1);
+      fakeSessionRepo.addSession(Session(
+        id: 's1',
+        startTime: now,
+        studentId: studentId,
+        topicId: 'missing-topic',
+      ));
+
+      final result = await service.getTopicsWithLessons(studentId);
+      expect(result.isSuccess, true);
+      expect(result.data, isEmpty);
+    });
+
+    test('returns failure when topic lookup fails', () async {
+      final now = DateTime(2025, 6, 1);
+      fakeSessionRepo.addSession(Session(
+        id: 's1',
+        startTime: now,
+        studentId: studentId,
+        topicId: 'topic-a',
+      ));
+      fakeTopicRepo.getError = 'topic box closed';
+
+      final result = await service.getTopicsWithLessons(studentId);
+      expect(result.isFailure, true);
+      expect(result.error, 'topic box closed');
+    });
   });
 
   group('getLessonCountBySubject', () {
@@ -216,6 +247,8 @@ void main() {
         endTime: now.add(const Duration(minutes: 45)),
         studentId: studentId,
       ));
+      // Not-yet-started planned lesson: its planned minutes are not
+      // studied time (#2241, folded in per #2562 canonical-study-time).
       fakeSessionRepo.addSession(Session(
         id: 's2',
         startTime: now,
@@ -225,7 +258,126 @@ void main() {
 
       final result = await service.getTotalStudyMinutes(studentId);
       expect(result.isSuccess, true);
-      expect(result.data, 75);
+      expect(result.data, 45);
+    });
+
+    test('dismissed missed and future planned lessons contribute 0 (#2562)', () async {
+      // A never-started lesson dismissed from session history is stored
+      // cancelled with actualDurationMs == 0 and endTime == dismissal
+      // time; its start→end span must not be credited as study time.
+      final now = DateTime.now();
+      fakeSessionRepo.addSession(Session(
+        id: 'dismissed-missed',
+        startTime: now.subtract(const Duration(days: 1)),
+        endTime: now,
+        studentId: studentId,
+        status: SessionStatus.cancelled,
+        completed: false,
+        plannedDurationMinutes: 45,
+        actualDurationMs: 0,
+      ));
+      fakeSessionRepo.addSession(Session(
+        id: 'future-planned',
+        startTime: now.add(const Duration(days: 7)),
+        studentId: studentId,
+        status: SessionStatus.planned,
+        plannedDurationMinutes: 30,
+        actualDurationMs: 0,
+      ));
+
+      final result = await service.getTotalStudyMinutes(studentId);
+      expect(result.isSuccess, true);
+      expect(result.data, 0);
+    });
+
+    test('running session credits elapsed only; genuine completion credited (#2562)', () async {
+      final now = DateTime.now();
+      fakeSessionRepo.addSession(Session(
+        id: 'running',
+        startTime: now.subtract(const Duration(minutes: 10)),
+        studentId: studentId,
+        status: SessionStatus.inProgress,
+        plannedDurationMinutes: 180,
+        actualDurationMs: 0,
+      ));
+      fakeSessionRepo.addSession(Session(
+        id: 'done',
+        startTime: now.subtract(const Duration(hours: 2)),
+        endTime: now.subtract(const Duration(hours: 1)),
+        studentId: studentId,
+        status: SessionStatus.completed,
+        completed: true,
+        actualDurationMs: const Duration(minutes: 30).inMilliseconds,
+      ));
+
+      final result = await service.getTotalStudyMinutes(studentId);
+      expect(result.isSuccess, true);
+      // ~10 minutes elapsed for the running session + 30 recorded.
+      expect(result.data, inInclusiveRange(39, 40));
+    });
+
+    test('sums milliseconds before converting so 2x59s is 1 minute', () async {
+      final now = DateTime(2025, 6, 1, 10, 0);
+      fakeSessionRepo.addSession(Session(
+        id: 's1',
+        startTime: now,
+        endTime: now.add(const Duration(seconds: 59)),
+        studentId: studentId,
+      ));
+      fakeSessionRepo.addSession(Session(
+        id: 's2',
+        startTime: now,
+        endTime: now.add(const Duration(seconds: 59)),
+        studentId: studentId,
+      ));
+
+      final result = await service.getTotalStudyMinutes(studentId);
+      expect(result.isSuccess, true);
+      expect(result.data, 1);
+    });
+
+    test('prefers actualDurationMs over the wall-clock span', () async {
+      final now = DateTime(2025, 6, 1, 10, 0);
+      fakeSessionRepo.addSession(Session(
+        id: 's1',
+        startTime: now,
+        endTime: now.add(const Duration(minutes: 60)),
+        studentId: studentId,
+        actualDurationMs: const Duration(minutes: 45).inMilliseconds,
+      ));
+
+      final result = await service.getTotalStudyMinutes(studentId);
+      expect(result.isSuccess, true);
+      expect(result.data, 45);
+    });
+
+    test('uses actualDurationMs even when endTime is null', () async {
+      final now = DateTime(2025, 6, 1, 10, 0);
+      fakeSessionRepo.addSession(Session(
+        id: 's1',
+        startTime: now,
+        studentId: studentId,
+        plannedDurationMinutes: 30,
+        actualDurationMs: const Duration(minutes: 10).inMilliseconds,
+      ));
+
+      final result = await service.getTotalStudyMinutes(studentId);
+      expect(result.isSuccess, true);
+      expect(result.data, 10);
+    });
+
+    test('negative span contributes 0', () async {
+      final now = DateTime(2025, 6, 1, 10, 0);
+      fakeSessionRepo.addSession(Session(
+        id: 's1',
+        startTime: now,
+        endTime: now.subtract(const Duration(minutes: 5)),
+        studentId: studentId,
+      ));
+
+      final result = await service.getTotalStudyMinutes(studentId);
+      expect(result.isSuccess, true);
+      expect(result.data, 0);
     });
   });
 
@@ -270,6 +422,49 @@ void main() {
       final recent = result.data!;
       expect(recent.length, limit);
       expect(recent.first.startTime.isAfter(recent.last.startTime), isTrue);
+    });
+
+    test('never returns a future or cancelled session (#1995)', () async {
+      final now = DateTime.now();
+      fakeSessionRepo.addSession(Session(
+        id: 'past',
+        startTime: now.subtract(const Duration(days: 1)),
+        studentId: studentId,
+      ));
+      fakeSessionRepo.addSession(Session(
+        id: 'future',
+        startTime: now.add(const Duration(days: 1)),
+        studentId: studentId,
+      ));
+      fakeSessionRepo.addSession(Session(
+        id: 'cancelled',
+        startTime: now.subtract(const Duration(hours: 2)),
+        studentId: studentId,
+        status: SessionStatus.cancelled,
+      ));
+
+      // limit 1: a future or cancelled session would outrank the past one.
+      final result = await service.getRecentLessons(studentId, limit: 1);
+      expect(result.isSuccess, true);
+      expect(result.data!.single.id, 'past');
+    });
+
+    test('does not mutate the repository list when filtering', () async {
+      final now = DateTime.now();
+      fakeSessionRepo.addSession(Session(
+        id: 'past',
+        startTime: now.subtract(const Duration(days: 1)),
+        studentId: studentId,
+      ));
+      fakeSessionRepo.addSession(Session(
+        id: 'future',
+        startTime: now.add(const Duration(days: 1)),
+        studentId: studentId,
+      ));
+
+      await service.getRecentLessons(studentId);
+      final all = await fakeSessionRepo.getByStudent(studentId);
+      expect(all.data!.length, 2);
     });
   });
 

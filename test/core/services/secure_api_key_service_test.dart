@@ -85,6 +85,28 @@ void main() {
       service = SecureApiKeyService(storage: storage);
     });
 
+    test('per-service key has its own slot, is removable and is wiped by '
+        'clearAll without touching the primary key', () async {
+      await service.saveApiKey('primary');
+      await service.saveBackupApiKey('backup');
+      await service.saveForService('jev', 'decision');
+      expect((await service.getForService('jev')).data, 'decision');
+      // Saving a per-service credential must not overwrite the active key.
+      expect((await service.getApiKey()).data, 'primary');
+      expect((await service.getBackupApiKey()).data, 'backup');
+      await service.saveForService('jev', '');
+      expect((await service.getForService('jev')).data ?? '', isEmpty);
+      await service.saveForService('jev', 'again');
+      await service.clearAll();
+      expect((await service.getForService('jev')).data ?? '', isEmpty);
+    });
+
+    test('default service still reads and writes the primary key', () async {
+      await service.saveForService('default', 'main');
+      expect((await service.getApiKey()).data, 'main');
+      expect((await service.getForService('default')).data, 'main');
+    });
+
     group('saveApiKey', () {
       test('stores API key', () async {
         await service.saveApiKey('test-api-key');

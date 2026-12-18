@@ -1,15 +1,74 @@
+import 'dart:io';
+
 import 'package:studyking/core/services/secure_api_key_service.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
+import 'package:studyking/core/providers/service_providers.dart'
+    show studentIdValueProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
+import 'package:studyking/core/services/llm_task_manager.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
 
+/// Hand-written fake: counts [close] calls so provider-lifecycle tests can
+/// prove the previous service's client is closed on rebuild (#769).
+class _CountingHttpClient extends http.BaseClient {
+  int closeCount = 0;
+  bool get closed => closeCount > 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    return http.StreamedResponse(const Stream.empty(), 200);
+  }
+
+  @override
+  void close() {
+    closeCount++;
+    super.close();
+  }
+}
+
 void main() {
+  // Pre-open the LLM boxes plainly (as the service tests do) so the
+  // provider-started init() calls find them open and bypass the
+  // encrypted-open path, which needs platform secure storage (#2282).
+  late String hivePath;
+
+  setUpAll(() async {
+    hivePath = Directory.systemTemp.createTempSync('llm_providers_test_').path;
+    Hive.init(hivePath);
+    await Hive.openBox<dynamic>(HiveBoxNames.llmTasks);
+    await Hive.openBox<dynamic>(HiveBoxNames.llmUsageRecords);
+    await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+  });
+
+  tearDownAll(() async {
+    try {
+      await Hive.close();
+    } on PathNotFoundException catch (error, stackTrace) {
+      // Hive 2.2's VM backend deletes each box's lock file during close
+      // without tolerating one that is already gone. A failed open's
+      // unawaited cleanup close (the same race documented in
+      // HiveInitializer._open) can delete it first, failing this teardown
+      // even though every box actually closed. The temp dir is removed
+      // below, so nothing leaks.
+      debugPrint(
+        'Ignoring Hive lock-file race during teardown: $error\n$stackTrace',
+      );
+    } finally {
+      final dir = Directory(hivePath);
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    }
+  });
+
   group('llm providers - default values', () {
     test('llmTaskManagerProvider creates provider', () {
       final container = ProviderContainer();
@@ -23,6 +82,52 @@ void main() {
       addTearDown(() => container.dispose());
       final meter = container.read(llmUsageMeterProvider);
       expect(meter, isNotNull);
+    });
+
+    test('llmUsageRevisionProvider tracks usage recorded through the meter (#992)',
+        () {
+      final meter = LlmUsageMeter();
+      addTearDown(meter.dispose);
+      final container = ProviderContainer(
+        overrides: [
+          llmUsageMeterProvider.overrideWithValue(meter),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final seen = <int>[];
+      final subscription = container.listen<int>(
+        llmUsageRevisionProvider,
+        (_, next) => seen.add(next),
+      );
+      addTearDown(subscription.close);
+
+      expect(container.read(llmUsageRevisionProvider), 0);
+
+      meter.recordUsage(
+        id: 'r1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 100,
+        outputTokens: 50,
+      );
+      // Behavioural assertion: recording through the overridden meter
+      // republishes the new total through the revision provider, which is
+      // what rebuilds the Settings token summary.
+      expect(container.read(llmUsageRevisionProvider), 150);
+      expect(seen, contains(150));
+
+      meter.recordUsage(
+        id: 'r2',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 20,
+        outputTokens: 30,
+      );
+      expect(container.read(llmUsageRevisionProvider), 200);
+
+      meter.clear();
+      expect(container.read(llmUsageRevisionProvider), 0);
     });
 
     test('apiKeyProvider mirrors apiKeyProvider default', () {
@@ -138,6 +243,71 @@ void main() {
       expect(llm.config.provider, equals(LlmProvider.ollama));
       expect(llm.config.baseUrl, equals('http://localhost:11434'));
       expect(llm.config.apiKey, equals('ollama-key'));
+    });
+
+    test('closes previous http client when config changes (#769)', () {
+      final created = <_CountingHttpClient>[];
+      final container = ProviderContainer(
+        overrides: [
+          llmHttpClientFactoryProvider.overrideWith(
+            (ref) => () {
+              final client = _CountingHttpClient();
+              created.add(client);
+              return client;
+            },
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final subscription = container.listen<LlmService>(
+        llmServiceProvider,
+        (_, __) {},
+      );
+      addTearDown(subscription.close);
+
+      final first = container.read(llmServiceProvider);
+      expect(created, hasLength(1));
+      expect(created.single.closed, isFalse);
+
+      // Changing a watched config provider rebuilds llmServiceProvider;
+      // the previous service must be disposed, closing its client.
+      container.read(apiKeyProvider.notifier).state =
+          ApiCredential('rotated-key');
+
+      final second = container.read(llmServiceProvider);
+      expect(identical(first, second), isFalse);
+      expect(second.config.apiKey, equals('rotated-key'));
+      expect(created, hasLength(2));
+      expect(created[0].closed, isTrue,
+          reason: 'previous client must be closed on rebuild');
+      expect(created[0].closeCount, 1);
+      expect(created[1].closed, isFalse,
+          reason: 'current client must stay open');
+    });
+
+    test('populates the rate-limit bucket from studentIdValueProvider', () {
+      expect(
+        LlmService.debugBucketFor('provider-wiring-student'),
+        isNull,
+      );
+      final container = ProviderContainer(
+        overrides: [
+          studentIdValueProvider.overrideWith(
+            (ref) => 'provider-wiring-student',
+          ),
+        ],
+      );
+      addTearDown(() => container.dispose());
+
+      container.read(llmServiceProvider);
+
+      // Behavioural assertion: the provider passes the app's student id into
+      // the service, so the per-user token bucket engages (#386).
+      expect(
+        LlmService.debugBucketFor('provider-wiring-student'),
+        isNotNull,
+      );
     });
   });
 
@@ -311,6 +481,53 @@ void main() {
       expect(container.read(systemMonitorServiceProvider), same(fake));
       expect(container.read(systemMonitorServiceProvider).canRunHeavyPrepNow,
           isTrue);
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // #2282: the providers hand out services whose init() is still in
+  // flight. A consumer that persists immediately — before init could
+  // possibly have completed (no await between read and mutation) —
+  // must not lose the write: persistence waits for init.
+  // ------------------------------------------------------------------
+  group('provider init window (#2282)', () {
+    test('llmTaskManagerProvider persists a task created immediately',
+        () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.llmTasks);
+      await box.clear();
+
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      final manager = container.read(llmTaskManagerProvider);
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      await manager.persistenceComplete;
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+      expect(reloaded.tasks.map((t) => t.id), contains(taskId));
+    });
+
+    test('llmUsageMeterProvider persists a record created immediately',
+        () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.llmUsageRecords);
+      await box.clear();
+
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      final meter = container.read(llmUsageMeterProvider);
+      meter.recordUsage(
+        id: 'provider-window-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 10,
+        outputTokens: 5,
+      );
+      await meter.persistenceComplete;
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+      expect(reloaded.getRecords().map((r) => r.id),
+          contains('provider-window-1'));
     });
   });
 }

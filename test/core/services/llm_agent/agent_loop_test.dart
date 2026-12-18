@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -8,6 +9,8 @@ import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/prep_budget.dart';
+import 'package:studyking/core/utils/secret_redaction.dart';
+import 'package:studyking/core/utils/token_estimator.dart';
 
 import '../../../helpers/hive_init_helper.dart';
 
@@ -36,6 +39,22 @@ class _BrokenTool extends AgentTool {
   @override
   Future<dynamic> execute(Map<String, dynamic> args) async {
     throw StateError('tool exploded');
+  }
+}
+
+/// Tool whose result cannot be JSON-encoded (`double.nan`), exercising the
+/// per-call encode fallback from #1925.
+class _NonEncodableResultTool extends AgentTool {
+  @override
+  String get name => 'nonEncodable';
+  @override
+  String get description => 'Returns a result JSON cannot encode';
+  @override
+  Map<String, dynamic> get parameters => {};
+
+  @override
+  Future<dynamic> execute(Map<String, dynamic> args) async {
+    return {'x': double.nan};
   }
 }
 
@@ -151,6 +170,7 @@ class _StreamingFakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     messageCalls.add(message);
     historyCalls.add(List<Map<String, String>>.from(history ?? []));
@@ -161,6 +181,72 @@ class _StreamingFakeLlmService extends LlmService {
     for (var i = 0; i < words.length; i++) {
       final chunk = words[i] + (i < words.length - 1 ? ' ' : '');
       allChunks.add(chunk);
+      yield chunk;
+    }
+  }
+}
+
+/// Hand-written fake whose stream yields one chunk and then fails, so the
+/// [AgentLoop.runStream] error path can be tested (#2169).
+class _FailingStreamingFakeLlmService extends LlmService {
+  _FailingStreamingFakeLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
+  }) async* {
+    yield 'partial answer ';
+    throw StateError('stream failed');
+  }
+}
+
+/// Hand-written fake that yields pre-scripted raw chunks verbatim (no
+/// word-splitting), so tests can script token-level splits of `TOOL_CALL:`
+/// across SSE deltas. One entry per LLM turn.
+class _RawChunkStreamingFakeLlmService extends LlmService {
+  final List<List<String>> _scriptedTurns;
+  var _turn = 0;
+
+  _RawChunkStreamingFakeLlmService(this._scriptedTurns)
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+    String? imageDataUrl,
+  }) async* {
+    final chunks = _turn < _scriptedTurns.length
+        ? _scriptedTurns[_turn++]
+        : <String>['Done.'];
+    for (final chunk in chunks) {
       yield chunk;
     }
   }
@@ -191,6 +277,7 @@ class _TaskTrackingStreamingFakeLlmService extends _StreamingFakeLlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     messageCalls.add(message);
     historyCalls.add(List<Map<String, String>>.from(history ?? []));
@@ -257,10 +344,11 @@ class _FakePrepTool extends PrepTool {
       };
 
   @override
-  int get estimatedInputTokens => 1000;
-
-  @override
-  int get estimatedOutputTokens => 500;
+  TokenEstimate estimateTokens(
+    Map<String, dynamic> args, {
+    Map<String, dynamic> context = const {},
+  }) =>
+      const TokenEstimate(input: 1000, output: 500);
 
   @override
   PrepCpuClass get cpuClass => PrepCpuClass.heavy;
@@ -273,6 +361,33 @@ class _FakePrepTool extends PrepTool {
     executeCalled = true;
     receivedArgs = args;
     return {'success': true, 'prepared': true};
+  }
+}
+
+/// Hand-written fake for the `switch_provider` tool: applies no real config
+/// change but returns the same redacted shape as the production tool (a
+/// presence flag, never the raw key).
+class _FakeSwitchProviderTool extends AgentTool {
+  @override
+  String get name => 'switch_provider';
+
+  @override
+  String get description => 'Switch the active AI provider';
+
+  @override
+  Map<String, dynamic> get parameters => {
+        'provider': {'type': 'string'},
+        'apiKey': {'type': 'string'},
+      };
+
+  @override
+  Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
+    return {
+      'success': true,
+      'provider': args['provider'],
+      'model': 'test-model',
+      'apiKeySet': true,
+    };
   }
 }
 
@@ -394,6 +509,259 @@ void main() {
     });
   });
 
+  group('non-encodable tool result (#1925)', () {
+    test('run: stringifies the result and continues the turn', () async {
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: nonEncodable\nARGUMENTS: {}',
+        'Done.',
+      ]);
+      final registry = ToolRegistry()..register(_NonEncodableResultTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Compute the average',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      // The turn must not end in an error: the model still gets a second turn.
+      expect(response.error, isNull);
+      expect(response.content, 'Done.');
+      expect(response.toolCalls, hasLength(1));
+      expect(response.toolCalls.first.result, contains('NaN'));
+
+      // The observation is the stringified fallback, not a dropped turn.
+      expect(fakeLlm.messageCalls, hasLength(2));
+      expect(fakeLlm.messageCalls[1], startsWith('Tool result for nonEncodable:'));
+      expect(fakeLlm.messageCalls[1], contains('NaN'));
+    });
+
+    test('runStream: stringifies the result and continues the turn', () async {
+      final fakeLlm = _StreamingFakeLlmService([
+        'TOOL_CALL: nonEncodable\nARGUMENTS: {}',
+        'Done.',
+      ]);
+      final registry = ToolRegistry()..register(_NonEncodableResultTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final seen = <AgentToolCall>[];
+      final chunks = await loop.runStream(
+        userMessage: 'Compute the average',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          seen.add(call);
+        },
+      ).toList();
+
+      expect(chunks.join(), isNot(contains('An error occurred')));
+      expect(chunks.join(), contains('Done.'));
+      expect(seen, hasLength(1));
+      expect(seen.first.result, contains('NaN'));
+
+      expect(fakeLlm.messageCalls, hasLength(2));
+      expect(fakeLlm.messageCalls[1], startsWith('Tool result for nonEncodable:'));
+      expect(fakeLlm.messageCalls[1], contains('NaN'));
+    });
+  });
+
+  group('TOOL_CALL quoting (#1034)', () {
+    AgentLoop buildLoop(LlmService llm) => AgentLoop(
+          llmService: llm,
+          modelId: 'test-model',
+          toolRegistry: ToolRegistry()..register(_SearchTool()),
+        );
+
+    test('run: TOOL_CALL inside a code fence is not executed', () async {
+      const scripted = 'An example call looks like this:\n'
+          '```\n'
+          'TOOL_CALL: searchQuestions\n'
+          'ARGUMENTS: {"topic": "physics"}\n'
+          '```';
+      final fakeLlm = _FakeLlmService([scripted]);
+      final loop = buildLoop(fakeLlm);
+
+      final response = await loop.run(
+        userMessage: 'How do tool calls work?',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.toolCalls, isEmpty);
+      expect(response.content, scripted);
+    });
+
+    test('run: TOOL_CALL quoted inline in prose is not executed', () async {
+      const scripted = 'A tool call looks like `TOOL_CALL: searchQuestions` '
+          'followed by ARGUMENTS: {"topic": "physics"}';
+      final fakeLlm = _FakeLlmService([scripted]);
+      final loop = buildLoop(fakeLlm);
+
+      final response = await loop.run(
+        userMessage: 'Explain the format',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.toolCalls, isEmpty);
+      expect(response.content, scripted);
+    });
+
+    test('run: mid-line TOOL_CALL mention in prose is not executed',
+        () async {
+      const scripted = 'You write TOOL_CALL: searchQuestions\n'
+          'ARGUMENTS: {"topic": "physics"} to search.';
+      final fakeLlm = _FakeLlmService([scripted]);
+      final loop = buildLoop(fakeLlm);
+
+      final response = await loop.run(
+        userMessage: 'Explain the format',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.toolCalls, isEmpty);
+      expect(response.content, scripted);
+    });
+
+    test('run: line-anchored TOOL_CALL without valid ARGUMENTS is not executed',
+        () async {
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: searchQuestions\nARGUMENTS: {not json}',
+      ]);
+      final loop = buildLoop(fakeLlm);
+
+      final response = await loop.run(
+        userMessage: 'Find questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.toolCalls, isEmpty);
+    });
+
+    test('run: real line-anchored TOOL_CALL after a preamble still executes',
+        () async {
+      final fakeLlm = _FakeLlmService([
+        'Let me check.\nTOOL_CALL: searchQuestions\nARGUMENTS: {"topic": "math"}',
+        'Here are the results.',
+      ]);
+      final loop = buildLoop(fakeLlm);
+
+      final response = await loop.run(
+        userMessage: 'Find math questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.content, 'Here are the results.');
+      expect(response.toolCalls, hasLength(1));
+      expect(response.toolCalls.first.arguments, {'topic': 'math'});
+    });
+
+    test('runStream: fenced TOOL_CALL example is shown, not executed',
+        () async {
+      const scripted = 'Example:\n'
+          '```\n'
+          'TOOL_CALL: searchQuestions\n'
+          'ARGUMENTS: {"topic": "physics"}\n'
+          '```';
+      final fakeLlm = _StreamingFakeLlmService([scripted]);
+      final loop = buildLoop(fakeLlm);
+
+      final calls = <String>[];
+      final chunks = await loop.runStream(
+        userMessage: 'How do tool calls work?',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          calls.add(call.toolName);
+        },
+      ).toList();
+
+      expect(calls, isEmpty);
+      expect(chunks.join(), contains('TOOL_CALL: searchQuestions'));
+    });
+  });
+
+  group('switch_provider key redaction', () {
+    const rawKey = 'sk-new-secret-381';
+
+    test('run() never sends the new key to the model on the next turn',
+        () async {
+      final fakeLlm = _FakeLlmService([
+        'TOOL_CALL: switch_provider\n'
+            'ARGUMENTS: {"provider":"openAI","apiKey":"$rawKey"}',
+        'Switched to OpenAI.',
+      ]);
+      final registry = ToolRegistry()..register(_FakeSwitchProviderTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Switch to OpenAI',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(response.content, 'Switched to OpenAI.');
+      // The follow-up turn (message + history) is sent to the previous
+      // provider's model: it must not carry the new provider's key.
+      expect(fakeLlm.messageCalls[1], isNot(contains(rawKey)));
+      for (final entry in fakeLlm.historyCalls[1]) {
+        expect(entry['content'], isNot(contains(rawKey)));
+      }
+      // The tool-call record keeps a redacted marker instead of the key.
+      expect(response.toolCalls, hasLength(1));
+      expect(response.toolCalls.first.arguments['apiKey'], redactedApiKeyValue);
+    });
+
+    test('runStream() redacts the key from records and onToolCall payloads',
+        () async {
+      final fakeLlm = _StreamingFakeLlmService([
+        'TOOL_CALL: switch_provider\n'
+            'ARGUMENTS: {"provider":"openAI","apiKey":"$rawKey"}',
+        'Switched to OpenAI.',
+      ]);
+      final registry = ToolRegistry()..register(_FakeSwitchProviderTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final seen = <AgentToolCall>[];
+      await loop.runStream(
+        userMessage: 'Switch to OpenAI',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          // This payload is what MentorService persists to conversation
+          // memory: it must never contain key material.
+          seen.add(call);
+        },
+      ).toList();
+
+      expect(seen, hasLength(1));
+      expect(seen.first.result, isNotNull);
+      expect(seen.first.result, isNot(contains(rawKey)));
+      for (final entry in fakeLlm.historyCalls[1]) {
+        expect(entry['content'], isNot(contains(rawKey)));
+      }
+    });
+  });
+
   group('AgentLoop task tracking', () {
     setUpAll(() async {
       await initializeHiveForIntegrationTests();
@@ -407,7 +775,7 @@ void main() {
       await taskManager.init();
       addTearDown(() async {
         await taskManager.persistenceComplete;
-        Hive.box(HiveBoxNames.llmTasks).clear();
+        await Hive.box(HiveBoxNames.llmTasks).clear();
       });
 
       final fakeLlm = _TaskTrackingFakeLlmService(
@@ -464,7 +832,7 @@ void main() {
       await taskManager.init();
       addTearDown(() async {
         await taskManager.persistenceComplete;
-        Hive.box(HiveBoxNames.llmTasks).clear();
+        await Hive.box(HiveBoxNames.llmTasks).clear();
       });
 
       final fakeLlm = _TaskTrackingFakeLlmService(
@@ -565,7 +933,7 @@ void main() {
 
     test('does not yield tool-call text to the caller', () async {
       final fakeLlm = _StreamingFakeLlmService([
-        'Let me check. TOOL_CALL: searchQuestions\nARGUMENTS: {"topic": "math"}',
+        'Let me check.\nTOOL_CALL: searchQuestions\nARGUMENTS: {"topic": "math"}',
         'Here are the results.',
       ]);
       final registry = ToolRegistry()..register(_SearchTool());
@@ -593,6 +961,193 @@ void main() {
       expect(chunks.length, greaterThan(1));
     });
 
+    test('split TOOL_CALL marker across chunks executes the tool without throwing', () async {
+      // Reproduces issue #382: the first SSE delta ends mid-marker ("TOOL")
+      // and the second completes it. The turn must not throw RangeError and
+      // the tool must run.
+      final fakeLlm = _RawChunkStreamingFakeLlmService([
+        ['TOOL', '_CALL: searchQuestions\nARGUMENTS: {"topic": "math"}'],
+        ['Here are the results.'],
+      ]);
+      final registry = ToolRegistry()..register(_SearchTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final calls = <String>[];
+      final chunks = await loop.runStream(
+        userMessage: 'Find math questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          calls.add(call.toolName);
+        },
+      ).toList();
+
+      expect(calls, ['searchQuestions']);
+      expect(chunks.any((c) => c.contains('TOOL_CALL')), isFalse);
+      expect(chunks.any((c) => c.contains('ARGUMENTS')), isFalse);
+      expect(chunks.join(), contains('Here are the results.'));
+      expect(chunks.join(), isNot(contains('An error occurred')));
+    });
+
+    test('marker split after visible text yields the text once and hides the marker', () async {
+      final fakeLlm = _RawChunkStreamingFakeLlmService([
+        ['Let me check.\nTO', 'OL_CALL: searchQuestions\nARGUMENTS: {"topic": "math"}'],
+        ['Here are the results.'],
+      ]);
+      final registry = ToolRegistry()..register(_SearchTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final calls = <String>[];
+      final chunks = await loop.runStream(
+        userMessage: 'Find math questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          calls.add(call.toolName);
+        },
+      ).toList();
+
+      expect(calls, ['searchQuestions']);
+      expect(chunks.join(), contains('Let me check.'));
+      // The pre-marker text is yielded exactly once, never duplicated by the
+      // clamp that guards the already-yielded prefix.
+      expect(' ${chunks.join()} '.split('Let me check.').length - 1, 1);
+      expect(chunks.any((c) => c.contains('TOOL_CALL')), isFalse);
+    });
+
+    test('complete TOOL_CALL marker followed by a newline is never yielded', () async {
+      // Issue #2664: a marker whose tool name arrives on the next line must
+      // not leak to the caller while the name is still pending.
+      final fakeLlm = _RawChunkStreamingFakeLlmService([
+        ['TOOL_CALL:', '\n'],
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final chunks = await loop.runStream(
+        userMessage: 'Hi',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      ).toList();
+
+      expect(chunks, isEmpty);
+    });
+
+    test('text before a marker followed by a newline is yielded without the marker',
+        () async {
+      final fakeLlm = _RawChunkStreamingFakeLlmService([
+        ['Let me check.\nTOOL_CALL:', '\n'],
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final chunks = await loop.runStream(
+        userMessage: 'Hi',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      ).toList();
+
+      expect(chunks.any((c) => c.contains('TOOL_CALL')), isFalse);
+      expect(chunks.join(), 'Let me check.\n');
+    });
+
+    test('marker with trailing blanks is held until the stream ends', () async {
+      final fakeLlm = _RawChunkStreamingFakeLlmService([
+        ['TOOL_CALL:  ', '  '],
+      ]);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final chunks = await loop.runStream(
+        userMessage: 'Hi',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      ).toList();
+
+      expect(chunks, isEmpty);
+    });
+
+    test('arguments JSON split across chunks with nested braces executes the tool',
+        () async {
+      final fakeLlm = _RawChunkStreamingFakeLlmService([
+        [
+          'TOOL_CALL: searchQuestions\nARGUMENTS: {"topic": "math", "nested": {"x": ',
+          '[1, 2]}}',
+        ],
+        ['Done.'],
+      ]);
+      final registry = ToolRegistry()..register(_SearchTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final calls = <AgentToolCall>[];
+      final chunks = await loop.runStream(
+        userMessage: 'Find math questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          calls.add(call);
+        },
+      ).toList();
+
+      expect(calls, hasLength(1));
+      expect(calls.single.toolName, 'searchQuestions');
+      expect(calls.single.arguments, {
+        'topic': 'math',
+        'nested': {
+          'x': [1, 2],
+        },
+      });
+      expect(chunks.any((c) => c.contains('ARGUMENTS')), isFalse);
+      expect(chunks.join(), contains('Done.'));
+    });
+
+    test('text before an incomplete marker is kept and the rest is withheld',
+        () async {
+      final fakeLlm = _RawChunkStreamingFakeLlmService([
+        ['Let me check.\nTOOL_CALL:', '\nsearchQuestions'],
+      ]);
+      final registry = ToolRegistry()..register(_SearchTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final calls = <String>[];
+      final chunks = await loop.runStream(
+        userMessage: 'Find math questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          calls.add(call.toolName);
+        },
+      ).toList();
+
+      expect(calls, isEmpty);
+      expect(chunks.join(), 'Let me check.\n');
+    });
+
     test('invokes onToolCall callback for each executed tool', () async {
       final fakeLlm = _StreamingFakeLlmService([
         'TOOL_CALL: searchQuestions\nARGUMENTS: {"topic": "physics"}',
@@ -618,6 +1173,77 @@ void main() {
       expect(calls, ['searchQuestions']);
     });
 
+    test('inline-JSON tool call is plain text, never executed (#584)',
+        () async {
+      // #584 architect redirect (text-scraped-tool-call): the streaming path
+      // must not execute inline-JSON calls. The whole JSON is surfaced as
+      // ordinary prose instead of invoking the tool.
+      const scripted =
+          '{"tool": "searchQuestions", "arguments": {"topic": "math"}}';
+      final fakeLlm = _StreamingFakeLlmService([scripted]);
+      final registry = ToolRegistry()..register(_SearchTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final calls = <String>[];
+      final chunks = await loop.runStream(
+        userMessage: 'Find math questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          calls.add(call.toolName);
+        },
+      ).toList();
+
+      expect(calls, isEmpty,
+          reason: 'inline JSON must never invoke a tool in runStream');
+      expect(chunks.join(), scripted);
+    });
+
+    test('cancelling the subscription finalizes the agent task (#399)',
+        () async {
+      await Hive.openBox(HiveBoxNames.llmTasks);
+      await Hive.box(HiveBoxNames.llmTasks).clear();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      addTearDown(() async {
+        await taskManager.persistenceComplete;
+        Hive.box(HiveBoxNames.llmTasks).clear();
+      });
+
+      final fakeLlm = _TaskTrackingStreamingFakeLlmService(
+        ['Sure I can help with that'],
+        taskManager,
+        'mentor',
+      );
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+        taskManager: taskManager,
+      );
+
+      // Consume a single chunk, then cancel the subscription at the yield.
+      await loop
+          .runStream(
+            userMessage: 'Hello',
+            studentId: 's1',
+            systemPrompt: 'You are a tutor.',
+            feature: 'mentor',
+          )
+          .take(1)
+          .toList();
+
+      final agentTask = taskManager.tasks
+          .firstWhere((t) => t.status == LlmTaskStatus.failed);
+      expect(agentTask.endTime, isNotNull,
+          reason: 'a cancelled stream must not leave its task running');
+      expect(agentTask.error, contains('cancelled'));
+    });
+
     test('handles unknown tool in streaming mode', () async {
       final fakeLlm = _StreamingFakeLlmService([
         'TOOL_CALL: nonexistentTool\nARGUMENTS: {}',
@@ -636,6 +1262,29 @@ void main() {
 
       expect(chunks.join(), contains('nonexistentTool'));
       expect(chunks.join(), isNot(contains('TOOL_CALL')));
+    });
+
+    test('propagates a stream failure instead of yielding error text (#2169)',
+        () async {
+      final loop = AgentLoop(
+        llmService: _FailingStreamingFakeLlmService(),
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final chunks = <String>[];
+      final completed = loop
+          .runStream(
+            userMessage: 'Hello',
+            studentId: 's1',
+            systemPrompt: 'You are a tutor.',
+          )
+          .forEach(chunks.add);
+
+      await expectLater(completed, throwsA(isA<StateError>()));
+      expect(chunks, ['partial answer ']);
+      expect(chunks.join(), isNot(contains('An error occurred')),
+          reason: 'the failure must not be disguised as assistant content');
     });
 
     test('aggregates tokens from per-call LLM tasks', () async {
@@ -673,6 +1322,136 @@ void main() {
         (t) => t.endTime != null && t.taskType == 'mentor',
       );
       expect(agentTask.tokensUsed, greaterThan(0));
+    });
+  });
+
+  group('AgentLoop empty LLM reply (#1036)', () {
+    test('run retries once then fails with fallback instead of empty success', () async {
+      final fakeLlm = _FakeLlmService(['', '']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(fakeLlm.messageCalls, hasLength(2)); // initial + one retry
+      expect(response.content.trim(), isNotEmpty);
+      expect(response.content, contains("didn't receive a response"));
+      expect(response.error, 'Empty LLM reply');
+    });
+
+    test('run whitespace-only reply is not recorded as successful answer', () async {
+      final fakeLlm = _FakeLlmService(['   ', '']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(fakeLlm.messageCalls, hasLength(2));
+      expect(response.content.trim(), isNotEmpty);
+      expect(response.error, 'Empty LLM reply');
+    });
+
+    test('run succeeds when retry after empty reply returns real answer', () async {
+      final fakeLlm = _FakeLlmService(['', 'Real answer']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final response = await loop.run(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      );
+
+      expect(fakeLlm.messageCalls, hasLength(2));
+      expect(response.content, 'Real answer');
+      expect(response.error, isNull);
+    });
+
+    test('runStream retries once then yields fallback instead of empty success', () async {
+      final fakeLlm = _StreamingFakeLlmService(['', '']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final chunks = await loop.runStream(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      ).toList();
+
+      expect(fakeLlm.messageCalls, hasLength(2));
+      expect(chunks.join().trim(), isNotEmpty);
+      expect(chunks.join(), contains("didn't receive a response"));
+    });
+
+    test('runStream succeeds when retry after empty reply returns real answer', () async {
+      final fakeLlm = _StreamingFakeLlmService(['', 'Real answer']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+      );
+
+      final chunks = await loop.runStream(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+      ).toList();
+
+      expect(fakeLlm.messageCalls, hasLength(2));
+      expect(chunks.join(), contains('Real answer'));
+      expect(chunks.join(), isNot(contains("didn't receive a response")));
+    });
+
+    test('empty reply fails the agent task instead of completing it', () async {
+      await Hive.openBox(HiveBoxNames.llmTasks);
+      await Hive.box(HiveBoxNames.llmTasks).clear();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      addTearDown(() async {
+        await taskManager.persistenceComplete;
+        Hive.box(HiveBoxNames.llmTasks).clear();
+      });
+
+      final fakeLlm = _FakeLlmService(['', '']);
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: ToolRegistry(),
+        taskManager: taskManager,
+      );
+
+      final response = await loop.run(
+        userMessage: 'Hello',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        feature: 'mentor',
+      );
+
+      expect(response.error, 'Empty LLM reply');
+      final agentTask = taskManager.tasks.firstWhere((t) => t.feature == 'mentor');
+      expect(agentTask.status, LlmTaskStatus.failed);
+      expect(agentTask.status, isNot(LlmTaskStatus.done));
+      expect(agentTask.error, contains('Empty LLM reply'));
     });
   });
 

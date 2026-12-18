@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -79,38 +80,13 @@ final engagementSchedulerConfigProvider =
   );
 });
 
-/// The app-level scheduler created during startup.
+/// The single EngagementScheduler owned by this provider.
 ///
-/// The widget tree must use this single configured instance for manual
-/// "check nudges now" runs: a lazily-created second scheduler never receives
-/// settings or `init()`, so it ignores the notification toggles and reuses
-/// notification ids / timestamp nudge ids owned by the real scheduler.
-EngagementScheduler? _appEngagementScheduler;
-
-/// Registers the app-level scheduler so [engagementSchedulerProvider]
-/// resolves to the single configured instance instead of constructing an
-/// unconfigured second one.
-void initEngagementScheduler(EngagementScheduler scheduler) {
-  _appEngagementScheduler = scheduler;
-}
-
+/// The widget tree must use this configured instance for manual
+/// "check nudges now" runs: a second, lazily-created scheduler never receives
+/// settings or `init()`, so it would ignore the notification toggles and
+/// reuse notification ids / timestamp nudge ids owned by the real scheduler.
 final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
-  final shared = _appEngagementScheduler;
-  if (shared != null) {
-    shared.applySettingsSnapshot(ref.read(settingsProvider));
-    ref.listen(settingsProvider, (_, next) {
-      shared.applySettingsSnapshot(next);
-    });
-    final l10n = ref.watch(l10nProvider);
-    if (l10n != null) {
-      shared.updateLocalization(l10n);
-    }
-    ref.listen(l10nProvider, (_, next) {
-      if (next != null) shared.updateLocalization(next);
-    });
-    // The app owns the shared instance lifecycle; never dispose it here.
-    return shared;
-  }
   final l10n = ref.watch(l10nProvider);
   final defaultL10n = l10n ?? ((){
     _appProvidersLogger.w('l10nProvider returned null for engagementSchedulerProvider, using English fallback');
@@ -137,14 +113,6 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
   ref.listen(l10nProvider, (_, next) {
     if (next != null) scheduler.updateLocalization(next);
   });
-  // Keep the fallback configured so manual checks respect the toggles even
-  // before main.dart registers the shared instance. Snapshot only: the
-  // app-level scheduler owns the daily-reminder alarm, and a second
-  // registration here could cancel the alarm the real scheduler set.
-  scheduler.applySettingsSnapshot(ref.read(settingsProvider));
-  ref.listen(settingsProvider, (_, next) {
-    scheduler.applySettingsSnapshot(next);
-  });
   ref.onDispose(() {
     scheduler.dispose();
   });
@@ -152,7 +120,13 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
 });
 
 final notificationServiceProvider = Provider<NotificationService>((ref) {
-  return NotificationService();
+  return NotificationService(
+    // #1221: the master "Enable Notifications" switch must gate every
+    // delivery path, not only the scheduler's per-channel checks. Read
+    // lazily so toggling the switch takes effect without rebuilding the
+    // service (and so construction touches no Hive box).
+    isDeliveryEnabled: () => ref.read(settingsProvider).studyRemindersEnabled,
+  );
 });
 
 final badgeRepositoryProvider = Provider<BadgeRepository>((ref) {
@@ -163,6 +137,9 @@ final badgeServiceProvider = Provider<BadgeService>((ref) {
   final l10n = ref.watch(l10nProvider);
   final service = BadgeService(
     repository: ref.watch(badgeRepositoryProvider),
+    // Without getStats every definition evaluates against an empty map
+    // and no badge can ever unlock; wire the tracker's real stats.
+    getStats: ref.watch(studyProgressTrackerProvider).getOverallStats,
     notificationService: ref.watch(notificationServiceProvider),
     l10n: l10n ?? lookupAppLocalizations(const Locale('en')),
   );

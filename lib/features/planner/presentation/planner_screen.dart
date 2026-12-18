@@ -1,11 +1,14 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/features/planner/presentation/widgets/catch_up_sheet.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
+import 'package:studyking/core/widgets/dialog_utils.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/features/planner/data/models/roadmap_model.dart';
 import 'package:studyking/features/planner/providers/planner_providers.dart';
@@ -42,6 +45,7 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
   static final Logger _logger = const Logger('PlannerScreen');
   late TabController _tabController;
   List<Subject> _allSubjects = [];
+  bool _subjectsLoadFailed = false;
 
   @override
   void initState() {
@@ -65,11 +69,21 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
       final repo = ref.read(subjectRepositoryProvider);
       await repo.init();
       final result = await repo.getAll();
-      if (mounted) {
-        setState(() => _allSubjects = result.data ?? []);
+      if (!mounted) return;
+      if (result.isFailure) {
+        // A failed read is not "no subjects": the dialog must say so
+        // instead of showing an empty picker (#1344).
+        _logger.w('Failed to load subjects', result.error);
+        setState(() => _subjectsLoadFailed = true);
+        return;
       }
+      setState(() {
+        _allSubjects = result.data ?? [];
+        _subjectsLoadFailed = false;
+      });
     } catch (e) {
       _logger.w('Failed to load subjects', e);
+      if (mounted) setState(() => _subjectsLoadFailed = true);
     }
   }
 
@@ -137,32 +151,59 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
                   ),
                 ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: selectedSubjectId.isNotEmpty
-                      ? selectedSubjectId
-                      : null,
-                  decoration: InputDecoration(
-                    labelText: l10n.subjectOptional,
-                    border: const OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  hint: Text(l10n.subjectOptional),
-                  isExpanded: true,
-                  items: [
-                    DropdownMenuItem(value: '', child: Text(l10n.none)),
-                    ..._allSubjects.map(
-                      (s) => DropdownMenuItem(
-                        value: s.id,
-                        child: Text(s.name, overflow: TextOverflow.ellipsis),
+                if (_subjectsLoadFailed)
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.error_outline,
+                        color: Theme.of(ctx).colorScheme.error,
+                        size: AppIconSize.inline,
                       ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          l10n.failedToLoadSubjects,
+                          style: Theme.of(ctx).textTheme.bodyMedium,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () async {
+                          await _loadSubjects();
+                          // The dialog is its own route: only setDialogState
+                          // rebuilds it with the retried values.
+                          if (ctx.mounted) setDialogState(() {});
+                        },
+                        child: Text(l10n.retry),
+                      ),
+                    ],
+                  )
+                else
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedSubjectId.isNotEmpty
+                        ? selectedSubjectId
+                        : null,
+                    decoration: InputDecoration(
+                      labelText: l10n.subjectOptional,
+                      border: const OutlineInputBorder(),
+                      isDense: true,
                     ),
-                  ],
-                  onChanged: (v) {
-                    setDialogState(() {
-                      selectedSubjectId = v ?? '';
-                    });
-                  },
-                ),
+                    hint: Text(l10n.subjectOptional),
+                    isExpanded: true,
+                    items: [
+                      DropdownMenuItem(value: '', child: Text(l10n.none)),
+                      ..._allSubjects.map(
+                        (s) => DropdownMenuItem(
+                          value: s.id,
+                          child: Text(s.name, overflow: TextOverflow.ellipsis),
+                        ),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      setDialogState(() {
+                        selectedSubjectId = v ?? '';
+                      });
+                    },
+                  ),
               ],
             ),
           ),
@@ -251,6 +292,39 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
     }
   }
 
+  // Both actions overwrite the stored plan (regenerate persists a
+  // brand-new plan, redistribute rewrites upcoming days), so they must
+  // ask first and do nothing on cancel — mirroring _confirmDeleteRoadmap.
+  Future<void> _confirmRegeneratePlan(AppLocalizations l10n) async {
+    final confirmed = await showConfirmationDialog(
+      context,
+      title: l10n.regeneratePlan,
+      message: l10n.regeneratePlanConfirm,
+      confirmLabel: l10n.regeneratePlan,
+      destructive: true,
+    );
+    if (confirmed && mounted) {
+      await ref.read(plannerProvider.notifier).regenerateFromAdherence(l10n);
+    }
+  }
+
+  Future<void> _confirmRedistributeWorkload(
+    AppLocalizations l10n,
+    int missedMinutes,
+  ) async {
+    final confirmed = await showConfirmationDialog(
+      context,
+      title: l10n.redistribute,
+      message: l10n.redistributeConfirm,
+      confirmLabel: l10n.redistribute,
+    );
+    if (confirmed && mounted) {
+      await ref
+          .read(plannerProvider.notifier)
+          .redistributeWorkload(missedMinutes, l10n);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -300,19 +374,15 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen>
             AppBarAction(
               Icons.refresh,
               l10n.redistribute,
-              () => ref
-                  .read(plannerProvider.notifier)
-                  .redistributeWorkload(
-                    state.plan!.targetMinutesPerDay.toInt(),
-                    l10n,
-                  ),
+              () => _confirmRedistributeWorkload(
+                l10n,
+                state.plan!.targetMinutesPerDay.toInt(),
+              ),
             ),
             AppBarAction(
               Icons.restart_alt,
               l10n.regeneratePlan,
-              () => ref
-                  .read(plannerProvider.notifier)
-                  .regenerateFromAdherence(l10n),
+              () => _confirmRegeneratePlan(l10n),
               destructive: true,
             ),
           ],

@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/screen_app_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,7 +8,7 @@ import '../../../core/data/models/session_model.dart';
 import '../../../core/routes/app_router.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import 'package:studyking/core/providers/service_providers.dart'
-    show studentIdValueProvider;
+    show studentIdProvider, studentIdValueProvider;
 import '../../../core/utils/logger.dart';
 import '../../../core/utils/responsive.dart';
 import '../../../core/widgets/widgets.dart';
@@ -30,6 +31,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
   final Map<String, LessonStatusDisplay> _statusCache = {};
   bool _isLoading = true;
   bool _loadFailed = false;
+  bool _statusLoadFailed = false;
 
   @override
   void initState() {
@@ -76,39 +78,73 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
   Future<void> _loadTutorSessionStatuses() async {
     try {
       final repo = ref.read(sessionRepositoryProvider);
-      final studentId = ref.read(studentIdValueProvider);
-      final result = await repo.getByStudent(studentId);
-      final sessions = result.data ?? [];
-      for (final session in sessions) {
-        final LessonStatusDisplay? status;
-        if (session.completed) {
-          status = LessonStatusDisplay.completed;
-        } else if (session.type == SessionType.tutoring &&
-            !session.completed &&
-            session.endTime == null) {
-          status = LessonStatusDisplay.inProgress;
-        } else {
-          continue;
-        }
-        // Key by the lesson ids the session actually covered. `topicId` is a
-        // topic id and never matches a lesson's own id, so a topic-keyed cache
-        // is always empty at read time.
-        for (final lessonId in session.lessonIds) {
-          _statusCache[lessonId] = status;
-        }
+      // studentIdValueProvider is '' until the async load resolves on a
+      // fresh launch; await the future so the first action is attributed
+      // to the real student id, never '' (#765).
+      var studentId = ref.read(studentIdValueProvider);
+      if (studentId.isEmpty) {
+        studentId = await ref.read(studentIdProvider.future);
       }
-      if (mounted) setState(() {});
+      final result = await repo.getByStudent(studentId);
+      if (result.isFailure) {
+        _logger.w('Failed to load tutor session statuses', result.error);
+        if (!mounted) return;
+        setState(() {
+          _statusLoadFailed = true;
+        });
+        return;
+      }
+      final sessions = result.data ?? [];
+      if (!mounted) return;
+      setState(() {
+        _statusLoadFailed = false;
+        _statusCache.clear();
+        for (final session in sessions) {
+          final LessonStatusDisplay? status;
+          if (session.completed) {
+            status = LessonStatusDisplay.completed;
+          } else if (session.type == SessionType.tutoring &&
+              !session.completed &&
+              session.endTime == null) {
+            status = LessonStatusDisplay.inProgress;
+          } else {
+            continue;
+          }
+          // Key by the lesson ids the session actually covered. `topicId` is a
+          // topic id and never matches a lesson's own id, so a topic-keyed cache
+          // is always empty at read time.
+          for (final lessonId in session.lessonIds) {
+            _statusCache[lessonId] = status;
+          }
+        }
+      });
     } catch (e) {
       _logger.w('Failed to load tutor session statuses', e);
+      if (!mounted) return;
+      setState(() {
+        _statusLoadFailed = true;
+      });
     }
   }
 
   static const int _defaultDurationMinutes =
       Timeouts.defaultLessonDurationMinutes;
 
-  void _openTutorMode() {
+  /// Re-runs both one-shot loads so approvals/completions, tutor-session
+  /// statuses and newly generated lessons made in a pushed screen show on
+  /// return instead of the stale [initState] snapshot (#2346). Failures keep
+  /// the existing surfacing: lessons failures show the error-retry screen
+  /// and status failures show the inline retry banner, never a silent
+  /// empty/no-status list.
+  Future<void> _reloadAfterReturn() async {
+    await _loadLessons();
     if (!mounted) return;
-    Navigator.pushNamed(
+    await _loadTutorSessionStatuses();
+  }
+
+  Future<void> _openTutorMode() async {
+    if (!mounted) return;
+    await Navigator.pushNamed(
       context,
       AppRoutes.tutor,
       arguments: TutorArgs(
@@ -118,6 +154,23 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
         durationMinutes: _defaultDurationMinutes,
       ),
     );
+    if (!mounted) return;
+    await _reloadAfterReturn();
+  }
+
+  Future<void> _openLessonDetail(Lesson lesson) async {
+    await Navigator.pushNamed(
+      context,
+      AppRoutes.lessonDetail,
+      arguments: LessonDetailArgs(
+        lessonId: lesson.id,
+        topicId: widget.args.topicId,
+        topicTitle: widget.args.topicTitle,
+        subjectId: widget.args.subjectId ?? '',
+      ),
+    );
+    if (!mounted) return;
+    await _reloadAfterReturn();
   }
 
   @override
@@ -154,7 +207,7 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
           icon: Icons.school_outlined,
           title: l10n.noLessonsYet,
           actionLabel: l10n.startAiTutoring,
-          onAction: _openTutorMode,
+          onAction: () => _openTutorMode(),
         ),
       );
     }
@@ -166,42 +219,61 @@ class _LessonListScreenState extends ConsumerState<LessonListScreen> {
           AppBarAction(
             Icons.smart_toy_outlined,
             l10n.startAiTutoring,
-            _openTutorMode,
+            () => _openTutorMode(),
             primary: true,
           ),
         ],
       ),
-      body: ListView.builder(
-        padding: ResponsiveUtils.centeredPadding(
-          context,
-          ResponsiveUtils.listPadding(context),
-          ResponsiveUtils.flowMaxWidth,
-        ),
-        itemCount: _lessons.length,
-        itemBuilder: (context, index) {
-          final l = _lessons[index];
-          final status = _statusCache[l.id];
-          return Semantics(
-            label: l.title,
-            child: LessonListItem(
-              lesson: l,
-              topicTitle: widget.args.topicTitle,
-              subjectId: widget.args.subjectId,
-              topicId: widget.args.topicId,
-              status: status,
-              onTap: () => Navigator.pushNamed(
+      body: Column(
+        children: [
+          if (_statusLoadFailed)
+            Padding(
+              padding: ResponsiveUtils.centeredPadding(
                 context,
-                AppRoutes.lessonDetail,
-                arguments: LessonDetailArgs(
-                  lessonId: l.id,
-                  topicId: widget.args.topicId,
-                  topicTitle: widget.args.topicTitle,
-                  subjectId: widget.args.subjectId ?? '',
-                ),
+                ResponsiveUtils.listPadding(context),
+                ResponsiveUtils.flowMaxWidth,
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.error_outline,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(l10n.lessonStatusesLoadFailed)),
+                  TextButton(
+                    onPressed: _loadTutorSessionStatuses,
+                    child: Text(l10n.retry),
+                  ),
+                ],
               ),
             ),
-          );
-        },
+          Expanded(
+            child: ListView.builder(
+              padding: ResponsiveUtils.centeredPadding(
+                context,
+                ResponsiveUtils.listPadding(context),
+                ResponsiveUtils.flowMaxWidth,
+              ),
+              itemCount: _lessons.length,
+              itemBuilder: (context, index) {
+                final l = _lessons[index];
+                final status = _statusCache[l.id];
+                return Semantics(
+                  label: l.title,
+                  child: LessonListItem(
+                    lesson: l,
+                    topicTitle: widget.args.topicTitle,
+                    subjectId: widget.args.subjectId,
+                    topicId: widget.args.topicId,
+                    status: status,
+                    onTap: () => _openLessonDetail(l),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }

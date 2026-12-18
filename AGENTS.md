@@ -107,30 +107,39 @@ When the user changes their language in the Profile screen (`ref.read(localeProv
 - Always read `l10n` inside the `build` method or use `Consumer`/`ConsumerWidget` that re-reads on every build.
 - If stale text is observed after a locale switch, refactor to ensure `context` is fresh (e.g., via `Navigator.pushAndRemoveUntil` or by using `ref.watch(localeProvider)` at the widget root).
 
-## Claiming Local Issues (Builders MUST do this)
+## Issues on GitHub (Builders MUST do this)
 
-One agent owns ONE issue per run — `open → claimed → done`, same flow as the
-other project. The issue `.md` file itself is the single source of truth: a
-`Status:` line right after the title (`Status: open` vs
-`Status: claimed by <owner> at <time>`). There are no sidecar files, so there
-is nothing leftover to go stale. `claim.py` edits that line while holding an
-`flock` on the file, so racing claimants serialize and exactly one wins
-(see `issues/README.md` for the full protocol):
+GitHub Issues is the single source of truth for StudyKing issues:
+`TomiWebPro/StudyKing` — https://github.com/TomiWebPro/StudyKing/issues
+(use `gh` with `--repo TomiWebPro/StudyKing`). Local `issues/open/*.md`
+files are retired (migrated to GitHub on 2026-12-14, issues #205–304,
+label `migrated-local`); `issues/closed/` remains on disk only as a
+pre-migration archive — never create, claim, or close issues as local
+files, and never use `issues/claim.py` again (see `issues/README.md`).
 
-- BEFORE editing any code, claim exactly one issue:
-  `python3 issues/claim.py claim <slug> <owner>`
-  Exit 1 means another agent holds it — pick a different issue, never work an
-  issue you have not claimed.
+One agent owns ONE issue per run — open → claimed → done:
+
+- BEFORE editing any code, claim exactly one open GitHub issue. First check
+  it is unclaimed (`gh issue view <n> --json state,assignees,labels` — no
+  assignee and no `claimed` label), then claim it:
+  `gh issue edit <n> --add-assignee @me --add-label claimed`
+  plus a comment `Claimed by <owner>`. If it already has an assignee or the
+  `claimed` label, pick a different issue — never work an issue you have
+  not claimed.
 - If you stop without fixing, release it:
-  `python3 issues/claim.py release <slug> <owner>`
-- Locks older than 2h are stale and may be taken over (max run is 90min).
+  `gh issue edit <n> --remove-assignee @me --remove-label claimed`
+  plus a release comment.
+- Finders file NEW issues only on GitHub, and only after searching first
+  (`gh issue list --search "<keywords>" --state all`) so open and closed
+  issues are never re-filed:
+  `gh issue create --title "<title>" --body-file <file>`
 
-## Closing Local Issues (Builders MUST do this)
+## Closing GitHub Issues (Builders MUST do this)
 
-Issues are tracked ONLY locally under `issues/open/` and `issues/closed/`. Git is never used for issue tracking — only for code storage/commits. When you (a builder) finish fixing an issue AND have verified the reported bug no longer happens:
+When you (a builder) finish fixing an issue AND have verified the reported bug no longer happens:
 
 1. Confirm the fix is real: the new/changed tests pass and the issue is actually resolved (do NOT treat "code changed" as "done").
-2. Move the file with the claim tool (plain local move; clears the Status claim) — never `git mv`, never commit the issue file:
-   `python3 issues/claim.py close <slug> <owner>`
-   Only the lock owner may close; `close` refuses otherwise.
-3. An issue left in `issues/open/` is considered NOT DONE. Never leave a verified fix sitting in open/. If no real change was made, leave it in open/ and report that.
+2. Close it on GitHub with evidence (release the claim first, then close):
+   `gh issue edit <n> --remove-assignee @me --remove-label claimed`
+   `gh issue close <n> --comment "<what was fixed, tests run, results>"`
+3. An issue left open on GitHub is considered NOT DONE. Never leave a verified fix sitting open. If no real change was made, leave it open and report that.

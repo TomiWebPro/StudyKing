@@ -58,7 +58,7 @@ void main() {
         final fakeLlm = FakeStreamingLlmService([
           [
             'I will create your plan.',
-            ' ',
+            '\n',
             'TOOL_CALL: record\nARGUMENTS: {"query": "physics"}',
           ],
         ]);
@@ -137,13 +137,13 @@ void main() {
         final fakeLlm = FakeStreamingLlmService([
           // Turn 1: create_plan tool call
           [
-            'Creating your plan.',
+            'Creating your plan.\n',
             'TOOL_CALL: create_plan\n'
             'ARGUMENTS: {"course": "IB Chemistry", "daysValue": 90, "hoursValue": 2}',
           ],
           // Turn 2: schedule_lesson tool call
           [
-            'Scheduling first lesson.',
+            'Scheduling first lesson.\n',
             'TOOL_CALL: schedule_lesson\n'
             'ARGUMENTS: {"topicId": "chem-1", "topicTitle": "Atoms", '
             '"subjectId": "chem", "scheduledTime": "2026-01-15T10:00:00Z", '
@@ -195,11 +195,10 @@ void main() {
     });
 
     group('malformed JSON arguments via streaming', () {
-      test('degrades to empty args, tool still executes, no syntax leak',
-          () async {
+      test('malformed args are not executed, no syntax leak', () async {
         final fakeLlm = FakeStreamingLlmService([
           [
-            'Let me try that.',
+            'Let me try that.\n',
             'TOOL_CALL: record\nARGUMENTS: {this is not valid json}',
           ],
           ['I will try again with valid input.'],
@@ -219,12 +218,11 @@ void main() {
           systemPrompt: 'You are a tutor.',
         ));
 
-        // Tool was called with empty args due to parse error.
-        expect(tool.callCount, 1);
-        expect(tool.receivedArgs.first, isEmpty);
-
-        // Final content from second LLM turn.
-        expect(collected, contains('I will try again with valid input.'));
+        // The strict matcher only returns a call whose ARGUMENTS decode
+        // to a Map, so a malformed payload never executes the tool.
+        expect(tool.callCount, 0);
+        expect(tool.receivedArgs, isEmpty);
+        expect(collected, contains('Let me try that.'));
 
         // No syntax leaked.
         expect(collected, isNot(contains('TOOL_CALL')));
@@ -237,7 +235,7 @@ void main() {
           () async {
         final fakeLlm = FakeStreamingLlmService([
           [
-            'I need to use a tool.',
+            'I need to use a tool.\n',
             'TOOL_CALL: nonexistent_tool\nARGUMENTS: {}',
           ],
         ]);
@@ -270,21 +268,22 @@ void main() {
           () async {
         // Simulate a real LLM stream where the tool call directive arrives
         // across multiple chunks:
-        //   chunk 1: "I will create the plan. TOOL_CALL: record"
+        //   chunk 1: "I will create the plan.\nTOOL_CALL: record"
         //   chunk 2: "\nARGUMENTS: {"query": "physics"}"
         //
         // When chunk 1 arrives, the buffer is:
-        //   "I will create the plan. TOOL_CALL: record"
-        // The regex finds `TOOL_CALL:` and `record` as the tool name, but
-        // `ARGUMENTS:` is NOT present — so this is a **partial** tool call.
-        // The code should yield "I will create the plan." (text before marker)
-        // and hold back the marker + tool name, waiting for ARGUMENTS.
+        //   "I will create the plan.\nTOOL_CALL: record"
+        // The line-anchored regex finds `TOOL_CALL:` and `record` as the
+        // tool name, but `ARGUMENTS:` is NOT present — so this is a
+        // **partial** tool call. The code should yield "I will create the
+        // plan." (text before marker) and hold back the marker + tool name,
+        // waiting for ARGUMENTS.
         //
         // When chunk 2 arrives, the buffer becomes complete and the tool
         // executes.
         final fakeLlm = FakeStreamingLlmService([
           [
-            'I will create the plan. ',
+            'I will create the plan.\n',
             'TOOL_CALL: record',
             '\nARGUMENTS: {"query": "physics"}',
           ],
@@ -327,11 +326,11 @@ void main() {
       test('callback invoked once per tool execution with correct data', () async {
         final fakeLlm = FakeStreamingLlmService([
           [
-            'Using tools.',
+            'Using tools.\n',
             'TOOL_CALL: record\nARGUMENTS: {"x": 1}',
           ],
           [
-            'More tools.',
+            'More tools.\n',
             'TOOL_CALL: record\nARGUMENTS: {"x": 2}',
           ],
           ['Done.'],

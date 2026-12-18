@@ -6,6 +6,16 @@ import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+/// Returns the student's local calendar day for [date].
+///
+/// `DateTime.parse('2026-07-05T02:00:00Z')` is a UTC instant whose
+/// year/month/day fields are UTC components; reducing those with
+/// `dateOnly` would name the wrong local day (e.g. Jul 4 21:00 at UTC-5).
+/// Normalizing with `toLocal()` first keeps the proposal, the confirmation
+/// fingerprint, the `markRestDay` argument and the user-facing message all
+/// bound to the same local day.
+DateTime localCalendarDay(DateTime date) => date.toLocal().dateOnly;
+
 /// Agent tool that marks a study day as a rest day so the plan protects the
 /// student from overwork.
 ///
@@ -47,7 +57,10 @@ class ScheduleRestDayTool extends AgentTool {
   @override
   String get description =>
       'Propose a rest day for a specific date to reduce workload and protect '
-      'the student from overwork. IMPORTANT: the first call only creates a '
+      'the student from overwork. Call this only when the student explicitly '
+      'asks for a rest day or a lighter day. Do NOT call it for mere mentions '
+      'of rest, questions about rest days, negations, or hypotheticals. '
+      'IMPORTANT: the first call only creates a '
       'proposal and returns requiresConfirmation=true plus a confirmationToken; '
       'it does NOT change the study plan. Present the proposed rest day to the '
       'student and ask them to explicitly confirm. Only after the student '
@@ -104,11 +117,14 @@ class ScheduleRestDayTool extends AgentTool {
       };
     }
 
-    // Bind the confirmation token to the calendar day rather than the raw
-    // instant: `markRestDay` itself operates on `date.dateOnly`, so any ISO
-    // spelling of the same day must confirm the same proposal.
+    // Bind the confirmation token to the student's local calendar day
+    // rather than the raw instant: `markRestDay` itself operates on a
+    // day-only date, so any ISO spelling of the same local day must confirm
+    // the same proposal. A UTC instant near midnight (`...Z`) must first be
+    // converted to local time, or its UTC fields name the wrong local day.
+    final restDay = localCalendarDay(date);
     final proposal = <String, dynamic>{
-      'date': date.dateOnly.toIso8601String(),
+      'date': restDay.toIso8601String(),
     };
     final token = args['confirmationToken']?.toString().trim() ?? '';
 
@@ -144,13 +160,13 @@ class ScheduleRestDayTool extends AgentTool {
       };
     }
 
-    final result = await _plannerService.markRestDay(date, l10n: l10n);
+    final result = await _plannerService.markRestDay(restDay, l10n: l10n);
     final applied = result.isSuccess && result.data == true;
     return {
       'success': applied,
-      'date': date.toIso8601String(),
+      'date': restDay.toIso8601String(),
       'message': applied
-          ? l10n.toolScheduleRestDayResult(date.toIso8601String())
+          ? l10n.toolScheduleRestDayResult(restDay.toIso8601String())
           : l10n.toolScheduleRestDayFail,
     };
   }

@@ -40,8 +40,66 @@ void main() {
       expect(result, 30);
     });
 
-    test('getTeachingDurationMinutes returns 45 when Hive is not open', () {
-      expect(SettingsService.getTeachingDurationMinutes(), 45);
+    test('getTeachingDurationMinutes returns default when Hive is not open', () {
+      expect(SettingsService.getTeachingDurationMinutes(), 30);
+    });
+
+    group('session duration (#1287)', () {
+      test('schedule and teaching durations read the persisted Session Duration', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', {'sessionDurationMinutes': 45});
+        expect(SettingsService.getScheduleDurationMinutes(), 45);
+        expect(SettingsService.getTeachingDurationMinutes(), 45);
+        await box.deleteFromDisk();
+      });
+
+      test('legacy top-level sessionDurationMinutes is honoured before migration', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', <String, dynamic>{});
+        await box.put('sessionDurationMinutes', 40);
+        expect(SettingsService.getScheduleDurationMinutes(), 40);
+        expect(SettingsService.getTeachingDurationMinutes(), 40);
+        await box.deleteFromDisk();
+      });
+
+      test('dead defaultScheduleDuration/defaultTeachingDuration keys are ignored', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('defaultScheduleDuration', 45);
+        await box.put('defaultTeachingDuration', 60);
+        // No Session Duration setting stored: both fall back to the
+        // SettingsBox default instead of the retired keys.
+        expect(SettingsService.getScheduleDurationMinutes(), 30);
+        expect(SettingsService.getTeachingDurationMinutes(), 30);
+        await box.deleteFromDisk();
+      });
+
+      test('unreadable stored value defaults and logs', () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', {'sessionDurationMinutes': 'not-an-int'});
+        expect(SettingsService.getScheduleDurationMinutes(), 30);
+        expect(SettingsService.getTeachingDurationMinutes(), 30);
+        expect(
+          _capturedLogs.any((l) => l.contains('[W]') && l.contains('sessionDurationMinutes')),
+          isTrue,
+        );
+        await box.deleteFromDisk();
+      });
+
+      test('out-of-range stored value defaults and logs', () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('settings', {'sessionDurationMinutes': 500});
+        expect(SettingsService.getScheduleDurationMinutes(), 30);
+        expect(SettingsService.getTeachingDurationMinutes(), 30);
+        expect(
+          _capturedLogs.any((l) => l.contains('[W]') && l.contains('out of range')),
+          isTrue,
+        );
+        await box.deleteFromDisk();
+      });
     });
 
     group('wellbeing reminders', () {
@@ -101,6 +159,69 @@ void main() {
         await box.deleteFromDisk();
       });
 
+      test('one malformed entry does not discard valid reminders on read (#770)', () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('wellbeing_reminders', [
+          {'reminderType': 'bedtime', 'time': '22:00', 'enabled': true},
+          'not-a-map',
+          {42: 'non-string-key'},
+          123,
+          {'reminderType': 'break', 'time': '15:30', 'enabled': true},
+        ]);
+
+        final reminders = SettingsService.getWellbeingReminders();
+
+        expect(reminders, hasLength(2));
+        final types = reminders.map((r) => r['reminderType']).toSet();
+        expect(types, containsAll(['bedtime', 'break']));
+        // Each skipped entry is logged with its index/value for investigation.
+        expect(
+          _capturedLogs.any((l) => l.contains('[W]') && l.contains('skipping malformed reminder at index 1')),
+          isTrue,
+        );
+        expect(
+          _capturedLogs.any((l) => l.contains('[W]') && l.contains('non-String key')),
+          isTrue,
+        );
+        expect(
+          _capturedLogs.any((l) => l.contains('[W]') && l.contains('skipping malformed reminder at index 3')),
+          isTrue,
+        );
+
+        await box.deleteFromDisk();
+      });
+
+      test('next save after a malformed entry preserves valid reminders (#770)', () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('wellbeing_reminders', [
+          {'reminderType': 'bedtime', 'time': '22:00', 'enabled': true},
+          'bogus-entry',
+          {'reminderType': 'break', 'time': '15:30', 'enabled': true},
+        ]);
+
+        final saved = await SettingsService.saveWellbeingReminder({
+          'reminderType': 'pacing',
+          'time': '00:30',
+          'enabled': true,
+        });
+        expect(saved, isTrue);
+
+        final reminders = SettingsService.getWellbeingReminders();
+        expect(reminders, hasLength(3));
+        final byType = {for (final r in reminders) r['reminderType']: r};
+        expect(byType.keys, containsAll(['bedtime', 'break', 'pacing']));
+        expect(byType['bedtime']!['time'], '22:00');
+        expect(byType['break']!['time'], '15:30');
+
+        await box.deleteFromDisk();
+      });
+
       test('stores multiple reminders of different types', () async {
         final box = await Hive.openBox(HiveBoxNames.settings);
         await box.delete('wellbeing_reminders');
@@ -130,16 +251,53 @@ void main() {
       });
     });
 
+    group('dailyCapMinutes parsing (#1758)', () {
+      test('double 60.0 parses to 60 instead of disabling the cap', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('dailyCapMinutes', 60.0);
+        expect(SettingsService.getDailyCapMinutes(), 60);
+        await box.deleteFromDisk();
+      });
+
+      test("unreadable 'abc' falls back to conservative cap and logs", () async {
+        _installLogCapture();
+        addTearDown(_uninstallLogCapture);
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('dailyCapMinutes', 'abc');
+        final cap = SettingsService.getDailyCapMinutes();
+        expect(cap, SettingsService.conservativeDailyCapMinutes);
+        expect(cap, greaterThan(0), reason: 'must not read as no-limit');
+        expect(
+          _capturedLogs.any((l) => l.contains('[W]') && l.contains('getDailyCapMinutes') && l.contains('unreadable dailyCapMinutes')),
+          isTrue,
+        );
+        await box.deleteFromDisk();
+      });
+
+      test("numeric string '90' parses to 90", () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.put('dailyCapMinutes', '90');
+        expect(SettingsService.getDailyCapMinutes(), 90);
+        await box.deleteFromDisk();
+      });
+
+      test('absent key still means no limit (0)', () async {
+        final box = await Hive.openBox(HiveBoxNames.settings);
+        await box.delete('dailyCapMinutes');
+        expect(SettingsService.getDailyCapMinutes(), 0);
+        await box.deleteFromDisk();
+      });
+    });
+
     group('failure logging and graceful defaults', () {
       test('logs and defaults when stored values fail to cast', () async {
         _installLogCapture();
         addTearDown(_uninstallLogCapture);
 
         final cases = <(String, int Function(), int, String)>[
-          ('dailyCapMinutes', SettingsService.getDailyCapMinutes, 0, 'getDailyCapMinutes'),
+          // #1758: unreadable cap falls back to conservative non-zero cap.
+          ('dailyCapMinutes', SettingsService.getDailyCapMinutes, SettingsService.conservativeDailyCapMinutes, 'getDailyCapMinutes'),
           ('mentorCheckinFrequencyDays', SettingsService.getMentorCheckinFrequency, 1, 'getMentorCheckinFrequency'),
-          ('defaultScheduleDuration', SettingsService.getScheduleDurationMinutes, 30, 'getScheduleDurationMinutes'),
-          ('defaultTeachingDuration', SettingsService.getTeachingDurationMinutes, 45, 'getTeachingDurationMinutes'),
         ];
 
         for (final (key, getter, expected, logSubstring) in cases) {

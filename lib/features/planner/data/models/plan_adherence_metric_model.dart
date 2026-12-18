@@ -1,3 +1,4 @@
+import 'package:collection/collection.dart';
 import 'package:studyking/core/data/legacy_type_30.dart';
 
 class PlanAdherenceMetric implements LegacyType30 {
@@ -78,7 +79,7 @@ class PlanAdherenceMetric implements LegacyType30 {
           plannedMinutes == other.plannedMinutes &&
           actualMinutes == other.actualMinutes &&
           adherenceScore == other.adherenceScore &&
-          metadata == other.metadata;
+          const DeepCollectionEquality().equals(metadata, other.metadata);
 
   @override
   int get hashCode =>
@@ -89,5 +90,5 @@ class PlanAdherenceMetric implements LegacyType30 {
       plannedMinutes.hashCode ^
       actualMinutes.hashCode ^
       adherenceScore.hashCode ^
-      metadata.hashCode;
+      const DeepCollectionEquality().hash(metadata);
 }
