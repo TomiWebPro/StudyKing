@@ -20,6 +20,14 @@ class LlmJson {
   static final RegExp _fencedBlock =
       RegExp(r'```(?:json)?\s*([\s\S]*?)```', caseSensitive: false);
 
+  /// A fence that wraps the whole response. Greedy on purpose: payloads can
+  /// contain their own markdown fences (e.g. chart code inside a JSON string),
+  /// and those inner fences must not truncate the outer block.
+  static final RegExp _outerFence = RegExp(
+    r'^```(?:json)?\s*\n([\s\S]*)\n\s*```$',
+    caseSensitive: false,
+  );
+
   /// Decodes [raw] into a JSON value, tolerating markdown fences, prose
   /// around the payload, and one level of stringified JSON.
   ///
@@ -167,9 +175,15 @@ class LlmJson {
   }
 
   static String _stripFences(String raw) {
-    final fenced = _fencedBlock.firstMatch(raw);
-    if (fenced != null) return fenced.group(1) ?? raw;
-    return raw;
+    final trimmed = raw.trim();
+    // Prefer an outer fence over the first fenced span: JSON strings may hold
+    // their own fences (chart/markdown content), which would end the
+    // non-greedy match early and corrupt the payload.
+    final outer = _outerFence.firstMatch(trimmed);
+    if (outer != null) return outer.group(1) ?? trimmed;
+    final fenced = _fencedBlock.firstMatch(trimmed);
+    if (fenced != null) return fenced.group(1) ?? trimmed;
+    return trimmed;
   }
 
   /// Finds the first balanced JSON value (object or array) inside prose,

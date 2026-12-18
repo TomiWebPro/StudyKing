@@ -129,11 +129,13 @@ class FakeLlmService extends LlmService {
   String? capturedMessage;
   String? capturedSystemPrompt;
 
-  FakeLlmService()
-      : super(
-          config: const LlmConfiguration(
-            provider: LlmProvider.openRouter,
-            apiKey: '',
+  FakeLlmService({
+    LlmProvider provider = LlmProvider.openRouter,
+    String apiKey = '',
+  }) : super(
+          config: LlmConfiguration(
+            provider: provider,
+            apiKey: apiKey,
           ),
         );
 
@@ -148,6 +150,7 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     capturedMessage = message;
     capturedSystemPrompt = systemPrompt;
@@ -446,9 +449,16 @@ MentorService createMentorService({
 class _FakeNudgeRepo extends EngagementNudgeRepository {
   final List<EngagementNudgeModel> _nudges = [];
   Result<List<EngagementNudgeModel>>? _recentResult;
+  Result<List<EngagementNudgeModel>>? _unactedResult;
+  Result<void>? _markResult;
 
   void setRecentResult(Result<List<EngagementNudgeModel>> result) =>
       _recentResult = result;
+
+  void setUnactedResult(Result<List<EngagementNudgeModel>> result) =>
+      _unactedResult = result;
+
+  void setMarkResult(Result<void> result) => _markResult = result;
 
   @override
   Future<void> init() async {}
@@ -465,6 +475,27 @@ class _FakeNudgeRepo extends EngagementNudgeRepository {
     return _recentResult ??
         Result.success(
             _nudges.where((n) => n.studentId == studentId).take(limit).toList());
+  }
+
+  @override
+  Future<Result<List<EngagementNudgeModel>>> getUnactedByStudent(
+      String studentId) async {
+    return _unactedResult ??
+        Result.success(_nudges
+            .where((n) => n.studentId == studentId && !n.wasActedUpon)
+            .toList());
+  }
+
+  @override
+  Future<Result<void>> markActedUpon(String id) async {
+    final mark = _markResult;
+    if (mark != null) return mark;
+    final idx = _nudges.indexWhere((n) => n.id == id);
+    if (idx >= 0) {
+      _nudges[idx] = _nudges[idx]
+          .copyWith(wasActedUpon: true, actedUponAt: DateTime.now());
+    }
+    return Result.success(null);
   }
 
   @override
@@ -504,7 +535,7 @@ class _FakeFailingLTM extends LongTermMemory {
   }
 
   @override
-  Future<String> generateAndStoreSummary({
+  Future<Result<String>> generateAndStoreSummary({
     required LlmService llmService,
     required String modelId,
     required String studentId,
@@ -515,7 +546,7 @@ class _FakeFailingLTM extends LongTermMemory {
     int correctCount = 0,
     double confidenceRating = 0.0,
   }) async {
-    return '';
+    return Result.success('');
   }
 }
 
@@ -527,7 +558,7 @@ class _FakeThrowingInitLTM extends LongTermMemory {
   Future<String> buildMemoryContext(String studentId) async => throw Exception('should not be reached');
 
   @override
-  Future<String> generateAndStoreSummary({
+  Future<Result<String>> generateAndStoreSummary({
     required LlmService llmService,
     required String modelId,
     required String studentId,
@@ -538,7 +569,7 @@ class _FakeThrowingInitLTM extends LongTermMemory {
     int correctCount = 0,
     double confidenceRating = 0.0,
   }) async {
-    return '';
+    return Result.success('');
   }
 }
 
@@ -548,14 +579,19 @@ class _FakeThrowingInitLTM extends LongTermMemory {
 class _FakeStreamingAgent extends LlmAgent {
   final List<String> _chunks;
   final AgentToolCall? _toolCallToReport;
+  final Object? _streamError;
   final List<String> capturedMessages = [];
   final List<String> capturedSystemPrompts = [];
   final List<List<Map<String, String>>> capturedHistories = [];
   int chatStreamCallCount = 0;
 
-  _FakeStreamingAgent(List<String> chunks, {AgentToolCall? toolCallToReport})
-      : _chunks = chunks,
+  _FakeStreamingAgent(
+    List<String> chunks, {
+    AgentToolCall? toolCallToReport,
+    Object? streamError,
+  })  : _chunks = chunks,
         _toolCallToReport = toolCallToReport,
+        _streamError = streamError,
         super(
           loop: AgentLoop(
             llmService: FakeLlmService(),
@@ -576,6 +612,7 @@ class _FakeStreamingAgent extends LlmAgent {
     List<Map<String, String>>? history,
     Future<void> Function(AgentToolCall call)? onToolCall,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     chatStreamCallCount++;
     capturedMessages.add(message);
@@ -591,6 +628,10 @@ class _FakeStreamingAgent extends LlmAgent {
     }
     for (final chunk in _chunks) {
       yield chunk;
+    }
+    final error = _streamError;
+    if (error != null) {
+      throw error;
     }
   }
 }
@@ -658,6 +699,31 @@ void main() {
         expect(history[0].content, equals('Hello'));
         expect(history[1].role, equals(MessageRole.tutor));
         expect(history[1].content, equals('Response chunk two'));
+      });
+
+      test('a stream failure is never persisted as an assistant reply (#2169)',
+          () async {
+        final agent = _FakeStreamingAgent(
+          ['partial '],
+          streamError: StateError('stream boom'),
+        );
+        final service = createMentorService(agent: agent);
+
+        await expectLater(
+          service.chat('Hello').toList(),
+          throwsA(isA<StateError>()),
+        );
+
+        final history = service.memory.getHistory();
+        expect(
+          history.any((m) => m.role == MessageRole.tutor),
+          isFalse,
+          reason: 'the failed turn must not be stored as an assistant reply',
+        );
+        expect(
+          history.any((m) => m.content.contains('An error occurred')),
+          isFalse,
+        );
       });
 
       test('streaming agent does not freeze the UI between chunks', () async {
@@ -1743,6 +1809,26 @@ void main() {
         expect(service.hasApiKey, isFalse);
       });
 
+      test('hasApiKey agrees with LlmConfiguration.canUseProvider for every '
+          'provider × key presence', () {
+        for (final provider in LlmProvider.values) {
+          for (final apiKey in ['', 'test-key']) {
+            final config = LlmConfiguration(
+              provider: provider,
+              apiKey: apiKey,
+            );
+            final service = createMentorService(
+              llmService: FakeLlmService(provider: provider, apiKey: apiKey),
+            );
+            expect(
+              service.hasApiKey,
+              config.canUseProvider,
+              reason: '${provider.name} key="$apiKey"',
+            );
+          }
+        }
+      });
+
       test('clearPendingSchedule sets pending schedule to null', () async {
         final llm = FakeLlmService();
         final service = createMentorService(llmService: llm, planningIntentResolver: ScriptedMentorPlanningIntentResolver(scheduleIntent()));
@@ -1792,6 +1878,68 @@ void main() {
         final result = await service.getRecentNudges();
         expect(result.isFailure, isTrue);
         expect(result.error, contains('Nudge storage unavailable'));
+      });
+    });
+
+    group('unacted nudges (#1254)', () {
+      EngagementNudgeModel nudge(String id) => EngagementNudgeModel(
+            id: id,
+            studentId: 'test-student',
+            nudgeType: 'reminder',
+            message: 'Time to study!',
+            sentAt: DateTime.now(),
+          );
+
+      test('getUnactedNudges returns only unacted nudges', () async {
+        final nudgeRepo = _FakeNudgeRepo();
+        await nudgeRepo.create(nudge('n1'));
+        await nudgeRepo.markActedUpon('n1');
+        await nudgeRepo.create(nudge('n2'));
+        final service = createMentorService(nudgeRepo: nudgeRepo);
+
+        final result = await service.getUnactedNudges();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.map((n) => n.id), ['n2']);
+      });
+
+      test('a shown nudge is not returned again after markNudgeActedUpon',
+          () async {
+        final nudgeRepo = _FakeNudgeRepo();
+        await nudgeRepo.create(nudge('n1'));
+        final service = createMentorService(nudgeRepo: nudgeRepo);
+
+        final first = await service.getUnactedNudges();
+        expect(first.data!.map((n) => n.id), ['n1']);
+
+        final mark = await service.markNudgeActedUpon('n1');
+        expect(mark.isSuccess, isTrue);
+
+        final second = await service.getUnactedNudges();
+        expect(second.data, isEmpty);
+      });
+
+      test('getUnactedNudges returns failure Result when the query fails',
+          () async {
+        final nudgeRepo = _FakeNudgeRepo();
+        nudgeRepo.setUnactedResult(Result.failure('Nudge storage unavailable'));
+        final service = createMentorService(nudgeRepo: nudgeRepo);
+
+        final result = await service.getUnactedNudges();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Nudge storage unavailable'));
+      });
+
+      test('markNudgeActedUpon propagates a write failure', () async {
+        final nudgeRepo = _FakeNudgeRepo();
+        nudgeRepo.setMarkResult(Result.failure('write failed'));
+        final service = createMentorService(nudgeRepo: nudgeRepo);
+
+        final result = await service.markNudgeActedUpon('n1');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('write failed'));
       });
     });
 

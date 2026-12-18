@@ -118,6 +118,35 @@ class QuestionVariantService {
         return Result.failure('Failed to persist any generated variants');
       }
 
+      // Cross-link each variant to its *later* siblings: variants are
+      // persisted one-by-one above, so an early-generated variant's stored
+      // variantIds can only name siblings that already existed at that
+      // point. Now that the full sibling list is known, rewrite any variant
+      // whose link list is incomplete so every member lists the source and
+      // all of its siblings (letting e.g. selectVariantForRetry pick a
+      // later sibling from an earlier variant).
+      for (var i = 0; i < generated.length; i++) {
+        final variant = generated[i];
+        final desiredIds = <String>{
+          source.id,
+          for (final id in siblingIds)
+            if (id != variant.id) id,
+        }.toList();
+        if (_sameIds(variant.variantIds, desiredIds)) continue;
+        final relinked = variant.copyWith(variantIds: desiredIds);
+        final relinkSave = await _questionRepo.save(variant.id, relinked);
+        if (relinkSave.isFailure) {
+          _logger.w(
+            'Failed to cross-link variant ${variant.id} to final siblings',
+            relinkSave.error,
+          );
+          return Result.failure(
+            relinkSave.error ?? 'Failed to cross-link generated variants',
+          );
+        }
+        generated[i] = relinked;
+      }
+
       // Ensure the base question is also tagged with the family group id and
       // links back to every generated variant.
       if (source.variantGroupId != groupId ||
@@ -165,6 +194,13 @@ class QuestionVariantService {
 
       final pickId = variantIds[_random.nextInt(variantIds.length)];
       final getResult = await _questionRepo.get(pickId);
+      if (getResult.isFailure) {
+        _logger.w(
+          'Failed to read linked variant $pickId for ${question.id}',
+          getResult.error,
+        );
+        return Result.failure(getResult.error ?? 'Variant read failed');
+      }
       final variant = getResult.data;
       if (variant == null) {
         _logger.w('Linked variant $pickId not found for ${question.id}');
@@ -293,6 +329,19 @@ class QuestionVariantService {
       effectiveCorrectAnswer = canonical.join(',');
     }
 
+    final acceptableAnswers = _stringListField(raw, 'acceptableAnswers');
+    final steps = _stepListField(raw, 'steps');
+    // A stepByStep question without steps is ungradable: validateStepByStep
+    // evaluates `steps.every(...)`, which is vacuously true for an empty list,
+    // so such a variant would accept ANY answer as correct and poison mastery
+    // with bogus correct attempts (#2093).
+    if (source.type == QuestionType.stepByStep && steps.isEmpty) {
+      _logger.w(
+        'Skipping stepByStep variant without steps for ${source.id}',
+      );
+      return null;
+    }
+
     final now = DateTime.now();
     final id = IdGenerator.generate('qv');
     final text = _stringField(raw, 'text', fallback: source.text);
@@ -316,8 +365,9 @@ class QuestionVariantService {
       markscheme: Markscheme(
         questionId: id,
         correctAnswer: effectiveCorrectAnswer,
-        acceptableAnswers: const [],
+        acceptableAnswers: acceptableAnswers,
         explanation: explanation.isNotEmpty ? explanation : null,
+        steps: steps,
       ),
       topic: source.topic,
       tags: source.tags,
@@ -341,6 +391,40 @@ class QuestionVariantService {
     if (value is String) return value;
     if (value == null || value is Map || value is List) return fallback;
     return value.toString();
+  }
+
+  /// Reads a list of non-empty strings from untrusted LLM JSON, discarding
+  /// non-string entries instead of throwing.
+  List<String> _stringListField(Map<String, dynamic> raw, String key) {
+    final value = raw[key];
+    if (value is! List) return const [];
+    return value
+        .whereType<String>()
+        .map((entry) => entry.trim())
+        .where((entry) => entry.isNotEmpty)
+        .toList();
+  }
+
+  /// Reads a list of markscheme steps from untrusted LLM JSON, skipping
+  /// malformed entries instead of throwing mid-parse.
+  List<MarkSchemeStep> _stepListField(Map<String, dynamic> raw, String key) {
+    final value = raw[key];
+    if (value is! List) return const [];
+    final steps = <MarkSchemeStep>[];
+    for (final entry in value) {
+      if (entry is! Map) continue;
+      try {
+        final step = MarkSchemeStep.fromJson(
+          Map<String, dynamic>.from(entry),
+        );
+        if (step.requiredAnswer.trim().isNotEmpty) {
+          steps.add(step);
+        }
+      } catch (e) {
+        _logger.w('Skipping malformed markscheme step: $entry', e);
+      }
+    }
+    return steps;
   }
 
   /// Choice questions cannot be graded without options.

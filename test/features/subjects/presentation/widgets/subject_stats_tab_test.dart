@@ -87,13 +87,15 @@ SubjectStatsTab _createTab(
 Session _session({
   required String id,
   required String subjectId,
+  // Matches _FakeStudentIdService below, which _createTab injects.
+  String studentId = 'test-student-id',
   int questionsAnswered = 10,
   int correctAnswers = 8,
   int timeSpentMs = 3600000,
 }) {
   return Session(
     id: id,
-    studentId: 'student-1',
+    studentId: studentId,
     subjectId: subjectId,
     type: SessionType.practice,
     startTime: DateTime(2024, 6, 15, 10, 30),
@@ -324,6 +326,25 @@ void main() {
 
       expect(find.text('10'), findsOneWidget);
       expect(find.text('1'), findsOneWidget);
+    });
+
+    testWidgets('aggregates only the current student\'s sessions (#1774)', (tester) async {
+      final repo = _FakeSessionRepository([
+        _session(id: 's1', subjectId: testSubjectId, questionsAnswered: 10, correctAnswers: 8),
+        _session(id: 's2', subjectId: testSubjectId, studentId: 'other-student', questionsAnswered: 100, correctAnswers: 100),
+      ]);
+      await tester.pumpWidget(
+        _buildTestApp(
+          _createTab(testSubjectId, repo),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Only s1 (current student) counts: 1 session, 10 questions, 80%.
+      expect(find.text('1'), findsOneWidget);
+      expect(find.text('10'), findsOneWidget);
+      expect(find.text('110'), findsNothing);
+      expect(find.text('80.0%'), findsAtLeast(1));
     });
 
     testWidgets('renders MetricCard widgets', (tester) async {
