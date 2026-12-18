@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
 import 'package:studyking/core/services/llm/llm_model_service.dart';
 
@@ -260,13 +261,45 @@ void main() {
         expect(result.data![1].id, 'model-b');
       });
 
-      test('returns empty list on API error', () async {
+      test('returns failure on API error', () async {
         final client = _FakeHttpClient();
         client.handler = (_) async => http.Response('Not Found', 404);
 
         final service = ModelListingService(apiKey: 'key', httpClient: client);
         final result = await service.fetchAvailableModels();
+        expect(result.isFailure, isTrue);
+        expect(result.data, isNull);
+        expect(result.error, contains('404'));
+      });
+
+      test('returns empty success for a verified-empty 200', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(jsonEncode({'data': []}), 200);
+
+        final service = ModelListingService(apiKey: 'key', httpClient: client);
+        final result = await service.fetchAvailableModels();
+        expect(result.isSuccess, isTrue);
         expect(result.data, isEmpty);
+      });
+
+      test('returns failure on a malformed 200 body', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response('not valid json {{{', 200);
+
+        final service = ModelListingService(apiKey: 'key', httpClient: client);
+        final result = await service.fetchAvailableModels();
+        expect(result.isFailure, isTrue);
+        expect(result.errorKind, ResultErrorKind.malformedResponse);
+      });
+
+      test('returns failure when a 200 body has no model list', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(jsonEncode({'error': 'nope'}), 200);
+
+        final service = ModelListingService(apiKey: 'key', httpClient: client);
+        final result = await service.fetchAvailableModels();
+        expect(result.isFailure, isTrue);
+        expect(result.errorKind, ResultErrorKind.malformedResponse);
       });
 
       test('returns failure on network error', () async {
@@ -277,6 +310,47 @@ void main() {
         final result = await service.fetchAvailableModels();
         expect(result.isFailure, isTrue);
     });
+
+    // Every provider path must propagate a non-200 as a failure: an empty
+    // list is reserved for a verified-empty 200.
+    final providerCases =
+        <String, ModelListingService Function(_FakeHttpClient)>{
+      'Ollama': (client) => ModelListingService(
+            apiKey: 'key',
+            httpClient: client,
+            provider: LlmProvider.ollama,
+          ),
+      'OpenAI': (client) => ModelListingService(
+            apiKey: 'key',
+            httpClient: client,
+            provider: LlmProvider.openAI,
+          ),
+      'OpenRouter': (client) => ModelListingService(
+            apiKey: 'key',
+            httpClient: client,
+            provider: LlmProvider.openRouter,
+          ),
+      'custom': (client) => ModelListingService(
+            apiKey: 'key',
+            baseUrl: 'https://models.example',
+            httpClient: client,
+            provider: LlmProvider.custom,
+          ),
+    };
+    for (final entry in providerCases.entries) {
+      for (final status in [401, 503]) {
+        test('${entry.key} HTTP $status yields failure, not empty success',
+            () async {
+          final client = _FakeHttpClient();
+          client.handler = (_) async => http.Response('provider error', status);
+
+          final result = await entry.value(client).fetchAvailableModels();
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, contains('$status'));
+        });
+      }
+    }
     });
 
     group('getModelById', () {
@@ -287,23 +361,25 @@ void main() {
         ];
         final service = ModelListingService(apiKey: 'key');
         final result = service.getModelById('model-1', models);
-        expect(result?.id, 'model-1');
-        expect(result?.name, 'Model 1');
+        expect(result.isSuccess, isTrue);
+        expect(result.data?.id, 'model-1');
+        expect(result.data?.name, 'Model 1');
       });
 
-      test('returns fallback AiModel when id not found', () {
+      test('returns modelNotFound failure when id not found', () {
         final models = [AiModel(id: 'model-1', name: 'Model 1', provider: 'P')];
         final service = ModelListingService(apiKey: 'key');
         final result = service.getModelById('unknown-model', models);
-        expect(result?.id, 'unknown-model');
-        expect(result?.name, 'unknown model');
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('unknown-model'));
+        expect(result.errorKind, ResultErrorKind.modelNotFound);
       });
 
       test('handles empty list', () {
         final service = ModelListingService(apiKey: 'key');
         final result = service.getModelById('model1', []);
-        expect(result, isNotNull);
-        expect(result!.id, equals('model1'));
+        expect(result.isFailure, isTrue);
+        expect(result.errorKind, ResultErrorKind.modelNotFound);
       });
 
       test('returns first match when duplicate ids', () {
@@ -313,7 +389,8 @@ void main() {
         ];
         final service = ModelListingService(apiKey: 'key');
         final result = service.getModelById('model1', models);
-        expect(result, isNotNull);
+        expect(result.isSuccess, isTrue);
+        expect(result.data?.provider, 'Provider A');
       });
     });
 
@@ -347,7 +424,7 @@ void main() {
         expect(result.data![1].provider, 'Ollama');
       });
 
-      test('returns empty list on Ollama API error', () async {
+      test('returns failure on Ollama API error', () async {
         final client = _FakeHttpClient();
         client.handler = (_) async => http.Response('Error', 500);
 
@@ -357,6 +434,21 @@ void main() {
           provider: LlmProvider.ollama,
         );
         final result = await service.fetchAvailableModels();
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('500'));
+      });
+
+      test('returns empty success for a verified-empty Ollama 200', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(jsonEncode({'models': []}), 200);
+
+        final service = ModelListingService(
+          apiKey: 'key',
+          httpClient: client,
+          provider: LlmProvider.ollama,
+        );
+        final result = await service.fetchAvailableModels();
+        expect(result.isSuccess, isTrue);
         expect(result.data, isEmpty);
       });
     });
@@ -391,7 +483,7 @@ void main() {
         expect(result.data![1].provider, 'OpenAI');
       });
 
-      test('returns empty list on OpenAI API error', () async {
+      test('returns failure on OpenAI API error', () async {
         final client = _FakeHttpClient();
         client.handler = (_) async => http.Response('Unauthorized', 401);
 
@@ -401,6 +493,22 @@ void main() {
           provider: LlmProvider.openAI,
         );
         final result = await service.fetchAvailableModels();
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('401'));
+        expect(result.errorKind, ResultErrorKind.auth);
+      });
+
+      test('returns empty success for a verified-empty OpenAI 200', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(jsonEncode({'data': []}), 200);
+
+        final service = ModelListingService(
+          apiKey: 'key',
+          httpClient: client,
+          provider: LlmProvider.openAI,
+        );
+        final result = await service.fetchAvailableModels();
+        expect(result.isSuccess, isTrue);
         expect(result.data, isEmpty);
       });
     });
