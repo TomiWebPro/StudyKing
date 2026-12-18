@@ -1553,6 +1553,13 @@ class ContentPipeline {
           chunks: chunks,
           modelId: generationModelId,
           questionParser: QuestionParser(),
+          // Caps inside the processor must count only questions this
+          // pipeline would actually persist (#1776).
+          questionValidator: (qData) => _isValidGeneratedQuestion(
+            qData,
+            validator: validator,
+            allowedTypes: allowedTypes,
+          ),
         );
 
       final seenTexts = <String>{};
@@ -1859,15 +1866,23 @@ class ContentPipeline {
       final response = result.data!;
 
       final parsed = _parseQuestionResponse(response);
-      // Single-chunk path: this chunk represents the whole source, so apply the
-      // per-chunk cap to prevent a dense page from flooding the bank in one
-      // call. Excess is logged for follow-up prep.
-      final clamped = parsed.take(ChunkedContentProcessor.maxQuestionsPerChunk).toList();
-      if (parsed.length > ChunkedContentProcessor.maxQuestionsPerChunk) {
+      // Validate before capping (#1776): invalid items must not consume
+      // the per-chunk cap. The cap then bounds valid questions only;
+      // overflow is dropped, not queued.
+      final valid = parsed
+          .where(
+            (qData) => _isValidGeneratedQuestion(
+              qData,
+              validator: validator,
+              allowedTypes: allowedTypes,
+            ),
+          )
+          .toList();
+      final clamped = valid.take(ChunkedContentProcessor.maxQuestionsPerChunk).toList();
+      if (valid.length > ChunkedContentProcessor.maxQuestionsPerChunk) {
         _logger.i(
-          'Clamping ${parsed.length} generated questions to per-chunk cap of '
-          '${ChunkedContentProcessor.maxQuestionsPerChunk}; overflow queued '
-          'for follow-up prep',
+          'Clamping ${valid.length} valid generated questions to per-chunk cap of '
+          '${ChunkedContentProcessor.maxQuestionsPerChunk}; overflow dropped',
         );
       }
       for (final qData in clamped) {

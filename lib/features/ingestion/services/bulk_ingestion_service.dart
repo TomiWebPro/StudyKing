@@ -361,9 +361,24 @@ class BulkIngestionService extends ChangeNotifier {
     final box = _box;
     if (box == null || !box.isOpen) return;
     try {
-      await box.clear();
-      for (final job in _jobs) {
+      // Snapshot before any await (#1771): enqueueBulk keeps adding to the
+      // live _jobs list while we write, and iterating it across awaits
+      // throws ConcurrentModificationError, aborting the save with the
+      // box already cleared. Write-first (no clear) also avoids an empty-
+      // box window: a crash mid-save leaves the previous rows intact.
+      // Jobs enqueued during this save are persisted by the chained save
+      // that enqueueBulk schedules via _persistJobs.
+      final snapshot = List<BulkIngestionJob>.of(_jobs);
+      final snapshotIds = snapshot.map((j) => j.id).toSet();
+      for (final job in snapshot) {
         await box.put(job.id, job.toPersistJson());
+      }
+      // Drop rows for jobs no longer in the snapshot (the old clear()
+      // semantics), after the new rows are safely written.
+      final staleKeys =
+          box.keys.where((key) => !snapshotIds.contains(key)).toList();
+      for (final key in staleKeys) {
+        await box.delete(key);
       }
     } catch (e) {
       _logger.w('Failed to persist bulk ingestion jobs to box', e);

@@ -543,6 +543,63 @@ void main() {
       expect(result.length, ChunkedContentProcessor.maxQuestionsPerSource);
     });
 
+    test('invalid items do not consume the per-chunk cap (#1776)', () async {
+      // 8 invalid (missing explanation) followed by 1 valid: the valid
+      // question must survive the cap instead of being dropped as #9.
+      final invalid = List.generate(
+        8,
+        (i) => jsonEncode({
+          'text': 'Invalid $i',
+          'type': 'singleChoice',
+          'correctAnswer': 'a',
+          'options': ['a', 'b'],
+        }),
+      );
+      final valid = jsonEncode({
+        'text': 'Valid survivor',
+        'type': 'singleChoice',
+        'correctAnswer': 'a',
+        'options': ['a', 'b'],
+        'explanation': 'because',
+      });
+      final processor = ChunkedContentProcessor(
+        llmService: FakeLlmService('[${[...invalid, valid].join(',')}]'),
+        localeName: 'en',
+        retryInitialDelay: Duration.zero,
+      );
+
+      final result = await processor.generateQuestionsFromChunks(
+        chunks: [SourceChunk(chunkIndex: 0, text: 'page')],
+        modelId: 'm',
+        questionParser: QuestionParser(),
+      );
+
+      expect(result.length, 1);
+      expect(result.single.questionData['text'], 'Valid survivor');
+    });
+
+    test('duplicates do not consume the per-source cap (#1776)', () async {
+      // Every chunk returns the same 8 valid questions; dedupe happens
+      // before the per-source cap, so the unique total stays 8.
+      final processor = ChunkedContentProcessor(
+        llmService: FakeLlmService(_questionBankJson(8)),
+        localeName: 'en',
+        retryInitialDelay: Duration.zero,
+      );
+      final chunks = List.generate(
+        7,
+        (i) => SourceChunk(chunkIndex: i, text: 'chunk $i'),
+      );
+
+      final result = await processor.generateQuestionsFromChunks(
+        chunks: chunks,
+        modelId: 'm',
+        questionParser: QuestionParser(),
+      );
+
+      expect(result.length, 8);
+    });
+
     test('does not clamp when the LLM returns within caps', () async {
       final processor = ChunkedContentProcessor(
         llmService: FakeLlmService(_questionBankJson(5)),
