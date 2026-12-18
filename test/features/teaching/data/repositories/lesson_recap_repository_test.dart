@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -191,6 +192,26 @@ void main() {
       final result = await repo.getBySession('sess-X');
       expect(result.isFailure, isTrue);
       expect(result.error, 'simulated getAll failure');
+    });
+
+    test('getBySession logs a warning instead of silently returning empty',
+        () async {
+      final logs = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      addTearDown(() => debugPrint = originalDebugPrint);
+
+      repo.failOnGetAll = true;
+      final result = await repo.getBySession('sess-X');
+
+      expect(result.isFailure, isTrue);
+      expect(
+        logs.any((line) => line.contains('Failed to load lesson recaps')),
+        isTrue,
+        reason: 'a read failure must be logged, not masked as empty: $logs',
+      );
     });
   });
 

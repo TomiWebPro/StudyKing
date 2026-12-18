@@ -1,9 +1,12 @@
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/teaching/data/models/lesson_recap_model.dart';
 
 class LessonRecapRepository extends Repository<LessonRecapModel> {
+  static final Logger _logger = const Logger('LessonRecapRepository');
+
   LessonRecapRepository() : super(boxName: HiveBoxNames.lessonRecaps);
 
   Future<void> init() async {
@@ -33,7 +36,8 @@ class LessonRecapRepository extends Repository<LessonRecapModel> {
   Future<Result<LessonRecapModel?>> getBySession(String sessionId) async {
     final allResult = await getAll();
     if (allResult.isFailure) {
-      return Result.failure(allResult.error);
+      _logger.w('Failed to load lesson recaps: ${allResult.error}');
+      return Result.failure(allResult.error ?? 'Failed to load lesson recaps');
     }
     final all = allResult.data ?? [];
     final matching = all.where((r) => r.sessionId == sessionId).toList()
@@ -44,7 +48,8 @@ class LessonRecapRepository extends Repository<LessonRecapModel> {
   Future<Result<LessonRecapModel?>> getByLesson(String lessonId) async {
     final allResult = await getAll();
     if (allResult.isFailure) {
-      return Result.failure(allResult.error);
+      _logger.w('Failed to load lesson recaps: ${allResult.error}');
+      return Result.failure(allResult.error ?? 'Failed to load lesson recaps');
     }
     final all = allResult.data ?? [];
     final matching = all.where((r) => r.lessonId == lessonId).toList()
@@ -56,7 +61,8 @@ class LessonRecapRepository extends Repository<LessonRecapModel> {
       String studentId) async {
     final allResult = await getAll();
     if (allResult.isFailure) {
-      return Result.failure(allResult.error);
+      _logger.w('Failed to load lesson recaps: ${allResult.error}');
+      return Result.failure(allResult.error ?? 'Failed to load lesson recaps');
     }
     final all = allResult.data ?? [];
     final matching = all.where((r) => r.studentId == studentId).toList()
@@ -67,7 +73,8 @@ class LessonRecapRepository extends Repository<LessonRecapModel> {
   Future<Result<void>> deleteForSession(String sessionId) async {
     final allResult = await getAll();
     if (allResult.isFailure) {
-      return Result.failure(allResult.error);
+      _logger.w('Failed to load lesson recaps: ${allResult.error}');
+      return Result.failure(allResult.error ?? 'Failed to load lesson recaps');
     }
     final all = allResult.data ?? [];
     final matching = all.where((r) => r.sessionId == sessionId).toList();
