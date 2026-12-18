@@ -147,13 +147,15 @@ class _FakeLlmService extends LlmService {
         );
 }
 
-/// Pipeline fake simulating an in-flight run that persists its in-memory
-/// source copy by id at the end of a stage unless it was cancelled. Used to
-/// prove the library's swipe-delete cancels the run first (#2602).
+/// Pipeline fake simulating in-flight runs that persist their in-memory
+/// source copy by id at the end of a stage unless that source's run was
+/// cancelled. Used to prove the library's swipe-delete cancels only the
+/// deleted source's run first (#2602, #484).
 class _MidRunPipeline extends ContentPipeline {
   final _FakeSourceRepo repo;
   final Completer<void> finishRun = Completer<void>();
-  bool cancelled = false;
+  final List<String> cancelledSourceIds = [];
+  final List<String> savedSourceIds = [];
   int cancelCalls = 0;
 
   _MidRunPipeline(this.repo)
@@ -167,15 +169,16 @@ class _MidRunPipeline extends ContentPipeline {
         );
 
   @override
-  void cancel() {
+  void cancelForSource(String sourceId) {
     cancelCalls++;
-    cancelled = true;
-    super.cancel();
+    cancelledSourceIds.add(sourceId);
+    super.cancelForSource(sourceId);
   }
 
   Future<void> runToNextStageSave(Source source) async {
     await finishRun.future;
-    if (cancelled) return;
+    if (cancelledSourceIds.contains(source.id)) return;
+    savedSourceIds.add(source.id);
     repo._sources.removeWhere((s) => s.id == source.id);
     repo._sources.add(source);
   }
@@ -448,11 +451,14 @@ void main() {
     });
 
     testWidgets(
-        'swipe delete cancels the in-flight pipeline so it cannot resurrect the source',
+        'swipe delete cancels only the deleted source\'s pipeline run',
         (tester) async {
       final sourceRepo = _FakeSourceRepo(List.of(mockSources));
       final pipeline = _MidRunPipeline(sourceRepo);
-      final run = pipeline.runToNextStageSave(mockSources.first);
+      // Two runs in flight: one owns the source being deleted, the other
+      // processes an unrelated source and must not be aborted (#484).
+      final deletedRun = pipeline.runToNextStageSave(mockSources[0]);
+      final unrelatedRun = pipeline.runToNextStageSave(mockSources[1]);
 
       await tester.pumpWidget(_buildWidget(
         sourceRepo: sourceRepo,
@@ -469,12 +475,17 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(pipeline.cancelCalls, 1);
+      expect(pipeline.cancelledSourceIds, ['src1']);
       expect(sourceRepo._sources.where((s) => s.id == 'src1'), isEmpty);
 
-      // The stage save the run would have performed must not resurrect it.
+      // The deleted source's stage save must not resurrect it, while the
+      // unrelated run for src2 still completes its save.
       pipeline.finishRun.complete();
-      await run;
+      await deletedRun;
+      await unrelatedRun;
       expect(sourceRepo._sources.where((s) => s.id == 'src1'), isEmpty);
+      expect(pipeline.savedSourceIds, isNot(contains('src1')));
+      expect(pipeline.savedSourceIds, contains('src2'));
     });
 
     testWidgets('undo does not clobber a source re-created after the delete',

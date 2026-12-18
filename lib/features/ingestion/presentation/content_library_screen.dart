@@ -301,12 +301,13 @@ class _ContentLibraryScreenState extends ConsumerState<ContentLibraryScreen> {
         }
       }
 
-      // Cancel any in-flight pipeline work (the shared singleton also backs
-      // bulk ingestion) so it cannot re-save this source by id after the
-      // delete and resurrect the deleted record (#2602). Mirrors the
-      // SourceDetailScreen delete flow.
+      // Cancel the in-flight pipeline run that owns this source (the shared
+      // singleton also backs bulk ingestion) so it cannot re-save this source
+      // by id after the delete and resurrect the deleted record (#2602).
+      // Scoped to this source's run: an unrelated run processing another
+      // source must keep going (#484). Mirrors the SourceDetailScreen flow.
       try {
-        ref.read(contentPipelineProvider).cancel();
+        ref.read(contentPipelineProvider).cancelForSource(source.id);
       } catch (e) {
         _logger.w(
             'Failed to cancel pipeline before deleting source ${source.id}', e);

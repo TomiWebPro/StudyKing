@@ -134,6 +134,12 @@ class ContentPipeline {
   /// behind [_activeRunToken] (#484).
   PipelineCancelToken? _latestRunToken;
 
+  /// Source id owned by each submitted run, keyed by its cancel token
+  /// (#2602). Lets a caller cancel exactly the run that owns a deleted
+  /// source instead of aborting unrelated ingestion work.
+  final Map<PipelineCancelToken, String> _runSourceIds =
+      <PipelineCancelToken, String>{};
+
   /// Tail of the run queue: completes when the currently executing
   /// [processFullPipeline] run has finished. New runs chain onto it, so at
   /// most one run executes at a time (#2334).
@@ -183,6 +189,20 @@ class ContentPipeline {
     token.cancel();
     if (identical(_activeRunToken, token)) {
       _chunkedProcessor.cancel();
+    }
+  }
+
+  /// Cancels exactly the run(s) that own [sourceId] (#2602).
+  ///
+  /// Used when a source is deleted: only the ingestion run that could
+  /// re-save it must stop, never a run processing another source.
+  void cancelForSource(String sourceId) {
+    final tokens = _runSourceIds.entries
+        .where((entry) => entry.value == sourceId)
+        .map((entry) => entry.key)
+        .toList();
+    for (final token in tokens) {
+      cancelRun(token);
     }
   }
 
@@ -401,6 +421,7 @@ class ContentPipeline {
       ).whenComplete(() {
         if (identical(_activeRunToken, runToken)) _activeRunToken = null;
         if (identical(_latestRunToken, runToken)) _latestRunToken = null;
+        _runSourceIds.remove(runToken);
       });
     });
   }
@@ -438,6 +459,9 @@ class ContentPipeline {
       return Result.failure(_l10n.pipelineErrorCancelled);
     }
     final sourceId = existingSourceId ?? IdGenerator.generate('src');
+    // Register the source this run owns before any await (#2602): a delete
+    // arriving mid-run must find and cancel exactly this token.
+    _runSourceIds[runToken] = sourceId;
     Source source;
     try {
       final contentHash = await _computeContentHash(content);

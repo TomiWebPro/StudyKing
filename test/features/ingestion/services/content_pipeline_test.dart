@@ -4119,6 +4119,66 @@ void main() {
       expect(extractor.calls, 1,
           reason: 'the cancelled queued run never reached extraction');
     });
+
+    test('cancelForSource cancels only the run that owns the deleted source',
+        () async {
+      final gate = Completer<void>();
+      final extractor = BlockingDocumentExtractor(gate);
+      final sourceRepo = FakeSourceRepository();
+      final pipeline = buildPipeline(
+        docExtractor: extractor,
+        chunked: FakeChunkedContentProcessor(
+          ClassificationResult(topicId: '', confidence: 0),
+        ),
+        sourceRepo: sourceRepo,
+        topicRepo: FakeTopicRepository([]),
+        webScraper: FakeWebScraper(
+          Result.success(ScrapedPage(
+            content: '',
+            metadata: const PageMetadata(),
+          )),
+        ),
+      );
+
+      final deletedRun = pipeline.processFullPipeline(
+        title: 'Deleted',
+        content: 'content one',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+      // The run announced the source it owns before extracting, so a
+      // delete can find it while the run is in flight (#2602).
+      final deletedSourceId = sourceRepo.lastCreatedId!;
+      expect(extractor.calls, 1);
+
+      final unrelatedRun = pipeline.processFullPipeline(
+        title: 'Unrelated',
+        content: 'content two',
+        type: SourceType.document,
+        studentId: 'stu',
+        classificationModelId: 'm',
+        summarizationModelId: 'm',
+        generationModelId: 'm',
+      );
+      await pumpEventQueue();
+
+      pipeline.cancelForSource(deletedSourceId);
+
+      gate.complete();
+      final deletedResult = await deletedRun;
+      final unrelatedResult = await unrelatedRun;
+
+      final cancelledMessage =
+          lookupAppLocalizations(const Locale('en')).pipelineErrorCancelled;
+      expect(deletedResult.isFailure, isTrue);
+      expect(deletedResult.error, cancelledMessage);
+      expect(unrelatedResult.isSuccess, isTrue,
+          reason: 'the unrelated run for another source must complete');
+    });
   });
 }
 
