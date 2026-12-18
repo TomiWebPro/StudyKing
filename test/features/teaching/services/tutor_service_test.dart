@@ -1420,14 +1420,14 @@ void main() {
             if (message != null) logs.add(message);
           };
           try {
-            final manager = await service.startLesson(
+            final manager = (await service.startLesson(
               studentId: 'student-1',
               subjectId: 'math',
               topicId: 'topic-1',
               topicTitle: 'Algebra',
               durationMinutes: 45,
               localeName: 'en',
-            );
+            )).data;
             return (logs: logs, manager: manager);
           } finally {
             debugPrint = originalDebugPrint;
