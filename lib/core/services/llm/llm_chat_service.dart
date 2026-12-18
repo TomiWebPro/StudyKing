@@ -466,28 +466,22 @@ class LlmService {
     Map<String, dynamic>? usage,
     String? finishReason,
   }) _parseSseChunk(String dataStr, String providerName) {
-    Map<String, dynamic> data;
+    Object? decoded;
     try {
-      final decoded = jsonDecode(dataStr);
-      if (decoded is! Map<String, dynamic>) {
-        throw const FormatException('chunk is not a JSON object');
-      }
-      data = decoded;
+      decoded = jsonDecode(dataStr);
     } catch (e) {
-      throw _ProviderHttpError(
-        502,
-        '$providerName sent a malformed stream chunk: $e',
-      );
+      _malformedChunk(providerName, 'sent a malformed stream chunk: $e');
     }
+    if (decoded is! Map<String, dynamic>) {
+      _malformedChunk(providerName, 'sent a non-object stream chunk');
+    }
+    final data = decoded;
 
     _throwIfStreamError(data, providerName);
 
     final usage = data['usage'];
     if (usage != null && usage is! Map<String, dynamic>) {
-      throw _ProviderHttpError(
-        502,
-        '$providerName sent a malformed usage payload',
-      );
+      _malformedChunk(providerName, 'sent a malformed usage payload');
     }
     final usageMap = usage as Map<String, dynamic>?;
 
@@ -495,18 +489,15 @@ class LlmService {
     if (choices == null) {
       // Usage-only event (stream_options.include_usage) - benign.
       if (usageMap == null) {
-        throw _ProviderHttpError(
-          502,
-          '$providerName sent a chunk with neither choices nor usage',
+        _malformedChunk(
+          providerName,
+          'sent a chunk with neither choices nor usage',
         );
       }
       return (content: '', usage: usageMap, finishReason: null);
     }
     if (choices is! List) {
-      throw _ProviderHttpError(
-        502,
-        '$providerName sent a malformed choices list',
-      );
+      _malformedChunk(providerName, 'sent a malformed choices list');
     }
     if (choices.isEmpty) {
       // Documented usage-only shape: empty choices + usage - benign.
@@ -514,10 +505,7 @@ class LlmService {
     }
     final choice = choices.first;
     if (choice is! Map<String, dynamic>) {
-      throw _ProviderHttpError(
-        502,
-        '$providerName sent a malformed choice',
-      );
+      _malformedChunk(providerName, 'sent a malformed choice');
     }
     final finishReason = choice['finish_reason'] as String?;
     final delta = choice['delta'];
@@ -526,10 +514,7 @@ class LlmService {
       return (content: '', usage: usageMap, finishReason: finishReason);
     }
     if (delta is! Map<String, dynamic>) {
-      throw _ProviderHttpError(
-        502,
-        '$providerName sent a malformed delta',
-      );
+      _malformedChunk(providerName, 'sent a malformed delta');
     }
     final content = delta['content'];
     if (content == null) {
@@ -537,12 +522,27 @@ class LlmService {
       return (content: '', usage: usageMap, finishReason: finishReason);
     }
     if (content is! String) {
-      throw _ProviderHttpError(
-        502,
-        '$providerName sent non-text content in a stream chunk',
-      );
+      _malformedChunk(providerName, 'sent non-text content in a stream chunk');
     }
     return (content: content, usage: usageMap, finishReason: finishReason);
+  }
+
+  /// Single failure constructor for malformed provider chunks: the 502
+  /// semantics live in one place instead of a throw at every validation step.
+  static Never _malformedChunk(String providerName, String detail) {
+    throw _ProviderHttpError(502, '$providerName $detail');
+  }
+
+  /// Truncated stream (#1136): fail retryably instead of recording success,
+  /// so the partial text is never cached as the answer.
+  static Never _throwTruncatedStream() {
+    throw const _ProviderHttpError(502, 'Stream ended before completion');
+  }
+
+  /// Image attachment failures fail the stream with the resolver's named
+  /// reason instead of sending a prompt that claims an unattached image.
+  static Never _throwImageFailure(String message) {
+    throw _ProviderHttpError(400, message);
   }
 
   /// Handles a provider-reported stream termination reason (#1410).
@@ -1505,14 +1505,16 @@ class LlmService {
     required String taskId,
   }) async {
     final uri = Uri.tryParse(imageDataUrl);
+    // Inline images are checked before URI parsing: some data URLs are not
+    // valid URIs but are still perfectly decodable base64 payloads.
+    if (imageDataUrl.startsWith('data:')) {
+      return _decodeInlineImage(imageDataUrl);
+    }
     if (uri == null) {
       return const _ImageRejected(
         _ImagePayloadError.invalidUrl,
         'not a parseable URL',
       );
-    }
-    if (uri.scheme == 'data') {
-      return _decodeInlineImage(imageDataUrl);
     }
     if (uri.scheme != 'https') {
       return _ImageRejected(
@@ -1614,7 +1616,10 @@ class LlmService {
           );
         }
         return _ImageResolved(
-          _ResolvedImagePayload(bytes: payload, mimeType: mimeType),
+          _ResolvedImagePayload(
+            base64Data: base64Encode(payload),
+            mimeType: mimeType,
+          ),
         );
       } on _LlmTaskCancelled {
         rethrow;
@@ -1671,30 +1676,15 @@ class LlmService {
         'payload exceeds the 10MB ceiling',
       );
     }
-    final Uint8List bytes;
-    try {
-      bytes = base64Decode(encoded);
-    } on FormatException catch (e) {
-      return _ImageRejected(
-        _ImagePayloadError.invalidUrl,
-        'invalid base64 payload: $e',
-      );
-    }
-    if (bytes.isEmpty) {
-      return const _ImageRejected(
-        _ImagePayloadError.invalidUrl,
-        'empty data URL payload',
-      );
-    }
-    final mimeType = _sniffImageMime(bytes) ?? declaredMime;
-    if (!_allowedImageMimeTypes.contains(mimeType)) {
+    if (!_allowedImageMimeTypes.contains(declaredMime)) {
       return _ImageRejected(
         _ImagePayloadError.unsupportedType,
-        'unsupported image type: ${mimeType.isEmpty ? 'unknown' : mimeType}',
+        'unsupported image type: '
+        '${declaredMime.isEmpty ? 'unknown' : declaredMime}',
       );
     }
     return _ImageResolved(
-      _ResolvedImagePayload(bytes: bytes, mimeType: mimeType),
+      _ResolvedImagePayload(base64Data: encoded, mimeType: declaredMime),
     );
   }
 
@@ -2082,7 +2072,7 @@ class LlmService {
         taskId: taskId,
       );
       if (imageResult.isFailure) {
-        throw _ProviderHttpError(400, imageResult.error!);
+        _throwImageFailure(imageResult.error!);
       }
       messages = _buildMessages(
         message: message,
@@ -2169,7 +2159,7 @@ class LlmService {
       if (!sawTerminator) {
         // Truncated stream (#1136): fail (retryable) instead of recording
         // success, so the partial text is never cached as the answer.
-        throw const _ProviderHttpError(502, 'Stream ended before completion');
+        _throwTruncatedStream();
       }
       // Provider-reported termination (#1410): content_filter fails the call,
       // length marks the answer truncated.
@@ -2415,7 +2405,7 @@ class LlmService {
         taskId: taskId,
       );
       if (imageResult.isFailure) {
-        throw _ProviderHttpError(400, imageResult.error!);
+        _throwImageFailure(imageResult.error!);
       }
       final resolvedImage = imageResult.data;
       if (resolvedImage != null) {
@@ -2504,7 +2494,7 @@ class LlmService {
       if (!sawTerminator) {
         // Truncated stream (#1136): fail (retryable) instead of recording
         // success, so the partial text is never cached as the answer.
-        throw const _ProviderHttpError(502, 'Stream ended before completion');
+        _throwTruncatedStream();
       }
       // Provider-reported termination (#1410): content_filter fails the call,
       // length marks the answer truncated.
@@ -2729,7 +2719,7 @@ class LlmService {
         taskId: taskId,
       );
       if (imageResult.isFailure) {
-        throw _ProviderHttpError(400, imageResult.error!);
+        _throwImageFailure(imageResult.error!);
       }
       messages = _buildMessages(
         message: message,
@@ -2816,7 +2806,7 @@ class LlmService {
       if (!sawTerminator) {
         // Truncated stream (#1136): fail (retryable) instead of recording
         // success, so the partial text is never cached as the answer.
-        throw const _ProviderHttpError(502, 'Stream ended before completion');
+        _throwTruncatedStream();
       }
       // Provider-reported termination (#1410): content_filter fails the call,
       // length marks the answer truncated.
@@ -2992,12 +2982,13 @@ class LlmService {
 /// `imageDataUrl` means (bytes + declared type, not a URL one provider may
 /// fetch later and another may not).
 class _ResolvedImagePayload {
-  const _ResolvedImagePayload({required this.bytes, required this.mimeType});
+  const _ResolvedImagePayload({
+    required this.base64Data,
+    required this.mimeType,
+  });
 
-  final Uint8List bytes;
+  final String base64Data;
   final String mimeType;
-
-  String get base64Data => base64Encode(bytes);
 
   String get dataUrl => 'data:$mimeType;base64,$base64Data';
 }
