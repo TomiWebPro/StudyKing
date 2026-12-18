@@ -103,8 +103,29 @@ class ReviewMistakesTool extends AgentTool {
       };
     }
 
-    final daysBack = AgentTool.intArg(args, 'daysBack') ?? 7;
-    final limit = AgentTool.intArg(args, 'limit') ?? 10;
+    // LLM-emitted numbers are untrusted (#2024/#2057): a negative limit
+    // makes take() throw RangeError and a huge limit dumps everything
+    // into the prompt, so clamp limit to the shared 1..50 cap. A
+    // negative daysBack must not silently widen to "all time" (only an
+    // explicit 0 means all time), so negatives fall back to the default
+    // 7-day window; valid values clamp to 0..365.
+    final rawDaysBack = AgentTool.intArg(args, 'daysBack');
+    final daysBack = (rawDaysBack == null || rawDaysBack < 0)
+        ? 7
+        : AgentTool.boundedIntArg(
+            args,
+            'daysBack',
+            fallback: 7,
+            min: 0,
+            max: 365,
+          );
+    final limit = AgentTool.boundedIntArg(
+      args,
+      'limit',
+      fallback: 10,
+      min: 1,
+      max: 50,
+    );
     final after =
         daysBack > 0 ? DateTime.now().subtract(Duration(days: daysBack)) : null;
 
@@ -123,18 +144,28 @@ class ReviewMistakesTool extends AgentTool {
       };
     }
 
-    final mistakes = (result.data ?? []).take(limit).toList();
+    final allMistakes = result.data ?? const <MistakeEntry>[];
+    final mistakes = allMistakes.take(limit).toList();
+    final hasMore = allMistakes.length > mistakes.length;
 
     return {
       'success': true,
       'subjectId': subjectId,
-      'totalFound': mistakes.length,
+      // totalFound is the pre-truncation count so the mentor can say how
+      // many mistakes actually exist; `returned`/`hasMore` make the
+      // truncation visible instead of silently hiding it (#1420).
+      'totalFound': allMistakes.length,
+      'returned': mistakes.length,
+      'hasMore': hasMore,
       'mistakes': mistakes
           .map((m) => _mistakeEntryToJson(m, studentId))
           .toList(),
-      'message': mistakes.isNotEmpty
-          ? 'Found ${mistakes.length} mistakes with explanations for $subjectId.'
-          : 'No recent mistakes found for $subjectId.',
+      'message': mistakes.isEmpty
+          ? 'No recent mistakes found for $subjectId.'
+          : hasMore
+              ? 'Showing ${mistakes.length} of ${allMistakes.length} mistakes '
+                  'with explanations for $subjectId.'
+              : 'Found ${mistakes.length} mistakes with explanations for $subjectId.',
     };
   }
 

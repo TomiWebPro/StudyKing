@@ -17,6 +17,8 @@ import 'package:studyking/core/data/models/question_model.dart';
 ///   - `text`: the varied question stem.
 ///   - `options`: a list of answer choices (empty list for non-choice types).
 ///   - `correctAnswer`: the answer that matches the varied stem.
+///   - `acceptableAnswers`: other forms of the answer that are equally correct.
+///   - `steps`: for step-based questions, the markscheme steps of the variant.
 ///   - `explanation`: a short worked explanation for the variant.
 String buildVariantGenerationPrompt({
   required Question source,
@@ -49,6 +51,21 @@ String buildVariantGenerationPrompt({
     '`correctAnswer` must be the exact expected answer (use the same units/form '
     'as the source).',
   );
+  buffer.writeln(
+    '- When the answer can be written in more than one equally correct way '
+    '(equivalent numbers, units, symbols, synonyms), list every valid form in '
+    '`acceptableAnswers`. Use an empty list when only `correctAnswer` is valid.',
+  );
+  buffer.writeln(
+    '- If the source question is step-based (`type: stepByStep`), return a '
+    '`steps` list for the variant: one entry per required step with '
+    '`stepNumber`, `requiredAnswer`, `points` and an optional `description`. '
+    'Keep every step the source required (adapted to the varied values) and '
+    'never return an empty `steps` list for a stepByStep variant.',
+  );
+  buffer.writeln(
+    '- For questions that are not step-based, `steps` must be an empty list.',
+  );
   buffer.writeln('- Keep each `explanation` concise but pedagogically correct.');
   buffer.writeln('- Return $count variants, no more and no fewer.');
   buffer.writeln();
@@ -64,6 +81,20 @@ String buildVariantGenerationPrompt({
   if (markschemeAnswer.isNotEmpty) {
     buffer.writeln('- original correct answer: $markschemeAnswer');
   }
+  if (source.markscheme?.acceptableAnswers.isNotEmpty == true) {
+    buffer.writeln(
+      '- original acceptable answers: ${source.markscheme!.acceptableAnswers.join(' | ')}',
+    );
+  }
+  if (source.markscheme?.steps.isNotEmpty == true) {
+    buffer.writeln('- original markscheme steps:');
+    for (final step in source.markscheme!.steps) {
+      buffer.writeln(
+        '  ${step.stepNumber}. ${step.requiredAnswer} '
+        '(${step.points} point(s))${step.description != null ? ' — ${step.description}' : ''}',
+      );
+    }
+  }
   if (source.explanation?.isNotEmpty == true) {
     buffer.writeln('- original explanation: ${source.explanation}');
   }
@@ -78,6 +109,10 @@ String buildVariantGenerationPrompt({
   buffer.writeln('    "text": "varied question stem",');
   buffer.writeln('    "options": ["choice A", "choice B", "choice C", "choice D"],');
   buffer.writeln('    "correctAnswer": "the correct choice or value",');
+  buffer.writeln('    "acceptableAnswers": ["other equally correct form"],');
+  buffer.writeln('    "steps": [');
+  buffer.writeln('      {"stepNumber": "1", "requiredAnswer": "first required step", "points": 1, "description": "why this step matters"}');
+  buffer.writeln('    ],');
   buffer.writeln('    "explanation": "short worked explanation"');
   buffer.writeln('  }');
   buffer.writeln(']');

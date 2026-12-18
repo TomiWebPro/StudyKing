@@ -430,13 +430,12 @@ void main() {
           questionId: 'q1',
           markscheme: 'Paris',
           correctAnswer: 'London',
-          options: ['A', 'B'],
           explanation: 'Capital of France',
         );
         expect(result.isSuccess, isTrue);
         final stored = await repository.getEvaluation('q1');
         expect(stored.data?.correctAnswer, 'Paris');
-        expect(stored.data?.acceptableAnswers, ['A', 'B']);
+        expect(stored.data?.acceptableAnswers, isEmpty);
         expect(stored.data?.explanation, 'Capital of France');
       });
 
@@ -685,12 +684,11 @@ void main() {
       final result = await repository.migrateFromLegacy(
         questionId: 'q-migrate',
         correctAnswer: 'Berlin',
-        options: ['Berlin', 'Paris', 'London'],
       );
       expect(result.isSuccess, isTrue);
       final stored = await repository.getEvaluation('q-migrate');
       expect(stored.data?.correctAnswer, 'Berlin');
-      expect(stored.data?.acceptableAnswers, ['Berlin', 'Paris', 'London']);
+      expect(stored.data?.acceptableAnswers, isEmpty);
     });
   });
 }

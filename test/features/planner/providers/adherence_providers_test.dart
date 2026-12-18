@@ -12,38 +12,59 @@ class _FakePlannerService extends PlannerService {
   PersonalLearningPlan? _plan;
   List<PlanAdherenceModel> _adherenceRecords = [];
   Map<String, int> _metrics = {};
+  final Map<String, PersonalLearningPlan?> _plansByStudent = {};
+  final Map<String, List<PlanAdherenceModel>> _recordsByStudent = {};
+  final Map<String, Map<String, int>> _metricsByStudent = {};
+  final List<String> requestedStudentIds = [];
   bool _throwOnAdherence = false;
   bool _failOnAdherence = false;
   bool _throwOnPlan = false;
+  bool _failOnPlan = false;
   bool _throwOnMetrics = false;
+  bool _failOnMetrics = false;
 
   _FakePlannerService() : super(fixedStudentId: 'test-student');
 
   void setPlan(PersonalLearningPlan p) => _plan = p;
+  void setPlanFor(String studentId, PersonalLearningPlan? p) =>
+      _plansByStudent[studentId] = p;
   void setAdherenceRecords(List<PlanAdherenceModel> records) => _adherenceRecords = records;
+  void setAdherenceRecordsFor(String studentId, List<PlanAdherenceModel> records) =>
+      _recordsByStudent[studentId] = records;
   void setMetrics(Map<String, int> m) => _metrics = m;
+  void setMetricsFor(String studentId, Map<String, int> m) =>
+      _metricsByStudent[studentId] = m;
   void setThrowOnAdherence() => _throwOnAdherence = true;
   void setFailOnAdherence() => _failOnAdherence = true;
   void setThrowOnPlan() => _throwOnPlan = true;
+  void setFailOnPlan() => _failOnPlan = true;
   void setThrowOnMetrics() => _throwOnMetrics = true;
+  void setFailOnMetrics() => _failOnMetrics = true;
 
   @override
-  Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
+  Future<Result<PersonalLearningPlan?>> loadExistingPlanFor(String studentId) async {
+    requestedStudentIds.add(studentId);
     if (_throwOnPlan) throw Exception('load plan error');
-    return Result.success(_plan);
+    if (_failOnPlan) return Result.failure('plan storage failed');
+    return Result.success(
+      _plansByStudent.containsKey(studentId) ? _plansByStudent[studentId] : _plan,
+    );
   }
 
   @override
-  Future<Result<List<PlanAdherenceModel>>> getAdherenceRecords() async {
+  Future<Result<List<PlanAdherenceModel>>> getAdherenceRecordsFor(String studentId) async {
+    requestedStudentIds.add(studentId);
     if (_throwOnAdherence) throw Exception('adherence error');
     if (_failOnAdherence) return Result.failure('adherence storage failed');
-    return Result.success(_adherenceRecords);
+    return Result.success(_recordsByStudent[studentId] ?? _adherenceRecords);
   }
 
   @override
-  Future<Result<Map<String, int>>> getAdherenceMetrics() async {
+  Future<Result<Map<String, int>>> getAdherenceMetricsFor(String studentId) async {
+    requestedStudentIds.add(studentId);
     if (_throwOnMetrics) throw Exception('metrics error');
-    return Result.success(_metrics);
+    if (_failOnMetrics) return Result.failure('metrics storage failed');
+    return Result.success(_metricsByStudent[studentId] ?? _metrics);
   }
 }
 
@@ -53,6 +74,34 @@ class _FixedClock implements Clock {
 
   @override
   DateTime now() => _now;
+}
+
+PersonalLearningPlan _planForToday({
+  required String studentId,
+  required int targetMinutes,
+  required int targetQuestions,
+}) {
+  final now = DateTime.now();
+  return PersonalLearningPlan(
+    studentId: studentId,
+    generatedAt: now,
+    dailyPlans: [
+      DailyPlan(
+        date: now, dayNumber: 1,
+        priorityTopics: [],
+        reviewQuestionIds: [], stretchGoalQuestionIds: [],
+        targetQuestions: targetQuestions, targetMinutes: targetMinutes,
+        focus: 'Study',
+      ),
+    ],
+    summary: PlanSummary(
+      totalQuestions: targetQuestions,
+      totalMinutes: targetMinutes,
+      newTopics: 1, reviewTopics: 0,
+      estimatedCoverage: 0.5, focusAreas: [],
+    ),
+    recommendations: [],
+  );
 }
 
 void main() {
@@ -96,6 +145,38 @@ void main() {
       expect(data.completedDays, 3);
       expect(data.lowAdherenceDays, 0);
       expect(data.averageAdherence, closeTo(0.693, 0.01));
+    });
+
+    test('family key selects whose adherence records are read', () async {
+      final now = DateTime.now().dateOnly;
+      final service = _FakePlannerService();
+      service.setAdherenceRecordsFor('student-a', [
+        PlanAdherenceModel(id: 'a1', studentId: 'student-a',
+            date: now, adherenceScore: 0.9),
+      ]);
+      service.setAdherenceRecordsFor('student-b', [
+        PlanAdherenceModel(id: 'b1', studentId: 'student-b',
+            date: now, adherenceScore: 0.2),
+        PlanAdherenceModel(id: 'b2', studentId: 'student-b',
+            date: now.subtract(const Duration(days: 1)), adherenceScore: 0.4),
+      ]);
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final a = await container.read(adherenceSummaryProvider('student-a').future);
+      final b = await container.read(adherenceSummaryProvider('student-b').future);
+
+      expect(a.totalDays, 1);
+      expect(a.averageAdherence, closeTo(0.9, 0.0001));
+      expect(b.totalDays, 2);
+      expect(b.averageAdherence, closeTo(0.3, 0.0001));
+      expect(service.requestedStudentIds,
+          containsAll(<String>['student-a', 'student-b']));
     });
 
     test('identifies low adherence days', () async {
@@ -508,7 +589,40 @@ void main() {
       expect(data.plannedQuestions, 0);
     });
 
-    test('handles exceptions gracefully', () async {
+    test('family key selects whose metrics and plan are read', () async {
+      final service = _FakePlannerService();
+      service.setMetricsFor('student-a', {
+        'actualMinutesToday': 30, 'actualQuestionsToday': 5,
+      });
+      service.setMetricsFor('student-b', {
+        'actualMinutesToday': 10, 'actualQuestionsToday': 2,
+      });
+      service.setPlanFor('student-a', _planForToday(
+          studentId: 'student-a', targetMinutes: 60, targetQuestions: 10));
+      service.setPlanFor('student-b', _planForToday(
+          studentId: 'student-b', targetMinutes: 20, targetQuestions: 4));
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final a = await container.read(todayAdherenceProvider('student-a').future);
+      final b = await container.read(todayAdherenceProvider('student-b').future);
+
+      expect(a.actualMinutes, 30);
+      expect(a.plannedMinutes, 60);
+      expect(a.progress, closeTo(0.5, 0.0001));
+      expect(b.actualMinutes, 10);
+      expect(b.plannedMinutes, 20);
+      expect(b.progress, closeTo(0.5, 0.0001));
+      expect(service.requestedStudentIds,
+          containsAll(<String>['student-a', 'student-b']));
+    });
+
+    test('surfaces a thrown read as an error, not zero activity', () async {
       final service = _FakePlannerService();
       service.setThrowOnMetrics();
 
@@ -519,9 +633,52 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      final data = await container.read(todayAdherenceProvider('test-student').future);
-      expect(data.actualMinutes, 0);
-      expect(data.actualQuestions, 0);
+      await expectLater(
+        container.read(todayAdherenceProvider('test-student').future),
+        throwsA(predicate((e) => e.toString().contains('metrics error'))),
+      );
+      final state = container.read(todayAdherenceProvider('test-student'));
+      expect(state.hasError, isTrue);
+      expect(state.valueOrNull, isNull);
+    });
+
+    test('surfaces a failed metrics Result as an error, not zero activity',
+        () async {
+      final service = _FakePlannerService();
+      service.setFailOnMetrics();
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await expectLater(
+        container.read(todayAdherenceProvider('test-student').future),
+        throwsA(predicate(
+          (e) => e.toString().contains('metrics storage failed'),
+        )),
+      );
+    });
+
+    test('surfaces a failed plan Result as an error, not "no plan"', () async {
+      final service = _FakePlannerService();
+      service.setFailOnPlan();
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await expectLater(
+        container.read(todayAdherenceProvider('test-student').future),
+        throwsA(predicate(
+          (e) => e.toString().contains('plan storage failed'),
+        )),
+      );
     });
   });
 }

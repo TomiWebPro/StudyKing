@@ -19,6 +19,7 @@ void main() {
   LessonBlock block({
     LessonBlockType type = LessonBlockType.text,
     String content = 'Sample lesson content',
+    String answerKey = '',
   }) {
     return LessonBlock(
       id: 'block-1',
@@ -26,6 +27,7 @@ void main() {
       lessonId: 'lesson-1',
       type: type,
       content: content,
+      answerKey: answerKey,
     );
   }
 
@@ -351,6 +353,49 @@ void main() {
       expect(find.text('Incorrect answer'), findsOneWidget);
     });
 
+    testWidgets('declared answer line is not rendered before submission but still grades correct',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(block: block(
+          type: LessonBlockType.quiz,
+          content: 'What is 2+2?\nanswer: 4',
+        )),
+      ));
+
+      // The declared answer must not spoil the question before submission.
+      expect(find.textContaining('answer: 4'), findsNothing);
+      expect(find.text('What is 2+2?'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), '4');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Correct'), findsOneWidget);
+      // The expected answer is revealed only after submission.
+      expect(find.text('The correct answer is: 4'), findsOneWidget);
+    });
+
+    testWidgets('inline declared answer is not rendered before submission',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(block: block(
+          type: LessonBlockType.quiz,
+          content: 'What is 2+2? answer: 4',
+        )),
+      ));
+
+      expect(find.textContaining('answer: 4'), findsNothing);
+      expect(find.text('What is 2+2?'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), '4');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Correct'), findsOneWidget);
+    });
+
     testWidgets('quiz fallback with answer in content but empty answerKey scores correct', (tester) async {
       await tester.pumpWidget(buildApp(
         LessonBlockCard(
@@ -387,6 +432,20 @@ void main() {
       expect(find.text('5'), findsOneWidget);
       expect(find.text('6'), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
+    });
+
+    testWidgets('legacy ? marker line is not rendered in multi-choice question',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(block: block(
+          type: LessonBlockType.quiz,
+          content: 'What is 2+2?\n?\n- 3\n- 4',
+        )),
+      ));
+
+      expect(find.text('?'), findsNothing);
+      expect(find.text('What is 2+2?'), findsOneWidget);
+      expect(find.byType(ChoiceChip), findsNWidgets(2));
     });
 
     testWidgets('renders choice chips without marker and strips option lines from question', (tester) async {
@@ -823,6 +882,94 @@ void main() {
       expect(find.text('Tail (25%)'), findsOneWidget);
       expect(find.text('pie title Parts'), findsNothing);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  // #2475: submitted answers must be reported to the parent so lesson study
+  // can reach the shared session/mastery recorder.
+  group('answer reporting', () {
+    testWidgets('quiz submit reports the graded correctness', (tester) async {
+      final reported = <bool?>[];
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(
+          block: block(
+            type: LessonBlockType.quiz,
+            content: 'Capital of France?\n- Paris\n- Rome',
+            answerKey: 'Paris',
+          ),
+          onAnswered: (_, isCorrect) => reported.add(isCorrect),
+        ),
+      ));
+
+      await tester.tap(find.text('Paris'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pump();
+
+      expect(reported, [true]);
+    });
+
+    testWidgets('wrong quiz answer reports false', (tester) async {
+      final reported = <bool?>[];
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(
+          block: block(
+            type: LessonBlockType.quiz,
+            content: 'Capital of France?\n- Paris\n- Rome',
+            answerKey: 'Paris',
+          ),
+          onAnswered: (_, isCorrect) => reported.add(isCorrect),
+        ),
+      ));
+
+      await tester.tap(find.text('Rome'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pump();
+
+      expect(reported, [false]);
+    });
+
+    testWidgets('exercise with an answer key reports graded correctness',
+        (tester) async {
+      final reported = <bool?>[];
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(
+          block: block(
+            type: LessonBlockType.exercise,
+            content: 'What is 6 x 7?',
+            answerKey: '42',
+          ),
+          onAnswered: (_, isCorrect) => reported.add(isCorrect),
+        ),
+      ));
+
+      await tester.enterText(find.byType(TextField), '42');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pump();
+
+      expect(reported, [true]);
+    });
+
+    testWidgets('ungraded exercise reports a null correctness', (tester) async {
+      final reported = <bool?>[];
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(
+          block: block(
+            type: LessonBlockType.exercise,
+            content: 'Explain your reasoning.',
+          ),
+          onAnswered: (_, isCorrect) => reported.add(isCorrect),
+        ),
+      ));
+
+      await tester.enterText(find.byType(TextField), 'Because it follows.');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pump();
+
+      expect(reported, [null]);
     });
   });
 }

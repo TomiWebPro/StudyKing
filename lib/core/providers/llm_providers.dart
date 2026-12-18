@@ -9,21 +9,60 @@ import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'dart:async' show unawaited;
+
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart'
     show studentIdValueProvider;
 
+// #2282: these services are handed out through synchronous providers
+// (many consumers watch them), so init cannot be awaited here. Instead
+// each service makes pre-init use safe: persistence chains await the
+// in-flight init, the box load merges rather than clobbering tasks /
+// records created in the init window, and an init failure is caught
+// and logged by the service (never an unhandled async error, never a
+// silent save skip). Await `ready` where an async boundary exists.
+
 final llmTaskManagerProvider = Provider<LlmTaskManager>((ref) {
   final manager = LlmTaskManager();
-  manager.init();
+  unawaited(manager.init());
   return manager;
 });
 
 final llmUsageMeterProvider = Provider<LlmUsageMeter>((ref) {
   final meter = LlmUsageMeter();
-  meter.init();
+  unawaited(meter.init());
+  ref.onDispose(meter.dispose);
   return meter;
 });
+
+/// Total-token revision of [llmUsageMeterProvider].
+///
+/// [LlmUsageMeter] is a [ChangeNotifier], but a plain
+/// `ref.watch(llmUsageMeterProvider)` only yields the (stable) meter
+/// instance, so watchers never rebuild when usage is recorded. This
+/// notifier subscribes to the meter and republishes its total token count
+/// as provider state: watching this provider in a widget rebuilds it on
+/// every recorded/cleared usage entry (#992). Because it watches the meter
+/// provider itself, an overridden meter instance drives it too.
+class LlmUsageRevisionNotifier extends Notifier<int> {
+  @override
+  int build() {
+    final meter = ref.watch(llmUsageMeterProvider);
+    void onUsageChanged() {
+      state = meter.getTotalTokens();
+    }
+
+    meter.addListener(onUsageChanged);
+    ref.onDispose(() => meter.removeListener(onUsageChanged));
+    return meter.getTotalTokens();
+  }
+}
+
+final llmUsageRevisionProvider =
+    NotifierProvider<LlmUsageRevisionNotifier, int>(
+  LlmUsageRevisionNotifier.new,
+);
 
 /// Exposes device/system load so the [IdleExecutor] can defer heavy
 /// off-period prep under CPU/battery pressure (Vision Next-Term §4.3).
@@ -36,7 +75,9 @@ final systemMonitorServiceProvider = Provider<SystemMonitorService>((ref) {
 
 final llmResponseCacheProvider = Provider<LlmResponseCache>((ref) {
   final cache = LlmResponseCache();
-  cache.init();
+  // See #2282 note above: writes made while init is in flight are
+  // deferred by the cache until the box is ready.
+  unawaited(cache.init());
   return cache;
 });
 
@@ -99,8 +140,8 @@ final llmServiceProvider = Provider<LlmService>((ref) {
       requestTimeout: Duration(seconds: requestTimeoutSeconds.clamp(30, 300).toInt()),
       backupProvider: backupProvider,
       backupCredential: backupApiKey,
-      backupBaseUrl: backupBaseUrl,
-      backupModel: backupModel,
+      backupBaseUrl: backupBaseUrl.isEmpty ? null : backupBaseUrl,
+      backupModel: backupModel.isEmpty ? null : backupModel,
     ),
     taskManager: taskManager,
     usageMeter: usageMeter,
