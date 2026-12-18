@@ -41,6 +41,26 @@ void main() {
       expect(result, equals('cached response'));
     });
 
+    test('never stores an empty response (#580)', () {
+      cache.set('model-a', 'system prompt', 'user message', '');
+      expect(cache.size, equals(0));
+      expect(cache.get('model-a', 'system prompt', 'user message'), isNull);
+    });
+
+    test('treats a pre-existing empty entry as a miss (#580)', () async {
+      final box = await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+      final key = cache.buildKey('model-a', 'system prompt', 'user message');
+      await box.put(key, {
+        'response': '',
+        'expiresAt':
+            DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch,
+        'createdAt': DateTime.now().millisecondsSinceEpoch,
+        'modelId': 'model-a',
+      });
+
+      expect(cache.get('model-a', 'system prompt', 'user message'), isNull);
+    });
+
     test('generates deterministic keys for same inputs', () {
       final key1 = cache.buildKey('model-a', 'system prompt', 'user message');
       final key2 = cache.buildKey('model-a', 'system prompt', 'user message');

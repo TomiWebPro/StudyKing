@@ -99,6 +99,33 @@ class _GatedStreamHttpClient extends http.BaseClient {
   }
 }
 
+/// Fake client whose send future is completed by the test, so a timeout can
+/// be observed while the underlying send is still in flight (#1411).
+class _DeferredSendHttpClient extends http.BaseClient {
+  final Completer<http.StreamedResponse> _send =
+      Completer<http.StreamedResponse>();
+  late final StreamController<List<int>> _controller =
+      StreamController<List<int>>(
+    onCancel: () {
+      responseCancelled = true;
+    },
+  );
+  bool responseCancelled = false;
+  int callCount = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    callCount++;
+    return _send.future;
+  }
+
+  void completeWithOpenStream() {
+    _send.complete(http.StreamedResponse(_controller.stream, 200));
+  }
+
+  Future<void> closeController() => _controller.close();
+}
+
 /// Task manager whose task prelude throws after the task was registered and
 /// marked running, reproducing the #1492 leak: without the prelude inside the
 /// try/finally, the task would stay `running` forever.
@@ -2301,6 +2328,459 @@ void main() {
           LlmTaskStatus.failed,
           LlmTaskStatus.failed,
         ]);
+      });
+    });
+
+    group('empty answer is not cached (#580)', () {
+      test('an empty provider answer is not replayed as a cache hit', () async {
+        final cache = LlmResponseCache();
+        await cache.init();
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+          jsonEncode({
+            'choices': [
+              {
+                'message': {'content': ''},
+              },
+            ],
+          }),
+          200,
+          headers: {'Content-Type': 'application/json'},
+        );
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openAI,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+          cache: cache,
+        );
+
+        final first = await service.chat(message: 'empty-580', modelId: 'm');
+        expect(first.isSuccess, isTrue);
+        expect(first.data, '');
+
+        final second = await service.chat(message: 'empty-580', modelId: 'm');
+        expect(second.isSuccess, isTrue);
+        expect(
+          client.callCount,
+          2,
+          reason: 'an empty answer must never be served from the cache',
+        );
+      });
+    });
+
+    group('finish reason handling (#1410)', () {
+      test('length finish reason marks the stream truncated and skips the cache',
+          () async {
+        final cache = LlmResponseCache();
+        await cache.init();
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+          'data: ${jsonEncode({
+                "choices": [
+                  {
+                    "delta": {"content": "Partial"},
+                    "finish_reason": "length",
+                  },
+                ],
+              })}\n'
+          'data: [DONE]\n',
+          200,
+        );
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+          cache: cache,
+        );
+
+        final events = await service
+            .chatStreamEvents(message: 'length-1410', modelId: 'm')
+            .toList();
+        final content =
+            events.whereType<LlmStreamContent>().map((e) => e.text).join();
+        final done = events.whereType<LlmStreamDone>().single;
+        expect(content, 'Partial');
+        expect(done.finishReason, 'length');
+        expect(done.reachedLengthLimit, isTrue);
+
+        // Truncated answers are never cached: a repeat reaches the provider.
+        await service
+            .chatStream(message: 'length-1410', modelId: 'm')
+            .toList();
+        expect(client.callCount, 2);
+
+        // The outcome is per stream: a later complete stream reports its own
+        // completion instead of clearing a shared flag.
+        client.handler = (_) async => http.Response(
+          'data: ${jsonEncode({
+                "choices": [
+                  {
+                    "delta": {"content": "Done"},
+                  },
+                ],
+              })}\n'
+          'data: [DONE]\n',
+          200,
+        );
+        final completeEvents = await service
+            .chatStreamEvents(message: 'complete-1410', modelId: 'm')
+            .toList();
+        final completeDone = completeEvents.whereType<LlmStreamDone>().single;
+        expect(completeDone.reachedLengthLimit, isFalse);
+      });
+
+      test(
+          'concurrent truncated and complete streams keep independent '
+          'outcomes and cache decisions', () async {
+        final cache = LlmResponseCache();
+        await cache.init();
+        final client = _FakeHttpClient();
+        final truncatedGate = Completer<void>();
+        final completeGate = Completer<void>();
+        client.handler = (request) async {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final messages = body['messages'] as List<dynamic>;
+          final userMessage =
+              (messages.last as Map<String, dynamic>)['content'] as String;
+          if (userMessage == 'race-truncated') {
+            await truncatedGate.future;
+            return http.Response(
+              'data: ${jsonEncode({
+                    "choices": [
+                      {
+                        "delta": {"content": "Cut"},
+                        "finish_reason": "length",
+                      },
+                    ],
+                  })}\n'
+              'data: [DONE]\n',
+              200,
+            );
+          }
+          await completeGate.future;
+          return http.Response(
+            'data: ${jsonEncode({
+                  "choices": [
+                    {
+                      "delta": {"content": "Full"},
+                    },
+                  ],
+                })}\n'
+            'data: [DONE]\n',
+            200,
+          );
+        };
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+          cache: cache,
+        );
+
+        // Both streams are in flight on the same shared service at once.
+        final truncatedFuture = service
+            .chatStreamEvents(message: 'race-truncated', modelId: 'm')
+            .toList();
+        final completeFuture = service
+            .chatStreamEvents(message: 'race-complete', modelId: 'm')
+            .toList();
+
+        // Complete the truncated stream first, then the complete one, so the
+        // second stream starts/finishes while the first's outcome is pending.
+        truncatedGate.complete();
+        final truncatedEvents = await truncatedFuture;
+        completeGate.complete();
+        final completeEvents = await completeFuture;
+
+        final truncatedDone =
+            truncatedEvents.whereType<LlmStreamDone>().single;
+        final completeDone = completeEvents.whereType<LlmStreamDone>().single;
+        expect(truncatedDone.reachedLengthLimit, isTrue);
+        expect(completeDone.reachedLengthLimit, isFalse);
+
+        // Each stream's cache decision follows its own outcome: the complete
+        // answer is cached...
+        final callsBefore = client.callCount;
+        await service
+            .chatStream(message: 'race-complete', modelId: 'm')
+            .toList();
+        expect(client.callCount, callsBefore,
+            reason: 'a complete answer must be cached');
+
+        // ...while the truncated answer is not: a repeat reaches the network.
+        await service
+            .chatStream(message: 'race-truncated', modelId: 'm')
+            .toList();
+        expect(client.callCount, callsBefore + 1,
+            reason: 'a truncated answer must never be cached');
+      });
+
+      test('content_filter finish reason fails the stream and skips the cache',
+          () async {
+        final cache = LlmResponseCache();
+        await cache.init();
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+          'data: ${jsonEncode({
+                "choices": [
+                  {
+                    "delta": {"content": "Blocked"},
+                    "finish_reason": "content_filter",
+                  },
+                ],
+              })}\n'
+          'data: [DONE]\n',
+          200,
+        );
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+          cache: cache,
+        );
+
+        await expectLater(
+          service.chatStreamEvents(message: 'filter-1410', modelId: 'm'),
+          emitsInOrder(<Object>[
+            isA<LlmStreamContent>()
+                .having((event) => event.text, 'text', 'Blocked'),
+            emitsError(isA<Exception>()),
+          ]),
+        );
+
+        // A filtered answer is a failure, never cached: repeat reaches network.
+        await expectLater(
+          service.chatStreamEvents(message: 'filter-1410', modelId: 'm'),
+          emitsInOrder(<Object>[
+            isA<LlmStreamContent>()
+                .having((event) => event.text, 'text', 'Blocked'),
+            emitsError(isA<Exception>()),
+          ]),
+        );
+        expect(client.callCount, 2);
+      });
+
+      test('Ollama done_reason length marks the stream truncated', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+          '${jsonEncode({
+                "message": {"content": "Cut"},
+                "done": true,
+                "done_reason": "length",
+                "prompt_eval_count": 3,
+                "eval_count": 2,
+              })}\n',
+          200,
+        );
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.ollama,
+            apiKey: '',
+          ),
+          httpClient: client,
+        );
+
+        final events = await service
+            .chatStreamEvents(message: 'Hi', modelId: 'llama3')
+            .toList();
+        expect(
+          events.whereType<LlmStreamContent>().map((e) => e.text).join(),
+          'Cut',
+        );
+        final done = events.whereType<LlmStreamDone>().single;
+        expect(done.finishReason, 'length');
+        expect(done.reachedLengthLimit, isTrue);
+      });
+    });
+
+    group('429 rate limit retry and failover (#1412)', () {
+      test('retries a 429 with backoff and then succeeds', () async {
+        final client = _FakeHttpClient();
+        var calls = 0;
+        client.handler = (_) async {
+          calls++;
+          if (calls <= 2) return http.Response('rate limited', 429);
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {'message': {'content': 'ok'}},
+              ],
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(
+            maxAttempts: 2,
+            initialDelay: Duration.zero,
+          ),
+        );
+
+        final result = await service.chat(message: 'Hi', modelId: 'm');
+        expect(result.isSuccess, isTrue);
+        expect(result.data, 'ok');
+        expect(calls, 3);
+      });
+
+      test('honours Retry-After instead of the exponential backoff', () async {
+        final client = _FakeHttpClient();
+        var calls = 0;
+        client.handler = (_) async {
+          calls++;
+          if (calls == 1) {
+            return http.Response(
+              'rate limited',
+              429,
+              headers: {'retry-after': '0'},
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {'message': {'content': 'ok'}},
+              ],
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(
+            maxAttempts: 1,
+            initialDelay: Duration(seconds: 30),
+          ),
+        );
+
+        final stopwatch = Stopwatch()..start();
+        final result = await service.chat(message: 'Hi', modelId: 'm');
+        stopwatch.stop();
+
+        expect(result.data, 'ok');
+        expect(calls, 2);
+        expect(
+          stopwatch.elapsed,
+          lessThan(const Duration(seconds: 10)),
+          reason: 'Retry-After: 0 must override the 30s exponential backoff',
+        );
+      });
+
+      test('fails over to the backup provider when 429 retries are exhausted',
+          () async {
+        final client = _FakeHttpClient();
+        var calls = 0;
+        client.handler = (_) async {
+          calls++;
+          if (calls == 1) return http.Response('rate limited', 429);
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {'message': {'content': 'backup ok'}},
+              ],
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+        final config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'primary-key',
+          backupProvider: LlmProvider.openAI,
+          backupApiKey: 'backup-key',
+          backupModel: 'gpt-4',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(maxAttempts: 0),
+        );
+
+        final result = await service.chat(message: 'Hi', modelId: 'primary');
+        expect(result.data, 'backup ok');
+        expect(calls, 2);
+      });
+
+      test('stream retries a 429 and then streams the answer', () async {
+        final client = _FakeHttpClient();
+        var calls = 0;
+        client.handler = (_) async {
+          calls++;
+          if (calls == 1) return http.Response('rate limited', 429);
+          return http.Response(
+            'data: {"choices":[{"delta":{"content":"Recovered"}}]}\n'
+            'data: [DONE]\n',
+            200,
+          );
+        };
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+          ),
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(
+            maxAttempts: 1,
+            initialDelay: Duration.zero,
+          ),
+        );
+
+        final chunks =
+            await service.chatStream(message: 'Hi', modelId: 'm').toList();
+        expect(chunks.join(), 'Recovered');
+        expect(calls, 2);
+      });
+    });
+
+    group('timed-out send is drained (#1411)', () {
+      test('a timed-out send has its late response stream cancelled',
+          () async {
+        final client = _DeferredSendHttpClient();
+        final service = LlmService(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'key',
+            requestTimeout: Duration(milliseconds: 100),
+          ),
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(maxAttempts: 0),
+        );
+
+        await expectLater(
+          service.chatStream(message: 'Hi', modelId: 'm'),
+          emitsError(isA<TimeoutException>()),
+        );
+        expect(client.responseCancelled, isFalse);
+
+        // The send completes only after the timeout: its stream must be
+        // drained/closed instead of being dropped unlistened.
+        client.completeWithOpenStream();
+        for (var i = 0; i < 200 && !client.responseCancelled; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(
+          client.responseCancelled,
+          isTrue,
+          reason: 'the late response stream must be drained/closed',
+        );
+        await client.closeController();
       });
     });
 
