@@ -5,6 +5,8 @@ import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/study_streak.dart';
+import 'package:studyking/core/utils/study_time.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 
@@ -114,9 +116,10 @@ class SessionRepository extends Repository<Session> {
   Future<Result<int>> getTotalStudyTimeForSubject(String subjectId) async {
     return Result.capture(() async {
       final all = box.values.toList();
+      final now = _clock.now();
       return all
           .where((s) => s.subjectId == subjectId)
-          .fold<int>(0, (sum, s) => sum + s.actualDurationMs);
+          .fold<int>(0, (sum, s) => sum + creditedStudyDurationMs(s, now));
     }, context: 'getTotalStudyTimeForSubject');
   }
 
@@ -232,19 +235,27 @@ class SessionRepository extends Repository<Session> {
   /// `subjectId`. Sessions without a `subjectId` are omitted from the map.
   /// This powers the per-subject study-time breakdown injected into the mentor
   /// context (Vision Next-Term §3.1, `scenario_multisubject_juggling.md`).
+  ///
+  /// Uses the same day bounds and [SessionRepository._durationMsOnDay] split as
+  /// [getTodayDurationMs], so the map is a true partition of the day's total:
+  /// a running session contributes its elapsed time and a midnight-spanning
+  /// session only the share inside today.
   Future<Result<Map<String, int>>> getTodayDurationBySubject(
       String studentId) async {
-    final todayResult = await getByDate(studentId, _clock.now());
-    return todayResult.map((sessions) {
-      final bySubject = <String, int>{};
-      for (final s in sessions) {
-        final subjectId = s.subjectId;
-        if (subjectId != null && subjectId.isNotEmpty) {
-          bySubject[subjectId] = (bySubject[subjectId] ?? 0) + s.actualDurationMs;
-        }
-      }
-      return bySubject;
-    });
+    final allResult = await getAll();
+    if (allResult.isFailure) return Result.failure(allResult.error);
+    final now = _clock.now();
+    final dayStart = now.dateOnly;
+    final dayEnd = DateTime(dayStart.year, dayStart.month, dayStart.day + 1);
+    final bySubject = <String, int>{};
+    for (final s in allResult.data!) {
+      if (s.studentId != studentId) continue;
+      final subjectId = s.subjectId;
+      if (subjectId == null || subjectId.isEmpty) continue;
+      bySubject[subjectId] = (bySubject[subjectId] ?? 0) +
+          _durationMsOnDay(s, dayStart, dayEnd, now);
+    }
+    return Result.success(bySubject);
   }
 
   Future<Result<bool>> hasSchedulingConflict({
@@ -311,15 +322,20 @@ class SessionRepository extends Repository<Session> {
   Future<Result<int>> getWeeklyDurationMs(
       {required String studentId, required SessionType? type}) async {
     return Result.capture(() async {
+      // Calendar week (Monday midnight to Monday midnight) from the canonical
+      // helpers: a rolling 7×24h window drifts by an hour across DST and
+      // disagrees with the digest/adherence week (#1148).
       final now = _clock.now();
-      final weekAgo = now.subtract(Timeouts.week);
+      final weekStart = startOfWeek(now);
+      final weekEnd = startOfNextWeek(now);
       final all = box.values.toList();
       return all
           .where((s) =>
               s.studentId == studentId &&
-              s.startTime.isAfter(weekAgo) &&
+              !s.startTime.isBefore(weekStart) &&
+              s.startTime.isBefore(weekEnd) &&
               (type == null || s.type == type))
-          .fold<int>(0, (sum, s) => sum + s.actualDurationMs);
+          .fold<int>(0, (sum, s) => sum + creditedStudyDurationMs(s, now));
     }, context: 'getWeeklyDurationMs');
   }
 
@@ -334,7 +350,8 @@ class SessionRepository extends Repository<Session> {
     final sessions = type == null
         ? sessionsResult.data!
         : sessionsResult.data!.where((s) => s.type == type).toList();
-    final totalMs = sessions.fold<int>(0, (sum, s) => sum + s.actualDurationMs);
+    final totalMs = sessions.fold<int>(
+        0, (sum, s) => sum + creditedStudyDurationMs(s, now));
     final completed = sessions.where((s) => s.completed).length;
     final plannedMinutes = sessions.fold<int>(0, (sum, s) =>
         sum + (s.plannedDurationMinutes ?? 0));
@@ -355,7 +372,9 @@ class SessionRepository extends Repository<Session> {
     final sessions = sessionsResult.data!
         .where((s) => s.studentId == studentId)
         .toList();
-    final totalMs = sessions.fold<int>(0, (sum, s) => sum + s.actualDurationMs);
+    final now = _clock.now();
+    final totalMs = sessions.fold<int>(
+        0, (sum, s) => sum + creditedStudyDurationMs(s, now));
     final totalQuestions = sessions.fold<int>(0, (sum, s) => sum + s.questionsAnswered);
     final totalCorrect = sessions.fold<int>(0, (sum, s) => sum + s.correctAnswers);
     return Result.success({
@@ -388,32 +407,26 @@ class SessionRepository extends Repository<Session> {
     }, context: 'clearAll');
   }
 
+  /// The student's current study streak in days.
+  ///
+  /// A failed session read is propagated as [Result.failure], never
+  /// reported as a plausible "0-day streak" success
+  /// (architect-marker: failure-as-empty): consumers must show an
+  /// error/unknown state instead of telling the student their streak
+  /// is zero.
   Future<Result<int>> getConsecutiveStudyDays() async {
-    return Result.capture(() async {
-      final allResult = await getAll();
-      if (allResult.isFailure) return 0;
-      final all = allResult.data!;
-      if (all.isEmpty) return 0;
-      final studyDays = all.where((s) =>
-        s.completed || s.actualDurationMs > 0
-      ).map((s) =>
-        s.startTime.dateOnly
-      ).toSet().toList()..sort((a, b) => b.compareTo(a));
-      int consecutive = 0;
-      final now = _clock.now();
-      final today = now.dateOnly;
-      for (var i = 0; i < studyDays.length; i++) {
-        // Calendar-day step: `Duration(days: i)` is an absolute 24h×i
-        // span, which lands on 23:00/01:00 across a DST transition and
-        // can never equal the calendar midnights stored in studyDays.
-        final expected = DateTime(today.year, today.month, today.day - i);
-        if (studyDays[i] == expected) {
-          consecutive++;
-        } else {
-          break;
-        }
-      }
-      return consecutive;
-    }, context: 'getConsecutiveStudyDays');
+    final allResult = await getAll();
+    if (allResult.isFailure) {
+      return Result.failure(allResult.error ?? 'Session read failed');
+    }
+    // Canonical streak semantics (#351): today-or-yesterday anchor
+    // and real-study qualifying days live in study_streak.dart;
+    // cancelled / zero-duration sessions do not qualify.
+    return Result.success(
+      currentStreakLength(
+        qualifyingStudyDays(allResult.data!),
+        _clock.now(),
+      ),
+    );
   }
 }

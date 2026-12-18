@@ -81,5 +81,39 @@ void main() {
       expect(identical(serviceA, serviceB), isTrue);
       expect(serviceA, isA<InstrumentationService>());
     });
+
+    test('voiceServiceProvider disposes its service on container teardown (#2019)', () async {
+      final container = ProviderContainer();
+      final service = container.read(voiceServiceProvider);
+      var streamClosed = false;
+      final subscription = service.listeningState.listen(
+        (_) {},
+        onDone: () => streamClosed = true,
+      );
+
+      container.dispose();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(streamClosed, isTrue,
+          reason: 'container teardown must close the service StreamControllers');
+      await subscription.cancel();
+    });
+
+    test('handwritingRecognitionServiceProvider disposes its service on container teardown (#2019)', () async {
+      final container = ProviderContainer();
+      final service = container.read(handwritingRecognitionServiceProvider);
+      var streamClosed = false;
+      final subscription = service.recognizedText.listen(
+        (_) {},
+        onDone: () => streamClosed = true,
+      );
+
+      container.dispose();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(streamClosed, isTrue,
+          reason: 'container teardown must close the service StreamControllers');
+      await subscription.cancel();
+    });
   });
 }
