@@ -15,7 +15,9 @@ import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/widgets/metric_card.dart';
 import 'package:studyking/core/widgets/shimmer_widget.dart';
-import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart' show SyllabusGoal;
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart' show SyllabusGoal, PersonalLearningPlan;
+import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider;
+import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/collapsible_card.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/daily_activity_heatmap.dart';
@@ -325,6 +327,29 @@ class _FakeDashboardSubjectRepo extends SubjectRepository {
   Future<Result<List<Subject>>> getAll() async => Result.success([]);
 }
 
+/// PlannerService stub so dashboard providers that resolve the active
+/// plan / adherence summary never open real Hive boxes under fake-async
+/// widget tests (pumpAndSettle would never complete).
+class _FakePlannerService extends PlannerService {
+  _FakePlannerService() : super(fixedStudentId: 'student-1');
+
+  @override
+  Future<Result<PersonalLearningPlan?>> loadExistingPlan() async =>
+      Result.success(null);
+
+  @override
+  Future<Result<List<PlanAdherenceModel>>> getAdherenceRecords() async =>
+      Result.success(const []);
+
+  @override
+  Future<Result<List<Session>>> getScheduledLessons() async =>
+      Result.success(const []);
+
+  @override
+  Future<Result<List<Session>>> getMissedLessons() async =>
+      Result.success(const []);
+}
+
 /// In-memory settings store so [SettingsController] never opens the real
 /// Hive-backed repository in a widget test.
 class _FakeDashboardSettingsRepo extends SettingsRepository {
@@ -413,6 +438,7 @@ Widget _buildTestApp(
       dashboardInitProvider.overrideWith(
         (ref) => dashboardReady ?? Future.value(),
       ),
+      plannerServiceProvider.overrideWithValue(_FakePlannerService()),
       if (checklist != null)
         dashboardChecklistProgressProvider('student-1').overrideWith(
           (ref) => checklist,
@@ -475,6 +501,7 @@ Widget _buildTestAppWithRoutes(
         (ref) => SettingsController(_FakeDashboardSettingsRepo()),
       ),
       dashboardInitProvider.overrideWith((ref) => Future.value()),
+      plannerServiceProvider.overrideWithValue(_FakePlannerService()),
       ..._optionalCardOverrides(),
       sessionRepositoryProvider.overrideWithValue(FakeSessionRepository()),
       if (masteryService != null)

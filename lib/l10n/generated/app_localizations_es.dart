@@ -1744,6 +1744,12 @@ class AppLocalizationsEs extends AppLocalizations {
   String get thisWeek => 'Esta semana';
 
   @override
+  String get lowAdherenceDays => 'Días bajos';
+
+  @override
+  String get adherenceWeeklyTrend => 'Tendencia de 7 días';
+
+  @override
   String get totalTopics => 'Temas totales';
 
   @override

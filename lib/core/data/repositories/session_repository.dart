@@ -70,10 +70,19 @@ class SessionRepository extends Repository<Session> {
   }
 
   Future<Result<List<Session>>> getByStudent(String studentId) async {
-    return Result.capture(() async {
-      final all = box.values.toList();
-      return all.where((s) => s.studentId == studentId).toList();
-    }, context: 'getByStudent');
+    // Implemented on top of the virtual [getAll] (sorted newest-first)
+    // so hand-written fakes that only override `getAll` keep serving
+    // student-scoped reads honestly instead of hitting an unopened box.
+    // The real [getAll] captures box errors into a failure Result, and
+    // a throwing override propagates to the caller's catch — matching
+    // the previous direct-`getAll` callers' failure semantics.
+    final allResult = await getAll();
+    if (allResult.isFailure) return allResult;
+    return Result.success(
+      (allResult.data ?? const <Session>[])
+          .where((s) => s.studentId == studentId)
+          .toList(),
+    );
   }
 
   /// Subject-scoped: a subject id belongs to exactly one profile's subject,
