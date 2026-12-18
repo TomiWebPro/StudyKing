@@ -186,26 +186,57 @@ class LlmJson {
     return trimmed;
   }
 
-  /// Finds the outermost JSON span inside prose, e.g.
-  /// `Here you go: [{"front": "Q"}] Enjoy!`.
+  /// Finds the first balanced JSON value (object or array) inside prose,
+  /// e.g. `Here you go: [{"front": "Q"}] Enjoy!`.
+  ///
+  /// Each opening bracket is scanned to its matching closer with nesting
+  /// tracked on a stack while string literals and escapes are respected, so
+  /// a bracket inside a string or in trailing prose (`option [B] is ...`)
+  /// never truncates the payload. A candidate that does not decode is
+  /// abandoned and the scan continues after its opening bracket.
   static String? _extractJsonSpan(String text) {
-    final objectStart = text.indexOf('{');
-    final arrayStart = text.indexOf('[');
-    if (objectStart < 0 && arrayStart < 0) return null;
-
-    final int start;
-    if (objectStart < 0) {
-      start = arrayStart;
-    } else if (arrayStart < 0) {
-      start = objectStart;
-    } else {
-      start = objectStart < arrayStart ? objectStart : arrayStart;
+    for (var start = 0; start < text.length; start++) {
+      final ch = text[start];
+      if (ch != '{' && ch != '[') continue;
+      final end = _balancedEnd(text, start);
+      if (end == null) continue;
+      final candidate = text.substring(start, end + 1);
+      if (_tryDecode(candidate).ok) return candidate;
     }
+    return null;
+  }
 
-    final closer = text[start] == '{' ? '}' : ']';
-    final end = text.lastIndexOf(closer);
-    if (end <= start) return null;
-    return text.substring(start, end + 1);
+  /// Index of the closer matching the `{`/`[` at [start], or null when the
+  /// value never closes or a closer mismatches the open stack.
+  static int? _balancedEnd(String text, int start) {
+    final closers = <String>[];
+    var inString = false;
+    var escaped = false;
+    for (var i = start; i < text.length; i++) {
+      final ch = text[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch == '\\') {
+          escaped = true;
+        } else if (ch == '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch == '"') {
+        inString = true;
+      } else if (ch == '{') {
+        closers.add('}');
+      } else if (ch == '[') {
+        closers.add(']');
+      } else if (ch == '}' || ch == ']') {
+        if (closers.isEmpty || closers.last != ch) return null;
+        closers.removeLast();
+        if (closers.isEmpty) return i;
+      }
+    }
+    return null;
   }
 
   static Object? _unwrapStringified(Object? value) {

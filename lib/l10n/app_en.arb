@@ -3901,6 +3901,10 @@
       }
     }
   },
+  "markschemeSteps": "Marking steps",
+  "@markschemeSteps": {
+    "description": "Expandable header for the detailed markscheme steps in answer feedback"
+  },
   "allStepsFormat": "All {count} steps identified correctly!",
   "@allStepsFormat": {
     "description": "Feedback when all required steps are identified",
