@@ -2,6 +2,7 @@ import '../../../core/errors/result.dart';
 import '../../../core/data/database_service.dart';
 import '../../../core/data/models/session_model.dart';
 import '../../../core/data/models/topic_model.dart';
+import '../../../core/utils/study_time.dart';
 
 class SessionQueryService {
   final DatabaseService _database;
@@ -65,30 +66,14 @@ class SessionQueryService {
     final lessonsResult = await getLessonsForStudent(studentId);
     if (lessonsResult.isFailure) return Result.failure(lessonsResult.error);
     final lessons = lessonsResult.data!;
-    final totalMs = lessons.fold<int>(0, (sum, s) {
-      // Canonical study-time rule (#2562 architect-marker:
-      // canonical-study-time, folding in #2241): a recorded duration wins;
-      // a cancelled session with none (e.g. a dismissed never-started
-      // lesson) credits 0 even though it now carries an endTime; an ended
-      // legacy session credits its span; a running session credits only
-      // elapsed time. A not-yet-started planned lesson credits 0 — its
-      // planned minutes are never studied time.
-      final int durationMs;
-      if (s.actualDurationMs > 0) {
-        durationMs = s.actualDurationMs;
-      } else if (s.status == SessionStatus.cancelled) {
-        durationMs = 0;
-      } else if (s.endTime != null) {
-        final spanMs = s.endTime!.difference(s.startTime).inMilliseconds;
-        durationMs = spanMs < 0 ? 0 : spanMs;
-      } else if (s.status == SessionStatus.inProgress) {
-        final elapsedMs = DateTime.now().difference(s.startTime).inMilliseconds;
-        durationMs = elapsedMs < 0 ? 0 : elapsedMs;
-      } else {
-        durationMs = 0;
-      }
-      return sum + durationMs;
-    });
+    // Canonical study-time rule (#2562 architect-marker:
+    // canonical-study-time, folding in #2241): see
+    // [creditedStudyDurationMs]. A dismissed never-started lesson credits
+    // 0, a running session only its capped elapsed time, and planned
+    // minutes are never studied minutes.
+    final now = DateTime.now();
+    final totalMs = lessons.fold<int>(
+        0, (sum, s) => sum + creditedStudyDurationMs(s, now));
     return Result.success(totalMs ~/ Duration.millisecondsPerMinute);
   }
 

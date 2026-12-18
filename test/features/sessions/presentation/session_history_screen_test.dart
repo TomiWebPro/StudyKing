@@ -1265,11 +1265,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Not completed'), findsOneWidget);
-      expect(find.widgetWithText(TextButton, 'Dismiss All Missed'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Dismiss session'), findsOneWidget);
 
-      await tester.tap(find.widgetWithText(TextButton, 'Dismiss All Missed'));
+      await tester.tap(find.widgetWithText(TextButton, 'Dismiss session'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ElevatedButton, 'Cancel'));
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Dismiss'));
       await tester.pumpAndSettle();
 
       final dismissed = repo.sessions.singleWhere((s) => s.id == 'missed1');
@@ -1302,11 +1302,11 @@ void main() {
       await tester.pumpWidget(_buildTestApp(repo));
       await tester.pumpAndSettle();
 
-      expect(find.widgetWithText(TextButton, 'Dismiss All Missed'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Dismiss session'), findsOneWidget);
 
-      await tester.tap(find.widgetWithText(TextButton, 'Dismiss All Missed'));
+      await tester.tap(find.widgetWithText(TextButton, 'Dismiss session'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ElevatedButton, 'Cancel'));
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Dismiss'));
       await tester.pumpAndSettle();
 
       final dismissed = repo.sessions.singleWhere((s) => s.id == 'abandoned1');

@@ -1337,4 +1337,112 @@ void main() {
       expect(result.data, 1);
     });
   });
+
+  // #2562 (architect-marker: canonical-study-time): the duration folds must
+  // credit exactly [creditedStudyDurationMs], not the raw actualDurationMs.
+  group('SessionRepository credited study-time folds (Hive-backed)', () {
+    late SessionRepository repository;
+    final now = DateTime(2026, 12, 18, 12, 0);
+
+    setUpAll(() {
+      if (!Hive.isAdapterRegistered(SessionAdapter().typeId)) {
+        Hive.registerAdapter(SessionAdapter());
+      }
+    });
+
+    setUp(() async {
+      final dir = await Directory.systemTemp.createTemp('session_repo_credit_test_');
+      Hive.init(dir.path);
+      repository = SessionRepository(clock: _FakeClock(now));
+      await repository.init();
+    });
+
+    tearDown(() async {
+      await repository.box.close();
+      await Hive.deleteBoxFromDisk(HiveBoxNames.sessionsTyped);
+    });
+
+    Future<void> seedMixedMathSessions() async {
+      // Recorded duration: the measured value wins over the 1h span.
+      await repository.save('recorded', createSession(
+        id: 'recorded', subjectId: 'math',
+        startTime: now.subtract(const Duration(hours: 1)),
+        endTime: now,
+        actualDurationMs: 5000,
+        completed: true,
+      ));
+      // Legacy ended row: no recorded duration, credits its span.
+      await repository.save('legacy-ended', createSession(
+        id: 'legacy-ended', subjectId: 'math',
+        startTime: now.subtract(const Duration(minutes: 20)),
+        endTime: now,
+        status: SessionStatus.completed,
+      ));
+      // Running row: credits capped elapsed time.
+      await repository.save('running', createSession(
+        id: 'running', subjectId: 'math',
+        startTime: now.subtract(const Duration(minutes: 10)),
+        status: SessionStatus.inProgress,
+        plannedDurationMinutes: 180,
+      ));
+      // Dismissed missed lesson: cancelled + endTime must credit nothing.
+      await repository.save('dismissed-missed', createSession(
+        id: 'dismissed-missed', subjectId: 'math',
+        startTime: now.subtract(const Duration(days: 1)),
+        endTime: now,
+        status: SessionStatus.cancelled,
+        plannedDurationMinutes: 45,
+      ));
+      // Booked lesson: planned minutes are never studied minutes.
+      await repository.save('future-planned', createSession(
+        id: 'future-planned', subjectId: 'math',
+        startTime: now.add(const Duration(days: 1)),
+        plannedDurationMinutes: 30,
+      ));
+      // Another subject must not leak into the subject fold.
+      await repository.save('science', createSession(
+        id: 'science', subjectId: 'science',
+        startTime: now.subtract(const Duration(hours: 1)),
+        actualDurationMs: 9999,
+        completed: true,
+      ));
+    }
+
+    test('getTotalStudyTimeForSubject credits canonical durations only',
+        () async {
+      await seedMixedMathSessions();
+
+      final result = await repository.getTotalStudyTimeForSubject('math');
+      expect(result.isSuccess, isTrue);
+      expect(
+        result.data,
+        5000 +
+            const Duration(minutes: 20).inMilliseconds +
+            const Duration(minutes: 10).inMilliseconds,
+      );
+    });
+
+    test('getSubjectStats credits canonical durations', () async {
+      await repository.save('scored', createSession(
+        id: 'scored', subjectId: 'math',
+        startTime: now.subtract(const Duration(hours: 2)),
+        actualDurationMs: 5000,
+        completed: true,
+        questionsAnswered: 10,
+        correctAnswers: 7,
+      ));
+      // Dismissed missed lesson: its endTime span is not study time.
+      await repository.save('dismissed-missed', createSession(
+        id: 'dismissed-missed', subjectId: 'math',
+        startTime: now.subtract(const Duration(days: 1)),
+        endTime: now,
+        status: SessionStatus.cancelled,
+      ));
+
+      final result = await repository.getSubjectStats('stu1', 'math');
+      expect(result.isSuccess, isTrue);
+      expect(result.data!['totalDurationMs'], 5000);
+      expect(result.data!['avgScore'], 70.0);
+    });
+  });
 }
