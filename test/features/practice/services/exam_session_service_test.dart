@@ -2,11 +2,13 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/practice/services/exam_session_service.dart';
+import 'package:studyking/features/sessions/data/adapters/session_adapter.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import '../../../helpers/fakes.dart';
@@ -90,6 +92,7 @@ void main() {
   setUpAll(() {
     hivePath = Directory.systemTemp.createTempSync('exam_service_test_').path;
     Hive.init(hivePath);
+    Hive.registerAdapter(SessionAdapter());
   });
 
   tearDownAll(() async {
@@ -815,21 +818,34 @@ void main() {
   });
 
   group('ExamSessionService.getSavedExamResults', () {
-    test('returns success with list (empty when no data)', () async {
-      final box = await Hive.openBox('exam_results');
+    late FakeStudentIdService studentIdService;
+
+    setUp(() {
+      studentIdService = FakeStudentIdService();
+    });
+
+    Future<Box<dynamic>> freshExamResultsBox() async {
+      final box = await Hive.openBox<dynamic>('exam_results');
       await box.clear();
-      final result = await ExamSessionService.getSavedExamResults();
+      return box;
+    }
+
+    test('returns success with list (empty when no data)', () async {
+      await freshExamResultsBox();
+      final result = await ExamSessionService.getSavedExamResults(
+        studentIdService: studentIdService,
+      );
       expect(result.isSuccess, isTrue);
       expect(result.data, isA<List<Map<String, dynamic>>>());
       expect(result.data, isEmpty);
-      await box.clear();
     });
 
     test('returns failure when Hive box contains corrupted data', () async {
-      final box = await Hive.openBox('exam_results');
-      await box.clear();
+      final box = await freshExamResultsBox();
       await box.put('corrupt', 'not_a_map');
-      final result = await ExamSessionService.getSavedExamResults();
+      final result = await ExamSessionService.getSavedExamResults(
+        studentIdService: studentIdService,
+      );
       expect(result.isFailure, isTrue);
       expect(result.error, isNotNull);
       expect(result.data, isNull);
@@ -837,16 +853,211 @@ void main() {
     });
 
     test('failure Result is distinguishable from empty success (not [] )', () async {
-      final box = await Hive.openBox('exam_results');
-      await box.clear();
+      final box = await freshExamResultsBox();
       await box.put('bad', 12345);
-      final failureResult = await ExamSessionService.getSavedExamResults();
+      final failureResult = await ExamSessionService.getSavedExamResults(
+        studentIdService: studentIdService,
+      );
       expect(failureResult.isFailure, isTrue);
       final successEmpty = Result.success(<Map<String, dynamic>>[]);
       expect(successEmpty.isSuccess, isTrue);
       expect(failureResult.isSuccess, isFalse);
       expect(successEmpty.isFailure, isFalse);
       await box.clear();
+    });
+
+    test('returns failure when the student id is unavailable', () async {
+      final result = await ExamSessionService.getSavedExamResults(
+        studentIdService: _UnavailableStudentIdService(),
+      );
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+    });
+
+    test('saved exam results are readable after reopening the Hive box', () async {
+      // Earlier tests may have opened the box through HiveInitializer (with
+      // the app cipher); start from a clean plaintext box so the round-trip
+      // exercises exactly the restart deserialisation.
+      if (Hive.isBoxOpen('exam_results')) {
+        await Hive.box('exam_results').close();
+      }
+      await Hive.deleteBoxFromDisk('exam_results');
+      var box = await Hive.openBox<dynamic>('exam_results');
+      await box.put('exam_old', {
+        'id': 'exam_old',
+        'studentId': 'test-student',
+        'result': {'startTime': '2026-06-01T10:00:00.000', 'accuracy': 50.0},
+      });
+      await box.put('exam_new', {
+        'id': 'exam_new',
+        'studentId': 'test-student',
+        'result': {'startTime': '2026-07-01T10:00:00.000', 'accuracy': 80.0},
+      });
+      await box.put('exam_other_student', {
+        'id': 'exam_other_student',
+        'studentId': 'another-student',
+        'result': {'startTime': '2026-08-01T10:00:00.000', 'accuracy': 90.0},
+      });
+      // Close and reopen so Hive deserialises the values from disk as
+      // Map<dynamic, dynamic> - the shape that used to throw on cast and
+      // made the history look empty after a restart.
+      await box.close();
+      box = await Hive.openBox<dynamic>('exam_results');
+
+      final result = await ExamSessionService.getSavedExamResults(
+        studentIdService: studentIdService,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, hasLength(2));
+      final saved = result.data!.first;
+      expect(saved['result'], isA<Map<String, dynamic>>());
+      expect(saved['result']['startTime'], '2026-07-01T10:00:00.000');
+      expect(
+        result.data!.map((e) => e['id']).toList(),
+        ['exam_new', 'exam_old'],
+        reason: 'newest exam first, another student excluded',
+      );
+      await box.clear();
+    });
+
+    test('lists only the current student exams (#2111)', () async {
+      final box = await freshExamResultsBox();
+      await box.put('exam_a', {
+        'id': 'exam_a',
+        'studentId': 'student-a',
+        'result': <String, dynamic>{},
+      });
+      await box.put('exam_b', {
+        'id': 'exam_b',
+        'studentId': 'student-b',
+        'result': <String, dynamic>{},
+      });
+
+      studentIdService.setStudentId('student-a');
+      final asA = await ExamSessionService.getSavedExamResults(
+        studentIdService: studentIdService,
+      );
+      expect(asA.isSuccess, isTrue);
+      expect(asA.data!.map((e) => e['id']).toList(), ['exam_a']);
+
+      studentIdService.setStudentId('student-b');
+      final asB = await ExamSessionService.getSavedExamResults(
+        studentIdService: studentIdService,
+      );
+      expect(asB.isSuccess, isTrue);
+      expect(asB.data!.map((e) => e['id']).toList(), ['exam_b']);
+      await box.clear();
+    });
+
+    group('legacy entries without a stored studentId', () {
+      test('stay readable when their exam session has the current id',
+          () async {
+        final examBox = await freshExamResultsBox();
+        await examBox.put('exam_legacy', {
+          'id': 'exam_legacy',
+          'result': {'startTime': '2026-07-01T10:00:00.000'},
+        });
+        final sessionsBox =
+            await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+        await sessionsBox.put(
+          'exam_legacy',
+          Session(
+            id: 'exam_legacy',
+            studentId: 'test-student',
+            startTime: DateTime(2026, 7, 1, 10),
+          ),
+        );
+
+        final result = await ExamSessionService.getSavedExamResults(
+          studentIdService: studentIdService,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.map((e) => e['id']).toList(), ['exam_legacy']);
+        await examBox.clear();
+        await sessionsBox.clear();
+      });
+
+      test('are hidden when their exam session belongs to another student',
+          () async {
+        final examBox = await freshExamResultsBox();
+        await examBox.put('exam_legacy', {
+          'id': 'exam_legacy',
+          'result': {'startTime': '2026-07-01T10:00:00.000'},
+        });
+        final sessionsBox =
+            await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
+        await sessionsBox.put(
+          'exam_legacy',
+          Session(
+            id: 'exam_legacy',
+            studentId: 'another-student',
+            startTime: DateTime(2026, 7, 1, 10),
+          ),
+        );
+
+        final result = await ExamSessionService.getSavedExamResults(
+          studentIdService: studentIdService,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isEmpty);
+        await examBox.clear();
+        await sessionsBox.clear();
+      });
+
+      test('are hidden when no session can attribute them', () async {
+        final examBox = await freshExamResultsBox();
+        await examBox.put('exam_orphan', {
+          'id': 'exam_orphan',
+          'result': {'startTime': '2026-07-01T10:00:00.000'},
+        });
+
+        final result = await ExamSessionService.getSavedExamResults(
+          studentIdService: studentIdService,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isEmpty);
+        await examBox.clear();
+      });
+    });
+
+    test('finishExam persists the student id with the saved exam result',
+        () async {
+      final box = await freshExamResultsBox();
+      studentIdService.setStudentId('student-a');
+      final service = ExamSessionService(
+        sessionRepo: _FakeSessionRepo(),
+        studentIdService: studentIdService,
+        clock: _FixedClock(DateTime(2024, 6, 15, 12, 0)),
+      );
+      service.startExam(
+        const ExamConfig(durationMinutes: 30, questionCount: 1, subjectId: 'sub1'),
+      );
+
+      final result = await service.finishExam(
+        config: const ExamConfig(
+          durationMinutes: 30,
+          questionCount: 1,
+          subjectId: 'sub1',
+        ),
+        questionResults: [
+          ExamQuestionResult(
+            question: _q(id: 'q1', text: 'Q'),
+            isCorrect: true,
+            timeSpentMs: 100,
+          ),
+        ],
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(box.values, hasLength(1));
+      final saved = Map<String, dynamic>.from(box.values.single as Map);
+      expect(saved['studentId'], 'student-a');
+      await box.clear();
+      service.dispose();
     });
 
     test('finishExam propagates the original session failure', () async {
@@ -868,6 +1079,11 @@ void main() {
       service.dispose();
     });
   });
+}
+
+class _UnavailableStudentIdService extends FakeStudentIdService {
+  @override
+  Result<String> getStudentId() => Result.failure('no student id');
 }
 
 class _FailingSessionRepository extends SessionRepository {

@@ -699,6 +699,55 @@ void main() {
       expect(asrEngine.lastFilePath, '/tmp/recording.m4a');
     });
 
+    test('llmAnswerEvaluatorProvider grades a paraphrased audio transcript with the LLM', () async {
+      final httpClient = _FakeChatHttpClient(
+        responseBody: jsonEncode({
+          'choices': [
+            {
+              'message': {
+                'content': jsonEncode({
+                  'isCorrect': true,
+                  'score': 0.9,
+                  'feedback': 'Paraphrase accepted',
+                  'confidence': 0.9,
+                }),
+              },
+            },
+          ],
+          'usage': {'prompt_tokens': 10, 'completion_tokens': 5},
+        }),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          llmServiceProvider.overrideWithValue(LlmService(
+            config: LlmConfiguration(
+              provider: LlmProvider.openRouter,
+              apiKey: 'test-key',
+            ),
+            httpClient: httpClient,
+          )),
+          whisperAsrEngineProvider.overrideWithValue(_FakeAsrEngine(
+            result: const TranscriptionResult(
+              text: 'the slope is two',
+              extractionMethod: 'whisper_api',
+            ),
+          )),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final evaluator = container.read(llmAnswerEvaluatorProvider);
+      final result = await evaluator.evaluateAudioRecording(
+        '/tmp/recording.m4a',
+        Markscheme(questionId: 'q1', correctAnswer: '2'),
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.isCorrect, isTrue);
+      expect(result.data!.needsManualReview, isFalse);
+      expect(result.data!.feedback, 'Paraphrase accepted');
+    });
+
     test('llmAnswerEvaluatorProvider flags manual review when no LLM key is configured', () async {
       final container = ProviderContainer(
         overrides: [

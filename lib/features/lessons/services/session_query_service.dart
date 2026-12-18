@@ -119,8 +119,15 @@ class SessionQueryService {
       String studentId, {int limit = 5}) async {
     final lessonsResult = await getLessonsForStudent(studentId);
     if (lessonsResult.isFailure) return Result.failure(lessonsResult.error);
-    final lessons = lessonsResult.data!;
-    lessons.sort((a, b) => b.startTime.compareTo(a.startTime));
+    final now = DateTime.now();
+    // "Recent" means lessons that already happened: never a booking for
+    // tomorrow (getUpcomingLessons owns future sessions) and never a
+    // cancelled one.
+    final lessons = lessonsResult.data!
+        .where((s) =>
+            !s.startTime.isAfter(now) && s.status != SessionStatus.cancelled)
+        .toList()
+      ..sort((a, b) => b.startTime.compareTo(a.startTime));
     return Result.success(lessons.take(limit).toList());
   }
 
