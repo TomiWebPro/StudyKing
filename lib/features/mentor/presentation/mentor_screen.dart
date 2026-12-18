@@ -1045,7 +1045,6 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
     return ErrorRetryWidget(
       title: l10n.mentorLoadFailed,
       message: l10n.checkApiSettingsHint,
-      retryLabel: _isRetrying ? l10n.retrying : l10n.retry,
       retrying: _isRetrying,
       onRetry: () {
         setState(() => _isRetrying = true);
