@@ -105,6 +105,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     super.didChangeDependencies();
     _validationService = AnswerValidationService(
       messages: ValidationMessages.fromLocalizations(AppLocalizations.of(context)!),
+      evaluator: ref.read(llmAnswerEvaluatorProvider),
     );
   }
 
@@ -331,7 +332,44 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   Future<void> _submitAnswerInternal() async {
     _isSubmitting = true;
     final question = _questions[_currentIndex];
-    final isCorrect = _validateAnswer(question, _currentAnswer!);
+    // Rich answers (graph drawing, file upload, audio recording) cannot
+    // be graded by the synchronous validators: a drawing's pixels, an
+    // uploaded file and a recording's audio need the LLM evaluator
+    // (audio is transcribed and judged on the transcript, never on its
+    // file path). Await its verdict instead of the old sync stubs (any
+    // non-empty drawing counted as correct). Evaluator failures and
+    // manual-review outcomes are never correct.
+    final isRichAnswer = question.type == QuestionType.graphDrawing ||
+        question.type == QuestionType.fileUpload ||
+        question.type == QuestionType.audioRecording;
+    bool isCorrect;
+    if (isRichAnswer &&
+        question.markscheme != null &&
+        question.markscheme!.correctAnswer.isNotEmpty) {
+      final evalResult = await _validationService.evaluateRichAnswer(
+        question,
+        _currentAnswer!,
+      );
+      if (!mounted) return;
+      if (evalResult.isFailure) {
+        _logger.w('Rich answer evaluation failed', evalResult.error);
+        isCorrect = false;
+      } else {
+        final evaluation = evalResult.data!;
+        if (evaluation.needsManualReview) {
+          _logger.w('Rich answer flagged for manual review: ${question.id}');
+        }
+        isCorrect = evaluation.isCorrect;
+      }
+      setState(() => _isCorrect = isCorrect);
+    } else if (isRichAnswer) {
+      // No answer key to grade against: fail closed, never auto-correct.
+      _logger.w('Rich answer has no markscheme; flagging manual review: ${question.id}');
+      setState(() => _isCorrect = false);
+      isCorrect = false;
+    } else {
+      isCorrect = _validateAnswer(question, _currentAnswer!);
+    }
     final timeSpentMs = _computeTimeSpent();
     final userAnswer = _currentAnswer!;
 
