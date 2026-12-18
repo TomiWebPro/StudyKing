@@ -240,39 +240,15 @@ void main() {
     });
 
     group('uuid-keyed plans (planId != studentId)', () {
-      test('loadPlan returns a plan stored under its UUID planId', () async {
-        await repository.savePlan(
-          createPlan(studentId: 'student-1', planId: 'uuid-plan-1'),
-        );
-        final stored = await repository.loadPlan('student-1');
-        expect(stored.isSuccess, isTrue);
-        expect(stored.data, isNotNull);
-        expect(stored.data!.planId, 'uuid-plan-1');
-        expect(stored.data!.studentId, 'student-1');
-      });
-
-      test('loadPlan falls back to the most recent plan without an active id',
-          () async {
-        await repository.savePlan(createPlan(
-          studentId: 'student-1',
-          planId: 'plan-old',
-          generatedAt: DateTime(2025, 1, 10),
-        ));
-        await repository.savePlan(createPlan(
-          studentId: 'student-1',
-          planId: 'plan-new',
-          generatedAt: DateTime(2025, 1, 20),
-        ));
-        final stored = await repository.loadPlan('student-1');
-        expect(stored.isSuccess, isTrue);
-        expect(stored.data!.planId, 'plan-new');
-      });
-
-      test('loadPlan prefers the active plan id when several exist',
-          () async {
+      Future<PlanContextRepository> openContextStore() async {
         final contextRepo = PlanContextRepository();
-        final contextInit = await contextRepo.init();
-        expect(contextInit.isSuccess, isTrue);
+        final initResult = await contextRepo.init();
+        expect(initResult.isSuccess, isTrue);
+        return contextRepo;
+      }
+
+      test('loadPlan reads the active plan id, not the student id', () async {
+        final contextRepo = await openContextStore();
         final scoped = PlanRepository(planContextRepo: contextRepo);
         await scoped.init();
         await scoped.savePlan(createPlan(
@@ -292,63 +268,104 @@ void main() {
         expect(stored.data!.planId, 'plan-old');
       });
 
-      test('savePlan round-trips mutations without duplicating keys',
-          () async {
-        await repository.savePlan(
-          createPlan(studentId: 'student-1', planId: 'uuid-plan-1'),
-        );
-        final loaded = await repository.loadPlan('student-1');
-        final updated = loaded.data!.copyWith(planDurationDays: 14);
-        await repository.savePlan(updated);
+      test('loadPlan does not scan when no active id is recorded', () async {
+        await repository.savePlan(createPlan(
+          studentId: 'student-1',
+          planId: 'uuid-plan-1',
+          generatedAt: DateTime(2025, 1, 20),
+        ));
+        await repository.savePlan(createPlan(
+          studentId: 'student-1',
+          generatedAt: DateTime(2025, 1, 10),
+        ));
 
+        // Only the legacy plan id (the student id) is read: the newer
+        // uuid-keyed plan is not scanned for.
         final stored = await repository.loadPlan('student-1');
-        expect(stored.data!.planDurationDays, 14);
-        final all =
-            await repository.getAllPlansForStudent('student-1');
-        expect(all.data, hasLength(1));
-      });
-
-      test('deletePlan removes the uuid-keyed plan', () async {
-        await repository.savePlan(
-          createPlan(studentId: 'student-1', planId: 'uuid-plan-1'),
-        );
-        await repository.deletePlan('student-1');
-        expect((await repository.loadPlan('student-1')).data, isNull);
-        expect((await repository.hasPlan('student-1')).data, isFalse);
-      });
-
-      test('hasPlan agrees with create for uuid-keyed plans', () async {
-        expect(
-          (await repository.hasPlan('student-1')).data,
-          isFalse,
-        );
-        await repository.savePlan(
-          createPlan(studentId: 'student-1', planId: 'uuid-plan-1'),
-        );
-        expect((await repository.hasPlan('student-1')).data, isTrue);
+        expect(stored.isSuccess, isTrue);
+        expect(stored.data!.planId, 'student-1');
         expect(
           (await repository.loadPlanById('uuid-plan-1')).data,
           isNotNull,
         );
       });
 
-      test('loadPlan falls back to the scan when the active id is stale',
+      test('loadPlan returns null when the active id points at a missing plan',
           () async {
-        final contextRepo = _StubPlanContextRepository(activeId: 'missing-id');
+        final contextRepo = await openContextStore();
         final scoped = PlanRepository(planContextRepo: contextRepo);
         await scoped.init();
         await scoped.savePlan(
           createPlan(studentId: 'student-1', planId: 'uuid-plan-1'),
         );
+        await contextRepo.setActivePlanId('student-1', 'missing-id');
 
+        // The active id is the single key: no scan and no second key read.
         final stored = await scoped.loadPlan('student-1');
         expect(stored.isSuccess, isTrue);
-        expect(stored.data!.planId, 'uuid-plan-1');
-        expect(contextRepo.getCalls, 1);
+        expect(stored.data, isNull);
       });
 
-      test('loadPlan falls back to the scan when plan context init fails',
-          () async {
+      test('deletePlan deletes the resolved plan only', () async {
+        final contextRepo = await openContextStore();
+        final scoped = PlanRepository(planContextRepo: contextRepo);
+        await scoped.init();
+        await scoped.savePlan(
+          createPlan(studentId: 'student-1', planId: 'plan-old'),
+        );
+        await scoped.savePlan(
+          createPlan(studentId: 'student-1', planId: 'plan-new'),
+        );
+        await contextRepo.setActivePlanId('student-1', 'plan-old');
+
+        final deleted = await scoped.deletePlan('student-1');
+        expect(deleted.isSuccess, isTrue);
+        expect((await scoped.loadPlanById('plan-old')).data, isNull);
+        expect((await scoped.loadPlanById('plan-new')).data, isNotNull);
+      });
+
+      test('hasPlan does not scan for other plans of the student', () async {
+        final contextRepo = await openContextStore();
+        final scoped = PlanRepository(planContextRepo: contextRepo);
+        await scoped.init();
+        await scoped.savePlan(
+          createPlan(studentId: 'student-1', planId: 'plan-old'),
+        );
+        await scoped.savePlan(
+          createPlan(studentId: 'student-1', planId: 'plan-new'),
+        );
+        await contextRepo.setActivePlanId('student-1', 'plan-old');
+        await scoped.deletePlanById('plan-old');
+
+        expect((await scoped.hasPlan('student-1')).data, isFalse);
+        expect(
+          (await scoped.getAllPlansForStudent('student-1')).data,
+          hasLength(1),
+        );
+      });
+
+      test('savePlan round-trips mutations under the same key', () async {
+        final contextRepo = await openContextStore();
+        final scoped = PlanRepository(planContextRepo: contextRepo);
+        await scoped.init();
+        await scoped.savePlan(
+          createPlan(studentId: 'student-1', planId: 'uuid-plan-1'),
+        );
+        await contextRepo.setActivePlanId('student-1', 'uuid-plan-1');
+
+        final loaded = await scoped.loadPlan('student-1');
+        final updated = loaded.data!.copyWith(planDurationDays: 14);
+        await scoped.savePlan(updated);
+
+        final stored = await scoped.loadPlanById('uuid-plan-1');
+        expect(stored.data!.planDurationDays, 14);
+        expect(
+          (await scoped.getAllPlansForStudent('student-1')).data,
+          hasLength(1),
+        );
+      });
+
+      test('loadPlan fails when the plan context cannot be read', () async {
         final contextRepo = _StubPlanContextRepository(
           getFails: true,
           initFails: true,
@@ -360,14 +377,12 @@ void main() {
         );
 
         final stored = await scoped.loadPlan('student-1');
-        expect(stored.isSuccess, isTrue);
-        expect(stored.data!.planId, 'uuid-plan-1');
+        expect(stored.isFailure, isTrue);
         expect(contextRepo.getCalls, 1);
         expect(contextRepo.initCalls, 1);
       });
 
-      test('loadPlan falls back to the scan when the active-id re-read fails',
-          () async {
+      test('loadPlan fails when the active-id re-read fails', () async {
         final contextRepo = _StubPlanContextRepository(getFails: true);
         final scoped = PlanRepository(planContextRepo: contextRepo);
         await scoped.init();
@@ -376,8 +391,7 @@ void main() {
         );
 
         final stored = await scoped.loadPlan('student-1');
-        expect(stored.isSuccess, isTrue);
-        expect(stored.data!.planId, 'uuid-plan-1');
+        expect(stored.isFailure, isTrue);
         // First read fails, init succeeds, the re-read fails again.
         expect(contextRepo.getCalls, 2);
         expect(contextRepo.initCalls, 1);
@@ -427,9 +441,8 @@ class _ThrowingPlanBox implements Box<PersonalLearningPlan> {
   }
 }
 
-/// Hand-written fake plan-context store driving the resolution fallbacks
-/// in [PlanRepository.loadPlan]: a stale active id, a failing init, and
-/// a failing re-read after init.
+/// Hand-written fake plan-context store driving [PlanRepository]'s single
+/// key resolution: an active id, a failing read, and a failing init.
 class _StubPlanContextRepository extends PlanContextRepository {
   _StubPlanContextRepository({
     this.activeId,
