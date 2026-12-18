@@ -15,6 +15,7 @@ import 'package:studyking/features/planner/providers/planner_providers.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/widgets/error_retry_widget.dart';
 import 'package:studyking/features/planner/presentation/widgets/progress_overlay_widget.dart';
 import 'adherence_banner.dart';
@@ -295,6 +296,15 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
     PlannerState state,
     AppLocalizations l10n,
   ) {
+    final subjectDropdown = safeDropdown<String>(
+      items: _allSubjects.map(
+        (s) => DropdownMenuItem(
+          value: s.id,
+          child: Text(s.name, overflow: TextOverflow.ellipsis),
+        ),
+      ),
+      current: _selectedSubjectId,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -451,18 +461,11 @@ class _StudyPlanTabState extends ConsumerState<StudyPlanTab> {
             DropdownButtonFormField<String>(
               isDense: true,
               style: Theme.of(context).textTheme.bodyLarge,
-              initialValue: _selectedSubjectId,
+              initialValue: subjectDropdown.value,
               decoration: InputDecoration(labelText: l10n.courseSubject),
               hint: Text(l10n.courseHint),
               isExpanded: true,
-              items: _allSubjects
-                  .map(
-                    (s) => DropdownMenuItem(
-                      value: s.id,
-                      child: Text(s.name, overflow: TextOverflow.ellipsis),
-                    ),
-                  )
-                  .toList(),
+              items: subjectDropdown.items,
               onChanged: (v) => setState(() => _selectedSubjectId = v),
             ),
             SizedBox(height: ResponsiveUtils.verticalSpacing(context)),

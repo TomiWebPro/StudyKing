@@ -114,6 +114,17 @@ class _SubjectList extends SubjectRepository {
   ]);
 }
 
+class _DuplicateSubjectRepository extends SubjectRepository {
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<List<Subject>>> getAll() async => Result.success([
+    Subject(id: 'dup', name: 'Algebra', topicIds: [], createdAt: DateTime(2026)),
+    Subject(id: 'dup', name: 'Geometry', topicIds: [], createdAt: DateTime(2026)),
+  ]);
+}
+
 class _RecoveringSubjectRepository extends SubjectRepository {
   int calls = 0;
   @override
@@ -208,6 +219,21 @@ void main() {
       await tester.pumpWidget(buildApp(const StudyPlanTab()));
 
       expect(tester.takeException(), isNull);
+    });
+    testWidgets('duplicate subject ids are deduplicated in the dropdown', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        buildApp(const StudyPlanTab(), subjects: _DuplicateSubjectRepository()),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final dropdown = tester.widget<DropdownButton<String>>(
+        find.byType(DropdownButton<String>),
+      );
+      expect(dropdown.items, hasLength(1));
+      expect(dropdown.value, 'dup');
     });
   });
 

@@ -399,6 +399,25 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   }
 }
 
+PersonalLearningPlan _testPlan(String planId, String name) {
+  return PersonalLearningPlan(
+    studentId: 'test-student',
+    planId: planId,
+    name: name,
+    generatedAt: DateTime(2026, 1, 1),
+    dailyPlans: [],
+    summary: PlanSummary(
+      totalQuestions: 0,
+      totalMinutes: 0,
+      newTopics: 0,
+      reviewTopics: 0,
+      estimatedCoverage: 0,
+      focusAreas: [],
+    ),
+    recommendations: [],
+  );
+}
+
 Widget _buildTestApp({
   Locale locale = const Locale('en'),
   PlanRepository? planRepository,
@@ -414,6 +433,7 @@ Widget _buildTestApp({
   NavigatorObserver? navigatorObserver,
   RouteFactory? onGenerateRoute,
   Clock? clock,
+  List<Override> overrides = const [],
 }) {
   final id = fixedStudentId ?? 'test-student';
   final repo = masteryGraphRepository ?? _FakeMasteryGraphRepository();
@@ -445,6 +465,7 @@ Widget _buildTestApp({
       subjectRepositoryProvider.overrideWith((ref) => subjectRepo),
       topicRepositoryProvider.overrideWith((ref) => topicRepo),
       if (clock != null) clockProvider.overrideWithValue(clock),
+      ...overrides,
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1087,6 +1108,36 @@ testWidgets('responsive layout shows side-by-side fields on wide screens', (test
         await tester.pumpAndSettle();
 
         expect(find.byIcon(Icons.smart_toy_outlined).evaluate().length, greaterThanOrEqualTo(0));
+      });
+    });
+
+    group('Plan switcher', () {
+      testWidgets('stale active plan id falls back to the first plan', (
+        tester,
+      ) async {
+        await tester.pumpWidget(
+          _buildTestApp(
+            fixedStudentId: 'test-student',
+            overrides: [
+              plansProvider.overrideWith(
+                (ref) => [
+                  _testPlan('plan-1', 'Plan One'),
+                  _testPlan('plan-2', 'Plan Two'),
+                ],
+              ),
+              activePlanIdProvider.overrideWith((ref) => 'deleted-plan'),
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final switcher = find.descendant(
+          of: find.byTooltip(_l10n.switchStudyPlan),
+          matching: find.byType(DropdownButton<String>),
+        );
+        expect(switcher, findsOneWidget);
+        expect(tester.widget<DropdownButton<String>>(switcher).value, 'plan-1');
       });
     });
 
