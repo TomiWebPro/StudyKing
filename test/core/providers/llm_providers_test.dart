@@ -1,17 +1,22 @@
+import 'dart:io';
+
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/app_constants.dart';
+import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart'
     show studentIdValueProvider;
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
+import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
-import 'package:http/http.dart' as http;
 
 /// Hand-written fake: counts [close] calls so provider-lifecycle tests can
 /// prove the previous service's client is closed on rebuild (#769).
@@ -32,6 +37,24 @@ class _CountingHttpClient extends http.BaseClient {
 }
 
 void main() {
+  // Pre-open the LLM boxes plainly (as the service tests do) so the
+  // provider-started init() calls find them open and bypass the
+  // encrypted-open path, which needs platform secure storage (#2282).
+  late String hivePath;
+
+  setUpAll(() async {
+    hivePath = Directory.systemTemp.createTempSync('llm_providers_test_').path;
+    Hive.init(hivePath);
+    await Hive.openBox<dynamic>(HiveBoxNames.llmTasks);
+    await Hive.openBox<dynamic>(HiveBoxNames.llmUsageRecords);
+    await Hive.openBox<Map>(HiveBoxNames.llmResponseCache);
+  });
+
+  tearDownAll(() async {
+    await Hive.close();
+    Directory(hivePath).deleteSync(recursive: true);
+  });
+
   group('llm providers - default values', () {
     test('llmTaskManagerProvider creates provider', () {
       final container = ProviderContainer();
@@ -444,6 +467,53 @@ void main() {
       expect(container.read(systemMonitorServiceProvider), same(fake));
       expect(container.read(systemMonitorServiceProvider).canRunHeavyPrepNow,
           isTrue);
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // #2282: the providers hand out services whose init() is still in
+  // flight. A consumer that persists immediately — before init could
+  // possibly have completed (no await between read and mutation) —
+  // must not lose the write: persistence waits for init.
+  // ------------------------------------------------------------------
+  group('provider init window (#2282)', () {
+    test('llmTaskManagerProvider persists a task created immediately',
+        () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.llmTasks);
+      await box.clear();
+
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      final manager = container.read(llmTaskManagerProvider);
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      await manager.persistenceComplete;
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+      expect(reloaded.tasks.map((t) => t.id), contains(taskId));
+    });
+
+    test('llmUsageMeterProvider persists a record created immediately',
+        () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.llmUsageRecords);
+      await box.clear();
+
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      final meter = container.read(llmUsageMeterProvider);
+      meter.recordUsage(
+        id: 'provider-window-1',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        inputTokens: 10,
+        outputTokens: 5,
+      );
+      await meter.persistenceComplete;
+
+      final reloaded = LlmUsageMeter();
+      await reloaded.init();
+      expect(reloaded.getRecords().map((r) => r.id),
+          contains('provider-window-1'));
     });
   });
 }

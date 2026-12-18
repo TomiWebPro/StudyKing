@@ -1,18 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart' show settingsProvider, SettingsController;
 import 'package:studyking/core/widgets/animated_bar_chart.dart';
 import 'package:studyking/features/dashboard/data/models/dashboard_models.dart';
 import 'package:studyking/features/dashboard/presentation/widgets/weekly_chart.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+class _FakeSettingsRepository extends SettingsRepository {
+  @override
+  Future<Result<SettingsBox>> getSettings() async => Result.success(SettingsBox());
+}
 
 Widget _buildTestApp(Widget child) {
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith(
-        (ref) => SettingsController(SettingsRepository()),
+        (ref) => SettingsController(_FakeSettingsRepository()),
       ),
     ],
     child: MaterialApp(

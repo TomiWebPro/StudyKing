@@ -118,6 +118,35 @@ class QuestionVariantService {
         return Result.failure('Failed to persist any generated variants');
       }
 
+      // Cross-link each variant to its *later* siblings: variants are
+      // persisted one-by-one above, so an early-generated variant's stored
+      // variantIds can only name siblings that already existed at that
+      // point. Now that the full sibling list is known, rewrite any variant
+      // whose link list is incomplete so every member lists the source and
+      // all of its siblings (letting e.g. selectVariantForRetry pick a
+      // later sibling from an earlier variant).
+      for (var i = 0; i < generated.length; i++) {
+        final variant = generated[i];
+        final desiredIds = <String>{
+          source.id,
+          for (final id in siblingIds)
+            if (id != variant.id) id,
+        }.toList();
+        if (_sameIds(variant.variantIds, desiredIds)) continue;
+        final relinked = variant.copyWith(variantIds: desiredIds);
+        final relinkSave = await _questionRepo.save(variant.id, relinked);
+        if (relinkSave.isFailure) {
+          _logger.w(
+            'Failed to cross-link variant ${variant.id} to final siblings',
+            relinkSave.error,
+          );
+          return Result.failure(
+            relinkSave.error ?? 'Failed to cross-link generated variants',
+          );
+        }
+        generated[i] = relinked;
+      }
+
       // Ensure the base question is also tagged with the family group id and
       // links back to every generated variant.
       if (source.variantGroupId != groupId ||
@@ -165,6 +194,13 @@ class QuestionVariantService {
 
       final pickId = variantIds[_random.nextInt(variantIds.length)];
       final getResult = await _questionRepo.get(pickId);
+      if (getResult.isFailure) {
+        _logger.w(
+          'Failed to read linked variant $pickId for ${question.id}',
+          getResult.error,
+        );
+        return Result.failure(getResult.error ?? 'Variant read failed');
+      }
       final variant = getResult.data;
       if (variant == null) {
         _logger.w('Linked variant $pickId not found for ${question.id}');

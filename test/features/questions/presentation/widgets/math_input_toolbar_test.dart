@@ -257,6 +257,39 @@ void main() {
       expect(controller.selection.baseOffset, 2);
     });
 
+    testWidgets('inserting with a non-collapsed selection replaces the selected text', (tester) async {
+      final controller = TextEditingController(text: 'abcd');
+      controller.selection = const TextSelection(baseOffset: 1, extentOffset: 3);
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(_buildTestApp(
+        MathInputToolbar(controller: controller),
+      ));
+
+      await tester.tap(find.text('xⁿ'));
+      await tester.pumpAndSettle();
+
+      expect(controller.text, 'a^d');
+      expect(controller.selection.isCollapsed, isTrue);
+      expect(controller.selection.baseOffset, 2);
+    });
+
+    testWidgets('reversed selection range is replaced from start to end', (tester) async {
+      final controller = TextEditingController(text: 'abcd');
+      controller.selection = const TextSelection(baseOffset: 3, extentOffset: 1);
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(_buildTestApp(
+        MathInputToolbar(controller: controller),
+      ));
+
+      await tester.tap(find.text('xⁿ'));
+      await tester.pumpAndSettle();
+
+      expect(controller.text, 'a^d');
+      expect(controller.selection.baseOffset, 2);
+    });
+
     testWidgets('multiple taps insert multiple symbols', (tester) async {
       final controller = TextEditingController();
       addTearDown(controller.dispose);

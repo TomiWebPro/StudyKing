@@ -12,6 +12,7 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/services/llm_answer_evaluator.dart';
+import 'package:studyking/core/services/student_id_service.dart';
 
 class RichAttemptOutcome {
   final bool isCorrect;
@@ -34,6 +35,7 @@ class MasteryRecorder {
   final AttemptRepository _attemptRepo;
   final QuestionRepository _questionRepo;
   final LlmAnswerEvaluator? _evaluator;
+  final StudentIdService? _studentIdService;
 
   MasteryRecorder({
     required MasteryGraphService masteryGraphService,
@@ -41,11 +43,13 @@ class MasteryRecorder {
     required AttemptRepository attemptRepo,
     required QuestionRepository questionRepo,
     LlmAnswerEvaluator? evaluator,
+    StudentIdService? studentIdService,
   })  : _masteryGraphService = masteryGraphService,
         _srEngine = srEngine,
         _attemptRepo = attemptRepo,
         _questionRepo = questionRepo,
-        _evaluator = evaluator;
+        _evaluator = evaluator,
+        _studentIdService = studentIdService;
 
   Future<Result<void>> recordAttempt({
     required String studentId,
@@ -192,11 +196,21 @@ class MasteryRecorder {
     StudentAttempt? attempt;
 
     try {
-      final questionResult = await _questionRepo.get(questionId);
-      final question = questionResult.data;
-      if (question == null) {
-        return Result.failure('Question_not_found: $questionId');
+      // A storage failure must never masquerade as a missing question: the
+      // repository error is propagated, and Question_not_found is only
+      // produced by a read that succeeded without a value.
+      final questionResult = (await _questionRepo.get(questionId)).resolveRead(
+        onMissing: () => 'Question_not_found: $questionId',
+        logger: _logger,
+        context: 'Failed to read question $questionId',
+      );
+      if (questionResult.isFailure) {
+        return Result.failure(
+          questionResult.error,
+          errorKind: questionResult.errorKind,
+        );
       }
+      final question = questionResult.data!;
 
       final grade = _srEngine.mapConfidenceToGrade(
         isCorrect: isCorrect,
@@ -232,6 +246,12 @@ class MasteryRecorder {
         );
         return Result.failure(attemptResult.error);
       }
+
+      // Answering a question is studying: refresh lastActivityAt
+      // so absence gates measure real activity in a long-running
+      // session instead of the app launch instant.
+      await (_studentIdService ?? StudentIdService.shared)
+          .updateLastActivity();
 
       // Save the SM-2 payload before the mastery graph write. If this
       // save fails, no mastery state has been touched yet, so deleting

@@ -25,6 +25,7 @@ import 'package:studyking/features/practice/services/mistake_review_service.dart
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import '../../../../helpers/navigator_observer_helper.dart';
@@ -78,6 +79,41 @@ class _SessionTopics extends FakeTopicRepository {
   }
 }
 
+/// Topic box that refuses to open, so [TopicRepository.init] returns a
+/// [Result.failure] instead of throwing (#2108).
+class _FailingTopicsInit extends FakeTopicRepository {
+  @override
+  Future<Result<void>> init() async => Result.failure('topics box unavailable');
+}
+
+/// Topic read that fails with a [Result.failure] (never throws) (#2108).
+class _FailingTopics extends FakeTopicRepository {
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) async =>
+      Result.failure('topics read failed');
+}
+
+/// Source read that fails with a [Result.failure] (never throws) (#2108).
+class _FailingSources extends FakeSourceRepository {
+  @override
+  Future<Result<List<Source>>> getAll() async =>
+      Result.failure('sources read failed');
+}
+
+/// Source read with one source for the session subject, so a test can prove a
+/// failing topic repository does not discard the loaded sources (#2108).
+class _SessionSources extends FakeSourceRepository {
+  @override
+  Future<Result<List<Source>>> getAll() async => Result.success([
+        Source(
+          id: 's1',
+          title: 'Source One',
+          type: SourceType.pdf,
+          subjectId: 'subject-a',
+        ),
+      ]);
+}
+
 /// Returns one reviewable mistake so the mistake-review sheet is shown
 /// on completion (#2565).
 class _OneMistakeReviewService extends FakeMistakeReviewService {
@@ -125,6 +161,110 @@ void main() {
     await tester.tap(find.text('Topic a').last);
     await tester.pumpAndSettle();
     expect(topic().value, 'a');
+  });
+
+  group('create question dialog topics/sources load (#2108)', () {
+    Future<void> openCreateDialog(
+      WidgetTester tester, {
+      FakeTopicRepository? topicRepo,
+      FakeSourceRepository? sourceRepo,
+    }) async {
+      await tester.pumpWidget(sessionAppWithRepo(
+        result: FakeQuestionRepository(Result.success([
+          question(
+            id: 'q1',
+            text: 'Q1',
+            type: QuestionType.singleChoice,
+            markschemeText: 'a',
+            options: ['a', 'b'],
+          ),
+        ])),
+        topicRepo: topicRepo,
+        sourceRepo: sourceRepo,
+      ));
+      await tester.tap(find.text('Open Session'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip(_l10n.createQuestion));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('successful loads still populate topics and sources',
+        (tester) async {
+      await openCreateDialog(
+        tester,
+        topicRepo: _SessionTopics(),
+        sourceRepo: _SessionSources(),
+      );
+
+      final dialog = find.byType(AlertDialog);
+      expect(dialog, findsOneWidget);
+      expect(find.text(_l10n.sources), findsOneWidget);
+      final topicField = find.descendant(
+        of: dialog,
+        matching: find.byType(DropdownButton<String>),
+      ).at(1);
+      expect(
+        tester.widget<DropdownButton<String>>(topicField).items!.map((i) => i.value),
+        contains('a'),
+      );
+    });
+
+    testWidgets('failing reads log and keep the dialog lists unchanged',
+        (tester) async {
+      final logs = <String>[];
+      final original = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      try {
+        await openCreateDialog(
+          tester,
+          topicRepo: _FailingTopics(),
+          sourceRepo: _FailingSources(),
+        );
+
+        // The dialog still opens, nothing was overwritten with garbage and
+        // no source section is offered from the failed read.
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(find.text(_l10n.sources), findsNothing);
+        expect(
+          logs.where((l) => l.contains('Failed to load topics for create dialog')),
+          isNotEmpty,
+        );
+        expect(
+          logs.where((l) => l.contains('Failed to load sources for create dialog')),
+          isNotEmpty,
+        );
+      } finally {
+        debugPrint = original;
+      }
+    });
+
+    testWidgets('a failed topic init is logged and does not discard sources',
+        (tester) async {
+      final logs = <String>[];
+      final original = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      try {
+        await openCreateDialog(
+          tester,
+          topicRepo: _FailingTopicsInit(),
+          sourceRepo: _SessionSources(),
+        );
+
+        expect(
+          logs.where((l) =>
+              l.contains('Failed to initialize topic repository for create dialog')),
+          isNotEmpty,
+        );
+        // The source read succeeded independently and is still offered.
+        expect(find.text(_l10n.sources), findsOneWidget);
+      } finally {
+        debugPrint = original;
+      }
+    });
   });
 
   group('PracticeSessionScreen', () {
@@ -204,7 +344,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Draw a circle'), findsWidgets);
-        expect(find.text('Diagram'), findsOneWidget);
+        expect(find.text('Canvas'), findsOneWidget);
       });
 
       testWidgets('renders typedAnswer question type', (tester) async {
@@ -259,7 +399,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Draw a graph'), findsWidgets);
-        expect(find.text('Graph'), findsOneWidget);
+        expect(find.text('Graph Drawing'), findsOneWidget);
       });
 
       testWidgets('renders file upload button for fileUpload question type', (tester) async {
@@ -2331,6 +2471,37 @@ void main() {
 
         expect(find.text('What is 2+2?'), findsOneWidget);
       });
+
+      // #637: a source-scoped session must only serve questions linked to
+      // the selected source.
+      testWidgets('sourceId limits the session to its source questions',
+          (tester) async {
+        await tester.pumpWidget(sessionApp(
+          result: Result.success([
+            question(
+              id: 'q-src1',
+              text: 'From source one',
+              type: QuestionType.typedAnswer,
+              markschemeText: '1',
+              sourceIds: const ['src1'],
+            ),
+            question(
+              id: 'q-src2',
+              text: 'From source two',
+              type: QuestionType.typedAnswer,
+              markschemeText: '2',
+              sourceIds: const ['src2'],
+            ),
+          ]),
+          sourceId: 'src1',
+          readinessScorer: FakeReadinessScorer(),
+        ));
+        await tester.tap(find.text('Open Session'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('From source one'), findsOneWidget);
+        expect(find.text('From source two'), findsNothing);
+      });
     });
   });
 }
@@ -2388,6 +2559,7 @@ class _FailingOrderedRepo extends FakeQuestionRepository {
 
 Widget sessionAppWithRepo({
   FakeTopicRepository? topicRepo,
+  FakeSourceRepository? sourceRepo,
   required QuestionRepository result,
   String? topicId,
   int? questionCount,
@@ -2400,7 +2572,7 @@ Widget sessionAppWithRepo({
     overrides: [
       settingsProvider.overrideWith((ref) => FakeSettingsController()),
       questionRepositoryProvider.overrideWithValue(result),
-      sourceRepositoryProvider.overrideWithValue(FakeSourceRepository()),
+      sourceRepositoryProvider.overrideWithValue(sourceRepo ?? FakeSourceRepository()),
       topicRepositoryProvider.overrideWithValue(topicRepo ?? FakeTopicRepository()),
       readinessScorerProvider.overrideWithValue(FakeReadinessScorer()),
       studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),

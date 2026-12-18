@@ -1,14 +1,10 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive/hive.dart';
 import 'package:intl/intl.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
-import 'package:studyking/features/planner/data/adapters/student_availability_adapter.dart';
 import 'package:studyking/features/planner/data/models/student_availability_model.dart';
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/planner/presentation/widgets/lesson_booking_sheet.dart';
@@ -48,26 +44,6 @@ Future<void> _showSheet(WidgetTester tester, LessonBookingSheet sheet,
 
 void main() {
   group('LessonBookingSheet', () {
-    setUpAll(() {
-      Hive.init(
-        Directory.systemTemp.createTempSync('lesson_booking_').path,
-      );
-      if (!Hive.isAdapterRegistered(
-        StudentAvailabilityModelAdapter().typeId,
-      )) {
-        Hive.registerAdapter(StudentAvailabilityModelAdapter());
-      }
-    });
-
-    setUp(() async {
-      // Start each test with an empty availability box so a record
-      // written by one test cannot leak into another.
-      final box = await Hive.openBox<StudentAvailabilityModel>(
-        HiveBoxNames.studentAvailability,
-      );
-      await box.clear();
-    });
-
     testWidgets('renders title and topic title', (tester) async {
       await _showSheet(tester, const LessonBookingSheet(
         topicId: 'topic-1',
@@ -126,6 +102,50 @@ void main() {
       expect(find.text(format.format(initialDate)), findsNothing);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'date picker bounds follow the injected clock (#1587)',
+      (tester) async {
+        // A clock far in the future: the selected date comes from it, so the
+        // picker bounds must too or initialDate falls after lastDate.
+        final future = DateTime.now().add(const Duration(days: 3650));
+        await _showSheet(tester, LessonBookingSheet(
+          topicId: 'topic-1',
+          topicTitle: 'Algebra Basics',
+          subjectId: 'subj-1',
+          clock: _FakeClock(future),
+          onSchedule: _fakeSchedule,
+        ));
+
+        await tester.tap(find.text('Change').first);
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(DatePickerDialog), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'date picker clamps a past initialDate into range (#1587)',
+      (tester) async {
+        // Reschedule whose lesson date is already in the past: initialDate
+        // must be clamped to firstDate instead of tripping the assert.
+        await _showSheet(tester, LessonBookingSheet(
+          topicId: 'topic-1',
+          topicTitle: 'Algebra Basics',
+          subjectId: 'subj-1',
+          initialDate:
+              DateTime.now().subtract(const Duration(days: 30)),
+          onSchedule: _fakeSchedule,
+        ));
+
+        await tester.tap(find.text('Change').first);
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(DatePickerDialog), findsOneWidget);
+      },
+    );
 
     testWidgets('shows date, time and duration labels', (tester) async {
       await _showSheet(tester, const LessonBookingSheet(
@@ -705,27 +725,67 @@ void main() {
     );
 
     testWidgets(
-      'reschedule keeps the lesson time and duration despite saved availability defaults',
+      'dismissing the sheet while the date picker is open does not setState after dispose (#1345)',
       (tester) async {
-        // The box is opened in setUp (normal zone); seeding a
-        // record is real I/O, so it must run via runAsync —
-        // real I/O events never fire inside a testWidgets body.
-        final box = Hive.box<StudentAvailabilityModel>(
-          HiveBoxNames.studentAvailability,
-        );
-        // Availability defaults differ from the lesson's scheduled
-        // time (3:00 PM) and duration (45 minutes).
-        await tester.runAsync(
-          () => box.put(
-            'test',
-            StudentAvailabilityModel(
-              studentId: 'test',
-              preferredStartHour: 8,
-              defaultSessionDurationMinutes: 90,
+        await tester.pumpWidget(MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: Scaffold(
+            body: Center(
+              child: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () => showModalBottomSheet(
+                    context: context,
+                    isScrollControlled: true,
+                    builder: (_) => MediaQuery(
+                      data: const MediaQueryData(size: Size(400, 800)),
+                      child: LessonBookingSheet(
+                        topicId: 'topic-1',
+                        topicTitle: 'Algebra Basics',
+                        subjectId: 'subj-1',
+                        initialDate: DateTime(2026, 1, 10, 10, 0),
+                        onSchedule: _fakeSchedule,
+                      ),
+                    ),
+                  ),
+                  child: const Text('Open'),
+                ),
+              ),
             ),
           ),
-        );
+        ));
 
+        await tester.tap(find.text('Open'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // Open the date picker from the sheet.
+        await tester.tap(find.text('Change').first);
+        await tester.pumpAndSettle();
+        expect(find.byType(DatePickerDialog), findsOneWidget);
+
+        // The sheet's route is removed programmatically while the picker
+        // is open, disposing the sheet State.
+        final sheetContext = tester.element(find.byType(LessonBookingSheet));
+        Navigator.of(sheetContext).removeRoute(ModalRoute.of(sheetContext)!);
+        await tester.pump();
+        expect(find.byType(LessonBookingSheet), findsNothing);
+
+        // Confirming a date completes the picker future after disposal.
+        // Without the mounted guard the callback calls setState on the
+        // disposed State and throws.
+        await tester.tap(find.widgetWithText(TextButton, 'OK'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'reschedule keeps the lesson time and duration despite saved availability defaults',
+      (tester) async {
         DateTime? scheduledAt;
         int? scheduledDuration;
         await tester.pumpWidget(MaterialApp(
@@ -747,6 +807,15 @@ void main() {
                         subjectId: 'subj-1',
                         plannerService:
                             _FakeConflictPlannerService(conflictResult: false),
+                        // Availability defaults differ from the lesson's
+                        // scheduled time (3:00 PM) and duration (45 minutes).
+                        availabilityRepository: _FakeAvailabilityRepository(
+                          availability: StudentAvailabilityModel(
+                            studentId: 'test',
+                            preferredStartHour: 8,
+                            defaultSessionDurationMinutes: 90,
+                          ),
+                        ),
                         initialDate: DateTime(2026, 1, 10, 15, 0),
                         initialDuration: 45,
                         excludeSessionId: 'session-1',
@@ -800,23 +869,6 @@ void main() {
     testWidgets(
       'new booking applies saved availability defaults without crashing',
       (tester) async {
-        // The box is opened in setUp (normal zone); seeding a
-        // record is real I/O, so it must run via runAsync —
-        // real I/O events never fire inside a testWidgets body.
-        final box = Hive.box<StudentAvailabilityModel>(
-          HiveBoxNames.studentAvailability,
-        );
-        await tester.runAsync(
-          () => box.put(
-            'test',
-            StudentAvailabilityModel(
-              studentId: 'test',
-              preferredStartHour: 8,
-              defaultSessionDurationMinutes: 90,
-            ),
-          ),
-        );
-
         await tester.pumpWidget(MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
@@ -836,6 +888,13 @@ void main() {
                         subjectId: 'subj-1',
                         plannerService:
                             _FakeConflictPlannerService(conflictResult: false),
+                        availabilityRepository: _FakeAvailabilityRepository(
+                          availability: StudentAvailabilityModel(
+                            studentId: 'test',
+                            preferredStartHour: 8,
+                            defaultSessionDurationMinutes: 90,
+                          ),
+                        ),
                         onSchedule: _fakeSchedule,
                       ),
                     ),
@@ -941,10 +1000,12 @@ class _FakeClock implements Clock {
 class _FakeAvailabilityRepository extends StudentAvailabilityRepository {
   final bool initShouldFail;
   final bool readShouldFail;
+  final StudentAvailabilityModel? availability;
 
   _FakeAvailabilityRepository({
     this.initShouldFail = false,
     this.readShouldFail = false,
+    this.availability,
   });
 
   @override
@@ -956,7 +1017,7 @@ class _FakeAvailabilityRepository extends StudentAvailabilityRepository {
   Future<Result<StudentAvailabilityModel?>> getByStudent(String studentId) async =>
       readShouldFail
           ? Result.failure('availability box read failed')
-          : Result.success(null);
+          : Result.success(availability);
 }
 
 Future<void> _fakeSchedule(DateTime time, int duration) async {}

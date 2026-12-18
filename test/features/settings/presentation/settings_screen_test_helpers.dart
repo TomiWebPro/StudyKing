@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 // ignore_for_file: override_on_non_overriding_member
 
 import 'dart:async';
@@ -18,6 +19,7 @@ import 'package:studyking/core/services/prep_budget_repository.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
+import 'package:studyking/core/services/engagement_scheduler.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/user_profile_model.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
@@ -111,6 +113,7 @@ final fakeRepo = FakeSettingsRepository();
 class FakeLlmTaskManager extends LlmTaskManager {
   final List<LlmTask> _overrideTasks;
   final List<LlmTask> _overrideActiveTasks;
+  final List<VoidCallback> _fakeListeners = [];
 
   FakeLlmTaskManager({List<LlmTask>? tasks, List<LlmTask>? activeTasks})
       : _overrideTasks = tasks ?? [],
@@ -124,6 +127,30 @@ class FakeLlmTaskManager extends LlmTaskManager {
 
   @override
   List<LlmTask> get activeTasks => _overrideActiveTasks;
+
+  @override
+  void addListener(VoidCallback listener) => _fakeListeners.add(listener);
+
+  @override
+  void removeListener(VoidCallback listener) => _fakeListeners.remove(listener);
+
+  /// Replaces the task lists and notifies listeners like a real lifecycle
+  /// change would, so widget tests can assert reactive UI updates (#1559).
+  void setTasks({List<LlmTask>? tasks, List<LlmTask>? activeTasks}) {
+    if (tasks != null) {
+      _overrideTasks
+        ..clear()
+        ..addAll(tasks);
+    }
+    if (activeTasks != null) {
+      _overrideActiveTasks
+        ..clear()
+        ..addAll(activeTasks);
+    }
+    for (final listener in List<VoidCallback>.of(_fakeListeners)) {
+      listener();
+    }
+  }
 }
 
 class FakeLlmUsageMeter extends LlmUsageMeter {
@@ -178,6 +205,9 @@ class FakeLlmUsageMeter extends LlmUsageMeter {
 
 class FakeSecureApiKeyService extends SecureApiKeyService {
   bool clearAllCalled = false;
+  String? savedApiKey;
+  String? savedBackupApiKey;
+  bool failSaves = false;
 
   FakeSecureApiKeyService() : super();
 
@@ -188,11 +218,21 @@ class FakeSecureApiKeyService extends SecureApiKeyService {
   }
 
   @override
-  Future<Result<void>> saveApiKey(String key) async => Result.success(null);
+  Future<Result<void>> saveApiKey(String key) async {
+    savedApiKey = key;
+    return failSaves
+        ? Result.failure('Simulated secure save failure')
+        : Result.success(null);
+  }
   @override
   Future<Result<String>> getApiKey() async => Result.success('');
   @override
-  Future<Result<void>> saveBackupApiKey(String key) async => Result.success(null);
+  Future<Result<void>> saveBackupApiKey(String key) async {
+    savedBackupApiKey = key;
+    return failSaves
+        ? Result.failure('Simulated secure backup save failure')
+        : Result.success(null);
+  }
   @override
   Future<Result<String>> getBackupApiKey() async => Result.success('');
 }
@@ -304,6 +344,7 @@ Widget buildSettingsScreen({
   PrepBudget? initialPrepBudget,
   FakePrepBudgetRepository? prepBudgetRepository,
   List<Subject>? subjects,
+  EngagementScheduler? engagementScheduler,
 }) {
   if (initialSettings != null) {
     fakeRepo.settings = initialSettings;
@@ -339,6 +380,8 @@ Widget buildSettingsScreen({
         secureApiKeyServiceProvider.overrideWith((ref) => secureApiKeyService),
       if (backupService != null)
         dataBackupServiceProvider.overrideWith((ref) => backupService),
+      if (engagementScheduler != null)
+        engagementSchedulerProvider.overrideWith((ref) => engagementScheduler),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -368,9 +411,11 @@ Future<void> pumpWithSettings(WidgetTester tester, {
   PrepBudget? initialPrepBudget,
   FakePrepBudgetRepository? prepBudgetRepository,
   List<Subject>? subjects,
+  EngagementScheduler? engagementScheduler,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3500);
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(buildSettingsScreen(
     initialSettings: initialSettings,
     apiKey: apiKey,
@@ -385,6 +430,7 @@ Future<void> pumpWithSettings(WidgetTester tester, {
     initialPrepBudget: initialPrepBudget,
     prepBudgetRepository: prepBudgetRepository,
     subjects: subjects,
+    engagementScheduler: engagementScheduler,
   ));
   await tester.pumpAndSettle();
 }
@@ -689,4 +735,22 @@ class TimeoutSettingsHttpOverride extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) =>
       _FakeHttpClient(200, '', hang: true);
+}
+
+/// Serves [responses] in order, one per created [HttpClient], repeating the
+/// last response once exhausted. Useful for testing retry flows where the
+/// first request fails and the next one must succeed.
+class SequenceSettingsHttpOverride extends HttpOverrides {
+  SequenceSettingsHttpOverride(this.responses);
+
+  final List<MapEntry<int, String>> responses;
+  int _next = 0;
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    final index = _next < responses.length ? _next : responses.length - 1;
+    final response = responses[index];
+    _next++;
+    return _FakeHttpClient(response.key, response.value);
+  }
 }

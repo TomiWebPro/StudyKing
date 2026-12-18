@@ -133,6 +133,56 @@ void main() {
     });
   });
 
+  group('startup splash theming (#440)', () {
+    testWidgets(
+        'platform dark mode renders the app dark theme, not the default M3 palette',
+        (tester) async {
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      final never = Completer<Result<void>>();
+      await tester.pumpWidget(
+        _buildApp(
+          locale: const Locale('en'),
+          initializer: () => never.future,
+        ),
+      );
+      await tester.pump();
+
+      final theme = Theme.of(tester.element(find.byType(SplashScreen)));
+      expect(theme.brightness, Brightness.dark);
+      // The app's dark primary, not Flutter's default M3 purple.
+      expect(theme.colorScheme.primary, const Color(0xFF79DFCB));
+      expect(theme.colorScheme.primary, isNot(const Color(0xFF6750A4)));
+
+      never.complete(Result<void>.failure('test finished'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+    });
+
+    testWidgets('platform light mode renders the app light theme',
+        (tester) async {
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      final never = Completer<Result<void>>();
+      await tester.pumpWidget(
+        _buildApp(
+          locale: const Locale('en'),
+          initializer: () => never.future,
+        ),
+      );
+      await tester.pump();
+
+      final theme = Theme.of(tester.element(find.byType(SplashScreen)));
+      expect(theme.brightness, Brightness.light);
+      expect(theme.colorScheme.primary, const Color(0xFF00665D));
+      expect(theme.colorScheme.primary, isNot(const Color(0xFF6750A4)));
+
+      never.complete(Result<void>.failure('test finished'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+    });
+  });
+
   group('splash localization (#2273)', () {
     testWidgets('splash renders in Spanish under a Spanish locale',
         (tester) async {

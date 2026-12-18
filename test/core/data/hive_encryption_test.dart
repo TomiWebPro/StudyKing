@@ -139,6 +139,33 @@ void main() {
     );
 
     test(
+      'clearStorageKey deletes the data key and every encrypted box file',
+      () async {
+        await withTempHive((dir) async {
+          final box = await HiveInitializer.box<dynamic>('settings');
+          await box.put('sentinel', 'encrypted');
+          final key = await storage.read(key: keyName);
+          expect(key, isNotNull);
+          expect(await Hive.boxExists('settings'), isTrue);
+
+          await HiveInitializer.clearStorageKey();
+
+          expect(await storage.read(key: keyName), isNull);
+          expect(Hive.isBoxOpen('settings'), isFalse);
+          expect(await Hive.boxExists('settings'), isFalse);
+          expect(await Hive.boxExists('sk_cipher_v1'), isFalse);
+          expect(File('${dir.path}/settings.hive').existsSync(), isFalse);
+
+          // The next open provisions a fresh key: the old ciphertext is
+          // unreadable and the app keeps working.
+          final reopened = await HiveInitializer.box<dynamic>('settings');
+          expect(reopened.get('sentinel'), isNull);
+          expect(await storage.read(key: keyName), isNot(key));
+        });
+      },
+    );
+
+    test(
       'a lost manifest with encrypted boxes aborts without reprovisioning',
       () async {
         await withTempHive((dir) async {

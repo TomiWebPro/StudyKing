@@ -94,6 +94,13 @@ class Source extends HiveObject {
   @HiveField(24, defaultValue: '')
   final String topicConfidence;
 
+  /// Which classifier(s) produced [topicId]'s winning votes: `jev`, `llm`,
+  /// `jev+llm`, or empty when no classification produced the topic. Recorded
+  /// next to [topicConfidence] so a stored confidence is never anonymous about
+  /// the classifier that earned it (#3304).
+  @HiveField(25, defaultValue: '')
+  final String topicClassifier;
+
   Source({
     required this.id,
     required this.title,
@@ -120,6 +127,7 @@ class Source extends HiveObject {
     this.generatedConceptMapId = '',
     this.figuresJson = '',
     this.topicConfidence = '',
+    this.topicClassifier = '',
   });
 
   ProcessingStatus get statusEnum => ProcessingStatus.values.firstWhere(
@@ -170,6 +178,7 @@ class Source extends HiveObject {
     'generatedConceptMapId': generatedConceptMapId,
     'figuresJson': figuresJson,
     'topicConfidence': topicConfidence,
+    'topicClassifier': topicClassifier,
   };
 
   factory Source.fromJson(Map<String, dynamic> json) => Source(
@@ -207,6 +216,7 @@ class Source extends HiveObject {
     generatedConceptMapId: json['generatedConceptMapId'] as String? ?? '',
     figuresJson: json['figuresJson'] as String? ?? '',
     topicConfidence: json['topicConfidence'] as String? ?? '',
+    topicClassifier: json['topicClassifier'] as String? ?? '',
   );
 
   Source copyWith({
@@ -235,6 +245,7 @@ class Source extends HiveObject {
     String? generatedConceptMapId,
     String? figuresJson,
     String? topicConfidence,
+    String? topicClassifier,
   }) {
     return Source(
       id: id ?? this.id,
@@ -262,6 +273,7 @@ class Source extends HiveObject {
       generatedConceptMapId: generatedConceptMapId ?? this.generatedConceptMapId,
       figuresJson: figuresJson ?? this.figuresJson,
       topicConfidence: topicConfidence ?? this.topicConfidence,
+      topicClassifier: topicClassifier ?? this.topicClassifier,
     );
   }
 }
