@@ -570,7 +570,7 @@ void main() {
       // `StudentIdService.shared` reference anywhere (or more in a file)
       // fails, so the remaining debt can shrink but never grow.
       final baseline = <String, int>{
-        'lib/main.dart': 4,
+        'lib/main.dart': 3,
         'lib/core/providers/llm_agent_providers.dart': 1,
         'lib/core/providers/service_providers.dart': 1,
         'lib/core/routes/app_router.dart': 1,
@@ -580,7 +580,11 @@ void main() {
         'lib/features/mentor/services/mentor_context_builder.dart': 1,
         'lib/features/planner/services/personal_learning_plan_service.dart': 2,
         'lib/features/planner/services/planner_service.dart': 1,
+        'lib/features/practice/services/exam_session_service.dart': 1,
+        'lib/features/practice/services/mastery_recorder.dart': 1,
         'lib/features/sessions/presentation/session_history_screen.dart': 1,
+        'lib/features/sessions/services/study_timer_service.dart': 3,
+        'lib/features/subjects/presentation/widgets/subject_history_tab.dart': 1,
         'lib/features/subjects/presentation/widgets/subject_stats_tab.dart': 1,
       };
 

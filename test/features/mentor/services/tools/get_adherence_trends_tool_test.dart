@@ -270,7 +270,7 @@ void main() {
             actualQuestions: 10,
             plannedMinutes: 120,
             actualMinutes: 60,
-          ).toStringAsFixed(2),
+          )!.toStringAsFixed(2),
         )),
       );
     });
