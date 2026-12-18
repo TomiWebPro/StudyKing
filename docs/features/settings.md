@@ -24,7 +24,8 @@ Handles export and import of all app data:
 - `exportAllData({boxData, filename, compress, encryptionPassword})` — Export to `.skbak` (gzip + optional AES encryption) or `.json`
 - `exportSingleBox(boxName, records)` — Export a single Hive box
 - `restoreData(filePath, {encryptionPassword})` — Restore from backup file, decrypting if needed
-- Uses `sha256`-derived AES-256-CBC encryption when a password is provided
+- Encrypts with PBKDF2-HMAC-SHA256 (600,000 iterations) + AES-256-GCM when a password is provided; the `.skbak` SKB4 header records the KDF id and iteration count so they can evolve without breaking older files
+- Legacy envelopes are decrypted on restore only: SKB3 (PBKDF2 + AES-256-GCM with fixed parameters) and the oldest `sha256`-derived AES-256-CBC format
 
 ### SettingsRepository
 

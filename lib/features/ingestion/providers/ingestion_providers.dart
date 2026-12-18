@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_config.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
@@ -7,7 +8,7 @@ import 'package:studyking/core/providers/app_providers.dart' show localeProvider
 import 'package:studyking/core/providers/idle_executor_providers.dart'
     show idleExecutorProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
-    show llmServiceProvider, modelRouterProvider;
+    show jevDocumentServiceProvider, llmServiceProvider, modelRouterProvider;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/providers/ocr_provider.dart';
@@ -41,7 +42,11 @@ final whisperAsrEngineProvider = Provider<AsrEngine>((ref) {
     return NoopAsrEngine();
   }
   if (whisperApiKey != null && whisperApiKey.isNotEmpty) {
-    return WhisperApiAsrEngine(apiKey: whisperApiKey);
+    final engine = WhisperApiAsrEngine(apiKey: whisperApiKey);
+    // The engine is shared by the pipeline, the standalone extractor and the
+    // document extractor; this provider is its single owner.
+    ref.onDispose(engine.dispose);
+    return engine;
   }
   return NoopAsrEngine();
 });
@@ -55,23 +60,27 @@ final transcriptionExtractorProvider = Provider<TranscriptionExtractor>((ref) {
   final modelId =
       ref.watch(modelRouterProvider).resolve(LlmTaskType.transcription);
   final asrEngine = ref.watch(whisperAsrEngineProvider);
-  return TranscriptionExtractor(
+  final extractor = TranscriptionExtractor(
     llmService: llmService,
     modelId: modelId,
     localeName: locale.languageCode,
     asrEngine: asrEngine,
   );
+  ref.onDispose(extractor.dispose);
+  return extractor;
 });
 
 final transcriptionPipelineProvider = Provider<TranscriptionPipeline>((ref) {
   final extractor = ref.watch(transcriptionExtractorProvider);
   final asrEngine = ref.watch(whisperAsrEngineProvider);
   final llmService = ref.watch(llmServiceProvider);
-  return TranscriptionPipeline(
+  final pipeline = TranscriptionPipeline(
     extractor: extractor,
     asrEngine: asrEngine,
     llmService: llmService,
   );
+  ref.onDispose(pipeline.dispose);
+  return pipeline;
 });
 
 final documentExtractorProvider = Provider<DocumentExtractor>((ref) {
@@ -145,6 +154,7 @@ final contentPipelineProvider = Provider<ContentPipeline>((ref) {
   final transcriptionModelId =
       ref.watch(modelRouterProvider).resolve(LlmTaskType.transcription);
   return ContentPipeline(
+    jev: ref.watch(jevDocumentServiceProvider),
     llmService: llmService,
     sourceRepository: sourceRepository,
     topicRepository: topicRepository,

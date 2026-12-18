@@ -585,6 +585,60 @@ void main() {
       expect(scored.first.score, lessThanOrEqualTo(1.0));
     });
 
+    test(
+        'readinessScorerProvider wires VariantMasteryRules concept mastery (#2768)',
+        () async {
+      final now = DateTime(2026, 5, 1);
+      QuestionMasteryState seeded(String questionId, int correct, double level) =>
+          QuestionMasteryState(
+            studentId: 'test-student',
+            questionId: questionId,
+            correctCount: correct,
+            lastAttempt: now,
+            masteryLevel: level,
+            confidenceHistory: const [5],
+          );
+      final seededService = _SeededMasteryGraphService(
+        questionMastery: [
+          seeded('base', 2, 1.0),
+          seeded('variant', 1, 0.5),
+        ],
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          masteryGraphServiceProvider.overrideWithValue(seededService),
+          studentIdServiceProvider.overrideWithValue(FakeStudentIdService()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final scorer = container.read(readinessScorerProvider);
+      Question familyQuestion(String id, String otherId) => Question(
+            id: id,
+            subjectId: 'sub-1',
+            topicId: 't-1',
+            text: 'q',
+            type: QuestionType.typedAnswer,
+            difficulty: 2,
+            variantGroupId: 'g1',
+            variantIds: [otherId],
+            createdAt: now,
+            updatedAt: now,
+          );
+      final scored = await scorer.scoreQuestions([
+        familyQuestion('base', 'variant'),
+        familyQuestion('variant', 'base'),
+      ]);
+
+      // The provider-built scorer runs the production mastery-rules path:
+      // the family is deduplicated and reported concept-mastered.
+      expect(scored.length, 1);
+      expect(scored.first.conceptMastered, isTrue);
+      expect(scored.first.conceptMasteryLevel, closeTo(0.75, 1e-9));
+      expect(scored.first.score, inInclusiveRange(0.0, 1.0));
+    });
+
     test('spacedRepetitionEngineProvider maps confidence to grade correctly', () {
       final container = ProviderContainer();
       addTearDown(container.dispose);
@@ -697,6 +751,55 @@ void main() {
       expect(result.data!.isCorrect, isTrue);
       expect(result.data!.needsManualReview, isFalse);
       expect(asrEngine.lastFilePath, '/tmp/recording.m4a');
+    });
+
+    test('llmAnswerEvaluatorProvider grades a paraphrased audio transcript with the LLM', () async {
+      final httpClient = _FakeChatHttpClient(
+        responseBody: jsonEncode({
+          'choices': [
+            {
+              'message': {
+                'content': jsonEncode({
+                  'isCorrect': true,
+                  'score': 0.9,
+                  'feedback': 'Paraphrase accepted',
+                  'confidence': 0.9,
+                }),
+              },
+            },
+          ],
+          'usage': {'prompt_tokens': 10, 'completion_tokens': 5},
+        }),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          llmServiceProvider.overrideWithValue(LlmService(
+            config: LlmConfiguration(
+              provider: LlmProvider.openRouter,
+              apiKey: 'test-key',
+            ),
+            httpClient: httpClient,
+          )),
+          whisperAsrEngineProvider.overrideWithValue(_FakeAsrEngine(
+            result: const TranscriptionResult(
+              text: 'the slope is two',
+              extractionMethod: 'whisper_api',
+            ),
+          )),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final evaluator = container.read(llmAnswerEvaluatorProvider);
+      final result = await evaluator.evaluateAudioRecording(
+        '/tmp/recording.m4a',
+        Markscheme(questionId: 'q1', correctAnswer: '2'),
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.isCorrect, isTrue);
+      expect(result.data!.needsManualReview, isFalse);
+      expect(result.data!.feedback, 'Paraphrase accepted');
     });
 
     test('llmAnswerEvaluatorProvider flags manual review when no LLM key is configured', () async {

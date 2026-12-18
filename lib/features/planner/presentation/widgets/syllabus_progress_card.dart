@@ -18,12 +18,19 @@ class SyllabusProgressCard extends StatelessWidget {
   final List<MasteryState>? masteryStatesOverride;
   final int? totalTopicsOverride;
 
+  /// Injectable repositories for the default (non-overridden) load path;
+  /// tests substitute in-memory fakes so no Hive box is opened.
+  final TopicRepository? topicRepository;
+  final MasteryGraphRepository? masteryGraphRepository;
+
   const SyllabusProgressCard({
     super.key,
     required this.studentId,
     required this.goal,
     this.masteryStatesOverride,
     this.totalTopicsOverride,
+    this.topicRepository,
+    this.masteryGraphRepository,
   });
 
   @override
@@ -52,13 +59,13 @@ class SyllabusProgressCard extends StatelessWidget {
   }
 
   Future<_ProgressData> _loadProgress() async {
-    final topicRepo = TopicRepository();
+    final topicRepo = topicRepository ?? TopicRepository();
     await topicRepo.init();
     final topicsResult = await topicRepo.getBySubject(goal.subjectId);
     final allTopics = topicsResult.data ?? [];
     final totalTopics = allTopics.length;
 
-    final masteryRepo = MasteryGraphRepository();
+    final masteryRepo = masteryGraphRepository ?? MasteryGraphRepository();
     await masteryRepo.init();
     final masteryResult = await masteryRepo.getAllMasteryStates(studentId);
     // Scope the mastery states to this subject's topics (mirrors the pattern
