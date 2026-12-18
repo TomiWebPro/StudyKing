@@ -16,6 +16,7 @@ import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/widgets/status_badge.dart';
 import 'package:studyking/core/services/prerequisite_check_service.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
 import 'package:studyking/features/practice/presentation/screens/practice_screen.dart';
@@ -243,9 +244,11 @@ class _FakeSubjectsRepositoryNotifier extends SubjectsRepositoryNotifier {
 class _FakeMasteryGraphService extends MasteryGraphService {
   final List<MasteryState> weakTopics;
   final List<QuestionMasteryState> atRiskQuestions;
+  final List<MasteryState> allMastery;
   _FakeMasteryGraphService([
     this.weakTopics = const [],
     this.atRiskQuestions = const [],
+    this.allMastery = const [],
   ]);
 
   @override
@@ -266,7 +269,7 @@ class _FakeMasteryGraphService extends MasteryGraphService {
 
   @override
   Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async {
-    return Result.success([]);
+    return Result.success(allMastery);
   }
 }
 
@@ -402,9 +405,21 @@ Widget _buildTestApp({
   bool showNoQuestionsBanner = false,
   PrerequisiteCheckService? prerequisiteService,
   SourceRepository? sourceRepo,
+  ThemeData? theme,
+  Locale? locale,
+  TextScaler? textScaler,
 }) {
   final dueCounts = srDueCounts ?? <String, int>{};
   final effectiveSrService = srService ?? _FakeSpacedRepetitionService(dueCounts);
+  final screen = PracticeScreen(prerequisiteCheckService: prerequisiteService);
+  final home = textScaler == null
+      ? screen
+      : Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+            child: screen,
+          ),
+        );
   return ProviderScope(
     overrides: [
       subjectsRepositoryProvider.overrideWith(() => _FakeSubjectsRepositoryNotifier(subjectRepo)),
@@ -426,10 +441,11 @@ Widget _buildTestApp({
       studentIdServiceProvider.overrideWithValue(_FakeStudentIdService()),
     ],
     child: MaterialApp(
+      theme: theme,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
-      home: PracticeScreen(prerequisiteCheckService: prerequisiteService),
+      locale: locale ?? const Locale('en'),
+      home: home,
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : const [],
       onGenerateRoute: (settings) {
         if (settings.name == '/practice-session') {
@@ -2043,4 +2059,200 @@ void main() {
       });
     });
   });
+    group('mastery chips (#230)', () {
+      final mastery = [
+        MasteryState(
+          studentId: 'test-student-id',
+          topicId: 'weak-topic',
+          accuracy: 0.3,
+          totalAttempts: 5,
+          correctAttempts: 1,
+          masteryLevel: MasteryLevel.novice,
+          lastAttempt: DateTime(2025, 1, 1),
+          lastUpdated: DateTime(2025, 1, 1),
+        ),
+        MasteryState(
+          studentId: 'test-student-id',
+          topicId: 'medium-topic',
+          accuracy: 0.6,
+          totalAttempts: 10,
+          correctAttempts: 6,
+          masteryLevel: MasteryLevel.proficient,
+          lastAttempt: DateTime(2025, 1, 1),
+          lastUpdated: DateTime(2025, 1, 1),
+        ),
+        MasteryState(
+          studentId: 'test-student-id',
+          topicId: 'strong-topic',
+          accuracy: 0.9,
+          totalAttempts: 15,
+          correctAttempts: 13,
+          masteryLevel: MasteryLevel.expert,
+          lastAttempt: DateTime(2025, 1, 1),
+          lastUpdated: DateTime(2025, 1, 1),
+        ),
+      ];
+
+      Widget masteryApp({Locale? locale, TextScaler? textScaler}) {
+        return _buildTestApp(
+          subjectRepo: _FakeSubjectRepository(
+            _FakeSubjectBox()..addSubject(_subject(id: '1', name: 'Math')),
+          ),
+          masteryService: _FakeMasteryGraphService(const [], const [], mastery),
+          locale: locale,
+          textScaler: textScaler,
+        );
+      }
+
+      // Diameter of the leading level dot (StatusBadge.indicatorSize).
+      const double dotDiameter = 8;
+
+      Finder indicatorDots() => find.descendant(
+        of: find.byType(StatusBadge),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is SizedBox &&
+              widget.width == dotDiameter &&
+              widget.child is DecoratedBox,
+        ),
+      );
+
+      Finder chipOf(Finder dot) =>
+          find.ancestor(of: dot, matching: find.byType(StatusBadge)).first;
+
+      testWidgets('each level carries a full-opacity dot on a neutral chip', (
+        tester,
+      ) async {
+        await tester.pumpWidget(masteryApp());
+        await tester.pumpAndSettle();
+
+        final scheme = Theme.of(
+          tester.element(find.byType(PracticeScreen)),
+        ).colorScheme;
+
+        final dots = indicatorDots();
+        expect(dots, findsNWidgets(3));
+        final dotColors = <Color>[];
+        for (var i = 0; i < 3; i++) {
+          final dot = dots.at(i);
+          final sized = tester.widget<SizedBox>(dot);
+          expect(sized.height, dotDiameter);
+          final decoration =
+              (sized.child! as DecoratedBox).decoration as BoxDecoration;
+          expect(decoration.shape, BoxShape.circle);
+          expect(decoration.color!.a, 1.0);
+          dotColors.add(decoration.color!);
+
+          final chip = chipOf(dot);
+          final label = tester.widget<Text>(
+            find.descendant(of: chip, matching: find.byType(Text)).first,
+          );
+          expect(label.style!.color, scheme.onSurface);
+
+          // The chip itself is neutral: no level tint behind the label.
+          final chipBackground =
+              (tester
+                          .widget<DecoratedBox>(
+                            find
+                                .descendant(
+                                  of: chip,
+                                  matching: find.byType(DecoratedBox),
+                                )
+                                .first,
+                          )
+                          .decoration
+                      as BoxDecoration)
+                  .color;
+          expect(chipBackground, scheme.surfaceContainerHighest);
+        }
+        // The three levels are carried by the full-opacity dot colors.
+        expect(dotColors.toSet(), {
+          scheme.error,
+          scheme.tertiary,
+          scheme.primary,
+        });
+
+        // The levels stay distinguishable: every dot pair differs by at
+        // least 12/255 in one channel.
+        for (var i = 0; i < dotColors.length; i++) {
+          for (var j = i + 1; j < dotColors.length; j++) {
+            final a = dotColors[i];
+            final b = dotColors[j];
+            final maxDelta =
+                [
+                  (a.r - b.r).abs(),
+                  (a.g - b.g).abs(),
+                  (a.b - b.b).abs(),
+                ].reduce((x, y) => x > y ? x : y) *
+                255;
+            expect(maxDelta, greaterThanOrEqualTo(12));
+          }
+        }
+      });
+
+      testWidgets('desktop keeps the same chip colors and heights', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(375, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(masteryApp());
+        await tester.pumpAndSettle();
+
+        List<double> chipHeights() => [
+          for (var i = 0; i < indicatorDots().evaluate().length; i++)
+            tester.getSize(chipOf(indicatorDots().at(i))).height,
+        ];
+        List<Color> chipColors() => [
+          for (var i = 0; i < indicatorDots().evaluate().length; i++)
+            (tester
+                        .widget<DecoratedBox>(
+                          find.descendant(
+                            of: indicatorDots().at(i),
+                            matching: find.byType(DecoratedBox),
+                          ),
+                        )
+                        .decoration
+                    as BoxDecoration)
+                .color!,
+        ];
+
+        final phoneHeights = chipHeights();
+        final phoneColors = chipColors();
+        expect(phoneHeights, hasLength(3));
+
+        tester.view.physicalSize = const Size(1200, 900);
+        await tester.pumpAndSettle();
+
+        expect(chipHeights(), phoneHeights);
+        expect(chipColors(), phoneColors);
+      });
+
+      for (final locale in const [Locale('en'), Locale('es')]) {
+        testWidgets(
+          '${locale.languageCode} phone 2.0x text scale wraps the chip row '
+          'without overflow',
+          (tester) async {
+            tester.view.physicalSize = const Size(375, 900);
+            tester.view.devicePixelRatio = 1;
+            addTearDown(tester.view.reset);
+
+            await tester.pumpWidget(
+              masteryApp(locale: locale, textScaler: TextScaler.linear(2)),
+            );
+            await tester.pumpAndSettle();
+
+            expect(tester.takeException(), isNull);
+            expect(indicatorDots(), findsNWidgets(3));
+            for (var i = 0; i < 3; i++) {
+              expect(
+                tester.getSize(chipOf(indicatorDots().at(i))).width,
+                lessThanOrEqualTo(375),
+              );
+            }
+          },
+        );
+      }
+    });
 }

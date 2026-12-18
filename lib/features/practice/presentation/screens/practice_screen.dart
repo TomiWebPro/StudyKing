@@ -1522,11 +1522,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   }
 
   Widget _buildMasteryChip(BuildContext context, String label, Color color) {
+    final theme = Theme.of(context);
     return StatusBadge(
       label: label,
       emphasis: true,
-      foreground: Theme.of(context).colorScheme.onSurface,
-      background: color.withValues(alpha: 0.09),
+      foreground: theme.colorScheme.onSurface,
+      indicatorColor: color,
     );
   }
 
