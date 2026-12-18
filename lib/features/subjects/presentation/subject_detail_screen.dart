@@ -31,11 +31,17 @@ class SubjectDetailScreen extends ConsumerStatefulWidget {
   final SessionRepository? sessionRepository;
   final SourceRepository? sourceRepository;
 
+  /// Test/preview override for the current student id, forwarded to the
+  /// history/stats tabs so their sessions are scoped per student (#1774)
+  /// without touching the StudentIdService singleton in widget tests.
+  final String? fixedStudentId;
+
   const SubjectDetailScreen({
     super.key,
     required this.subject,
     this.sessionRepository,
     this.sourceRepository,
+    this.fixedStudentId,
   });
 
   @override
@@ -268,10 +274,12 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                     subjectId: widget.subject.id,
                     onSessionTap: (session) => _showSessionDetails(session),
                     sessionRepository: widget.sessionRepository,
+                    fixedStudentId: widget.fixedStudentId,
                   ),
                   SubjectStatsTab(
                     subjectId: widget.subject.id,
                     sessionRepository: widget.sessionRepository,
+                    fixedStudentId: widget.fixedStudentId,
                   ),
                 ],
               ),

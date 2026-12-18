@@ -213,6 +213,17 @@ class _PdfParser {
   /// through a `/ToUnicode` CMap (#817); reset per page by `_collectPages`.
   bool _hasUnmappedCidText = false;
 
+  /// Image XObjects already emitted for this document (#1297). An image
+  /// shared via inherited `/Resources` must be decoded/persisted once,
+  /// not once per page that inherits (or paints) it.
+  final Set<int> _emittedImageObjects = {};
+
+  /// Upper bound for a single PNG-predictor row (#1296). A valid row is
+  /// part of the decompressed payload, so it can also never exceed the
+  /// payload length; this absolute cap guards the pathological case of a
+  /// huge payload declaring an even huger row.
+  static const int _kMaxPredictorRowBytes = 16 * 1024 * 1024;
+
   /// Total number of codes a `/ToUnicode` `bfrange` may expand into
   /// across one document (#2317). Bounds the work a malformed huge
   /// range can force on the isolate; exceeding ranges are truncated.
@@ -432,7 +443,14 @@ class _PdfParser {
           pageDict['/Resources'],
         );
         _hasUnmappedCidText = false;
-        final text = _extractPageText(kidObj, effectiveResources);
+        // XObjects this page actually paints via `Do` (#1297), filled in
+        // while its text (and any nested forms) are walked.
+        final invokedXObjects = <int, String>{};
+        final text = _extractPageText(
+          kidObj,
+          effectiveResources,
+          invokedXObjects,
+        );
         out.add(
           PdfPageText(
             pageNumber: pageNumber,
@@ -441,7 +459,9 @@ class _PdfParser {
             hasUnmappedCidText: _hasUnmappedCidText,
           ),
         );
-        imagesOut.addAll(_extractPageImages(effectiveResources, pageNumber));
+        imagesOut.addAll(
+          _extractPageImages(effectiveResources, pageNumber, invokedXObjects),
+        );
       } else if (_hasType(kidObj.dict, 'Pages')) {
         final childNode = _parseDict(kidObj.dict);
         _collectPages(childNode, out, imagesOut, depth + 1, currentInherited);
@@ -547,10 +567,17 @@ class _PdfParser {
 
   /// Finds image XObjects declared in a page's effective (possibly
   /// inherited or indirect) `/Resources /XObject` and decodes each into a
-  /// [PdfPageImage]. Images nested inside Form XObjects are followed too.
-  List<PdfPageImage> _extractPageImages(dynamic resources, int pageNumber) {
+  /// [PdfPageImage]. Only XObjects the page actually paints via `Do`
+  /// ([invokedXObjects], collected during the text walk) are decoded, so
+  /// an image inherited by every page is not re-emitted on each one
+  /// (#1297). Images nested inside Form XObjects are followed too.
+  List<PdfPageImage> _extractPageImages(
+    dynamic resources,
+    int pageNumber,
+    Map<int, String> invokedXObjects,
+  ) {
     final result = <PdfPageImage>[];
-    _collectImages(resources, pageNumber, <int>{}, 0, result);
+    _collectImages(resources, pageNumber, <int>{}, 0, result, invokedXObjects);
     return result;
   }
 
@@ -560,6 +587,7 @@ class _PdfParser {
     Set<int> visitedForms,
     int depth,
     List<PdfPageImage> out,
+    Map<int, String> invokedXObjects,
   ) {
     if (depth > 20) {
       PdfExtractor._logger.w(
@@ -573,6 +601,11 @@ class _PdfParser {
     for (final entry in xobjects.entries) {
       final ref = entry.value;
       if (ref is! int) continue;
+      // #1297: never decode an XObject this page does not paint. The
+      // object number (not the name) is the identity, so a name reused
+      // for a different object in a nested form cannot leak in, and an
+      // inherited resource that is merely listed is skipped.
+      if (!invokedXObjects.containsKey(ref)) continue;
       final name = entry.key.startsWith('/')
           ? entry.key.substring(1)
           : entry.key;
@@ -582,8 +615,14 @@ class _PdfParser {
       final subtype = _nameValue(parsed['/Subtype']);
 
       if (subtype == 'Image') {
+        // #1297: de-duplicate by object number per document, so a shared
+        // figure is emitted once, on the first page that paints it.
+        if (_emittedImageObjects.contains(ref)) continue;
         final image = _decodeImage(obj, pageNumber, name);
-        if (image != null) out.add(image);
+        if (image != null) {
+          _emittedImageObjects.add(ref);
+          out.add(image);
+        }
       } else if (subtype == 'Form') {
         if (!visitedForms.add(ref)) continue;
         try {
@@ -597,6 +636,7 @@ class _PdfParser {
             visitedForms,
             depth + 1,
             out,
+            invokedXObjects,
           );
         } finally {
           visitedForms.remove(ref);
@@ -707,7 +747,11 @@ class _PdfParser {
     return null;
   }
 
-  String _extractPageText(_PdfObject pageObj, dynamic resources) {
+  String _extractPageText(
+    _PdfObject pageObj,
+    dynamic resources,
+    Map<int, String> invokedXObjects,
+  ) {
     final pageDict = _parseDict(pageObj.dict);
     final contentRefs = _resolveContentRefs(pageDict['/Contents']);
 
@@ -740,6 +784,7 @@ class _PdfParser {
         String.fromCharCodes(decoded),
         resources,
         <int>{},
+        invokedXObjects,
         0,
         buffer,
       );
@@ -843,6 +888,7 @@ class _PdfParser {
     String content,
     dynamic resources,
     Set<int> visitedForms,
+    Map<int, String> invokedXObjects,
     int depth,
     StringBuffer buffer,
   ) {
@@ -859,6 +905,11 @@ class _PdfParser {
       r'\((?:[^()\\]|\\[\s\S])*\)\s*Tj'
       r'|<[0-9A-Fa-f\s]*>\s*Tj'
       r'|\[[\s\S]*?\]\s*TJ'
+      // `'` (move to next line and show) and `"` (set spacing and show)
+      // (#1295). For `"` the aw/ac numbers precede the string, so the
+      // match starts at the string and the numbers are simply skipped.
+      r"|(?:\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f\s]*>)\s*'(?![A-Za-z])"
+      r'|(?:\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f\s]*>)\s*"(?![A-Za-z])'
       r'|/([^\s\(\)\<\>\[\]\{\}/%]+)\s+[+-]?[\d.]+\s+Tf(?![A-Za-z])'
       r'|/([^\s\(\)\<\>\[\]\{\}/%]+)\s+Do(?![A-Za-z])',
     );
@@ -871,10 +922,20 @@ class _PdfParser {
       }
       final doName = m.group(2);
       if (doName != null) {
+        final decodedName = _decodePdfName(doName);
+        // #1297: record the object this `Do` actually paints (resolved
+        // in the current, possibly form-local, resources) so image
+        // extraction can skip XObjects that are only listed.
+        final xobjects = _xObjectMap(resources);
+        final ref = xobjects == null ? null : xobjects['/$decodedName'];
+        if (ref is int) {
+          invokedXObjects.putIfAbsent(ref, () => decodedName);
+        }
         _appendFormText(
-          _decodePdfName(doName),
+          decodedName,
           resources,
           visitedForms,
+          invokedXObjects,
           depth,
           buffer,
         );
@@ -894,11 +955,12 @@ class _PdfParser {
           buffer.writeln(decoded);
         }
       } else {
-        final tjIdx = token.lastIndexOf(RegExp(r'\s*Tj'));
-        final decoded = _decodeStringToken(
-          token.substring(0, tjIdx),
-          activeFont,
-        );
+        // `Tj`, `'` and `"` each show a single string operand (#1295);
+        // decode the first (only) string token in the match exactly as
+        // the `Tj` branch did.
+        final strings = _allStringTokens(token);
+        if (strings.isEmpty) continue;
+        final decoded = _decodeStringToken(strings.first, activeFont);
         if (decoded.trim().isNotEmpty) {
           buffer.writeln(decoded);
         }
@@ -910,6 +972,7 @@ class _PdfParser {
     String name,
     dynamic resources,
     Set<int> visitedForms,
+    Map<int, String> invokedXObjects,
     int depth,
     StringBuffer buffer,
   ) {
@@ -942,6 +1005,7 @@ class _PdfParser {
         String.fromCharCodes(decoded),
         formResources,
         visitedForms,
+        invokedXObjects,
         depth + 1,
         buffer,
       );
@@ -2043,6 +2107,20 @@ class _PdfParser {
       );
       return null;
     }
+    // #1296: reject implausibly large rows before any row-sized
+    // allocation or multiplication. The `colors`/`bitsPerComponent`
+    // caps come first (short-circuit) so their product cannot overflow;
+    // the division form then bounds `columns * colors *
+    // bitsPerComponent` by the row-byte cap without ever computing a
+    // wrapping product from uncapped file values.
+    if (colors > 1024 ||
+        bitsPerComponent > 1024 ||
+        columns > (_kMaxPredictorRowBytes * 8) ~/ (colors * bitsPerComponent)) {
+      PdfExtractor._logger.w(
+        'DecodeParms row implausibly large (columns=$columns colors=$colors bitsPerComponent=$bitsPerComponent); skipping stream',
+      );
+      return null;
+    }
 
     if (predictor == 2) {
       // TIFF predictor 2 is defined on components; only the 8-bit
@@ -2054,6 +2132,15 @@ class _PdfParser {
         return null;
       }
       final rowSize = columns * colors;
+      // #1296: a valid row is part of the payload; a larger declared row
+      // is a corrupt/hostile DecodeParms, not a short final row, and the
+      // cap check above has already bounded this product.
+      if (rowSize > data.length || rowSize > _kMaxPredictorRowBytes) {
+        PdfExtractor._logger.w(
+          'TIFF predictor row size $rowSize exceeds stream length ${data.length}; skipping stream',
+        );
+        return null;
+      }
       final out = Uint8List.fromList(data);
       for (
         var rowStart = 0;
@@ -2070,6 +2157,15 @@ class _PdfParser {
 
     if (predictor >= 10 && predictor <= 15) {
       final rowSize = (columns * colors * bitsPerComponent + 7) ~/ 8;
+      // #1296: reject before allocating `prevRow`/row buffers. A valid
+      // PNG row (plus its filter byte) can never be longer than the
+      // payload, and the absolute cap bounds even a huge payload.
+      if (rowSize > data.length || rowSize > _kMaxPredictorRowBytes) {
+        PdfExtractor._logger.w(
+          'PNG predictor row size $rowSize exceeds payload length ${data.length} or cap $_kMaxPredictorRowBytes; skipping stream',
+        );
+        return null;
+      }
       final bpp = (colors * bitsPerComponent + 7) ~/ 8;
       final out = <int>[];
       var prevRow = List<int>.filled(rowSize, 0);

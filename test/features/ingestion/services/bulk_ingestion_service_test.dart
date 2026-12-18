@@ -92,6 +92,7 @@ class FakeContentPipeline extends ContentPipeline {
     bool generateLessons = false,
     bool generateSlideDecks = false,
     bool generateFlashcards = false,
+    bool syllabusMode = false,
     QuestionDataValidator? validator,
     List<String> allowedQuestionTypes = const [
       'singleChoice', 'multiChoice', 'typedAnswer',
@@ -1626,6 +1627,61 @@ void main() {
       expect(after['error'], equals('mutated-before-dispose'));
       expect(after['status'], equals(BulkJobStatus.pending.name));
 
+      await executor.persistenceComplete;
+    });
+
+    test(
+        'enqueuing while a save is in flight persists every job '
+        'without ConcurrentModificationError (#1771)', () async {
+      final pipeline = FakeContentPipeline();
+      final executor = IdleExecutor(
+        shouldDeferForQuietHours: (_) => true,
+      );
+      await executor.init();
+
+      final service = BulkIngestionService(
+        pipeline: pipeline,
+        idleExecutor: executor,
+      );
+      await service.init();
+
+      BulkUploadFile file(int i) => BulkUploadFile(
+            filePath: '/test/race_$i.pdf',
+            fileName: 'race_$i.pdf',
+            title: 'Race $i',
+            sourceType: SourceType.pdf,
+            subjectId: 'math',
+          );
+
+      // First batch schedules a box save; enqueue a second batch while
+      // that save may still be in flight (do not await persistence
+      // between the two).
+      final first = await service.enqueueBulk(
+        files: List.generate(30, file),
+        studentId: 'student-1',
+        classificationModelId: 'clf',
+        summarizationModelId: 'sum',
+        generationModelId: 'gen',
+      );
+      final second = await service.enqueueBulk(
+        files: List.generate(30, (i) => file(100 + i)),
+        studentId: 'student-1',
+        classificationModelId: 'clf',
+        summarizationModelId: 'sum',
+        generationModelId: 'gen',
+      );
+      await service.persistenceComplete;
+      await executor.persistenceComplete;
+
+      final box = Hive.box(HiveBoxNames.bulkIngestionJobs);
+      expect(box.length, equals(first.length + second.length));
+      for (final job in [...first, ...second]) {
+        expect(box.containsKey(job.id), isTrue,
+            reason: 'job ${job.id} missing from box');
+      }
+
+      service.dispose();
+      await service.persistenceComplete;
       await executor.persistenceComplete;
     });
   });

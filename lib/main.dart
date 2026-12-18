@@ -392,10 +392,13 @@ Future<Result<void>> _runAppInitialization({
       _mainLogger.w('Error loading profile locale', e, stackTrace);
     }
 
-    // Initialize student ID service
+    // Initialize student ID service. Deliberately NOT recording
+    // activity at launch: absence gates (welcome-back banner, plan
+    // auto-extension) must measure against the previous session's
+    // timestamp. Activity is recorded on app resume, on session
+    // completion, and by the periodic in-use heartbeat instead.
     final studentIdService = StudentIdService.shared;
     await studentIdService.init();
-    await studentIdService.updateLastActivity();
 
     // Load initial settings, reading API keys from secure storage if available
     var settingsResult = await initSettingsRepo.getSettings();
@@ -726,6 +729,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     _autoBackupTimer?.cancel();
     _autoBackupTimer = Timer.periodic(const Duration(hours: 1), (_) {
       _runAutoBackupCheck();
+      // Periodic in-use heartbeat: a long-running session must keep
+      // lastActivityAt fresh so absence gates measure real days
+      // since activity, not days since the app was launched.
+      unawaited(StudentIdService.shared.updateLastActivity());
     });
   }
 
@@ -746,6 +753,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _initialized) {
       _runAutoBackupCheck();
+      // Resuming the app is real activity: refresh lastActivityAt
+      // so the welcome-back banner and absence gates clear instead
+      // of staying frozen at their launch-time values.
+      unawaited(StudentIdService.shared.updateLastActivity());
       // Catch up the daily nudge batch when the app returns to the
       // foreground after the check time on a day it has not run yet.
       _scheduler?.runDailyCheckCatchUpIfDue();

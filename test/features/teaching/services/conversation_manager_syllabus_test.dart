@@ -39,6 +39,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     yield 'ok';
   }
@@ -81,6 +82,7 @@ class _CapturingLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     lastSystemPrompt = systemPrompt;
     lastMessage = message;

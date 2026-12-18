@@ -197,6 +197,42 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
     return options.indexWhere((o) => o.normalized == target);
   }
 
+  /// Resolves a stored multi-choice key to option indices (#2442).
+  ///
+  /// Producers disagree on shape: variant generation and CSV import store
+  /// `correctAnswer` comma-joined (`'Beta,Delta'`, the separator
+  /// `validateMCQAnswer` splits on), other paths may use `'||'`, and this
+  /// dialog stores the first correct option in `correctAnswer` with the
+  /// rest in `acceptableAnswers`. Matching the whole stored text first
+  /// keeps an option whose own text contains a comma intact; only a key
+  /// that matches no option whole falls back to splitting on `','`/`'||'`
+  /// (the variant-service separator), unioned with every
+  /// `acceptableAnswers` entry resolved the same way.
+  Set<int> _multiChoiceCorrectIndices(
+    List<String> options,
+    Markscheme markscheme,
+  ) {
+    final indices = <int>{};
+    for (final text in [
+      markscheme.correctAnswer,
+      ...markscheme.acceptableAnswers,
+    ]) {
+      final whole = _indexOfOption(options, text);
+      if (whole >= 0) {
+        indices.add(whole);
+        continue;
+      }
+      for (final piece in text
+          .split(RegExp(r'\|\||,'))
+          .map((p) => p.trim())
+          .where((p) => p.isNotEmpty)) {
+        final idx = _indexOfOption(options, piece);
+        if (idx >= 0) indices.add(idx);
+      }
+    }
+    return indices;
+  }
+
   /// Filters empty [rawOptions] out and remaps correct-option indices that
   /// were computed against the unfiltered fields onto the filtered list
   /// (#1004). An index pointing at an emptied field maps to nothing (null /
@@ -667,13 +703,9 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         selectedCorrectOption = optIdx;
       }
       if (question.type == QuestionType.multiChoice) {
-        for (final text in [
-          correct,
-          ...question.markscheme!.acceptableAnswers,
-        ]) {
-          final idx = _indexOfOption(question.options, text);
-          if (idx >= 0) selectedCorrectOptions.add(idx);
-        }
+        selectedCorrectOptions.addAll(
+          _multiChoiceCorrectIndices(question.options, question.markscheme!),
+        );
       } else if (!_isChoiceType(question.type.name)) {
         correctAnswerController.text = correct;
         acceptableAnswersController.text =

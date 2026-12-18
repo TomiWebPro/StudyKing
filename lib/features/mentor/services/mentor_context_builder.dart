@@ -239,7 +239,8 @@ class MentorContextBuilder {
         // can cite textbook content ("What did my textbook say about X?")
         // instead of guessing from metadata. Best-effort: a search failure
         // leaves the prompt unchanged.
-        final sourceExcerpts = await _loadSourceExcerpts(
+        final sourceExcerpts = _loadSourceExcerpts(
+          sources,
           syllabusGoals,
           upcomingLessons,
           userMessage: userMessage,
@@ -288,9 +289,10 @@ class MentorContextBuilder {
         final daysNote = focus.days != null ? ' for ${focus.days} days' : '';
         buffer.writeln('$bullet Syllabus focus explicitly set to "$focusLabel"$daysNote');
       }
-      for (final goal in syllabusGoals) {
-        buffer.writeln('  $bullet${l10n.mentorContextActiveSyllabus}: ${goal.subjectTitle}');
-      }
+      // The line above already names the single resolved syllabus, or lists
+      // every goal under the goals label when the active one is ambiguous
+      // (#1594). Re-labelling each goal as "Active syllabus" here contradicted
+      // that resolution (Math was called active right after Science was).
     }
 
     if (daysSinceLastActivity >= 0) {
@@ -1024,8 +1026,7 @@ class MentorContextBuilder {
     String bullet,
   ) {
     final scored = sources.where((s) => s.topicId.isNotEmpty && s.topicConfidence.isNotEmpty);
-    final count = scored.length;
-    if (count == 0) return;
+    if (scored.isEmpty) return;
 
     double sum = 0;
     int parsed = 0;
@@ -1033,14 +1034,19 @@ class MentorContextBuilder {
     for (final s in scored) {
       final conf = double.tryParse(s.topicConfidence);
       if (conf == null) continue;
-      sum += conf;
+      // Persisted confidence is unvalidated (Hive / backup import), so an
+      // out-of-range value like "85" must be clamped before averaging or it
+      // would render as 8500% (#1598).
+      sum += conf.clamp(0.0, 1.0);
       parsed++;
     }
     if (parsed == 0) return;
 
     final avg = sum / parsed;
     final avgPct = formatPercent(avg * 100, _localeName, minFractionDigits: 0, maxFractionDigits: 0);
-    buffer.writeln('$bullet Source-topic classification confidence: $count sources classified, avg $avgPct');
+    // Report the parsed count, not every non-empty confidence string: the
+    // average is computed only over values that parsed (#1598).
+    buffer.writeln('$bullet Source-topic classification confidence: $parsed sources classified, avg $avgPct');
   }
 
   /// Upper bound on the number of significant terms extracted from the
@@ -1051,7 +1057,7 @@ class MentorContextBuilder {
   /// Common English question/function words dropped when turning the student's
   /// message into chunk-search terms. Proactive RAG context lines are
   /// en-invariant per AGENTS.md i18n convention (prompt text may stay in 'en'),
-  /// so an English stopword set is sufficient for the default UI language.
+  /// so this set is only applied for English locales (see [_isSearchStopword]).
   static const Set<String> _searchStopwords = {
     // question words
     'what', 'which', 'when', 'where', 'why', 'how', 'who', 'whose',
@@ -1074,6 +1080,25 @@ class MentorContextBuilder {
     'section', 'sections', 'syllabus', 'upload', 'uploaded', 'uploading',
   };
 
+  /// Unicode-aware tokenizer: anything that is not a letter or digit
+  /// separates terms, so accented words stay whole ("fotosíntesis" is one
+  /// term instead of "fotos" + "ntesis", "álgebra" instead of "lgebra")
+  /// (#2561).
+  static final RegExp _searchTokenSeparator =
+      RegExp(r'[^\p{L}\p{N}]+', unicode: true);
+
+  /// Whether [term] is a stopword for the current locale.
+  ///
+  /// The only stopword list in the app is English, so it is applied only for
+  /// English locales. Other locales skip stopword filtering rather than grow
+  /// per-locale keyword tables (architect direction on #2561): a Spanish list
+  /// would fix Spanish and break the next locale, while the tokenizer above is
+  /// language-independent.
+  bool _isSearchStopword(String term) {
+    if (!_localeName.toLowerCase().startsWith('en')) return false;
+    return _searchStopwords.contains(term);
+  }
+
   /// Builds chunk-search queries from the student's current message:
   /// the full phrase first (best when the chunk mirrors the student's wording),
   /// then the message's significant terms so natural-language questions still
@@ -1086,8 +1111,8 @@ class MentorContextBuilder {
     if (trimmed.isEmpty) return const [];
     final terms = trimmed
         .normalized
-        .split(RegExp(r'[^a-z0-9]+'))
-        .where((t) => t.length >= 4 && !_searchStopwords.contains(t))
+        .split(_searchTokenSeparator)
+        .where((t) => t.length >= 4 && !_isSearchStopword(t))
         .toList();
     final unique = <String>[];
     for (final term in terms) {
@@ -1110,16 +1135,15 @@ class MentorContextBuilder {
   /// so the LLM can ground answers without a separate tool round-trip and
   /// keeps continuity across follow-up questions.
   ///
-  /// Best-effort: returns an empty list when the repository is unavailable or
-  /// the search yields no matches, so the prompt is never broken.
-  Future<List<SourceChunkSearchMatch>> _loadSourceExcerpts(
+  /// Best-effort: returns an empty list when there are no queries or the
+  /// search yields no matches, so the prompt is never broken. [sources] are
+  /// the already-loaded inventory of the student's materials.
+  List<SourceChunkSearchMatch> _loadSourceExcerpts(
+    List<Source> sources,
     List<SyllabusGoal> syllabusGoals,
     List<Session> upcomingLessons, {
     String? userMessage,
-  }) async {
-    final sourceRepo = _sourceRepository;
-    if (sourceRepo == null) return const [];
-
+  }) {
     // RAG on the student's CURRENT message first — the full phrase, then its
     // significant terms so natural-language questions still hit chunks that
     // share vocabulary without the exact phrasing.
@@ -1142,19 +1166,16 @@ class MentorContextBuilder {
     queries.addAll(syllabusQueries);
     if (queries.isEmpty) return const [];
 
-    final studentId = _plannerService.studentId;
+    // One index per build: the sources were already read once for the
+    // inventory, and each source's chunks are parsed once here instead of
+    // once per query (#2309).
+    final index = SourceChunkIndex(sources);
     final seen = <String>{};
     final matches = <SourceChunkSearchMatch>[];
 
     for (final query in queries) {
       if (matches.length >= _maxSourceExcerpts) break;
-      final result = await sourceRepo.searchChunks(
-        query,
-        studentId,
-        limit: _maxSourceExcerpts,
-      );
-      if (result.isFailure || result.data == null) continue;
-      for (final match in result.data!) {
+      for (final match in index.search(query, limit: _maxSourceExcerpts)) {
         final key = '${match.sourceId}:${match.chunkIndex}';
         if (seen.add(key)) {
           matches.add(match);
