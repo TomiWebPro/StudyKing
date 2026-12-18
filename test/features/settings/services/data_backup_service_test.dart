@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path/path.dart' as path;
-import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 import 'package:studyking/core/data/adapters/learning_preference_adapter.dart';
 import 'package:studyking/core/data/database_migration.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -16,6 +15,7 @@ import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_improvement_adapter.dart';
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
@@ -413,7 +413,7 @@ void main() {
           share: () async {
             shared = true;
             presentDuringShare = await file.exists();
-            return const ShareResult('shared', ShareResultStatus.success);
+            return Result.success(ShareOutcome.shared);
           },
         );
 
@@ -436,8 +436,7 @@ void main() {
 
         final result = await service.shareBackupFileAndCleanup(
           filePath: file.path,
-          share: () async =>
-              const ShareResult('', ShareResultStatus.dismissed),
+          share: () async => Result.success(ShareOutcome.dismissed),
         );
 
         expect(result.isSuccess, isTrue);
@@ -458,7 +457,7 @@ void main() {
 
         final result = await service.shareBackupFileAndCleanup(
           filePath: file.path,
-          share: () async => throw StateError('share unavailable'),
+          share: () async => Result.failure('share unavailable'),
         );
 
         expect(result.isFailure, isTrue);

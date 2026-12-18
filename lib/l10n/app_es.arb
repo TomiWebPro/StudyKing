@@ -7974,6 +7974,10 @@
     "@share": {
       "description": "SnackBarAction label for sharing backup"
     },
+    "shareFailed": "No se pudieron compartir los resultados.",
+    "@shareFailed": {
+      "description": "Snackbar shown when sharing the practice results fails"
+    },
     "backupShareText": "Copia de seguridad de StudyKing — {date}",
     "@backupShareText": {
       "description": "Share text for backup file",

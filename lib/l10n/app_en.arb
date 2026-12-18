@@ -8014,6 +8014,10 @@
     "@share": {
       "description": "SnackBarAction label for sharing backup"
     },
+    "shareFailed": "Could not share the results.",
+    "@shareFailed": {
+      "description": "Snackbar shown when sharing the practice results fails"
+    },
     "backupShareText": "StudyKing Backup — {date}",
     "@backupShareText": {
       "description": "Share text for backup file",

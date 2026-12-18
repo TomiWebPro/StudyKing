@@ -6191,6 +6191,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get share => 'Compartir';
 
   @override
+  String get shareFailed => 'No se pudieron compartir los resultados.';
+
+  @override
   String backupShareText(String date) {
     return 'Copia de seguridad de StudyKing — $date';
   }
