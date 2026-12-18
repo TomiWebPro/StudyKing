@@ -16,7 +16,7 @@ class VariantMasteryRules {
   const VariantMasteryRules._();
 
   /// Minimum number of *distinct* variant questions a student must have
-  /// attempted before a concept can be considered mastered.
+  /// attempted *and passed* before a concept can be considered mastered.
   static const int defaultRequiredVariantAttempts = 2;
 
   /// A variant counts as "passed" when it has at least this many correct
@@ -28,7 +28,8 @@ class VariantMasteryRules {
   static const int defaultMinAttemptsPerVariant = 1;
 
   /// Returns true when the student has demonstrated understanding across enough
-  /// distinct variants of the concept.
+  /// distinct variants of the concept: at least [requiredVariantAttempts]
+  /// variants must be attempted and at least that many must be passed.
   ///
   /// [variantMasteries] are the per-variant [QuestionMasteryState]s for one
   /// variant family (the base question and its generated variants).
@@ -45,7 +46,11 @@ class VariantMasteryRules {
     );
     final passed = attempted.where((m) => m.correctCount >= requiredCorrectPerVariant);
 
-    return attempted.length >= requiredVariantAttempts && passed.isNotEmpty;
+    // Mastery requires the configured number of *passed* variants, not just a
+    // single correct answer across the family: two attempted variants with one
+    // correct answer (e.g. q1 0/1, q2 1/0) is not evidence of understanding.
+    return attempted.length >= requiredVariantAttempts &&
+        passed.length >= requiredVariantAttempts;
   }
 
   /// Computes a concept-level mastery score in the range [0, 1] by combining the

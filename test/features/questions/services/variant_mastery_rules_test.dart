@@ -39,11 +39,27 @@ void main() {
       expect(VariantMasteryRules.isConceptMastered(masteries), isFalse);
     });
 
-    test('true when >=2 distinct variants attempted with at least one correct',
-        () {
+    test('true when >=2 distinct variants attempted and passed', () {
       final masteries = [
         buildMastery(questionId: 'q1', correctCount: 2, incorrectCount: 0),
         buildMastery(questionId: 'q2', correctCount: 1, incorrectCount: 1),
+      ];
+      expect(VariantMasteryRules.isConceptMastered(masteries), isTrue);
+    });
+
+    test('false when two variants attempted but only one passed (#2187)', () {
+      final masteries = [
+        buildMastery(questionId: 'q1', correctCount: 0, incorrectCount: 1),
+        buildMastery(questionId: 'q2', correctCount: 1, incorrectCount: 0),
+      ];
+      expect(VariantMasteryRules.isConceptMastered(masteries), isFalse);
+    });
+
+    test('true when three variants attempted and two passed', () {
+      final masteries = [
+        buildMastery(questionId: 'q1', correctCount: 1),
+        buildMastery(questionId: 'q2', correctCount: 1),
+        buildMastery(questionId: 'q3', incorrectCount: 2),
       ];
       expect(VariantMasteryRules.isConceptMastered(masteries), isTrue);
     });
