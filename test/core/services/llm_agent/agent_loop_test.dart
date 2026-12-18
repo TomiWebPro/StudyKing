@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -772,7 +773,7 @@ void main() {
       await taskManager.init();
       addTearDown(() async {
         await taskManager.persistenceComplete;
-        Hive.box(HiveBoxNames.llmTasks).clear();
+        await Hive.box(HiveBoxNames.llmTasks).clear();
       });
 
       final fakeLlm = _TaskTrackingFakeLlmService(
@@ -829,7 +830,7 @@ void main() {
       await taskManager.init();
       addTearDown(() async {
         await taskManager.persistenceComplete;
-        Hive.box(HiveBoxNames.llmTasks).clear();
+        await Hive.box(HiveBoxNames.llmTasks).clear();
       });
 
       final fakeLlm = _TaskTrackingFakeLlmService(
