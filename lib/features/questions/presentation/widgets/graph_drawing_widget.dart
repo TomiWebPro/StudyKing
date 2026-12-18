@@ -6,6 +6,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/questions/data/models/drawing_models.dart';
 import 'package:studyking/features/questions/presentation/painters/drawing_painter.dart';
 import 'package:studyking/features/questions/presentation/painters/grid_painter.dart';
+import '../drawing_history_controller.dart';
 import 'drawing_capture.dart';
 
 class GraphDrawingWidget extends StatefulWidget {
@@ -26,9 +27,6 @@ class GraphDrawingWidget extends StatefulWidget {
     this.captureOverride,
   });
 
-  /// Maximum number of undo/redo history snapshots retained in memory.
-  static const int historyLimit = 50;
-
   @override
   State<GraphDrawingWidget> createState() => _GraphDrawingWidgetState();
 }
@@ -36,15 +34,14 @@ class GraphDrawingWidget extends StatefulWidget {
 class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
   static final Logger _logger = const Logger('GraphDrawingWidget');
   final GlobalKey _paintKey = GlobalKey();
-  final List<Stroke> _strokes = <Stroke>[];
-  final List<List<Stroke>> _undoStack = <List<Stroke>>[];
-  final List<List<Stroke>> _redoStack = <List<Stroke>>[];
+  final DrawingHistoryController _history = DrawingHistoryController();
+  List<Stroke> get _strokes => _history.strokes;
   bool _isDrawing = false;
   bool _isSaving = false;
   bool? _saveSucceeded;
 
   @visibleForTesting
-  int get undoStackDepth => _undoStack.length;
+  int get undoStackDepth => _history.undoStackDepth;
 
   DrawingTool _currentTool = DrawingTool.freehand;
   Color _currentColor = Colors.black;
@@ -373,61 +370,19 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
     });
   }
 
-  List<Stroke> _snapshotStrokes() {
-    return _strokes
-        .map((s) => Stroke(
-              points: s.points
-                  .map((p) => DrawingPoint(point: p.point, pressure: p.pressure))
-                  .toList(),
-              color: s.color,
-              strokeWidth: s.strokeWidth,
-              tool: s.tool,
-            ))
-        .toList();
-  }
-
-  void _trimHistory(List<List<Stroke>> stack) {
-    while (stack.length > GraphDrawingWidget.historyLimit) {
-      stack.removeAt(0);
-    }
-  }
-
-  void _saveToUndo() {
-    _undoStack.add(_snapshotStrokes());
-    _trimHistory(_undoStack);
-    _redoStack.clear();
-  }
+  void _saveToUndo() => _history.pushUndoSnapshot();
 
   void _handleUndo() {
-    if (_strokes.isEmpty && _undoStack.isEmpty) return;
-    _redoStack.add(_snapshotStrokes());
-    _trimHistory(_redoStack);
-    if (_undoStack.isNotEmpty) {
-      final restored = _undoStack.removeLast();
-      setState(() {
-        _strokes..clear()..addAll(restored);
-      });
-    } else {
-      setState(() {
-        _strokes.removeLast();
-      });
-    }
+    if (_history.undo()) setState(() {});
   }
 
   void _handleRedo() {
-    if (_redoStack.isEmpty) return;
-    _undoStack.add(_snapshotStrokes());
-    _trimHistory(_undoStack);
-    final restored = _redoStack.removeLast();
-    setState(() {
-      _strokes..clear()..addAll(restored);
-    });
+    if (_history.redo()) setState(() {});
   }
 
   void _handleClear() {
-    _saveToUndo();
     setState(() {
-      _strokes.clear();
+      _history.clear();
     });
   }
 
@@ -448,8 +403,7 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
         return;
       }
       widget.onDrawingComplete(data);
-      _trimHistory(_undoStack);
-      _trimHistory(_redoStack);
+      _history.trimStacks();
       if (mounted) {
         setState(() {
           _saveSucceeded = true;

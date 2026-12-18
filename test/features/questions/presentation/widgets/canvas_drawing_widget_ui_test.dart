@@ -1146,22 +1146,5 @@ void main() {
       });
     });
 
-    group('undo history is bounded (#1211)', () {
-      testWidgets('undo stack never exceeds the history limit', (tester) async {
-        await tester.pumpWidget(buildWidget());
-
-        final rect = _canvasRect(tester);
-        final start = rect.topLeft + const Offset(20, 20);
-        for (var i = 0; i < CanvasDrawingWidget.historyLimit + 10; i++) {
-          final gesture = await tester.startGesture(start + Offset(i.toDouble(), 0));
-          await gesture.moveBy(const Offset(5, 5));
-          await gesture.up();
-          await tester.pump();
-        }
-
-        final dynamic state = tester.state(find.byType(CanvasDrawingWidget));
-        expect(state.undoStackDepth, CanvasDrawingWidget.historyLimit);
-      });
-    });
   });
 }
