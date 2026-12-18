@@ -139,6 +139,11 @@ DocumentExtractor buildExtractorWithTranscription(
 
 void main() {
   group('DocumentExtractor.extractText', () {
+    test('constructs default sub-extractors when none are injected', () {
+      final extractor = DocumentExtractor(modelId: 'm', localeName: 'en');
+      expect(extractor, isNotNull);
+    });
+
     test('returns direct text for lecture notes', () async {
       final extractor = buildExtractor(
         const OcrExtractionResult(text: '', extractionMethod: 'x'),
@@ -812,7 +817,7 @@ void main() {
         const TranscriptionResult(
           text: '',
           extractionMethod: 'transcription_llm_failed',
-          errorMessage: 'transcription failed',
+          failure: TranscriptionFailure(TranscriptionErrorCode.llmFailed),
         ),
       );
 
@@ -824,7 +829,66 @@ void main() {
       expect(result.isError, isTrue);
       expect(result.text, isEmpty);
       expect(result.extractionMethod, 'transcription_llm_failed');
-      expect(result.errorMessage, 'transcription failed');
+      // The data-layer code is localized at the document-extractor boundary.
+      expect(
+        result.errorMessage,
+        'The transcription service failed. Try again later.',
+      );
+    });
+
+    test('falls back to English for an unsupported locale', () async {
+      final extractor = DocumentExtractor(
+        modelId: 'm',
+        localeName: 'fr',
+        ocrExtractor: FakeOcrExtractor(
+          const OcrExtractionResult(text: '', extractionMethod: 'x'),
+        ),
+        pdfExtractor: FakePdfExtractor(),
+        transcriptionExtractor: ConfigurableTranscriptionExtractor(
+          const TranscriptionResult(
+            text: '',
+            extractionMethod: 'transcription_llm_failed',
+            failure: TranscriptionFailure(TranscriptionErrorCode.llmFailed),
+          ),
+        ),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: 'https://example.com/video.mp4',
+        sourceType: SourceType.video,
+      );
+
+      expect(result.isError, isTrue);
+      expect(
+        result.errorMessage,
+        'The transcription service failed. Try again later.',
+      );
+    });
+
+    test('propagates an audio transcription failure to the boundary', () async {
+      final extractor = buildExtractorWithTranscription(
+        const TranscriptionResult(
+          text: '',
+          extractionMethod: 'whisper_api_error',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.asrHttpError,
+            params: {'statusCode': 429},
+          ),
+        ),
+      );
+
+      final result = await extractor.extractText(
+        rawContent: 'https://example.com/audio.mp3',
+        sourceType: SourceType.audio,
+      );
+
+      expect(result.isError, isTrue);
+      expect(result.text, isEmpty);
+      expect(result.extractionMethod, 'whisper_api_error');
+      expect(
+        result.errorMessage,
+        'The transcription service failed. Try again later.',
+      );
     });
 
     test('uses transcription text when available, ignoring URL format', () async {

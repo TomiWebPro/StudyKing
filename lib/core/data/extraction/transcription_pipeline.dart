@@ -28,15 +28,15 @@ class _DownloadResult {
   /// HTTP status when the server answered with a non-200 response.
   final int? statusCode;
 
-  /// Underlying error for a network/stream failure.
-  final String? errorMessage;
+  /// Underlying error for a network/stream failure, for logs only.
+  final String? technicalDetail;
 
   const _DownloadResult._({
     this.filePath,
     this.tooLargeSizeBytes,
     this.timedOut = false,
     this.statusCode,
-    this.errorMessage,
+    this.technicalDetail,
   });
 
   const _DownloadResult.success(String path) : this._(filePath: path);
@@ -46,8 +46,8 @@ class _DownloadResult {
 
   const _DownloadResult.timeout() : this._(timedOut: true);
 
-  const _DownloadResult.failed({int? statusCode, String? errorMessage})
-      : this._(statusCode: statusCode, errorMessage: errorMessage);
+  const _DownloadResult.failed({int? statusCode, String? technicalDetail})
+      : this._(statusCode: statusCode, technicalDetail: technicalDetail);
 
   bool get isSuccess => filePath != null;
 }
@@ -195,20 +195,13 @@ class TranscriptionPipeline {
       // paying for an LLM pass over the recording.
       if (asrResult.isError) {
         _logger.w(
-          'Pipeline: ASR failed for $filePath: ${asrResult.errorMessage}',
+          'Pipeline: ASR failed for $filePath: '
+          '${asrResult.failure?.debugDescription}',
         );
         return asrResult;
       }
       if (asrResult.text.isNotEmpty) {
         _logger.d('Pipeline: ASR transcription successful for $filePath');
-        return asrResult;
-      }
-      if (asrResult.isError) {
-        // Preserve the ASR failure (e.g. Whisper 429) instead of masking it
-        // as an empty result behind an LLM fallback.
-        _logger.w(
-          'Pipeline: ASR failed for $filePath: ${asrResult.errorMessage}',
-        );
         return asrResult;
       }
       _logger.w(
@@ -232,17 +225,17 @@ class TranscriptionPipeline {
   }
 
   TranscriptionResult _largeFileFailure(int fileSizeBytes) {
-    final est = _estimateDurationSeconds(fileSizeBytes);
-    final estStr = est > 0
-        ? ' (estimated ${_formatDuration(est)})'
-        : '';
     return TranscriptionResult(
       text: '',
       extractionMethod: 'asr_file_too_large',
-      errorMessage: 'Audio file exceeds the ${_mb(maxFileSizeBytes)} '
-          'safe chunked-transcription limit.$estStr '
-          'Split the recording into shorter segments (under '
-          '${_mb(maxFileSizeBytes)} each) or configure an ASR key in Settings.',
+      failure: TranscriptionFailure(
+        TranscriptionErrorCode.fileTooLarge,
+        params: {
+          'fileSizeBytes': fileSizeBytes,
+          'maxFileSizeBytes': maxFileSizeBytes,
+          'estimatedDurationSeconds': _estimateDurationSeconds(fileSizeBytes),
+        },
+      ),
     );
   }
 
@@ -253,10 +246,10 @@ class TranscriptionPipeline {
     return TranscriptionResult(
       text: '',
       extractionMethod: 'audio_url_too_large',
-      errorMessage: 'Audio URL is too large to download for transcription '
-          '(${_mb(sizeBytes)} exceeds the ${_mb(maxDownloadBytes)} '
-          'download limit). Download a shorter segment of the recording or '
-          'trim it before importing.',
+      failure: TranscriptionFailure(
+        TranscriptionErrorCode.downloadTooLarge,
+        params: {'sizeBytes': sizeBytes, 'maxDownloadBytes': maxDownloadBytes},
+      ),
     );
   }
 
@@ -265,9 +258,7 @@ class TranscriptionPipeline {
     return TranscriptionResult(
       text: '',
       extractionMethod: 'audio_download_timeout',
-      errorMessage: 'Timed out downloading audio from the URL. The server '
-          'may be slow or unavailable; try again, or download the file '
-          'locally and import it instead.',
+      failure: TranscriptionFailure(TranscriptionErrorCode.downloadTimeout),
     );
   }
 
@@ -276,15 +267,14 @@ class TranscriptionPipeline {
   /// `pipeline_no_handler`, which reads as "unsupported input" and hides a
   /// network/HTTP cause the user can act on.
   TranscriptionResult _downloadFailedFailure(_DownloadResult download) {
-    final detail = download.statusCode != null
-        ? 'HTTP ${download.statusCode}'
-        : download.errorMessage ?? 'network error';
     return TranscriptionResult(
       text: '',
       extractionMethod: 'audio_download_failed',
-      errorMessage: 'Failed to download audio from the URL ($detail). '
-          'Check the URL or your connection, or download the file locally '
-          'and import it instead.',
+      failure: TranscriptionFailure(
+        TranscriptionErrorCode.downloadFailed,
+        params: {'statusCode': download.statusCode},
+        technicalDetail: download.technicalDetail,
+      ),
     );
   }
 
@@ -292,14 +282,6 @@ class TranscriptionPipeline {
     // Heuristic: assume a 128 kbps MP3 stream (a typical lecture recording).
     const bitsPerSecond = 128000;
     return (bytes * 8) / bitsPerSecond;
-  }
-
-  String _formatDuration(double seconds) {
-    final s = seconds.round();
-    final h = s ~/ 3600;
-    final m = (s % 3600) ~/ 60;
-    if (h > 0) return '${h}h ${m}m';
-    return '${m}m';
   }
 
   String _mb(int bytes) =>
@@ -338,7 +320,7 @@ class TranscriptionPipeline {
       var totalOffset = 0.0;
       var index = 0;
       var failedChunks = 0;
-      final failureMessages = <String>[];
+      final failedChunkCodes = <TranscriptionErrorCode>{};
 
       final summary = await chunker.forEachChunk(file.openRead(), (
         chunk,
@@ -356,9 +338,10 @@ class TranscriptionPipeline {
             // final result is flagged instead of reported as clean success,
             // while keeping other chunks' segments.
             failedChunks++;
-            failureMessages.add(asrResult.errorMessage ?? 'unknown ASR error');
+            failedChunkCodes.add(asrResult.failure!.code);
             _logger.w(
-              'Pipeline: ASR chunk $index failed: ${asrResult.errorMessage}',
+              'Pipeline: ASR chunk $index failed: '
+              '${asrResult.failure?.debugDescription}',
             );
           } else if (asrResult.text.isNotEmpty) {
             // #1521: an empty segments list means "no segment detail", not
@@ -400,16 +383,21 @@ class TranscriptionPipeline {
         index++;
       });
 
-      if (summary.errorMessage != null && index == 0) {
+      if (summary.failure != null && index == 0) {
         _logger.w(
-          'Pipeline: chunker could not split audio — ${summary.errorMessage}',
+          'Pipeline: chunker could not split audio — '
+          '${summary.failure!.debugDescription}',
         );
         return TranscriptionResult(
           text: '',
           extractionMethod: 'asr_unsupported_format',
-          errorMessage:
-              summary.errorMessage ??
-              'Unable to chunk audio for transcription.',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.audioChunkFailed,
+            params: {
+              'chunkerCode': summary.failure!.code,
+              ...summary.failure!.params,
+            },
+          ),
         );
       }
       if (index == 0) {
@@ -417,7 +405,7 @@ class TranscriptionPipeline {
         return const TranscriptionResult(
           text: '',
           extractionMethod: 'asr_unsupported_format',
-          errorMessage: 'Unable to chunk audio for transcription.',
+          failure: TranscriptionFailure(TranscriptionErrorCode.audioChunkFailed),
         );
       }
 
@@ -426,20 +414,23 @@ class TranscriptionPipeline {
           return TranscriptionResult(
             text: '',
             extractionMethod: 'chunked_asr_failed',
-            errorMessage:
-                'ASR failed for all $index chunk(s): '
-                '${failureMessages.join('; ')}',
+            failure: TranscriptionFailure(
+              TranscriptionErrorCode.chunkedAsrFailed,
+              params: {
+                'failedChunks': failedChunks,
+                'totalChunks': index,
+                'chunkFailureCodes': failedChunkCodes.toList(),
+              },
+            ),
           );
         }
         // #1640: every chunk transcribed successfully but yielded no speech.
-        // Carry an honest errorMessage so callers return this as-is instead
+        // Carry an honest typed failure so callers return this as-is instead
         // of masking it as a file-size-limit failure.
         return const TranscriptionResult(
           text: '',
           extractionMethod: 'chunked_asr_empty',
-          errorMessage:
-              'No speech detected in the recording. '
-              'The audio may be silent or contain no speech.',
+          failure: TranscriptionFailure(TranscriptionErrorCode.chunkedAsrEmpty),
         );
       }
 
@@ -458,9 +449,15 @@ class TranscriptionPipeline {
         extractionMethod: failedChunks > 0
             ? 'chunked_asr_partial'
             : 'chunked_asr',
-        errorMessage: failedChunks > 0
-            ? '$failedChunks of $index chunk(s) '
-                  'failed ASR transcription: ${failureMessages.join('; ')}'
+        failure: failedChunks > 0
+            ? TranscriptionFailure(
+                TranscriptionErrorCode.chunkedAsrPartial,
+                params: {
+                  'failedChunks': failedChunks,
+                  'totalChunks': index,
+                  'chunkFailureCodes': failedChunkCodes.toList(),
+                },
+              )
             : null,
         confidence: avgConfidence,
         segments: segments,
@@ -470,7 +467,10 @@ class TranscriptionPipeline {
       return TranscriptionResult(
         text: '',
         extractionMethod: 'chunked_asr_failed',
-        errorMessage: 'Chunked ASR transcription failed: $e',
+        failure: TranscriptionFailure(
+          TranscriptionErrorCode.chunkedAsrException,
+          technicalDetail: '$e',
+        ),
       );
     } finally {
       if (chunkDir.existsSync()) {
@@ -523,21 +523,12 @@ class TranscriptionPipeline {
           if (asrResult.isError) {
             _logger.w(
               'Pipeline: ASR failed for downloaded URL file: '
-              '${asrResult.errorMessage}',
+              '${asrResult.failure?.debugDescription}',
             );
             return asrResult;
           }
           if (asrResult.text.isNotEmpty) {
             _logger.d('Pipeline: ASR transcription successful for URL');
-            return asrResult;
-          }
-          if (asrResult.isError) {
-            // Preserve the ASR failure instead of masking it as empty
-            // behind the LLM/no-handler fall-through below.
-            _logger.w(
-              'Pipeline: ASR failed for downloaded URL file: '
-              '${asrResult.errorMessage}',
-            );
             return asrResult;
           }
           _logger.w('Pipeline: ASR returned empty for downloaded URL file');
@@ -629,7 +620,7 @@ class TranscriptionPipeline {
       if (file != null && file.existsSync()) {
         await file.delete();
       }
-      return _DownloadResult.failed(errorMessage: e.toString());
+      return _DownloadResult.failed(technicalDetail: e.toString());
     }
   }
 

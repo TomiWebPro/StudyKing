@@ -28,11 +28,95 @@ class TranscriptionSegment {
   });
 }
 
+/// Stable, machine-readable reasons a transcription can fail.
+///
+/// The data layer never builds user-facing prose: it returns a
+/// [TranscriptionFailure] (code + parameters) and the presentation boundary
+/// resolves it to a localized message.
+enum TranscriptionErrorCode {
+  // ASR engine.
+  asrNotConfigured,
+  audioFileNotFound,
+  asrHttpError,
+  asrException,
+
+  // Extractor.
+  youtubeNoCaptions,
+  youtubeFetchFailed,
+  llmNotConfigured,
+  modelNotConfigured,
+  llmFailed,
+  emptyResult,
+  extractorException,
+
+  // Pipeline.
+  fileNotFound,
+  fileTooLarge,
+  downloadTooLarge,
+  downloadTimeout,
+  downloadFailed,
+  audioChunkFailed,
+  chunkedAsrEmpty,
+  chunkedAsrFailed,
+  chunkedAsrPartial,
+  chunkedAsrException,
+}
+
+/// A structured transcription failure: a stable [code], the typed [params]
+/// referenced by a localized message, and [technicalDetail] for logs only.
+class TranscriptionFailure {
+  final TranscriptionErrorCode code;
+
+  /// Values referenced by a localized message (byte sizes, limits, counts,
+  /// the underlying chunker code, ...). Only primitive/enum values belong
+  /// here; never English prose.
+  final Map<String, Object?> params;
+
+  /// Exception or HTTP text for logs and diagnostics. Never rendered to the
+  /// user.
+  final String? technicalDetail;
+
+  const TranscriptionFailure(
+    this.code, {
+    this.params = const {},
+    this.technicalDetail,
+  });
+
+  /// Compact, non-localized description for log lines.
+  String get debugDescription => technicalDetail == null
+      ? code.name
+      : '${code.name}: $technicalDetail';
+
+  @override
+  bool operator ==(Object other) {
+    if (other is! TranscriptionFailure || other.code != code) return false;
+    if (other.params.length != params.length) return false;
+    for (final entry in params.entries) {
+      if (!other.params.containsKey(entry.key) ||
+          other.params[entry.key] != entry.value) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        code,
+        Object.hashAllUnordered(
+          params.entries.map((e) => Object.hash(e.key, e.value)),
+        ),
+      );
+
+  @override
+  String toString() => 'TranscriptionFailure($debugDescription)';
+}
+
 class TranscriptionResult {
   final String text;
   final int? durationSeconds;
   final String extractionMethod;
-  final String? errorMessage;
+  final TranscriptionFailure? failure;
   final double? confidence;
   final List<TranscriptionSegment>? segments;
 
@@ -40,12 +124,12 @@ class TranscriptionResult {
     required this.text,
     this.durationSeconds,
     required this.extractionMethod,
-    this.errorMessage,
+    this.failure,
     this.confidence,
     this.segments,
   });
 
-  bool get isError => errorMessage != null;
+  bool get isError => failure != null;
 }
 
 class TranscriptionExtractor {
@@ -150,18 +234,12 @@ class TranscriptionExtractor {
         // cannot hear audio and may hallucinate a transcript. Only an
         // empty-but-successful result falls back to the LLM below.
         if (asrResult.isError) {
-          _logger.w('ASR failed for $filePath: ${asrResult.errorMessage}');
+          _logger.w(
+            'ASR failed for $filePath: ${asrResult.failure?.debugDescription}',
+          );
           return asrResult;
         }
         if (asrResult.text.isNotEmpty) {
-          return asrResult;
-        }
-        if (asrResult.isError) {
-          // Preserve the ASR failure instead of masking it as an empty
-          // result behind the LLM fallback.
-          _logger.w(
-            'ASR failed for $filePath: ${asrResult.errorMessage}',
-          );
           return asrResult;
         }
         _logger.w('ASR returned empty result for $filePath, falling back to LLM');
@@ -254,7 +332,7 @@ class TranscriptionExtractor {
     return const TranscriptionResult(
       text: '',
       extractionMethod: 'youtube_no_transcript',
-      errorMessage: 'YouTube video has no available captions or subtitles.',
+      failure: TranscriptionFailure(TranscriptionErrorCode.youtubeNoCaptions),
     );
   }
 
@@ -284,14 +362,14 @@ class TranscriptionExtractor {
       return const TranscriptionResult(
         text: '',
         extractionMethod: 'youtube_no_transcript',
-        errorMessage: 'YouTube video has no available captions or subtitles.',
+        failure: TranscriptionFailure(TranscriptionErrorCode.youtubeNoCaptions),
       );
     } catch (e) {
       _logger.w('YouTube transcript fetch failed', e);
       return const TranscriptionResult(
         text: '',
         extractionMethod: 'youtube_fetch_failed',
-        errorMessage: 'Failed to fetch YouTube transcript.',
+        failure: TranscriptionFailure(TranscriptionErrorCode.youtubeFetchFailed),
       );
     }
   }
@@ -402,7 +480,7 @@ class TranscriptionExtractor {
       return const TranscriptionResult(
         text: '',
         extractionMethod: 'llm_not_available',
-        errorMessage: 'No LLM service configured',
+        failure: TranscriptionFailure(TranscriptionErrorCode.llmNotConfigured),
       );
     }
 
@@ -413,7 +491,7 @@ class TranscriptionExtractor {
       return const TranscriptionResult(
         text: '',
         extractionMethod: 'model_id_empty',
-        errorMessage: errorMsg,
+        failure: TranscriptionFailure(TranscriptionErrorCode.modelNotConfigured),
       );
     }
 
@@ -431,7 +509,10 @@ class TranscriptionExtractor {
         return TranscriptionResult(
           text: '',
           extractionMethod: 'transcription_llm_failed',
-          errorMessage: result.error,
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.llmFailed,
+            technicalDetail: result.error,
+          ),
         );
       }
       final response = result.data!;
@@ -440,8 +521,7 @@ class TranscriptionExtractor {
         return const TranscriptionResult(
           text: '',
           extractionMethod: 'transcription_empty',
-          errorMessage: 'Transcription returned empty result. '
-              'The model may not support transcription tasks.',
+          failure: TranscriptionFailure(TranscriptionErrorCode.emptyResult),
         );
       }
 
@@ -454,7 +534,10 @@ class TranscriptionExtractor {
       return TranscriptionResult(
         text: '',
         extractionMethod: 'transcription_llm_failed',
-        errorMessage: 'Transcription failed: $e',
+        failure: TranscriptionFailure(
+          TranscriptionErrorCode.extractorException,
+          technicalDetail: '$e',
+        ),
       );
     }
   }

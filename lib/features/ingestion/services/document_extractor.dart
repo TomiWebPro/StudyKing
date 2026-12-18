@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io' show File;
 import 'dart:typed_data';
+import 'dart:ui' show Locale;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
@@ -9,6 +10,7 @@ import 'package:html/parser.dart' show parse;
 
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/transcription_failure_message.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
@@ -22,6 +24,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/services/extraction_result.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
+import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class DocumentExtractor {
   static final Logger _logger = const Logger('DocumentExtractor');
@@ -77,6 +80,9 @@ class DocumentExtractor {
   /// without writing a 100 MB fixture.
   final int maxInputBytes;
 
+  /// Locale used to localize typed data-layer failures at this boundary.
+  final String _localeName;
+
   DocumentExtractor({
     PdfExtractor? pdfExtractor,
     OcrExtractor? ocrExtractor,
@@ -88,7 +94,8 @@ class DocumentExtractor {
     OcrMode ocrMode = OcrMode.hybrid,
     AsrEngine? asrEngine,
     int? maxInputBytes,
-  })  : _pdfExtractor = pdfExtractor ?? PdfExtractor(),
+  })  : _localeName = localeName,
+        _pdfExtractor = pdfExtractor ?? PdfExtractor(),
         maxInputBytes = maxInputBytes ?? maxInputBytesDefault,
         _ocrExtractor = ocrExtractor ??
             OcrExtractor(
@@ -747,6 +754,16 @@ class DocumentExtractor {
     );
   }
 
+  /// Resolves a typed transcription failure to a localized message for the
+  /// persisted [ExtractionResult.errorMessage] the UI renders verbatim.
+  String _transcriptionFailureMessage(TranscriptionFailure failure) {
+    final locale = Locale(_localeName);
+    final l10n = AppLocalizations.delegate.isSupported(locale)
+        ? lookupAppLocalizations(locale)
+        : null;
+    return transcriptionFailureMessage(failure, l10n);
+  }
+
   Future<ExtractionResult> _extractVideo(
     String rawContent,
     String? sourceUrl,
@@ -772,7 +789,7 @@ class DocumentExtractor {
       return ExtractionResult(
         text: '',
         extractionMethod: result.extractionMethod,
-        errorMessage: result.errorMessage ?? 'Transcription failed',
+        errorMessage: _transcriptionFailureMessage(result.failure!),
         durationSeconds: result.durationSeconds,
       );
     }
@@ -828,7 +845,7 @@ class DocumentExtractor {
       return ExtractionResult(
         text: '',
         extractionMethod: result.extractionMethod,
-        errorMessage: result.errorMessage ?? 'Transcription failed',
+        errorMessage: _transcriptionFailureMessage(result.failure!),
         durationSeconds: result.durationSeconds,
       );
     }

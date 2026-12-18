@@ -7295,4 +7295,41 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return '$_temp0 — $_temp1';
   }
+
+  @override
+  String get transcriptionUnavailable =>
+      'Transcription is not available. Configure a speech-recognition or AI model in Settings.';
+
+  @override
+  String get transcriptionFileUnreadable => 'The audio file could not be read.';
+
+  @override
+  String get transcriptionServiceFailed =>
+      'The transcription service failed. Try again later.';
+
+  @override
+  String get transcriptionVideoUnavailable =>
+      'No transcript is available for this video.';
+
+  @override
+  String get transcriptionNoSpeech =>
+      'No speech was detected in the recording.';
+
+  @override
+  String get transcriptionUnsupportedFormat =>
+      'Unsupported audio format. Convert the recording to MP3 or WAV, or split it into shorter segments.';
+
+  @override
+  String transcriptionFileTooLarge(String limit) {
+    return 'The audio file is too large to transcribe safely (limit $limit MB). Split the recording into shorter segments or configure an ASR key in Settings.';
+  }
+
+  @override
+  String transcriptionDownloadTooLarge(String limit) {
+    return 'The audio URL is larger than the $limit MB download limit. Download a shorter segment or import the file locally.';
+  }
+
+  @override
+  String get transcriptionDownloadTimeout =>
+      'Timed out downloading the audio. Try again, or download the file locally and import it.';
 }

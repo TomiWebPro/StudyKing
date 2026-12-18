@@ -7377,4 +7377,41 @@ class AppLocalizationsEs extends AppLocalizations {
     );
     return '$_temp0 — $_temp1';
   }
+
+  @override
+  String get transcriptionUnavailable =>
+      'La transcripción no está disponible. Configure un modelo de reconocimiento de voz o de IA en Ajustes.';
+
+  @override
+  String get transcriptionFileUnreadable =>
+      'No se pudo leer el archivo de audio.';
+
+  @override
+  String get transcriptionServiceFailed =>
+      'El servicio de transcripción falló. Inténtelo de nuevo más tarde.';
+
+  @override
+  String get transcriptionVideoUnavailable =>
+      'No hay transcripción disponible para este video.';
+
+  @override
+  String get transcriptionNoSpeech => 'No se detectó voz en la grabación.';
+
+  @override
+  String get transcriptionUnsupportedFormat =>
+      'Formato de audio no compatible. Convierta la grabación a MP3 o WAV, o divídala en segmentos más cortos.';
+
+  @override
+  String transcriptionFileTooLarge(String limit) {
+    return 'El archivo de audio es demasiado grande para transcribirlo de forma segura (límite $limit MB). Divida la grabación en segmentos más cortos o configure una clave de ASR en Ajustes.';
+  }
+
+  @override
+  String transcriptionDownloadTooLarge(String limit) {
+    return 'La URL de audio supera el límite de descarga de $limit MB. Descargue un segmento más corto o importe el archivo localmente.';
+  }
+
+  @override
+  String get transcriptionDownloadTimeout =>
+      'Se agotó el tiempo de descarga del audio. Inténtelo de nuevo, o descargue el archivo localmente e impórtelo.';
 }

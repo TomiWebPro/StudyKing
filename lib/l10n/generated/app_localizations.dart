@@ -11816,6 +11816,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{saved,plural,=1{1 question saved} other{{saved} questions saved}} — {failed,plural,=1{1 failed to save} other{{failed} failed to save}}'**
   String questionsSavedFailedCount(int saved, int failed);
+
+  /// Error when no ASR or LLM service is configured for transcription
+  ///
+  /// In en, this message translates to:
+  /// **'Transcription is not available. Configure a speech-recognition or AI model in Settings.'**
+  String get transcriptionUnavailable;
+
+  /// Error when the audio file for transcription is missing or unreadable
+  ///
+  /// In en, this message translates to:
+  /// **'The audio file could not be read.'**
+  String get transcriptionFileUnreadable;
+
+  /// Generic transcription failure (ASR/LLM/network error)
+  ///
+  /// In en, this message translates to:
+  /// **'The transcription service failed. Try again later.'**
+  String get transcriptionServiceFailed;
+
+  /// Error when a YouTube video has no captions and cannot be transcribed
+  ///
+  /// In en, this message translates to:
+  /// **'No transcript is available for this video.'**
+  String get transcriptionVideoUnavailable;
+
+  /// Error when speech recognition returned no text for silent audio
+  ///
+  /// In en, this message translates to:
+  /// **'No speech was detected in the recording.'**
+  String get transcriptionNoSpeech;
+
+  /// Error when the audio container cannot be chunked for transcription
+  ///
+  /// In en, this message translates to:
+  /// **'Unsupported audio format. Convert the recording to MP3 or WAV, or split it into shorter segments.'**
+  String get transcriptionUnsupportedFormat;
+
+  /// Error when an audio file exceeds the chunked-transcription size limit
+  ///
+  /// In en, this message translates to:
+  /// **'The audio file is too large to transcribe safely (limit {limit} MB). Split the recording into shorter segments or configure an ASR key in Settings.'**
+  String transcriptionFileTooLarge(String limit);
+
+  /// Error when an audio URL exceeds the download ceiling
+  ///
+  /// In en, this message translates to:
+  /// **'The audio URL is larger than the {limit} MB download limit. Download a shorter segment or import the file locally.'**
+  String transcriptionDownloadTooLarge(String limit);
+
+  /// Error when downloading audio from a URL stalls
+  ///
+  /// In en, this message translates to:
+  /// **'Timed out downloading the audio. Try again, or download the file locally and import it.'**
+  String get transcriptionDownloadTimeout;
 }
 
 class _AppLocalizationsDelegate

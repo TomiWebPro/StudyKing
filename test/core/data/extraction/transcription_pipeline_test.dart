@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/data/extraction/asr_engine.dart';
+import 'package:studyking/core/data/extraction/audio_chunker.dart';
 import 'package:studyking/core/data/extraction/transcription_extractor.dart';
 import 'package:studyking/core/data/extraction/transcription_pipeline.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -342,7 +343,10 @@ void main() {
         onTranscribeFile: (_) async => const TranscriptionResult(
           text: '',
           extractionMethod: 'whisper_api_error',
-          errorMessage: 'Whisper API error: 500',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.asrHttpError,
+            params: {'statusCode': 500},
+          ),
         ),
       );
 
@@ -374,7 +378,8 @@ void main() {
       // behind an LLM retranscription.
       expect(result.isError, isTrue);
       expect(result.extractionMethod, 'whisper_api_error');
-      expect(result.errorMessage, contains('500'));
+      expect(result.failure?.code, TranscriptionErrorCode.asrHttpError);
+      expect(result.failure?.params['statusCode'], 500);
       pipeline.dispose();
     });
 
@@ -839,7 +844,10 @@ void main() {
             return const TranscriptionResult(
               text: '',
               extractionMethod: 'whisper_api_error',
-              errorMessage: 'Whisper API error: 429',
+              failure: TranscriptionFailure(
+                TranscriptionErrorCode.asrHttpError,
+                params: {'statusCode': 429},
+              ),
             );
           }
           return TranscriptionResult(
@@ -869,8 +877,13 @@ void main() {
       // clean chunked_asr success with a silent gap.
       expect(result.isError, isTrue);
       expect(result.extractionMethod, 'chunked_asr_partial');
-      expect(result.errorMessage, contains('1 of 3'));
-      expect(result.errorMessage, contains('429'));
+      expect(result.failure?.code, TranscriptionErrorCode.chunkedAsrPartial);
+      expect(result.failure?.params['failedChunks'], 1);
+      expect(result.failure?.params['totalChunks'], 3);
+      expect(
+        result.failure?.params['chunkFailureCodes'],
+        contains(TranscriptionErrorCode.asrHttpError),
+      );
       expect(result.segments, hasLength(2));
       expect(result.text, contains('segment 1'));
       expect(result.text, contains('segment 3'));
@@ -890,7 +903,10 @@ void main() {
         onTranscribeFile: (filePath) async => const TranscriptionResult(
           text: '',
           extractionMethod: 'whisper_api_error',
-          errorMessage: 'Whisper API error: 429',
+          failure: TranscriptionFailure(
+            TranscriptionErrorCode.asrHttpError,
+            params: {'statusCode': 429},
+          ),
         ),
       );
 
@@ -914,7 +930,11 @@ void main() {
       expect(result.extractionMethod, 'chunked_asr_failed');
       expect(result.extractionMethod, isNot('asr_file_too_large'));
       expect(result.extractionMethod, isNot('chunked_asr_empty'));
-      expect(result.errorMessage, contains('429'));
+      expect(result.failure?.code, TranscriptionErrorCode.chunkedAsrFailed);
+      expect(
+        result.failure?.params['chunkFailureCodes'],
+        contains(TranscriptionErrorCode.asrHttpError),
+      );
       pipeline.dispose();
     });
 
@@ -935,7 +955,10 @@ void main() {
             return const TranscriptionResult(
               text: '',
               extractionMethod: 'whisper_api_error',
-              errorMessage: 'Whisper API error: 429',
+              failure: TranscriptionFailure(
+                TranscriptionErrorCode.asrHttpError,
+                params: {'statusCode': 429},
+              ),
             );
           },
         );
@@ -967,7 +990,8 @@ void main() {
 
         expect(result.text, '');
         expect(result.isError, isTrue);
-        expect(result.errorMessage, contains('429'));
+        expect(result.failure?.code, TranscriptionErrorCode.asrHttpError);
+        expect(result.failure?.params['statusCode'], 429);
         expect(asrCalls, 1);
         expect(llmCalls, 0);
       },
@@ -1061,12 +1085,7 @@ void main() {
         expect(result.text, '');
         expect(result.extractionMethod, 'chunked_asr_empty');
         expect(result.extractionMethod, isNot('asr_file_too_large'));
-        expect(result.errorMessage, isNotNull);
-        expect(
-          result.errorMessage!.toLowerCase(),
-          contains('no speech detected'),
-        );
-        expect(result.errorMessage, isNot(contains('exceeds')));
+        expect(result.failure?.code, TranscriptionErrorCode.chunkedAsrEmpty);
       },
     );
 
@@ -1167,8 +1186,11 @@ void main() {
       // The chunker rejects the format rather than byte-splitting it.
       expect(result.text, isEmpty);
       expect(result.extractionMethod, 'asr_unsupported_format');
-      expect(result.errorMessage, isNotNull);
-      expect(result.errorMessage, contains('Unsupported audio format'));
+      expect(result.failure?.code, TranscriptionErrorCode.audioChunkFailed);
+      expect(
+        result.failure?.params['chunkerCode'],
+        AudioChunkErrorCode.unsupportedFormat,
+      );
       pipeline.dispose();
     });
 
@@ -1196,7 +1218,7 @@ void main() {
 
       expect(result.text, isEmpty);
       expect(result.extractionMethod, 'asr_file_too_large');
-      expect(result.errorMessage, isNotNull);
+      expect(result.failure?.code, TranscriptionErrorCode.fileTooLarge);
       pipeline.dispose();
     });
 
@@ -1319,7 +1341,7 @@ void main() {
       expect(result.text, '');
       expect(result.isError, isTrue);
       expect(result.extractionMethod, 'audio_url_too_large');
-      expect(result.errorMessage, contains('too large'));
+      expect(result.failure?.code, TranscriptionErrorCode.downloadTooLarge);
       pipeline.dispose();
     });
 
@@ -1540,7 +1562,10 @@ void main() {
           return const TranscriptionResult(
             text: '',
             extractionMethod: 'whisper_api_error',
-            errorMessage: 'Whisper API error: 429',
+            failure: TranscriptionFailure(
+              TranscriptionErrorCode.asrHttpError,
+              params: {'statusCode': 429},
+            ),
           );
         },
       );
@@ -1574,7 +1599,7 @@ void main() {
       expect(result.text, '');
       expect(result.isError, isTrue);
       expect(result.extractionMethod, 'whisper_api_error');
-      expect(result.errorMessage, contains('429'));
+      expect(result.failure?.code, TranscriptionErrorCode.asrHttpError);
       expect(asrCalls, 1);
       expect(chatCalls, 0);
       pipeline.dispose();
@@ -1620,7 +1645,7 @@ void main() {
       expect(result.text, '');
       expect(result.isError, isTrue);
       expect(result.extractionMethod, 'audio_download_timeout');
-      expect(result.errorMessage, contains('Timed out'));
+      expect(result.failure?.code, TranscriptionErrorCode.downloadTimeout);
       pipeline.dispose();
     });
 
@@ -1705,7 +1730,81 @@ void main() {
       expect(result.isError, isTrue);
       expect(result.extractionMethod, 'audio_download_failed');
       expect(result.extractionMethod, isNot('pipeline_no_handler'));
-      expect(result.errorMessage, contains('404'));
+      expect(result.failure?.code, TranscriptionErrorCode.downloadFailed);
+      expect(result.failure?.params['statusCode'], 404);
+      pipeline.dispose();
+    });
+
+    test('network failure during a URL download reports downloadFailed',
+        () async {
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (_) async => const TranscriptionResult(
+          text: 'should not happen',
+          extractionMethod: 'whisper_api',
+        ),
+      );
+
+      final mockClient = _StreamableMockHttpClient(
+        (request) async => throw Exception('connection reset'),
+      );
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: mockClient,
+      );
+
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        httpClient: mockClient,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'https://example.com/audio.mp3',
+      );
+
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'audio_download_failed');
+      expect(result.failure?.code, TranscriptionErrorCode.downloadFailed);
+      expect(result.failure?.params['statusCode'], isNull);
+      expect(result.failure?.technicalDetail, contains('connection reset'));
+      pipeline.dispose();
+    });
+
+    test('an ASR exception inside the chunk loop reports chunkedAsrException',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('pipeline_chunk_throw_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final largeFile = File('${dir.path}/large.mp3');
+      await largeFile.writeAsBytes(_buildSyntheticMp3(3444));
+
+      final asrEngine = _FakeAsrEngine(
+        available: true,
+        onTranscribeFile: (_) async => throw Exception('asr exploded'),
+      );
+
+      final extractor = TranscriptionExtractor(
+        modelId: 'test-model',
+        localeName: 'en',
+        httpClient: _MockHttpClient((_) async => http.Response('', 404)),
+      );
+      final pipeline = TranscriptionPipeline(
+        extractor: extractor,
+        asrEngine: asrEngine,
+        maxFileSizeBytes: 1024,
+      );
+
+      final result = await pipeline.transcribe(
+        rawContent: 'file://${largeFile.path}',
+      );
+
+      expect(result.text, '');
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'chunked_asr_failed');
+      expect(result.failure?.code, TranscriptionErrorCode.chunkedAsrException);
+      expect(result.failure?.technicalDetail, contains('asr exploded'));
       pipeline.dispose();
     });
 
@@ -1743,7 +1842,7 @@ void main() {
       expect(result.isError, isTrue);
       expect(result.extractionMethod, 'chunked_asr_empty');
       expect(result.extractionMethod, isNot('asr_file_too_large'));
-      expect(result.errorMessage, isNotNull);
+      expect(result.failure?.code, TranscriptionErrorCode.chunkedAsrEmpty);
       pipeline.dispose();
     });
 

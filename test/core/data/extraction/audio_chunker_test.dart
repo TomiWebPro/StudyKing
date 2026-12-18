@@ -154,15 +154,14 @@ void main() {
       final chunker = AudioChunker();
       final result = chunker.chunk(Uint8List.fromList(List.filled(256, 0xAB)));
       expect(result.isSuccess, isFalse);
-      expect(result.errorMessage, isNotNull);
-      expect(result.errorMessage, contains('Unsupported audio format'));
+      expect(result.failure?.code, AudioChunkErrorCode.unsupportedFormat);
     });
 
     test('fails loud on empty input', () {
       final chunker = AudioChunker();
       final result = chunker.chunk(Uint8List(0));
       expect(result.isSuccess, isFalse);
-      expect(result.errorMessage, isNotNull);
+      expect(result.failure?.code, AudioChunkErrorCode.emptyAudio);
     });
   });
 
@@ -318,7 +317,7 @@ void main() {
 
       expect(result.isSuccess, isFalse);
       expect(result.chunks, isEmpty);
-      expect(result.errorMessage, isNotNull);
+      expect(result.failure?.code, AudioChunkErrorCode.wavChunkSizeAlignsToZero);
     });
 
     test('truncated WAV data chunk returns an error instead of throwing', () {
@@ -333,8 +332,9 @@ void main() {
 
       expect(result.isSuccess, isFalse);
       expect(result.chunks, isEmpty);
-      expect(result.errorMessage, isNotNull);
-      expect(result.errorMessage, contains('truncated'));
+      expect(result.failure?.code, AudioChunkErrorCode.wavTruncatedDataChunk);
+      expect(result.failure?.params['declaredBytes'], 16);
+      expect(result.failure?.params['availableBytes'], 4);
     });
 
     test('streaming WAV data size 0xFFFFFFFF errors instead of throwing', () {
@@ -347,7 +347,7 @@ void main() {
 
       expect(result.isSuccess, isFalse);
       expect(result.chunks, isEmpty);
-      expect(result.errorMessage, isNotNull);
+      expect(result.failure?.code, AudioChunkErrorCode.wavTruncatedDataChunk);
     });
 
     test('WAV fmt chunk shorter than 16 bytes errors instead of throwing', () {
@@ -367,7 +367,7 @@ void main() {
       final result = AudioChunker(targetSeconds: 30).chunk(bytes);
 
       expect(result.isSuccess, isFalse);
-      expect(result.errorMessage, contains('fmt chunk is truncated'));
+      expect(result.failure?.code, AudioChunkErrorCode.wavTruncatedFmtChunk);
     });
   });
 
@@ -388,7 +388,7 @@ void main() {
 
       final result = AudioChunker(targetSeconds: 30).chunk(bytes);
       expect(result.isSuccess, isTrue,
-          reason: result.errorMessage ?? 'expected success');
+          reason: result.failure?.debugDescription ?? 'expected success');
       expect(result.chunks.single.bytes.length, bytes.length);
       expect(result.estimatedDurationSeconds,
           closeTo(12 * 1152 / 44100, 0.001));
@@ -410,7 +410,7 @@ void main() {
 
       final result = AudioChunker(targetSeconds: 30).chunk(bytes);
       expect(result.isSuccess, isTrue,
-          reason: result.errorMessage ?? 'expected success');
+          reason: result.failure?.debugDescription ?? 'expected success');
       expect(result.chunks.single.bytes.length, bytes.length);
       expect(result.estimatedDurationSeconds,
           closeTo(12 * 1152 / 44100, 0.001));
@@ -525,7 +525,7 @@ void main() {
 
           final result = AudioChunker(targetSeconds: 30).chunk(bytes);
           expect(result.isSuccess, isTrue,
-              reason: result.errorMessage ?? 'expected success');
+              reason: result.failure?.debugDescription ?? 'expected success');
           expect(result.chunks, hasLength(1));
           expect(result.chunks.single.bytes.length, bytes.length);
           expect(
@@ -542,7 +542,7 @@ void main() {
       final chunker = AudioChunker();
       final result = chunker.chunk(Uint8List.fromList(List.filled(256, 0x5A)));
       expect(result.isSuccess, isFalse);
-      expect(result.errorMessage, isNotNull);
+      expect(result.failure?.code, AudioChunkErrorCode.unsupportedFormat);
       expect(result.estimatedDurationSeconds, greaterThan(0));
     });
   });
@@ -583,7 +583,7 @@ void main() {
           },
         );
 
-        expect(summary.isSuccess, isTrue, reason: summary.errorMessage ?? '');
+        expect(summary.isSuccess, isTrue, reason: summary.failure?.debugDescription ?? '');
         expect(summary.chunkCount, 3);
         expect(chunks, hasLength(3));
         // Laziness: when the first chunk was handed over, only about one
@@ -616,7 +616,7 @@ void main() {
         );
         final sync = AudioChunker(targetSeconds: 30).chunk(bytes);
 
-        expect(summary.isSuccess, isTrue, reason: summary.errorMessage ?? '');
+        expect(summary.isSuccess, isTrue, reason: summary.failure?.debugDescription ?? '');
         expect(streamed, hasLength(sync.chunks.length));
         for (var i = 0; i < streamed.length; i++) {
           expect(streamed[i].bytes, sync.chunks[i].bytes);
@@ -643,7 +643,7 @@ void main() {
           (chunk) async => streamed.add(chunk),
         );
 
-        expect(summary.isSuccess, isTrue, reason: summary.errorMessage ?? '');
+        expect(summary.isSuccess, isTrue, reason: summary.failure?.debugDescription ?? '');
         expect(summary.chunkCount, 3);
         expect(streamed, hasLength(3));
         for (final chunk in streamed) {
@@ -665,7 +665,7 @@ void main() {
         );
 
         expect(summary.isSuccess, isFalse);
-        expect(summary.errorMessage, contains('Unsupported audio format'));
+        expect(summary.failure?.code, AudioChunkErrorCode.unsupportedFormat);
         expect(calls, 0);
       },
     );
@@ -678,7 +678,7 @@ void main() {
       );
 
       expect(summary.isSuccess, isFalse);
-      expect(summary.errorMessage, contains('empty'));
+      expect(summary.failure?.code, AudioChunkErrorCode.emptyAudio);
       expect(calls, 0);
     });
 
@@ -700,7 +700,7 @@ void main() {
         (chunk) async => chunks.add(chunk),
       );
 
-      expect(summary.isSuccess, isTrue, reason: summary.errorMessage ?? '');
+      expect(summary.isSuccess, isTrue, reason: summary.failure?.debugDescription ?? '');
       final joined = BytesBuilder();
       for (final c in chunks) {
         joined.add(c.bytes);
@@ -719,7 +719,7 @@ void main() {
         (chunk) async => chunks.add(chunk),
       );
 
-      expect(summary.isSuccess, isTrue, reason: summary.errorMessage ?? '');
+      expect(summary.isSuccess, isTrue, reason: summary.failure?.debugDescription ?? '');
       final joined = BytesBuilder();
       for (final c in chunks) {
         joined.add(c.bytes);
@@ -742,7 +742,7 @@ void main() {
 
       expect(calls, 0);
       expect(summary.isSuccess, isFalse);
-      expect(summary.errorMessage, contains('No valid MP3 frames'));
+      expect(summary.failure?.code, AudioChunkErrorCode.noValidMp3Frames);
       expect(summary.estimatedDurationSeconds, greaterThan(0));
     });
 
@@ -759,7 +759,7 @@ void main() {
 
       expect(calls, 0);
       expect(summary.isSuccess, isFalse);
-      expect(summary.errorMessage, contains('missing a fmt or data chunk'));
+      expect(summary.failure?.code, AudioChunkErrorCode.wavMissingChunks);
       expect(summary.estimatedDurationSeconds, greaterThan(0));
     });
 
@@ -772,7 +772,7 @@ void main() {
 
       expect(calls, 0);
       expect(summary.isSuccess, isFalse);
-      expect(summary.errorMessage, contains('empty audio data chunk'));
+      expect(summary.failure?.code, AudioChunkErrorCode.wavEmptyDataChunk);
     });
 
     test('streaming WAV with zero byte rate fails loud', () async {
@@ -785,8 +785,8 @@ void main() {
       expect(calls, 0);
       expect(summary.isSuccess, isFalse);
       expect(
-        summary.errorMessage,
-        contains('invalid byte rate or block align'),
+        summary.failure?.code,
+        AudioChunkErrorCode.wavInvalidByteRateOrBlockAlign,
       );
       expect(summary.estimatedDurationSeconds, greaterThan(0));
     });
@@ -806,7 +806,7 @@ void main() {
 
       expect(calls, 0);
       expect(summary.isSuccess, isFalse);
-      expect(summary.errorMessage, contains('aligns to zero'));
+      expect(summary.failure?.code, AudioChunkErrorCode.wavChunkSizeAlignsToZero);
       expect(summary.estimatedDurationSeconds, greaterThan(0));
     });
 
@@ -823,7 +823,7 @@ void main() {
         (chunk) async => chunks.add(chunk),
       );
 
-      expect(summary.isSuccess, isTrue, reason: summary.errorMessage ?? '');
+      expect(summary.isSuccess, isTrue, reason: summary.failure?.debugDescription ?? '');
       expect(chunks, hasLength(1));
       expect(chunks.single.bytes.length, greaterThan(44));
       expect(chunks.single.durationSeconds, closeTo(100 / 88200, 0.001));
@@ -843,9 +843,57 @@ void main() {
 
       expect(calls, 0);
       expect(summary.isSuccess, isFalse);
-      expect(summary.errorMessage, contains('zero-size chunk'));
+      expect(summary.failure?.code, AudioChunkErrorCode.wavNoProgress);
       expect(summary.estimatedDurationSeconds, greaterThan(0));
     });
   });
 
+  group('AudioChunkFailure identity', () {
+    test('equals another failure with the same code and params', () {
+      const failure = AudioChunkFailure(
+        AudioChunkErrorCode.wavTruncatedDataChunk,
+        params: {'declaredBytes': 16, 'availableBytes': 4},
+      );
+      const same = AudioChunkFailure(
+        AudioChunkErrorCode.wavTruncatedDataChunk,
+        params: {'declaredBytes': 16, 'availableBytes': 4},
+      );
+
+      expect(failure, same);
+      expect(failure.hashCode, same.hashCode);
+      expect(failure.debugDescription, contains('wavTruncatedDataChunk'));
+      expect(failure.toString(), contains('AudioChunkFailure'));
+      expect(
+        const AudioChunkFailure(AudioChunkErrorCode.wavNoProgress)
+            .debugDescription,
+        'wavNoProgress',
+      );
+    });
+
+    test('differs when the code or a param differs', () {
+      const failure = AudioChunkFailure(
+        AudioChunkErrorCode.wavTruncatedDataChunk,
+        params: {'declaredBytes': 16, 'availableBytes': 4},
+      );
+
+      expect(
+        failure,
+        isNot(const AudioChunkFailure(AudioChunkErrorCode.wavNoProgress)),
+      );
+      expect(
+        failure,
+        isNot(const AudioChunkFailure(
+          AudioChunkErrorCode.wavTruncatedDataChunk,
+          params: {'declaredBytes': 16, 'availableBytes': 8},
+        )),
+      );
+      expect(
+        failure,
+        isNot(const AudioChunkFailure(
+          AudioChunkErrorCode.wavTruncatedDataChunk,
+          params: {'declaredBytes': 16},
+        )),
+      );
+    });
+  });
 }
