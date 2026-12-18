@@ -1,3 +1,6 @@
+// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/row_leading.dart';
 import 'package:studyking/core/widgets/empty_state_widget.dart';
@@ -67,7 +70,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     super.initState();
     _subject = widget.subject;
     _tabController = TabController(length: 6, vsync: this);
-    _loadSourceCount();
+    unawaited(_loadSourceCount());
   }
 
   Future<void> _loadSourceCount() async {

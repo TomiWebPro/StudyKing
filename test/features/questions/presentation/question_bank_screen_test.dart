@@ -481,8 +481,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('All subjects'), findsWidgets);
-      // Two chips show "All types": type filter and model filter (both default to All types)
-      expect(find.text('All types'), findsNWidgets(2));
+      // Type and provenance chips carry distinct labels: "All types" vs "All models".
+      expect(find.text('All types'), findsOneWidget);
+      expect(find.text('All models'), findsOneWidget);
       expect(find.text('All sources'), findsOneWidget);
     });
 
@@ -1822,8 +1823,8 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // The last "All types" chip is the AI/Manual provenance filter.
-      await tester.tap(find.text('All types').last);
+      // The "All models" chip is the AI/Manual provenance filter.
+      await tester.tap(find.text('All models').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('AI-generated').last);
       await tester.pumpAndSettle();

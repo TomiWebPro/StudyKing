@@ -6741,6 +6741,10 @@
   "@allTypes": {
     "description": "Filter label showing all question types"
   },
+  "allModels": "All models",
+  "@allModels": {
+    "description": "Filter label showing all question provenance models (AI or manual)"
+  },
   "taskTypeFilterLabel": "Filter",
   "@taskTypeFilterLabel": {
     "description": "Label for the task-type filter dropdown in the LLM task manager"
@@ -9453,5 +9457,47 @@
       "saved": { "type": "int" },
       "failed": { "type": "int" }
     }
+  },
+  "transcriptionUnavailable": "Transcription is not available. Configure a speech-recognition or AI model in Settings.",
+  "@transcriptionUnavailable": {
+    "description": "Error when no ASR or LLM service is configured for transcription"
+  },
+  "transcriptionFileUnreadable": "The audio file could not be read.",
+  "@transcriptionFileUnreadable": {
+    "description": "Error when the audio file for transcription is missing or unreadable"
+  },
+  "transcriptionServiceFailed": "The transcription service failed. Try again later.",
+  "@transcriptionServiceFailed": {
+    "description": "Generic transcription failure (ASR/LLM/network error)"
+  },
+  "transcriptionVideoUnavailable": "No transcript is available for this video.",
+  "@transcriptionVideoUnavailable": {
+    "description": "Error when a YouTube video has no captions and cannot be transcribed"
+  },
+  "transcriptionNoSpeech": "No speech was detected in the recording.",
+  "@transcriptionNoSpeech": {
+    "description": "Error when speech recognition returned no text for silent audio"
+  },
+  "transcriptionUnsupportedFormat": "Unsupported audio format. Convert the recording to MP3 or WAV, or split it into shorter segments.",
+  "@transcriptionUnsupportedFormat": {
+    "description": "Error when the audio container cannot be chunked for transcription"
+  },
+  "transcriptionFileTooLarge": "The audio file is too large to transcribe safely (limit {limit} MB). Split the recording into shorter segments or configure an ASR key in Settings.",
+  "@transcriptionFileTooLarge": {
+    "description": "Error when an audio file exceeds the chunked-transcription size limit",
+    "placeholders": {
+      "limit": { "type": "String" }
+    }
+  },
+  "transcriptionDownloadTooLarge": "The audio URL is larger than the {limit} MB download limit. Download a shorter segment or import the file locally.",
+  "@transcriptionDownloadTooLarge": {
+    "description": "Error when an audio URL exceeds the download ceiling",
+    "placeholders": {
+      "limit": { "type": "String" }
+    }
+  },
+  "transcriptionDownloadTimeout": "Timed out downloading the audio. Try again, or download the file locally and import it.",
+  "@transcriptionDownloadTimeout": {
+    "description": "Error when downloading audio from a URL stalls"
   }
 }

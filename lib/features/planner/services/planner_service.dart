@@ -362,10 +362,23 @@ class PlannerService {
         planId: planId,
         name: name?.isNotEmpty == true ? name! : plan.name,
       );
-      await planRepo.savePlan(namedPlan);
+      final saveResult = await planRepo.savePlan(namedPlan);
+      if (saveResult.isFailure) {
+        _logger.w(
+          'Failed to save generated plan ${namedPlan.planId}',
+          saveResult.error,
+        );
+        return Result.failure(saveResult.error ?? 'Failed to save generated plan');
+      }
       final activeResult = await planContextRepo.setActivePlanId(studentId, planId);
       if (activeResult.isFailure) {
-        _logger.w('Failed to persist active plan id: ${activeResult.error}');
+        _logger.w(
+          'Failed to persist active plan id for plan $planId',
+          activeResult.error,
+        );
+        return Result.failure(
+          activeResult.error ?? 'Failed to persist active plan id',
+        );
       }
       return Result.success(namedPlan);
     } catch (e) {
@@ -459,11 +472,24 @@ class PlannerService {
           planId: existingPlanId,
           name: existing?.name.isNotEmpty == true ? existing!.name : (name ?? ''),
         );
-        await planRepo.savePlan(preserved);
+        final saveResult = await planRepo.savePlan(preserved);
+        if (saveResult.isFailure) {
+          _logger.w(
+            'Failed to save generated plan ${preserved.planId}',
+            saveResult.error,
+          );
+          return Result.failure(saveResult.error ?? 'Failed to save generated plan');
+        }
         await planContextRepo.init();
         final activeResult = await planContextRepo.setActivePlanId(studentId, existingPlanId);
         if (activeResult.isFailure) {
-          _logger.w('Failed to persist active plan id: ${activeResult.error}');
+          _logger.w(
+            'Failed to persist active plan id for plan $existingPlanId',
+            activeResult.error,
+          );
+          return Result.failure(
+            activeResult.error ?? 'Failed to persist active plan id',
+          );
         }
         return Result.success(preserved);
       }
@@ -568,11 +594,24 @@ class PlannerService {
           dailyPlans: mergedDailyPlans,
           metadata: updatedMetadata,
         );
-        await planRepo.savePlan(preservedNewPlan);
+        final saveResult = await planRepo.savePlan(preservedNewPlan);
+        if (saveResult.isFailure) {
+          _logger.w(
+            'Failed to save plan ${preservedNewPlan.planId} with added subject',
+            saveResult.error,
+          );
+          return Result.failure(saveResult.error ?? 'Failed to save plan');
+        }
         await planContextRepo.init();
         final activeResult = await planContextRepo.setActivePlanId(studentId, existingPlan.planId);
         if (activeResult.isFailure) {
-          _logger.w('Failed to persist active plan id: ${activeResult.error}');
+          _logger.w(
+            'Failed to persist active plan id for plan ${existingPlan.planId}',
+            activeResult.error,
+          );
+          return Result.failure(
+            activeResult.error ?? 'Failed to persist active plan id',
+          );
         }
         return Result.success(preservedNewPlan);
       }
