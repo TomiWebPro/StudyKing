@@ -1082,6 +1082,70 @@ void main() {
       expect(chunks, isEmpty);
     });
 
+    test('arguments JSON split across chunks with nested braces executes the tool',
+        () async {
+      final fakeLlm = _RawChunkStreamingFakeLlmService([
+        [
+          'TOOL_CALL: searchQuestions\nARGUMENTS: {"topic": "math", "nested": {"x": ',
+          '[1, 2]}}',
+        ],
+        ['Done.'],
+      ]);
+      final registry = ToolRegistry()..register(_SearchTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final calls = <AgentToolCall>[];
+      final chunks = await loop.runStream(
+        userMessage: 'Find math questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          calls.add(call);
+        },
+      ).toList();
+
+      expect(calls, hasLength(1));
+      expect(calls.single.toolName, 'searchQuestions');
+      expect(calls.single.arguments, {
+        'topic': 'math',
+        'nested': {
+          'x': [1, 2],
+        },
+      });
+      expect(chunks.any((c) => c.contains('ARGUMENTS')), isFalse);
+      expect(chunks.join(), contains('Done.'));
+    });
+
+    test('text before an incomplete marker is kept and the rest is withheld',
+        () async {
+      final fakeLlm = _RawChunkStreamingFakeLlmService([
+        ['Let me check.\nTOOL_CALL:', '\nsearchQuestions'],
+      ]);
+      final registry = ToolRegistry()..register(_SearchTool());
+      final loop = AgentLoop(
+        llmService: fakeLlm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
+
+      final calls = <String>[];
+      final chunks = await loop.runStream(
+        userMessage: 'Find math questions',
+        studentId: 's1',
+        systemPrompt: 'You are a tutor.',
+        onToolCall: (call) async {
+          calls.add(call.toolName);
+        },
+      ).toList();
+
+      expect(calls, isEmpty);
+      expect(chunks.join(), 'Let me check.\n');
+    });
+
     test('invokes onToolCall callback for each executed tool', () async {
       final fakeLlm = _StreamingFakeLlmService([
         'TOOL_CALL: searchQuestions\nARGUMENTS: {"topic": "physics"}',

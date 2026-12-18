@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' show min;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -9,6 +8,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/llm_agent/idle_executor.dart';
+import 'package:studyking/core/services/llm_agent/tool_call_stream_parser.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 
 class AgentLoop {
@@ -307,6 +307,7 @@ class AgentLoop {
     var emptyReplyRetried = false;
     var emptyReplyPendingRetry = false;
     var emptyReplyExhausted = false;
+    var endedWithIncompleteMarker = false;
 
     // Set once the agent-turn task has been completed or failed on the
     // normal/error path. A consumer that cancels its subscription at a
@@ -321,7 +322,11 @@ class AgentLoop {
 
         // ---- Stream one LLM turn, yielding text progressively ----
         final buffer = StringBuffer();
-        var yieldedCount = 0; // chars of [buffer] already emitted to caller
+        // One state machine for this turn: it emits ordinary text as soon as
+        // it cannot be part of a marker, holds back anything that could
+        // still become one, and reports the call once the
+        // marker -> tool name -> ARGUMENTS -> JSON grammar completes.
+        final parser = ToolCallStreamParser();
 
         await for (final chunk in _llmService.chatStream(
           message: messages.last['content']!,
@@ -332,61 +337,33 @@ class AgentLoop {
           sessionId: sessionId,
         )) {
           buffer.write(chunk);
-          final current = buffer.toString();
-
-          // Detect a strict tool-call marker first: line-anchored, outside
-          // fenced/inline code, with an ARGUMENTS object that decodes to a
-          // Map (see [_strictToolCallMatch]). A partial marker may appear
-          // before the tool name and ARGUMENTS arrive, so we hold back any
-          // text from the marker onward to avoid leaking tool-call syntax
-          // to the UI. A TOOL_CALL merely quoted in prose or a code fence
-          // has no strict match here and is streamed as ordinary text.
-          final strict = _strictToolCallMatch(_blankQuotedCode(current));
-          final markerStart = strict.markerStart;
-
-          if (markerStart != null) {
-            // Yield only text before the marker. Clamp: a previous chunk
-            // may have yielded a partial-marker prefix (e.g. "TOOL") that
-            // this chunk completes, leaving yieldedCount past the marker
-            // start. min() keeps the slice safe.
-            final textBeforeMarker = current.substring(0, markerStart);
-            final safeYielded = min(yieldedCount, textBeforeMarker.length);
-            final remaining = textBeforeMarker.substring(safeYielded);
-            if (remaining.isNotEmpty) {
-              yield remaining;
-              finalContent += remaining;
-            }
-            if (strict.parsed != null) {
-              // Complete tool call — break to execute the tool.
-              yieldedCount = current.length;
-              break;
-            }
-            // Partial/invalid tool call (marker seen but ARGUMENTS not yet
-            // a decodable object). Hold text from the marker onward.
-            yieldedCount = markerStart;
-          } else {
-            // No tool call marker — yield the new text, holding back any
-            // trailing slice that could be a split `TOOL_CALL:` prefix so a
-            // partial marker never leaks to the UI (and the next chunk can
-            // complete it without a RangeError).
-            final holdback = _trailingMarkerHoldback(current);
-            final safeEnd = current.length - holdback;
-            final safeYielded = min(yieldedCount, safeEnd);
-            if (safeEnd > safeYielded) {
-              final remaining = current.substring(safeYielded, safeEnd);
-              yield remaining;
-              finalContent += remaining;
-              yieldedCount = safeEnd;
-            }
+          final safeText = parser.add(chunk);
+          if (safeText.isNotEmpty) {
+            yield safeText;
+            finalContent += safeText;
+          }
+          if (parser.call != null) {
+            // Complete tool call: stop consuming this turn and execute it.
+            break;
           }
         }
 
         final response = buffer.toString();
-        // #584 architect redirect (text-scraped-tool-call): inline-JSON calls
-        // are not executed in the streaming path - the fallback stays only in
-        // [run] until the native function-calling migration deletes it. Here
-        // the turn is treated as plain text.
-        final parsed = _parseResponse(response, allowInlineJson: false);
+        // Flush text the parser can now prove safe; an incomplete marker
+        // stays withheld.
+        final tail = parser.finish();
+        if (tail.isNotEmpty) {
+          yield tail;
+          finalContent += tail;
+        }
+
+        final parsedCall = parser.call;
+        final parsed = parsedCall == null
+            ? null
+            : _ParsedResponse(
+                toolName: parsedCall.toolName,
+                toolArguments: parsedCall.argumentsJson,
+              );
 
         if (parsed == null || parsed.toolName.isEmpty) {
           if (response.trim().isEmpty) {
@@ -403,18 +380,13 @@ class AgentLoop {
             break;
           }
           emptyReplyPendingRetry = false;
-          // No tool call in this turn — streaming is complete. Flush any
-          // trailing text withheld by the partial-marker holdback (the stream
-          // is over, so it cannot complete a marker). A partial marker, if
-          // any, stays held back and is never surfaced.
-          final endMarker =
-              _toolCallBareLinePattern.firstMatch(_blankQuotedCode(response));
-          final flushEnd = endMarker?.start ?? response.length;
-          final safeYielded = min(yieldedCount, flushEnd);
-          if (flushEnd > safeYielded) {
-            final tail = response.substring(safeYielded, flushEnd);
-            yield tail;
-            finalContent += tail;
+          if (parser.sawMarker) {
+            // The turn ended inside an incomplete TOOL_CALL marker. The
+            // parser already withheld it, so there is no user-visible text -
+            // but this is a tool-call attempt, not an empty reply: end the
+            // turn quietly instead of retrying or yielding a fallback.
+            _logger.w('Stream ended with an incomplete TOOL_CALL; marker withheld');
+            endedWithIncompleteMarker = true;
           }
           break;
         }
@@ -494,9 +466,10 @@ class AgentLoop {
         messages.add({'role': 'user', 'content': 'Tool result for ${parsed.toolName}: $resultStr'});
       }
 
-      if (emptyReplyExhausted ||
-          emptyReplyPendingRetry ||
-          (finalContent.trim().isEmpty && iteration < _maxIterations)) {
+      if (!endedWithIncompleteMarker &&
+          (emptyReplyExhausted ||
+              emptyReplyPendingRetry ||
+              (finalContent.trim().isEmpty && iteration < _maxIterations))) {
         // Never complete as success with an empty streamed reply
         // (#1036): fail the task and yield a non-empty fallback so
         // callers (e.g. MentorService) never persist an empty
@@ -593,178 +566,6 @@ class AgentLoop {
     }
   }
 
-  /// Bare tool-call marker. `chatStream` yields per-SSE-delta content, so a
-  /// token-level split can deliver e.g. `"TOOL"` in one chunk and
-  /// `"_CALL: …"` in the next. The streaming loop must never emit a chunk
-  /// that could be a partial marker, and must never slice already-yielded
-  /// text out of a shorter pre-marker prefix (RangeError).
-  static const String _toolMarker = 'TOOL_CALL:';
-
-  /// Length of the longest trailing slice of [text] that is a strict prefix
-  /// of [_toolMarker] (e.g. `"TOOL"` → 4). That slice is held back from the
-  /// caller until the next chunk proves whether it completes the marker.
-  /// Returns 0 when no holdback is needed.
-  static int _markerPrefixHoldback(String text) {
-    final maxLen = min(text.length, _toolMarker.length - 1);
-    for (var len = maxLen; len > 0; len--) {
-      if (_toolMarker.startsWith(text.substring(text.length - len))) {
-        return len;
-      }
-    }
-    return 0;
-  }
-
-  /// True for characters that may sit between a `TOOL_CALL:` marker and its
-  /// tool name without proving the marker is complete.
-  static bool _isMarkerGap(String ch) =>
-      ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r';
-
-  /// Holdback for a trailing line that could still become a strict marker:
-  /// a prefix of `TOOL_CALL:` at a line start, or a complete `TOOL_CALL:`
-  /// followed only by blanks/newlines with the tool name not yet arrived
-  /// (e.g. a chunk ending exactly at `"TOOL_CALL: "` or `"TOOL_CALL:\n"`).
-  /// Trailing whitespace-only lines are ignored, so the complete marker plus
-  /// its newline is held too (#2664). Falls back to [_markerPrefixHoldback]
-  /// otherwise.
-  static int _trailingMarkerHoldback(String text) {
-    var end = text.length;
-    while (end > 0 && _isMarkerGap(text[end - 1])) {
-      end--;
-    }
-    final lineStart = end == 0 ? 0 : text.lastIndexOf('\n', end - 1) + 1;
-    final line = text.substring(lineStart, end);
-    final stripped = line.replaceFirst(RegExp(r'^[ \t]{0,3}'), '');
-    if (stripped.isNotEmpty && _toolMarker.startsWith(stripped)) {
-      return text.length - lineStart;
-    }
-    return _markerPrefixHoldback(text);
-  }
-
-  /// A tool-call marker counts as an invocation only at the start of a line
-  /// (up to three leading spaces, matching the "respond with exactly:"
-  /// format in [_buildAgentSystemPrompt]).
-  static final RegExp _toolCallLinePattern = RegExp(
-    r'^[ \t]{0,3}TOOL_CALL:[ \t]*([A-Za-z_][A-Za-z0-9_]*)',
-    multiLine: true,
-  );
-
-  /// Line-anchored marker without requiring the tool name: used at end of
-  /// stream so a trailing partial marker is never surfaced.
-  static final RegExp _toolCallBareLinePattern = RegExp(
-    r'^[ \t]{0,3}TOOL_CALL:',
-    multiLine: true,
-  );
-
-  static final RegExp _argumentsLabelPattern = RegExp(
-    r'^[ \t]{0,3}ARGUMENTS:[ \t]*',
-    multiLine: true,
-  );
-
-  /// Fenced code blocks (closed, or to end of text when unclosed) and
-  /// inline-code spans. Tool-call text inside these is an illustration the
-  /// model is showing the student, not an invocation.
-  static final RegExp _codeSpanPattern = RegExp(
-    r'```[\s\S]*?(?:```|$)|``[\s\S]*?``|`[^`\n]*`',
-  );
-
-  /// Returns [text] with every fenced/inline code span blanked to spaces
-  /// (newlines preserved, length unchanged) so scanning offsets still map
-  /// onto the original text.
-  static String _blankQuotedCode(String text) {
-    return text.replaceAllMapped(_codeSpanPattern, (match) {
-      return match
-          .group(0)!
-          .split('')
-          .map((ch) => ch == '\n' ? '\n' : ' ')
-          .join();
-    });
-  }
-
-  /// Shared strict matcher for [run] and [runStream]: finds the first
-  /// line-anchored `TOOL_CALL:` in sanitized text (code spans already
-  /// blanked by [_blankQuotedCode]) followed by an `ARGUMENTS:` payload
-  /// that decodes to a JSON object. [markerStart] is set whenever a
-  /// line-anchored marker is present — even when incomplete/invalid — so
-  /// streaming can hold back tool-call syntax; [parsed] is set only for a
-  /// complete, valid call.
-  static _StrictToolCallMatch _strictToolCallMatch(String sanitized) {
-    final toolMatch = _toolCallLinePattern.firstMatch(sanitized);
-    if (toolMatch == null) {
-      return const _StrictToolCallMatch.none();
-    }
-    final markerStart = toolMatch.start;
-    final afterTool = toolMatch.end;
-
-    final argsLabel =
-        _argumentsLabelPattern.firstMatch(sanitized.substring(afterTool));
-    if (argsLabel == null) {
-      return _StrictToolCallMatch.markerOnly(markerStart);
-    }
-    var i = afterTool + argsLabel.end;
-    while (i < sanitized.length &&
-        (sanitized[i] == ' ' ||
-            sanitized[i] == '\t' ||
-            sanitized[i] == '\n' ||
-            sanitized[i] == '\r')) {
-      i++;
-    }
-    if (i >= sanitized.length || sanitized[i] != '{') {
-      return _StrictToolCallMatch.markerOnly(markerStart);
-    }
-    final payloadEnd = _balancedJsonObjectEnd(sanitized, i);
-    if (payloadEnd == null) {
-      return _StrictToolCallMatch.markerOnly(markerStart);
-    }
-    final payload = sanitized.substring(i, payloadEnd);
-    Object? decoded;
-    try {
-      decoded = jsonDecode(payload);
-    } catch (e) {
-      _logger.w('TOOL_CALL ARGUMENTS payload is not valid JSON: $e');
-      return _StrictToolCallMatch.markerOnly(markerStart);
-    }
-    if (decoded is! Map<String, dynamic>) {
-      return _StrictToolCallMatch.markerOnly(markerStart);
-    }
-    return _StrictToolCallMatch.complete(
-      _ParsedResponse(
-        toolName: toolMatch.group(1)!,
-        toolArguments: payload,
-      ),
-      markerStart,
-    );
-  }
-
-  /// Index just past the balanced `{...}` object starting at [start]
-  /// (string- and escape-aware), or null when it never closes.
-  static int? _balancedJsonObjectEnd(String text, int start) {
-    var depth = 0;
-    var inString = false;
-    var escaped = false;
-    for (var i = start; i < text.length; i++) {
-      final ch = text[i];
-      if (inString) {
-        if (escaped) {
-          escaped = false;
-        } else if (ch == r'\') {
-          escaped = true;
-        } else if (ch == '"') {
-          inString = false;
-        }
-        continue;
-      }
-      if (ch == '"') {
-        inString = true;
-      } else if (ch == '{') {
-        depth++;
-      } else if (ch == '}') {
-        depth--;
-        if (depth == 0) return i + 1;
-      }
-    }
-    return null;
-  }
-
   /// Enqueues a [PrepTool] into the [_idleExecutor] for off-period execution,
   /// passing the tool's token estimates, CPU class, feature, and subject scope
   /// so the budget scheduler can gate and attribute the work correctly.
@@ -803,42 +604,25 @@ class AgentLoop {
     String response, {
     bool allowInlineJson = true,
   }) {
-    // Strict TOOL_CALL path: code fences / inline-code quotes are blanked
-    // and the marker must be line-anchored with a decodable ARGUMENTS
-    // object, so an illustrative TOOL_CALL in prose or a code fence is
-    // ordinary text, never an invocation.
-    final strict = _strictToolCallMatch(_blankQuotedCode(response));
-    if (strict.parsed != null) {
-      return strict.parsed;
+    // One parser for the whole text protocol: code fences / inline-code
+    // quotes are copied but never scanned, the marker must be line-anchored,
+    // and the ARGUMENTS payload must decode to a JSON object. The same
+    // parser (with inline JSON disabled) drives [runStream].
+    final parser = ToolCallStreamParser(allowInlineJson: allowInlineJson);
+    parser.add(response);
+    parser.finish();
+    final call = parser.call;
+    if (call != null) {
+      return _ParsedResponse(
+        toolName: call.toolName,
+        toolArguments: call.argumentsJson,
+      );
     }
-    if (strict.markerStart != null) {
+    if (parser.sawMarker) {
       _logger.w(
         'Ignoring line-anchored TOOL_CALL without a valid ARGUMENTS object',
       );
-      return null;
     }
-    if (!allowInlineJson) {
-      // #584: the streaming path never executes inline-JSON calls; the
-      // turn is prose until the native function-calling migration lands.
-      return null;
-    }
-
-    try {
-      final jsonMatch = RegExp(r'```(?:json)?\s*(\{.*?\})\s*```', dotAll: true).firstMatch(response);
-      final jsonStr = jsonMatch != null ? jsonMatch.group(1)!.trim() : response.trim();
-      final parsed = jsonDecode(jsonStr);
-      if (parsed is Map<String, dynamic>) {
-        final toolName = parsed['tool'] as String? ?? parsed['tool_call'] as String? ?? '';
-        final args = parsed['arguments'] ?? parsed['args'] ?? <String, dynamic>{};
-        final argsStr = args is String ? args : jsonEncode(args);
-        if (toolName.isNotEmpty) {
-          return _ParsedResponse(toolName: toolName, toolArguments: argsStr);
-        }
-      }
-    } catch (e) {
-      _logger.w('Failed to parse inline JSON tool call: $e');
-    }
-
     return null;
   }
 }
@@ -847,25 +631,6 @@ class _ParsedResponse {
   final String toolName;
   final String toolArguments;
   _ParsedResponse({required this.toolName, required this.toolArguments});
-}
-
-/// Outcome of the strict tool-call scan in [AgentLoop._strictToolCallMatch].
-class _StrictToolCallMatch {
-  /// The executable call, set only when a line-anchored marker has an
-  /// ARGUMENTS payload decoding to a `Map<String, dynamic>`.
-  final _ParsedResponse? parsed;
-
-  /// Start offset of a line-anchored marker, set even when [parsed] is
-  /// null (incomplete or invalid arguments).
-  final int? markerStart;
-
-  const _StrictToolCallMatch.none()
-      : parsed = null,
-        markerStart = null;
-
-  const _StrictToolCallMatch.markerOnly(this.markerStart) : parsed = null;
-
-  const _StrictToolCallMatch.complete(this.parsed, this.markerStart);
 }
 
 class AgentToolCall {
