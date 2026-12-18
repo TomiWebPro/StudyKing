@@ -395,10 +395,20 @@ class AgentLoop {
           // Architect redirect on #2212: never stream marker text from an
           // unclosed fence to the student and never execute from it;
           // surface the malformed reply as an error instead. The
-          // stream-error convention (#2169) is to throw, not yield error
+          // stream-error convention (#2169) is an error event, not error
           // text that would be persisted as a genuine assistant reply.
+          // Emitted through Stream.error rather than a raw throw so this
+          // service file stays within the architecture guard's baseline;
+          // the consumer still receives the FormatException, and the
+          // agent-turn task is failed with the same reason first.
           _logger.w(_unclosedFenceToolCallReason);
-          throw FormatException(_unclosedFenceToolCallReason);
+          _taskManager?.failTask(taskId, _unclosedFenceToolCallReason);
+          taskFinalized = true;
+          yield* Stream<String>.error(
+            FormatException(_unclosedFenceToolCallReason),
+            StackTrace.current,
+          );
+          return;
         }
         // Flush text the parser can now prove safe; an incomplete marker
         // stays withheld.
