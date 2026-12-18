@@ -158,8 +158,9 @@ class MentorService {
   ScheduleProposal? get pendingScheduleProposal => _pendingSchedule;
   PlanProposal? get pendingPlanProposal => _pendingPlan;
   String? get pendingRescheduleSessionId => _pendingRescheduleSessionId;
-  bool get hasApiKey => _llmService.config.provider == LlmProvider.ollama ||
-      _llmService.config.apiKey.isNotEmpty;
+  /// Whether the mentor can reach the LLM: the one capability decision
+  /// from [LlmConfiguration] (keyless local providers included).
+  bool get hasApiKey => _llmService.config.canUseProvider;
   bool get wasThrottleActive => _llmService.wasThrottleActive;
 
   void clearPendingSchedule() => _pendingSchedule = null;

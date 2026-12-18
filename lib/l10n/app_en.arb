@@ -970,6 +970,14 @@
   "@pleaseConfigureApiKey": {
     "description": "Dialog content when API key is missing"
   },
+  "llmSetupMissingApiKey": "API key not configured. Please set up an API key in Settings to use AI features.",
+  "@llmSetupMissingApiKey": {
+    "description": "Streamed setup error when the selected LLM provider needs an API key and none is configured"
+  },
+  "llmSetupMissingCustomBaseUrl": "Base URL not configured. Please set up your AI provider in Settings to use AI features.",
+  "@llmSetupMissingCustomBaseUrl": {
+    "description": "Streamed setup error when a custom LLM provider has no base URL"
+  },
   "ok": "OK",
   "@ok": {
     "description": "OK button label"
