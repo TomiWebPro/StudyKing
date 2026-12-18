@@ -8,7 +8,7 @@ import 'package:studyking/core/data/extraction/ml_kit_ocr_engine.dart';
 import 'package:studyking/core/data/extraction/ocr_engine.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/ssrf_guard.dart';
 
 class OcrExtractionResult {
   final String text;
@@ -43,6 +43,17 @@ class OcrExtractor {
   /// before its bytes are materialized, so a hostile/oversized image URL can
   /// neither OOM the app nor inflate ~33% further in base64 for the LLM.
   static const int maxImageBytes = 10 * 1024 * 1024;
+
+  /// Size-ceiling message shared by every oversized input path (file, URL,
+  /// bare base64 and `data:` URL) so callers can never misreport a merely
+  /// too-big image as unreadable.
+  static const String _sizeCeilingMessage =
+      'OCR image exceeds the ${maxImageBytes ~/ (1024 * 1024)}MB size ceiling';
+
+  /// Largest base64 character count that can decode to [maxImageBytes]:
+  /// `4 * ceil(n / 3)`, already a multiple of 4, so a payload of exactly
+  /// this length with `==` padding decodes to exactly the ceiling.
+  static const int _maxBase64Length = 4 * ((maxImageBytes + 2) ~/ 3);
 
   final OcrMode mode;
   final OcrEngine _mlKitEngine;
@@ -200,7 +211,12 @@ class OcrExtractor {
             'OCR image file exceeds the '
             '${maxImageBytes ~/ (1024 * 1024)}MB download ceiling: $filePath',
           );
-          return const _InputResolution.unreadable();
+          // A merely-too-big image is not unreadable: report the size
+          // ceiling so callers do not tell the student to retake the photo.
+          return const _InputResolution.error(
+            _sizeCeilingMessage,
+            'ocr_input_too_large',
+          );
         }
         final bytes = await file.readAsBytes();
         return _InputResolution.input(
@@ -241,7 +257,10 @@ class OcrExtractor {
           );
           // Reject outright: falling back to URL passthrough would hand the
           // same oversized payload to the LLM (plus ~33% base64 inflation).
-          return const _InputResolution.unreadable();
+          return const _InputResolution.error(
+            _sizeCeilingMessage,
+            'ocr_input_too_large',
+          );
         } on _BlockedDownload {
           _logger.w('Blocked OCR image URL by host guard: $rawContent');
           // Reject outright: falling back to URL passthrough would hand the
@@ -257,57 +276,56 @@ class OcrExtractor {
         );
       }
 
+      // `data:` URLs embed the image inline; enforce the same byte ceiling
+      // (and base64 validity) as every other input before any engine sees it.
+      if (lowerPrefix.startsWith('data:')) {
+        final commaIndex = rawContent.indexOf(',');
+        if (commaIndex < 0) {
+          _logger.w('Malformed OCR data URL: missing comma separator');
+          return const _InputResolution.unreadable();
+        }
+        final metadata = rawContent.substring(5, commaIndex).toLowerCase();
+        final payload = rawContent.substring(commaIndex + 1);
+        if (metadata.endsWith(';base64')) {
+          if (payload.isEmpty) {
+            _logger.w('Empty base64 payload in OCR data URL');
+            return const _InputResolution.unreadable();
+          }
+          return _decodeBase64Image(
+            payload,
+            rawContent: rawContent,
+            sourceUrl: sourceUrl,
+          );
+        }
+        // Percent-encoded data URL: the decoded bytes can never exceed the
+        // payload length, so that length is a safe ceiling proxy.
+        if (payload.length > maxImageBytes) {
+          _logger.w(
+            'OCR data URL exceeds the '
+            '${maxImageBytes ~/ (1024 * 1024)}MB size ceiling '
+            '(${payload.length} chars)',
+          );
+          return const _InputResolution.error(
+            _sizeCeilingMessage,
+            'ocr_input_too_large',
+          );
+        }
+        return _InputResolution.input(
+          OcrImageInput(rawContent: rawContent, sourceUrl: sourceUrl),
+        );
+      }
+
       // Base64 detection: the first 100 chars look like base64, so this
       // string is an attempted base64 payload (not plain passthrough text).
       final looksLikeBase64 =
           rawContent.length > 100 &&
           RegExp(r'^[A-Za-z0-9+/=]{100}').hasMatch(rawContent);
       if (looksLikeBase64) {
-        // Enforce the same byte ceiling as file/URL inputs BEFORE decoding:
-        // for an n-byte image the base64 form is ~4n/3 chars, so anything
-        // longer than that cannot decode to within the ceiling.
-        final maxBase64Length = maxImageBytes * 4 ~/ 3;
-        if (rawContent.length > maxBase64Length) {
-          _logger.w(
-            'OCR base64 image exceeds the '
-            '${maxImageBytes ~/ (1024 * 1024)}MB size ceiling '
-            '(${rawContent.length} chars)',
-          );
-          return _InputResolution.error(
-            'OCR image exceeds the '
-                '${maxImageBytes ~/ (1024 * 1024)}MB size ceiling',
-            'ocr_input_too_large',
-          );
-        }
-        // Validate the WHOLE string, not just the first 100 chars, so a
-        // malformed tail is a distinct error rather than a decode throw.
-        if (rawContent.length % 4 != 0 ||
-            !RegExp(r'^[A-Za-z0-9+/]*={0,2}$').hasMatch(rawContent)) {
-          _logger.w(
-            'Malformed base64 OCR image input '
-            '(length ${rawContent.length})',
-          );
-          return const _InputResolution.error(
-            'Invalid base64 image data',
-            'ocr_input_invalid_base64',
-          );
-        }
-        try {
-          final bytes = base64Decode(rawContent);
-          return _InputResolution.input(
-            OcrImageInput(
-              rawContent: rawContent,
-              bytes: bytes,
-              sourceUrl: sourceUrl,
-            ),
-          );
-        } on FormatException catch (e) {
-          _logger.w('Malformed base64 OCR image input: $e');
-          return _InputResolution.error(
-            'Invalid base64 image data: $e',
-            'ocr_input_invalid_base64',
-          );
-        }
+        return _decodeBase64Image(
+          rawContent,
+          rawContent: rawContent,
+          sourceUrl: sourceUrl,
+        );
       }
 
       return _InputResolution.input(
@@ -316,6 +334,75 @@ class OcrExtractor {
     } catch (e) {
       _logger.w('Failed to resolve OCR input: $e');
       return const _InputResolution.unreadable();
+    }
+  }
+
+  /// Validates [payload] as base64 and enforces [maxImageBytes] on its
+  /// decoded length before materializing it. Shared by bare-base64 and
+  /// `data:` URL inputs so every encoding path honours the same ceiling.
+  /// [rawContent] is preserved verbatim on the resulting input so engines
+  /// that forward the original string keep receiving it unchanged.
+  _InputResolution _decodeBase64Image(
+    String payload, {
+    required String rawContent,
+    String? sourceUrl,
+  }) {
+    if (payload.length > _maxBase64Length) {
+      _logger.w(
+        'OCR base64 image exceeds the '
+        '${maxImageBytes ~/ (1024 * 1024)}MB size ceiling '
+        '(${payload.length} chars)',
+      );
+      return const _InputResolution.error(
+        _sizeCeilingMessage,
+        'ocr_input_too_large',
+      );
+    }
+    // Validate the WHOLE payload, not just the first 100 chars, so a
+    // malformed tail is a distinct error rather than a decode throw.
+    if (payload.length % 4 != 0 ||
+        !RegExp(r'^[A-Za-z0-9+/]*={0,2}$').hasMatch(payload)) {
+      _logger.w('Malformed base64 OCR image input (length ${payload.length})');
+      return const _InputResolution.error(
+        'Invalid base64 image data',
+        'ocr_input_invalid_base64',
+      );
+    }
+    // The character count alone is ambiguous by up to two bytes because of
+    // padding, so derive the exact decoded length and reject before
+    // materializing anything past the documented ceiling.
+    final padding = payload.endsWith('==')
+        ? 2
+        : payload.endsWith('=')
+        ? 1
+        : 0;
+    final decodedLength = payload.length ~/ 4 * 3 - padding;
+    if (decodedLength > maxImageBytes) {
+      _logger.w(
+        'OCR base64 image decodes past the '
+        '${maxImageBytes ~/ (1024 * 1024)}MB size ceiling '
+        '($decodedLength bytes)',
+      );
+      return const _InputResolution.error(
+        _sizeCeilingMessage,
+        'ocr_input_too_large',
+      );
+    }
+    try {
+      final bytes = base64Decode(payload);
+      return _InputResolution.input(
+        OcrImageInput(
+          rawContent: rawContent,
+          bytes: bytes,
+          sourceUrl: sourceUrl,
+        ),
+      );
+    } on FormatException catch (e) {
+      _logger.w('Malformed base64 OCR image input: $e');
+      return _InputResolution.error(
+        'Invalid base64 image data: $e',
+        'ocr_input_invalid_base64',
+      );
     }
   }
 
@@ -376,124 +463,13 @@ class OcrExtractor {
   }
 
   /// SSRF guard for OCR image URLs: only public HTTPS URLs without userinfo
-  /// are fetched. Literal IPs are checked directly (no DNS, no request);
-  /// hostnames are resolved via [_hostResolver] and rejected when any
-  /// resolved address is loopback/private/link-local/unique-local/metadata
-  /// or otherwise non-routable. Fails closed on DNS errors.
-  Future<bool> _isAllowedPublicHttpsUrl(Uri uri) async {
-    if (uri.scheme != 'https' || uri.userInfo.isNotEmpty || uri.host.isEmpty) {
-      return false;
-    }
-    final host = uri.host.normalized;
-    if (host.isEmpty || _isBlockedHostname(host)) return false;
-
-    if (host.contains(':')) {
-      try {
-        return !_isBlockedAddress(InternetAddress(host));
-      } catch (e) {
-        _logger.w('Blocked OCR image URL with unparseable IP host $host: $e');
-        return false;
-      }
-    }
-    if (_looksLikeNumericIpForm(host)) {
-      final octets = _parseStrictIpv4(host);
-      if (octets == null) return false;
-      return !_isBlockedIpv4Bytes(octets);
-    }
-    try {
-      final addresses = await _hostResolver(host);
-      if (addresses.isEmpty) return false;
-      return !addresses.any(_isBlockedAddress);
-    } catch (e) {
-      _logger.w(
-        'Blocked OCR image URL whose host $host failed DNS validation: $e',
-      );
-      return false;
-    }
-  }
-
-  bool _isBlockedHostname(String host) {
-    return host == 'localhost' ||
-        host.endsWith('.localhost') ||
-        host == 'metadata' ||
-        host == 'metadata.google.com' ||
-        host == 'metadata.google.internal' ||
-        host.endsWith('.local') ||
-        host.endsWith('.internal');
-  }
-
-  bool _looksLikeNumericIpForm(String host) {
-    if (host.startsWith('0x')) return true;
-    if (host.isEmpty) return false;
-    final firstCode = host.codeUnitAt(0);
-    final firstIsDigit = firstCode >= 0x30 && firstCode <= 0x39;
-    return firstIsDigit && RegExp(r'^[0-9.]+$').hasMatch(host);
-  }
-
-  /// Strict dotted-quad parse; ambiguous forms (leading-zero/octal-style
-  /// octets, part counts other than 4, out-of-range octets) return null so
-  /// the caller blocks them instead of guessing how a resolver reads them.
-  List<int>? _parseStrictIpv4(String host) {
-    final parts = host.split('.');
-    if (parts.length != 4) return null;
-    final octets = <int>[];
-    for (final part in parts) {
-      if (part.isEmpty || part.length > 3) return null;
-      if (part.length > 1 && part.startsWith('0')) return null;
-      if (!RegExp(r'^[0-9]+$').hasMatch(part)) return null;
-      final value = int.parse(part);
-      if (value > 255) return null;
-      octets.add(value);
-    }
-    return octets;
-  }
-
-  bool _isBlockedIpv4Bytes(List<int> bytes) {
-    if (bytes.length != 4) return true;
-    final a = bytes[0];
-    final b = bytes[1];
-    final c = bytes[2];
-    if (a == 0 || a == 10 || a == 127) return true;
-    if (a == 100 && b >= 64 && b <= 127) return true;
-    if (a == 169 && b == 254) return true;
-    if (a == 172 && b >= 16 && b <= 31) return true;
-    if (a == 192 && b == 168) return true;
-    if (a == 192 && b == 0 && (c == 0 || c == 2)) return true;
-    if (a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100))) return true;
-    if (a == 203 && b == 0 && c == 113) return true;
-    if (a >= 224) return true;
-    return false;
-  }
-
-  bool _isBlockedAddress(InternetAddress address) {
-    if (address.isLoopback || address.isLinkLocal) return true;
-    final raw = address.rawAddress;
-    if (raw.length == 4) return _isBlockedIpv4Bytes(raw);
-    if (raw.length != 16) return true;
-    // IPv4-mapped IPv6 (::ffff:a.b.c.d): judge the embedded IPv4 address.
-    var isMapped = raw[10] == 0xff && raw[11] == 0xff;
-    if (isMapped) {
-      for (var i = 0; i < 10; i++) {
-        if (raw[i] != 0) isMapped = false;
-      }
-    }
-    if (isMapped) return _isBlockedIpv4Bytes(raw.sublist(12));
-    // Unspecified :: and loopback ::1.
-    var prefixZero = true;
-    for (var i = 0; i < 15; i++) {
-      if (raw[i] != 0) prefixZero = false;
-    }
-    if (prefixZero && (raw[15] == 0 || raw[15] == 1)) return true;
-    final b0 = raw[0];
-    final b1 = raw[1];
-    if (b0 == 0xff) return true;
-    if ((b0 & 0xfe) == 0xfc) return true;
-    if (b0 == 0xfe && (b1 & 0xc0) == 0x80) return true;
-    if (b0 == 0xfe && (b1 & 0xc0) == 0xc0) return true;
-    if (b0 == 0x20 && b1 == 0x01 && raw[2] == 0x0d && raw[3] == 0xb8) {
-      return true;
-    }
-    return false;
+  /// are fetched, via the shared [SsrfGuard] (see ssrf_guard.dart).
+  Future<bool> _isAllowedPublicHttpsUrl(Uri uri) {
+    return SsrfGuard.isAllowedPublicUrl(
+      uri,
+      allowedSchemes: const {'https'},
+      hostResolver: _hostResolver,
+    );
   }
 }
 

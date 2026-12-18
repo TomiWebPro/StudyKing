@@ -1,50 +1,10 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/settings/data/models/llm_models.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
-@immutable
-class SettingsAPIKey {
-  final String provider;
-  final String key;
-  final String? password;
-
-  const SettingsAPIKey({
-    required this.provider,
-    required this.key,
-    this.password,
-  });
-
-  factory SettingsAPIKey.fromJson(Map<String, dynamic> json) {
-    return SettingsAPIKey(
-      provider: json['provider'] ?? 'openrouter',
-      key: json['key'] ?? '',
-      password: json['password'],
-    );
-  }
-
-  Map<String, dynamic> toJson() {
-    return {
-      'provider': provider,
-      'key': key,
-    };
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is SettingsAPIKey &&
-          runtimeType == other.runtimeType &&
-          provider == other.provider &&
-          key == other.key &&
-          password == other.password;
-
-  @override
-  int get hashCode => Object.hash(provider, key);
-}
-
+/// A usage record for a single LLM response.
 class UsageRecord {
   final String id;
   final DateTime timestamp;
@@ -116,43 +76,33 @@ class UsageRecord {
 
   String get tokenDisplay => '($inputTokens in / $outputTokens out)';
 
-  String formattedTextWithLocale(String localeName) => '${timestamp.toIso8601String().split(' ')[0]}: ${priceDisplayWithLocale(localeName)}, cost/tk: ${formatDecimal(totalCost / totalTokens, localeName, minFractionDigits: 10, maxFractionDigits: 10)}';
+  /// Cost per token, guarded against zero-token records (0/0 would be NaN).
+  double get costPerToken => totalTokens == 0 ? 0.0 : totalCost / totalTokens;
+
+  String formattedTextWithLocale(String localeName) => '${timestamp.toIso8601String().split(' ')[0]}: ${priceDisplayWithLocale(localeName)}, cost/tk: ${formatDecimal(costPerToken, localeName, minFractionDigits: 10, maxFractionDigits: 10)}';
 
   String formattedTextWithL10n(AppLocalizations l10n) => l10n.usageRecordFormat(
     timestamp.toIso8601String().split(' ')[0],
     priceDisplayWithLocale(l10n.localeName),
-    formatDecimal(totalCost / totalTokens, l10n.localeName, minFractionDigits: 10, maxFractionDigits: 10),
+    formatDecimal(costPerToken, l10n.localeName, minFractionDigits: 10, maxFractionDigits: 10),
   );
 
   @override
   String toString() => 'UsageRecord(\$: ${formattedTextWithLocale('en')})';
 }
 
+/// In-memory LLM usage and pricing settings.
+///
+/// API keys are deliberately not stored here: secrets live in
+/// `SecureApiKeyService` and are never serialized by settings models.
 class LLMSettingsModel extends ChangeNotifier {
-  SettingsAPIKey? _apiKey;
   final Map<String, ModelPrice> _modelPricing = {};
   final List<UsageRecord> _usageHistory = [];
   String? _lastCost;
 
-  SettingsAPIKey? get apiKey => _apiKey;
   Map<String, ModelPrice> get modelPricing => Map.unmodifiable(_modelPricing);
   List<UsageRecord> get usageHistory => List.unmodifiable(_usageHistory);
   String? get lastCost => _lastCost;
-  bool get hasApiKey => _apiKey?.key.isNotEmpty ?? false;
-
-  void addApiKey(String provider, String key, {String? password}) {
-    _apiKey = SettingsAPIKey(
-      provider: provider,
-      key: key,
-      password: password,
-    );
-    notifyListeners();
-  }
-
-  void removeApiKey() {
-    _apiKey = null;
-    notifyListeners();
-  }
 
   void addUsageRecord(UsageRecord record) {
     _usageHistory.insert(0, record);
@@ -161,7 +111,7 @@ class LLMSettingsModel extends ChangeNotifier {
 
   void setModelPricing(String modelId, ModelPrice pricing) {
     _modelPricing[modelId] = pricing;
-    _lastCost = pricing.toString();
+    _lastCost = '${pricing.inputPrice}/${pricing.outputPrice}';
     notifyListeners();
   }
 
