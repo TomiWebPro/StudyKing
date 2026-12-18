@@ -914,6 +914,10 @@ void main() {
         provider: LlmProvider.openRouter,
         apiKey: 'key',
       );
+      const openAIConfig = LlmConfiguration(
+        provider: LlmProvider.openAI,
+        apiKey: 'key',
+      );
 
       Future<List<InternetAddress>> publicHost(String host) async =>
           [InternetAddress('93.184.216.34')];
@@ -1203,6 +1207,119 @@ void main() {
             )
             .toList();
         expect(chunks.join(), 'seen');
+      });
+
+      test('rejects an unsupported inline image type', () async {
+        final service = LlmService(
+          config: ollamaConfig,
+          httpClient: _FakeHttpClient(),
+        );
+        final result = await service.chatWithImage(
+          message: 'What is this?',
+          modelId: 'llava',
+          imageDataUrl: 'data:text/plain;base64,AAAA',
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('unsupportedType'));
+      });
+
+      test('sniffs webp from magic bytes when no content-type is present',
+          () async {
+        final client = _FakeHttpClient();
+        final webpBytes = Uint8List.fromList([
+          ...'RIFF'.codeUnits, 0, 0, 0, 0, ...'WEBP'.codeUnits, 1, 2, 3,
+        ]);
+        client.handler = (request) async {
+          if (request.method == 'GET') {
+            return http.Response.bytes(webpBytes, 200);
+          }
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final user = (body['messages'] as List).last as Map<String, dynamic>;
+          final content = user['content'] as List;
+          expect(
+            content.last['image_url']['url'],
+            startsWith('data:image/webp;base64,'),
+          );
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {'message': {'content': 'seen'}}
+              ],
+            }),
+            200,
+            headers: {'Content-Type': 'application/json'},
+          );
+        };
+        final service = LlmService(
+          config: openRouterConfig,
+          httpClient: client,
+          hostResolver: publicHost,
+        );
+        final result = await service.chatWithImage(
+          message: 'What is this?',
+          modelId: 'vision',
+          imageDataUrl: 'https://example.com/student-work.webp',
+        );
+        expect(result.data, 'seen');
+      });
+
+      test('reports a fetch exception as a named failure', () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => throw const SocketException('boom');
+        final service = LlmService(
+          config: ollamaConfig,
+          httpClient: client,
+          hostResolver: publicHost,
+        );
+        final result = await service.chatWithImage(
+          message: 'What is this?',
+          modelId: 'llava',
+          imageDataUrl: 'https://example.com/student-work.png',
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('fetchFailed'));
+      });
+
+      test('stream fails instead of sending an unattached image', () async {
+        for (final config in [ollamaConfig, openRouterConfig, openAIConfig]) {
+          final client = _FakeHttpClient();
+          client.handler = (_) async => http.Response('not found', 404);
+          final service = LlmService(
+            config: config,
+            httpClient: client,
+            hostResolver: publicHost,
+          );
+          await expectLater(
+            service
+                .chatStream(
+                  message: 'What is this?',
+                  modelId: 'vision-stream',
+                  imageDataUrl: 'https://example.com/missing.png',
+                )
+                .toList(),
+            throwsA(isA<Exception>()),
+            reason: 'provider ${config.provider} must fail, not send a '
+                'prompt claiming an unattached image',
+          );
+        }
+      });
+
+      test('OpenAI-compatible chat path fails when the image is rejected',
+          () async {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response('not found', 404);
+        final service = LlmService(
+          config: openRouterConfig,
+          httpClient: client,
+          hostResolver: publicHost,
+        );
+        final result = await service.chatWithImage(
+          message: 'What is this?',
+          modelId: 'vision',
+          imageDataUrl: 'https://example.com/missing.png',
+        );
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('fetchFailed'));
       });
     });
 
@@ -4467,6 +4584,52 @@ void main() {
           .toList();
       expect(chunks.join(), 'Hi');
       expect(taskManager.tasks.first.status, LlmTaskStatus.done);
+    });
+
+    test('every malformed chunk shape fails the stream with its reason',
+        () async {
+      final cases = <(String, String)>[
+        ('{}', 'neither choices nor usage'),
+        (jsonEncode({'usage': 'nope'}), 'malformed usage payload'),
+        (jsonEncode({'choices': 'nope'}), 'malformed choices list'),
+        (jsonEncode({
+          'choices': ['nope']
+        }), 'malformed choice'),
+        (jsonEncode({
+          'choices': [
+            {'delta': 'nope'}
+          ]
+        }), 'malformed delta'),
+        ('not-json', 'malformed stream chunk'),
+        ('[1,2]', 'non-object stream chunk'),
+      ];
+      for (final (dataLine, expected) in cases) {
+        final client = _FakeHttpClient();
+        client.handler = (_) async => http.Response(
+              'data: $dataLine\n'
+              'data: [DONE]\n',
+              200,
+            );
+        const config = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+        );
+        final service = LlmService(
+          config: config,
+          httpClient: client,
+          retryConfig: const LlmRetryConfig(maxAttempts: 0),
+        );
+        await expectLater(
+          service.chatStream(message: 'Hi', modelId: 'm-shape').toList(),
+          throwsA(
+            predicate(
+              (Object e) => e.toString().contains(expected),
+              '$expected names the rejection',
+            ),
+          ),
+          reason: 'shape must fail loudly: $dataLine',
+        );
+      }
     });
   });
 
