@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/services/remaining_workload_estimator.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -21,7 +22,6 @@ import 'package:studyking/features/questions/providers/question_providers.dart'
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart' show SyllabusGoal;
 import 'package:studyking/features/planner/providers/planner_providers.dart' show plannerServiceProvider, activePlanIdProvider;
 import 'package:studyking/features/planner/services/mastery_remaining_lessons_estimator.dart';
-import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/providers/service_providers.dart' show learningMethodAnalyticsServiceProvider;
 
 final _dashboardLogger = const Logger('DashboardDataProviders');
@@ -50,24 +50,22 @@ final dashboardAllMasteryProvider =
   await ref.watch(dashboardInitProvider.future);
   final masteryService = ref.watch(masteryGraphServiceProvider);
   final result = await masteryService.getAllTopicMastery(studentId);
-  if (result.isFailure) {
-    _dashboardLogger.w('Failed to load dashboard mastery data: ${result.error}');
-    throw StateError(result.error ?? 'Failed to load mastery data');
-  }
-  return result.data ?? [];
+  return result.requireData(
+    logger: _dashboardLogger,
+    context: 'Failed to load dashboard mastery data',
+  );
 });
 
 final dashboardMasterySnapshotProvider =
     FutureProvider.family<MasterySnapshot?, String>((ref, studentId) async {
   await ref.watch(dashboardInitProvider.future);
   final masteryService = ref.watch(masteryGraphServiceProvider);
-  final result = await masteryService.getMasterySnapshot(studentId);
-  if (result.isFailure) {
-    _dashboardLogger.w('Failed to load mastery snapshot: ${result.error}');
-    throw StateError(result.error ?? 'Failed to load mastery snapshot');
-  }
-  final snapshot = result.data;
-  return snapshot != null ? MasterySnapshot.fromMap(snapshot) : null;
+  final snapshot = (await masteryService.getMasterySnapshot(studentId))
+      .requireData(
+        logger: _dashboardLogger,
+        context: 'Failed to load mastery snapshot',
+      );
+  return MasterySnapshot.fromMap(snapshot);
 });
 
 final dashboardOverallStatsProvider =
@@ -168,12 +166,10 @@ final dashboardTopicNamesProvider =
   await ref.watch(dashboardInitProvider.future);
   final topicRepo = ref.watch(topicRepositoryProvider);
   final allMastery = await ref.watch(dashboardAllMasteryProvider(studentId).future);
-  final allTopicsResult = await topicRepo.getAll();
-  if (allTopicsResult.isFailure) {
-    _dashboardLogger.w('Failed to load topic names: ${allTopicsResult.error}');
-    throw StateError(allTopicsResult.error ?? 'Failed to load topics');
-  }
-  final allTopics = allTopicsResult.data ?? [];
+  final allTopics = (await topicRepo.getAll()).requireData(
+    logger: _dashboardLogger,
+    context: 'Failed to load topic names',
+  );
   final topicMap = <String, String>{};
   for (final topic in allTopics) {
     topicMap[topic.id] = topic.title;
@@ -214,14 +210,10 @@ final dashboardWorkloadProvider =
       await ref.watch(dashboardTopicNamesProvider(studentId).future);
   final questionRepo = ref.watch(questionRepositoryProvider);
 
-  final allQuestionsResult = await questionRepo.getAll();
-  if (allQuestionsResult.isFailure) {
-    _dashboardLogger.w(
-      'Failed to load questions for workload: ${allQuestionsResult.error}',
-    );
-    throw StateError(allQuestionsResult.error ?? 'Failed to load questions');
-  }
-  final allQuestions = allQuestionsResult.data ?? [];
+  final allQuestions = (await questionRepo.getAll()).requireData(
+    logger: _dashboardLogger,
+    context: 'Failed to load questions for workload',
+  );
   final questionsPerTopic = <String, int>{};
   for (final q in allQuestions) {
     questionsPerTopic[q.topicId] =
@@ -388,22 +380,16 @@ final dashboardMasteryRemainingLessonsProvider =
   final topicRepo = ref.watch(topicRepositoryProvider);
 
   final masteryResult = await masteryService.getAllTopicMastery(studentId);
-  if (masteryResult.isFailure) {
-    _dashboardLogger.w(
-      'Failed to load mastery for remaining lessons: ${masteryResult.error}',
-    );
-    throw StateError(masteryResult.error ?? 'Failed to load mastery data');
-  }
-  final states = masteryResult.data ?? <MasteryState>[];
+  final states = masteryResult.requireData(
+    logger: _dashboardLogger,
+    context: 'Failed to load mastery for remaining lessons',
+  );
 
   final dueResult = await srService.getQuestionsDueForReview();
-  if (dueResult.isFailure) {
-    _dashboardLogger.w(
-      'Failed to load due questions for remaining lessons: ${dueResult.error}',
-    );
-    throw StateError(dueResult.error ?? 'Failed to load due questions');
-  }
-  final dueQuestions = dueResult.data ?? <Question>[];
+  final dueQuestions = dueResult.requireData(
+    logger: _dashboardLogger,
+    context: 'Failed to load due questions for remaining lessons',
+  );
   final duePerTopic = <String, int>{};
   for (final question in dueQuestions) {
     duePerTopic[question.topicId] =
@@ -418,34 +404,24 @@ final dashboardMasteryRemainingLessonsProvider =
       .toList();
 
   final initResult = await topicRepo.init();
-  if (initResult.isFailure) {
-    _dashboardLogger.w(
-      'Failed to init topic repository for coverage: ${initResult.error}',
-    );
-    throw StateError(initResult.error ?? 'Failed to load topics');
-  }
+  initResult.requireData(
+    logger: _dashboardLogger,
+    context: 'Failed to init topic repository for coverage',
+  );
   final allTopics = await topicRepo.getAll();
-  if (allTopics.isFailure) {
-    _dashboardLogger.w(
-      'Failed to load topic count for coverage: ${allTopics.error}',
-    );
-    throw StateError(allTopics.error ?? 'Failed to load topics');
-  }
-  final totalTopics = allTopics.data?.length ?? 0;
+  final totalTopics = allTopics.requireData(
+    logger: _dashboardLogger,
+    context: 'Failed to load topic count for coverage',
+  ).length;
 
   final estimateResult = MasteryRemainingLessonsEstimator.estimateForSubject(
     inputs,
     syllabusTopicCount: totalTopics,
   );
-  if (estimateResult.isFailure) {
-    _dashboardLogger.w(
-      'Failed to estimate remaining lessons to mastery: ${estimateResult.error}',
-    );
-    throw StateError(
-      estimateResult.error ?? 'Failed to estimate remaining lessons',
-    );
-  }
-  return estimateResult.data!;
+  return estimateResult.requireData(
+    logger: _dashboardLogger,
+    context: 'Failed to estimate remaining lessons to mastery',
+  );
 });
 
 /// Holds the currently selected syllabus (subject id) used to scope the

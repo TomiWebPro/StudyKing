@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/teaching/data/models/lesson_feedback_model.dart';
 import 'package:studyking/features/teaching/data/repositories/lesson_feedback_repository.dart';
@@ -21,23 +22,16 @@ final lessonFeedbackNeedsReviewProvider =
     FutureProvider.autoDispose<List<LessonFeedbackModel>>((ref) async {
   final repo = ref.watch(lessonFeedbackRepositoryProvider);
   final reportedResult = await repo.getReported();
-  if (reportedResult.isFailure) {
-    _lessonFeedbackLogger.w(
-      'Failed to load reported feedback for review: ${reportedResult.error}',
-    );
-    throw StateError(
-      reportedResult.error ?? 'Failed to load reported feedback',
-    );
-  }
-  final reported = reportedResult.data ?? [];
+  final reported = reportedResult.requireData(
+    logger: _lessonFeedbackLogger,
+    context: 'Failed to load reported feedback for review',
+  );
   final allResult = await repo.getAll();
-  if (allResult.isFailure) {
-    _lessonFeedbackLogger.w(
-      'Failed to load all feedback for review: ${allResult.error}',
-    );
-    throw StateError(allResult.error ?? 'Failed to load feedback');
-  }
-  final lowRated = (allResult.data ?? [])
+  final lowRated = allResult
+      .requireData(
+        logger: _lessonFeedbackLogger,
+        context: 'Failed to load all feedback for review',
+      )
       .where((f) => f.starRating > 0 && f.starRating <= 2)
       .toList();
   final seen = <String>{};
@@ -53,11 +47,8 @@ final reportedLessonFeedbackProvider =
     FutureProvider.autoDispose<List<LessonFeedbackModel>>((ref) async {
   final repo = ref.watch(lessonFeedbackRepositoryProvider);
   final result = await repo.getReported();
-  if (result.isFailure) {
-    _lessonFeedbackLogger.w(
-      'Failed to load reported lesson feedback: ${result.error}',
-    );
-    throw StateError(result.error ?? 'Failed to load reported feedback');
-  }
-  return result.data ?? [];
+  return result.requireData(
+    logger: _lessonFeedbackLogger,
+    context: 'Failed to load reported lesson feedback',
+  );
 });
