@@ -391,6 +391,7 @@ class _FailingWeeklyDigestNotificationService extends NotificationService {
 class _FakePlannerService extends PlannerService {
   final List<Session> lessons = [];
   bool failLessons = false;
+  bool failReconcile = false;
   int reconcileCalls = 0;
 
   @override
@@ -402,6 +403,7 @@ class _FakePlannerService extends PlannerService {
   @override
   Future<Result<int>> reconcileLessonReminders() async {
     reconcileCalls++;
+    if (failReconcile) return Result.failure('simulated reconcile failure');
     return Result.success(0);
   }
 }
@@ -3914,6 +3916,99 @@ void main() {
         await s.init();
 
         expect(planner.reconcileCalls, 1);
+        s.dispose();
+      });
+    });
+
+    group('lesson reminder reconcile on settings change (#314)', () {
+      EngagementScheduler buildScheduler(
+        _FakePlannerService planner,
+        NotificationService notif,
+      ) {
+        return EngagementScheduler(
+          tracker: _FakeTracker(),
+          masteryService: _FakeMasteryForScheduler(),
+          notificationService: notif,
+          nudgeRepository: _FakeNudgeRepository(),
+          adherenceRepository: _FakeAdherenceRepo(),
+          planOrchestrator: _FakePlanAdherenceOrchestrator(
+            adherenceRepo: _FakeAdherenceRepo(),
+          ),
+          sessionRepository: _FakeSessionRepo(),
+          plannerService: planner,
+          config: const EngagementSchedulerConfig(
+            checkHour: 9,
+            checkMinute: 0,
+            studentId: 'test-student',
+          ),
+          l10n: lookupAppLocalizations(const Locale('en')),
+        );
+      }
+
+      test(
+          'updateSettings reconciles lesson alarms only when the effective '
+          'lesson setting changes', () async {
+        final planner = _FakePlannerService();
+        final s = buildScheduler(planner, _RecordingNotificationService());
+
+        await s.updateSettings(SettingsBox(
+          studyRemindersEnabled: true,
+          lessonNotificationsEnabled: true,
+        ));
+        expect(planner.reconcileCalls, 1);
+
+        // An unrelated setting must not re-run the lesson sweep.
+        await s.updateSettings(SettingsBox(
+          studyRemindersEnabled: true,
+          lessonNotificationsEnabled: true,
+          fontSize: 18,
+        ));
+        expect(planner.reconcileCalls, 1);
+
+        // Toggling the lesson channel off cancels armed alarms.
+        await s.updateSettings(SettingsBox(
+          studyRemindersEnabled: true,
+          lessonNotificationsEnabled: false,
+        ));
+        expect(planner.reconcileCalls, 2);
+
+        // Toggling it back on re-arms upcoming lessons.
+        await s.updateSettings(SettingsBox(
+          studyRemindersEnabled: true,
+          lessonNotificationsEnabled: true,
+        ));
+        expect(planner.reconcileCalls, 3);
+
+        // The master switch also gates the effective lesson channel.
+        await s.updateSettings(SettingsBox(
+          studyRemindersEnabled: false,
+          lessonNotificationsEnabled: true,
+        ));
+        expect(planner.reconcileCalls, 4);
+
+        s.dispose();
+      });
+
+      test('a failed reconcile is retried on the next settings update',
+          () async {
+        final planner = _FakePlannerService()..failReconcile = true;
+        final s = buildScheduler(planner, _RecordingNotificationService());
+
+        await s.updateSettings(SettingsBox(
+          studyRemindersEnabled: true,
+          lessonNotificationsEnabled: true,
+        ));
+        expect(planner.reconcileCalls, 1);
+
+        planner.failReconcile = false;
+        // Same effective setting, but the failed sweep was not recorded as
+        // applied, so it must run again instead of being cached.
+        await s.updateSettings(SettingsBox(
+          studyRemindersEnabled: true,
+          lessonNotificationsEnabled: true,
+        ));
+        expect(planner.reconcileCalls, 2);
+
         s.dispose();
       });
     });

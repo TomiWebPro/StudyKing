@@ -36,6 +36,38 @@ class SettingsService {
     }
   }
 
+  /// Whether lesson reminders may be armed at all: the master "Enable
+  /// Notifications" switch AND the lesson channel toggle (#314).
+  ///
+  /// Reads the persisted settings record (`SettingsBox`) the same way as
+  /// [_readSessionDurationMinutes], with the legacy top-level keys as
+  /// fallback for boxes written before the record existed. Defaults to
+  /// enabled when the box is closed or the value is unreadable, so a broken
+  /// settings read never silently stops reminders.
+  static bool getLessonRemindersEnabled() {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return true;
+    try {
+      final box = Hive.box(HiveBoxNames.settings);
+      bool? readBool(Object? value) => value is bool ? value : null;
+      final stored = box.get('settings');
+      bool? studyReminders;
+      bool? lessonNotifications;
+      if (stored is Map) {
+        studyReminders = readBool(stored['studyRemindersEnabled']);
+        lessonNotifications = readBool(stored['lessonNotificationsEnabled']);
+      }
+      studyReminders ??= readBool(box.get('studyRemindersEnabled'));
+      lessonNotifications ??= readBool(box.get('lessonNotificationsEnabled'));
+      return (studyReminders ?? true) && (lessonNotifications ?? true);
+    } catch (e) {
+      _logger.w(
+        'Failed to read lesson reminder settings, defaulting to enabled',
+        e,
+      );
+      return true;
+    }
+  }
+
   static int getMentorCheckinFrequency() {
     if (!Hive.isBoxOpen(HiveBoxNames.settings)) return 1;
     try {

@@ -1199,10 +1199,12 @@ void main() {
     late RecordingNotificationService notifService;
     late FakeSessionRepository sessionRepo;
     late PlannerService svc;
+    late bool lessonRemindersEnabled;
 
     setUp(() {
       notifService = RecordingNotificationService();
       sessionRepo = FakeSessionRepository();
+      lessonRemindersEnabled = true;
       svc = createPlannerService(
         repository: masteryRepo,
         topicRepository: topicRepo,
@@ -1212,6 +1214,7 @@ void main() {
         pendingActionRepo: pendingActionRepo,
         planOrchestrator: planOrchestrator,
         notificationService: notifService,
+        lessonRemindersEnabledProvider: () => lessonRemindersEnabled,
       );
     });
 
@@ -1348,6 +1351,152 @@ void main() {
       final result = await failingSvc.reconcileLessonReminders();
 
       expect(result.isFailure, isTrue);
+    });
+
+    test('scheduleLesson arms no OS reminder while lesson notifications are off',
+        () async {
+      lessonRemindersEnabled = false;
+
+      final result = await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+        durationMinutes: 45,
+      );
+
+      expect(result.data, isTrue);
+      expect(notifService.scheduled, isEmpty,
+          reason: 'a disabled lesson channel must never arm an OS alarm');
+      final saved = (await sessionRepo.getAll()).data!.single;
+      expect(saved.reminderScheduled, isFalse);
+    });
+
+    test('rescheduleLesson cancels the old alarm and arms no new one while off',
+        () async {
+      await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final sessionId = (await sessionRepo.getAll()).data!.single.id;
+      notifService.scheduled.clear();
+      notifService.cancelled.clear();
+      lessonRemindersEnabled = false;
+
+      await svc.rescheduleLesson(
+        sessionId: sessionId,
+        newStartTime: DateTime.now().add(const Duration(days: 5)),
+        durationMinutes: 45,
+      );
+
+      expect(notifService.cancelled, [sessionId]);
+      expect(notifService.scheduled, isEmpty);
+      final saved = (await sessionRepo.get(sessionId)).data!;
+      expect(saved.reminderScheduled, isFalse);
+    });
+
+    test('reconciliation cancels armed alarms and clears flags when off',
+        () async {
+      final futureTime = DateTime.now().add(const Duration(hours: 2));
+      await sessionRepo.save(
+        'lesson-armed',
+        Session(
+          id: 'lesson-armed',
+          studentId: 'test-student',
+          subjectId: 'sub_physics',
+          topicId: 'topic-1',
+          startTime: futureTime,
+          status: SessionStatus.planned,
+          reminderScheduled: true,
+        ),
+      );
+      notifService.pendingIds
+          .add(NotificationService.lessonNotificationId('lesson-armed'));
+      lessonRemindersEnabled = false;
+
+      final result = await svc.reconcileLessonReminders();
+
+      expect(result.data, 1);
+      expect(notifService.cancelled, ['lesson-armed']);
+      final saved = (await sessionRepo.get('lesson-armed')).data!;
+      expect(saved.reminderScheduled, isFalse,
+          reason: 'a disabled channel must not leave an OS alarm armed');
+    });
+
+    test('reconciliation cancels an armed alarm whose flag is missing when off',
+        () async {
+      final futureTime = DateTime.now().add(const Duration(hours: 2));
+      await sessionRepo.save(
+        'lesson-unflagged',
+        Session(
+          id: 'lesson-unflagged',
+          studentId: 'test-student',
+          subjectId: 'sub_physics',
+          topicId: 'topic-1',
+          startTime: futureTime,
+          status: SessionStatus.planned,
+        ),
+      );
+      notifService.pendingIds
+          .add(NotificationService.lessonNotificationId('lesson-unflagged'));
+      lessonRemindersEnabled = false;
+
+      final result = await svc.reconcileLessonReminders();
+
+      expect(result.data, 1);
+      expect(notifService.cancelled, ['lesson-unflagged']);
+    });
+
+    test('reconciliation re-arms upcoming lessons when notifications come back',
+        () async {
+      final futureTime = DateTime.now().add(const Duration(hours: 2));
+      await sessionRepo.save(
+        'lesson-off',
+        Session(
+          id: 'lesson-off',
+          studentId: 'test-student',
+          subjectId: 'sub_physics',
+          topicId: 'topic-1',
+          startTime: futureTime,
+          status: SessionStatus.planned,
+        ),
+      );
+
+      final result = await svc.reconcileLessonReminders();
+
+      expect(result.data, 1);
+      expect(notifService.scheduled, hasLength(1));
+      expect(notifService.scheduled.single.sessionId, 'lesson-off');
+      final saved = (await sessionRepo.get('lesson-off')).data!;
+      expect(saved.reminderScheduled, isTrue);
+    });
+
+    test('reconciliation persists a missing flag for an armed OS alarm',
+        () async {
+      final futureTime = DateTime.now().add(const Duration(hours: 2));
+      await sessionRepo.save(
+        'lesson-flag-lost',
+        Session(
+          id: 'lesson-flag-lost',
+          studentId: 'test-student',
+          subjectId: 'sub_physics',
+          topicId: 'topic-1',
+          startTime: futureTime,
+          status: SessionStatus.planned,
+        ),
+      );
+      notifService.pendingIds
+          .add(NotificationService.lessonNotificationId('lesson-flag-lost'));
+
+      final result = await svc.reconcileLessonReminders();
+
+      expect(result.data, 1);
+      expect(notifService.scheduled, isEmpty,
+          reason: 'the OS already holds the alarm; do not schedule it twice');
+      final saved = (await sessionRepo.get('lesson-flag-lost')).data!;
+      expect(saved.reminderScheduled, isTrue);
     });
 
     test('rescheduleLesson cancels the old alarm and arms a new one', () async {
