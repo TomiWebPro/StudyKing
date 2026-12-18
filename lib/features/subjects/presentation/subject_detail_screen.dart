@@ -31,11 +31,17 @@ class SubjectDetailScreen extends ConsumerStatefulWidget {
   final SessionRepository? sessionRepository;
   final SourceRepository? sourceRepository;
 
+  /// Test/preview override for the current student id, forwarded to the
+  /// history/stats tabs so their sessions are scoped per student (#1774)
+  /// without touching the StudentIdService singleton in widget tests.
+  final String? fixedStudentId;
+
   const SubjectDetailScreen({
     super.key,
     required this.subject,
     this.sessionRepository,
     this.sourceRepository,
+    this.fixedStudentId,
   });
 
   @override
@@ -45,11 +51,21 @@ class SubjectDetailScreen extends ConsumerStatefulWidget {
 class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with SingleTickerProviderStateMixin {
   static final Logger _logger = const Logger('SubjectDetailScreen');
   late TabController _tabController;
+  // Editable copy of the subject: the widget's Subject is immutable and
+  // goes stale after an edit, so the header renders this field instead.
+  late Subject _subject;
   int _sourceCount = 0;
+  // Distinguishes "the subject has no sources" from "the source read
+  // failed": a failed read must never be rendered as zero sources (#2246).
+  bool _sourceCountLoadFailed = false;
+  // Bumped after returning from upload: recreates the sources tab so it
+  // re-reads the list instead of showing the pre-upload snapshot (#513).
+  int _sourcesRevision = 0;
 
   @override
   void initState() {
     super.initState();
+    _subject = widget.subject;
     _tabController = TabController(length: 6, vsync: this);
     _loadSourceCount();
   }
@@ -61,13 +77,36 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
       final sourcesResult = await repo.getBySubject(widget.subject.id);
       if (sourcesResult.isFailure) {
         _logger.w('Failed to load source count: ${sourcesResult.error}');
+        if (mounted) setState(() => _sourceCountLoadFailed = true);
         return;
       }
       final sources = sourcesResult.data ?? [];
-      if (mounted) setState(() => _sourceCount = sources.length);
+      if (mounted) {
+        setState(() {
+          _sourceCount = sources.length;
+          _sourceCountLoadFailed = false;
+        });
+      }
     } catch (e) {
-      _logger.w('Failed to load source count: $e');
+      _logger.w('Failed to load source count', e);
+      if (mounted) setState(() => _sourceCountLoadFailed = true);
     }
+  }
+
+  /// Uploads are pushed from the menu sheet and the sources tab: await the
+  /// route, then refresh both the header count and the tab list on return
+  /// so newly uploaded sources are visible without re-entering the screen
+  /// (#513).
+  Future<void> _openUpload() async {
+    await Navigator.pushNamed(
+      context,
+      AppRoutes.upload,
+      arguments: widget.subject.id,
+    );
+    if (!mounted) return;
+    await _loadSourceCount();
+    if (!mounted) return;
+    setState(() => _sourcesRevision++);
   }
 
   @override
@@ -79,7 +118,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = ColorUtils.stringToColor(widget.subject.color);
+    final color = ColorUtils.stringToColor(_subject.color);
     final l10n = AppLocalizations.of(context)!;
     final highContrast = MediaQuery.highContrastOf(context);
 
@@ -93,7 +132,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
             backgroundColor: color.withValues(alpha: 0.1),
             flexibleSpace: FlexibleSpaceBar(
               title: Text(
-                                    widget.subject.name,
+                                    _subject.name,
                 style: theme.textTheme.headlineMedium?.copyWith(
                   color: Theme.of(context).colorScheme.onSurface,
                   fontWeight: AppWeight.emphasis,
@@ -144,7 +183,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                                   radius: 24,
                                   backgroundColor: theme.colorScheme.surface,
                                   child: Text(
-                                    widget.subject.name.isNotEmpty ? widget.subject.name[0].toUpperCase() : '?',
+                                    _subject.name.isNotEmpty ? _subject.name[0].toUpperCase() : '?',
                                     style: TextStyle(
                                       color: color,
                                       fontSize: 24,
@@ -158,7 +197,7 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                widget.subject.name,
+                _subject.name,
                                         style: theme.textTheme.titleLarge?.copyWith(
                                           color: ColorUtils.contrastingTextColor(color),
                                           fontWeight: AppWeight.emphasis,
@@ -166,9 +205,9 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                                         overflow: TextOverflow.ellipsis,
                                         maxLines: 2,
                                       ),
-                                      if (widget.subject.code != null)
+                                      if (_subject.code != null)
                                         Text(
-                                          widget.subject.code!,
+                                          _subject.code!,
                                           style: theme.textTheme.bodyMedium?.copyWith(
                                             color: ColorUtils.contrastingTextColor(color).withValues(alpha: 0.8),
                                           ),
@@ -198,9 +237,10 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
             bottom: TabBar(
               controller: _tabController,
               isScrollable: true,
-              labelColor: theme.colorScheme.primary,
-              unselectedLabelColor: theme.colorScheme.onSurfaceVariant,
-              indicatorColor: color,
+              // Indicator and label colours come from AppTheme.tabBarTheme:
+              // the solid pill indicator needs the onPrimary label, and a
+              // widget-level indicatorColor is ignored when the theme defines
+              // an indicator (#2493).
               tabs: [
                 Tab(icon: const Icon(Icons.book), text: l10n.lessonsTab),
                 Tab(icon: const Icon(Icons.play_arrow), text: l10n.practiceTab),
@@ -224,18 +264,22 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
                   ),
                   SubjectTopicsTab(subjectId: widget.subject.id),
                   _SubjectSourcesTab(
+                    key: ValueKey(_sourcesRevision),
                     subjectId: widget.subject.id,
-                    subjectName: widget.subject.name,
+                    subjectName: _subject.name,
                     sourceRepository: widget.sourceRepository,
+                    onUpload: _openUpload,
                   ),
                   SubjectHistoryTab(
                     subjectId: widget.subject.id,
                     onSessionTap: (session) => _showSessionDetails(session),
                     sessionRepository: widget.sessionRepository,
+                    fixedStudentId: widget.fixedStudentId,
                   ),
                   SubjectStatsTab(
                     subjectId: widget.subject.id,
                     sessionRepository: widget.sessionRepository,
+                    fixedStudentId: widget.fixedStudentId,
                   ),
                 ],
               ),
@@ -262,79 +306,120 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     final l10n = AppLocalizations.of(context)!;
     showModalBottomSheet(
       context: context,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Semantics(
-              label: l10n.editSubject,
-              child: ListTile(
-                leading: const Icon(Icons.edit),
-                title: Text(l10n.editSubject),
-                onTap: () {
-                  Navigator.pop(context);
-                  _editSubject();
-                },
-              ),
-            ),
-            Semantics(
-              label: l10n.uploadContent,
-              child: ListTile(
-                leading: const Icon(Icons.cloud_upload),
-                title: Text(l10n.uploadContent),
-                onTap: () {
-                  Navigator.pop(context);
-                  Navigator.pushNamed(
-                    context,
-                    AppRoutes.upload,
-                    arguments: widget.subject.id,
-                  );
-                },
-              ),
-            ),
-            if (_sourceCount > 0)
+      // StatefulBuilder so the source entry can switch between the count,
+      // the failure/retry row and nothing when a retry finishes (#2246).
+      builder: (context) => StatefulBuilder(
+        builder: (context, setSheetState) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
               Semantics(
-                label: l10n.viewSources,
+                label: l10n.editSubject,
                 child: ListTile(
-                  leading: const Icon(Icons.source),
-                  title: Text(l10n.sourcesCountLabel(_sourceCount)),
+                  leading: const Icon(Icons.edit),
+                  title: Text(l10n.editSubject),
                   onTap: () {
                     Navigator.pop(context);
-                    _tabController.animateTo(3);
+                    _editSubject();
                   },
                 ),
               ),
-            Semantics(
-              label: l10n.dashboard,
-              child: ListTile(
-                leading: const Icon(Icons.dashboard),
-                title: Text(l10n.dashboard),
-                onTap: () {
-                  Navigator.pop(context);
-                  Navigator.pushNamed(
-                    context,
-                    AppRoutes.dashboard,
-                    arguments: DashboardArgs(
-                      studentId: ref.read(studentIdServiceProvider).getStudentId().data ?? '',
+              Semantics(
+                label: l10n.uploadContent,
+                child: ListTile(
+                  leading: const Icon(Icons.cloud_upload),
+                  title: Text(l10n.uploadContent),
+                  onTap: () {
+                    Navigator.pop(context);
+                    _openUpload();
+                  },
+                ),
+              ),
+              if (_sourceCount > 0)
+                Semantics(
+                  label: l10n.viewSources,
+                  child: ListTile(
+                    leading: const Icon(Icons.source),
+                    title: Text(l10n.sourcesCountLabel(_sourceCount)),
+                    onTap: () {
+                      Navigator.pop(context);
+                      _tabController.animateTo(3);
+                    },
+                  ),
+                )
+              else if (_sourceCountLoadFailed)
+                // A failed read must not look like "no sources": keep the
+                // entry visible, say the count is unavailable and offer a
+                // retry that refreshes this sheet in place (#2246).
+                Semantics(
+                  label: l10n.sources,
+                  child: ListTile(
+                    leading: Icon(
+                      Icons.error_outline,
+                      color: Theme.of(context).colorScheme.error,
                     ),
-                  );
-                },
+                    title: Text(l10n.sources),
+                    subtitle: Text(l10n.somethingWentWrong),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.refresh),
+                      tooltip: l10n.retry,
+                      onPressed: () async {
+                        await _loadSourceCount();
+                        if (context.mounted) setSheetState(() {});
+                      },
+                    ),
+                    onTap: () async {
+                      await _loadSourceCount();
+                      if (context.mounted) setSheetState(() {});
+                    },
+                  ),
+                ),
+              Semantics(
+                label: l10n.dashboard,
+                child: ListTile(
+                  leading: const Icon(Icons.dashboard),
+                  title: Text(l10n.dashboard),
+                  onTap: () {
+                    Navigator.pop(context);
+                    _openDashboard();
+                  },
+                ),
               ),
-            ),
-            Semantics(
-              label: l10n.deleteSubject,
-              child: ListTile(
-                leading: Icon(Icons.delete, color: Theme.of(context).colorScheme.error),
-                title: Text(l10n.deleteSubject, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-                onTap: () {
-                  Navigator.pop(context);
-                  _confirmDelete();
-                },
+              Semantics(
+                label: l10n.deleteSubject,
+                child: ListTile(
+                  leading: Icon(Icons.delete, color: Theme.of(context).colorScheme.error),
+                  title: Text(l10n.deleteSubject, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                  onTap: () {
+                    Navigator.pop(context);
+                    _confirmDelete();
+                  },
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
+    );
+  }
+
+  // A failed student-id read used to become an empty string and still open
+  // the dashboard: report the failure instead of navigating with '' (#2247).
+  void _openDashboard() {
+    final studentIdResult = ref.read(studentIdServiceProvider).getStudentId();
+    final studentId = studentIdResult.data ?? '';
+    if (studentIdResult.isFailure || studentId.isEmpty) {
+      _logger.w('Failed to read student id for dashboard: ${studentIdResult.error}');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+      );
+      return;
+    }
+    Navigator.pushNamed(
+      context,
+      AppRoutes.dashboard,
+      arguments: DashboardArgs(studentId: studentId),
     );
   }
 
@@ -343,13 +428,48 @@ class _SubjectDetailScreenState extends ConsumerState<SubjectDetailScreen> with 
     try {
       final repo = await ref.read(subjectsRepositoryProvider.future);
       final subjectResult = await repo.get(widget.subject.id);
+      if (subjectResult.isFailure) {
+        _logger.w('Failed to load subject for edit: ${subjectResult.error}');
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+        );
+        return;
+      }
       final subject = subjectResult.data;
-      if (subject == null || !mounted) return;
-      Navigator.pushNamed(
+      if (!mounted) return;
+      if (subject == null) {
+        // The subject was deleted underneath this screen: the entry would
+        // otherwise appear dead with no feedback (#2248).
+        _logger.w('Subject ${widget.subject.id} no longer exists for edit');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.somethingWentWrong)),
+        );
+        return;
+      }
+      // Not pushNamed<bool>: the app router builds untyped routes, and
+      // requesting a typed route would throw on the result cast.
+      final edited = await Navigator.pushNamed(
         context,
         AppRoutes.subjectSelection,
         arguments: subject,
       );
+      if (edited != true || !mounted) return;
+      // Subject is immutable and the form saved a new instance: re-read it
+      // so the header shows the renamed subject instead of the stale one.
+      final refreshedResult = await repo.get(widget.subject.id);
+      if (refreshedResult.isFailure) {
+        _logger.w(
+            'Failed to reload subject after edit: ${refreshedResult.error}');
+      } else {
+        final refreshed = refreshedResult.data;
+        if (refreshed != null && mounted) {
+          setState(() => _subject = refreshed);
+        }
+      }
+      // The list screen keeps the repository future it built with; drop it
+      // so the next build re-reads the renamed subject.
+      ref.invalidate(subjectsRepositoryProvider);
     } catch (e) {
       _logger.w('Failed to edit subject: $e');
     }
@@ -457,10 +577,15 @@ class _SubjectSourcesTab extends ConsumerStatefulWidget {
   final String subjectId;
   final String subjectName;
   final SourceRepository? sourceRepository;
+  // Owned by the parent: pushes the upload route, then refreshes the source
+  // count and recreates this tab so the new sources appear (#513).
+  final Future<void> Function() onUpload;
 
   const _SubjectSourcesTab({
+    super.key,
     required this.subjectId,
     required this.subjectName,
+    required this.onUpload,
     this.sourceRepository,
   });
 
@@ -553,7 +678,7 @@ class _SubjectSourcesTabState extends ConsumerState<_SubjectSourcesTab> {
         title: l10n.noSourcesForSubject,
         actionIcon: Icons.cloud_upload,
         actionLabel: l10n.uploadMaterials,
-        onAction: () => Navigator.pushNamed(context, AppRoutes.upload, arguments: widget.subjectId),
+        onAction: () => widget.onUpload(),
       );
     }
 

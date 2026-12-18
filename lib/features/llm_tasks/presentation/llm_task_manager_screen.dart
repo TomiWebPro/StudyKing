@@ -71,10 +71,14 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
               SnackBar(
                 content: Text(l10n.aiTaskFailedNotification(task.feature)),
                 duration: Timeouts.animationMedium,
-                action: SnackBarAction(
-                  label: l10n.retry,
-                  onPressed: () => taskService.retryTask(task.id),
-                ),
+                // No retry handler registered means a retry could not re-run
+                // the work, so the action is hidden (#2127).
+                action: taskService.canRetry
+                    ? SnackBarAction(
+                        label: l10n.retry,
+                        onPressed: () => taskService.retryTask(task.id),
+                      )
+                    : null,
               ),
             );
           });
@@ -83,10 +87,12 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
             SnackBar(
               content: Text(l10n.aiTaskFailedNotification(task.feature)),
               duration: Timeouts.animationMedium,
-              action: SnackBarAction(
-                label: l10n.retry,
-                onPressed: () => taskService.retryTask(task.id),
-              ),
+              action: taskService.canRetry
+                  ? SnackBarAction(
+                      label: l10n.retry,
+                      onPressed: () => taskService.retryTask(task.id),
+                    )
+                  : null,
             ),
           );
         }
@@ -110,6 +116,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
     // pausing.
     final prepQueue = ref.watch(prepQueueServiceProvider);
     final queuedPrep = prepQueue.queuedTasks;
+    final filteredTasks = _filteredTasks(tasks);
     // Phone widths (#895): two fixed 140dp filters plus the active chip
     // overflow the non-wrapping AppBar actions Row at 320-360dp, squeezing
     // the title to zero and pushing controls off-screen. Below 600dp the
@@ -160,21 +167,37 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                 ],
               ),
             )
-          : Column(
-              children: [
+          // #2002: headers + task list share one scroll view so the
+          // queued-prep section (up to 50 waiting jobs), the budget bars
+          // and the token meter can never overflow the fixed-height
+          // Expanded on phone sizes — everything scrolls as slivers.
+          : CustomScrollView(
+              slivers: [
                 if (queuedPrep.isNotEmpty)
-                  _buildQueuedPrepSection(context, l10n, prepQueue, queuedPrep),
-                if (queuedPrep.isNotEmpty) const Divider(height: 1),
-                _buildPrepBudgetBars(context, l10n, budgetService),
-                const Divider(height: 1),
-                if (hasTokenData) _buildTokenUsageMeter(context, tasks, l10n, budgetService, taskService),
-                if (hasTokenData) const Divider(height: 1),
-                Expanded(
-                  child: ListView.builder(
-                    padding: ResponsiveUtils.listPadding(context),
-                    itemCount: _filteredTasks(tasks).length,
+                  SliverToBoxAdapter(
+                    child: _buildQueuedPrepSection(
+                        context, l10n, prepQueue, queuedPrep),
+                  ),
+                if (queuedPrep.isNotEmpty)
+                  const SliverToBoxAdapter(child: Divider(height: 1)),
+                SliverToBoxAdapter(
+                  child: _buildPrepBudgetBars(context, l10n, budgetService),
+                ),
+                const SliverToBoxAdapter(child: Divider(height: 1)),
+                if (hasTokenData)
+                  SliverToBoxAdapter(
+                    child: _buildTokenUsageMeter(
+                        context, tasks, l10n, budgetService, taskService),
+                  ),
+                if (hasTokenData)
+                  const SliverToBoxAdapter(child: Divider(height: 1)),
+                SliverPadding(
+                  padding: ResponsiveUtils.listPadding(context),
+                  sliver: SliverList.builder(
+                    itemCount: filteredTasks.length,
                     itemBuilder: (context, index) {
-                      final task = _filteredTasks(tasks)[_filteredTasks(tasks).length - 1 - index];
+                      final task =
+                          filteredTasks[filteredTasks.length - 1 - index];
                       return _buildTaskCard(context, task, l10n, taskManager);
                     },
                   ),
@@ -601,7 +624,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                       label: Text(l10n.prepTryNow),
                     ),
                   TextButton.icon(
-                    onPressed: () => queue.cancel(task.id),
+                    onPressed: () => queue.cancel(task),
                     icon: const Icon(Icons.close, size: 18),
                     label: Text(l10n.cancelTask),
                     style: TextButton.styleFrom(foregroundColor: cs.error),
@@ -924,7 +947,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                   ),
                 ),
               ),
-            if (task.status == LlmTaskStatus.failed)
+            if (task.status == LlmTaskStatus.failed && taskManager.canRetry)
               Align(
                 alignment: AlignmentDirectional.centerEnd,
                 child: TextButton.icon(

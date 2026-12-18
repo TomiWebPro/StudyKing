@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/session_model.dart';
-import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
@@ -13,6 +17,7 @@ import 'package:studyking/features/planner/presentation/widgets/study_plan_tab.d
 import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
+import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../helpers/locale_switch_harness.dart';
 
@@ -53,14 +58,42 @@ class _FakePlannerService extends PlannerService {
   Future<Result<List<PlanAdherenceModel>>> getAdherenceRecords() async {
     return Result.success([]);
   }
+
+  @override
+  Future<Result<PersonalLearningPlan?>> generatePlan({
+    required String course,
+    required int daysValue,
+    required int hoursValue,
+    String? name,
+  }) async {
+    return Result.success(null);
+  }
 }
 
-Widget buildApp(Widget widget, {SubjectRepository? subjects}) {
+class _ControlledTopicRepository extends TopicRepository {
+  final Completer<Result<List<Topic>>> topicsResult =
+      Completer<Result<List<Topic>>>();
+
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<Topic>>> getBySubject(String subjectId) {
+    return topicsResult.future;
+  }
+}
+
+Widget buildApp(
+  Widget widget, {
+  SubjectRepository? subjects,
+  TopicRepository? topics,
+}) {
   return ProviderScope(
     overrides: [
       plannerServiceProvider.overrideWithValue(_FakePlannerService()),
       if (subjects != null)
         subjectRepositoryProvider.overrideWithValue(subjects),
+      if (topics != null) topicRepositoryProvider.overrideWithValue(topics),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -173,6 +206,55 @@ void main() {
 
     testWidgets('renders without error', (tester) async {
       await tester.pumpWidget(buildApp(const StudyPlanTab()));
+
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('StudyPlanTab - disposal during generation', () {
+    testWidgets('does not use ref after the tab is disposed', (tester) async {
+      final topics = _ControlledTopicRepository();
+      var showTab = true;
+      late StateSetter setHarnessState;
+      await tester.pumpWidget(
+        buildApp(
+          StatefulBuilder(
+            builder: (context, setState) {
+              setHarnessState = setState;
+              return showTab ? const StudyPlanTab() : const SizedBox.shrink();
+            },
+          ),
+          subjects: _SubjectList(),
+          topics: topics,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final numberFields = find.byWidgetPredicate(
+        (w) => w is TextField && w.keyboardType == TextInputType.number,
+      );
+      await tester.enterText(numberFields.at(0), '30');
+      await tester.enterText(numberFields.at(1), '2');
+      await tester.ensureVisible(find.text('Generate Plan'));
+      await tester.tap(find.text('Generate Plan'));
+      await tester.pump();
+
+      // The topic lookup is still pending: switch away, disposing the tab.
+      setHarnessState(() => showTab = false);
+      await tester.pump();
+
+      topics.topicsResult.complete(
+        Result.success([
+          Topic(
+            id: 't1',
+            subjectId: 's',
+            title: 'Linear equations',
+            description: '',
+            syllabusText: '',
+          ),
+        ]),
+      );
+      await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
     });

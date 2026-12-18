@@ -25,12 +25,18 @@ import 'package:studyking/features/questions/providers/question_providers.dart'
     show questionRepositoryProvider;
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/providers/session_providers.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/subjects/providers/topic_repository_provider.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 import '../../../../helpers/navigator_observer_helper.dart';
+
+class _FakeSettingsRepository extends SettingsRepository {
+  @override
+  Future<Result<SettingsBox>> getSettings() async => Result.success(SettingsBox());
+}
 
 class _FakeTopicRepository extends TopicRepository {
   @override
@@ -164,7 +170,7 @@ Widget _buildTestApp(
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith(
-        (ref) => SettingsController(SettingsRepository()),
+        (ref) => SettingsController(_FakeSettingsRepository()),
       ),
       dashboardInitProvider.overrideWith((ref) => Future.value()),
       sessionRepositoryProvider.overrideWithValue(_FakeSessionRepo()),
@@ -221,7 +227,7 @@ Widget _buildTestAppWithRoutes(
   return ProviderScope(
     overrides: [
       settingsProvider.overrideWith(
-        (ref) => SettingsController(SettingsRepository()),
+        (ref) => SettingsController(_FakeSettingsRepository()),
       ),
       dashboardInitProvider.overrideWith((ref) => Future.value()),
       sessionRepositoryProvider.overrideWithValue(_FakeSessionRepo()),
@@ -542,7 +548,7 @@ void main() {
         ProviderScope(
           overrides: [
             settingsProvider.overrideWith(
-              (ref) => SettingsController(SettingsRepository()),
+              (ref) => SettingsController(_FakeSettingsRepository()),
             ),
             sessionRepositoryProvider.overrideWithValue(_FakeSessionRepo()),
             dashboardInstrumentationServiceProvider.overrideWithValue(
@@ -580,7 +586,7 @@ void main() {
         ProviderScope(
           overrides: [
             settingsProvider.overrideWith(
-              (ref) => SettingsController(SettingsRepository()),
+              (ref) => SettingsController(_FakeSettingsRepository()),
             ),
             sessionRepositoryProvider.overrideWithValue(_FakeSessionRepo()),
             dashboardInitProvider.overrideWith(
