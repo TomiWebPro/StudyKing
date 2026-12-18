@@ -319,6 +319,30 @@ void main() {
         expect(stats.data!['accuracy'], equals(50));
       });
 
+      test('exposes unrounded accuracy for threshold checks (#1264)', () async {
+        final now = DateTime.now();
+        // 179/200 = 89.5%: rounds to 90 for display but is below the 90%
+        // badge threshold.
+        mockRepo.setAttempts([
+          for (var i = 0; i < 200; i++)
+            StudentAttempt(
+              id: 'a$i',
+              studentId: 'student1',
+              questionId: 'q$i',
+              isCorrect: i < 179,
+              timeSpentMs: 1000,
+              timestamp: now,
+              subjectId: 'math',
+            ),
+        ]);
+
+        final stats = await tracker.getOverallStats('student1');
+
+        expect(stats.data!['accuracy'], equals(90));
+        expect(stats.data!['accuracyExact'], closeTo(89.5, 0.0001));
+        expect(stats.data!['accuracyExact'], lessThan(90));
+      });
+
       test('calculates average time per question', () async {
         final now = DateTime.now();
         mockRepo.setAttempts([

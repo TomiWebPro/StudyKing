@@ -656,9 +656,19 @@ class PlannerService {
           studentId: studentId,
           l10n: l10n,
         );
-        if (result.isSuccess) {
-          syllabusTopicIds = result.data!.map((n) => n.topic.id).toList();
+        if (result.isFailure) {
+          // Without a resolved syllabus every milestone would be saved with
+          // `topicsCovered: []`, so it could never be completed by
+          // linkDailyPlanToRoadmap while the UI still reports success (#1262).
+          _logger.w(
+            'createRoadmap: syllabus resolution failed for subject '
+            '$subjectId: ${result.error}',
+          );
+          return Result.failure(
+            result.error ?? 'Failed to resolve syllabus for subject $subjectId',
+          );
         }
+        syllabusTopicIds = result.data!.map((n) => n.topic.id).toList();
       }
 
       for (var i = 0; i < numMilestones; i++) {

@@ -121,6 +121,9 @@ class StudyProgressTracker {
         'totalAttempts': totalAttempts,
         'correctAttempts': correctAttempts,
         'accuracy': (accuracy * 100).round(),
+        // Unrounded twin of `accuracy` for threshold checks: rounding first
+        // let a true 89.5% satisfy the gold badge's `>= 90` (#1264).
+        'accuracyExact': accuracy * 100,
         'avgTimePerQuestion': (avgTimePerQuestion / msPerSecond).round(),
         'totalStudyTimeHours': totalStudyTimeMs / 3600000,
         // Week-scoped twins of `accuracy`/`totalStudyTimeHours`: the digest
