@@ -1,6 +1,7 @@
 // ignore_for_file: discarded_futures, unawaited_futures
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
@@ -1046,7 +1047,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             final providerChanged = value != _selectedBackupProvider;
 
             if (providerChanged && _backupModelController.text.isNotEmpty) {
-              showDialog(
+              unawaited(showDialog(
                 context: context,
                 builder: (ctx) => AlertDialog(
                   title: Text(l10n.providerChangedTitle),
@@ -1058,7 +1059,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
                     ),
                   ],
                 ),
-              );
+              ));
             }
 
             setState(() {
