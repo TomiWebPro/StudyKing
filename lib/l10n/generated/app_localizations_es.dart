@@ -6232,7 +6232,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String lessonBuildPrompt(String topicTitle, String localeName) {
-    return 'Genera un plan de lección estructurado para el tema: \"$topicTitle\". Incluye diapositivas (conceptos clave), ejemplos, ejercicios y un resumen. Responde en $localeName. Formatea tu respuesta como un arreglo JSON de bloques, cada uno con campos \"type\" (slide, text, example, exercise, quiz, summary) y \"content\".';
+    return 'Genera un plan de lección estructurado para el tema: \"$topicTitle\". Incluye diapositivas (conceptos clave), ejemplos, ejercicios y un resumen. Responde en $localeName. Formatea tu respuesta como un arreglo JSON de bloques, cada uno con campos \"type\" (slide, text, example, exercise, quiz, summary) y \"content\". Para los bloques de quiz incluye también \"answerKey\" (la respuesta correcta; usa \"||\" entre alternativas) y \"options\" (un arreglo JSON de etiquetas de opción; omítelo o usa un arreglo vacío para preguntas abiertas).';
   }
 
   @override

@@ -195,7 +195,8 @@ class _LessonBlockCardState extends State<LessonBlockCard>
     );
   }
 
-  /// Minimum number of consecutive `- ` lines before they are treated as a
+  /// Minimum number of consecutive `- ` lines before a legacy block (one
+  /// persisted before [LessonBlock.options] existed) is treated as a
   /// multiple-choice options section.
   static const int _minOptionLines = 2;
 
@@ -207,29 +208,39 @@ class _LessonBlockCardState extends State<LessonBlockCard>
 
   /// Splits quiz content into the question to display and its options.
   ///
-  /// Option mode requires a run of at least [_minOptionLines] consecutive
-  /// option lines; a lone dash line stays in the question. Previously any
-  /// dash line flipped the quiz into option mode and was stripped from the
-  /// question, eating math like `-2x + 6 = 0` (#2240).
+  /// [LessonBlock.options] is the contract: when the producer provided it
+  /// (even as an empty list) it is authoritative, and dash lines in the
+  /// content are ordinary question text. The dash heuristic below only runs
+  /// for legacy blocks persisted without the field, where option mode still
+  /// requires a run of at least [_minOptionLines] option lines; a lone dash
+  /// line stays in the question. Previously any dash line flipped the quiz
+  /// into option mode and was stripped from the question, eating math like
+  /// `-2x + 6 = 0` (#2240).
   ///
-  /// The legacy `?` marker line is dropped. Legacy `answer:` prose is left
-  /// untouched: it is content, never a grading key (#2347).
+  /// The legacy `?` marker line is always dropped. Legacy `answer:` prose is
+  /// left untouched: it is content, never a grading key (#2347).
   ({String question, List<String> options}) _parseQuizContent() {
+    final structuredOptions = widget.block.options;
     final lines = widget.block.content.split('\n');
     final questionLines = <String>[];
-    final options = <String>[];
+    final legacyOptions = <String>[];
 
     var i = 0;
     while (i < lines.length) {
       final trimmed = lines[i].trim();
-      if (_isOptionLine(trimmed)) {
+      if (trimmed == '?') {
+        // Legacy multiple-choice marker line; never rendered.
+        i++;
+        continue;
+      }
+      if (structuredOptions == null && _isOptionLine(trimmed)) {
         var end = i;
         while (end < lines.length && _isOptionLine(lines[end].trim())) {
           end++;
         }
         if (end - i >= _minOptionLines) {
           for (var j = i; j < end; j++) {
-            options.add(lines[j].trim().substring(2).trim());
+            legacyOptions.add(lines[j].trim().substring(2).trim());
           }
         } else {
           questionLines.addAll(lines.sublist(i, end));
@@ -237,15 +248,13 @@ class _LessonBlockCardState extends State<LessonBlockCard>
         i = end;
         continue;
       }
-      if (trimmed == '?') {
-        // Legacy multiple-choice marker line; never rendered.
-        i++;
-        continue;
-      }
       questionLines.add(lines[i]);
       i++;
     }
-    return (question: questionLines.join('\n').trim(), options: options);
+    return (
+      question: questionLines.join('\n').trim(),
+      options: structuredOptions ?? legacyOptions,
+    );
   }
 
   /// First expected answer from the structured [LessonBlock.answerKey], for
@@ -410,7 +419,14 @@ class _LessonBlockCardState extends State<LessonBlockCard>
       _quizSubmitted = true;
       _quizVerdict = verdict;
     });
-    widget.onAnswered?.call(widget.block, correct);
+    widget.onAnswered?.call(
+      widget.block,
+      switch (verdict) {
+        _QuizVerdict.correct => true,
+        _QuizVerdict.incorrect => false,
+        _QuizVerdict.manualReview => null,
+      },
+    );
   }
 
   Widget _buildExerciseCard(BuildContext context) {
@@ -490,16 +506,12 @@ class _LessonBlockCardState extends State<LessonBlockCard>
   }
 
   void _submitExercise() {
-    // Exercises are graded against the same answer sources as quizzes
-    // (`answerKey`, else a declared `answer:` segment). Without either the
-    // answer is ungraded: it is still reported as an attempt, with a null
-    // correctness, so it never counts as wrong.
-    final keyed = widget.block.answerKey.trim();
-    final source = keyed.isNotEmpty
-        ? keyed
-        : (_declaredAnswerPattern.firstMatch(widget.block.content)?.group(1) ??
-            '');
-    final keys = source
+    // Exercises are graded against the structured `answerKey` only. Prose in
+    // the content (e.g. a declared `answer:` segment) is display content and
+    // never a grading key (#2347). Without a key the answer is ungraded: it
+    // is still reported as an attempt, with a null correctness, so it never
+    // counts as wrong.
+    final keys = widget.block.answerKey
         .split('||')
         .map((k) => k.normalized)
         .where((k) => k.isNotEmpty);

@@ -20,6 +20,7 @@ void main() {
     LessonBlockType type = LessonBlockType.text,
     String content = 'Sample lesson content',
     String answerKey = '',
+    List<String>? options,
   }) {
     return LessonBlock(
       id: 'block-1',
@@ -28,6 +29,7 @@ void main() {
       type: type,
       content: content,
       answerKey: answerKey,
+      options: options,
     );
   }
 
@@ -510,14 +512,89 @@ void main() {
       expect(find.textContaining('- only candidate'), findsOneWidget);
     });
 
-    testWidgets('two consecutive dash lines are still treated as options',
+    testWidgets('renders a one-option quiz from the model as a choice',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(block: block(
+          type: LessonBlockType.quiz,
+          content: 'Pick one?',
+          options: const ['Only choice'],
+        )),
+      ));
+
+      expect(find.byType(ChoiceChip), findsOneWidget);
+      expect(find.text('Only choice'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+    });
+
+    testWidgets('structured options keep dash bullet lines in the question',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(block: block(
+          type: LessonBlockType.quiz,
+          content: 'Explain this list:\n- first point\n- second point',
+          options: const [],
+        )),
+      ));
+
+      expect(find.byType(ChoiceChip), findsNothing);
+      expect(find.byType(TextField), findsOneWidget);
+      expect(find.textContaining('- first point'), findsOneWidget);
+      expect(find.textContaining('- second point'), findsOneWidget);
+    });
+
+    testWidgets('model options are authoritative over dash lines in content',
         (tester) async {
       await tester.pumpWidget(buildApp(
         LessonBlockCard(block: block(
           type: LessonBlockType.quiz,
           content: 'Pick one?\n- A\n- B',
+          options: const ['X', 'Y'],
         )),
       ));
+
+      expect(find.byType(ChoiceChip), findsNWidgets(2));
+      expect(find.text('X'), findsOneWidget);
+      expect(find.text('Y'), findsOneWidget);
+      expect(find.text('A'), findsNothing);
+      expect(find.text('B'), findsNothing);
+      // Bullet lines are question content once options are structured.
+      expect(find.textContaining('- A'), findsOneWidget);
+      expect(find.textContaining('- B'), findsOneWidget);
+    });
+
+    testWidgets('selecting the correct structured option grades as correct',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        LessonBlockCard(block: block(
+          type: LessonBlockType.quiz,
+          content: 'What is 2+2?',
+          answerKey: '4',
+          options: const ['3', '4', '5'],
+        )),
+      ));
+
+      await tester.tap(find.text('4'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Submit Answer'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Correct'), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+    });
+
+    testWidgets('legacy block persisted without options still uses the dash fallback',
+        (tester) async {
+      final legacy = LessonBlock.fromJson({
+        'id': 'legacy-1',
+        'subjectId': 's1',
+        'lessonId': 'l1',
+        'type': LessonBlockType.quiz.index,
+        'content': 'Pick one?\n- A\n- B',
+      });
+      expect(legacy.options, isNull);
+
+      await tester.pumpWidget(buildApp(LessonBlockCard(block: legacy)));
 
       expect(find.byType(ChoiceChip), findsNWidgets(2));
       expect(find.byType(TextField), findsNothing);
