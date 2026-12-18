@@ -1,6 +1,7 @@
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
@@ -64,9 +65,26 @@ class RevisitSourcesTool extends AgentTool {
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
-    final limit = AgentTool.intArg(args, 'limit') ?? 10;
-    final offset = AgentTool.intArg(args, 'offset') ?? 0;
-    final subjectId = (args['subjectId'] as String?)?.trim() ?? '';
+    // LLM-emitted numbers are untrusted (#2023/#2057): a negative
+    // limit/offset makes skip/take throw RangeError, limit 0 yields an
+    // empty page with hasMore:true, and a huge limit dumps everything
+    // into the prompt. Clamp with the shared bounded cap used by the
+    // other tools (limit 1..50, offset 0..10000).
+    final limit = AgentTool.boundedIntArg(
+      args,
+      'limit',
+      fallback: 10,
+      min: 1,
+      max: 50,
+    );
+    final offset = AgentTool.boundedIntArg(
+      args,
+      'offset',
+      fallback: 0,
+      min: 0,
+      max: 10000,
+    );
+    final subjectId = (args['subjectId'] as String?)?.normalized ?? '';
 
     final studentId = _studentIdService.getStudentId().data ?? '';
     if (studentId.isEmpty) {
@@ -118,15 +136,25 @@ class RevisitSourcesTool extends AgentTool {
     };
   }
 
-  Map<String, dynamic> _sourceEntry(Source source) => {
-        'id': source.id,
-        'title': source.title,
-        'type': source.type.name,
-        'status': source.processingStatus,
-        'subjects': source.subjectId,
-        'topicId': source.topicId,
-        'chunkCount': SourceChunk.parse(source.chunks).length,
-        if (source.createdAt != null)
-          'createdAt': source.createdAt!.toIso8601String(),
-      };
+  Map<String, dynamic> _sourceEntry(Source source) {
+    final parsed = SourceChunk.parse(source.chunks);
+    if (parsed.hasCorruption) {
+      _logger.w(
+        'Source ${source.id}: ${parsed.corruptCount} unreadable chunk entries',
+        parsed.firstError,
+      );
+    }
+    return {
+      'id': source.id,
+      'title': source.title,
+      'type': source.type.name,
+      'status': source.processingStatus,
+      'subjects': source.subjectId,
+      'topicId': source.topicId,
+      'chunkCount': parsed.chunks.length,
+      if (parsed.hasCorruption) 'unreadableChunkCount': parsed.corruptCount,
+      if (source.createdAt != null)
+        'createdAt': source.createdAt!.toIso8601String(),
+    };
+  }
 }
