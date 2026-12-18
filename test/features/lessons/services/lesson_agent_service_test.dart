@@ -594,6 +594,68 @@ void main() {
         expect(lesson, isNotNull);
         expect(lesson!.blocks.single.content, contains('structured'));
       });
+
+      test('quiz options array and answerKey are parsed into the block',
+          () async {
+        fakeLlm.setResult(Result.success(jsonEncode([
+          {
+            'type': 'quiz',
+            'content': 'Pick one?',
+            'order': 0,
+            'options': ['A', 'B'],
+            'answerKey': 'A',
+          },
+        ])));
+
+        final lesson = (await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Coercion',
+          localeName: 'en',
+        )).data;
+
+        expect(lesson, isNotNull);
+        expect(lesson!.blocks.single.options, ['A', 'B']);
+        expect(lesson.blocks.single.answerKey, 'A');
+      });
+
+      test('missing options field yields an empty list, not null', () async {
+        fakeLlm.setResult(Result.success(jsonEncode([
+          {'type': 'quiz', 'content': 'Open question?', 'order': 0},
+        ])));
+
+        final lesson = (await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Coercion',
+          localeName: 'en',
+        )).data;
+
+        expect(lesson, isNotNull);
+        expect(lesson!.blocks.single.options, isNotNull);
+        expect(lesson.blocks.single.options, isEmpty);
+      });
+
+      test('single string option is coerced to a one-item list', () async {
+        fakeLlm.setResult(Result.success(jsonEncode([
+          {
+            'type': 'quiz',
+            'content': 'Pick one?',
+            'order': 0,
+            'options': 'Only choice',
+          },
+        ])));
+
+        final lesson = (await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Coercion',
+          localeName: 'en',
+        )).data;
+
+        expect(lesson, isNotNull);
+        expect(lesson!.blocks.single.options, ['Only choice']);
+      });
     });
 
     group('_parseBlocksFromText markers', () {

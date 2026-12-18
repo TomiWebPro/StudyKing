@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 
 import 'package:fake_async/fake_async.dart';
@@ -6,6 +7,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/services/notification_service.dart';
+import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/sessions/services/study_timer_service.dart';
 
@@ -91,12 +93,23 @@ class FakeSessionRepository extends SessionRepository {
 class TestableStudyTimerService extends StudyTimerService {
   int _dailyCapMinutes = 0;
 
-  TestableStudyTimerService({required super.repository});
+  TestableStudyTimerService({required super.repository, super.studentIdService});
 
   void setDailyCapMinutes(int value) => _dailyCapMinutes = value;
 
   @override
   Future<Result<int>> getDailyCapMinutes() async => Result.success(_dailyCapMinutes);
+}
+
+/// Counts activity refreshes so completion tests can assert the
+/// lastActivityAt heartbeat without touching Hive.
+class _CountingStudentIdService extends StudentIdService {
+  int updateLastActivityCalls = 0;
+
+  @override
+  Future<void> updateLastActivity() async {
+    updateLastActivityCalls++;
+  }
 }
 
 /// A point in time [ago] before now, clamped to the current calendar
@@ -329,6 +342,19 @@ void main() {
         expect(service.elapsedMs, 0);
         expect(service.isPaused, isFalse);
       });
+
+      test('refreshes lastActivityAt when a session completes', () async {
+        final studentIdService = _CountingStudentIdService();
+        final svc = TestableStudyTimerService(
+          repository: repository,
+          studentIdService: studentIdService,
+        );
+        addTearDown(svc.dispose);
+        await svc.startSession(plannedDurationMinutes: 25);
+        final result = await svc.completeSession();
+        expect(result.isSuccess, isTrue);
+        expect(studentIdService.updateLastActivityCalls, 1);
+      });
       test('shows the session-complete notification with the elapsed minutes',
           () async {
         final fakeNotifications = _FakeNotificationService();
@@ -442,7 +468,7 @@ void main() {
         final clock = _FakeClock(DateTime(2026, 1, 1, 10, 0, 0));
         final svc = StudyTimerService(repository: repository, clock: clock);
         fakeAsync((async) {
-          svc.startSession(plannedDurationMinutes: 25);
+          unawaited(svc.startSession(plannedDurationMinutes: 25));
           async.flushMicrotasks();
           expect(svc.hasActiveSession, isTrue);
 
@@ -465,7 +491,7 @@ void main() {
           async.elapse(const Duration(seconds: 1));
           expect(svc.elapsedMs, 62000);
 
-          svc.dispose();
+          unawaited(svc.dispose());
         });
       });
     });
@@ -1256,9 +1282,9 @@ void main() {
           failingSaveService.addOnTick(ticks.add);
 
           Result<Session>? result;
-          failingSaveService
+          unawaited(failingSaveService
               .startSession(plannedDurationMinutes: 25)
-              .then((r) => result = r);
+              .then((r) => result = r));
           async.flushMicrotasks();
 
           expect(result!.isFailure, isTrue);
@@ -1490,7 +1516,7 @@ void main() {
         fakeAsync((async) {
           final repo = _SaveFailingRepository();
           final svc = StudyTimerService(repository: repo);
-          svc.startSession(plannedDurationMinutes: 1);
+          unawaited(svc.startSession(plannedDurationMinutes: 1));
           async.flushMicrotasks();
           expect(svc.hasActiveSession, isTrue);
           repo.failOnSave = true;

@@ -15,7 +15,10 @@ import 'package:studyking/core/data/models/mastery_improvement_metric_model.dart
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/llm_agent/agent_memory.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_improvement_adapter.dart';
+import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
 import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.dart';
 import 'package:studyking/features/focus_mode/data/models/focus_session_model.dart';
 import 'package:studyking/features/focus_mode/data/repositories/focus_session_repository.dart';
@@ -410,15 +413,36 @@ void main() {
           share: () async {
             shared = true;
             presentDuringShare = await file.exists();
+            return Result.success(ShareOutcome.shared);
           },
         );
 
         expect(result.isSuccess, isTrue);
+        expect(result.data, ShareOutcome.shared);
         expect(shared, isTrue);
         expect(presentDuringShare, isTrue);
         expect(await file.exists(), isFalse,
             reason: 'no backup archive may remain in the temp directory '
                 'after a successful share');
+      });
+
+      test('reports a dismissed share sheet as dismissed (#1334)', () async {
+        final exported = await service.exportAllData(boxData: {
+          'attempts': [
+            {'id': 'a1'},
+          ],
+        });
+        final file = File(exported.data!);
+
+        final result = await service.shareBackupFileAndCleanup(
+          filePath: file.path,
+          share: () async => Result.success(ShareOutcome.dismissed),
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ShareOutcome.dismissed);
+        // The user chose not to share; the temp copy is still cleaned up.
+        expect(await file.exists(), isFalse);
       });
 
       test('keeps the temp backup file when the share fails', () async {
@@ -433,7 +457,7 @@ void main() {
 
         final result = await service.shareBackupFileAndCleanup(
           filePath: file.path,
-          share: () async => throw StateError('share unavailable'),
+          share: () async => Result.failure('share unavailable'),
         );
 
         expect(result.isFailure, isTrue);
@@ -1027,6 +1051,47 @@ void main() {
         expect(sessions.containsKey('bad'), isFalse);
       });
 
+      test(
+          'merge restore skips a corrupt evaluation record and keeps the rest '
+          '(#2769)', () async {
+        HiveInitializer.registerAdapters();
+        final evaluations = await Hive.openBox<QuestionEvaluation>(
+          HiveBoxNames.questionEvaluations,
+        );
+        final good = QuestionEvaluation(
+          questionId: 'q-good',
+          correctAnswer: 'Paris',
+          evaluationType: EvaluationType.fuzzyMatch,
+        );
+
+        final result = await service.applyRestore(
+          {
+            HiveBoxNames.questionEvaluations: [
+              {'_backupKey': 'q-good', ...good.toJson()},
+              {
+                '_backupKey': 'q-bad',
+                'questionId': 'q-bad',
+                'correctAnswer': 'a',
+                // Corrupt enum index: must fail decoding, never become
+                // exactMatch.
+                'evaluationType': 999,
+              },
+            ],
+          },
+          merge: true,
+          deserialize: (_, record) => QuestionEvaluation.fromJson(record),
+        );
+
+        expect(result.error, isNull);
+        expect(result.data!.appliedRecords, 1);
+        expect(result.data!.skippedRecords, 1);
+        expect(
+          evaluations.get('q-good')!.evaluationType,
+          EvaluationType.fuzzyMatch,
+        );
+        expect(evaluations.containsKey('q-bad'), isFalse);
+      });
+
       test('merge restore reports applied and skipped records', () async {
         final sessions = await Hive.openBox<String>(HiveBoxNames.sessions);
         await sessions.put('existing', 'old');
@@ -1171,6 +1236,32 @@ void main() {
         expect(result.error, contains(HiveBoxNames.sessions));
         // Boxes cleared before the failure are still restored.
         expect(planContext.toMap(), {'student-1': 'plan-123'});
+      });
+    });
+
+    group('clearStorageKey', () {
+      test('deletes the Hive data key and the encrypted box files', () async {
+        const storage = HiveInitializer.dataKeyStorage;
+        const keyName = 'studyking_data_key_v1';
+        final originalKey = await storage.read(key: keyName);
+        addTearDown(() async {
+          if (originalKey == null) {
+            await storage.delete(key: keyName);
+          } else {
+            await storage.write(key: keyName, value: originalKey);
+          }
+        });
+
+        final box = await HiveInitializer.box<dynamic>(HiveBoxNames.settings);
+        await box.put('sentinel', 'value');
+        expect(await storage.read(key: keyName), isNotNull);
+
+        final result = await service.clearStorageKey();
+
+        expect(result.isSuccess, isTrue);
+        expect(await storage.read(key: keyName), isNull);
+        expect(Hive.isBoxOpen(HiveBoxNames.settings), isFalse);
+        expect(await Hive.boxExists(HiveBoxNames.settings), isFalse);
       });
     });
 
@@ -1321,6 +1412,52 @@ void main() {
         expect(metrics.get('m2')?.metadata, isNull);
       });
 
+      test(
+          'excluding sensitive data restores preferences but no API keys '
+          '(#2077)', () async {
+        ensureBackupAdapters();
+        final settings = await Hive.openBox(HiveBoxNames.settings);
+
+        await settings.put(
+          'settings',
+          SettingsBox(themeMode: 2, fontSize: 18.0),
+        );
+        const caps = {'lesson_prep': 900, 'pdf_ingestion': 500};
+        await settings.put('prepBudgetCaps', caps);
+        await settings.put('dailyCapMinutes', 45);
+        await settings.put('apiKey', 'sk-live-secret');
+        await settings.put('backupApiKey', 'sk-backup-secret');
+        await settings.put('apiKey_openai', 'sk-openai-secret');
+
+        final data = service.collectAllBoxData().data!.boxData;
+        DataBackupService.stripSensitiveSettings(data);
+        final exported = await service.exportAllData(boxData: data);
+        expect(exported.isSuccess, isTrue);
+
+        await settings.clear();
+
+        final restored = await service.restoreData(exported.data!);
+        expect(restored.isSuccess, isTrue);
+        final applied = await service.applyRestore(
+          restored.data!,
+          merge: false,
+          deserialize: productionDeserialize,
+        );
+        expect(applied.error, isNull);
+
+        // Credentials are gone...
+        expect(settings.get('apiKey'), isNull);
+        expect(settings.get('backupApiKey'), isNull);
+        expect(settings.get('apiKey_openai'), isNull);
+        // ...while every non-secret preference survives the round trip.
+        expect(settings.get('prepBudgetCaps'), equals(caps));
+        expect(settings.get('dailyCapMinutes'), 45);
+        final restoredSettings =
+            Map<String, dynamic>.from(settings.get('settings') as Map);
+        expect(restoredSettings['themeMode'], 2);
+        expect(restoredSettings['fontSize'], 18.0);
+      });
+
       test('handles untagged legacy backups without corrupting raw maps',
           () async {
         ensureBackupAdapters();
@@ -1436,6 +1573,126 @@ void main() {
         expect(restored['fontSize'], 22.0);
         expect(restored['weeklyDigestEnabled'], isFalse);
         expect(restored['ocrMode'], 'fast');
+      });
+    });
+
+    group('stripSensitiveSettings (#2077)', () {
+      test('keeps non-secret records and fields, drops key material', () {
+        final boxData = <String, List<Map<String, dynamic>>>{
+          HiveBoxNames.settings: [
+            {
+              '_backupKey': 'settings',
+              'themeMode': 2,
+              'fontSize': 18.0,
+              'apiKey': 'sk-inline',
+              'backupApiKey': 'sk-inline-backup',
+            },
+            {'_backupKey': 'apiKey', '_backupValue': 'sk-default'},
+            {'_backupKey': 'backupApiKey', '_backupValue': 'sk-backup'},
+            {'_backupKey': 'apiKey_openai', '_backupValue': 'sk-openai'},
+            {'_backupKey': 'prepBudgetCaps', 'lesson_prep': 900},
+          ],
+          HiveBoxNames.subjects: [
+            {'id': 'subject-1'},
+          ],
+        };
+
+        DataBackupService.stripSensitiveSettings(boxData);
+
+        final records = boxData[HiveBoxNames.settings]!;
+        expect(records, hasLength(2));
+        expect(records.first['_backupKey'], 'settings');
+        expect(records.first['themeMode'], 2);
+        expect(records.first['fontSize'], 18.0);
+        expect(records.first.containsKey('apiKey'), isFalse);
+        expect(records.first.containsKey('backupApiKey'), isFalse);
+        expect(records.last['_backupKey'], 'prepBudgetCaps');
+        // Other boxes are untouched.
+        expect(boxData[HiveBoxNames.subjects], hasLength(1));
+      });
+
+      test('removes the settings box entirely when only secrets remain', () {
+        final boxData = <String, List<Map<String, dynamic>>>{
+          HiveBoxNames.settings: [
+            {'_backupKey': 'apiKey', '_backupValue': 'sk-default'},
+            {'_backupKey': 'apiKey_ollama', '_backupValue': 'sk-ollama'},
+          ],
+          HiveBoxNames.subjects: [
+            {'id': 'subject-1'},
+          ],
+        };
+
+        DataBackupService.stripSensitiveSettings(boxData);
+
+        expect(boxData.containsKey(HiveBoxNames.settings), isFalse);
+        expect(boxData[HiveBoxNames.subjects], hasLength(1));
+      });
+
+      test('is a no-op when the export has no settings box', () {
+        final boxData = <String, List<Map<String, dynamic>>>{
+          HiveBoxNames.subjects: [
+            {'id': 'subject-1'},
+          ],
+        };
+
+        DataBackupService.stripSensitiveSettings(boxData);
+
+        expect(boxData[HiveBoxNames.subjects], hasLength(1));
+      });
+    });
+
+    group('legacy credential preservation (#1371)', () {
+      test('extractLegacyCredentials collects keys from SettingsBox records', () {
+        final credentials = DataBackupService.extractLegacyCredentials([
+          {
+            '_backupKey': 'settings',
+            'apiKey': 'sk-primary',
+            'backupApiKey': 'sk-backup',
+            'themeMode': 0,
+            'fontSize': 16.0,
+            'apiBaseUrl': 'https://openrouter.ai/api/v1',
+          },
+        ]);
+        expect(credentials, {
+          'apiKey': 'sk-primary',
+          'backupApiKey': 'sk-backup',
+        });
+      });
+
+      test('extractLegacyCredentials ignores unrelated settings-box records', () {
+        final credentials = DataBackupService.extractLegacyCredentials([
+          {'_backupKey': 'apiKey', '_backupValue': 'sk-not-a-settings-payload'},
+          {'_backupKey': 'prepBudgetCaps', 'lesson_prep': 900},
+        ]);
+        expect(credentials, isEmpty);
+      });
+
+      test('extractLegacyCredentials ignores empty values', () {
+        final credentials = DataBackupService.extractLegacyCredentials([
+          {
+            DataBackupService.backupRecordTypeKey:
+                DataBackupService.settingsBoxRecordType,
+            'apiKey': '',
+            'backupApiKey': 'sk-backup',
+          },
+        ]);
+        expect(credentials, {'backupApiKey': 'sk-backup'});
+      });
+
+      test('decodeSettingsRecord strips the plaintext keys', () {
+        final decoded = DataBackupService.decodeSettingsRecord(
+          {
+            'apiKey': 'sk-primary',
+            'backupApiKey': 'sk-backup',
+            'themeMode': 0,
+            'fontSize': 16.0,
+            'apiBaseUrl': 'https://openrouter.ai/api/v1',
+          },
+          currentSettings: const {},
+        );
+        expect(decoded.containsKey('apiKey'), isFalse);
+        expect(decoded.containsKey('backupApiKey'), isFalse);
+        expect(decoded['apiBaseUrl'], 'https://openrouter.ai/api/v1');
       });
     });
 

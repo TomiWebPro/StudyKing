@@ -5,6 +5,7 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/lessons/data/models/lesson_model.dart';
 import 'package:studyking/features/planner/services/personal_learning_plan_service.dart';
 import 'package:studyking/features/planner/data/models/pending_action_model.dart';
@@ -13,6 +14,16 @@ import 'package:studyking/features/planner/services/syllabus_resolver.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 import 'planner_service_test_helpers.dart';
+
+/// Clock that always reports [fixed], for pinning scheduled/missed
+/// classification (#358).
+class _FixedClock implements Clock {
+  final DateTime _fixed;
+  _FixedClock(this._fixed);
+
+  @override
+  DateTime now() => _fixed;
+}
 
 /// Notification service whose OS pending list cannot be read, used to
 /// verify reconciliation propagates (instead of masking) the failure.
@@ -408,6 +419,13 @@ void main() {
   group('getScheduledLessons edge cases', () {
     test('returns failure list when getAll throws', () async {
       sessionRepo.throwOnGetAll = true;
+      final lessons = await service.getScheduledLessons();
+      expect(lessons.isFailure, isTrue);
+    });
+
+    test('returns failure when getAll returns failure', () async {
+      // #525: same honesty rule as getMissedLessons.
+      sessionRepo.returnFailureOnGetAll = true;
       final lessons = await service.getScheduledLessons();
       expect(lessons.isFailure, isTrue);
     });
@@ -1079,10 +1097,11 @@ void main() {
       expect(missed.isFailure, isTrue);
     });
 
-    test('returns empty when getAll returns failure', () async {
+    test('returns failure when getAll returns failure', () async {
+      // #525: a read error is propagated, never reported as "no lessons".
       sessionRepo.returnFailureOnGetAll = true;
       final missed = await service.getMissedLessons();
-      expect(missed.data, isEmpty);
+      expect(missed.isFailure, isTrue);
     });
 
     test('returns missed lessons sorted by newest first', () async {
@@ -1140,6 +1159,14 @@ void main() {
 
     test('completes when no missed lessons', () async {
       await service.dismissAllMissed();
+    });
+
+    test('returns failure (not success) when the missed read fails', () async {
+      // #525: before the read failure was propagated, dismissAllMissed
+      // reported success without dismissing anything.
+      sessionRepo.returnFailureOnGetAll = true;
+      final result = await service.dismissAllMissed();
+      expect(result.isFailure, isTrue);
     });
 
     test('returns failure when a save returns Result.failure', () async {
@@ -1344,6 +1371,77 @@ void main() {
       final saved = (await sessionRepo.getAll()).data!.single;
       expect(saved.reminderScheduled, isTrue);
       expect(saved.startTime, newTime);
+    });
+
+    test('a failed re-read after arming does not persist reminderScheduled (#1578)', () async {
+      final futureTime = DateTime.now().add(const Duration(days: 1));
+
+      // The OS alarm arms, but the re-read of the freshly saved session
+      // fails: the stale in-memory snapshot must not be written back.
+      sessionRepo.returnFailureOnGet = true;
+      final result = await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: futureTime,
+        durationMinutes: 45,
+      );
+
+      expect(result.data, isTrue);
+      expect(notifService.scheduled, hasLength(1));
+      final saved = (await sessionRepo.getAll()).data!;
+      expect(saved.single.reminderScheduled, isFalse);
+    });
+
+    test('rescheduleLesson reports a stale alarm when the old cancel fails '
+        'and no new alarm is armed (#1578)', () async {
+      await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final sessionId = (await sessionRepo.getAll()).data!.single.id;
+      notifService.failCancels = true;
+      notifService.scheduled.clear();
+
+      // A past start time means _armLessonReminder skips scheduling, so a
+      // failed cancel leaves the old alarm armed: that must be reported.
+      final result = await svc.rescheduleLesson(
+        sessionId: sessionId,
+        newStartTime: DateTime.now().subtract(const Duration(hours: 1)),
+        durationMinutes: 45,
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('stale alarm'));
+      expect(notifService.scheduled, isEmpty);
+    });
+
+    test('rescheduleLesson re-arms over a failed cancel for a future lesson (#1578)',
+        () async {
+      await svc.scheduleLesson(
+        topicId: 'topic-1',
+        topicTitle: 'Kinematics',
+        subjectId: 'sub_physics',
+        scheduledTime: DateTime.now().add(const Duration(days: 1)),
+      );
+      final sessionId = (await sessionRepo.getAll()).data!.single.id;
+      notifService.failCancels = true;
+      notifService.scheduled.clear();
+
+      // The re-arm reuses the session-derived notification id, replacing
+      // the old alarm, so the stale cancel does not leave a stale alarm.
+      final newTime = DateTime.now().add(const Duration(days: 5));
+      final result = await svc.rescheduleLesson(
+        sessionId: sessionId,
+        newStartTime: newTime,
+        durationMinutes: 45,
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(notifService.scheduled, hasLength(1));
+      expect(notifService.scheduled.single.startTime, newTime);
     });
 
     test('cancelLessonReminderFor cancels the OS reminder without touching the session', () async {
@@ -1654,6 +1752,93 @@ void main() {
       final stored = (await sessionRepo.get('truly-missed')).data!;
       expect(stored.status, SessionStatus.cancelled);
       expect(stored.completed, isFalse);
+    });
+  });
+
+  group('lesson classification uses duration and the injected clock (#358)',
+      () {
+    final fixedNow = DateTime(2026, 5, 10, 12, 0);
+
+    Future<void> seed({
+      required String id,
+      required DateTime start,
+      required int minutes,
+    }) async {
+      final session = Session(
+        id: id,
+        studentId: 'test-student',
+        subjectId: 'sub_physics',
+        topicId: 'topic-$id',
+        type: SessionType.tutoring,
+        startTime: start,
+        plannedDurationMinutes: minutes,
+        completed: false,
+        status: SessionStatus.planned,
+        tutorMetadata: TutorMetadata(topicTitle: 'Seeded $id'),
+      );
+      await sessionRepo.save(session.id, session);
+    }
+
+    PlannerService fixedClockService() => createPlannerService(
+          repository: masteryRepo,
+          topicRepository: topicRepo,
+          planRepo: planRepo,
+          roadmapRepo: roadmapRepo,
+          sessionRepo: sessionRepo,
+          pendingActionRepo: pendingActionRepo,
+          planOrchestrator: planOrchestrator,
+          clock: _FixedClock(fixedNow),
+        );
+
+    test('a 90-minute lesson is not missed 61 minutes after start',
+        () async {
+      await seed(
+        id: 'long-lesson',
+        start: fixedNow.subtract(const Duration(minutes: 61)),
+        minutes: 90,
+      );
+
+      final svc = fixedClockService();
+      final missed = (await svc.getMissedLessons()).data!;
+      expect(missed.map((s) => s.id), isNot(contains('long-lesson')));
+      final scheduled = (await svc.getScheduledLessons()).data!;
+      expect(scheduled.map((s) => s.id), contains('long-lesson'));
+    });
+
+    test('a 30-minute lesson is missed after it ends', () async {
+      await seed(
+        id: 'short-lesson',
+        start: fixedNow.subtract(const Duration(minutes: 40)),
+        minutes: 30,
+      );
+
+      final svc = fixedClockService();
+      final missed = (await svc.getMissedLessons()).data!;
+      expect(missed.map((s) => s.id), contains('short-lesson'));
+      final scheduled = (await svc.getScheduledLessons()).data!;
+      expect(scheduled.map((s) => s.id), isNot(contains('short-lesson')));
+    });
+
+    test('dismissAllMissed acts only on lessons the fixed clock calls missed',
+        () async {
+      await seed(
+        id: 'still-running',
+        start: fixedNow.subtract(const Duration(minutes: 61)),
+        minutes: 90,
+      );
+      await seed(
+        id: 'ended',
+        start: fixedNow.subtract(const Duration(minutes: 40)),
+        minutes: 30,
+      );
+
+      await fixedClockService().dismissAllMissed();
+
+      final running = (await sessionRepo.get('still-running')).data!;
+      expect(running.status, SessionStatus.planned);
+      final ended = (await sessionRepo.get('ended')).data!;
+      expect(ended.status, SessionStatus.cancelled);
+      expect(ended.completed, isFalse);
     });
   });
 }

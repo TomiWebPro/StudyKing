@@ -79,53 +79,78 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
             onPanStart: _handlePanStart,
             onPanUpdate: _handlePanUpdate,
             onPanEnd: _handlePanEnd,
-            child: RepaintBoundary(
-              key: _paintKey,
-              child: Container(
-                width: double.infinity,
-                height: (MediaQuery.sizeOf(context).height * 0.4).clamp(200.0, 500.0),
-                decoration: BoxDecoration(
-                  border: Border.all(color: _isDrawing ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.outline, width: _isDrawing ? 2 : 1),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Stack(
-                  children: [
-                    RepaintBoundary(child: _buildGrid(context)),
-                    CustomPaint(
-                      size: Size.infinite,
-                      painter: DrawingPainter(
-                        strokes: _strokes,
-                        canvasBackgroundColor: Theme.of(context).colorScheme.surface,
-                      ),
-                    ),
-                    if (isEmpty && !_isDrawing)
-                      Semantics(
-                        label: l10n.canvasIsEmpty,
-                        excludeSemantics: true,
-                        child: Center(
-                          child: Text(
-                            l10n.drawYourGraphHere,
-                            style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 16),
-                          ),
+            child: SizedBox(
+              width: double.infinity,
+              height: (MediaQuery.sizeOf(context).height * 0.4).clamp(200.0, 500.0),
+              child: Stack(
+                children: [
+                  // Capture only the graph layers: the hint and the editor
+                  // buttons are chrome and must stay out of the saved PNG.
+                  Positioned.fill(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: RepaintBoundary(
+                        key: _paintKey,
+                        child: Stack(
+                          children: [
+                            Positioned.fill(
+                              child: ColoredBox(color: Theme.of(context).colorScheme.surface),
+                            ),
+                            Positioned.fill(child: RepaintBoundary(child: _buildGrid(context))),
+                            Positioned.fill(
+                              child: CustomPaint(
+                                painter: DrawingPainter(strokes: _strokes),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    Positioned.directional(
-                      textDirection: Directionality.of(context),
-                      end: 8,
-                      top: 8,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _buildIconButton(icon: Icons.undo, onTap: _handleUndo, label: l10n.undoLastStroke),
-                          const SizedBox(width: 8),
-                          _buildIconButton(icon: Icons.redo, onTap: _handleRedo, label: l10n.redoLastStroke),
-                          const SizedBox(width: 8),
-                          _buildIconButton(icon: Icons.delete_outline, onTap: _handleClear, label: l10n.clearAllDrawings),
-                        ],
+                    ),
+                  ),
+                  if (isEmpty && !_isDrawing)
+                    Semantics(
+                      label: l10n.canvasIsEmpty,
+                      excludeSemantics: true,
+                      child: Center(
+                        child: Text(
+                          l10n.drawYourGraphHere,
+                          style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 16),
+                        ),
                       ),
                     ),
-                  ],
-                ),
+                  Positioned.directional(
+                    textDirection: Directionality.of(context),
+                    end: 8,
+                    top: 8,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildIconButton(icon: Icons.undo, onTap: _handleUndo, label: l10n.undoLastStroke),
+                        const SizedBox(width: 8),
+                        _buildIconButton(icon: Icons.redo, onTap: _handleRedo, label: l10n.redoLastStroke),
+                        const SizedBox(width: 8),
+                        _buildIconButton(icon: Icons.delete_outline, onTap: _handleClear, label: l10n.clearAllDrawings),
+                      ],
+                    ),
+                  ),
+                  // The border is an overlay so its width changes never shift
+                  // the capture boundary the strokes are stored against.
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          border: Border.all(
+                            color: _isDrawing
+                                ? Theme.of(context).colorScheme.primary
+                                : Theme.of(context).colorScheme.outline,
+                            width: _isDrawing ? 2 : 1,
+                          ),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

@@ -464,6 +464,103 @@ void main() {
         expect(result, hasLength(2));
       });
 
+      group('variant concept mastery (#2768)', () {
+        QuestionMasteryState masteryFor(
+          String id, {
+          required int correctCount,
+          required double masteryLevel,
+          required DateTime now,
+        }) =>
+            QuestionMasteryState(
+              studentId: 's1',
+              questionId: id,
+              correctCount: correctCount,
+              lastAttempt: now,
+              masteryLevel: masteryLevel,
+              confidenceHistory: const [5],
+            );
+
+        test('family attempted correctly across variants is concept-mastered',
+            () async {
+          final now = DateTime.now();
+          final questions = [
+            _createQ(id: 'base', topicId: 't1', variantGroupId: 'g1')
+                .copyWith(variantIds: ['variant']),
+            _createQ(id: 'variant', topicId: 't1', variantGroupId: 'g1')
+                .copyWith(variantIds: ['base']),
+          ];
+          final scorer = ReadinessScorer(
+            questionMasteryMap: {
+              'base': masteryFor('base',
+                  correctCount: 2, masteryLevel: 1.0, now: now),
+              'variant': masteryFor('variant',
+                  correctCount: 1, masteryLevel: 0.5, now: now),
+            },
+          );
+
+          final result = await scorer.scoreQuestions(questions);
+
+          expect(result, hasLength(1)); // family deduplicated
+          expect(result.first.conceptMastered, isTrue);
+          expect(result.first.conceptMasteryLevel, closeTo(0.75, 1e-9));
+        });
+
+        test('concept-mastered family scores lower than unmastered family',
+            () async {
+          final now = DateTime.now();
+          final questions = [
+            _createQ(id: 'base', topicId: 't1', variantGroupId: 'g1')
+                .copyWith(variantIds: ['variant']),
+            _createQ(id: 'variant', topicId: 't1', variantGroupId: 'g1')
+                .copyWith(variantIds: ['base']),
+          ];
+
+          final mastered = await ReadinessScorer(
+            questionMasteryMap: {
+              'base': masteryFor('base',
+                  correctCount: 2, masteryLevel: 1.0, now: now),
+              'variant': masteryFor('variant',
+                  correctCount: 1, masteryLevel: 1.0, now: now),
+            },
+          ).scoreQuestions(questions);
+
+          final unmastered = await ReadinessScorer(
+            questionMasteryMap: {
+              'base': masteryFor('base',
+                  correctCount: 2, masteryLevel: 1.0, now: now),
+              'variant': masteryFor('variant',
+                  correctCount: 0, masteryLevel: 1.0, now: now),
+            },
+          ).scoreQuestions(questions);
+
+          expect(mastered.first.conceptMastered, isTrue);
+          expect(unmastered.first.conceptMastered, isFalse);
+          expect(
+            mastered.first.score,
+            closeTo(
+              unmastered.first.score - ReadinessScorer.conceptMasteredPenalty,
+              1e-9,
+            ),
+          );
+        });
+
+        test('standalone question is never concept-mastered', () async {
+          final now = DateTime.now();
+          final questions = [_createQ(id: 'solo', topicId: 't1')];
+          final scorer = ReadinessScorer(
+            questionMasteryMap: {
+              'solo': masteryFor('solo',
+                  correctCount: 5, masteryLevel: 1.0, now: now),
+            },
+          );
+
+          final result = await scorer.scoreQuestions(questions);
+
+          expect(result.first.conceptMastered, isFalse);
+          expect(result.first.conceptMasteryLevel, closeTo(1.0, 1e-9));
+        });
+      });
+
       test('prefers a variant of a recently-wrong concept', () async {
         final wrongBase = _createQ(id: 'wrong', topicId: 't1')
             .copyWith(variantGroupId: 'g1');

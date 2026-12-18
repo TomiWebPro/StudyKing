@@ -1,7 +1,9 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:timezone/timezone.dart' as tz;
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/constants/notification_ids.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -136,7 +138,16 @@ class EngagementScheduler {
   void _forgetNotifiedLesson(String lessonId) {
     _notifiedLessonKeys.removeWhere((key) => key.startsWith('$lessonId|'));
   }
-  ({bool enabled, int hour, int minute})? _lastAppliedDailyReminder;
+  /// The daily-reminder spec last successfully applied to the OS alarm.
+  ///
+  /// The identity is the resolved zone id plus the local wall-clock time and
+  /// the enabled flag: flutter_local_notifications binds the repeating alarm
+  /// to the zone it was armed in, so the same time in a new zone is a
+  /// different schedule that must be re-armed (#1576). The DST policy is
+  /// fixed (repeat at the same wall-clock time via
+  /// `DateTimeComponents.time`), so it is not a separate field.
+  ({bool enabled, int hour, int minute, String zoneId})?
+      _lastAppliedDailyReminder;
 
   /// Settings-box key holding the ISO timestamp of the last delivered weekly
   /// digest. Persisting it (rather than keeping a process-local field) means a
@@ -232,10 +243,12 @@ class EngagementScheduler {
   /// switch off leaves a stale armed alarm behind.
   ///
   /// Settings flow through [updateSettings] both at app startup
-  /// (re-registering the alarm after a reboot cleared it) and on every
+  /// (re-registering the alarm after a reboot cleared it), on every
   /// settings change (so flipping the toggle on or off takes effect
-  /// immediately). The last-applied reminder spec is tracked so
-  /// unrelated settings updates do not re-register the alarm. The spec
+  /// immediately) and on app resume (so a timezone change while the app was
+  /// running re-arms the alarm in the new zone, #1576). The last-applied
+  /// reminder spec is tracked so unrelated settings updates do not
+  /// re-register the alarm. The spec
   /// is recorded only after the arm/cancel succeeds: a transient
   /// failure leaves the previous value (or null) in place so the next
   /// [updateSettings] with an unchanged spec retries instead of
@@ -244,10 +257,31 @@ class EngagementScheduler {
     if (_disposed) return;
     final settings = _settingsBox;
     if (settings == null) return;
+    final enabled =
+        settings.studyRemindersEnabled && settings.dailyReminderEnabled;
+    // Resolve the zone BEFORE the dedupe check so a zone change re-arms the
+    // alarm even when the time-of-day is unchanged (#1576). A disabled
+    // reminder does not depend on the zone; the cancel below is zone-free.
+    String zoneId = '';
+    tz.Location? location;
+    if (enabled) {
+      final locationResult = await _notificationService.resolveLocalLocation();
+      final resolved = locationResult.data;
+      if (locationResult.isFailure || resolved == null) {
+        _logger.w(
+          'Failed to resolve local time zone for daily reminder: '
+          '${locationResult.error ?? 'no location'}',
+        );
+        return;
+      }
+      location = resolved;
+      zoneId = resolved.name;
+    }
     final spec = (
-      enabled: settings.studyRemindersEnabled && settings.dailyReminderEnabled,
+      enabled: enabled,
       hour: settings.dailyReminderHour,
       minute: settings.dailyReminderMinute,
+      zoneId: zoneId,
     );
     if (spec == _lastAppliedDailyReminder) return;
     try {
@@ -264,6 +298,7 @@ class EngagementScheduler {
           body: _l10n.dailyReminderNotificationBody,
           remindAt: TimeOfDay(hour: spec.hour, minute: spec.minute),
           payload: 'daily_reminder',
+          location: location,
         );
         if (scheduleResult.isFailure) {
           _logger.w(
@@ -315,7 +350,19 @@ class EngagementScheduler {
           _logger.w('Failed to prune old engagement nudges: ${pruneResult.error}');
         }
       }
-      await _adherenceRepository.init();
+      // A failed adherence box open must not be masked as a successful
+      // init: every later adherence read would fail and the original
+      // error would never be surfaced (#1578).
+      final adherenceInitResult = await _adherenceRepository.init();
+      if (adherenceInitResult.isFailure) {
+        _logger.w(
+          'PlanAdherenceRepository init failed: ${adherenceInitResult.error}',
+        );
+        _isInitialized = false;
+        return Result.failure(
+          adherenceInitResult.error ?? 'PlanAdherenceRepository init failed',
+        );
+      }
       await _backfillMissedChecks();
       await _autoFinalizeStaleSessions();
       // The OS can silently drop armed lesson alarms (force-stop, reboot,
@@ -435,7 +482,10 @@ class EngagementScheduler {
 
   Future<void> _runDailyChecks() async {
     _scheduleDailyCheck();
-    await runMorningChecksNow();
+    // Route the foreground timer through the same persisted due-check as the
+    // startup/resume path, so a timer tick and a catch-up can never both
+    // deliver the batch for one day (#1723).
+    await runDailyCheckCatchUpIfDue();
   }
 
   Future<void> _runEveningChecks() async {

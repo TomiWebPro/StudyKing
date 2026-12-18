@@ -55,16 +55,24 @@ void main() {
       container.dispose();
     });
 
-    test('reportedLessonFeedbackProvider degrades gracefully on failure',
-        () async {
+    test('reportedLessonFeedbackProvider propagates a failed read as an '
+        'error instead of an empty list', () async {
       final failing = _FailingRepo();
       final container = ProviderContainer(
         overrides: [
           lessonFeedbackRepositoryProvider.overrideWithValue(failing),
         ],
       );
-      final reported = await container.read(reportedLessonFeedbackProvider.future);
-      expect(reported, isEmpty);
+      await expectLater(
+        container.read(reportedLessonFeedbackProvider.future),
+        throwsA(
+          isA<ResultReadError>()
+              .having((e) => e.message, 'message', 'boom')
+              .having((e) => e.errorKind, 'errorKind',
+                  ResultErrorKind.timeout),
+        ),
+      );
+      expect(container.read(reportedLessonFeedbackProvider).hasError, isTrue);
       container.dispose();
     });
   });
@@ -73,6 +81,6 @@ void main() {
 class _FailingRepo extends LessonFeedbackRepository {
   @override
   Future<Result<List<LessonFeedbackModel>>> getReported() async {
-    return Result.failure('boom');
+    return Result.failure('boom', errorKind: ResultErrorKind.timeout);
   }
 }

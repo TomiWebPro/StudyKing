@@ -1,6 +1,7 @@
 import 'package:studyking/core/data/hive_initializer.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:hive/hive.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -418,7 +419,7 @@ class ExamSessionService {
         return Result.failure(saveResult.error ?? 'Failed to save exam session');
       }
 
-      final examSaveResult = await _saveExamResult(result);
+      final examSaveResult = await _saveExamResult(result, studentId);
       if (examSaveResult.isFailure) {
         _logger.w('Failed to save exam result', examSaveResult.error);
         return Result.failure(examSaveResult.error ?? 'Failed to save exam result');
@@ -438,8 +439,32 @@ class ExamSessionService {
     }
   }
 
-  static Future<Result<List<Map<String, dynamic>>>> getSavedExamResults() async {
+  /// Saved exam results belonging to the current student.
+  ///
+  /// The box is shared by every profile, so an unfiltered listing mixed
+  /// students after a `setStudentId` or a restored/remapped backup (#2111,
+  /// the same cross-student leak as #1497 for sessions). Entries saved by
+  /// current code carry their own `studentId`; entries saved before student
+  /// scoping are attributed through the exam session row persisted with the
+  /// same `exam_<startTime>` id. Entries that cannot be attributed are
+  /// skipped (logged), never shown to every profile.
+  ///
+  /// [studentIdService] is injectable for tests; production uses the shared
+  /// service. An unreadable/empty id is a failure, never an empty filter
+  /// that silently falls back to all rows (#1498).
+  static Future<Result<List<Map<String, dynamic>>>> getSavedExamResults({
+    StudentIdService? studentIdService,
+  }) async {
     try {
+      final idService = studentIdService ?? StudentIdService.shared;
+      await idService.init();
+      final idResult = idService.getStudentId();
+      if (idResult.isFailure) {
+        return Result.failure(idResult.error ?? 'Student id unavailable');
+      }
+      final studentId = idResult.data ?? '';
+      if (studentId.isEmpty) return Result.failure('Student id unavailable');
+
       final box = await HiveInitializer.box<dynamic>(HiveBoxNames.examResults);
       // Hive rebuilds stored maps as Map<dynamic, dynamic> after an app
       // restart, so casting the values to Map<String, dynamic> directly
@@ -454,6 +479,14 @@ class ExamSessionService {
           return Result.failure('Corrupted exam result entry');
         }
         final entry = Map<String, dynamic>.from(value);
+        final owner = _savedExamOwner(entry);
+        if (owner != studentId) {
+          _logger.d(
+            'Skipping exam result ${entry['id']} owned by '
+            '${owner ?? 'an unattributable student'}',
+          );
+          continue;
+        }
         final result = entry['result'];
         if (result is Map) {
           entry['result'] = Map<String, dynamic>.from(result);
@@ -480,12 +513,44 @@ class ExamSessionService {
     }
   }
 
-  Future<Result<void>> _saveExamResult(ExamResult result) async {
+  /// The student id a saved exam entry belongs to, or null when it cannot
+  /// be attributed.
+  ///
+  /// Entries saved by current code carry their own `studentId`. Entries
+  /// saved before student scoping (#2111) do not; the exam session saved in
+  /// the same [finishExam] call uses the same `exam_<startTime>` id and
+  /// carries `studentId`, so it is the only reliable owner for legacy rows.
+  /// Unknown ownership returns null: an exam that may belong to another
+  /// profile must not be shown to everyone.
+  static String? _savedExamOwner(Map<String, dynamic> entry) {
+    final stored = entry['studentId'];
+    if (stored is String && stored.isNotEmpty) return stored;
+    final examId = entry['id'];
+    if (examId is! String || !Hive.isBoxOpen(HiveBoxNames.sessionsTyped)) {
+      return null;
+    }
+    try {
+      final session = Hive.box<Session>(HiveBoxNames.sessionsTyped).get(examId);
+      return session?.studentId;
+    } catch (e, stackTrace) {
+      _logger.w(
+        'Could not resolve the owner of legacy exam result $examId',
+        e,
+        stackTrace,
+      );
+      return null;
+    }
+  }
+
+  Future<Result<void>> _saveExamResult(ExamResult result, String studentId) async {
     try {
       final box = await HiveInitializer.box<dynamic>(HiveBoxNames.examResults);
       final id = 'exam_${result.startTime.millisecondsSinceEpoch}';
       final data = <String, dynamic>{
         'id': id,
+        // Persisted at the top level so backup restore can remap it and the
+        // history read can scope the shared box to one student (#2111).
+        'studentId': studentId,
         'result': result.toJson(),
         'questionResults': result.questionResults.map((qr) => qr.toJson()).toList(),
         'questionIds': result.questionResults.map((qr) => qr.question.id).toList(),
