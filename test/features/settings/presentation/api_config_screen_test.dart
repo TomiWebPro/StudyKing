@@ -71,6 +71,7 @@ class FakeSettingsRepository implements SettingsRepository {
       backupApiKey: update.backupApiKey ?? _settings.backupApiKey,
       backupBaseUrl: update.backupBaseUrl ?? _settings.backupBaseUrl,
       backupModel: update.backupModel ?? _settings.backupModel,
+      llmProviderName: update.llmProviderName ?? _settings.llmProviderName,
       lastConnectionTestMs: update.lastConnectionTestMs ?? _settings.lastConnectionTestMs,
       lastLlmError: update.lastLlmError ?? _settings.lastLlmError,
     );
@@ -93,10 +94,6 @@ class FakeSettingsRepository implements SettingsRepository {
   Future<Result<void>> clearProfile() async => Result.success(null);
   @override
   Future<Result<void>> clearSettings() async => Result.success(null);
-  @override
-  Future<Result<void>> saveProvider(LlmProvider provider) async => Result.success(null);
-  @override
-  Future<Result<LlmProvider>> getProvider() async => Result.success(LlmProvider.openRouter);
 }
 
 final fakeApiRepo = FakeSettingsRepository();
@@ -128,18 +125,6 @@ class FakeSecureApiKeyService extends SecureApiKeyService {
   Future<Result<void>> clearAll() async => Result.success(null);
 }
 
-class _TestSettingsNotifier extends SettingsController {
-  _TestSettingsNotifier() : super(fakeApiRepo);
-
-  @override
-  Future<Result<void>> updateSettings(SettingsUpdate update, {LlmProvider? llmProvider}) async {
-    final result = await fakeApiRepo.updateSettings(update);
-    if (result.isFailure) return result;
-    state = fakeApiRepo._settings;
-    return Result.success(null);
-  }
-}
-
 Widget buildApiConfigScreen({
   String initialApiKey = '',
   String initialBaseUrl = 'https://openrouter.ai/api/v1',
@@ -151,10 +136,13 @@ Widget buildApiConfigScreen({
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
   FakeSecureApiKeyService? secureApiKeyService,
+  FakeSettingsRepository? settingsRepository,
 }) {
   return ProviderScope(
     overrides: [
-      settingsProvider.overrideWith((ref) => _TestSettingsNotifier()),
+      settingsProvider.overrideWith(
+        (ref) => SettingsController(settingsRepository ?? fakeApiRepo),
+      ),
       apiKeyProvider.overrideWith((ref) => ApiCredential(initialApiKey)),
       apiBaseUrlProvider.overrideWith((ref) => initialBaseUrl),
       llmProviderProvider.overrideWith((ref) => initialProvider),
@@ -186,6 +174,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
   String initialBackupModel = '',
   LlmProvider initialBackupProvider = LlmProvider.openRouter,
   TestNavigatorObserver? navigatorObserver,
+  FakeSettingsRepository? settingsRepository,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(800, 3500);
@@ -200,6 +189,7 @@ Future<void> pumpApiConfigScreen(WidgetTester tester, {
     initialBackupModel: initialBackupModel,
     initialBackupProvider: initialBackupProvider,
     navigatorObserver: navigatorObserver,
+    settingsRepository: settingsRepository,
   ));
   await tester.pumpAndSettle();
 }
@@ -1897,6 +1887,31 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Ollama'), findsOneWidget);
+      });
+
+      testWidgets(
+          'persists the selected provider in the settings record startup reads (#585)',
+          (tester) async {
+        final repo = FakeSettingsRepository();
+        await pumpApiConfigScreen(
+          tester,
+          initialProvider: LlmProvider.ollama,
+          initialBaseUrl: 'http://localhost:11434',
+          initialApiKey: '',
+          initialSelectedModel: 'llama3',
+          settingsRepository: repo,
+        );
+
+        await scrollToWidget(
+            tester, find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Save API Keys'));
+        await tester.pumpAndSettle();
+
+        // main.dart seeds the provider from SettingsBox.llmProviderName at
+        // startup; the save must land in that record (together with the base
+        // URL), not in a separate raw Hive key nothing reads.
+        expect(repo.settings.llmProviderName, 'ollama');
+        expect(repo.settings.apiBaseUrl, 'http://localhost:11434');
       });
     });
 

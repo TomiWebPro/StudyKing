@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import '../../../../core/constants/app_api_config.dart';
 import '../models/settings_box.dart';
@@ -88,36 +87,6 @@ class SettingsRepository {
 
   Future<Result<String?>> getApiKey({required String service}) async {
     return _keys.getForService(service);
-  }
-
-  Future<Result<void>> saveProvider(LlmProvider provider) async {
-    final boxResult = _requireSettingsBox();
-    if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
-    try {
-      await box.put('llmProvider', provider.name);
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to save provider', e);
-      return Result.failure('Failed to save provider: $e');
-    }
-  }
-
-  Future<Result<LlmProvider>> getProvider() async {
-    final boxResult = _requireSettingsBox();
-    if (boxResult.isFailure) return Result.failure(boxResult.error);
-    final box = boxResult.data!;
-    try {
-      final stored = box.get('llmProvider', defaultValue: 'openRouter') as String;
-      final provider = LlmProvider.values.firstWhere(
-        (p) => p.name == stored,
-        orElse: () => LlmProvider.openRouter,
-      );
-      return Result.success(provider);
-    } catch (e) {
-      _logger.w('Failed to get provider', e);
-      return Result.failure('Failed to get provider: $e');
-    }
   }
 
   Future<Result<void>> saveProfileData(UserProfile profile) async {

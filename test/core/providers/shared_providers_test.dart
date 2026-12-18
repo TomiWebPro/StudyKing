@@ -9,6 +9,7 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/shared_providers.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
@@ -53,6 +54,26 @@ class _FlakySettingsRepository extends SettingsRepository {
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    return Result.success(null);
+  }
+}
+
+/// Repository that records the last [SettingsUpdate] it received and keeps
+/// the matching fields in its settings record, like the real Hive repository.
+class _RecordingSettingsRepository extends SettingsRepository {
+  SettingsBox _settings = SettingsBox();
+  SettingsUpdate? lastUpdate;
+
+  @override
+  Future<Result<SettingsBox>> getSettings() async => Result.success(_settings);
+
+  @override
+  Future<Result<void>> updateSettings(SettingsUpdate update) async {
+    lastUpdate = update;
+    _settings = _settings.copyWith(
+      selectedModel: update.selectedModel,
+      llmProviderName: update.llmProviderName,
+    );
     return Result.success(null);
   }
 }
@@ -125,6 +146,38 @@ void main() {
         final a = container.read(settingsProvider);
         final b = container.read(settingsProvider);
         expect(a, same(b));
+      });
+    });
+
+    group('SettingsController provider persistence (#585)', () {
+      test('updateSettings persists llmProvider into llmProviderName',
+          () async {
+        final repo = _RecordingSettingsRepository();
+        final controller = SettingsController(repo);
+        addTearDown(controller.dispose);
+
+        final result = await controller.updateSettings(
+          const SettingsUpdate(selectedModel: 'llama3'),
+          llmProvider: LlmProvider.ollama,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(repo.lastUpdate!.llmProviderName, 'ollama');
+        expect(repo.lastUpdate!.selectedModel, 'llama3');
+        expect(controller.state.llmProviderName, 'ollama');
+      });
+
+      test('updateSettings without llmProvider does not touch llmProviderName',
+          () async {
+        final repo = _RecordingSettingsRepository();
+        final controller = SettingsController(repo);
+        addTearDown(controller.dispose);
+
+        await controller.updateSettings(
+          const SettingsUpdate(selectedModel: 'gpt-4o'),
+        );
+
+        expect(repo.lastUpdate!.llmProviderName, isNull);
       });
     });
 
