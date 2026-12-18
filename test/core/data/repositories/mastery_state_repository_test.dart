@@ -7,129 +7,6 @@ import 'package:studyking/core/data/repositories/mastery_state_repository.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/errors/result.dart';
 
-class _FakeMasteryStateRepository extends MasteryStateRepository {
-  final Map<String, MasteryState> _storage = {};
-
-  @override
-  Future<Result<void>> init() async => Result.success(null);
-
-  @override
-  Future<Result<MasteryState>> getMasteryState(
-    String studentId,
-    String topicId, {
-    String? subjectId,
-  }) async {
-    final key = '${studentId}_$topicId';
-    final state = _storage[key];
-    if (state != null) {
-      if ((subjectId ?? '').isNotEmpty && state.subjectId.isEmpty) {
-        final repaired = state.copyWith(subjectId: subjectId);
-        _storage[key] = repaired;
-        return Result.success(repaired);
-      }
-      return Result.success(state);
-    }
-    return Result.success(MasteryState.initial(
-      studentId: studentId,
-      topicId: topicId,
-      subjectId: subjectId ?? '',
-    ));
-  }
-
-  @override
-  Future<Result<void>> updateMasteryState(MasteryState state) async {
-    final key = '${state.studentId}_${state.topicId}';
-    _storage[key] = state;
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<List<MasteryState>>> getAllMasteryStates(String studentId) async {
-    final states = _storage.values
-        .where((s) => s.studentId == studentId)
-        .toList();
-    return Result.success(states);
-  }
-
-  @override
-  Future<Result<List<MasteryState>>> getTopicsNeedingReview(
-      String studentId) async {
-    final states = _storage.values
-        .where((s) => s.studentId == studentId && s.reviewUrgency > 0.5)
-        .toList();
-    states.sort((a, b) => b.reviewUrgency.compareTo(a.reviewUrgency));
-    return Result.success(states);
-  }
-
-  @override
-  Future<Result<List<MasteryState>>> getWeakTopics(
-    String studentId, {
-    String? subjectId,
-  }) async {
-    final states = _storage.values.where((s) =>
-        s.studentId == studentId &&
-        s.totalAttempts > 0 &&
-        s.accuracy < MasteryStateRepository.weakTopicAccuracyThreshold)
-        .where((s) => subjectId == null || s.subjectId == subjectId)
-        .toList();
-    states.sort((a, b) => a.accuracy.compareTo(b.accuracy));
-    return Result.success(states);
-  }
-
-  @override
-  Future<Result<Map<String, dynamic>>> getMasterySnapshot(
-      String studentId) async {
-    final statesResult = await getAllMasteryStates(studentId);
-    if (statesResult.isFailure) return Result.failure(statesResult.error);
-
-    final topicStates = statesResult.data!;
-    final avgAccuracy = topicStates.isEmpty
-        ? 0.0
-        : topicStates.map((s) => s.accuracy).reduce((a, b) => a + b) /
-            topicStates.length;
-
-    final masteredTopics =
-        topicStates.where((s) => s.masteryLevel.index >= 3).length;
-    final weakTopics = topicStates
-        .where((s) =>
-            s.totalAttempts > 0 &&
-            s.accuracy < MasteryStateRepository.weakTopicAccuracyThreshold)
-        .length;
-    final totalAttempts =
-        topicStates.fold<int>(0, (sum, s) => sum + s.totalAttempts);
-
-    DateTime? lastUpdated;
-    for (final s in topicStates) {
-      final stateUpdate =
-          s.lastUpdated.isAfter(s.lastAttempt) ? s.lastUpdated : s.lastAttempt;
-      if (lastUpdated == null || stateUpdate.isAfter(lastUpdated)) {
-        lastUpdated = stateUpdate;
-      }
-    }
-
-    return Result.success({
-      'totalTopics': topicStates.length,
-      'masteredTopics': masteredTopics,
-      'weakTopics': weakTopics,
-      'averageAccuracy': avgAccuracy,
-      'totalAttempts': totalAttempts,
-      'avgReadiness': topicStates.isEmpty
-          ? 0.0
-          : topicStates
-                  .map((s) => s.readinessScore)
-                  .reduce((a, b) => a + b) /
-              topicStates.length,
-      'avgReviewUrgency': topicStates.isEmpty
-          ? 0.0
-          : topicStates
-                  .map((s) => s.reviewUrgency)
-                  .reduce((a, b) => a + b) /
-              topicStates.length,
-      'lastUpdated': lastUpdated?.toIso8601String(),
-    });
-  }
-}
-
 MasteryState _createState({
   String studentId = 's1',
   String topicId = 't1',
@@ -156,11 +33,23 @@ MasteryState _createState({
 }
 
 void main() {
-  group('MasteryStateRepository', () {
-    late _FakeMasteryStateRepository repository;
+  setUpAll(() {
+    Hive.registerAdapter(MasteryStateAdapter());
+  });
 
-    setUp(() {
-      repository = _FakeMasteryStateRepository();
+  group('MasteryStateRepository', () {
+    late MasteryStateRepository repository;
+
+    setUp(() async {
+      final dir = await Directory.systemTemp.createTemp('ms_repo_test_');
+      Hive.init(dir.path);
+      repository = MasteryStateRepository();
+      await repository.init();
+    });
+
+    tearDown(() async {
+      await repository.box.close();
+      await Hive.deleteBoxFromDisk('mastery_states');
     });
 
     group('getMasteryState', () {
@@ -388,16 +277,10 @@ void main() {
 
   group('MasteryStateRepository (init with real Hive)', () {
     late MasteryStateRepository repository;
-    late String hivePath;
-
-    setUpAll(() {
-      Hive.registerAdapter(MasteryStateAdapter());
-    });
 
     setUp(() async {
       final dir = await Directory.systemTemp.createTemp('ms_repo_test_');
-      hivePath = dir.path;
-      Hive.init(hivePath);
+      Hive.init(dir.path);
       repository = MasteryStateRepository();
       await repository.init();
     });
@@ -550,6 +433,49 @@ void main() {
       final snapshot = await repository.getMasterySnapshot('s1');
       expect(snapshot.data!['lastUpdated'], lastUpdate.toIso8601String());
     });
+
+    test('the snapshot age folds lastAttempt when it is newer', () async {
+      final lastUpdate = DateTime(2025, 1, 1);
+      final newerAttempt = DateTime(2025, 3, 1);
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 't1',
+          lastAttempt: newerAttempt,
+          lastUpdated: lastUpdate,
+          totalAttempts: 1));
+
+      final snapshot = await repository.getMasterySnapshot('s1');
+      expect(snapshot.data!['lastUpdated'], newerAttempt.toIso8601String());
+    });
+
+    test('an existing subject is not overwritten by a later lookup', () async {
+      final now = DateTime.now();
+      await repository.updateMasteryState(MasteryState(
+          studentId: 's1',
+          topicId: 't1',
+          subjectId: 'math',
+          lastAttempt: now,
+          lastUpdated: now));
+
+      final result =
+          await repository.getMasteryState('s1', 't1', subjectId: 'chem');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.subjectId, 'math');
+      expect(repository.box.get('s1_t1')?.subjectId, 'math');
+    });
+
+    test('a saved state is visible to a fresh repository handle', () async {
+      await repository
+          .updateMasteryState(_createState(topicId: 't1', accuracy: 0.42));
+
+      final fresh = MasteryStateRepository();
+      await fresh.init();
+      final result = await fresh.getMasteryState('s1', 't1');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.accuracy, 0.42);
+    });
   });
 
   group('MasteryStateRepository save-failure propagation', () {
@@ -617,6 +543,32 @@ void main() {
 
       expect(result.isFailure, isTrue);
       expect(result.error, contains('box closed'));
+    });
+
+    test('does not rewrite a state that already has a subject', () async {
+      // If the backfill tried to save, the failing save would surface.
+      final repository = _FailingBoxMasteryStateRepository(
+        getResult: Result.success(_createState(subjectId: 'math')),
+        saveResult: Result.failure('Failed to put: disk full'),
+      );
+
+      final result =
+          await repository.getMasteryState('s1', 't1', subjectId: 'chem');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.subjectId, 'math');
+    });
+
+    test('does not backfill when the caller has no subject', () async {
+      final repository = _FailingBoxMasteryStateRepository(
+        getResult: Result.success(_createState(subjectId: '')),
+        saveResult: Result.failure('Failed to put: disk full'),
+      );
+
+      final result = await repository.getMasteryState('s1', 't1');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.subjectId, isEmpty);
     });
   });
 }
