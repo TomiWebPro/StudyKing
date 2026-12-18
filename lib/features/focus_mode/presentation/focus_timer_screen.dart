@@ -1848,7 +1848,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
                     label: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(_iconForSessionType(type), size: 16),
+                        Icon(
+                          _iconForSessionType(type),
+                          size: 16,
+                          color: selected
+                              ? theme.colorScheme.onSecondaryContainer
+                              : theme.colorScheme.onSurfaceVariant,
+                        ),
                         const SizedBox(width: 6),
                         Flexible(child: Text(_labelForSessionType(type, l10n))),
                       ],
