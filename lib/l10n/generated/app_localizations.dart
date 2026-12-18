@@ -2684,6 +2684,48 @@ abstract class AppLocalizations {
   /// **'sk-or-v1-...'**
   String get apiKeyHint;
 
+  /// API key field hint for the OpenAI provider
+  ///
+  /// In en, this message translates to:
+  /// **'sk-...'**
+  String get openAiApiKeyHint;
+
+  /// API key field hint for the OpenCode Go provider
+  ///
+  /// In en, this message translates to:
+  /// **'oc_sk_...'**
+  String get openCodeGoApiKeyHint;
+
+  /// Name of the custom LLM provider option
+  ///
+  /// In en, this message translates to:
+  /// **'Custom'**
+  String get customProvider;
+
+  /// API key hint when the selected provider is Ollama
+  ///
+  /// In en, this message translates to:
+  /// **'Not required for local Ollama'**
+  String get ollamaNoKeyRequired;
+
+  /// API key description when the selected provider is OpenAI
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to OpenAI. Get your key from https://platform.openai.com/api-keys'**
+  String get openAiKeyDescription;
+
+  /// API key field hint for a custom provider
+  ///
+  /// In en, this message translates to:
+  /// **'your-api-key'**
+  String get customApiKeyHint;
+
+  /// API key description for a custom provider
+  ///
+  /// In en, this message translates to:
+  /// **'Sent as a Bearer token to your custom endpoint.'**
+  String get customKeyDescription;
+
   /// Hint text for API base URL input
   ///
   /// In en, this message translates to:
@@ -10616,6 +10658,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Visit platform.openai.com/api-keys → Create new key → Copy here'**
   String get openAiSetupGuide;
+
+  /// Setup guide for OpenCode Go API key
+  ///
+  /// In en, this message translates to:
+  /// **'Visit opencode.ai/console → Subscribe to Go → Copy API key → Paste here'**
+  String get openCodeGoSetupGuide;
+
+  /// Description for OpenCode Go API key field
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to OpenCode Go. Get your key from https://opencode.ai/console'**
+  String get openCodeGoApiKeyDescription;
 
   /// Hint banner shown on practice screen for new users
   ///

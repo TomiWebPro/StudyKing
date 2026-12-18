@@ -766,6 +766,8 @@ void main() {
           ApiConfig.openAIDefaultUrl);
       expect(defaultBaseUrlForProvider(LlmProvider.ollama),
           ApiConfig.ollamaDefaultUrl);
+      expect(defaultBaseUrlForProvider(LlmProvider.openCodeGo),
+          ApiConfig.openCodeGoBaseUrlString);
       // Custom has no safe default: empty forces downstream callers to fail
       // closed instead of reusing another endpoint.
       expect(defaultBaseUrlForProvider(LlmProvider.custom), isEmpty);

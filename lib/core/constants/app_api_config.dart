@@ -64,6 +64,23 @@ class ApiConfig {
   });
 
   static const String openRouterBaseUrlString = 'https://openrouter.ai/api/v1';
+  static const String openCodeGoBaseUrlString = 'https://opencode.ai/inference/go/openai/v1';
+  static const String openCodeGoUserAgent = 'StudyKing/1.0';
+
+  /// Normalizes user-entered or stored OpenCode Go base URLs to the
+  /// OpenAI-compatible `/inference/go/openai/v1` base path.
+  static String normalizeOpenCodeGoBaseUrl(String rawUrl) {
+    var trimmed = rawUrl.trim().replaceFirst(RegExp(r'/+$'), '');
+    if (trimmed.isEmpty) return openCodeGoBaseUrlString;
+    if (trimmed.endsWith('/chat/completions')) {
+      trimmed = trimmed.substring(0, trimmed.length - '/chat/completions'.length);
+    }
+    if (trimmed == 'https://opencode.ai/inference/go' ||
+        trimmed == 'https://opencode.ai/inference/go/v1') {
+      return openCodeGoBaseUrlString;
+    }
+    return trimmed;
+  }
 
   static String get _ollamaUrlFromEnv => const String.fromEnvironment('OLLAMA_BASE_URL');
   static String get _openAIUrlFromEnv => const String.fromEnvironment('OPENAI_BASE_URL');

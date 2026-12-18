@@ -330,6 +330,11 @@ void main() {
             httpClient: client,
             provider: LlmProvider.openRouter,
           ),
+      'OpenCode Go': (client) => ModelListingService(
+            apiKey: 'key',
+            httpClient: client,
+            provider: LlmProvider.openCodeGo,
+          ),
       'custom': (client) => ModelListingService(
             apiKey: 'key',
             baseUrl: 'https://models.example',
@@ -781,6 +786,202 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(result.data!.length, 1);
         expect(result.data![0].id, 'custom-model');
+      });
+    });
+
+    group('fromOpenAICompatible metadata', () {
+      test('derives the name from the id when name is blank', () {
+        final model =
+            AiModel.fromOpenAICompatible({'id': 'my_model-x', 'name': '  '});
+        expect(model.name, 'my model x');
+      });
+
+      test('reads vision support from architecture input_modalities', () {
+        final vision = AiModel.fromOpenAICompatible({
+          'id': 'm',
+          'architecture': {
+            'input_modalities': ['text', 'image'],
+          },
+        });
+        expect(vision.supportsVision, isTrue);
+
+        final textOnly = AiModel.fromOpenAICompatible({
+          'id': 'm',
+          'architecture': {
+            'input_modalities': ['text'],
+          },
+        });
+        expect(textOnly.supportsVision, isFalse);
+      });
+
+      test('reads vision support from the architecture modality string', () {
+        expect(
+          AiModel.fromOpenAICompatible({
+            'id': 'm',
+            'architecture': {'modality': 'text+image->text'},
+          }).supportsVision,
+          isTrue,
+        );
+        expect(
+          AiModel.fromOpenAICompatible({
+            'id': 'm',
+            'architecture': {'modality': 'text->text'},
+          }).supportsVision,
+          isFalse,
+        );
+        expect(
+          AiModel.fromOpenAICompatible({
+            'id': 'm',
+            'architecture': {'modality': ''},
+          }).supportsVision,
+          isNull,
+        );
+      });
+
+      test('unknown modality shapes stay unknown instead of guessing', () {
+        expect(
+          AiModel.fromOpenAICompatible({
+            'id': 'm',
+            'modalities': {'input': 'text'},
+          }).supportsVision,
+          isNull,
+        );
+        expect(
+          AiModel.fromOpenAICompatible({
+            'id': 'm',
+            'architecture': <String, dynamic>{},
+          }).supportsVision,
+          isNull,
+        );
+      });
+
+      test('tolerates null context and pricing fields', () {
+        final model = AiModel.fromOpenAICompatible({
+          'id': 'm',
+          'limit': {'context': null},
+          'cost': {
+            'text': {
+              'input': {'price': null},
+            },
+          },
+        });
+        expect(model.contextLength, isNull);
+        expect(model.pricing, isNull);
+      });
+    });
+
+    group('OpenCode Go provider', () {
+      test('fromOpenCodeGo parses metadata including name, context, pricing, and vision', () {
+        final visionModel = AiModel.fromOpenCodeGo({
+          'id': 'deepseek-v4.1-flash',
+          'name': 'DeepSeek V4.1 Flash 1214',
+          'type': 'chat',
+          'modalities': {
+            'input': ['text', 'image/jpeg', 'image/png'],
+            'output': ['text'],
+          },
+          'limit': {'context': 1000000, 'output': 384000},
+          'cost': {
+            'text': {
+              'input': {'price': 0.15},
+            },
+          },
+        });
+        expect(visionModel.id, 'deepseek-v4.1-flash');
+        expect(visionModel.name, 'DeepSeek V4.1 Flash 1214');
+        expect(visionModel.provider, 'OpenCode Go');
+        expect(visionModel.contextLength, '1000000');
+        expect(visionModel.pricing, '0.15');
+        expect(visionModel.supportsVision, isTrue);
+
+        final textOnlyModel = AiModel.fromOpenCodeGo({
+          'id': 'glm-5.3',
+          'name': 'GLM-5.3',
+          'type': 'chat',
+          'modalities': {
+            'input': ['text'],
+            'output': ['text'],
+          },
+        });
+        expect(textOnlyModel.supportsVision, isFalse);
+
+        final unknownModalityModel = AiModel.fromOpenCodeGo({
+          'id': 'custom-go-model',
+        });
+        expect(unknownModalityModel.supportsVision, isNull);
+      });
+
+      test('fetches chat models from opencode go endpoint and excludes non-chat models', () async {
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          expect(request.method, 'GET');
+          expect(request.url.toString(), 'https://opencode.ai/inference/go/openai/v1/models');
+          expect(request.headers['Authorization'], 'Bearer oc_sk_test');
+          expect(request.headers['User-Agent'], 'StudyKing/1.0');
+          return http.Response(
+            jsonEncode({
+              'object': 'list',
+              'data': [
+                {'id': 'kimi-k3', 'name': 'Kimi K3', 'type': 'chat'},
+                {'id': 'iceman-contributor-free', 'name': 'Iceman Contributor Free', 'type': 'chat'},
+                {'id': 'text-embedding-3-small', 'name': 'text-embedding-3-small', 'type': 'embedding'},
+                {'id': 'jev-1.14', 'name': 'Jev 1.14', 'type': 'decision'},
+              ],
+            }),
+            200,
+          );
+        };
+
+        final service = ModelListingService(
+          apiKey: 'oc_sk_test',
+          httpClient: client,
+          provider: LlmProvider.openCodeGo,
+        );
+        final result = await service.fetchAvailableModels();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.map((m) => m.id).toList(), [
+          'kimi-k3',
+          'iceman-contributor-free',
+        ]);
+        expect(result.data!.first.provider, 'OpenCode Go');
+      });
+
+      test('normalizes /chat/completions and bare /inference/go base URLs', () async {
+        final requestedUrls = <String>[];
+        final client = _FakeHttpClient();
+        client.handler = (request) async {
+          requestedUrls.add(request.url.toString());
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {'id': 'kimi-k3', 'name': 'Kimi K3', 'type': 'chat'},
+              ],
+            }),
+            200,
+          );
+        };
+
+        final fromCompletions = ModelListingService(
+          apiKey: 'oc_sk_test',
+          baseUrl: 'https://opencode.ai/inference/go/openai/v1/chat/completions',
+          httpClient: client,
+          provider: LlmProvider.openCodeGo,
+        );
+        final fromRoot = ModelListingService(
+          apiKey: 'oc_sk_test',
+          baseUrl: 'https://opencode.ai/inference/go',
+          httpClient: client,
+          provider: LlmProvider.openCodeGo,
+        );
+
+        await fromCompletions.fetchAvailableModels();
+        await fromRoot.fetchAvailableModels();
+
+        expect(requestedUrls, [
+          'https://opencode.ai/inference/go/openai/v1/models',
+          'https://opencode.ai/inference/go/openai/v1/models',
+        ]);
       });
     });
   });

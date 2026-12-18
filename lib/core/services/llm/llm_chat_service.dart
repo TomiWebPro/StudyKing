@@ -15,10 +15,11 @@ export '../conversation_memory.dart' show ConversationMemory;
 import '../llm_task_manager.dart';
 import '../llm_usage_meter.dart' show LlmUsageMeter;
 import '../../../features/settings/data/models/settings_model.dart' show UsageRecord;
+import 'llm_provider_profile.dart';
+export 'llm_provider_profile.dart'
+    show LlmProvider, LlmProviderProfile, LlmProviderProfileX, LlmWireProtocol;
 import 'llm_response_cache.dart' show LlmResponseCache;
 import 'model_router.dart' show LlmTaskType;
-
-enum LlmProvider { openRouter, ollama, openAI, custom }
 
 class LlmConfiguration {
   final LlmProvider provider;
@@ -69,7 +70,7 @@ class LlmConfiguration {
 
   bool get hasBackup =>
       backupProvider != null &&
-      (backupProvider == LlmProvider.ollama ||
+      (!backupProvider!.profile.requiresApiKey ||
           backupApiKey?.isNotEmpty == true);
 
   LlmConfiguration copyWithBackup({
@@ -222,6 +223,19 @@ class _ProviderHttpError implements Exception {
   final Duration? retryAfter;
 
   const _ProviderHttpError(this.statusCode, this.message, {this.retryAfter});
+
+  @override
+  String toString() => message;
+}
+
+/// Setup failure for a provider endpoint that cannot be resolved safely.
+///
+/// Extends [FormatException] so existing stream consumers keep classifying
+/// setup failures the same way, while [toString] exposes the user-facing
+/// message verbatim (no `FormatException:` prefix) so the exact fail-closed
+/// error reaches the caller unchanged.
+class _LlmSetupFailure extends FormatException {
+  const _LlmSetupFailure(super.message);
 
   @override
   String toString() => message;
@@ -406,17 +420,38 @@ class LlmService {
     _httpClient.close();
   }
 
-  String _baseUrl(String defaultUrl) {
-    final url=config.baseUrl.isEmpty?defaultUrl:config.baseUrl;
-    if(!isAllowedEndpoint(url,ollama:config.provider==LlmProvider.ollama)){
-      throw const FormatException('Insecure or invalid provider endpoint');
+  /// Resolves the endpoint base URL for the configured provider.
+  ///
+  /// The provider profile is the only source of a default URL: a global
+  /// fallback would silently redirect a provider that has no endpoint of its
+  /// own (e.g. a custom provider without a base URL) to api.openai.com while
+  /// still sending that provider's API key, disclosing the credential to a
+  /// third party (#985, #1923). Callers must fail closed on a failure before
+  /// performing any HTTP request.
+  Result<String> _resolvedBaseUrl() {
+    final profile = config.provider.profile;
+    if (profile.requiresExplicitBaseUrl && config.baseUrl.trim().isEmpty) {
+      return Result.failure('Base URL required for custom provider');
     }
-    return url.replaceFirst(RegExp(r'/+$'),'');
+    final url = config.baseUrl.isEmpty
+        ? profile.defaultBaseUrl
+        : profile.normalizeBaseUrl(config.baseUrl);
+    if (url.isEmpty || !isAllowedEndpoint(url, ollama: profile.allowsLocalHttp)) {
+      return Result.failure('Insecure or invalid provider endpoint');
+    }
+    return Result.success(url.replaceFirst(RegExp(r'/+$'), ''));
   }
 
-  String get _openRouterUrl => _baseUrl(
-        ApiConfig.forEnvironment(BuildConfig.environment).openRouterBaseUrl.toString(),
-      );
+  /// Stream counterpart of [_resolvedBaseUrl].
+  ///
+  /// Streams have no `Result` return type, so an unresolvable endpoint is
+  /// thrown as [_LlmSetupFailure] and the stream's catch fails the persisted
+  /// task before rethrowing (#887, #1492).
+  String _resolvedBaseUrlOrThrow() {
+    final result = _resolvedBaseUrl();
+    if (result.isFailure) throw _LlmSetupFailure(result.error!);
+    return result.data!;
+  }
 
   Duration get _requestTimeout =>
       config.requestTimeout ??
@@ -1084,7 +1119,7 @@ class LlmService {
     // no Authorization header, so the fail-fast below applies only to cloud
     // providers (agent_must_read.md local-first + offline support;
     // dry-run scenario_new_user_learn_chemistry step 3).
-    if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
+    if (config.apiKey.isEmpty && config.provider.profile.requiresApiKey) {
       return Result.failure('API key is empty');
     }
     if (modelId.isEmpty) {
@@ -1127,20 +1162,8 @@ class LlmService {
             String? sessionId,
             String? imageDataUrl,
           }) async {
-            switch (config.provider) {
-              case LlmProvider.openRouter:
-                return await _callOpenRouter(
-                  message,
-                  modelId,
-                  systemPrompt,
-                  memory: memory,
-                  history: history,
-                  feature: feature,
-                  taskType: taskType,
-                  sessionId: sessionId,
-                  imageDataUrl: imageDataUrl,
-                );
-              case LlmProvider.ollama:
+            switch (config.provider.profile.wireProtocol) {
+              case LlmWireProtocol.ollama:
                 return await _callOllama(
                   message,
                   modelId,
@@ -1152,20 +1175,8 @@ class LlmService {
                   sessionId: sessionId,
                   imageDataUrl: imageDataUrl,
                 );
-              case LlmProvider.openAI:
-                return await _callOpenAI(
-                  message,
-                  modelId,
-                  systemPrompt,
-                  memory: memory,
-                  history: history,
-                  feature: feature,
-                  taskType: taskType,
-                  sessionId: sessionId,
-                  imageDataUrl: imageDataUrl,
-                );
-              case LlmProvider.custom:
-                return await _callOpenAI(
+              case LlmWireProtocol.openAICompatible:
+                return await _callOpenAICompatible(
                   message,
                   modelId,
                   systemPrompt,
@@ -1221,7 +1232,7 @@ class LlmService {
   }) async* {
     // Mirrors chat(): keyless local providers (Ollama) stay usable without
     // a key; cloud providers still surface the setup prompt.
-    if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
+    if (config.apiKey.isEmpty && config.provider.profile.requiresApiKey) {
       yield const LlmStreamContent(
         'API key not configured. Please set up an API key in Settings to use AI features.',
       );
@@ -1272,20 +1283,8 @@ class LlmService {
             String? sessionId,
             String? imageDataUrl,
           }) {
-            switch (config.provider) {
-              case LlmProvider.openRouter:
-                return _streamOpenRouter(
-                  message,
-                  modelId,
-                  systemPrompt,
-                  memory: memory,
-                  history: history,
-                  feature: feature,
-                  taskType: taskType,
-                  sessionId: sessionId,
-                  imageDataUrl: imageDataUrl,
-                );
-              case LlmProvider.ollama:
+            switch (config.provider.profile.wireProtocol) {
+              case LlmWireProtocol.ollama:
                 return _streamOllama(
                   message,
                   modelId,
@@ -1297,20 +1296,8 @@ class LlmService {
                   sessionId: sessionId,
                   imageDataUrl: imageDataUrl,
                 );
-              case LlmProvider.openAI:
-                return _streamOpenAI(
-                  message,
-                  modelId,
-                  systemPrompt,
-                  memory: memory,
-                  history: history,
-                  feature: feature,
-                  taskType: taskType,
-                  sessionId: sessionId,
-                  imageDataUrl: imageDataUrl,
-                );
-              case LlmProvider.custom:
-                return _streamOpenAI(
+              case LlmWireProtocol.openAICompatible:
+                return _streamOpenAICompatible(
                   message,
                   modelId,
                   systemPrompt,
@@ -1913,7 +1900,7 @@ class LlmService {
     );
   }
 
-  Future<Result<String>> _callOpenRouter(
+  Future<Result<String>> _callOpenAICompatible(
     String message,
     String modelId,
     String systemPrompt, {
@@ -1932,13 +1919,19 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
+    final profile = config.provider.profile;
     try {
       // The task prelude runs inside the try (#1492): if _beginTask throws
       // the persisted task must be failed/cancelled, never left `running`.
       final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
-      final url = _openRouterUrl;
+      final baseUrlResult = _resolvedBaseUrl();
+      if (baseUrlResult.isFailure) {
+        _failTask(taskId, baseUrlResult.error!);
+        return Result.failure(baseUrlResult.error!);
+      }
+      final baseUrl = baseUrlResult.data!;
       final imageResult = await _resolveOptionalImage(
         imageDataUrl,
         cancelCompleter: cancelCompleter,
@@ -1961,12 +1954,12 @@ class LlmService {
       final response = await _withCancellation(
         _httpClient
             .post(
-              Uri.parse('$url/chat/completions'),
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
-                'HTTP-Referer': BuildConfig.appName,
-              },
+              Uri.parse('$baseUrl${profile.chatPath}'),
+              headers: profile.buildHeaders(
+                apiKey: config.apiKey,
+                sessionId: sessionId,
+                feature: feature,
+              ),
               body: jsonEncode({'model': modelId, 'messages': messages}),
             )
             .timeout(_requestTimeout),
@@ -2014,7 +2007,7 @@ class LlmService {
       // _callWithFallback converts it back into a Result.failure.
       throw _ProviderHttpError(
         response.statusCode,
-        _errorForStatusCode(response.statusCode, 'OpenRouter'),
+        _errorForStatusCode(response.statusCode, profile.modelListProviderName),
         retryAfter: _parseRetryAfter(response.headers['retry-after']),
       );
     } catch (e) {
@@ -2028,7 +2021,7 @@ class LlmService {
     }
   }
 
-  Stream<LlmStreamEvent> _streamOpenRouter(
+  Stream<LlmStreamEvent> _streamOpenAICompatible(
     String message,
     String modelId,
     String systemPrompt, {
@@ -2047,6 +2040,7 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
+    final profile = config.provider.profile;
     // Hoisted above try so the catch block can meter partial output when
     // the stream fails mid-way (#389).
     String fullContent = '';
@@ -2065,7 +2059,7 @@ class LlmService {
       final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
-      final url = _openRouterUrl;
+      final baseUrl = _resolvedBaseUrlOrThrow();
       final imageResult = await _resolveOptionalImage(
         imageDataUrl,
         cancelCompleter: cancelCompleter,
@@ -2082,12 +2076,17 @@ class LlmService {
         image: imageResult.data,
       );
 
-      final request = http.Request('POST', Uri.parse('$url/chat/completions'));
-      request.headers.addAll({
-        'Content-Type': 'application/json',
-        'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
-        'HTTP-Referer': BuildConfig.appName,
-      });
+      final request = http.Request(
+        'POST',
+        Uri.parse('$baseUrl${profile.chatPath}'),
+      );
+      request.headers.addAll(
+        profile.buildHeaders(
+          apiKey: config.apiKey,
+          sessionId: sessionId,
+          feature: feature,
+        ),
+      );
       request.body = jsonEncode({
         'model': modelId,
         'messages': messages,
@@ -2102,7 +2101,7 @@ class LlmService {
       if (streamedResponse.statusCode != 200) {
         final errorMsg = _errorForStatusCode(
           streamedResponse.statusCode,
-          'OpenRouter',
+          profile.modelListProviderName,
         );
         await streamedResponse.stream.listen(null).cancel();
         throw _ProviderHttpError(
@@ -2136,7 +2135,7 @@ class LlmService {
               sawTerminator = true;
               break;
             }
-            final chunk = _parseSseChunk(dataStr, 'OpenRouter');
+            final chunk = _parseSseChunk(dataStr, profile.modelListProviderName);
             if (chunk.usage != null) {
               lastUsage = chunk.usage;
             }
@@ -2153,7 +2152,10 @@ class LlmService {
         try {
           await lineIterator.cancel();
         } catch (e) {
-          _logger.w('Failed to cancel OpenRouter stream subscription', e);
+          _logger.w(
+            'Failed to cancel ${profile.modelListProviderName} stream subscription',
+            e,
+          );
         }
       }
       if (!sawTerminator) {
@@ -2248,7 +2250,12 @@ class LlmService {
       final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
-      final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
+      final baseUrlResult = _resolvedBaseUrl();
+      if (baseUrlResult.isFailure) {
+        _failTask(taskId, baseUrlResult.error!);
+        return Result.failure(baseUrlResult.error!);
+      }
+      final baseUrl = baseUrlResult.data!;
       final ollamaMessages = <Map<String, dynamic>>[
         {'role': 'system', 'content': systemPrompt},
       ];
@@ -2387,7 +2394,7 @@ class LlmService {
       final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
-      final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
+      final baseUrl = _resolvedBaseUrlOrThrow();
       ollamaMessages = <Map<String, dynamic>>[
         {'role': 'system', 'content': systemPrompt},
       ];
@@ -2555,312 +2562,6 @@ class LlmService {
           taskType: taskType,
           sessionId: sessionId,
           messages: ollamaMessages,
-        );
-      }
-      _failTask(taskId, e.toString());
-      rethrow;
-    } finally {
-      if (taskId.isNotEmpty) _taskManager?.cancelTask(taskId);
-    }
-  }
-
-  Future<Result<String>> _callOpenAI(
-    String message,
-    String modelId,
-    String systemPrompt, {
-    ConversationMemory? memory,
-    List<Map<String, String>>? history,
-    String feature = 'general',
-    String? taskType,
-    String? sessionId,
-    String? imageDataUrl,
-  }) async {
-    final taskId =
-        _taskManager?.createTask(
-          feature: feature,
-          modelId: modelId,
-          taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
-          sessionId: sessionId,
-        ) ??
-        '';
-    try {
-      // The task prelude runs inside the try (#1492): if _beginTask throws
-      // the persisted task must be failed/cancelled, never left `running`.
-      final cancelCompleter = _beginTask(taskId);
-      await _throttle();
-      _throwIfCancelled(cancelCompleter, taskId);
-      final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
-      final imageResult = await _resolveOptionalImage(
-        imageDataUrl,
-        cancelCompleter: cancelCompleter,
-        taskId: taskId,
-      );
-      if (imageResult.isFailure) {
-        _failTask(taskId, imageResult.error!);
-        return Result.failure(
-          imageResult.error,
-          errorKind: imageResult.errorKind,
-        );
-      }
-      final messages = _buildMessages(
-        message: message,
-        systemPrompt: systemPrompt,
-        memory: memory,
-        history: history,
-        image: imageResult.data,
-      );
-      final response = await _withCancellation(
-        _httpClient
-            .post(
-              Uri.parse('$baseUrl/chat/completions'),
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
-              },
-              body: jsonEncode({'model': modelId, 'messages': messages}),
-            )
-            .timeout(_requestTimeout),
-        cancelCompleter,
-        taskId,
-      );
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body) as Map<String, dynamic>;
-        // Same metering-first contract as the OpenRouter path (#1834).
-        Object? rawContent;
-        final choices = data['choices'];
-        if (choices is List && choices.isNotEmpty) {
-          final choice = choices.first;
-          if (choice is Map) {
-            final choiceMessage = choice['message'];
-            if (choiceMessage is Map) rawContent = choiceMessage['content'];
-          }
-        }
-        final content = rawContent is String ? rawContent : null;
-        _trackUsage(
-          data,
-          modelId,
-          feature,
-          taskId: taskId,
-          taskType: taskType,
-          sessionId: sessionId,
-          message: message,
-          systemPrompt: systemPrompt,
-          content: content ?? '',
-          messages: messages,
-        );
-        if (content == null) {
-          const errorMsg = 'Provider returned no completion content';
-          _failTask(taskId, errorMsg);
-          return Result.failure(errorMsg);
-        }
-        return Result.success(content);
-      }
-      final errorMsg = _errorForStatusCode(response.statusCode, 'OpenAI');
-      // Typed throw keeps 429/5xx + Retry-After visible to the retry loop
-      // (#1412).
-      throw _ProviderHttpError(
-        response.statusCode,
-        errorMsg,
-        retryAfter: _parseRetryAfter(response.headers['retry-after']),
-      );
-    } catch (e) {
-      if (e is _LlmTaskCancelled) {
-        _logger.w('LLM task cancelled in portal; request aborted', e);
-        rethrow;
-      }
-      _logger.w('LLM provider request failed', e);
-      _failTask(taskId, e.toString());
-      rethrow;
-    }
-  }
-
-  Stream<LlmStreamEvent> _streamOpenAI(
-    String message,
-    String modelId,
-    String systemPrompt, {
-    ConversationMemory? memory,
-    List<Map<String, String>>? history,
-    String feature = 'general',
-    String? taskType,
-    String? sessionId,
-    String? imageDataUrl,
-  }) async* {
-    final taskId =
-        _taskManager?.createTask(
-          feature: feature,
-          modelId: modelId,
-          taskType: taskType ?? LlmTaskType.fromFeature(feature)?.name,
-          sessionId: sessionId,
-        ) ??
-        '';
-    // Hoisted above try so the catch block can meter partial output when
-    // the stream fails mid-way (#389).
-    String fullContent = '';
-    Map<String, dynamic>? lastUsage;
-    var sawTerminator = false;
-    String? finishReason;
-    // Declared before the try (#897) so the catch can estimate with the
-    // payload actually sent; assigned inside the try so a build failure is
-    // still caught and fails the persisted task (#887).
-    List<Map<String, dynamic>>? messages;
-    try {
-      // Setup inside the try (#887): a throttle/URL/message failure must
-      // fail the persisted task instead of leaving it `running` forever.
-      // The task prelude is part of that setup (#1492): a _beginTask throw
-      // must not escape before the finally that cancels the task.
-      final cancelCompleter = _beginTask(taskId);
-      await _throttle();
-      _throwIfCancelled(cancelCompleter, taskId);
-      final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
-      final imageResult = await _resolveOptionalImage(
-        imageDataUrl,
-        cancelCompleter: cancelCompleter,
-        taskId: taskId,
-      );
-      if (imageResult.isFailure) {
-        _throwImageFailure(imageResult.error!);
-      }
-      messages = _buildMessages(
-        message: message,
-        systemPrompt: systemPrompt,
-        memory: memory,
-        history: history,
-        image: imageResult.data,
-      );
-
-      final request = http.Request(
-        'POST',
-        Uri.parse('$baseUrl/chat/completions'),
-      );
-      request.headers.addAll({
-        'Content-Type': 'application/json',
-        'Authorization': '${ApiConfig.bearerAuth}${config.apiKey}',
-      });
-      request.body = jsonEncode({
-        'model': modelId,
-        'messages': messages,
-        'stream': true,
-        'stream_options': {'include_usage': true},
-      });
-      final streamedResponse = await _sendWithCancellation(
-        request,
-        cancelCompleter,
-        taskId,
-      );
-      if (streamedResponse.statusCode != 200) {
-        final errorMsg = _errorForStatusCode(
-          streamedResponse.statusCode,
-          'OpenAI',
-        );
-        await streamedResponse.stream.listen(null).cancel();
-        throw _ProviderHttpError(
-          streamedResponse.statusCode,
-          errorMsg,
-          retryAfter: _parseRetryAfter(streamedResponse.headers['retry-after']),
-        );
-      }
-      final lines = streamedResponse.stream
-          .timeout(_requestTimeout)
-          .transform(utf8.decoder)
-          .transform(const LineSplitter());
-
-      // StreamIterator + raced moveNext (#728): see _streamOpenRouter.
-      final lineIterator = StreamIterator<String>(lines);
-      try {
-        while (true) {
-          _throwIfCancelled(cancelCompleter, taskId);
-          final hasLine = await _withCancellation(
-            lineIterator.moveNext(),
-            cancelCompleter,
-            taskId,
-          );
-          if (!hasLine) break;
-          final line = lineIterator.current;
-          if (line.startsWith('data: ')) {
-            final dataStr = line.substring(6);
-            if (dataStr == '[DONE]') {
-              sawTerminator = true;
-              break;
-            }
-            final chunk = _parseSseChunk(dataStr, 'OpenAI');
-            if (chunk.usage != null) {
-              lastUsage = chunk.usage;
-            }
-            if (chunk.finishReason != null) {
-              finishReason = chunk.finishReason;
-            }
-            if (chunk.content.isNotEmpty) {
-              fullContent += chunk.content;
-              yield LlmStreamContent(chunk.content);
-            }
-          }
-        }
-      } finally {
-        try {
-          await lineIterator.cancel();
-        } catch (e) {
-          _logger.w('Failed to cancel OpenAI stream subscription', e);
-        }
-      }
-      if (!sawTerminator) {
-        // Truncated stream (#1136): fail (retryable) instead of recording
-        // success, so the partial text is never cached as the answer.
-        _throwTruncatedStream();
-      }
-      // Provider-reported termination (#1410): content_filter fails the call,
-      // length marks the answer truncated.
-      _handleFinishReason(finishReason);
-      final (inputTokens, outputTokens) = _usageTokens(
-        lastUsage,
-        estimatedInput: _estimateInputTokens(message, systemPrompt, messages: messages),
-        estimatedOutput: fullContent.length ~/ 4,
-      );
-      _recordCompletion(
-        taskId: taskId,
-        feature: feature,
-        modelId: modelId,
-        inputTokens: inputTokens,
-        outputTokens: outputTokens,
-        taskType: taskType,
-        sessionId: sessionId,
-      );
-      // Terminal typed completion (#1410): carries this call's finish
-      // reason to the consumer instead of a shared field on the service.
-      yield LlmStreamDone(finishReason: finishReason);
-    } catch (e) {
-      if (e is _LlmTaskCancelled) {
-        // Portal cancel (#728): meter partial output already spent,
-        // but never fail (or complete) the cancelled task.
-        if (fullContent.isNotEmpty) {
-          _recordStreamFailure(
-            taskId: taskId,
-            feature: feature,
-            modelId: modelId,
-            message: message,
-            systemPrompt: systemPrompt,
-            partialContent: fullContent,
-            usage: lastUsage,
-            taskType: taskType,
-            sessionId: sessionId,
-            messages: messages,
-          );
-        }
-        _logger.w('LLM task cancelled in portal; stream aborted', e);
-        rethrow;
-      }
-      if (fullContent.isNotEmpty) {
-        _recordStreamFailure(
-          taskId: taskId,
-          feature: feature,
-          modelId: modelId,
-          message: message,
-          systemPrompt: systemPrompt,
-          partialContent: fullContent,
-          usage: lastUsage,
-          taskType: taskType,
-          sessionId: sessionId,
-          messages: messages,
         );
       }
       _failTask(taskId, e.toString());

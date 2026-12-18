@@ -1,6 +1,6 @@
 import 'package:studyking/core/constants/llm_defaults.dart';
 import 'package:studyking/core/errors/result.dart';
-import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm/llm_provider_profile.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
@@ -39,9 +39,12 @@ class SwitchProviderTool extends AgentTool {
   @override
   String get name => 'switch_provider';
 
+  static final String _providerNames =
+      LlmProvider.values.map((p) => p.name).join(', ');
+
   @override
   String get description =>
-      'Switch the active AI provider (openRouter, ollama, openAI, custom) '
+      'Switch the active AI provider ($_providerNames) '
       'and optionally update the API key, base URL, and model. Use this only '
       'after the student explicitly confirms they want to switch providers. '
       'Ollama is local and does not require an API key; all other providers do. '
@@ -53,19 +56,18 @@ class SwitchProviderTool extends AgentTool {
         'properties': {
           'provider': {
             'type': 'string',
-            'description':
-                'Provider name: openRouter, ollama, openAI, or custom. Required.',
+            'description': 'Provider name: $_providerNames. Required.',
             'enum': LlmProvider.values.map((p) => p.name).toList(),
           },
           'apiKey': {
             'type': 'string',
             'description': 'API key for the new provider. Required for '
-                'openRouter, openAI, and custom. Omit for ollama (local).',
+                'providers that require authentication. Omit for ollama (local).',
           },
           'baseUrl': {
             'type': 'string',
             'description': 'Base URL for custom providers. '
-                'Ignored for openRouter and openAI (uses defaults).',
+                'Ignored when omitted (uses provider defaults).',
           },
           'model': {
             'type': 'string',
@@ -109,7 +111,7 @@ class SwitchProviderTool extends AgentTool {
 
     // Ollama is local and does not require an API key.
     // All other providers require a non-empty API key.
-    if (provider != LlmProvider.ollama) {
+    if (provider.profile.requiresApiKey) {
       if (apiKey == null || apiKey.normalized.isEmpty) {
         _logger.w('Provider switch to $providerName rejected: API key required');
         return {

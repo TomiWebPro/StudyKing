@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/services/llm/llm_model_service.dart' show AiModel;
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 
@@ -125,6 +126,19 @@ void main() {
         provider: LlmProvider.openRouter,
       );
       expect(router.resolve(LlmTaskType.transcription), equals('openai/gpt-4o-mini'));
+    });
+
+    test('transcription without a usable fallback uses the multimodal default',
+        () {
+      const router = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'some-text-only-model'),
+        fallbackModelId: '',
+        provider: LlmProvider.openRouter,
+      );
+      expect(
+        router.resolve(LlmTaskType.transcription),
+        equals('google/gemini-2.0-flash-001'),
+      );
     });
 
     test('background uses the selected local model, not a literal (#2123)', () {
@@ -366,6 +380,56 @@ void main() {
 
     test('returns null for unrecognized features', () {
       expect(LlmTaskType.fromFeature('weather_lookup'), isNull);
+    });
+  });
+
+  group('ModelRouter OpenCode Go provider', () {
+    test('uses selected model for classification, background, and multimodal', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(),
+        fallbackModelId: 'kimi-k3',
+        provider: LlmProvider.openCodeGo,
+      );
+      expect(router.resolve(LlmTaskType.classification), equals('kimi-k3'));
+      expect(router.resolve(LlmTaskType.background), equals('kimi-k3'));
+      expect(router.resolve(LlmTaskType.transcription), equals('kimi-k3'));
+      expect(router.resolveMultimodal(), equals('kimi-k3'));
+    });
+
+    test('falls back to kimi-k3 when no model is selected', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(),
+        fallbackModelId: '',
+        provider: LlmProvider.openCodeGo,
+      );
+      expect(router.resolve(LlmTaskType.tutor), equals('kimi-k3'));
+      expect(router.resolve(LlmTaskType.classification), equals('kimi-k3'));
+      expect(router.resolveMultimodal(), equals('kimi-k3'));
+    });
+
+    test('uses provider model metadata for vision instead of keyword guessing', () {
+      const router = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'glm-5.3'),
+        fallbackModelId: 'glm-5.3',
+        provider: LlmProvider.openCodeGo,
+        modelMetadata: {
+          'glm-5.3': AiModel(
+            id: 'glm-5.3',
+            name: 'GLM-5.3',
+            provider: 'OpenCode Go',
+            supportsVision: false,
+          ),
+          'hy4-flash': AiModel(
+            id: 'hy4-flash',
+            name: 'Hy4 flash',
+            provider: 'OpenCode Go',
+            supportsVision: true,
+          ),
+        },
+      );
+      expect(router.resolve(LlmTaskType.transcription), equals('hy4-flash'));
+      expect(router.resolveMultimodal(preferredModelId: 'glm-5.3'), equals('hy4-flash'));
+      expect(router.resolveMultimodal(preferredModelId: 'hy4-flash'), equals('hy4-flash'));
     });
   });
 }

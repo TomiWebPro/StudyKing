@@ -1,4 +1,5 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async' show unawaited;
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:convert';
@@ -7,8 +8,8 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
-import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm/llm_model_service.dart';
+import 'package:studyking/core/services/llm/llm_provider_profile.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -16,7 +17,14 @@ import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
-    show jevApiKeyProvider, backupLlmProviderProvider, backupApiKeyProvider, backupBaseUrlProvider, backupModelProvider;
+    show
+        availableModelsProvider,
+        jevApiKeyProvider,
+        backupLlmProviderProvider,
+        backupApiKeyProvider,
+        backupBaseUrlProvider,
+        backupModelProvider,
+        llmHttpClientFactoryProvider;
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/constants/timeouts.dart';
@@ -62,90 +70,20 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   List<AiModel> _availableModels = const [];
   bool _isLoadingModels = false;
   String? _modelLoadError;
-
-  static final _knownDefaultUrls = [
-    ApiConfig.openRouterBaseUrlString,
-    ApiConfig.ollamaDefaultUrl,
-    ApiConfig.openAIDefaultUrl,
-  ];
-
-  static String _providerLabel(LlmProvider provider) {
-    switch (provider) {
-      case LlmProvider.openRouter:
-        return 'OpenRouter';
-      case LlmProvider.openAI:
-        return 'OpenAI';
-      case LlmProvider.ollama:
-        return 'Ollama';
-      case LlmProvider.custom:
-        return 'Custom';
-    }
-  }
-
-  static bool _requiresApiKey(LlmProvider provider) =>
-      provider != LlmProvider.ollama;
-
-  static String _defaultUrlFor(LlmProvider provider) {
-    switch (provider) {
-      case LlmProvider.openRouter:
-        return ApiConfig.openRouterBaseUrlString;
-      case LlmProvider.ollama:
-        return ApiConfig.ollamaDefaultUrl;
-      case LlmProvider.openAI:
-        return ApiConfig.openAIDefaultUrl;
-      case LlmProvider.custom:
-        return '';
-    }
-  }
-
-  static String _keyHintFor(LlmProvider provider) {
-    switch (provider) {
-      case LlmProvider.openRouter:
-        return 'sk-or-v1-...';
-      case LlmProvider.openAI:
-        return 'sk-...';
-      case LlmProvider.ollama:
-        return 'Not required for local Ollama';
-      case LlmProvider.custom:
-        return 'your-api-key';
-    }
-  }
-
-  String _keyDescriptionFor(LlmProvider provider, AppLocalizations l10n) {
-    switch (provider) {
-      case LlmProvider.openRouter:
-        return l10n.apiKeyDescription;
-      case LlmProvider.openAI:
-        return 'Sent to OpenAI. Get your key from https://platform.openai.com/api-keys';
-      case LlmProvider.ollama:
-        return l10n.localProviderNoKeyNeeded('Ollama');
-      case LlmProvider.custom:
-        return 'Sent as a Bearer token to your custom endpoint.';
-    }
-  }
+  http.Client? _modelsHttpClient;
 
   String _urlHintFor(LlmProvider provider) {
-    final url = _defaultUrlFor(provider);
+    final url = provider.profile.defaultBaseUrl;
     return url.isEmpty ? 'https://your-endpoint/v1' : url;
-  }
-
-  String _setupGuideFor(LlmProvider provider, AppLocalizations l10n) {
-    switch (provider) {
-      case LlmProvider.openRouter:
-        return l10n.openRouterSetupGuide;
-      case LlmProvider.openAI:
-        return l10n.openAiSetupGuide;
-      case LlmProvider.ollama:
-        return l10n.ollamaSetupGuide;
-      case LlmProvider.custom:
-        return l10n.apiBaseUrlDescription;
-    }
   }
 
   @override
   void initState() {
     super.initState();
     _loadCurrentValues();
+    if (_selectedProvider.profile.autoLoadModelsOnSelect) {
+      unawaited(_loadModels(silent: true));
+    }
     _apiKeyController.addListener(_onFieldChanged);
     _baseUrlController.addListener(_onFieldChanged);
     _jevApiKeyController.addListener(_onFieldChanged);
@@ -156,6 +94,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
   @override
   void dispose() {
+    _modelsHttpClient?.close();
+    _modelsHttpClient = null;
     _apiKeyController.removeListener(_onFieldChanged);
     _baseUrlController.removeListener(_onFieldChanged);
     _jevApiKeyController.removeListener(_onFieldChanged);
@@ -225,7 +165,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     final l10n = AppLocalizations.of(context)!;
     final errorColor = Theme.of(context).colorScheme.error;
     final successColor = Theme.of(context).colorScheme.primary;
-    if (_apiKeyController.text.trim().isEmpty && _requiresApiKey(_selectedProvider)) {
+    if (_apiKeyController.text.trim().isEmpty &&
+        _selectedProvider.profile.requiresApiKey) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(l10n.apiKeyCannotBeEmpty),
@@ -390,10 +331,26 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     final baseUrl = _baseUrlController.text.trim();
 
     final provider = _selectedProvider;
-    final isOllama = provider == LlmProvider.ollama;
-    if (apiKey.isEmpty && _requiresApiKey(provider)) {
+    final profile = provider.profile;
+    final isOllama = profile.wireProtocol == LlmWireProtocol.ollama;
+    if (apiKey.isEmpty && profile.requiresApiKey) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.apiKeyCannotBeEmpty), backgroundColor: errorColor),
+      );
+      return;
+    }
+
+    if (profile.requiresExplicitBaseUrl && baseUrl.trim().isEmpty) {
+      // A custom provider without a base URL has no endpoint of its own:
+      // probing would send its API key to another provider's host (#1923).
+      _logger.w('Connection test blocked: missing base URL for custom provider');
+      await _recordConnectionTestResult(error: 'Base URL required for custom provider');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.connectionFailed('Base URL required for custom provider')),
+          backgroundColor: errorColor,
+        ),
       );
       return;
     }
@@ -402,16 +359,12 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
 
     try {
       final stopwatch = Stopwatch()..start();
-      final defaultUrl = switch (provider) {
-        LlmProvider.openRouter => ApiConfig.openRouterBaseUrlString,
-        LlmProvider.ollama => ApiConfig.ollamaDefaultUrl,
-        LlmProvider.openAI || LlmProvider.custom => ApiConfig.openAIDefaultUrl,
-      };
-      final endpoint = (baseUrl.isEmpty ? defaultUrl : baseUrl)
-          .replaceFirst(RegExp(r'/+$'), '');
+      final endpoint = baseUrl.isEmpty
+          ? profile.defaultBaseUrl
+          : profile.normalizeBaseUrl(baseUrl);
       // Never send the API key to an endpoint that fails the shared guard.
-      // Mirrors the enforcement in LlmService._baseUrl and ModelListingService.
-      if (!isAllowedEndpoint(endpoint, ollama: isOllama)) {
+      // Mirrors the enforcement in LlmService._resolvedBaseUrl and ModelListingService.
+      if (!isAllowedEndpoint(endpoint, ollama: profile.allowsLocalHttp)) {
         _logger.w('Connection test blocked: disallowed endpoint', endpoint);
         await _recordConnectionTestResult(error: 'Blocked endpoint: $endpoint');
         if (!mounted) return;
@@ -424,12 +377,17 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         return;
       }
       final model = _selectedModel;
+      final headers = profile.buildHeaders(
+        apiKey: apiKey,
+        sessionId: 'studyking-connection-test',
+        feature: 'connection_test',
+      );
+      if (provider == LlmProvider.openRouter) {
+        headers.remove('HTTP-Referer');
+      }
       final response = await http.post(
-        Uri.parse('$endpoint${isOllama ? '/api/chat' : '/chat/completions'}'),
-        headers: {
-          'Content-Type': 'application/json',
-          if (!isOllama) 'Authorization': '${ApiConfig.bearerAuth}$apiKey',
-        },
+        Uri.parse('$endpoint${profile.chatPath}'),
+        headers: headers,
         body: jsonEncode({
           'model': model.isNotEmpty ? model : defaultModelForProvider(provider),
           'messages': [
@@ -484,33 +442,57 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     }
   }
 
-  Future<void> _loadModels() async {
-    final l10n = AppLocalizations.of(context)!;
-    setState(() {
-      _isLoadingModels = true;
-      _modelLoadError = null;
-    });
+  Future<void> _loadModels({bool silent = false}) async {
+    final requestedProvider = _selectedProvider;
+    if (!silent) {
+      setState(() {
+        _isLoadingModels = true;
+        _modelLoadError = null;
+      });
+    }
+    _modelsHttpClient?.close();
+    final client = ref.read(llmHttpClientFactoryProvider)();
+    _modelsHttpClient = client;
     try {
       final service = ModelListingService(
         apiKey: _apiKeyController.text.trim(),
         baseUrl: _baseUrlController.text.trim(),
-        provider: _selectedProvider,
+        httpClient: client,
+        provider: requestedProvider,
       );
-      final result =
-          await service.fetchAvailableModels().timeout(Timeouts.apiCall);
-      if (!mounted) return;
+      final fetchFuture = service.fetchAvailableModels();
+      final result = silent
+          ? await fetchFuture
+          : await fetchFuture.timeout(Timeouts.apiCall);
+      if (!mounted || _selectedProvider != requestedProvider) return;
       if (result.isFailure) {
-        setState(() => _modelLoadError = l10n.somethingWentWrong);
+        if (!silent) {
+          final l10n = AppLocalizations.of(context)!;
+          setState(() => _modelLoadError = l10n.somethingWentWrong);
+        }
         return;
       }
       final models = List<AiModel>.from(result.data ?? [])
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-      setState(() => _availableModels = models);
+      ref.read(availableModelsProvider.notifier).state = models;
+      setState(() {
+        _availableModels = models;
+        _modelLoadError = null;
+      });
     } catch (e) {
       _logger.w('Failed to load models', e);
-      if (mounted) setState(() => _modelLoadError = l10n.somethingWentWrong);
+      if (mounted && !silent) {
+        final l10n = AppLocalizations.of(context)!;
+        setState(() => _modelLoadError = l10n.somethingWentWrong);
+      }
     } finally {
-      if (mounted) setState(() => _isLoadingModels = false);
+      if (identical(_modelsHttpClient, client)) {
+        _modelsHttpClient = null;
+      }
+      client.close();
+      if (mounted && !silent) {
+        setState(() => _isLoadingModels = false);
+      }
     }
   }
 
@@ -613,10 +595,10 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             _buildProviderSection(),
             const SizedBox(height: 16),
             _buildApiSection(
-              title: l10n.apiKeyForProvider(_providerLabel(_selectedProvider)),
+              title: l10n.apiKeyForProvider(_selectedProvider.profile.displayName(l10n)),
               controller: _apiKeyController,
-              hint: _keyHintFor(_selectedProvider),
-              description: _keyDescriptionFor(_selectedProvider, l10n),
+              hint: _selectedProvider.profile.apiKeyHint(l10n),
+              description: _selectedProvider.profile.keyDescription(l10n),
               obscureText: _obscureApiKey,
               onToggleVisibility: () => setState(() {
                 _obscureApiKey = !_obscureApiKey;
@@ -651,7 +633,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             _buildApiSection(
               title: l10n.backupApiKey,
               controller: _backupApiKeyController,
-              hint: _keyHintFor(_selectedBackupProvider),
+              hint: _selectedBackupProvider.profile.apiKeyHint(l10n),
               description: l10n.backupApiKeyDescription,
               obscureText: _obscureBackupApiKey,
               onToggleVisibility: () => setState(() {
@@ -823,13 +805,13 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             border: OutlineInputBorder(),
           ),
           items: LlmProvider.values.map((provider) {
-            final label = _providerLabel(provider);
+            final profile = provider.profile;
             return DropdownMenuItem(
               value: provider,
               child: Row(
                 children: [
-                  Text(label),
-                  if (provider == LlmProvider.openRouter) ...[
+                  Text(profile.displayName(l10n)),
+                  if (profile.isRecommended) ...[
                     const SizedBox(width: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
@@ -874,12 +856,17 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               _selectedModel = '';
 
               final currentUrl = _baseUrlController.text;
-              if (currentUrl.isEmpty || _knownDefaultUrls.contains(currentUrl)) {
-                _baseUrlController.text = _defaultUrlFor(value);
+              if (currentUrl.isEmpty ||
+                  LlmProviderProfile.knownDefaultUrls.contains(currentUrl)) {
+                _baseUrlController.text = value.profile.defaultBaseUrl;
               }
               _availableModels = const [];
+              _modelLoadError = null;
             });
             _updateUnsavedChanges();
+            if (value.profile.autoLoadModelsOnSelect) {
+              unawaited(_loadModels(silent: true));
+            }
           },
         ),
         const SizedBox(height: 8),
@@ -912,14 +899,14 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  l10n.providerSetupGuide(_providerLabel(_selectedProvider)),
+                  l10n.providerSetupGuide(_selectedProvider.profile.displayName(l10n)),
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: AppWeight.title,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  _setupGuideFor(_selectedProvider, l10n),
+                  _selectedProvider.profile.setupGuide(l10n),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -935,9 +922,13 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   Widget _buildModelSelector(AppLocalizations l10n) {
     final theme = Theme.of(context);
     final current = _selectedModel;
+    final fallbackModels = _availableModels.isEmpty
+        ? _selectedProvider.profile.curatedModels
+        : const <String>[];
     final ids = <String>{
       if (current.isNotEmpty) current,
       ..._availableModels.map((m) => m.id),
+      ...fallbackModels,
     }.toList();
 
     return Column(
@@ -1037,10 +1028,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             border: OutlineInputBorder(),
           ),
           items: LlmProvider.values.map((provider) {
-            final label = _providerLabel(provider);
             return DropdownMenuItem(
               value: provider,
-              child: Text(label),
+              child: Text(provider.profile.displayName(l10n)),
             );
           }).toList(),
           onChanged: (value) {
@@ -1048,8 +1038,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             setState(() {
               _selectedBackupProvider = value;
               final currentUrl = _backupBaseUrlController.text;
-              if (currentUrl.isEmpty || _knownDefaultUrls.contains(currentUrl)) {
-                _backupBaseUrlController.text = _defaultUrlFor(value);
+              if (currentUrl.isEmpty ||
+                  LlmProviderProfile.knownDefaultUrls.contains(currentUrl)) {
+                _backupBaseUrlController.text = value.profile.defaultBaseUrl;
               }
             });
             _updateUnsavedChanges();
@@ -1085,14 +1076,14 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  l10n.providerSetupGuide(_providerLabel(_selectedBackupProvider)),
+                  l10n.providerSetupGuide(_selectedBackupProvider.profile.displayName(l10n)),
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: AppWeight.title,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  _setupGuideFor(_selectedBackupProvider, l10n),
+                  _selectedBackupProvider.profile.setupGuide(l10n),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

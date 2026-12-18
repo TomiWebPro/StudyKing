@@ -6,7 +6,7 @@ import '../../../core/errors/result.dart';
 import '../../../core/utils/logger.dart';
 import '../llm_usage_meter.dart';
 import '../prep_budget.dart' show PrepCategory;
-import 'llm_chat_service.dart' show LlmProvider;
+import 'llm_provider_profile.dart';
 
 /// Creates embedding vectors for text through the configured LLM provider.
 ///
@@ -59,44 +59,17 @@ class EmbeddingService {
         _ownsHttpClient = httpClient == null;
 
   String get _embeddingsUrl {
-    switch (provider) {
-      case LlmProvider.openRouter:
-        final url = baseUrl.isNotEmpty ? baseUrl : ApiConfig.openRouterBaseUrlString;
-        return '$url/embeddings';
-      case LlmProvider.ollama:
-        final url = baseUrl.isNotEmpty ? baseUrl : ApiConfig.ollamaDefaultUrl;
-        return '$url/api/embeddings';
-      case LlmProvider.openAI:
-        final url = baseUrl.isNotEmpty ? baseUrl : ApiConfig.openAIDefaultUrl;
-        return '$url/embeddings';
-      case LlmProvider.custom:
-        final url = baseUrl.isNotEmpty ? baseUrl : ApiConfig.openAIDefaultUrl;
-        return '$url/embeddings';
-    }
+    final profile = provider.profile;
+    // A provider that requires an explicit base URL is rejected before this
+    // getter is reached, so every remaining provider has a usable default:
+    // normalizeBaseUrl supplies it when [baseUrl] is empty.
+    return '${profile.normalizeBaseUrl(baseUrl)}${profile.embeddingsPath}';
   }
 
-  Map<String, String> get _headers {
-    switch (provider) {
-      case LlmProvider.openRouter:
-        return {
-          'Content-Type': 'application/json',
-          'Authorization': '${ApiConfig.bearerAuth}$apiKey',
-          'HTTP-Referer': 'StudyKing',
-        };
-      case LlmProvider.ollama:
-        return {'Content-Type': 'application/json'};
-      case LlmProvider.openAI:
-        return {
-          'Content-Type': 'application/json',
-          'Authorization': '${ApiConfig.bearerAuth}$apiKey',
-        };
-      case LlmProvider.custom:
-        return {
-          'Content-Type': 'application/json',
-          'Authorization': '${ApiConfig.bearerAuth}$apiKey',
-        };
-    }
-  }
+  Map<String, String> get _headers => provider.profile.buildHeaders(
+        apiKey: apiKey,
+        feature: 'embeddings',
+      );
 
   /// Closes the HTTP client when this service created it. A caller-injected
   /// client stays owned (and closed) by its caller, so shared clients are
@@ -115,10 +88,11 @@ class EmbeddingService {
       // custom provider's key, disclosing that credential to a third party
       // (#1923). Fail closed instead, mirroring
       // ModelListingService.fetchAvailableModels.
-      if (provider == LlmProvider.custom && baseUrl.trim().isEmpty) {
+      final profile = provider.profile;
+      if (profile.requiresExplicitBaseUrl && baseUrl.trim().isEmpty) {
         return Result.failure('Base URL required for custom provider');
       }
-      if(!isAllowedEndpoint(_embeddingsUrl,ollama:provider==LlmProvider.ollama)){
+      if (!isAllowedEndpoint(_embeddingsUrl, ollama: profile.allowsLocalHttp)) {
         return Result.failure('Insecure or invalid provider endpoint');
       }
       final response = await _httpClient.post(
@@ -128,7 +102,7 @@ class EmbeddingService {
           'model': modelId,
           // Ollama's legacy /api/embeddings endpoint expects the text
           // under "prompt"; OpenAI-compatible APIs use "input".
-          if (provider == LlmProvider.ollama)
+          if (profile.wireProtocol == LlmWireProtocol.ollama)
             'prompt': text
           else
             'input': text,

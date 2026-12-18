@@ -1582,6 +1582,29 @@ class AppLocalizationsEs extends AppLocalizations {
   String get apiKeyHint => 'sk-or-v1-...';
 
   @override
+  String get openAiApiKeyHint => 'sk-...';
+
+  @override
+  String get openCodeGoApiKeyHint => 'oc_sk_...';
+
+  @override
+  String get customProvider => 'Personalizado';
+
+  @override
+  String get ollamaNoKeyRequired => 'No se requiere para Ollama local';
+
+  @override
+  String get openAiKeyDescription =>
+      'Se envía a OpenAI. Obtén tu clave en https://platform.openai.com/api-keys';
+
+  @override
+  String get customApiKeyHint => 'tu-clave-de-api';
+
+  @override
+  String get customKeyDescription =>
+      'Se envía como token Bearer a tu endpoint personalizado.';
+
+  @override
   String get apiBaseUrlHint => 'https://openrouter.ai/api/v1';
 
   @override
@@ -6616,6 +6639,14 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get openAiSetupGuide =>
       'Visite platform.openai.com/api-keys → Cree una nueva clave → Cópiela aquí';
+
+  @override
+  String get openCodeGoSetupGuide =>
+      'Visite opencode.ai/console → Suscríbase a Go → Copie la clave API → Péguela aquí';
+
+  @override
+  String get openCodeGoApiKeyDescription =>
+      'Se envía a OpenCode Go. Obtenga su clave en https://opencode.ai/console';
 
   @override
   String get firstPracticeBanner =>

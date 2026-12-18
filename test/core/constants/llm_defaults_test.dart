@@ -16,6 +16,11 @@ void main() {
       expect(defaultModelForProvider(LlmProvider.openAI), equals('gpt-4o-mini'));
     });
 
+    test('returns kimi-k3 for OpenCode Go', () {
+      expect(defaultModelForProvider(LlmProvider.openCodeGo), equals('kimi-k3'));
+      expect(openCodeGoCuratedModels, contains('kimi-k3'));
+    });
+
     test('each provider gets a non-empty model', () {
       final models = LlmProvider.values.map(defaultModelForProvider).toSet();
       expect(models, isNotEmpty);

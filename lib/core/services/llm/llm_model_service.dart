@@ -3,7 +3,7 @@ import 'package:http/http.dart' as http;
 import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/utils/logger.dart';
-import 'llm_chat_service.dart';
+import 'llm_provider_profile.dart';
 
 class AiModel {
   final String id;
@@ -11,6 +11,7 @@ class AiModel {
   final String provider;
   final String? contextLength;
   final String? pricing;
+  final bool? supportsVision;
 
   const AiModel({
     required this.id,
@@ -18,7 +19,33 @@ class AiModel {
     required this.provider,
     this.contextLength,
     this.pricing,
+    this.supportsVision,
   });
+
+  static bool? _parseSupportsVision(dynamic data) {
+    if (data is! Map) return null;
+    final modalities = data['modalities'];
+    if (modalities is Map) {
+      final input = modalities['input'];
+      if (input is List) {
+        return input.any((m) => m.toString().toLowerCase().startsWith('image'));
+      }
+    }
+    final architecture = data['architecture'];
+    if (architecture is Map) {
+      final inputModalities = architecture['input_modalities'];
+      if (inputModalities is List) {
+        return inputModalities
+            .any((m) => m.toString().toLowerCase().startsWith('image'));
+      }
+      final modality = architecture['modality'];
+      if (modality is String && modality.isNotEmpty) {
+        final inputSide = modality.split('->').first.toLowerCase();
+        return inputSide.contains('image');
+      }
+    }
+    return null;
+  }
 
   factory AiModel.fromOpenRouter(dynamic data) {
     String? id = data['id'] as String?;
@@ -47,6 +74,7 @@ class AiModel {
       provider: provider,
       contextLength: contextLength,
       pricing: pricing,
+      supportsVision: _parseSupportsVision(data),
     );
   }
 
@@ -81,14 +109,37 @@ class AiModel {
     );
   }
 
-  factory AiModel.fromOpenAI(dynamic data) {
+  /// Parses an OpenAI-compatible `/models` entry into an [AiModel].
+  factory AiModel.fromOpenAICompatible(
+    dynamic data, {
+    String provider = 'OpenAI',
+  }) {
     final id = data['id'] as String? ?? 'unknown';
+    final rawName = (data['name'] as String?)?.trim();
+    final name = (rawName != null && rawName.isNotEmpty)
+        ? rawName
+        : id.replaceAll('-', ' ').replaceAll('_', ' ');
+    final limit = data['limit'] as Map?;
+    final contextLength = limit?['context']?.toString();
+    final cost = data['cost'] as Map?;
+    final textCost = cost?['text'] as Map?;
+    final inputCost = textCost?['input'] as Map?;
+    final pricing = inputCost?['price']?.toString();
     return AiModel(
       id: id,
-      name: id.replaceAll('-', ' ').replaceAll('_', ' '),
-      provider: 'OpenAI',
+      name: name,
+      provider: provider,
+      contextLength: contextLength,
+      pricing: pricing,
+      supportsVision: _parseSupportsVision(data),
     );
   }
+
+  factory AiModel.fromOpenAI(dynamic data) =>
+      AiModel.fromOpenAICompatible(data, provider: 'OpenAI');
+
+  factory AiModel.fromOpenCodeGo(dynamic data) =>
+      AiModel.fromOpenAICompatible(data, provider: 'OpenCode Go');
 }
 
 class ModelListingService {
@@ -108,57 +159,30 @@ class ModelListingService {
         _httpClient = httpClient ?? http.Client(),
         _provider = provider;
 
-  /// The single base URL used for both validation and the actual request
-  /// for [activeProvider]: an explicitly configured [_baseUrl] (gateway /
-  /// proxy) when present, otherwise the default host for the *active*
-  /// provider. Resolving from the active provider (not the constructor
-  /// [_provider]) means an explicit `fetchAvailableModels(provider: X)`
-  /// override validates and queries X's host.
-  String _requestBaseUrl(LlmProvider activeProvider) {
-    final configured = _baseUrl.trim();
-    if (configured.isNotEmpty) {
-      return configured.replaceFirst(RegExp(r'/+$'), '');
-    }
-    switch (activeProvider) {
-      case LlmProvider.ollama:
-        return ApiConfig.ollamaDefaultUrl;
-      case LlmProvider.openAI:
-        return ApiConfig.openAIDefaultUrl;
-      case LlmProvider.openRouter:
-        return ApiConfig.openRouterBaseUrlString;
-      case LlmProvider.custom:
-        // No safe default exists for a custom endpoint: returning another
-        // provider's host here would send the custom provider's key there.
-        // Callers fail closed via the guard in [fetchAvailableModels].
-        return _baseUrl;
-    }
-  }
-
   Future<Result<List<AiModel>>> fetchAvailableModels({LlmProvider? provider}) async {
     final activeProvider = provider ?? _provider ?? LlmProvider.openRouter;
+    final profile = activeProvider.profile;
     // A custom provider without an explicit base URL has nowhere safe to
     // send the request: fail without performing any HTTP call so the custom
     // key is never transmitted to another provider's host.
-    if (activeProvider == LlmProvider.custom && _baseUrl.isEmpty) {
+    if (profile.requiresExplicitBaseUrl && _baseUrl.trim().isEmpty) {
       return Result.failure('Base URL required for custom provider');
     }
     // Resolve once so the URL validated by the guard below is exactly the
-    // URL every _fetch*Models path requests.
-    final requestBaseUrl = _requestBaseUrl(activeProvider);
+    // URL requested.
+    final requestBaseUrl = profile.normalizeBaseUrl(_baseUrl);
     try {
-      if(!isAllowedEndpoint(requestBaseUrl,ollama:activeProvider==LlmProvider.ollama)) {
+      if (!isAllowedEndpoint(requestBaseUrl, ollama: profile.allowsLocalHttp)) {
         return Result.failure('Insecure or invalid provider endpoint');
       }
-      switch (activeProvider) {
-        case LlmProvider.ollama:
-          return await _fetchOllamaModels(requestBaseUrl);
-        case LlmProvider.openAI:
-          return await _fetchOpenAIModels(requestBaseUrl);
-        case LlmProvider.openRouter:
-          return await _fetchOpenRouterModels(requestBaseUrl);
-        case LlmProvider.custom:
-          return await _fetchOpenAIModels(requestBaseUrl);
-      }
+      return await _requestModels(
+        url: '$requestBaseUrl${profile.modelsPath}',
+        providerName: profile.modelListProviderName,
+        listKey: profile.modelsListKey,
+        parse: profile.parseModel,
+        filter: profile.filterModel,
+        headers: profile.buildModelsHeaders(apiKey: _apiKey),
+      );
     } catch (e) {
       _logger.w('Error fetching models', e);
       return Result.failure(e.toString(), errorKind: classifyResultError(e));
@@ -175,6 +199,7 @@ class ModelListingService {
     required String providerName,
     required String listKey,
     required AiModel Function(dynamic model) parse,
+    bool Function(dynamic model)? filter,
     Map<String, String>? headers,
   }) async {
     final response = await _httpClient.get(Uri.parse(url), headers: headers);
@@ -196,46 +221,13 @@ class ModelListingService {
         return Result.failure(message,
             errorKind: ResultErrorKind.malformedResponse);
       }
-      return Result.success(models.map(parse).toList());
+      final filtered = filter == null ? models : models.where(filter);
+      return Result.success(filtered.map(parse).toList());
     } catch (e) {
       _logger.w('Malformed $providerName models response', e);
       return Result.failure('Malformed $providerName models response: $e',
           errorKind: ResultErrorKind.malformedResponse);
     }
-  }
-
-  Future<Result<List<AiModel>>> _fetchOpenRouterModels(String requestBaseUrl) {
-    return _requestModels(
-      url: '$requestBaseUrl/models',
-      providerName: 'OpenRouter',
-      listKey: 'data',
-      parse: AiModel.fromOpenRouter,
-      headers: {
-        'Authorization': '${ApiConfig.bearerAuth}$_apiKey',
-        'HTTP-Referer': BuildConfig.appName,
-      },
-    );
-  }
-
-  Future<Result<List<AiModel>>> _fetchOllamaModels(String requestBaseUrl) {
-    return _requestModels(
-      url: '$requestBaseUrl/api/tags',
-      providerName: 'Ollama',
-      listKey: 'models',
-      parse: AiModel.fromOllama,
-    );
-  }
-
-  Future<Result<List<AiModel>>> _fetchOpenAIModels(String requestBaseUrl) {
-    return _requestModels(
-      url: '$requestBaseUrl/models',
-      providerName: 'OpenAI',
-      listKey: 'data',
-      parse: AiModel.fromOpenAI,
-      headers: {
-        'Authorization': '${ApiConfig.bearerAuth}$_apiKey',
-      },
-    );
   }
 
   /// Resolves [id] against a fetched model list.

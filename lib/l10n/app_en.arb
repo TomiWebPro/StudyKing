@@ -1954,6 +1954,34 @@
   "@apiKeyHint": {
     "description": "Hint text for API key input"
   },
+  "openAiApiKeyHint": "sk-...",
+  "@openAiApiKeyHint": {
+    "description": "API key field hint for the OpenAI provider"
+  },
+  "openCodeGoApiKeyHint": "oc_sk_...",
+  "@openCodeGoApiKeyHint": {
+    "description": "API key field hint for the OpenCode Go provider"
+  },
+  "customProvider": "Custom",
+  "@customProvider": {
+    "description": "Name of the custom LLM provider option"
+  },
+  "ollamaNoKeyRequired": "Not required for local Ollama",
+  "@ollamaNoKeyRequired": {
+    "description": "API key hint when the selected provider is Ollama"
+  },
+  "openAiKeyDescription": "Sent to OpenAI. Get your key from https://platform.openai.com/api-keys",
+  "@openAiKeyDescription": {
+    "description": "API key description when the selected provider is OpenAI"
+  },
+  "customApiKeyHint": "your-api-key",
+  "@customApiKeyHint": {
+    "description": "API key field hint for a custom provider"
+  },
+  "customKeyDescription": "Sent as a Bearer token to your custom endpoint.",
+  "@customKeyDescription": {
+    "description": "API key description for a custom provider"
+  },
   "apiBaseUrlHint": "https://openrouter.ai/api/v1",
   "@apiBaseUrlHint": {
     "description": "Hint text for API base URL input"
@@ -8526,6 +8554,14 @@
     "openAiSetupGuide": "Visit platform.openai.com/api-keys → Create new key → Copy here",
     "@openAiSetupGuide": {
       "description": "Setup guide for OpenAI API key"
+    },
+    "openCodeGoSetupGuide": "Visit opencode.ai/console → Subscribe to Go → Copy API key → Paste here",
+    "@openCodeGoSetupGuide": {
+      "description": "Setup guide for OpenCode Go API key"
+    },
+    "openCodeGoApiKeyDescription": "Sent to OpenCode Go. Get your key from https://opencode.ai/console",
+    "@openCodeGoApiKeyDescription": {
+      "description": "Description for OpenCode Go API key field"
     },
     "firstPracticeBanner": "First time practicing? Quick Practice is a great place to start!",
     "@firstPracticeBanner": {

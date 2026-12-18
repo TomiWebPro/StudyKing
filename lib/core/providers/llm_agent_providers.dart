@@ -50,7 +50,7 @@ import 'package:studyking/features/mentor/services/tools/revisit_sources_tool.da
 import 'package:studyking/features/mentor/services/tools/review_mistakes_tool.dart';
 import 'package:studyking/features/mentor/services/tools/suggest_practice_tool.dart';
 import 'package:studyking/features/mentor/services/tools/switch_provider_tool.dart';
-import 'package:studyking/core/services/llm/llm_chat_service.dart' show LlmProvider;
+import 'package:studyking/core/services/llm/llm_provider_profile.dart';
 import 'package:studyking/features/mentor/providers/mentor_providers.dart';
 import 'package:studyking/features/lessons/providers/lesson_providers.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
@@ -60,18 +60,8 @@ import 'package:studyking/features/subjects/providers/topic_repository_provider.
 /// `baseUrl`. Custom providers have no safe default: an empty string forces
 /// downstream callers (e.g. model listing) to fail closed instead of reusing
 /// the previous endpoint or another provider's host.
-String defaultBaseUrlForProvider(LlmProvider provider) {
-  switch (provider) {
-    case LlmProvider.openRouter:
-      return ApiConfig.openRouterBaseUrlString;
-    case LlmProvider.openAI:
-      return ApiConfig.openAIDefaultUrl;
-    case LlmProvider.ollama:
-      return ApiConfig.ollamaDefaultUrl;
-    case LlmProvider.custom:
-      return '';
-  }
-}
+String defaultBaseUrlForProvider(LlmProvider provider) =>
+    provider.profile.defaultBaseUrl;
 
 /// Shared, long-lived [ConfirmationGate] for all gated agent tools (#1681).
 ///
@@ -337,7 +327,7 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
             : defaultBaseUrlForProvider(provider);
         if (effectiveBaseUrl.isNotEmpty &&
             !isAllowedEndpoint(effectiveBaseUrl,
-                ollama: provider == LlmProvider.ollama)) {
+                ollama: provider.profile.allowsLocalHttp)) {
           return Result.failure('Insecure provider endpoint');
         }
         // Always apply the resolved model: keeping the previous provider's
@@ -496,7 +486,7 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
   // loop (dry-run scenario_new_user_learn_chemistry step 3). Cloud providers
   // still require a key.
   if (llmService.config.apiKey.isEmpty &&
-      llmService.config.provider != LlmProvider.ollama) {
+      llmService.config.provider.profile.requiresApiKey) {
     return null;
   }
 

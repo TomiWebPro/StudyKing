@@ -213,6 +213,7 @@ void main() {
         LlmProvider.openRouter,
         LlmProvider.ollama,
         LlmProvider.openAI,
+        LlmProvider.openCodeGo,
         LlmProvider.custom,
       ]);
     });
@@ -4302,6 +4303,107 @@ void main() {
       expect(client.callCount, 0);
       expect(taskManager.tasks.first.status, LlmTaskStatus.failed);
       expect(taskManager.activeTasks, isEmpty);
+    });
+  });
+
+  group('requires-explicit-base-url fails closed (#1923)', () {
+    test('custom chat with empty base URL fails without any HTTP request',
+        () async {
+      final client = _FakeHttpClient();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      const config = LlmConfiguration(
+        provider: LlmProvider.custom,
+        apiKey: 'sk-custom-secret',
+      );
+      final service = LlmService(
+        config: config,
+        httpClient: client,
+        taskManager: taskManager,
+      );
+
+      final result = await service.chat(message: 'Hi', modelId: 'm');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'Base URL required for custom provider');
+      expect(client.callCount, 0,
+          reason: 'the custom key must never reach another provider host');
+      expect(taskManager.tasks, hasLength(1));
+      expect(taskManager.tasks.single.status, LlmTaskStatus.failed);
+      expect(taskManager.activeTasks, isEmpty);
+    });
+
+    test('custom chat with whitespace-only base URL fails closed too', () async {
+      final client = _FakeHttpClient();
+      const config = LlmConfiguration(
+        provider: LlmProvider.custom,
+        apiKey: 'sk-custom-secret',
+        baseUrl: '   ',
+      );
+      final service = LlmService(config: config, httpClient: client);
+
+      final result = await service.chat(message: 'Hi', modelId: 'm');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'Base URL required for custom provider');
+      expect(client.callCount, 0);
+    });
+
+    test('custom stream with empty base URL fails without any HTTP request',
+        () async {
+      final client = _FakeHttpClient();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      const config = LlmConfiguration(
+        provider: LlmProvider.custom,
+        apiKey: 'sk-custom-secret',
+      );
+      final service = LlmService(
+        config: config,
+        httpClient: client,
+        taskManager: taskManager,
+      );
+
+      await expectLater(
+        service.chatStream(message: 'Hi', modelId: 'm'),
+        emitsError(
+          predicate(
+            (Object e) =>
+                e is FormatException &&
+                e.toString() == 'Base URL required for custom provider',
+          ),
+        ),
+      );
+
+      expect(client.callCount, 0,
+          reason: 'the custom key must never reach another provider host');
+      expect(taskManager.tasks, hasLength(1));
+      expect(taskManager.tasks.single.status, LlmTaskStatus.failed);
+      expect(taskManager.activeTasks, isEmpty);
+    });
+
+    test('Ollama chat with non-local http base URL fails without a request',
+        () async {
+      final client = _FakeHttpClient();
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
+      const config = LlmConfiguration(
+        provider: LlmProvider.ollama,
+        apiKey: '',
+        baseUrl: 'http://example.com',
+      );
+      final service = LlmService(
+        config: config,
+        httpClient: client,
+        taskManager: taskManager,
+      );
+
+      final result = await service.chat(message: 'Hi', modelId: 'llama3');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'Insecure or invalid provider endpoint');
+      expect(client.callCount, 0);
+      expect(taskManager.tasks.single.status, LlmTaskStatus.failed);
     });
   });
 

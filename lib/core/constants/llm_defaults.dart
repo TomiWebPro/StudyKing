@@ -1,18 +1,9 @@
-import '../services/llm/llm_chat_service.dart' show LlmProvider;
+import '../services/llm/llm_provider_profile.dart';
+export '../services/llm/llm_provider_profile.dart' show openCodeGoCuratedModels;
 import '../../l10n/generated/app_localizations.dart';
 
-String defaultModelForProvider(LlmProvider provider) {
-  switch (provider) {
-    case LlmProvider.openRouter:
-      return 'gemini-2.0-flash';
-    case LlmProvider.ollama:
-      return 'llama3';
-    case LlmProvider.openAI:
-      return 'gpt-4o-mini';
-    case LlmProvider.custom:
-      return 'gpt-4o-mini';
-  }
-}
+String defaultModelForProvider(LlmProvider provider) =>
+    provider.profile.defaultModel;
 
 String evaluationPromptTemplate({
   required AppLocalizations l10n,
