@@ -1264,4 +1264,143 @@ void main() {
       expect(find.text('Something went wrong'), findsNothing);
     });
   });
+
+  group('SubjectDetailScreen - header and tab layout', () {
+    testWidgets(
+      'header and tab bar do not overlap on short desktop viewport with back button',
+      (tester) async {
+        tester.view.physicalSize = const Size(1100, 350);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: AppTheme.lightTheme(),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Builder(
+                builder: (context) => Scaffold(
+                  body: ElevatedButton(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => SubjectDetailScreen(
+                          subject: _testSubject,
+                          fixedStudentId: 'student-1',
+                        ),
+                      ),
+                    ),
+                    child: const Text('Open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('Mathematics'), findsOneWidget);
+        expect(find.text('MATH101'), findsOneWidget);
+        expect(find.text('Dr. Smith'), findsOneWidget);
+        expect(find.byType(BackButton), findsOneWidget);
+
+        final headerRect = tester.getRect(
+          find.byKey(const ValueKey('subject-detail-header')),
+        );
+        final tabBarRect = tester.getRect(find.byType(TabBar));
+        final avatarRect = tester.getRect(find.byType(CircleAvatar));
+        final titleRect = tester.getRect(find.text('Mathematics'));
+        final lessonsTabRect = tester.getRect(find.text('Lessons'));
+        final backRect = tester.getRect(find.byType(BackButton));
+        final moreRect = tester.getRect(find.byIcon(Icons.more_vert));
+
+        expect(headerRect.bottom, lessThanOrEqualTo(tabBarRect.top));
+        expect(titleRect.bottom, lessThanOrEqualTo(tabBarRect.top));
+        expect(lessonsTabRect.top, greaterThanOrEqualTo(headerRect.bottom));
+        expect(backRect.right, lessThanOrEqualTo(avatarRect.left));
+        expect(avatarRect.right, lessThanOrEqualTo(titleRect.left));
+        expect(titleRect.right, lessThanOrEqualTo(moreRect.left));
+      },
+    );
+
+    testWidgets(
+      'compact phone at 2.0x text scale with metadata and back button has no overflow',
+      (tester) async {
+        tester.view.physicalSize = const Size(375, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: AppTheme.lightTheme(),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  textScaler: const TextScaler.linear(2.0),
+                ),
+                child: child!,
+              ),
+              home: Builder(
+                builder: (context) => Scaffold(
+                  body: ElevatedButton(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => SubjectDetailScreen(
+                          subject: _testSubject,
+                          fixedStudentId: 'student-1',
+                        ),
+                      ),
+                    ),
+                    child: const Text('Open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final headerRect = tester.getRect(
+          find.byKey(const ValueKey('subject-detail-header')),
+        );
+        final tabBarRect = tester.getRect(find.byType(TabBar));
+        expect(headerRect.bottom, lessThanOrEqualTo(tabBarRect.top));
+      },
+    );
+
+    testWidgets('high contrast theme renders header cleanly', (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: AppTheme.highContrastLightTheme(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(highContrast: true),
+              child: child!,
+            ),
+            home: SubjectDetailScreen(
+              subject: _testSubject,
+              fixedStudentId: 'student-1',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Mathematics'), findsOneWidget);
+      expect(find.text('MATH101'), findsOneWidget);
+    });
+  });
 }
