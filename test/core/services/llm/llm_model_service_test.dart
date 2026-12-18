@@ -251,12 +251,31 @@ void main() {
         expect(model.id, 'gpt-4');
         expect(model.name, 'gpt 4');
         expect(model.provider, 'Unknown');
+        expect(model.vendor, isEmpty);
+      });
+
+      test('derives both provider and name from a namespaced id (#582)', () {
+        final model = AiModel.fromId('anthropic/claude-3.5-sonnet');
+        expect(model.provider, 'anthropic');
+        expect(model.name, 'claude 3.5 sonnet');
+        expect(model.vendor, 'anthropic');
+      });
+
+      test('agrees with fromOpenRouter on provider and name for the same id',
+          () {
+        const id = 'anthropic/claude-3.5-sonnet';
+        final fromId = AiModel.fromId(id);
+        final fromOpenRouter = AiModel.fromOpenRouter({'id': id});
+        expect(fromOpenRouter.provider, fromId.provider);
+        expect(fromOpenRouter.name, fromId.name);
+        expect(fromOpenRouter.vendor, fromId.vendor);
       });
 
       test('creates from provider/id format', () {
         final model = AiModel.fromId('openrouter/gpt-4-turbo');
         expect(model.id, 'openrouter/gpt-4-turbo');
         expect(model.name, 'gpt 4 turbo');
+        expect(model.provider, 'openrouter');
       });
 
       test('handles id with special characters', () {
@@ -290,6 +309,42 @@ void main() {
         final model = AiModel(id: 'test-id', name: 'Test Name', provider: 'TestProv');
         expect(model.toString(), 'AiModel(id: test-id, name: Test Name, provider: TestProv)');
       });
+    });
+  });
+
+  group('ModelIdentity', () {
+    test('parses vendor and model from a namespaced id', () {
+      final identity = ModelIdentity.parse('anthropic/claude-3.5-sonnet');
+      expect(identity.vendor, 'anthropic');
+      expect(identity.model, 'claude-3.5-sonnet');
+      expect(identity.hasVendor, isTrue);
+    });
+
+    test('keeps nested segments in the model part', () {
+      final identity = ModelIdentity.parse('vendor/family/model');
+      expect(identity.vendor, 'vendor');
+      expect(identity.model, 'family/model');
+    });
+
+    test('treats an unnamespaced id as model only', () {
+      final identity = ModelIdentity.parse('gpt-4');
+      expect(identity.vendor, isEmpty);
+      expect(identity.model, 'gpt-4');
+      expect(identity.hasVendor, isFalse);
+    });
+
+    test('treats an empty vendor prefix as no vendor', () {
+      final identity = ModelIdentity.parse('/model');
+      expect(identity.vendor, isEmpty);
+      expect(identity.hasVendor, isFalse);
+      expect(identity.model, 'model');
+    });
+
+    test('displayName normalizes separators', () {
+      expect(
+        ModelIdentity.parse('v/claude-3:opus_turbo').displayName,
+        'claude 3opus turbo',
+      );
     });
   });
 
