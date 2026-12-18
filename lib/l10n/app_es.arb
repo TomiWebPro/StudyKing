@@ -964,6 +964,14 @@
   "@pleaseConfigureApiKey": {
     "description": "Dialog content when API key is missing"
   },
+  "llmSetupMissingApiKey": "Clave API no configurada. Configure una clave API en Ajustes para usar las funciones de IA.",
+  "@llmSetupMissingApiKey": {
+    "description": "Streamed setup error when the selected LLM provider needs an API key and none is configured"
+  },
+  "llmSetupMissingCustomBaseUrl": "URL base no configurada. Configure su proveedor de IA en Ajustes para usar las funciones de IA.",
+  "@llmSetupMissingCustomBaseUrl": {
+    "description": "Streamed setup error when a custom LLM provider has no base URL"
+  },
   "ok": "Aceptar",
   "@ok": {
     "description": "OK button label"

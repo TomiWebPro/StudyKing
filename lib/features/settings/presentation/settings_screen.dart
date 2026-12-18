@@ -630,9 +630,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
   String _getAiModelLabel(String model) {
     final l10n = AppLocalizations.of(context)!;
     if (model.isEmpty) return '⚠ ${l10n.selectModelFromApi}';
-    final parts = model.split('/');
-    if (parts.length < 2) return model;
-    final name = parts.last.replaceAll('-', ' ').replaceAll('_', ' ').trim();
+    // Render the canonical identity fields instead of re-splitting the id.
+    final parsed = AiModel.fromId(model);
+    if (parsed.vendor.isEmpty) return model;
+    final name = parsed.name;
     if (name.isEmpty) return model;
     return name[0].toUpperCase() + name.substring(1);
   }
@@ -753,7 +754,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
 
   Future<void> _showAiModelSelection(String currentModel, String apiKey, LlmProvider llmProvider, String apiBaseUrl) async {
     final l10n = AppLocalizations.of(context)!;
-    if (apiKey.isEmpty && llmProvider != LlmProvider.ollama) {
+    // The one capability decision from the configuration: keyless local
+    // providers (Ollama) can list models without an API key.
+    final providerConfig = LlmConfiguration(
+      provider: llmProvider,
+      apiKey: apiKey,
+      baseUrl: apiBaseUrl,
+    );
+    if (!providerConfig.canUseProvider) {
       showDialog(
         context: context,
         builder: (_) => AlertDialog(

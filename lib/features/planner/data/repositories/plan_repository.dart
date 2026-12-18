@@ -70,10 +70,27 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
 
   /// Deletes the plan the student-facing API resolves to, using the same
   /// single key resolution as [loadPlan].
+  ///
+  /// "Nothing resolved" is an explicit failure, never a silent success:
+  /// [ResultReadX.resolveRead] only produces `Plan_not_found` from a read
+  /// that actually succeeded without a value, while a pointer or storage
+  /// failure keeps its original error and [ResultErrorKind].
   Future<Result<void>> deletePlan(String studentId) async {
     final idResult = await _resolvePlanId(studentId);
-    if (idResult.isFailure) return Result.failure(idResult.error);
-    return super.delete(idResult.data!);
+    if (idResult.isFailure) {
+      return Result.failure(idResult.error, errorKind: idResult.errorKind);
+    }
+    final planId = idResult.data!;
+    final planResult = (await super.get(planId)).resolveRead(
+          onMissing: () =>
+              'Plan_not_found: no plan stored for $studentId (resolved id: $planId)',
+          logger: _logger,
+          context: 'PlanRepository.deletePlan',
+        );
+    if (planResult.isFailure) {
+      return Result.failure(planResult.error, errorKind: planResult.errorKind);
+    }
+    return super.delete(planId);
   }
 
   Future<Result<void>> deletePlanById(String planId) async {

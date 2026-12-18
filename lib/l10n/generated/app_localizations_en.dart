@@ -822,6 +822,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pleaseConfigureApiKey => 'Please configure your API key first.';
 
   @override
+  String get llmSetupMissingApiKey =>
+      'API key not configured. Please set up an API key in Settings to use AI features.';
+
+  @override
+  String get llmSetupMissingCustomBaseUrl =>
+      'Base URL not configured. Please set up your AI provider in Settings to use AI features.';
+
+  @override
   String get ok => 'OK';
 
   @override

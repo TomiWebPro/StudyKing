@@ -1382,6 +1382,18 @@ abstract class AppLocalizations {
   /// **'Please configure your API key first.'**
   String get pleaseConfigureApiKey;
 
+  /// Streamed setup error when the selected LLM provider needs an API key and none is configured
+  ///
+  /// In en, this message translates to:
+  /// **'API key not configured. Please set up an API key in Settings to use AI features.'**
+  String get llmSetupMissingApiKey;
+
+  /// Streamed setup error when a custom LLM provider has no base URL
+  ///
+  /// In en, this message translates to:
+  /// **'Base URL not configured. Please set up your AI provider in Settings to use AI features.'**
+  String get llmSetupMissingCustomBaseUrl;
+
   /// OK button label
   ///
   /// In en, this message translates to:

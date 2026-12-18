@@ -326,6 +326,30 @@ void main() {
       expect(data.currentStreak, 5);
     });
 
+    test('currentStreak breaks when today is evaluated low, even if '
+        'yesterday was good (#351 canonical anchor)', () async {
+      final now = DateTime.now().dateOnly;
+      final service = _FakePlannerService();
+      service.setAdherenceRecords([
+        PlanAdherenceModel(id: 'a1', studentId: 'test-student',
+            date: now.subtract(const Duration(days: 1)), adherenceScore: 0.9),
+        PlanAdherenceModel(id: 'a2', studentId: 'test-student',
+            date: now.subtract(const Duration(days: 2)), adherenceScore: 0.9),
+        PlanAdherenceModel(id: 'a3', studentId: 'test-student',
+            date: now, adherenceScore: 0.2),
+      ]);
+
+      final container = ProviderContainer(
+        overrides: [
+          plannerServiceProvider.overrideWithValue(service),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final data = await container.read(adherenceSummaryProvider('test-student').future);
+      expect(data.currentStreak, 0);
+    });
+
     test('currentStreak counts a day once across several same-day records', () async {
       final now = DateTime.now().dateOnly;
       final service = _FakePlannerService();
