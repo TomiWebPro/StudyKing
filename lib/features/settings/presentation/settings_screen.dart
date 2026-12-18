@@ -863,7 +863,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with AutomaticK
       final current = SettingsService.getMentorCheckinFrequency();
       final options = [0, 1, 3, 7, 14, 30];
       final l10n = AppLocalizations.of(context)!;
-      showModalBottomSheet(
+      await showModalBottomSheet(
         context: context,
         builder: (_) => ListView(
           children: options
