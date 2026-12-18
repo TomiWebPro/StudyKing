@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:uuid/uuid.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -191,11 +192,21 @@ class MasteryRecorder {
     StudentAttempt? attempt;
 
     try {
-      final questionResult = await _questionRepo.get(questionId);
-      final question = questionResult.data;
-      if (question == null) {
-        return Result.failure('Question_not_found: $questionId');
+      // A storage failure must never masquerade as a missing question: the
+      // repository error is propagated, and Question_not_found is only
+      // produced by a read that succeeded without a value.
+      final questionResult = (await _questionRepo.get(questionId)).resolveRead(
+        onMissing: () => 'Question_not_found: $questionId',
+        logger: _logger,
+        context: 'Failed to read question $questionId',
+      );
+      if (questionResult.isFailure) {
+        return Result.failure(
+          questionResult.error,
+          errorKind: questionResult.errorKind,
+        );
       }
+      final question = questionResult.data!;
 
       final grade = _srEngine.mapConfidenceToGrade(
         isCorrect: isCorrect,
@@ -209,8 +220,11 @@ class MasteryRecorder {
         now: now,
       );
 
+      // A timestamp-derived id collides when two attempts for the same
+      // question land in the same millisecond and the repository `put`
+      // overwrites the first one. A v4 uuid is unique per attempt.
       attempt = StudentAttempt(
-        id: '${questionId}_${now.millisecondsSinceEpoch}',
+        id: const Uuid().v4(),
         studentId: studentId,
         questionId: questionId,
         subjectId: subjectId,

@@ -355,6 +355,15 @@
       }
     }
   },
+  "quickPracticeUpToQuestions": "{count, plural, =1{Up to 1 question, prioritised for you} other{Up to {count} questions, prioritised for you}}",
+  "@quickPracticeUpToQuestions": {
+    "description": "Quick practice subtitle when the session is capped and readiness-ordered",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "comingSoon": "Coming soon",
   "@comingSoon": {
     "description": "Label for unavailable features"
@@ -537,6 +546,15 @@
   "@accuracy": {
     "description": "Label for accuracy stat"
   },
+  "topicAccuracySemantics": "{percent} accuracy",
+  "@topicAccuracySemantics": {
+    "description": "Screen-reader label for a topic's accuracy progress bar",
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
   "examConfiguration": "Exam Configuration",
   "@examConfiguration": {
     "description": "Heading for exam configuration screen"
@@ -712,11 +730,11 @@
   "@cancel": {
     "description": "Cancel button label"
   },
-  "selectAvatar": "Select avatar {iconKey}",
+  "selectAvatar": "Select avatar {avatarName}",
   "@selectAvatar": {
     "description": "Semantic label for avatar selection",
     "placeholders": {
-      "iconKey": {
+      "avatarName": {
         "type": "String"
       }
     }
@@ -963,6 +981,10 @@
   "searchModels": "Search models",
   "@searchModels": {
     "description": "Hint text for model search field"
+  },
+  "noModelsMatch": "No models match your search",
+  "@noModelsMatch": {
+    "description": "Empty state shown when the model search filters out every model"
   },
   "modelRequestTimedOut": "Model request timed out. Please try again.",
   "@modelRequestTimedOut": {
@@ -2723,6 +2745,10 @@
   "@noSourcesAvailable": {
     "description": "Message when no sources are available"
   },
+  "noSourcesMatchFilters": "No sources match the current filters",
+  "@noSourcesMatchFilters": {
+    "description": "Message when sources exist but none match the active filters"
+  },
   "howConfident": "How confident are you?",
   "@howConfident": {
     "description": "Label for confidence selector"
@@ -3756,6 +3782,38 @@
   "@exportInstrumentationDetail": {
     "description": "Detail description for instrumentation export confirmation dialog"
   },
+  "exportAction": "Export",
+  "@exportAction": {
+    "description": "Confirm button label in export confirmation dialogs"
+  },
+  "exportCsvPrompt": "Export your full progress report as CSV.",
+  "@exportCsvPrompt": {
+    "description": "Imperative description for CSV export confirmation dialog"
+  },
+  "exportPdfPrompt": "Export your full progress report as PDF.",
+  "@exportPdfPrompt": {
+    "description": "Imperative description for PDF export confirmation dialog"
+  },
+  "exportJsonPrompt": "Export your full progress report as JSON.",
+  "@exportJsonPrompt": {
+    "description": "Imperative description for JSON export confirmation dialog"
+  },
+  "exportProgressCsvPrompt": "Export your progress statistics as CSV.",
+  "@exportProgressCsvPrompt": {
+    "description": "Imperative description for progress CSV export confirmation dialog"
+  },
+  "exportInstrumentationPrompt": "Export your progress analytics data.",
+  "@exportInstrumentationPrompt": {
+    "description": "Imperative description for instrumentation export confirmation dialog"
+  },
+  "exportCancelled": "Export cancelled",
+  "@exportCancelled": {
+    "description": "Neutral message when the share sheet is dismissed without sharing"
+  },
+  "shareResultUnavailable": "Shared, but this device cannot confirm the result",
+  "@shareResultUnavailable": {
+    "description": "Message when the platform cannot report the share outcome"
+  },
   "backupRestoreHint": "For a full data backup (subjects, questions, settings), go to Settings → Backup & Restore.",
   "@backupRestoreHint": {
     "description": "Hint text suggesting to use Settings for full data backup"
@@ -4281,6 +4339,22 @@
   "@planAdjustmentTitle": {
     "description": "Action title for plan adjustment suggestion"
   },
+  "createPlanActionTitle": "Create study plan",
+  "@createPlanActionTitle": {
+    "description": "Action title for a mentor-proposed study plan awaiting UI confirmation"
+  },
+  "createPlanActionDetail": "A {days}-day plan for {course}",
+  "@createPlanActionDetail": {
+    "description": "Details of a mentor-proposed study plan in the pending actions list",
+    "placeholders": {
+      "course": { "type": "String" },
+      "days": { "type": "int" }
+    }
+  },
+  "planChangedSinceProposal": "The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.",
+  "@planChangedSinceProposal": {
+    "description": "Rejection shown when the active plan differs from the one a pending action was proposed against"
+  },
   "actionNeeded": "Action needed",
   "@actionNeeded": {
     "description": "Fallback action title"
@@ -4603,6 +4677,10 @@
   "weeklyDigestDescription": "A weekly summary of your study time, accuracy, weak areas, and badges.",
   "@weeklyDigestDescription": {
     "description": "Settings toggle description for the weekly accountability digest"
+  },
+  "foregroundDeliveryNotice": "Nudges and digests run while StudyKing is open and catch up when you next launch it. Only the daily reminder and lesson alarms are scheduled with the system, so they still fire while the app is closed.",
+  "@foregroundDeliveryNotice": {
+    "description": "Caption in notification settings disclosing that proactive nudges are delivered in the foreground only"
   },
   "notificationTimeToReviewBody": "It's been {days} days since you practiced \"{topic}\".",
   "@notificationTimeToReviewBody": {
@@ -5536,6 +5614,22 @@
   "@dismissAllMissed": {
     "description": "Button to dismiss all missed lessons"
   },
+  "dismissSession": "Dismiss session",
+  "@dismissSession": {
+    "description": "Row action to dismiss a single stale session"
+  },
+  "dismissStaleSessionConfirmation": "Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.",
+  "@dismissStaleSessionConfirmation": {
+    "description": "Confirmation body when dismissing a stale session"
+  },
+  "dismiss": "Dismiss",
+  "@dismiss": {
+    "description": "Affirmative button that dismisses the stale session"
+  },
+  "keepSession": "Keep session",
+  "@keepSession": {
+    "description": "Negative button that keeps the stale session"
+  },
   "missedLessonsCount": "Missed Lessons ({count})",
   "@missedLessonsCount": {
     "description": "Section header for missed lessons with count",
@@ -5600,6 +5694,10 @@
   "toolScheduleLessonInvalidTime": "Invalid scheduledTime. Provide an ISO 8601 datetime string (e.g. 2025-01-31T14:00:00Z).",
   "@toolScheduleLessonInvalidTime": {
     "description": "Error message when schedule_lesson receives an unparseable scheduledTime"
+  },
+  "toolScheduleLessonPastTime": "scheduledTime must be in the future and include a time of day. Provide a future ISO 8601 datetime (e.g. 2025-01-31T14:00:00Z).",
+  "@toolScheduleLessonPastTime": {
+    "description": "Error message when schedule_lesson receives a past or date-only scheduledTime"
   },
   "toolScheduleRestDayResult": "Rest day scheduled for {date}",
   "@toolScheduleRestDayResult": {
@@ -6956,6 +7054,15 @@
   "noChunksAvailable": "No structured content available for this source",
   "@noChunksAvailable": {
     "description": "Placeholder when source has no structured chunks"
+  },
+  "unreadableChunks": "{count, plural, =1{1 stored chunk could not be read} other{{count} stored chunks could not be read}}",
+  "@unreadableChunks": {
+    "description": "Warning when part of a source's stored chunk index is corrupt",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   },
   "chunkLabel": "Chunk {number}",
   "@chunkLabel": {
@@ -8465,6 +8572,35 @@
     "@backupEncryptionPasswordHint": {
       "description": "Hint text for encryption password field"
     },
+    "backupPasswordConfirm": "Confirm password",
+    "@backupPasswordConfirm": {
+      "description": "Label for the backup password confirmation field"
+    },
+    "backupPasswordMismatch": "Passwords do not match",
+    "@backupPasswordMismatch": {
+      "description": "Inline error when the backup password and its confirmation differ"
+    },
+    "backupPasswordTooShort": "Use at least {minLength} characters",
+    "@backupPasswordTooShort": {
+      "description": "Inline error when the backup encryption password is too short",
+      "placeholders": {
+        "minLength": {
+          "type": "int"
+        }
+      }
+    },
+    "showPassword": "Show password",
+    "@showPassword": {
+      "description": "Tooltip for the button that reveals a password field"
+    },
+    "hidePassword": "Hide password",
+    "@hidePassword": {
+      "description": "Tooltip for the button that hides a password field"
+    },
+    "backupUnavailableOnWeb": "Backup and restore are not available in the web app. Use the mobile or desktop app.",
+    "@backupUnavailableOnWeb": {
+      "description": "Explains why backup actions are disabled on web"
+    },
     "practiceTheseTopics": "Practice These Topics",
     "@practiceTheseTopics": {
       "description": "Button label in lesson summary to practice lesson topics in study hub"
@@ -8921,6 +9057,14 @@
       }
     }
   },
+  "pipelineErrorCancelled": "Processing was cancelled.",
+  "@pipelineErrorCancelled": {
+    "description": "Content pipeline error: the student cancelled the run"
+  },
+  "cancelling": "Cancelling...",
+  "@cancelling": {
+    "description": "Button label while a cancelled upload waits for its run to end"
+  },
   "pipelineStageExtracting": "Extracting text from content...",
   "@pipelineStageExtracting": {
     "description": "Content pipeline progress stage: extracting text"
@@ -9005,6 +9149,19 @@
         "type": "int"
       }
     }
+  },
+  "prepRemainingTokens": "{tokens} remaining",
+  "@prepRemainingTokens": {
+    "description": "Tokens remaining in a preparation budget category",
+    "placeholders": {
+      "tokens": {
+        "type": "String"
+      }
+    }
+  },
+  "prepCategoryCost": "Category cost",
+  "@prepCategoryCost": {
+    "description": "Label for the estimated cost of one preparation budget category"
   },
   "prepBudgetDisabled": "Preparation budget is off — prep tasks are paused",
   "@prepBudgetDisabled": {

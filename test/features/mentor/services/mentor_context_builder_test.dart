@@ -39,12 +39,14 @@ class _FakeSessionRepo extends SessionRepository {
   List<Session> _todaySessions = [];
   int _todayDurationMs = 0;
   Map<String, int> _todayDurationBySubject = {};
+  bool _failTodayDuration = false;
 
   void setAllSessions(List<Session> sessions) => _allSessions = sessions;
   void setTodaySessions(List<Session> sessions) => _todaySessions = sessions;
   void setTodayDurationMs(int ms) => _todayDurationMs = ms;
   void setTodayDurationBySubject(Map<String, int> map) =>
       _todayDurationBySubject = Map<String, int>.from(map);
+  void setFailTodayDuration(bool v) => _failTodayDuration = v;
 
   @override
   Future<Result<List<Session>>> getAll() async => Result.success(_allSessions);
@@ -53,7 +55,9 @@ class _FakeSessionRepo extends SessionRepository {
   Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async => Result.success(_todaySessions);
 
   @override
-  Future<Result<int>> getTodayDurationMs(String studentId) async => Result.success(_todayDurationMs);
+  Future<Result<int>> getTodayDurationMs(String studentId) async => _failTodayDuration
+      ? Result.failure('simulated today duration read failure')
+      : Result.success(_todayDurationMs);
 
   @override
   Future<Result<Map<String, int>>> getTodayDurationBySubject(String studentId) async =>
@@ -123,6 +127,11 @@ class _FakePlannerService extends PlannerService {
   List<PendingActionModel> _pendingActions = [];
   List<Session> _scheduledLessons = [];
   List<Session> _missedLessons = [];
+  bool _failPlan = false;
+
+  /// Number of plan reads issued through [loadExistingPlan], so tests can
+  /// assert one read per context build (#1340).
+  int planReads = 0;
 
   _FakePlannerService({
     PlanAdherenceOrchestrator? planOrchestrator,
@@ -132,13 +141,18 @@ class _FakePlannerService extends PlannerService {
        );
 
   void setPlan(PersonalLearningPlan? plan) => _plan = plan;
+  void setPlanFailure(bool v) => _failPlan = v;
   void setRoadmaps(List<RoadmapModel> roadmaps) => _roadmaps = roadmaps;
   void setPendingActions(List<PendingActionModel> actions) => _pendingActions = actions;
   void setScheduledLessons(List<Session> lessons) => _scheduledLessons = lessons;
   void setMissedLessons(List<Session> lessons) => _missedLessons = lessons;
 
   @override
-  Future<Result<PersonalLearningPlan?>> loadExistingPlan() async => Result.success(_plan);
+  Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
+    planReads++;
+    if (_failPlan) return Result.failure('simulated plan read failure');
+    return Result.success(_plan);
+  }
 
   @override
   Future<Result<List<RoadmapModel>>> loadRoadmaps() async => Result.success(_roadmaps);
@@ -471,6 +485,81 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(result.data, contains('Plan exists'));
         expect(result.data, contains('day 1 of 7'));
+      });
+
+      PersonalLearningPlan planFromDays(List<DateTime> dates) => PersonalLearningPlan(
+            studentId: 'test-student',
+            generatedAt: DateTime.now(),
+            dailyPlans: [
+              for (var i = 0; i < dates.length; i++)
+                DailyPlan(
+                  date: dates[i],
+                  dayNumber: i + 1,
+                  priorityTopics: [],
+                  reviewQuestionIds: [],
+                  stretchGoalQuestionIds: [],
+                  targetQuestions: 10,
+                  targetMinutes: 30,
+                ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 30,
+              totalMinutes: 90,
+              newTopics: 2,
+              reviewTopics: 1,
+              estimatedCoverage: 0.7,
+              focusAreas: const [],
+            ),
+            recommendations: const [],
+          );
+
+      test('omits the plan phase line for an expired plan instead of day 0',
+          () async {
+        final now = DateTime.now();
+        final planner = _FakePlannerService()
+          ..setPlan(planFromDays([
+            now.subtract(const Duration(days: 5)),
+            now.subtract(const Duration(days: 4)),
+            now.subtract(const Duration(days: 3)),
+          ]));
+
+        final builder = _createBuilder(plannerService: planner);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNot(contains('day 0 of')));
+        expect(result.data, isNot(contains('current phase')));
+      });
+
+      test('omits the plan phase line for a future plan instead of day 0',
+          () async {
+        final now = DateTime.now();
+        final planner = _FakePlannerService()
+          ..setPlan(planFromDays([
+            now.add(const Duration(days: 3)),
+            now.add(const Duration(days: 4)),
+          ]));
+
+        final builder = _createBuilder(plannerService: planner);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNot(contains('day 0 of')));
+        expect(result.data, isNot(contains('current phase')));
+      });
+
+      test('still shows the day number for an in-range plan', () async {
+        final now = DateTime.now();
+        final planner = _FakePlannerService()
+          ..setPlan(planFromDays([
+            now.subtract(const Duration(days: 2)),
+            now.subtract(const Duration(days: 1)),
+            now,
+            now.add(const Duration(days: 1)),
+          ]));
+
+        final builder = _createBuilder(plannerService: planner);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, contains('day 3 of 4'));
       });
 
       test('includes upcoming lessons', () async {
@@ -1642,6 +1731,25 @@ void main() {
         expect(result.data, isNot(contains('day study streak')));
       });
 
+      test('a failing today-duration read produces no streak-at-risk line', () async {
+        final sessionRepo = _FakeSessionRepo();
+        final now = DateTime.now();
+        sessionRepo.setAllSessions(List.generate(5, (i) => Session(
+          id: 's$i', studentId: 'test-student',
+          startTime: now.subtract(Duration(days: i)),
+          completed: true,
+        )));
+        // The read fails: minutes today are unknown, not zero.
+        sessionRepo.setFailTodayDuration(true);
+
+        final builder = _createBuilder(sessionRepository: sessionRepo);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNot(contains('streak is at risk')));
+        // The streak itself is still reported.
+        expect(result.data, contains('consecutive study days'));
+      });
+
       test('does not show streak-at-risk when streak exists and student studied today', () async {
         final sessionRepo = _FakeSessionRepo();
         final now = DateTime.now();
@@ -2121,6 +2229,45 @@ void main() {
         expect(result.data!.first.subjectTitle, 'Math');
       });
 
+      test('loadSyllabusGoals propagates a failed plan read', () async {
+        final planner = _FakePlannerService()..setPlanFailure(true);
+        final builder = _createBuilder(plannerService: planner);
+        final result = await builder.loadSyllabusGoals();
+        expect(result.isFailure, isTrue);
+      });
+
+      test('a failing plan read does not claim the student has no subjects or syllabi', () async {
+        final planner = _FakePlannerService()..setPlanFailure(true);
+        final sourceRepo = _FakeSourceRepo()
+          ..setSources([
+            Source(
+              id: 's1',
+              title: 'Algebra Notes',
+              type: SourceType.pdf,
+              studentId: 'test-student',
+            ),
+          ]);
+        final builder = _createBuilder(
+          plannerService: planner,
+          sourceRepository: sourceRepo,
+        );
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, contains('Uploaded study materials (1)'));
+        expect(
+          result.data,
+          isNot(contains('has not set up any subjects or syllabi')),
+        );
+      });
+
+      test('reads the plan once per context build', () async {
+        final planner = _FakePlannerService();
+        planner.setPlan(planWithGoals());
+        final builder = _createBuilder(plannerService: planner);
+        await builder.buildContextPrompt();
+        expect(planner.planReads, 1);
+      });
+
       test('includes syllabus goals in the built context', () async {
         final planner = _FakePlannerService();
         planner.setPlan(planWithGoals());
@@ -2271,6 +2418,47 @@ void main() {
         await builder.buildContextPrompt();
         expect(builder.currentSyllabusContext, contains('Math'));
       });
+
+      test('a focus subject absent from the plan is cleared, never shown as active',
+          () async {
+        final focusService = SyllabusFocusService()
+          ..setFocus('subj-gone', subjectTitle: 'History');
+        final planner = _FakePlannerService();
+        planner.setPlan(planWithGoals());
+        final builder = _createBuilder(
+          plannerService: planner,
+          focusService: focusService,
+        );
+
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(builder.currentSyllabusContext, isNot(contains('History')));
+        expect(builder.currentSyllabusContext, contains('Syllabus goals'));
+        expect(result.data, isNot(contains('Syllabus focus explicitly set')));
+        expect(focusService.hasFocus, isFalse);
+      });
+
+      test('an upcoming lesson subject absent from the plan does not substitute the first goal',
+          () async {
+        final planner = _FakePlannerService();
+        planner.setPlan(planWithGoals());
+        planner.setScheduledLessons([
+          Session(
+            id: 's-1',
+            studentId: 'test-student',
+            subjectId: 'subj-gone',
+            startTime: DateTime.now().add(const Duration(days: 1)),
+          ),
+        ]);
+        final builder = _createBuilder(plannerService: planner);
+
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(builder.currentSyllabusContext, isNot(contains('Active syllabus')));
+        expect(builder.currentSyllabusContext, contains('Syllabus goals'));
+      });
     });
 
     group('recent mistakes', () {
@@ -2412,6 +2600,33 @@ void main() {
         // Recent accuracy trend (per-topic past-session accuracy) is injected.
         expect(result.data, contains('recent:'));
         expect(result.data, contains('70%'));
+      });
+
+      test('shows the newest accuracy points, not the oldest, in chronological order', () async {
+        final now = DateTime.now();
+        final mastery = MasteryState(
+          studentId: 'test-student',
+          topicId: 'topic_alpha',
+          subjectId: 'subj1',
+          accuracy: 0.5,
+          totalAttempts: 10,
+          readinessScore: 0.45,
+          // Oldest-first, as MasteryState.recentAccuracy is appended and
+          // trimmed from the front by the mastery calculation service.
+          recentAccuracy: [0.1, 0.2, 0.3, 0.4, 0.5],
+          lastAttempt: now,
+          lastUpdated: now,
+        );
+        final scorer = ReadinessScorer(
+          topicMasteryMap: {'topic_alpha': mastery},
+        );
+
+        final builder = _createBuilder(readinessScorer: scorer);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        // The last three points, still in chronological order.
+        expect(result.data, contains('recent: 30%, 40%, 50%'));
+        expect(result.data, isNot(contains('recent: 10%, 20%, 30%')));
       });
 
       test('omits readiness block when no scorer is wired', () async {

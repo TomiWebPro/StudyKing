@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../data/models/question_model.dart';
 import '../../core/errors/result.dart';
+import 'csv_encoding.dart';
 import 'logger.dart';
 import 'share_origin.dart';
 
@@ -101,7 +102,7 @@ class QuestionExportUtils {
     Directory? directory,
   }) {
     return _export(
-      buildCsv(questions),
+      csvBytes(buildCsv(questions)),
       fileName: csvFileName,
       mimeType: csvMimeType,
       questionCount: questions.length,
@@ -114,7 +115,7 @@ class QuestionExportUtils {
     Directory? directory,
   }) {
     return _export(
-      buildJson(questions),
+      Uint8List.fromList(utf8.encode(buildJson(questions))),
       fileName: jsonFileName,
       mimeType: jsonMimeType,
       questionCount: questions.length,
@@ -126,13 +127,12 @@ class QuestionExportUtils {
   /// for an in-memory share; on IO platforms the file is written first and
   /// its path returned alongside the bytes.
   static Future<Result<QuestionExportFile>> _export(
-    String content, {
+    Uint8List bytes, {
     required String fileName,
     required String mimeType,
     required int questionCount,
     Directory? directory,
   }) async {
-    final bytes = Uint8List.fromList(utf8.encode(content));
     if (kIsWeb) {
       _logger.i('Encoded $questionCount questions as $fileName for web share');
       return Result.success(QuestionExportFile(
@@ -144,7 +144,7 @@ class QuestionExportUtils {
     try {
       final dir = directory ?? await getTemporaryDirectory();
       final file = File('${dir.path}/$fileName');
-      await file.writeAsString(content);
+      await file.writeAsBytes(bytes);
       _logger.i(
         'Exported $questionCount questions to $fileName: ${file.path}',
       );

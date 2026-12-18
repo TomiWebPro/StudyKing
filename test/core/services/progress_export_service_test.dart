@@ -6,9 +6,11 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/progress_export_service.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
@@ -20,6 +22,21 @@ import 'package:studyking/features/practice/data/repositories/question_evaluatio
 import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
+
+/// Captures the [ShareParams] the export service hands to share_plus.
+class _CapturingSharePlatform extends SharePlatform {
+  final calls = <ShareParams>[];
+
+  /// What the platform reports for each share; tests override it to
+  /// simulate a dismissed sheet or a platform that cannot report.
+  ShareResultStatus status = ShareResultStatus.success;
+
+  @override
+  Future<ShareResult> share(ShareParams params) async {
+    calls.add(params);
+    return ShareResult('shared', status);
+  }
+}
 
 class _FakeMasteryGraphService implements MasteryGraphService {
   List<MasteryState> states = [];
@@ -78,7 +95,7 @@ class _FakeMasteryGraphService implements MasteryGraphService {
   Future<Result<Map<String, dynamic>>> getMasterySnapshot(String studentId) async => Result.success({});
 
   @override
-  Future<Result<void>> migrateLegacyQuestion({required String questionId, String? markscheme, String? correctAnswer, List<String>? options, String? explanation}) async =>
+  Future<Result<void>> migrateLegacyQuestion({required String questionId, String? markscheme, String? correctAnswer, String? explanation}) async =>
       Result.success(null);
 
   @override
@@ -278,7 +295,7 @@ class _FailingMasteryGraphService implements MasteryGraphService {
   Future<Result<Map<String, dynamic>>> getMasterySnapshot(String studentId) async => Result.success({});
 
   @override
-  Future<Result<void>> migrateLegacyQuestion({required String questionId, String? markscheme, String? correctAnswer, List<String>? options, String? explanation}) async => Result.success(null);
+  Future<Result<void>> migrateLegacyQuestion({required String questionId, String? markscheme, String? correctAnswer, String? explanation}) async => Result.success(null);
 
   @override
   Future<Result<void>> saveEvaluation(QuestionEvaluation evaluation) async => Result.success(null);
@@ -433,14 +450,21 @@ void main() {
     late ProgressExportService service;
     late AppLocalizations l10n;
     late AppLocalizations esL10n;
+    late _CapturingSharePlatform sharePlatform;
 
     setUpAll(() async {
       await initializeDateFormatting();
       l10n = await AppLocalizations.delegate.load(const Locale('en'));
       esL10n = await AppLocalizations.delegate.load(const Locale('es'));
+      // SharePlus binds to the platform on first use; install the capturing
+      // fake before any test shares.
+      sharePlatform = _CapturingSharePlatform();
+      SharePlatform.instance = sharePlatform;
     });
 
     setUp(() {
+      sharePlatform.calls.clear();
+      sharePlatform.status = ShareResultStatus.success;
       mockTracker = _FakeStudyProgressTracker();
       mockMastery = _FakeMasteryGraphService();
       mockAttemptRepo = _FakeAttemptRepository();
@@ -541,6 +565,75 @@ void main() {
         expect(csv.data, contains('Proficient'));
         expect(csv.data, isNot(contains('Novato')));
         expect(csv.data, isNot(contains('Competente')));
+      });
+    });
+
+    group('CSV share encoding (#2406)', () {
+      test('shareComprehensiveCSV emits UTF-8 with exactly one BOM',
+          () async {
+        mockTracker.overallStats = {
+          'totalAttempts': 1, 'correctAttempts': 1, 'accuracy': 1.0,
+          'avgTimePerQuestion': 5.0, 'totalStudyTimeHours': 0.1,
+          'weeklyActivity': 1, 'dailyActivity': 1, 'topicsStudied': 1,
+        };
+        mockTracker.badges = [
+          {
+            'name': 'Primera pregunta',
+            'description': '¡Respondió su primera pregunta!',
+            'unlockedAt': '2026-01-01',
+          },
+        ];
+
+        final result =
+            await service.shareComprehensiveCSV('student1', 'progress', l10n);
+
+        expect(result.isSuccess, isTrue);
+        final bytes =
+            await sharePlatform.calls.single.files!.single.readAsBytes();
+        expect(bytes.take(3).toList(), [0xEF, 0xBB, 0xBF]);
+        expect(bytes.skip(3).take(3).toList(),
+            isNot(equals([0xEF, 0xBB, 0xBF])));
+        final decoded = utf8.decode(bytes.sublist(3));
+        expect(decoded, isNot(startsWith('\uFEFF')));
+        expect(decoded, contains('¡Respondió su primera pregunta!'));
+      });
+
+      test('shareComprehensiveJSON stays BOM-free', () async {
+        final result =
+            await service.shareComprehensiveJSON('student1', 'progress', l10n);
+
+        expect(result.isSuccess, isTrue);
+        final bytes =
+            await sharePlatform.calls.single.files!.single.readAsBytes();
+        expect(bytes.take(3).toList(), isNot(equals([0xEF, 0xBB, 0xBF])));
+        expect(bytes.first, '{'.codeUnitAt(0));
+      });
+
+      test('a dismissed share sheet is reported as dismissed (#1334)',
+          () async {
+        sharePlatform.status = ShareResultStatus.dismissed;
+
+        final result =
+            await service.shareComprehensiveJSON('student1', 'progress', l10n);
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ShareOutcome.dismissed);
+      });
+
+      test('an unavailable share result is surfaced distinctly (#1334)',
+          () async {
+        mockTracker.overallStats = {
+          'totalAttempts': 1, 'correctAttempts': 1, 'accuracy': 1.0,
+          'avgTimePerQuestion': 5.0, 'totalStudyTimeHours': 0.1,
+          'weeklyActivity': 1, 'dailyActivity': 1, 'topicsStudied': 1,
+        };
+        sharePlatform.status = ShareResultStatus.unavailable;
+
+        final result =
+            await service.shareComprehensiveCSV('student1', 'progress', l10n);
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ShareOutcome.unavailable);
       });
     });
 
