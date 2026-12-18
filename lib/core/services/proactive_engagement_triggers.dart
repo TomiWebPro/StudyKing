@@ -7,6 +7,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/study_streak.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -85,7 +86,8 @@ class ProactiveTriggerSummary {
 /// Evaluates proactive engagement triggers without opening chat.
 ///
 /// Sources (wired explicitly, never inferred from chat context):
-/// - streak-at-risk from [SessionRepository] (consecutive days + today),
+/// - streak-at-risk from [SessionRepository] sessions, evaluated with the
+///   canonical streak semantics in `core/utils/study_streak.dart`,
 /// - due-review counts from an injected [DueReviewCountLoader],
 /// - upcoming lessons from an injected [ScheduledLessonsLoader]
 ///   (pre-lesson window).
@@ -122,33 +124,25 @@ class ProactiveEngagementTriggers {
 
   /// Streak-at-risk: a non-zero consecutive-day streak with no study today.
   ///
-  /// `consecutiveDays` comes from `SessionRepository.getConsecutiveStudyDays`
-  /// (already DST-safe calendar stepping) and "studied today" from
-  /// `getByDate(clock.now())` (calendar-day bounds, not a 24h span).
+  /// Qualifying days, the today-or-yesterday anchor and calendar-day
+  /// stepping all come from the canonical streak core
+  /// ([qualifyingStudyDays], [currentStreakLength] in
+  /// `core/utils/study_streak.dart`, #351): cancelled or zero-duration
+  /// sessions never qualify as study, exactly like every other streak walk.
   Future<Result<StreakRisk>> checkStreakAtRisk() async {
     try {
-      final consecutiveResult = await _sessionRepository
-          .getConsecutiveStudyDays();
-      if (consecutiveResult.isFailure) {
+      final sessionsResult = await _sessionRepository.getAll();
+      if (sessionsResult.isFailure) {
         _logger.w(
-          'Failed to load consecutive study days for streak check',
-          consecutiveResult.error,
+          'Failed to load sessions for streak check',
+          sessionsResult.error,
         );
-        return Result.failure(consecutiveResult.error);
+        return Result.failure(sessionsResult.error);
       }
-      final consecutiveDays = consecutiveResult.data ?? 0;
-
-      final todayResult = await _sessionRepository.getByDate(_clock.now());
-      if (todayResult.isFailure) {
-        _logger.w(
-          'Failed to load today sessions for streak check',
-          todayResult.error,
-        );
-        return Result.failure(todayResult.error);
-      }
-      final studiedToday = (todayResult.data ?? []).any(
-        (s) => s.completed || s.actualDurationMs > 0,
-      );
+      final now = _clock.now();
+      final qualifyingDays = qualifyingStudyDays(sessionsResult.data ?? []);
+      final studiedToday = qualifyingDays.contains(now.dateOnly);
+      final consecutiveDays = currentStreakLength(qualifyingDays, now);
 
       return Result.success(
         StreakRisk(

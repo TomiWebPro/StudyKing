@@ -27,7 +27,6 @@ import 'package:studyking/features/planner/services/planner_service.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/services/proactive_engagement_triggers.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
-import 'package:studyking/core/utils/time_utils.dart';
 
 class EngagementSchedulerConfig {
   /// Id used when the persisted student id is unavailable (tests, or a very

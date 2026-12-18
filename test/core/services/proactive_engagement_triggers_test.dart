@@ -17,6 +17,7 @@ import 'package:studyking/core/services/notification_service.dart';
 import 'package:studyking/core/services/proactive_engagement_triggers.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'package:studyking/features/planner/services/planner_service.dart';
@@ -96,26 +97,47 @@ Session _makeLesson(
 }
 
 class _FakeSessionRepository extends SessionRepository {
-  int consecutiveDays = 0;
-  List<Session> todaySessions = const [];
-  bool failConsecutive = false;
-  bool failToday = false;
-  bool throwOnConsecutive = false;
-  bool throwOnToday = false;
+  List<Session> allSessions = const [];
+  bool failAll = false;
+  bool throwAll = false;
 
   @override
-  Future<Result<int>> getConsecutiveStudyDays() async {
-    if (throwOnConsecutive) throw StateError('consecutive throw');
-    if (failConsecutive) return Result.failure('consecutive boom');
-    return Result.success(consecutiveDays);
+  Future<Result<List<Session>>> getAll() async {
+    if (throwAll) throw StateError('all throw');
+    if (failAll) return Result.failure('all boom');
+    return Result.success(allSessions);
   }
+}
 
-  @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
-    if (throwOnToday) throw StateError('today throw');
-    if (failToday) return Result.failure('today boom');
-    return Result.success(todaySessions);
-  }
+/// The clock every helper defaults to; matches `_buildTriggers` and the
+/// scheduler builders in this file.
+final DateTime _defaultNow = DateTime(2026, 3, 30, 9);
+
+/// Qualifying study sessions on [days] consecutive calendar days ending
+/// yesterday, so the canonical today-or-yesterday anchor keeps the streak
+/// alive while today itself has no study (the at-risk shape).
+List<Session> _streakEndingYesterday(int days, {DateTime? now}) {
+  final today = (now ?? _defaultNow).dateOnly;
+  return [
+    for (var i = 1; i <= days; i++)
+      _makeStudySession(
+        'streak-$i',
+        DateTime(today.year, today.month, today.day - i, 9),
+      ),
+  ];
+}
+
+/// Qualifying study sessions on [days] consecutive calendar days ending
+/// today (today included, so the streak is NOT at risk).
+List<Session> _streakIncludingToday(int days, {DateTime? now}) {
+  final today = (now ?? _defaultNow).dateOnly;
+  return [
+    for (var i = 0; i < days; i++)
+      _makeStudySession(
+        'streak-$i',
+        DateTime(today.year, today.month, today.day - i, 9),
+      ),
+  ];
 }
 
 class _FakeSpacedRepetitionService extends SpacedRepetitionService {
@@ -164,7 +186,7 @@ class _FakeSchedulingNotificationService extends NotificationService {
   bool throwOnSchedule = false;
 
   @override
-  Future<Result<void>> scheduleLessonReminder({
+  Future<Result<int?>> scheduleLessonReminder({
     required String sessionId,
     required String lessonTitle,
     required DateTime startTime,
@@ -209,50 +231,132 @@ void main() {
   });
 
   group('ProactiveEngagementTriggers.checkStreakAtRisk', () {
-    test('at risk when a streak exists and today has no study', () async {
+    test(
+      'at risk when the streak ended yesterday and today has no study',
+      () async {
+        final sessions = _FakeSessionRepository()
+          ..allSessions = _streakEndingYesterday(4);
+        final triggers = _buildTriggers(sessions: sessions);
+
+        final result = await triggers.checkStreakAtRisk();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.consecutiveDays, 4);
+        expect(result.data!.studiedToday, isFalse);
+        expect(result.data!.atRisk, isTrue);
+      },
+    );
+
+    test('not at risk once today has study', () async {
       final sessions = _FakeSessionRepository()
-        ..consecutiveDays = 4
-        ..todaySessions = const [];
+        ..allSessions = _streakIncludingToday(4);
       final triggers = _buildTriggers(sessions: sessions);
 
       final result = await triggers.checkStreakAtRisk();
 
       expect(result.isSuccess, isTrue);
       expect(result.data!.consecutiveDays, 4);
-      expect(result.data!.studiedToday, isFalse);
-      expect(result.data!.atRisk, isTrue);
-    });
-
-    test('not at risk once today has study', () async {
-      final now = DateTime(2026, 3, 30, 9);
-      final sessions = _FakeSessionRepository()
-        ..consecutiveDays = 4
-        ..todaySessions = [_makeStudySession('today-1', now)];
-      final triggers = _buildTriggers(sessions: sessions, now: now);
-
-      final result = await triggers.checkStreakAtRisk();
-
-      expect(result.isSuccess, isTrue);
       expect(result.data!.studiedToday, isTrue);
       expect(result.data!.atRisk, isFalse);
     });
 
     test('no streak means nothing at risk', () async {
-      final sessions = _FakeSessionRepository()
-        ..consecutiveDays = 0
-        ..todaySessions = const [];
+      final sessions = _FakeSessionRepository()..allSessions = const [];
       final triggers = _buildTriggers(sessions: sessions);
 
       final result = await triggers.checkStreakAtRisk();
 
       expect(result.isSuccess, isTrue);
+      expect(result.data!.consecutiveDays, 0);
       expect(result.data!.atRisk, isFalse);
+    });
+
+    test('a streak older than yesterday is stale: zero, not at risk', () async {
+      final now = _defaultNow;
+      final sessions = _FakeSessionRepository()
+        ..allSessions = [
+          _makeStudySession(
+            'old-1',
+            DateTime(now.year, now.month, now.day - 2, 9),
+          ),
+          _makeStudySession(
+            'old-2',
+            DateTime(now.year, now.month, now.day - 3, 9),
+          ),
+        ];
+      final triggers = _buildTriggers(sessions: sessions, now: now);
+
+      final result = await triggers.checkStreakAtRisk();
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.consecutiveDays, 0);
+      expect(result.data!.atRisk, isFalse);
+    });
+
+    test(
+      'cancelled zero-duration session today does not count as study',
+      () async {
+        final now = _defaultNow;
+        final cancelled = Session(
+          id: 'cancelled-today',
+          studentId: 's1',
+          startTime: now.subtract(const Duration(hours: 1)),
+          completed: true,
+          actualDurationMs: 0,
+          status: SessionStatus.cancelled,
+        );
+        final sessions = _FakeSessionRepository()
+          ..allSessions = [..._streakEndingYesterday(2, now: now), cancelled];
+        final triggers = _buildTriggers(sessions: sessions, now: now);
+
+        final result = await triggers.checkStreakAtRisk();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.studiedToday, isFalse);
+        expect(result.data!.consecutiveDays, 2);
+        expect(result.data!.atRisk, isTrue);
+      },
+    );
+
+    test('zero-duration completed planned lesson does not qualify', () async {
+      final now = _defaultNow;
+      final planned = Session(
+        id: 'planned-today',
+        studentId: 's1',
+        startTime: now.subtract(const Duration(hours: 2)),
+        // A dismissed planned lesson historically persisted
+        // completed: true with no duration and no endTime.
+        completed: true,
+        actualDurationMs: 0,
+        status: SessionStatus.completed,
+      );
+      final sessions = _FakeSessionRepository()..allSessions = [planned];
+      final triggers = _buildTriggers(sessions: sessions, now: now);
+
+      final result = await triggers.checkStreakAtRisk();
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.studiedToday, isFalse);
+      expect(result.data!.consecutiveDays, 0);
+    });
+
+    test('counts calendar days across a DST transition', () async {
+      // US DST starts 2026-03-08: the 23h day must not break the walk.
+      final now = DateTime(2026, 3, 9, 9);
+      final sessions = _FakeSessionRepository()
+        ..allSessions = _streakEndingYesterday(3, now: now);
+      final triggers = _buildTriggers(sessions: sessions, now: now);
+
+      final result = await triggers.checkStreakAtRisk();
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.consecutiveDays, 3);
     });
 
     test(
       'repository failure surfaces as Result.failure, never throws',
       () async {
-        final sessions = _FakeSessionRepository()..failConsecutive = true;
+        final sessions = _FakeSessionRepository()..failAll = true;
         final triggers = _buildTriggers(sessions: sessions);
 
         final result = await triggers.checkStreakAtRisk();
@@ -376,8 +480,7 @@ void main() {
       () async {
         final now = DateTime(2026, 3, 30, 9);
         final sessions = _FakeSessionRepository()
-          ..consecutiveDays = 3
-          ..todaySessions = const [];
+          ..allSessions = _streakEndingYesterday(3);
         final spaced = _FakeSpacedRepetitionService()
           ..dueQuestions = [_makeQuestion('a'), _makeQuestion('b')];
         final planner = _FakePlannerService()
@@ -404,9 +507,7 @@ void main() {
 
     test('quiet day reports no triggers', () async {
       final now = DateTime(2026, 3, 30, 9);
-      final sessions = _FakeSessionRepository()
-        ..consecutiveDays = 0
-        ..todaySessions = const [];
+      final sessions = _FakeSessionRepository()..allSessions = const [];
       final triggers = _buildTriggers(sessions: sessions, now: now);
 
       final result = await triggers.evaluateAll(asOf: now);
@@ -420,8 +521,7 @@ void main() {
       () async {
         final now = DateTime(2026, 3, 30, 9);
         final sessions = _FakeSessionRepository()
-          ..consecutiveDays = 2
-          ..todaySessions = const [];
+          ..allSessions = _streakEndingYesterday(2);
         final spaced = _FakeSpacedRepetitionService()..shouldFail = true;
         final triggers = _buildTriggers(
           sessions: sessions,
@@ -442,8 +542,7 @@ void main() {
     test('builds one nudge per firing trigger with the right types', () async {
       final now = DateTime(2026, 3, 30, 9);
       final sessions = _FakeSessionRepository()
-        ..consecutiveDays = 5
-        ..todaySessions = const [];
+        ..allSessions = _streakEndingYesterday(5);
       final spaced = _FakeSpacedRepetitionService()
         ..dueQuestions = [
           _makeQuestion('a'),
@@ -484,8 +583,7 @@ void main() {
 
     test('high streak severity at seven days', () async {
       final sessions = _FakeSessionRepository()
-        ..consecutiveDays = 9
-        ..todaySessions = const [];
+        ..allSessions = _streakEndingYesterday(9);
       final triggers = _buildTriggers(sessions: sessions);
 
       final result = await triggers.buildTriggerNudges('s1');
@@ -583,9 +681,7 @@ void main() {
 
   group('ProactiveEngagementTriggers failure branches', () {
     test('today-session failure surfaces as Result.failure', () async {
-      final sessions = _FakeSessionRepository()
-        ..consecutiveDays = 4
-        ..failToday = true;
+      final sessions = _FakeSessionRepository()..failAll = true;
       final result = await _buildTriggers(
         sessions: sessions,
       ).checkStreakAtRisk();
@@ -593,7 +689,7 @@ void main() {
     });
 
     test('a throwing session repository is caught, never rethrown', () async {
-      final sessions = _FakeSessionRepository()..throwOnConsecutive = true;
+      final sessions = _FakeSessionRepository()..throwAll = true;
       final result = await _buildTriggers(
         sessions: sessions,
       ).checkStreakAtRisk();
@@ -639,7 +735,8 @@ void main() {
       'buildTriggerNudges catches a throw from its own clock read',
       () async {
         final now = DateTime(2026, 3, 30, 9);
-        final sessions = _FakeSessionRepository()..consecutiveDays = 3;
+        final sessions = _FakeSessionRepository()
+          ..allSessions = _streakEndingYesterday(3);
         final triggers = _buildTriggers(
           sessions: sessions,
           clock: _CountingThrowingClock(now),
@@ -797,8 +894,7 @@ void main() {
     test('scheduler delegates to all three trigger sources', () async {
       final now = DateTime(2026, 3, 30, 9);
       final sessions = _FakeSessionRepository()
-        ..consecutiveDays = 2
-        ..todaySessions = const [];
+        ..allSessions = _streakEndingYesterday(2);
       final spaced = _FakeSpacedRepetitionService()
         ..dueQuestions = [_makeQuestion('a')];
       final planner = _FakePlannerService()
@@ -823,8 +919,7 @@ void main() {
       () async {
         final now = DateTime(2026, 3, 30, 9);
         final sessions = _FakeSessionRepository()
-          ..consecutiveDays = 2
-          ..todaySessions = const [];
+          ..allSessions = _streakEndingYesterday(2);
         final spaced = _FakeSpacedRepetitionService()
           ..dueQuestions = [_makeQuestion('a')];
         final planner = _FakePlannerService()
@@ -857,45 +952,46 @@ void main() {
       },
     );
 
-    test('morning check fires proactive nudges without a direct send call', () async {
-      final now = DateTime(2026, 3, 30, 9);
-      final sessions = _FakeSessionRepository()
-        ..consecutiveDays = 2
-        ..todaySessions = const [];
-      final spaced = _FakeSpacedRepetitionService()
-        ..dueQuestions = [_makeQuestion('a')];
-      final planner = _FakePlannerService()
-        ..lessons = [_makeLesson('l1', now.add(const Duration(hours: 5)))];
-      final nudges = _FakeSchedulerNudgeRepo();
-      final notif = _FakeSchedulerNotificationService();
-      final scheduler = buildScheduler(
-        sessions: sessions,
-        spaced: spaced,
-        planner: planner,
-        nudges: nudges,
-        notif: notif,
-        now: now,
-      );
+    test(
+      'morning check fires proactive nudges without a direct send call',
+      () async {
+        final now = DateTime(2026, 3, 30, 9);
+        final sessions = _FakeSessionRepository()
+          ..allSessions = _streakEndingYesterday(2);
+        final spaced = _FakeSpacedRepetitionService()
+          ..dueQuestions = [_makeQuestion('a')];
+        final planner = _FakePlannerService()
+          ..lessons = [_makeLesson('l1', now.add(const Duration(hours: 5)))];
+        final nudges = _FakeSchedulerNudgeRepo();
+        final notif = _FakeSchedulerNotificationService();
+        final scheduler = buildScheduler(
+          sessions: sessions,
+          spaced: spaced,
+          planner: planner,
+          nudges: nudges,
+          notif: notif,
+          now: now,
+        );
 
-      // Master split the daily check into morning/evening; the proactive
-      // triggers ride the morning check so the scheduled timer (which
-      // calls runMorningChecksNow) fires them without opening chat.
-      final result = await scheduler.runMorningChecksNow();
+        // Master split the daily check into morning/evening; the proactive
+        // triggers ride the morning check so the scheduled timer (which
+        // calls runMorningChecksNow) fires them without opening chat.
+        final result = await scheduler.runMorningChecksNow();
 
-      expect(result.isSuccess, isTrue);
-      final proactiveIds = nudges.stored
-          .map((n) => n.id)
-          .where((id) => id.startsWith('proactive_'))
-          .toList();
-      expect(proactiveIds.length, 3);
-      expect(notif.mentored + notif.generic + notif.lessons.length, 3);
-    });
+        expect(result.isSuccess, isTrue);
+        final proactiveIds = nudges.stored
+            .map((n) => n.id)
+            .where((id) => id.startsWith('proactive_'))
+            .toList();
+        expect(proactiveIds.length, 3);
+        expect(notif.mentored + notif.generic + notif.lessons.length, 3);
+      },
+    );
 
     test('master toggle suppresses proactive sends', () async {
       final now = DateTime(2026, 3, 30, 9);
       final sessions = _FakeSessionRepository()
-        ..consecutiveDays = 2
-        ..todaySessions = const [];
+        ..allSessions = _streakEndingYesterday(2);
       final spaced = _FakeSpacedRepetitionService()
         ..dueQuestions = [_makeQuestion('a')];
       final planner = _FakePlannerService()
@@ -973,7 +1069,8 @@ void main() {
     });
 
     test('persist failure skips the notification and still succeeds', () async {
-      final sessions = _FakeSessionRepository()..consecutiveDays = 2;
+      final sessions = _FakeSessionRepository()
+        ..allSessions = _streakEndingYesterday(2);
       final nudges = _FakeSchedulerNudgeRepo()..failCreate = true;
       final notif = _FakeSchedulerNotificationService();
       final scheduler = buildScheduler(
@@ -990,7 +1087,8 @@ void main() {
     });
 
     test('notify failure keeps the persisted nudge and succeeds', () async {
-      final sessions = _FakeSessionRepository()..consecutiveDays = 2;
+      final sessions = _FakeSessionRepository()
+        ..allSessions = _streakEndingYesterday(2);
       final nudges = _FakeSchedulerNudgeRepo();
       final notif = _FakeSchedulerNotificationService()..failNotify = true;
       final scheduler = buildScheduler(
@@ -1009,7 +1107,8 @@ void main() {
     test(
       'a throwing notification is caught per-nudge, run still succeeds',
       () async {
-        final sessions = _FakeSessionRepository()..consecutiveDays = 2;
+        final sessions = _FakeSessionRepository()
+          ..allSessions = _streakEndingYesterday(2);
         final nudges = _FakeSchedulerNudgeRepo();
         final notif = _FakeSchedulerNotificationService()..throwOnNotify = true;
         final scheduler = buildScheduler(
@@ -1142,7 +1241,8 @@ void main() {
     });
 
     test('periodic timer fires a send without opening chat', () async {
-      final sessions = _FakeSessionRepository()..consecutiveDays = 2;
+      final sessions = _FakeSessionRepository()
+        ..allSessions = _streakEndingYesterday(2);
       final nudges = _FakeSchedulerNudgeRepo();
       final scheduler = buildScheduler(
         sessions: sessions,
@@ -1341,7 +1441,7 @@ class _FakeSchedulerNotificationService extends NotificationService {
   }
 
   @override
-  Future<Result<void>> scheduleLessonReminder({
+  Future<Result<int?>> scheduleLessonReminder({
     required String sessionId,
     required String lessonTitle,
     required DateTime startTime,
