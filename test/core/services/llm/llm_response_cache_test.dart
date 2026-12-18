@@ -319,11 +319,17 @@ void main() {
       const intentionallyDefaultFeatures = {
         'agent',
         'chart_reconstruction',
+        // Non-completion calls: model catalog discovery, embedding requests
+        // and the settings connection test never produce a cached chat
+        // completion, so they intentionally keep the default TTL.
+        'connection_test',
+        'embeddings',
         'general',
         'idle_executor',
         'lesson_prep',
         'mastery_refresh',
         'mentor_planning_intent',
+        'models',
         'ocr_extraction',
         'planner_advisor_plan_generation',
         'planner_advisor_plan_adaptation',
