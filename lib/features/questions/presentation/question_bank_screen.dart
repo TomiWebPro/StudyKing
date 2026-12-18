@@ -385,13 +385,10 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
   }
 
   Future<void> _generateVariants(Question question) async {
+    if (!mounted) return;
     final key = _variantKey(question.id);
     if (!_variantGenerationGuard.tryEnter(key)) return;
     final l10n = AppLocalizations.of(context)!;
-    if (!mounted) {
-      _variantGenerationGuard.leave(key);
-      return;
-    }
 
     setState(() {});
     ScaffoldMessenger.of(context).showSnackBar(

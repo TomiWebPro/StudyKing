@@ -958,6 +958,37 @@ void main() {
       await tester.pumpAndSettle();
     });
 
+    testWidgets('variant generation failure surfaces the error',
+        (tester) async {
+      final service = _FakeVariantService(
+        (_) async => Result.failure('variant generation failed'),
+      );
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(List.from(mockQuestions)),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+        variantService: service,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(
+        of: find.byType(PopupMenuItem<String>),
+        matching: find.text('Generate variants'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(service.generateCalls, hasLength(1));
+      // The "generating" snackbar is shown first; let it expire so the
+      // queued error snackbar becomes visible.
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+
+      expect(find.text('variant generation failed'), findsOneWidget);
+    });
+
     testWidgets('multi-select delete removes selected questions', (tester) async {
       final repo = _FakeQuestionRepo(List.from(mockQuestions));
       await tester.pumpWidget(_buildWidget(
