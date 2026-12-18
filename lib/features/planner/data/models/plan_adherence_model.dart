@@ -59,7 +59,7 @@ class PlanAdherenceModel extends HiveObject {
   Map<String, dynamic> toJson() => {
     'id': id,
     'studentId': studentId,
-    'date': date.toIso8601String(),
+    'date': date.toUtc().toIso8601String(),
     'plannedQuestions': plannedQuestions,
     'actualQuestions': actualQuestions,
     'plannedMinutes': plannedMinutes,

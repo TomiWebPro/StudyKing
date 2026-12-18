@@ -1,4 +1,5 @@
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/data/adapters/adapter_decode_utils.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 
 class PlanAdherenceModelAdapter extends TypeAdapter<PlanAdherenceModel> {
@@ -21,7 +22,10 @@ class PlanAdherenceModelAdapter extends TypeAdapter<PlanAdherenceModel> {
       actualMinutes: fields[6] as int,
       adherenceScore: fields[7] as double,
       planId: fields[8] as String?,
-      metadata: fields[9] != null ? Map<String, dynamic>.from(fields[9]) : null,
+      metadata: AdapterDecodeUtils.safeStringMap(
+        fields[9],
+        context: 'PlanAdherenceModel.metadata',
+      ),
       isOffPlan: fields[10] as bool? ?? false,
     );
   }

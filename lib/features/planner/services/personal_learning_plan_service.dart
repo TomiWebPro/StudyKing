@@ -4,6 +4,7 @@ import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/localization_helpers.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/serialized_write_queue.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/practice/data/repositories/mastery_graph_repository.dart';
@@ -24,6 +25,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/planner/services/planner_advisor_strategy.dart';
+import 'package:studyking/features/planner/services/redistribution_window.dart';
 
 class PlanGenerationConfig {
   final int planDurationDays;
@@ -204,6 +206,22 @@ class PersonalLearningPlanService {
           allTopics[topic.id] = topic;
         }
       }
+      // A syllabus-scoped plan must only schedule topics of the selected
+      // syllabi. Mastery states carry no subject, so the selected subjects'
+      // topic ids are the filter: without it, mastery from an unselected
+      // subject leaks into the daily plans while the subject tabs and
+      // subject_plans metadata only expose the selected goals.
+      if (allTopics.isNotEmpty) {
+        final selectedTopicIds = allTopics.keys.toSet();
+        topicMastery = topicMastery
+            .where((s) => selectedTopicIds.contains(s.topicId))
+            .toList();
+        completedTopicIds = topicMastery
+            .where(
+                (s) => s.masteryLevel.index >= MasteryLevel.proficient.index)
+            .map((s) => s.topicId)
+            .toSet();
+      }
     }
 
     final recommendations = _buildRecommendations(
@@ -366,16 +384,17 @@ class PersonalLearningPlanService {
       _logger.w('Failed to resolve subject/topics for empty mastery plan', e);
     }
 
-    // When no real subject exists, try to find a seed curriculum that
-    // matches the course name (e.g. "Chemistry" → "IB Chemistry").
-    // This lets a student start from scratch with real topics instead
-    // of placeholder titles. Per vision_next_term.md §4.3, auto-created
-    // artefacts are marked with validation status until reviewed.
+    // When no real subject exists, resolve a seed curriculum only by an
+    // exact curriculum name (e.g. "IB Chemistry"). Free text is never
+    // keyword-guessed into a curriculum (#1694): on no match the plan
+    // keeps placeholder topics and the student can pick explicitly.
+    // Per vision_next_term.md §4.3, auto-created artefacts are marked
+    // with validation status until reviewed.
     final bool useRealTopics = resolvedSubjectId != null && realTopics.isNotEmpty;
 
     CurriculumSeedEntry? seedEntry;
     if (!useRealTopics) {
-      seedEntry = findSeedEntry(courseName) ?? findSeedEntryByKeyword(courseName);
+      seedEntry = findSeedEntry(courseName);
     }
     final useSeedTopics = seedEntry != null;
 
@@ -614,7 +633,31 @@ class PersonalLearningPlanService {
     }
   }
 
+  /// Serializes adherence read-modify-write per student: the focus timer,
+  /// tutor and practice screen all record sessions concurrently, and each
+  /// call merges today's rows before writing them back, so interleaved calls
+  /// would otherwise overwrite each other's actuals (lost update). Shared
+  /// across instances because the Hive box is global.
+  static final SerializedWriteQueue _adherenceWrites = SerializedWriteQueue();
+
   Future<Result<void>> recordDailyAdherence({
+    required String studentId,
+    required int actualQuestions,
+    required int actualMinutes,
+    String? planId,
+  }) {
+    return _adherenceWrites.run(
+      studentId,
+      () => _recordDailyAdherence(
+        studentId: studentId,
+        actualQuestions: actualQuestions,
+        actualMinutes: actualMinutes,
+        planId: planId,
+      ),
+    );
+  }
+
+  Future<Result<void>> _recordDailyAdherence({
     required String studentId,
     required int actualQuestions,
     required int actualMinutes,
@@ -698,25 +741,50 @@ class PersonalLearningPlanService {
         isOffPlan: isOffPlan,
       );
 
-      final createResult = await _adherenceRepository.create(model);
-      if (createResult.isFailure) {
-        _logger.w(
-            'Failed to persist daily adherence for $studentId',
-            createResult.error);
-        return Result.failure(createResult.error);
+      // Collapse legacy same-day duplicates BEFORE writing the merged row:
+      // `create` is a put by id, so writing first and then failing to delete
+      // a superseded row would leave the merged totals next to the raw rows,
+      // and the next session would sum them again (double-count, #1336).
+      // Superseded rows already deleted are restored when a later delete (or
+      // the merged write) fails, so the raw rows stay intact and the next
+      // call re-merges correctly.
+      final superseded = existingToday.skip(1).toList();
+      final deleted = <PlanAdherenceModel>[];
+      Future<void> restoreDeleted() async {
+        for (final r in deleted) {
+          final restore = await _adherenceRepository.create(r);
+          if (restore.isFailure) {
+            _logger.w(
+              'Failed to restore superseded adherence record ${r.id}',
+              restore.error,
+            );
+          }
+        }
       }
 
-      // Collapse legacy same-day duplicates: the merged record above now
-      // carries the day totals, so the superseded rows must go for the
-      // one-record-per-day invariant to hold.
-      for (final r in existingToday.skip(1)) {
+      for (final r in superseded) {
         final deleteResult = await _adherenceRepository.delete(r.id);
         if (deleteResult.isFailure) {
           _logger.w(
             'Failed to delete superseded adherence record ${r.id}',
             deleteResult.error,
           );
+          await restoreDeleted();
+          return Result.failure(
+            deleteResult.error ??
+                'Failed to delete superseded adherence record ${r.id}',
+          );
         }
+        deleted.add(r);
+      }
+
+      final createResult = await _adherenceRepository.create(model);
+      if (createResult.isFailure) {
+        _logger.w(
+            'Failed to persist daily adherence for $studentId',
+            createResult.error);
+        await restoreDeleted();
+        return Result.failure(createResult.error);
       }
 
       // A day still in progress must never trigger redistribution: an
@@ -774,20 +842,39 @@ class PersonalLearningPlanService {
           actualMinutes: dayActualMinutes,
         );
         final missed = dayPlannedMinutes - dayActualMinutes;
-        if (dayScore != null && dayScore < 0.3 && missed > 0) {
+        if (dayScore != null &&
+            dayScore < criticalAdherenceThreshold &&
+            missed > 0) {
           finalizedMissedMinutes += missed;
         }
       }
       if (finalizedMissedMinutes > 0) {
-        final result = await redistributeMissedWorkload(
-            studentId, finalizedMissedMinutes, plan);
-        if (result.isFailure) {
-          _logger.w('Failed to redistribute missed workload: ${result.error}');
+        // The plan snapshot read at entry may be stale by now: the adherence
+        // writes above yield, and markRestDay / adjustPace / acceptPendingAction
+        // can run in between. Redistribution saves the whole plan, so it must
+        // patch a fresh load or it would silently revert those mutations.
+        final freshPlanResult = await _planRepository.loadPlan(studentId);
+        if (freshPlanResult.isFailure) {
+          _logger.w(
+            'Failed to reload plan before redistribution for $studentId',
+            freshPlanResult.error,
+          );
+        } else if (freshPlanResult.data == null) {
+          _logger.w(
+            'Plan for $studentId disappeared before redistribution; skipping',
+          );
+        } else {
+          final result = await redistributeMissedWorkload(
+              studentId, finalizedMissedMinutes, freshPlanResult.data!);
+          if (result.isFailure) {
+            _logger.w('Failed to redistribute missed workload: ${result.error}');
+          }
         }
       }
 
-      final score = adherenceScore;
-      if (score != null && score >= 0.5 && todayPlan != null) {
+      if (adherenceScore != null &&
+          adherenceScore >= lowAdherenceThreshold &&
+          todayPlan != null) {
         final completedTopicIds = todayPlan.priorityTopics
             .map((t) => t.topicId)
             .toList();
@@ -876,69 +963,32 @@ class PersonalLearningPlanService {
       final todayStart = (now ?? DateTime.now()).dateOnly;
 
       final metadata = plan.metadata ?? {};
-      final lastRedistribution = metadata['lastRedistributionDate'] as String?;
-      if (lastRedistribution != null) {
-        final lastDate = DateTime.tryParse(lastRedistribution);
-        if (lastDate != null && lastDate.isAfter(todayStart.subtract(const Duration(days: 1)))) {
-          return Result.success(null);
-        }
+      // Calendar-day comparison (DST-safe): skip when a redistribution
+      // already ran today or yesterday. See RedistributionWindow.ranRecently
+      // (#2855).
+      if (RedistributionWindow.ranRecently(plan, todayStart)) {
+        return Result.success(null);
       }
 
       // Days that can still receive redistributed minutes: future,
       // non-rest days. When there are none (the plan has ended, or every
       // remaining day is a rest day) there is nothing to redistribute
-      // onto, so no-op gracefully. This also keeps the clamp calls below
-      // safe: a lower bound of 1 never exceeds an upper bound that is
-      // at least 1.
-      final remainingDays = plan.dailyPlans.where((d) =>
-        d.date.dateOnly.isAfter(todayStart) && !d.isRestDay
-      ).length;
-      if (remainingDays == 0) {
-        return Result.success(null);
-      }
-
-      // The window is always capped to the remaining non-rest days:
-      // 'all' means every remaining day (not every day in the plan,
-      // past days included), and an explicit 'days:N' never reaches
-      // past the days that are left. A longer absence may widen the
-      // window beyond the requested days, but never narrow it below
-      // the requested count -- being away a single day must not aim
-      // the whole missed load at one day -- and never past the
-      // remaining days.
-      int requestedDays;
-      if (strategy == 'all') {
-        requestedDays = remainingDays;
-      } else if (strategy.startsWith('days:')) {
-        final parsed = int.tryParse(strategy.split(':').last);
-        requestedDays = (parsed ?? 3).clamp(1, remainingDays);
-      } else {
-        requestedDays = 3.clamp(1, remainingDays);
-      }
-
+      // onto, so no-op gracefully. The shared window is the SAME predicate
+      // the mentor context builder reports from -- one helper, one truth.
       final daysSinceLastActivity =
           (_studentIdService ?? StudentIdService.shared).getDaysSinceLastActivity();
-      final absenceDays = daysSinceLastActivity.clamp(0, remainingDays);
-      final redistributeDays =
-          (requestedDays > absenceDays ? requestedDays : absenceDays)
-              .clamp(1, remainingDays);
-
-      // Receiving days: the first [redistributeDays] remaining
-      // non-rest days, in plan order. Each day can only absorb up to
-      // half of its own target (min 15), so the cap must be derived
-      // per day -- taking it from the first future day
-      // under-redistributes the workload.
-      final windowIndexes = <int>[
-        for (var i = 0; i < plan.dailyPlans.length; i++)
-          if (plan.dailyPlans[i].date.dateOnly.isAfter(todayStart) &&
-              !plan.dailyPlans[i].isRestDay)
-            i,
-      ].take(redistributeDays).toList();
-
-      final caps = windowIndexes
-          .map((i) =>
-              (plan.dailyPlans[i].targetMinutes * 0.5).ceil().clamp(15, 9999))
-          .toList();
-      final totalCapacity = caps.fold<int>(0, (sum, cap) => sum + cap);
+      final window = RedistributionWindow.compute(
+        plan,
+        today: todayStart,
+        strategy: strategy,
+        absenceDays: daysSinceLastActivity,
+      );
+      if (window.remainingDays == 0) {
+        return Result.success(null);
+      }
+      final windowIndexes = window.dayIndexes;
+      final caps = window.caps;
+      final totalCapacity = window.capacity;
       // Distribute exactly: floor per receiving day plus the
       // remainder to the first days, respecting each day's cap, and
       // stop when the budget is exhausted. Minutes a capped day
@@ -971,6 +1021,21 @@ class PersonalLearningPlanService {
         for (var j = 0; j < windowIndexes.length; j++)
           windowIndexes[j]: extras[j],
       };
+      final applied = extras.fold<int>(0, (sum, e) => sum + e);
+      if (applied < missedMinutes) {
+        // The rest is cap loss tracked in #516; keep a trace here so a
+        // later retry can be reasoned about.
+        _logger.w(
+          'Redistribution for $studentId placed $applied of $missedMinutes '
+          'missed minutes; ${missedMinutes - applied} remain unplaced',
+        );
+      }
+      if (applied == 0) {
+        // Nothing was placed (no budget, or every receiving day was full):
+        // do not stamp lastRedistributionDate, or ranRecently would block
+        // today's catch-up even though no minute was redistributed (#1337).
+        return Result.success(null);
+      }
 
       final updatedPlans = [
         for (var i = 0; i < plan.dailyPlans.length; i++)
@@ -983,11 +1048,20 @@ class PersonalLearningPlanService {
             plan.dailyPlans[i],
       ];
 
+      final baseTargets = <String, dynamic>{
+        for (final i in windowIndexes)
+          plan.dailyPlans[i].date.dateOnly.toIso8601String():
+              plan.dailyPlans[i].targetMinutes,
+      };
       final updatedMetadata = Map<String, dynamic>.from(metadata)
-        ..['lastRedistributionDate'] = todayStart.toIso8601String();
+        ..['lastRedistributionDate'] = todayStart.toIso8601String()
+        // Baseline for the mentor prompt: the actual catch-up minutes are
+        // derived as dailyPlans target deltas against these values, never
+        // from targetMinutesPerDay arithmetic (#2837).
+        ..['lastRedistributionBaseTargets'] = baseTargets;
       final updated = plan.copyWith(
         dailyPlans: updatedPlans,
-        summary: _summaryWithTotalsFrom(plan.summary, updatedPlans),
+        summary: summaryWithTotalsFrom(plan.summary, updatedPlans),
         metadata: updatedMetadata,
       );
       final saveResult = await _planRepository.savePlan(updated);
@@ -1003,6 +1077,13 @@ class PersonalLearningPlanService {
   }
 
   Future<Result<void>> extendPlan(String studentId, int extraDays) async {
+    // Reject non-positive input before loading or saving (#1346): the loop
+    // adds no days for extraDays <= 0 while planDurationDays would still be
+    // adjusted, shrinking the duration below the real number of daily plans.
+    if (extraDays < 1) {
+      _logger.w('extendPlan rejected non-positive extraDays: $extraDays');
+      return Result.failure('extraDays must be at least 1');
+    }
     try {
       await _planRepository.init();
       final planResult = await _planRepository.loadPlan(studentId);
@@ -1040,7 +1121,7 @@ class PersonalLearningPlanService {
       final extendedPlans = [...plan.dailyPlans, ...newPlans];
       final updated = plan.copyWith(
         dailyPlans: extendedPlans,
-        summary: _summaryWithTotalsFrom(plan.summary, extendedPlans),
+        summary: summaryWithTotalsFrom(plan.summary, extendedPlans),
         planDurationDays: plan.planDurationDays + extraDays,
       );
 
@@ -1174,11 +1255,22 @@ class PersonalLearningPlanService {
 
       var questionsToday = 0;
       var minutesToday = 0.0;
+      // Consecutive recommendations rejected since the last topic was
+      // scheduled. One full pass without scheduling means no topic can take
+      // more work today (all capped or not ready), so the loop must stop
+      // instead of cycling forever.
+      var rejected = 0;
+      final scheduledToday = <String>{};
 
-      while (recommendationIndex < sortedRecs.length &&
-             questionsToday < config.targetQuestionsPerDay &&
-             minutesToday < config.targetMinutesPerDay) {
-        final rec = sortedRecs[recommendationIndex];
+      while (questionsToday < config.targetQuestionsPerDay &&
+             minutesToday < config.targetMinutesPerDay &&
+             sortedRecs.isNotEmpty &&
+             rejected < sortedRecs.length) {
+        // Cycle the recommendation list so content spans the requested
+        // duration instead of front-loading it into the first days.
+        // questionsPerTopic never resets, so maxQuestionsPerTopic is what
+        // throttles repeats across the whole plan.
+        final rec = sortedRecs[recommendationIndex % sortedRecs.length];
         final dependency = dependencyMap[rec.topicId];
 
         final readinessScore = topicData[rec.topicId]?.readinessScore ?? 0.5;
@@ -1190,12 +1282,22 @@ class PersonalLearningPlanService {
 
         if (!isReady) {
           recommendationIndex++;
+          rejected++;
+          continue;
+        }
+
+        // At most one appearance per topic per day: a repeat within the
+        // same day adds no new subject to the day.
+        if (scheduledToday.contains(rec.topicId)) {
+          recommendationIndex++;
+          rejected++;
           continue;
         }
 
         final currentCount = questionsPerTopic[rec.topicId] ?? 0;
         if (currentCount >= config.maxQuestionsPerTopic) {
           recommendationIndex++;
+          rejected++;
           continue;
         }
 
@@ -1222,7 +1324,28 @@ class PersonalLearningPlanService {
         questionsPerTopic[rec.topicId] = currentCount + estimatedQuestions;
         questionsToday += estimatedQuestions;
         minutesToday += estimatedMinutes.toDouble();
+        scheduledToday.add(rec.topicId);
         recommendationIndex++;
+        rejected = 0;
+      }
+
+      if (priorityTopics.isEmpty) {
+        // Nothing left to study (content exhausted or nothing ready):
+        // emit a rest day instead of a zero-target study day, which
+        // `calculateAdherenceScore` would score as perfect adherence
+        // for doing nothing.
+        dailyPlans.add(DailyPlan(
+          date: addCalendarDays(now, day - 1),
+          dayNumber: day,
+          priorityTopics: [],
+          reviewQuestionIds: [],
+          stretchGoalQuestionIds: [],
+          targetQuestions: 0,
+          targetMinutes: 0,
+          focus: _l10n?.planRestAndReview ?? 'Rest and review',
+          isRestDay: true,
+        ));
+        continue;
       }
 
       dailyPlans.add(DailyPlan(
@@ -1307,13 +1430,17 @@ class PersonalLearningPlanService {
   }
 
   /// Recomputes the stored summary totals from [dailyPlans] after a
-  /// mutation that changes day targets (extend, redistribute), keeping
-  /// the invariant `summary.totalMinutes/totalQuestions == fold over
-  /// dailyPlans` that summary cards and pace calculation rely on.
-  /// Topic counts, coverage, focus areas and the workload distribution
+  /// mutation that changes day targets (extend, redistribute, pace, rest
+  /// day), keeping the invariant `summary.totalMinutes/totalQuestions ==
+  /// fold over dailyPlans` that summary cards and pace calculation rely
+  /// on. Topic counts, coverage, focus areas and the workload distribution
   /// describe the plan's content, which those mutations do not change,
   /// so they are preserved from [current].
-  PlanSummary _summaryWithTotalsFrom(
+  ///
+  /// Static so [PlannerService]'s pace/rest-day mutations recompute the
+  /// summary through the same helper instead of duplicating the invariant
+  /// (#544).
+  static PlanSummary summaryWithTotalsFrom(
     PlanSummary current,
     List<DailyPlan> dailyPlans,
   ) {

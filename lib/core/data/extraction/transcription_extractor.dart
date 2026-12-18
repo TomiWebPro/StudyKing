@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
+import 'package:studyking/core/data/extraction/youtube_url.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -14,13 +15,16 @@ class TranscriptionSegment {
   final String text;
   final double startSeconds;
   final double endSeconds;
-  final double confidence;
+
+  /// Model confidence in [0, 1], or null when the ASR backend did not
+  /// report one (e.g. a Whisper-compatible server omitting `avg_logprob`).
+  final double? confidence;
 
   const TranscriptionSegment({
     required this.text,
     required this.startSeconds,
     required this.endSeconds,
-    required this.confidence,
+    this.confidence,
   });
 }
 
@@ -51,6 +55,10 @@ class TranscriptionExtractor {
   final String _localeName;
   final AsrEngine? _asrEngine;
 
+  /// Whether [_httpClient] was created internally (and must be closed by
+  /// [dispose]) rather than injected by the caller.
+  final bool _ownsClient;
+
   /// Timeout applied to the YouTube transcript/page HTTP GETs, mirroring
   /// `WebScraper`'s use of [Timeouts.apiCall] for the same pattern.
   final Duration httpTimeout;
@@ -66,6 +74,7 @@ class TranscriptionExtractor {
   })  : _llmService = llmService,
         _modelId = modelId,
         _httpClient = httpClient ?? http.Client(),
+        _ownsClient = httpClient == null,
         _localeName = localeName,
         _asrEngine = asrEngine,
         httpTimeout = httpTimeout ?? Timeouts.apiCall {
@@ -104,7 +113,7 @@ class TranscriptionExtractor {
   }) async {
     final effectiveUrl = sourceUrl ?? rawContent;
 
-    if (effectiveUrl.contains('youtube.com') || effectiveUrl.contains('youtu.be')) {
+    if (isYouTubeUrl(effectiveUrl)) {
       return _transcribeYouTube(effectiveUrl);
     }
 
@@ -279,20 +288,7 @@ class TranscriptionExtractor {
     }
   }
 
-  String? _extractYoutubeVideoId(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null) return null;
-
-    if (uri.host.contains('youtu.be')) {
-      return uri.pathSegments.isNotEmpty ? uri.pathSegments.first : null;
-    }
-
-    if (uri.host.contains('youtube.com')) {
-      return uri.queryParameters['v'];
-    }
-
-    return null;
-  }
+  String? _extractYoutubeVideoId(String url) => extractYouTubeVideoId(url);
 
   Future<String?> _fetchTranscript(String videoId) async {
     final urls = [
@@ -313,8 +309,13 @@ class TranscriptionExtractor {
 
         if (response.statusCode == 200 && response.body.isNotEmpty) {
           final body = response.body;
+          final trimmed = body.trim();
 
-          if (body.trim().startsWith('{') || body.trim().startsWith('[')) {
+          if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+            // The body is JSON: either a transcript payload or an error
+            // object/segment list without text. Never fall through to the
+            // plain-text path below for it - a JSON error body must not be
+            // ingested as lecture material.
             try {
               final decoded = jsonDecode(body);
               if (decoded is List && decoded.isNotEmpty) {
@@ -328,9 +329,14 @@ class TranscriptionExtractor {
             } catch (e) {
               _logger.w('Failed to parse YouTube transcript JSON', e);
             }
+            _logger.w(
+              'YouTube transcript API returned JSON without transcript text; '
+              'ignoring it as a transcript',
+            );
+            continue;
           }
 
-          if (!body.trim().startsWith('<') && body.length > 50) {
+          if (!trimmed.startsWith('<') && body.length > 50) {
             return body;
           }
         }
@@ -445,11 +451,10 @@ class TranscriptionExtractor {
     }
   }
 
+  /// Closes the internally created HTTP client, if any. An injected client
+  /// and the [AsrEngine] are shared with other consumers (the engine is owned
+  /// by `whisperAsrEngineProvider`), so they are never disposed here.
   void dispose() {
-    _httpClient.close();
-    final asrEngine = _asrEngine;
-    if (asrEngine is WhisperApiAsrEngine) {
-      asrEngine.dispose();
-    }
+    if (_ownsClient) _httpClient.close();
   }
 }

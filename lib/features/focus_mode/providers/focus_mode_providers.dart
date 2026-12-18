@@ -24,11 +24,23 @@ final focusPracticeServiceProvider = Provider<FocusPracticeService>((ref) {
   );
 });
 
+/// Seam so tests can inject a repository whose `init()` fails (#1075).
+final focusSessionRepositoryFactoryProvider =
+    Provider<FocusSessionRepository Function()>(
+  (ref) => () => FocusSessionRepository(),
+);
+
 final focusSessionRepositoryProvider = FutureProvider<FocusSessionRepository>((ref) async {
-  final repository = FocusSessionRepository();
+  final repository = ref.watch(focusSessionRepositoryFactoryProvider)();
   final initResult = await repository.init();
   if (initResult.isFailure) {
     _focusModeLogger.w(
+      'Failed to initialize FocusSessionRepository: ${initResult.error}',
+    );
+    // Surface the failure as an AsyncError (retriable via invalidate)
+    // instead of handing out a repository whose box is null and whose
+    // every method then fails with a generic "call init() first" error.
+    throw StateError(
       'Failed to initialize FocusSessionRepository: ${initResult.error}',
     );
   }

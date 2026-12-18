@@ -3,6 +3,14 @@ const double adherenceTimeWeight = 0.4;
 const double adherenceMaxTimeScore = 1.5;
 const double adherenceDefaultScore = 0.5;
 
+/// Day-mean adherence below this marks a low-adherence day (streak
+/// counts, regeneration prompts, plan-adjustment nudges).
+const double lowAdherenceThreshold = 0.5;
+
+/// Day-mean adherence below this marks a critically low day (same-day
+/// workload redistribution, low-today feedback, low-day tallies).
+const double criticalAdherenceThreshold = 0.3;
+
 const double defaultMasteryThreshold = 0.8;
 const double masteryLowAccuracy = 0.6;
 const double masteryHighAccuracy = 0.9;

@@ -5,7 +5,6 @@ import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/data/repositories/engagement_nudge_repository.dart';
-import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/planner/data/models/engagement_nudge_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -92,6 +91,16 @@ class MentorWellbeingService {
       });
 
     final todayNudgesResult = await _nudgeRepo.getTodayCount(_studentId);
+    if (todayNudgesResult.isFailure) {
+      // Fail closed (#1347): a failed count read is not an empty day.
+      // Treating it as zero would lift the daily cap and let a storage
+      // error create up to maxPerStudentPerDay nudges.
+      _logger.w(
+        'Failed to read today\'s nudge count; skipping nudge generation',
+        todayNudgesResult.error,
+      );
+      return messages;
+    }
     final todayNudges = todayNudgesResult.data ?? 0;
     final remaining =
         EngagementNudgeRepository.maxPerStudentPerDay - todayNudges;
@@ -135,7 +144,7 @@ class MentorWellbeingService {
 
   Future<({EngagementNudgeModel nudge, String message})?> _lateNightCandidate() async {
     final now = DateTime.now();
-    final todayResult = await _sessionRepository.getByDate(now);
+    final todayResult = await _sessionRepository.getByDate(_studentId, now);
     if (!todayResult.isSuccess) return null;
     // Last night's late sessions belong to yesterday's calendar date, so
     // a morning automatic check would never see them if only today's
@@ -145,6 +154,7 @@ class MentorWellbeingService {
     // session exactly on the day bound) is never counted twice.
     var sessions = todayResult.data!;
     final yesterdayResult = await _sessionRepository.getByDate(
+      _studentId,
       now.subtract(const Duration(days: 1)),
     );
     if (yesterdayResult.isSuccess) {
@@ -154,14 +164,12 @@ class MentorWellbeingService {
     // Only sessions that actually happened count: a lesson merely booked
     // for later tonight (planned, no recorded duration) or a cancelled one
     // must not trigger a "you studied late" warning before — or without —
-    // it happening. Same predicate as
-    // `SessionRepository.getConsecutiveStudyDays`.
+    // it happening. Uses the canonical predicate from SessionRepository
+    // (shared with the mentor context builder and the study-time folds).
     final lateNight = sessions
         .where((s) =>
             s.startTime.hour >= lateNightHour &&
-            (s.completed ||
-                s.status == SessionStatus.completed ||
-                s.actualDurationMs > 0) &&
+            SessionRepository.sessionActuallyHappened(s) &&
             seenIds.add(s.id))
         .toList();
     if (lateNight.isEmpty) return null;
@@ -260,7 +268,7 @@ class MentorWellbeingService {
 
 
   Future<int> _getTodayStudyMinutes() async {
-    final result = await _sessionRepository.getTodayDurationMs();
+    final result = await _sessionRepository.getTodayDurationMs(_studentId);
     return result.isSuccess ? (result.data! ~/ msPerMinute) : 0;
   }
 

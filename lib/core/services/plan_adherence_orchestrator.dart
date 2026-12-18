@@ -1,5 +1,6 @@
 import '../errors/result.dart';
 import '../utils/logger.dart';
+import '../utils/study_utils.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
 import '../utils/time_utils.dart';
@@ -281,8 +282,17 @@ class PlanAdherenceOrchestrator {
     try {
       await _adherenceRepository.init();
       final metricsResult = await _adherenceRepository.getByStudent(studentId);
+      if (metricsResult.isFailure) {
+        _logger.w(
+          'getAdherenceReport failed to read adherence records for $studentId',
+          metricsResult.error,
+        );
+        return Result.failure(
+            metricsResult.error ?? 'Failed to read adherence records');
+      }
       // Off-plan rows carry no adherence: exclude them from every average.
-      final metrics = (metricsResult.data ?? []).where((m) => m.countsTowardAdherence).toList();
+      final metrics =
+          (metricsResult.data ?? []).where((m) => m.countsTowardAdherence).toList();
       if (metrics.isEmpty) {
         return Result.success({
           'totalDays': 0,
@@ -292,14 +302,45 @@ class PlanAdherenceOrchestrator {
         });
       }
 
-      final avgAdherence = metrics.fold<double>(0.0, (s, m) => s + m.adherenceScore) / metrics.length;
-      final lowDays = metrics.where((m) => m.adherenceScore < 0.5).length;
+      // Adherence rows are written per finished session (several per day),
+      // so collapse to one mean score per calendar day before computing any
+      // day-based stat: three bad sessions on one day must count as a single
+      // low day, exactly as getConsecutiveLowAdherenceDays and the adherence
+      // summary provider already do (#1338).
+      final dayTotals = <DateTime, double>{};
+      final dayCounts = <DateTime, int>{};
+      for (final metric in metrics) {
+        final day = metric.date.dateOnly;
+        dayTotals[day] = (dayTotals[day] ?? 0.0) + metric.adherenceScore;
+        dayCounts[day] = (dayCounts[day] ?? 0) + 1;
+      }
+      final dayScores = <DateTime, double>{
+        for (final day in dayTotals.keys)
+          day: dayTotals[day]! / dayCounts[day]!,
+      };
+      final totalDays = dayScores.length;
+      final avgAdherence = dayScores.values
+              .fold<double>(0.0, (sum, score) => sum + score) /
+          totalDays;
+      final lowDays = dayScores.values
+          .where((score) => score < lowAdherenceThreshold)
+          .length;
+
       final weeklyResult = await _adherenceRepository.getWeekly(studentId);
-      final weekly = (weeklyResult.data ?? []).where((m) => m.countsTowardAdherence);
+      if (weeklyResult.isFailure) {
+        _logger.w(
+          'getAdherenceReport failed to read weekly adherence for $studentId',
+          weeklyResult.error,
+        );
+        return Result.failure(
+            weeklyResult.error ?? 'Failed to read weekly adherence');
+      }
+      final weekly =
+          (weeklyResult.data ?? []).where((m) => m.countsTowardAdherence);
       final weeklyTrend = weekly.map((m) => m.adherenceScore).toList();
 
       return Result.success({
-        'totalDays': metrics.length,
+        'totalDays': totalDays,
         'averageAdherence': avgAdherence,
         'lowAdherenceDays': lowDays,
         'weeklyTrend': weeklyTrend,
@@ -357,15 +398,25 @@ class PlanAdherenceOrchestrator {
 
       if (plannedMinutes == 0 && plannedQuestions == 0) return Result.success(null);
 
-      final minRatio = plannedMinutes > 0
-          ? actualMinutes / plannedMinutes
-          : 1.0;
-      final qRatio = plannedQuestions > 0
-          ? actualQuestions / plannedQuestions
-          : 1.0;
-      final overallRatio = (minRatio * 0.6 + qRatio * 0.4).clamp(0.0, 1.5);
+      // Only dimensions with a positive target carry weight: an unplanned
+      // dimension must not contribute a full 1.0 and mask low adherence
+      // (#1599). With a single target the remaining dimension owns the whole
+      // ratio; with both, keep the 60/40 minutes/questions split.
+      final double overallRatio;
+      if (plannedMinutes > 0 && plannedQuestions > 0) {
+        overallRatio = (actualMinutes / plannedMinutes * 0.6 +
+                actualQuestions / plannedQuestions * 0.4)
+            .clamp(0.0, 1.5)
+            .toDouble();
+      } else if (plannedMinutes > 0) {
+        overallRatio =
+            (actualMinutes / plannedMinutes).clamp(0.0, 1.5).toDouble();
+      } else {
+        overallRatio =
+            (actualQuestions / plannedQuestions).clamp(0.0, 1.5).toDouble();
+      }
 
-      if (overallRatio < 0.3) {
+      if (overallRatio < criticalAdherenceThreshold) {
         return Result.success(_l10n?.adherenceLowToday(actualMinutes, plannedMinutes)
             ?? 'You studied $actualMinutes min today vs $plannedMinutes min planned. '
                'Consider redistributing the remaining workload.');

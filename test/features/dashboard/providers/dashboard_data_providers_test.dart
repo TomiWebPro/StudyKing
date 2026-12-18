@@ -212,7 +212,7 @@ class _FakeSessionRepo extends SessionRepository {
         _throwOnGetByDate = throwOnGetByDate;
 
   @override
-  Future<Result<List<Session>>> getByDate(DateTime date) async {
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
     if (_throwOnGetByDate) throw Exception('getByDate error');
     final start = DateTime(date.year, date.month, date.day);
     final end = start.add(const Duration(days: 1));
@@ -412,9 +412,11 @@ class _FakeFocusSessionRepo extends FocusSessionRepository {
   bool used = false;
 
   @override
-  Future<Result<FocusSession?>> getLatest(String studentId) async {
+  Future<Result<PartialResult<FocusSession?>>> getLatest(
+    String studentId,
+  ) async {
     used = true;
-    return Result.success(null);
+    return Result.success(const PartialResult(null));
   }
 }
 

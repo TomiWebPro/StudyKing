@@ -138,16 +138,55 @@ class LlmRetryConfig {
 class TokenBucket {
   final int _capacity;
   final Duration _refillInterval;
+
+  /// Monotonic time source: elapsed durations never go backwards, so a
+  /// wall-clock adjustment can neither stall nor burst the refill (#1825).
+  final Stopwatch _stopwatch;
+
+  /// Test hook (#1825): overrides [_stopwatch] so unit tests can drive time
+  /// deterministically. Must itself be monotonic.
+  final Duration Function()? _elapsedOverride;
+
   int _tokens;
-  DateTime _lastRefill;
+
+  /// The monotonic instant up to which refills have already been granted.
+  /// Advanced by whole intervals only, so the sub-interval remainder is
+  /// never discarded.
+  Duration _lastRefill;
 
   TokenBucket({
     required int capacity,
     required Duration refillInterval,
-  })  : _capacity = capacity,
-        _refillInterval = refillInterval,
+    @visibleForTesting Duration Function()? elapsed,
+  })  : _capacity = _validateCapacity(capacity),
+        _refillInterval = _validateRefillInterval(refillInterval),
         _tokens = capacity,
-        _lastRefill = DateTime.now();
+        _stopwatch = Stopwatch()..start(),
+        _elapsedOverride = elapsed,
+        _lastRefill = Duration.zero;
+
+  /// Configuration validation (#1950): a zero capacity can never grant a
+  /// token and a sub-millisecond interval used to divide by zero, so both
+  /// fail at construction instead of at the first throttled call.
+  static int _validateCapacity(int capacity) {
+    if (capacity < 1) {
+      throw ArgumentError.value(capacity, 'capacity', 'must be at least 1');
+    }
+    return capacity;
+  }
+
+  static Duration _validateRefillInterval(Duration refillInterval) {
+    if (refillInterval < const Duration(milliseconds: 1)) {
+      throw ArgumentError.value(
+        refillInterval,
+        'refillInterval',
+        'must be at least 1ms',
+      );
+    }
+    return refillInterval;
+  }
+
+  Duration get _elapsed => _elapsedOverride?.call() ?? _stopwatch.elapsed;
 
   bool tryConsume(int count) {
     _refill();
@@ -159,11 +198,15 @@ class TokenBucket {
   }
 
   void _refill() {
-    final elapsed = DateTime.now().difference(_lastRefill);
-    final tokensToAdd = elapsed.inMilliseconds ~/ _refillInterval.inMilliseconds;
+    final elapsed = _elapsed - _lastRefill;
+    final tokensToAdd =
+        elapsed.inMicroseconds ~/ _refillInterval.inMicroseconds;
     if (tokensToAdd > 0) {
       _tokens = (_tokens + tokensToAdd).clamp(0, _capacity);
-      _lastRefill = DateTime.now();
+      // Keep the remainder: advance by exactly the granted intervals rather
+      // than to "now", so polling more often than the interval never lowers
+      // the sustained rate (#1825).
+      _lastRefill += _refillInterval * tokensToAdd;
     }
   }
 }
@@ -172,7 +215,11 @@ class _ProviderHttpError implements Exception {
   final int statusCode;
   final String message;
 
-  const _ProviderHttpError(this.statusCode, this.message);
+  /// Server-provided `Retry-After` delay for rate limits (#1412), when the
+  /// response carried a parseable header.
+  final Duration? retryAfter;
+
+  const _ProviderHttpError(this.statusCode, this.message, {this.retryAfter});
 
   @override
   String toString() => message;
@@ -189,6 +236,40 @@ class _LlmTaskCancelled implements Exception {
 
   @override
   String toString() => 'LLM task cancelled by user: $taskId';
+}
+
+/// One event from [LlmService.chatStreamEvents].
+///
+/// A stream is a sequence of [LlmStreamContent] events followed, on success,
+/// by exactly one [LlmStreamDone]. A failed stream ends with an error and no
+/// done event.
+sealed class LlmStreamEvent {
+  const LlmStreamEvent();
+}
+
+/// Incremental answer text produced by the provider.
+final class LlmStreamContent extends LlmStreamEvent {
+  const LlmStreamContent(this.text);
+
+  final String text;
+}
+
+/// Terminal event of a successful stream.
+///
+/// Carries the provider-reported finish reason (`stop`, `length`, …) so the
+/// outcome belongs to this invocation: concurrent streams on the shared
+/// [LlmService] each see their own completion instead of racing on a field
+/// of the singleton (#1410).
+final class LlmStreamDone extends LlmStreamEvent {
+  const LlmStreamDone({this.finishReason});
+
+  /// Provider-reported termination reason, or null when the provider did
+  /// not send one.
+  final String? finishReason;
+
+  /// True when the provider stopped at its length limit: the answer is
+  /// truncated and must never be cached or treated as complete.
+  bool get reachedLengthLimit => finishReason == 'length';
 }
 
 class LlmService {
@@ -266,10 +347,24 @@ class LlmService {
   @visibleForTesting
   static TokenBucket? debugBucketFor(String id) => _userBuckets[id];
 
-  /// Returns true if the last throttle call had to wait (i.e., it was active)
-  bool _lastThrottleWasActive = false;
+  /// Latched "a throttle call had to wait" indicator (#1949).
+  ///
+  /// [LlmService] is shared by concurrent callers (tutor, mentor,
+  /// background), so a single mutable "last call" flag was overwritten by
+  /// whichever call finished last: a concurrent unthrottled call could erase
+  /// the evidence that a sibling call waited on the bucket. The latch is only
+  /// ever raised by [_throttle] and is consumed by [wasThrottleActive], so a
+  /// reader after the turn still observes a throttle that happened anywhere
+  /// in it, while later turns start clean.
+  bool _throttleObserved = false;
 
-  bool get wasThrottleActive => _lastThrottleWasActive;
+  /// Returns true if any throttle call since the last read had to wait, then
+  /// clears the latch.
+  bool get wasThrottleActive {
+    final observed = _throttleObserved;
+    _throttleObserved = false;
+    return observed;
+  }
 
   LlmService({
     required this.config,
@@ -285,8 +380,11 @@ class LlmService {
        _usageMeter = usageMeter,
        _cache = cache,
        _retryConfig = retryConfig ?? const LlmRetryConfig(),
-       _bucketCapacity = rateLimitCapacity,
-       _bucketRefillInterval = rateLimitRefill;
+       // Validate eagerly (#1950): impossible bucket sizing must fail at
+       // construction, not on the first throttled call.
+       _bucketCapacity = TokenBucket._validateCapacity(rateLimitCapacity),
+       _bucketRefillInterval =
+           TokenBucket._validateRefillInterval(rateLimitRefill);
 
   bool _disposed = false;
 
@@ -344,19 +442,43 @@ class LlmService {
     throw _ProviderHttpError(0, '$providerName stream error: $detail');
   }
 
+  /// Handles a provider-reported stream termination reason (#1410).
+  ///
+  /// `content_filter` means the provider cut the answer off: that is a failed
+  /// call (never a success, never cached), so throw a non-retryable
+  /// [_ProviderHttpError]. Any other reason is carried on the stream's
+  /// terminal [LlmStreamDone] event, so truncation stays per-invocation and
+  /// [chatStreamEvents] can skip the cache write for `length` without any
+  /// shared mutable state.
+  void _handleFinishReason(String? finishReason) {
+    if (finishReason == null) return;
+    if (finishReason == 'content_filter') {
+      _logger.w('LLM stream stopped by provider content filter.');
+      throw const _ProviderHttpError(
+        400,
+        'The provider stopped the response because of its content filter.',
+      );
+    }
+    if (finishReason == 'length') {
+      _logger.w('LLM stream hit the length limit; answer is truncated.');
+    }
+  }
+
   /// Enforce minimum interval between calls (B3) using token-bucket per-user
-  Future<void> _throttle() async {
+  /// Returns whether this call had to wait (#1949).
+  Future<bool> _throttle() async {
     final now = _callClock.elapsed;
     final startAt = now >= _nextCallAt ? now : _nextCallAt;
     _nextCallAt = startAt + _minCallInterval;
-    _lastThrottleWasActive = startAt > now;
-    if (_lastThrottleWasActive) {
+    var throttled = startAt > now;
+    if (throttled) {
+      _throttleObserved = true;
       await Future<void>.delayed(startAt - now);
     }
     // Per-user token bucket: wait until a token is available instead of
     // proceeding unthrottled after a fixed delay. Fails loudly after
     // [_bucketMaxWait] rather than silently ignoring the limit (#386).
-    if (_studentId.isEmpty) return;
+    if (_studentId.isEmpty) return throttled;
     final bucket = _ensureBucket(_studentId);
     final waitStart = DateTime.now();
     while (!bucket.tryConsume(1)) {
@@ -367,15 +489,20 @@ class LlmService {
           'please wait a moment and try again.',
         );
       }
-      _lastThrottleWasActive = true;
+      throttled = true;
+      _throttleObserved = true;
       await Future.delayed(_bucketPollInterval);
     }
+    return throttled;
   }
 
   /// Classifies whether an error string represents a transient error that is
   /// worth retrying (5xx, timeout, connection failure).
   /// Extracted from the inline checks that previously lived in
   /// [_streamWithFallback] and [_callWithFallback] (B5 retry-with-backoff).
+  /// Prefer [_isRetryableStatusCode] whenever the HTTP status is known: this
+  /// string matcher cannot see a 429 whose display text says nothing about
+  /// the status (#1412).
   static bool _isTransientError(String errorStr) {
     return RegExp(r'\bHTTP 5\d{2}\b').hasMatch(errorStr) ||
         errorStr.contains('TimeoutException') ||
@@ -384,6 +511,35 @@ class LlmService {
         errorStr.contains('SocketException') ||
         errorStr.contains('ClientException');
   }
+
+  /// Status-code based retry classification (#1412): 429 (rate limit) is
+  /// the canonical transient error alongside 5xx.
+  static bool _isRetryableStatusCode(int statusCode) =>
+      statusCode == 429 || (statusCode >= 500 && statusCode <= 599);
+
+  /// Parses a `Retry-After` header (delta-seconds or HTTP-date) into a delay
+  /// (#1412). Returns null when absent or unparseable so callers fall back to
+  /// exponential backoff.
+  static Duration? _parseRetryAfter(String? value) {
+    if (value == null) return null;
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return null;
+    final seconds = int.tryParse(trimmed);
+    if (seconds != null) return Duration(seconds: seconds);
+    try {
+      final retryAt = DateTime.parse(trimmed);
+      final delay = retryAt.difference(DateTime.now());
+      return delay.isNegative ? Duration.zero : delay;
+    } catch (e) {
+      _logger.w('Ignoring unparseable Retry-After header: $trimmed', e);
+      return null;
+    }
+  }
+
+  /// Retry delay for a failed attempt: the server's `Retry-After` when it
+  /// provided one, otherwise exponential backoff (#1412).
+  Duration _retryDelay(int retryIndex, Duration? retryAfter) =>
+      retryAfter ?? _computeBackoffDelay(retryIndex);
 
   /// Computes the exponential backoff delay for the [retryIndex]-th retry
   /// (0-based). With defaults [LlmRetryConfig.defaultInitialDelay] of 1s and
@@ -407,7 +563,7 @@ class LlmService {
 
   /// Attempt streaming with a backup provider if primary fails (B4)
   /// Also retries the primary with exponential backoff on transient errors (B5).
-  Stream<String> _streamWithFallback({
+  Stream<LlmStreamEvent> _streamWithFallback({
     required String message,
     required String modelId,
     required String systemPrompt,
@@ -416,7 +572,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
-    required Stream<String> Function({
+    required Stream<LlmStreamEvent> Function({
       required String message,
       required String modelId,
       required String systemPrompt,
@@ -438,7 +594,7 @@ class LlmService {
         // re-throwing them in this generator's body, so the surrounding try/catch
         // would never see them. Consuming via `await for` routes errors through
         // the body where failover can handle them.
-        await for (final chunk in primaryStream(
+        await for (final event in primaryStream(
           message: message,
           modelId: modelId,
           systemPrompt: systemPrompt,
@@ -448,7 +604,7 @@ class LlmService {
           taskType: taskType,
           sessionId: sessionId,
         )) {
-          yield chunk;
+          yield event;
           hasEmitted = true;
         }
         // Stream completed successfully — exit the retry loop.
@@ -457,8 +613,10 @@ class LlmService {
         // Portal cancel (#728): never retry or fail over to backup.
         if (e is _LlmTaskCancelled) rethrow;
         final errorStr = e.toString();
+        // Prefer the typed status code when available: 429 is retryable even
+        // though its display text never mentions the status (#1412).
         final isTransient = e is _ProviderHttpError
-            ? e.statusCode >= 500 && e.statusCode <= 599
+            ? _isRetryableStatusCode(e.statusCode)
             : _isTransientError(errorStr);
 
         // Non-transient errors (auth, quota, model-not-found) are not retried.
@@ -485,7 +643,9 @@ class LlmService {
           );
           if (config.hasBackup) {
             onFallback?.call();
-            yield '\n\n[Primary provider failed after retries. Trying backup provider...]\n\n';
+            yield const LlmStreamContent(
+              '\n\n[Primary provider failed after retries. Trying backup provider...]\n\n',
+            );
             yield* _streamBackup(
               message: message,
               modelId: _resolvedBackupModelId(modelId),
@@ -501,8 +661,12 @@ class LlmService {
           rethrow;
         }
 
-        // Backoff delay before the next retry attempt.
-        final delay = _computeBackoffDelay(retryCount);
+        // Backoff delay before the next retry attempt (honouring a
+        // server-provided Retry-After, #1412).
+        final delay = _retryDelay(
+          retryCount,
+          e is _ProviderHttpError ? e.retryAfter : null,
+        );
         _logger.d(
           'Retrying stream after transient error (retry ${retryCount + 1}/${_retryConfig.maxAttempts}, '
           'delay: ${delay.inMilliseconds}ms, error: $errorStr)',
@@ -513,7 +677,7 @@ class LlmService {
     }
   }
 
-  Stream<String> _streamBackup({
+  Stream<LlmStreamEvent> _streamBackup({
     required String message,
     required String modelId,
     required String systemPrompt,
@@ -552,7 +716,11 @@ class LlmService {
     // also reflected in ConversationManager.totalTokensUsed.
     backupService.onTokenUsage = onTokenUsage;
     backupService.setStudentId(_studentId);
-    yield* backupService.chatStream(
+    // Forward the backup's typed events unchanged: its terminal
+    // [LlmStreamDone] carries the finish reason to the caller, so a
+    // truncated backup answer is still recognised (#1410) without any
+    // shared flag on either service.
+    yield* backupService.chatStreamEvents(
       message: message,
       modelId: resolvedModelId,
       systemPrompt: systemPrompt,
@@ -594,11 +762,16 @@ class LlmService {
     primaryCall,
     void Function()? onFallback,
   }) async {
-    Result<String> result;
     var retryCount = 0;
 
     // Retry loop: attempt the primary call, retry on transient errors.
     while (true) {
+      Result<String> result;
+      // Typed status/Retry-After are only available when the provider threw
+      // a [_ProviderHttpError] (#1412); the display string alone cannot
+      // distinguish a 429 from a permanent failure.
+      int? httpStatus;
+      Duration? retryAfter;
       try {
         result = await primaryCall(
           message: message,
@@ -616,6 +789,10 @@ class LlmService {
         if (e is _LlmTaskCancelled) {
           return Result.failure(e.toString());
         }
+        if (e is _ProviderHttpError) {
+          httpStatus = e.statusCode;
+          retryAfter = e.retryAfter;
+        }
         // Convert thrown exceptions (e.g. TimeoutException, SocketException)
         // to Result.failure for uniform retry / failover handling.
         result = Result.failure(e.toString());
@@ -628,9 +805,18 @@ class LlmService {
 
       final errorStr = result.error ?? '';
 
-      // Non-transient errors (401, 403, 404, 429, model not found, etc.)
+      // Prefer the status code when known, otherwise fall back to the
+      // string classifier for timeouts/socket errors.
+      final bool isTransient;
+      if (httpStatus != null && httpStatus > 0) {
+        isTransient = _isRetryableStatusCode(httpStatus);
+      } else {
+        isTransient = _isTransientError(errorStr);
+      }
+
+      // Non-transient errors (401, 403, 404, model not found, ...)
       // are not retried and not failed over.
-      if (!_isTransientError(errorStr)) {
+      if (!isTransient) {
         _logger.w('Non-transient LLM error, no retry: $errorStr');
         return result;
       }
@@ -704,8 +890,9 @@ class LlmService {
         return result;
       }
 
-      // Backoff delay before the next retry attempt.
-      final delay = _computeBackoffDelay(retryCount);
+      // Backoff delay before the next retry attempt (honouring a
+      // server-provided Retry-After, #1412).
+      final delay = _retryDelay(retryCount, retryAfter);
       _logger.d(
         'Retrying LLM call after transient error (retry ${retryCount + 1}/${_retryConfig.maxAttempts}, '
         'delay: ${delay.inMilliseconds}ms, error: $errorStr)',
@@ -802,7 +989,7 @@ class LlmService {
     final cacheMessage = _cacheInput(message, memory, history, imageDataUrl);
 
     final cached = _cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
-    if (cached != null) {
+    if (cached != null && cached.isNotEmpty) {
       _logger.w('Cache hit for feature=$feature, model=$modelId');
       return Result.success(cached);
     }
@@ -888,7 +1075,9 @@ class LlmService {
     // primary model id. A fallback response is already cached by the
     // backup service under the backup model id; caching it here would
     // attribute the backup's answer to the primary model.
-    if (result.isSuccess && !usedBackup) {
+    // Empty answers are never cached (#580): they would be replayed as the
+    // canonical reply for the feature TTL.
+    if (result.isSuccess && !usedBackup && (result.data?.isNotEmpty ?? false)) {
       final ttl = _cache?.ttlForFeature(feature) ?? const Duration(minutes: 10);
       _cache?.set(
         modelId,
@@ -902,7 +1091,14 @@ class LlmService {
     return result;
   }
 
-  Stream<String> chatStream({
+  /// Streams the answer as typed events: [LlmStreamContent] chunks followed
+  /// on success by exactly one [LlmStreamDone] carrying the provider's
+  /// finish reason.
+  ///
+  /// The truncation outcome lives in that terminal event, never in a field
+  /// on this shared service: concurrent streams each keep their own outcome,
+  /// so one stream can never clear or read another's (#1410).
+  Stream<LlmStreamEvent> chatStreamEvents({
     required String message,
     required String modelId,
     String? systemPrompt,
@@ -916,11 +1112,15 @@ class LlmService {
     // Mirrors chat(): keyless local providers (Ollama) stay usable without
     // a key; cloud providers still surface the setup prompt.
     if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
-      yield 'API key not configured. Please set up an API key in Settings to use AI features.';
+      yield const LlmStreamContent(
+        'API key not configured. Please set up an API key in Settings to use AI features.',
+      );
       return;
     }
     if (modelId.isEmpty) {
-      yield 'No model selected. Please go to Settings and select an AI model.';
+      yield const LlmStreamContent(
+        'No model selected. Please go to Settings and select an AI model.',
+      );
       return;
     }
 
@@ -929,15 +1129,17 @@ class LlmService {
 
     final cacheMessage = _cacheInput(message, memory, history, null);
     final cached = _cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
-    if (cached != null) {
+    if (cached != null && cached.isNotEmpty) {
       _logger.w('Cache hit (stream) for feature=$feature, model=$modelId');
-      yield cached;
+      yield LlmStreamContent(cached);
+      yield const LlmStreamDone();
       return;
     }
 
     final fullContent = StringBuffer();
     var usedBackup = false;
-    await for (final chunk in _streamWithFallback(
+    String? finishReason;
+    await for (final event in _streamWithFallback(
       message: message,
       modelId: modelId,
       systemPrompt: effectiveSystemPrompt,
@@ -1006,10 +1208,18 @@ class LlmService {
             }
           },
     )) {
-      fullContent.write(chunk);
-      yield chunk;
+      switch (event) {
+        case LlmStreamContent(:final text):
+          fullContent.write(text);
+          yield event;
+        case LlmStreamDone(finishReason: final reason):
+          finishReason = reason;
+          yield event;
+      }
     }
-    if (fullContent.isNotEmpty && !usedBackup) {
+    // Cache only complete answers: empty (#580) and length-truncated
+    // (#1410) ones would be replayed as the canonical reply for the TTL.
+    if (fullContent.isNotEmpty && !usedBackup && finishReason != 'length') {
       final ttl = _cache?.ttlForFeature(feature) ?? const Duration(minutes: 10);
       _cache?.set(
         modelId,
@@ -1019,6 +1229,37 @@ class LlmService {
         ttl: ttl,
       );
     }
+  }
+
+  /// Plain-text view of [chatStreamEvents], kept for existing callers.
+  ///
+  /// Callers that need the completion outcome (e.g. to distinguish a
+  /// length-truncated answer) consume [chatStreamEvents] and inspect its
+  /// terminal [LlmStreamDone].
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) {
+    return chatStreamEvents(
+      message: message,
+      modelId: modelId,
+      systemPrompt: systemPrompt,
+      localeName: localeName,
+      memory: memory,
+      history: history,
+      feature: feature,
+      taskType: taskType,
+      sessionId: sessionId,
+    ).where((event) => event is LlmStreamContent).map(
+          (event) => (event as LlmStreamContent).text,
+        );
   }
 
   String _cacheInput(
@@ -1161,16 +1402,22 @@ class LlmService {
 
   /// Starts a streamed send raced against [cancelCompleter] (#728).
   /// On cancellation the late response (if any) is drained/closed.
+  ///
+  /// The raw send future is kept so a *timeout* (not only a cancel) also
+  /// drains the late response (#1411): otherwise the still-in-flight send
+  /// completes unlistened and leaks the connection while the retry loop
+  /// re-issues the same billable request.
   Future<http.StreamedResponse> _sendWithCancellation(
     http.BaseRequest request,
     Completer<void>? cancelCompleter,
     String taskId,
   ) async {
-    final sendFuture = _httpClient.send(request).timeout(_requestTimeout);
+    final rawSend = _httpClient.send(request);
+    final sendFuture = rawSend.timeout(_requestTimeout);
     try {
       return await _withCancellation(sendFuture, cancelCompleter, taskId);
-    } on _LlmTaskCancelled {
-      _drainLateStreamedResponse(sendFuture);
+    } catch (_) {
+      _drainLateStreamedResponse(rawSend);
       rethrow;
     }
   }
@@ -1187,9 +1434,11 @@ class LlmService {
     final cost = estimatedCost > 0
         ? estimatedCost
         : UsageRecord.calculateTotalCost(inputTokens, outputTokens, 0);
-    _taskManager?.completeTask(
+    _taskManager?.completeTaskWithTokenSplit(
       taskId,
       tokensUsed: totalTokens,
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
       estimatedCost: cost,
     );
   }
@@ -1261,11 +1510,12 @@ class LlmService {
     int? evalCount,
     String? taskType,
     String? sessionId,
+    List<Map<String, dynamic>>? messages,
   }) {
     final inputTokens =
         (usage?['prompt_tokens'] as int?) ??
         promptEvalCount ??
-        _estimateInputTokens(message, systemPrompt);
+        _estimateInputTokens(message, systemPrompt, messages: messages);
     final outputTokens =
         (usage?['completion_tokens'] as int?) ??
         evalCount ??
@@ -1301,8 +1551,10 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
     try {
+      // The task prelude runs inside the try (#1492): if _beginTask throws
+      // the persisted task must be failed/cancelled, never left `running`.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final url = _openRouterUrl;
@@ -1331,7 +1583,20 @@ class LlmService {
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
-        final content = data['choices'][0]['message']['content'] as String;
+        // A billed 200 can still carry no completion: providers return
+        // `content: null` for refusals/content-filtered replies and may send
+        // an empty `choices` list. Meter the call first, then report the
+        // failure - never a successful empty answer (#1834).
+        Object? rawContent;
+        final choices = data['choices'];
+        if (choices is List && choices.isNotEmpty) {
+          final choice = choices.first;
+          if (choice is Map) {
+            final choiceMessage = choice['message'];
+            if (choiceMessage is Map) rawContent = choiceMessage['content'];
+          }
+        }
+        final content = rawContent is String ? rawContent : null;
         _trackUsage(
           data,
           modelId,
@@ -1341,13 +1606,24 @@ class LlmService {
           sessionId: sessionId,
           message: message,
           systemPrompt: systemPrompt,
-          content: content,
+          content: content ?? '',
+          messages: messages,
         );
+        if (content == null) {
+          const errorMsg = 'Provider returned no completion content';
+          _failTask(taskId, errorMsg);
+          return Result.failure(errorMsg);
+        }
         return Result.success(content);
       }
-      final errorMsg = _errorForStatusCode(response.statusCode, 'OpenRouter');
-      _failTask(taskId, errorMsg);
-      return Result.failure(errorMsg);
+      // Throw instead of returning a failure so the retry loop keeps the
+      // typed status code (429/5xx classification, Retry-After) (#1412);
+      // _callWithFallback converts it back into a Result.failure.
+      throw _ProviderHttpError(
+        response.statusCode,
+        _errorForStatusCode(response.statusCode, 'OpenRouter'),
+        retryAfter: _parseRetryAfter(response.headers['retry-after']),
+      );
     } catch (e) {
       if (e is _LlmTaskCancelled) {
         _logger.w('LLM task cancelled in portal; request aborted', e);
@@ -1359,7 +1635,7 @@ class LlmService {
     }
   }
 
-  Stream<String> _streamOpenRouter(
+  Stream<LlmStreamEvent> _streamOpenRouter(
     String message,
     String modelId,
     String systemPrompt, {
@@ -1377,20 +1653,26 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
-
     // Hoisted above try so the catch block can meter partial output when
     // the stream fails mid-way (#389).
     String fullContent = '';
     Map<String, dynamic>? lastUsage;
     var sawTerminator = false;
+    String? finishReason;
+    // Declared before the try (#897) so the catch can estimate with the
+    // payload actually sent; assigned inside the try so a build failure is
+    // still caught and fails the persisted task (#887).
+    List<Map<String, dynamic>>? messages;
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
+      // The task prelude is part of that setup (#1492): a _beginTask throw
+      // must not escape before the finally that cancels the task.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final url = _openRouterUrl;
-      final messages = _buildMessages(
+      messages = _buildMessages(
         message: message,
         systemPrompt: systemPrompt,
         memory: memory,
@@ -1420,7 +1702,11 @@ class LlmService {
           'OpenRouter',
         );
         await streamedResponse.stream.listen(null).cancel();
-        throw _ProviderHttpError(streamedResponse.statusCode, errorMsg);
+        throw _ProviderHttpError(
+          streamedResponse.statusCode,
+          errorMsg,
+          retryAfter: _parseRetryAfter(streamedResponse.headers['retry-after']),
+        );
       }
       final lines = streamedResponse.stream
           .timeout(_requestTimeout)
@@ -1456,11 +1742,13 @@ class LlmService {
               }
               final choice = data['choices']?[0];
               if (choice != null) {
+                final reason = choice['finish_reason'] as String?;
+                if (reason != null) finishReason = reason;
                 final delta = choice['delta'] as Map<String, dynamic>?;
                 final content = delta?['content'] as String?;
                 if (content != null && content.isNotEmpty) {
                   fullContent += content;
-                  yield content;
+                  yield LlmStreamContent(content);
                 }
               }
             } catch (e) {
@@ -1483,15 +1771,14 @@ class LlmService {
         // success, so the partial text is never cached as the answer.
         throw const _ProviderHttpError(502, 'Stream ended before completion');
       }
-      int inputTokens;
-      int outputTokens;
-      if (lastUsage != null) {
-        inputTokens = lastUsage['prompt_tokens'] as int? ?? 0;
-        outputTokens = lastUsage['completion_tokens'] as int? ?? 0;
-      } else {
-        inputTokens = _estimateInputTokens(message, systemPrompt);
-        outputTokens = fullContent.length ~/ 4;
-      }
+      // Provider-reported termination (#1410): content_filter fails the call,
+      // length marks the answer truncated.
+      _handleFinishReason(finishReason);
+      final (inputTokens, outputTokens) = _usageTokens(
+        lastUsage,
+        estimatedInput: _estimateInputTokens(message, systemPrompt, messages: messages),
+        estimatedOutput: fullContent.length ~/ 4,
+      );
       _recordCompletion(
         taskId: taskId,
         feature: feature,
@@ -1501,6 +1788,9 @@ class LlmService {
         taskType: taskType,
         sessionId: sessionId,
       );
+      // Terminal typed completion (#1410): carries this call's finish
+      // reason to the consumer instead of a shared field on the service.
+      yield LlmStreamDone(finishReason: finishReason);
     } catch (e) {
       if (e is _LlmTaskCancelled) {
         // Portal cancel (#728): meter partial output already spent,
@@ -1516,6 +1806,7 @@ class LlmService {
             usage: lastUsage,
             taskType: taskType,
             sessionId: sessionId,
+            messages: messages,
           );
         }
         _logger.w('LLM task cancelled in portal; stream aborted', e);
@@ -1532,6 +1823,7 @@ class LlmService {
           usage: lastUsage,
           taskType: taskType,
           sessionId: sessionId,
+          messages: messages,
         );
       }
       _failTask(taskId, e.toString());
@@ -1560,8 +1852,10 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
     try {
+      // The task prelude runs inside the try (#1492): if _beginTask throws
+      // the persisted task must be failed/cancelled, never left `running`.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
@@ -1602,11 +1896,17 @@ class LlmService {
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
-        final content = data['message']['content'] as String;
+        // Same metering-first contract as _callOpenRouter (#1834): a 200
+        // with null content is a billed call, not a successful answer.
+        final responseMessage = data['message'];
+        final rawContent =
+            responseMessage is Map ? responseMessage['content'] : null;
+        final content = rawContent is String ? rawContent : null;
         final inputTokens =
             data['prompt_eval_count'] as int? ??
-            _estimateInputTokens(message, systemPrompt);
-        final outputTokens = data['eval_count'] as int? ?? content.length ~/ 4;
+            _estimateInputTokens(message, systemPrompt, messages: ollamaMessages);
+        final outputTokens =
+            data['eval_count'] as int? ?? (content?.length ?? 0) ~/ 4;
         _recordCompletion(
           taskId: taskId,
           feature: feature,
@@ -1616,11 +1916,21 @@ class LlmService {
           taskType: taskType,
           sessionId: sessionId,
         );
+        if (content == null) {
+          const errorMsg = 'Ollama returned no completion content';
+          _failTask(taskId, errorMsg);
+          return Result.failure(errorMsg);
+        }
         return Result.success(content);
       }
       final errorMsg = _errorForStatusCode(response.statusCode, 'Ollama');
-      _failTask(taskId, errorMsg);
-      return Result.failure(errorMsg);
+      // Typed throw keeps 429/5xx + Retry-After visible to the retry loop
+      // (#1412).
+      throw _ProviderHttpError(
+        response.statusCode,
+        errorMsg,
+        retryAfter: _parseRetryAfter(response.headers['retry-after']),
+      );
     } catch (e) {
       if (e is _LlmTaskCancelled) {
         _logger.w('LLM task cancelled in portal; request aborted', e);
@@ -1632,7 +1942,7 @@ class LlmService {
     }
   }
 
-  Stream<String> _streamOllama(
+  Stream<LlmStreamEvent> _streamOllama(
     String message,
     String modelId,
     String systemPrompt, {
@@ -1650,8 +1960,6 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
-
     // Hoisted above try so the catch block can meter partial output when
     // the stream fails mid-way (#389).
     String fullContent = '';
@@ -1659,13 +1967,21 @@ class LlmService {
     int? promptEvalCount;
     int? evalCount;
     var sawTerminator = false;
+    String? finishReason;
+    // Declared before the try (#897) so the catch can estimate with the
+    // payload actually sent; assigned inside the try so a build failure is
+    // still caught and fails the persisted task (#887).
+    List<Map<String, String>>? ollamaMessages;
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
+      // The task prelude is part of that setup (#1492): a _beginTask throw
+      // must not escape before the finally that cancels the task.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
-      final ollamaMessages = <Map<String, String>>[
+      ollamaMessages = <Map<String, String>>[
         {'role': 'system', 'content': systemPrompt},
       ];
       if (memory != null) {
@@ -1695,7 +2011,11 @@ class LlmService {
           'Ollama',
         );
         await streamedResponse.stream.listen(null).cancel();
-        throw _ProviderHttpError(streamedResponse.statusCode, errorMsg);
+        throw _ProviderHttpError(
+          streamedResponse.statusCode,
+          errorMsg,
+          retryAfter: _parseRetryAfter(streamedResponse.headers['retry-after']),
+        );
       }
       final lines = streamedResponse.stream
           .timeout(_requestTimeout)
@@ -1726,6 +2046,8 @@ class LlmService {
               lastUsage = usage;
             }
             final done = data['done'] as bool? ?? false;
+            final doneReason = data['done_reason'] as String?;
+            if (doneReason != null) finishReason = doneReason;
             if (done) {
               sawTerminator = true;
               promptEvalCount = data['prompt_eval_count'] as int?;
@@ -1734,7 +2056,7 @@ class LlmService {
             final content = data['message']?['content'] as String?;
             if (content != null && content.isNotEmpty) {
               fullContent += content;
-              yield content;
+              yield LlmStreamContent(content);
             }
             if (done) break;
           } catch (e) {
@@ -1754,16 +2076,16 @@ class LlmService {
         // success, so the partial text is never cached as the answer.
         throw const _ProviderHttpError(502, 'Stream ended before completion');
       }
-      int inputTokens;
-      int outputTokens;
-      if (lastUsage != null) {
-        inputTokens = lastUsage['prompt_tokens'] as int? ?? 0;
-        outputTokens = lastUsage['completion_tokens'] as int? ?? 0;
-      } else {
-        inputTokens =
-            promptEvalCount ?? _estimateInputTokens(message, systemPrompt);
-        outputTokens = evalCount ?? fullContent.length ~/ 4;
-      }
+      // Provider-reported termination (#1410): content_filter fails the call,
+      // length marks the answer truncated.
+      _handleFinishReason(finishReason);
+      final (inputTokens, outputTokens) = _usageTokens(
+        lastUsage,
+        estimatedInput: _estimateInputTokens(message, systemPrompt, messages: ollamaMessages),
+        estimatedOutput: fullContent.length ~/ 4,
+        promptEvalCount: promptEvalCount,
+        evalCount: evalCount,
+      );
       _recordCompletion(
         taskId: taskId,
         feature: feature,
@@ -1773,6 +2095,9 @@ class LlmService {
         taskType: taskType,
         sessionId: sessionId,
       );
+      // Terminal typed completion (#1410): carries this call's finish
+      // reason to the consumer instead of a shared field on the service.
+      yield LlmStreamDone(finishReason: finishReason);
     } catch (e) {
       if (e is _LlmTaskCancelled) {
         // Portal cancel (#728): meter partial output already spent,
@@ -1790,6 +2115,7 @@ class LlmService {
             evalCount: evalCount,
             taskType: taskType,
             sessionId: sessionId,
+            messages: ollamaMessages,
           );
         }
         _logger.w('LLM task cancelled in portal; stream aborted', e);
@@ -1808,6 +2134,7 @@ class LlmService {
           evalCount: evalCount,
           taskType: taskType,
           sessionId: sessionId,
+          messages: ollamaMessages,
         );
       }
       _failTask(taskId, e.toString());
@@ -1836,8 +2163,10 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
     try {
+      // The task prelude runs inside the try (#1492): if _beginTask throws
+      // the persisted task must be failed/cancelled, never left `running`.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
@@ -1865,7 +2194,17 @@ class LlmService {
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
-        final content = data['choices'][0]['message']['content'] as String;
+        // Same metering-first contract as the OpenRouter path (#1834).
+        Object? rawContent;
+        final choices = data['choices'];
+        if (choices is List && choices.isNotEmpty) {
+          final choice = choices.first;
+          if (choice is Map) {
+            final choiceMessage = choice['message'];
+            if (choiceMessage is Map) rawContent = choiceMessage['content'];
+          }
+        }
+        final content = rawContent is String ? rawContent : null;
         _trackUsage(
           data,
           modelId,
@@ -1875,13 +2214,24 @@ class LlmService {
           sessionId: sessionId,
           message: message,
           systemPrompt: systemPrompt,
-          content: content,
+          content: content ?? '',
+          messages: messages,
         );
+        if (content == null) {
+          const errorMsg = 'Provider returned no completion content';
+          _failTask(taskId, errorMsg);
+          return Result.failure(errorMsg);
+        }
         return Result.success(content);
       }
       final errorMsg = _errorForStatusCode(response.statusCode, 'OpenAI');
-      _failTask(taskId, errorMsg);
-      return Result.failure(errorMsg);
+      // Typed throw keeps 429/5xx + Retry-After visible to the retry loop
+      // (#1412).
+      throw _ProviderHttpError(
+        response.statusCode,
+        errorMsg,
+        retryAfter: _parseRetryAfter(response.headers['retry-after']),
+      );
     } catch (e) {
       if (e is _LlmTaskCancelled) {
         _logger.w('LLM task cancelled in portal; request aborted', e);
@@ -1893,7 +2243,7 @@ class LlmService {
     }
   }
 
-  Stream<String> _streamOpenAI(
+  Stream<LlmStreamEvent> _streamOpenAI(
     String message,
     String modelId,
     String systemPrompt, {
@@ -1911,20 +2261,26 @@ class LlmService {
           sessionId: sessionId,
         ) ??
         '';
-    final cancelCompleter = _beginTask(taskId);
-
     // Hoisted above try so the catch block can meter partial output when
     // the stream fails mid-way (#389).
     String fullContent = '';
     Map<String, dynamic>? lastUsage;
     var sawTerminator = false;
+    String? finishReason;
+    // Declared before the try (#897) so the catch can estimate with the
+    // payload actually sent; assigned inside the try so a build failure is
+    // still caught and fails the persisted task (#887).
+    List<Map<String, dynamic>>? messages;
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
+      // The task prelude is part of that setup (#1492): a _beginTask throw
+      // must not escape before the finally that cancels the task.
+      final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
-      final messages = _buildMessages(
+      messages = _buildMessages(
         message: message,
         systemPrompt: systemPrompt,
         memory: memory,
@@ -1956,7 +2312,11 @@ class LlmService {
           'OpenAI',
         );
         await streamedResponse.stream.listen(null).cancel();
-        throw _ProviderHttpError(streamedResponse.statusCode, errorMsg);
+        throw _ProviderHttpError(
+          streamedResponse.statusCode,
+          errorMsg,
+          retryAfter: _parseRetryAfter(streamedResponse.headers['retry-after']),
+        );
       }
       final lines = streamedResponse.stream
           .timeout(_requestTimeout)
@@ -1990,11 +2350,13 @@ class LlmService {
               }
               final choice = data['choices']?[0];
               if (choice != null) {
+                final reason = choice['finish_reason'] as String?;
+                if (reason != null) finishReason = reason;
                 final delta = choice['delta'] as Map<String, dynamic>?;
                 final content = delta?['content'] as String?;
                 if (content != null && content.isNotEmpty) {
                   fullContent += content;
-                  yield content;
+                  yield LlmStreamContent(content);
                 }
               }
             } catch (e) {
@@ -2017,15 +2379,14 @@ class LlmService {
         // success, so the partial text is never cached as the answer.
         throw const _ProviderHttpError(502, 'Stream ended before completion');
       }
-      int inputTokens;
-      int outputTokens;
-      if (lastUsage != null) {
-        inputTokens = lastUsage['prompt_tokens'] as int? ?? 0;
-        outputTokens = lastUsage['completion_tokens'] as int? ?? 0;
-      } else {
-        inputTokens = _estimateInputTokens(message, systemPrompt);
-        outputTokens = fullContent.length ~/ 4;
-      }
+      // Provider-reported termination (#1410): content_filter fails the call,
+      // length marks the answer truncated.
+      _handleFinishReason(finishReason);
+      final (inputTokens, outputTokens) = _usageTokens(
+        lastUsage,
+        estimatedInput: _estimateInputTokens(message, systemPrompt, messages: messages),
+        estimatedOutput: fullContent.length ~/ 4,
+      );
       _recordCompletion(
         taskId: taskId,
         feature: feature,
@@ -2035,6 +2396,9 @@ class LlmService {
         taskType: taskType,
         sessionId: sessionId,
       );
+      // Terminal typed completion (#1410): carries this call's finish
+      // reason to the consumer instead of a shared field on the service.
+      yield LlmStreamDone(finishReason: finishReason);
     } catch (e) {
       if (e is _LlmTaskCancelled) {
         // Portal cancel (#728): meter partial output already spent,
@@ -2050,6 +2414,7 @@ class LlmService {
             usage: lastUsage,
             taskType: taskType,
             sessionId: sessionId,
+            messages: messages,
           );
         }
         _logger.w('LLM task cancelled in portal; stream aborted', e);
@@ -2066,6 +2431,7 @@ class LlmService {
           usage: lastUsage,
           taskType: taskType,
           sessionId: sessionId,
+          messages: messages,
         );
       }
       _failTask(taskId, e.toString());
@@ -2075,8 +2441,75 @@ class LlmService {
     }
   }
 
-  int _estimateInputTokens(String message, String systemPrompt) {
-    return (systemPrompt.length + message.length) ~/ 4;
+  /// Fixed per-image token estimate used when a provider payload carries
+  /// image parts but no usage block is returned (#897). Sized as a
+  /// low-detail image charge; the base64 payload itself is never counted
+  /// by characters, which would grossly overstate image turns.
+  static const int _imagePartTokenEstimate = 85;
+
+  /// Estimates input tokens from the actual messages payload built for
+  /// the request when [messages] is supplied — system prompt plus every
+  /// memory/history turn plus the newest turn, with image parts priced
+  /// at [_imagePartTokenEstimate] each (#897). Without a payload the
+  /// historic `(systemPrompt + message) ~/ 4` estimate is used, so
+  /// no-history calls are unchanged.
+  int _estimateInputTokens(
+    String message,
+    String systemPrompt, {
+    List<Map<String, dynamic>>? messages,
+  }) {
+    if (messages == null || messages.isEmpty) {
+      return (systemPrompt.length + message.length) ~/ 4;
+    }
+    var chars = 0;
+    var imageTokens = 0;
+    for (final entry in messages) {
+      final content = entry['content'];
+      if (content is String) {
+        chars += content.length;
+      } else if (content is List) {
+        for (final part in content) {
+          if (part is Map) {
+            final type = part['type'];
+            if (type == 'text') {
+              chars += (part['text'] as String? ?? '').length;
+            } else if (type == 'image_url' || type == 'image') {
+              imageTokens += _imagePartTokenEstimate;
+            }
+          }
+        }
+      }
+      // Ollama carries inline images under a separate `images` array on
+      // the message rather than as content parts.
+      final images = entry['images'];
+      if (images is List) {
+        imageTokens += images.length * _imagePartTokenEstimate;
+      }
+    }
+    return chars ~/ 4 + imageTokens;
+  }
+
+  /// Resolves input/output token counts from an optional provider usage map
+  /// (#1686).
+  ///
+  /// A usage map that carries only some fields (e.g. just `total_tokens`) must
+  /// not zero the missing ones: each field falls back independently to the
+  /// provider-specific count or the local estimate, the same way the failure
+  /// path in [_recordStreamFailure] already does. A `null` map behaves like
+  /// an absent one.
+  (int, int) _usageTokens(
+    Map<String, dynamic>? usage, {
+    required int estimatedInput,
+    required int estimatedOutput,
+    int? promptEvalCount,
+    int? evalCount,
+  }) {
+    final inputTokens =
+        (usage?['prompt_tokens'] as int?) ?? promptEvalCount ?? estimatedInput;
+    final outputTokens = (usage?['completion_tokens'] as int?) ??
+        evalCount ??
+        estimatedOutput;
+    return (inputTokens, outputTokens);
   }
 
   void _trackUsage(
@@ -2089,35 +2522,28 @@ class LlmService {
     required String message,
     required String systemPrompt,
     required String content,
+    List<Map<String, dynamic>>? messages,
   }) {
     final usage = responseData['usage'] as Map<String, dynamic>?;
-    if (usage != null) {
-      final inputTokens = usage['prompt_tokens'] as int? ?? 0;
-      final outputTokens = usage['completion_tokens'] as int? ?? 0;
-      // _recordCompletion now invokes onTokenUsage internally, so we no
-      // longer call config.onTokenUsage here — that would double-count on the
-      // non-streaming OpenRouter/OpenAI paths.
-      _recordCompletion(
-        taskId: taskId,
-        feature: feature,
-        modelId: modelId,
-        inputTokens: inputTokens,
-        outputTokens: outputTokens,
-        taskType: taskType,
-        sessionId: sessionId,
-      );
-    } else {
-      // No usage block: estimate instead of completing the task with 0/0
-      // tokens so usage-less replies are still metered (#389).
-      _recordCompletion(
-        taskId: taskId,
-        feature: feature,
-        modelId: modelId,
-        inputTokens: _estimateInputTokens(message, systemPrompt),
-        outputTokens: content.length ~/ 4,
-        taskType: taskType,
-        sessionId: sessionId,
-      );
-    }
+    final (inputTokens, outputTokens) = _usageTokens(
+      usage,
+      estimatedInput: _estimateInputTokens(message, systemPrompt, messages: messages),
+      // No usage block (or missing completion_tokens): estimate instead of
+      // completing the task with 0/0 tokens so usage-less replies are still
+      // metered (#389, #1686).
+      estimatedOutput: content.length ~/ 4,
+    );
+    // _recordCompletion now invokes onTokenUsage internally, so we no
+    // longer call config.onTokenUsage here — that would double-count on the
+    // non-streaming OpenRouter/OpenAI paths.
+    _recordCompletion(
+      taskId: taskId,
+      feature: feature,
+      modelId: modelId,
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
+      taskType: taskType,
+      sessionId: sessionId,
+    );
   }
 }

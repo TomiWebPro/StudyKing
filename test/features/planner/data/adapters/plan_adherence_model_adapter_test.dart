@@ -143,5 +143,48 @@ void main() {
 
       expect(restored.toJson(), source.toJson());
     });
+
+    /// Writes a full 10-field frame with an arbitrary [metadata] payload,
+    /// bypassing the model's typed field so corrupt frames can be simulated.
+    PlanAdherenceModel readFrameWithMetadata(dynamic metadata) {
+      final registry = TypeRegistryImpl()
+        ..registerAdapter(DateTimeWithTimezoneAdapter(), internal: true)
+        ..registerAdapter(PlanAdherenceModelAdapter());
+      final writer = BinaryWriterImpl(registry);
+      writer.writeByte(10);
+      writer.writeByte(0);
+      writer.write('adh-corrupt');
+      writer.writeByte(1);
+      writer.write('student-1');
+      writer.writeByte(2);
+      writer.write(DateTime(2025, 6, 15));
+      writer.writeByte(3);
+      writer.write(20);
+      writer.writeByte(4);
+      writer.write(18);
+      writer.writeByte(5);
+      writer.write(120);
+      writer.writeByte(6);
+      writer.write(110);
+      writer.writeByte(7);
+      writer.write(0.9);
+      writer.writeByte(8);
+      writer.write('plan-abc');
+      writer.writeByte(9);
+      writer.write(metadata);
+      final reader = BinaryReaderImpl(writer.toBytes(), registry);
+      return PlanAdherenceModelAdapter().read(reader);
+    }
+
+    test('non-map metadata frame falls back to null metadata', () {
+      final restored = readFrameWithMetadata(['not', 'a', 'map']);
+      expect(restored.id, 'adh-corrupt');
+      expect(restored.metadata, isNull);
+    });
+
+    test('non-String-keyed metadata frame falls back to null metadata', () {
+      final restored = readFrameWithMetadata({1: 'x'});
+      expect(restored.metadata, isNull);
+    });
   });
 }

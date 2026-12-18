@@ -1,6 +1,21 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'planner_providers.dart' show plannerServiceProvider, activePlanIdProvider, clockProvider;
+
+final _logger = const Logger('PlanProviders');
+
+/// Thrown when [planProgressProvider] cannot compute real progress because a
+/// required read failed. The provider surfaces it as an `AsyncError` so the UI
+/// shows its retry state instead of fabricated zero progress (#1342,
+/// architect-marker: fabricated-metrics-default).
+class PlanProgressException implements Exception {
+  final String message;
+  const PlanProgressException(this.message);
+
+  @override
+  String toString() => 'PlanProgressException: $message';
+}
 
 class PlanProgressData {
   final int plannedMinutesToday;
@@ -60,9 +75,25 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
   }
 
   final metricsResult = await service.getAdherenceMetrics();
+  if (metricsResult.isFailure) {
+    // Never default a failed metrics read to zero (#1342): that would show a
+    // healthy "nothing done" ring and never trigger a retry. Surface the
+    // failure as an explicit provider error instead.
+    _logger.w(
+      'Failed to load adherence metrics for plan progress',
+      metricsResult.error,
+    );
+    throw PlanProgressException(metricsResult.error ?? 'Unknown error');
+  }
   final metrics = metricsResult.data ?? <String, int>{};
-  final actualMinutesToday = metrics['actualMinutesToday'] as int;
-  final actualQuestionsToday = metrics['actualQuestionsToday'] as int;
+  final actualMinutesToday = metrics['actualMinutesToday'];
+  final actualQuestionsToday = metrics['actualQuestionsToday'];
+  if (actualMinutesToday == null || actualQuestionsToday == null) {
+    _logger.w('Adherence metrics missing required entries: $metrics');
+    throw const PlanProgressException(
+      'Adherence metrics missing required entries',
+    );
+  }
 
   final todayProgress = plannedMinutesToday > 0
       ? (actualMinutesToday / plannedMinutesToday).clamp(0.0, 1.5)
