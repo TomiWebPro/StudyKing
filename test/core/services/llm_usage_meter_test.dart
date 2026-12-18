@@ -156,6 +156,19 @@ void main() {
       expect(meter.getRecords(), isEmpty);
     });
 
+    test('Jev meters only input and switches prices at the UTC cutoff', () {
+      double costAt(DateTime time) => meter.recordUsage(
+        id: time.toIso8601String(),
+        feature: 'pdf_ingestion',
+        modelId: 'jev-1.16.0',
+        inputTokens: 1000000,
+        outputTokens: 12000,
+        timestamp: time,
+      ).cost;
+      expect(costAt(DateTime.utc(2026, 12, 31, 23, 59, 59)), closeTo(.021, 1e-10));
+      expect(costAt(DateTime.utc(2027)), closeTo(.042, 1e-10));
+    });
+
     test('recordUsage creates and stores a record', () {
       final record = meter.recordUsage(
         id: 'r1',

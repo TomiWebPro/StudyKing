@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
@@ -28,6 +29,7 @@ class IngestPdfToKbTool extends PrepTool {
   static final Logger _logger = const Logger('IngestPdfToKbTool');
 
   final LlmService _llmService;
+  final JevDocumentService? _jev;
   final String _modelId;
   final LlmTaskManager? _taskManager;
   // ignore: unused_field
@@ -43,6 +45,7 @@ class IngestPdfToKbTool extends PrepTool {
 
   IngestPdfToKbTool({
     required LlmService llmService,
+    JevDocumentService? jev,
     required String modelId,
     LlmTaskManager? taskManager,
     LlmUsageMeter? usageMeter,
@@ -51,6 +54,7 @@ class IngestPdfToKbTool extends PrepTool {
     SourceRepository? sourceRepository,
     StudentIdService? studentIdService,
   })  : _llmService = llmService,
+        _jev = jev,
         _modelId = modelId,
         _taskManager = taskManager,
         _usageMeter = usageMeter,
@@ -406,12 +410,38 @@ class IngestPdfToKbTool extends PrepTool {
     return '${text.substring(0, maxLength).trimRight()}…';
   }
 
+  // Only propose lossless splits of short, visibly structured material.
+  // Jev verifies boundaries. It never writes headings or changes the text.
+  List<Map<String, String>>? _proposedSections(String text) {
+    if (text.length > 12000) return null;
+    final blocks = text.trim().split(RegExp(r'\r?\n[ \t]*\r?\n+'));
+    if (blocks.length < 2 || blocks.length > 24) return null;
+    final sections = <Map<String, String>>[];
+    for (final block in blocks) {
+      final line = block.indexOf('\n');
+      if (line <= 0 || line > 120) return null;
+      final heading = block.substring(0, line).trim();
+      final content = block.substring(line + 1).trim();
+      if (heading.isEmpty || content.isEmpty || block.length > 3000) return null;
+      sections.add({'heading': heading, 'content': content});
+    }
+    return sections;
+  }
+
   Future<Result<List<Map<String, String>>>> _parseText(
     String textContent,
     String subjectId,
     String topicId,
     String localeName,
   ) async {
+    if (_jev != null) {
+      final sections = _proposedSections(textContent);
+      if (sections != null) {
+        final confirmation = await _jev.confirmSections(sections);
+        if (confirmation.data == true) return Result.success(sections);
+      }
+    }
+
     final prompt = 'Parse the following text into structured knowledge-base '
         'chunks. Return ONLY a JSON array of objects, each with '
         '"heading" and "content" fields. Split by natural sections. '
