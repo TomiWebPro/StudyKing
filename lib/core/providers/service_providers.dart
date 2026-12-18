@@ -73,6 +73,33 @@ final studentIdValueProvider = Provider<String>((ref) {
   return ref.watch(studentIdProvider).valueOrNull ?? '';
 });
 
+/// The `read` member shared by [Ref] and [WidgetRef] (they have no common
+/// supertype), so one resolver implementation serves providers and widgets.
+typedef _ProviderRead = T Function<T>(ProviderListenable<T> provider);
+
+/// Resolves the student id for an async action that must be attributed to
+/// the real student, never a stale empty value.
+///
+/// [studentIdValueProvider] is `''` until the async load resolves (e.g. on
+/// the very first read after a fresh launch), so this reads the synchronous
+/// value first and awaits [studentIdProvider]'s future only while it is
+/// empty (#765). The returned future can still complete with `''` when the
+/// id cannot be resolved (e.g. a Hive failure): callers that must not write
+/// under an empty id keep their explicit empty check.
+Future<String> _resolveStudentId(_ProviderRead read) async {
+  final studentId = read(studentIdValueProvider);
+  if (studentId.isNotEmpty) return studentId;
+  return read(studentIdProvider.future);
+}
+
+extension StudentIdResolver on WidgetRef {
+  Future<String> requireStudentId() => _resolveStudentId(read);
+}
+
+extension StudentIdResolverRef on Ref {
+  Future<String> requireStudentId() => _resolveStudentId(read);
+}
+
 /// The analytics service is created lazily without touching Hive: every
 /// consumer (tutor start/end, mentor context, dashboard insights) awaits
 /// `init()` itself, so constructing the provider can never throw before

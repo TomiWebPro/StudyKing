@@ -28,7 +28,7 @@ import 'package:studyking/features/subjects/providers/topic_repository_provider.
 import 'package:studyking/features/practice/providers/practice_providers.dart';
 import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider;
 import 'package:studyking/l10n/generated/app_localizations.dart';
-import 'package:studyking/core/providers/service_providers.dart' show studentIdProvider, studentIdValueProvider;
+import 'package:studyking/core/providers/service_providers.dart' show StudentIdResolver;
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 
@@ -154,10 +154,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
       try {
         final focusSessionRepo = await ref.read(focusSessionRepositoryProvider.future);
-        var studentId = ref.read(studentIdValueProvider);
-        if (studentId.isEmpty) {
-          studentId = await ref.read(studentIdProvider.future);
-        }
+        final studentId = await ref.requireStudentId();
         final lastSessionResult = await focusSessionRepo.getLatest(studentId);
         if (lastSessionResult.isSuccess) {
           final latest = lastSessionResult.data!;
@@ -293,10 +290,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       // The sync id is empty until the async load resolves; awaiting the
       // provider guarantees the badge is stored under the real student id,
       // never under ''.
-      var studentId = ref.read(studentIdValueProvider);
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
+      final studentId = await ref.requireStudentId();
       if (studentId.isEmpty) {
         _logger.w('Badge check skipped: student id not resolved');
         return;
@@ -313,13 +307,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       final planAdapter = ref.read(planOrchestratorProvider);
       final elapsedSeconds = session.actualDurationMs ~/ msPerSecond;
       final actualMinutes = (elapsedSeconds / 60).ceil().clamp(1, 480);
-      // studentIdValueProvider is '' until the async load resolves on a
-      // fresh launch; await the future so the first action is attributed
-      // to the real student id, never '' (#765).
-      var studentId = ref.read(studentIdValueProvider);
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
+      // The first action on a fresh launch must be attributed to the real
+      // student id, never '' (#765).
+      final studentId = await ref.requireStudentId();
       await planAdapter.recordActivity(
         studentId: studentId,
         actualMinutes: actualMinutes,
@@ -621,10 +611,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
       // empty id silently excludes every focus-timer session (#1548).
       // Resolve it like the rest of the screen: use the sync value and
       // await the provider only while it has not loaded yet.
-      var studentId = ref.read(studentIdValueProvider);
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
+      final studentId = await ref.requireStudentId();
       if (!mounted) return;
       final result = await _service.startSession(
         plannedDurationMinutes: _selectedMinutes,
@@ -683,10 +670,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
 
   Future<void> _captureMasteryBefore() async {
     try {
-      var studentId = ref.read(studentIdValueProvider);
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
+      final studentId = await ref.requireStudentId();
       final masteryService = ref.read(masteryGraphServiceProvider);
       final weakResult = await masteryService.getWeakTopics(studentId);
       if (weakResult.isSuccess && weakResult.data != null) {
@@ -716,11 +700,9 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     _hubLaunching = true;
     if (mounted) setState(() {});
     final l10n = AppLocalizations.of(context)!;
-    var studentId = ref.read(studentIdValueProvider);
+    var studentId = '';
     try {
-      if (studentId.isEmpty) {
-        studentId = await ref.read(studentIdProvider.future);
-      }
+      studentId = await ref.requireStudentId();
       final masteryService = ref.read(masteryGraphServiceProvider);
       final weakResult = await masteryService.getWeakTopics(studentId);
       if (weakResult.isFailure || weakResult.data == null || weakResult.data!.isEmpty) {
@@ -1459,11 +1441,13 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     final startedAt = _inlinePracticeStartedAt ?? DateTime.now();
     final practicedSubject = _inlinePracticeSubject;
     final masteryBefore = Map<String, double>.of(_masteryBeforeValues);
-    var studentId = ref.read(studentIdValueProvider);
+    var studentId = '';
     // Capture every provider-backed dependency synchronously, while the
     // widget is alive: awaiting them later must not touch a disposed
-    // ref when the user pops the screen mid-completion (#1620).
-    final studentIdFuture = studentId.isEmpty ? ref.read(studentIdProvider.future) : null;
+    // ref when the user pops the screen mid-completion (#1620). The
+    // student-id future only awaits the async load when the sync value
+    // is still empty (#765).
+    final studentIdFuture = ref.requireStudentId();
     final masteryService = ref.read(masteryGraphServiceProvider);
     final focusSessionRepoFuture = ref.read(focusSessionRepositoryProvider.future);
     final now = DateTime.now();
@@ -1473,9 +1457,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
     Map<String, TopicPerformance> topicBreakdown = {};
 
     try {
-      if (studentIdFuture != null) {
-        studentId = await studentIdFuture;
-      }
+      studentId = await studentIdFuture;
 
       for (final entry in perTopic.entries) {
         final topicId = entry.key;
