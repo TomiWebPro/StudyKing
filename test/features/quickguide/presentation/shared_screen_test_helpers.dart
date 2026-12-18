@@ -24,10 +24,12 @@ class FakeLlmService extends LlmService {
   FakeLlmService({
     String apiKey = 'fake-key-for-testing',
     LlmProvider provider = LlmProvider.openRouter,
+    String baseUrl = '',
   }) : super(
           config: LlmConfiguration(
             provider: provider,
             apiKey: apiKey,
+            baseUrl: baseUrl,
           ),
         );
 

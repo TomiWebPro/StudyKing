@@ -18,6 +18,25 @@ import 'model_router.dart' show LlmTaskType;
 
 enum LlmProvider { openRouter, ollama, openAI, custom }
 
+/// Why a [LlmConfiguration] cannot be used for an LLM call.
+///
+/// Produced by [LlmConfiguration.providerSetupIssue] so every consumer
+/// (services, providers, screens) reports the same reason for the same
+/// configuration instead of re-deriving "is this provider usable".
+enum LlmProviderSetupIssue {
+  /// The provider needs an API key and none is configured.
+  missingApiKey('API key is empty'),
+
+  /// A custom provider has no base URL of its own, so there is nowhere
+  /// safe to send its key (#1923).
+  missingCustomBaseUrl('Base URL required for custom provider');
+
+  const LlmProviderSetupIssue(this.message);
+
+  /// Canonical short message for logs and `Result.failure` values.
+  final String message;
+}
+
 class LlmConfiguration {
   final LlmProvider provider;
   final String _inlineKey;
@@ -65,9 +84,43 @@ class LlmConfiguration {
     this.onTokenUsage,
   }):_inlineKey=apiKey,_inlineBackup=backupApiKey;
 
+  /// Providers that run without an API key (keyless local servers such
+  /// as Ollama).
+  static bool isKeylessProvider(LlmProvider provider) =>
+      provider == LlmProvider.ollama;
+
+  /// Whether [provider] needs an API key before it can be used.
+  static bool requiresApiKeyFor(LlmProvider provider) =>
+      !isKeylessProvider(provider);
+
+  /// Whether the active provider needs an API key (false for keyless
+  /// local providers such as Ollama).
+  bool get requiresApiKey => requiresApiKeyFor(provider);
+
+  /// Why this configuration cannot be used for a call, or null when it
+  /// can.
+  ///
+  /// This is the single capability decision for the whole app: keyless
+  /// local providers need no key, every other provider needs one, and a
+  /// custom provider additionally needs its own base URL so the request
+  /// never falls back to another provider's host with the custom key
+  /// (#1923).
+  LlmProviderSetupIssue? get providerSetupIssue {
+    if (requiresApiKey && apiKey.isEmpty) {
+      return LlmProviderSetupIssue.missingApiKey;
+    }
+    if (provider == LlmProvider.custom && baseUrl.trim().isEmpty) {
+      return LlmProviderSetupIssue.missingCustomBaseUrl;
+    }
+    return null;
+  }
+
+  /// Whether this configuration can perform an LLM call.
+  bool get canUseProvider => providerSetupIssue == null;
+
   bool get hasBackup =>
       backupProvider != null &&
-      (backupProvider == LlmProvider.ollama ||
+      (!requiresApiKeyFor(backupProvider!) ||
           backupApiKey?.isNotEmpty == true);
 
   LlmConfiguration copyWithBackup({
@@ -784,12 +837,13 @@ class LlmService {
     String? sessionId,
     String? imageDataUrl,
   }) async {
-    // Keyless local providers (Ollama) need no API key: _callOllama sends
-    // no Authorization header, so the fail-fast below applies only to cloud
-    // providers (agent_must_read.md local-first + offline support;
-    // dry-run scenario_new_user_learn_chemistry step 3).
-    if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
-      return Result.failure('API key is empty');
+    // One capability decision on the configuration: keyless local
+    // providers (Ollama) need no API key, cloud providers do, and a custom
+    // provider needs its own base URL (agent_must_read.md local-first +
+    // offline support; dry-run scenario_new_user_learn_chemistry step 3).
+    final setupIssue = config.providerSetupIssue;
+    if (setupIssue != null) {
+      return Result.failure(setupIssue.message);
     }
     if (modelId.isEmpty) {
       return Result.failure(
@@ -913,10 +967,15 @@ class LlmService {
     String? taskType,
     String? sessionId,
   }) async* {
-    // Mirrors chat(): keyless local providers (Ollama) stay usable without
-    // a key; cloud providers still surface the setup prompt.
-    if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
-      yield 'API key not configured. Please set up an API key in Settings to use AI features.';
+    // Mirrors chat(): the same capability decision from the configuration.
+    final setupIssue = config.providerSetupIssue;
+    if (setupIssue != null) {
+      yield switch (setupIssue) {
+        LlmProviderSetupIssue.missingApiKey =>
+          'API key not configured. Please set up an API key in Settings to use AI features.',
+        LlmProviderSetupIssue.missingCustomBaseUrl =>
+          'Base URL not configured. Please set up your AI provider in Settings to use AI features.',
+      };
       return;
     }
     if (modelId.isEmpty) {

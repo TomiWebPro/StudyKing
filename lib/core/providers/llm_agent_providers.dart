@@ -405,14 +405,12 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
   final systemMonitor = ref.watch(systemMonitorServiceProvider);
   final prepBudget = ref.watch(prepBudgetSettingsProvider);
 
-  // Keyless local providers (Ollama) build an agent without an API key so
-  // offline/local-first students still reach CreatePlanTool and the mentor
-  // loop (dry-run scenario_new_user_learn_chemistry step 3). Cloud providers
+  // The one capability decision from the configuration: keyless local
+  // providers (Ollama) build an agent without an API key so offline/
+  // local-first students still reach CreatePlanTool and the mentor loop
+  // (dry-run scenario_new_user_learn_chemistry step 3); cloud providers
   // still require a key.
-  if (llmService.config.apiKey.isEmpty &&
-      llmService.config.provider != LlmProvider.ollama) {
-    return null;
-  }
+  if (!llmService.config.canUseProvider) return null;
 
   final taskManager = ref.watch(llmTaskManagerProvider);
   final usageMeter = ref.watch(llmUsageMeterProvider);

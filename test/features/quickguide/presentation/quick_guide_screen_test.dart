@@ -2247,57 +2247,108 @@ void main() {
   });
 
   group('QuickGuideScreen - provider-aware API key gate (#419)', () {
-    testWidgets('keyless Ollama sends without a key and hides the banner',
-        (tester) async {
-      final llm = FakeLlmService(apiKey: '', provider: LlmProvider.ollama);
-      llm.chunks.add('Local answer');
+    // Table: provider × key presence (× custom base URL). The screen must
+    // give the same answer as LlmConfiguration.canUseProvider for the
+    // banner and the send gate.
+    final cases = <({
+      LlmProvider provider,
+      String apiKey,
+      String baseUrl,
+      bool canUse,
+    })>[
+      (
+        provider: LlmProvider.ollama,
+        apiKey: '',
+        baseUrl: '',
+        canUse: true,
+      ),
+      (
+        provider: LlmProvider.ollama,
+        apiKey: 'key',
+        baseUrl: '',
+        canUse: true,
+      ),
+      (
+        provider: LlmProvider.openRouter,
+        apiKey: '',
+        baseUrl: '',
+        canUse: false,
+      ),
+      (
+        provider: LlmProvider.openRouter,
+        apiKey: 'key',
+        baseUrl: '',
+        canUse: true,
+      ),
+      (
+        provider: LlmProvider.openAI,
+        apiKey: '',
+        baseUrl: '',
+        canUse: false,
+      ),
+      (
+        provider: LlmProvider.openAI,
+        apiKey: 'key',
+        baseUrl: '',
+        canUse: true,
+      ),
+      (
+        provider: LlmProvider.custom,
+        apiKey: 'key',
+        baseUrl: '',
+        canUse: false,
+      ),
+      (
+        provider: LlmProvider.custom,
+        apiKey: 'key',
+        baseUrl: 'https://local.example/v1',
+        canUse: true,
+      ),
+    ];
 
-      await tester.pumpWidget(buildTestApp(
-        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
-        llmService: llm,
-      ));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+    for (final c in cases) {
+      testWidgets(
+          '${c.provider.name} key="${c.apiKey}" baseUrl="${c.baseUrl}" '
+          '-> canUse=${c.canUse}', (tester) async {
+        final llm = FakeLlmService(
+          apiKey: c.apiKey,
+          provider: c.provider,
+          baseUrl: c.baseUrl,
+        );
+        llm.chunks.add('Answer');
 
-      expect(find.text('API Key Required'), findsNothing);
+        await tester.pumpWidget(buildTestApp(
+          screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
+          llmService: llm,
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
 
-      await tester.enterText(find.byType(TextField), 'Hello local model');
-      await tester.pump();
-      await tester.tap(find.byIcon(Icons.send_rounded));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
+        expect(
+          find.text('API Key Required'),
+          c.canUse ? findsNothing : findsOneWidget,
+        );
 
-      expect(llm.capturedModelId, isNotNull);
-      expect(find.text('Local answer'), findsOneWidget);
-    });
+        await tester.enterText(find.byType(TextField), 'Hello model');
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
 
-    testWidgets(
-        'empty key for a cloud provider keeps the banner and the setup prompt',
-        (tester) async {
-      final llm = FakeLlmService(apiKey: '');
-
-      await tester.pumpWidget(buildTestApp(
-        screen: QuickGuideScreen(llmService: llm, showModeNavigation: false),
-        llmService: llm,
-      ));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      expect(find.text('API Key Required'), findsOneWidget);
-
-      await tester.enterText(find.byType(TextField), 'Hello cloud model');
-      await tester.pump();
-      await tester.tap(find.byIcon(Icons.send_rounded));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-
-      expect(llm.capturedModelId, isNull);
-      expect(llm.streamConsumed, isFalse);
-      expect(
-        find.textContaining('StudyKing needs an API key'),
-        findsOneWidget,
-      );
-    });
+        if (c.canUse) {
+          expect(llm.capturedModelId, isNotNull);
+          expect(llm.streamConsumed, isTrue);
+          expect(find.text('Answer'), findsOneWidget);
+        } else {
+          expect(llm.capturedModelId, isNull);
+          expect(llm.streamConsumed, isFalse);
+          expect(
+            find.textContaining('StudyKing needs an API key'),
+            findsOneWidget,
+          );
+        }
+      });
+    }
   });
 
   group('QuickGuideScreen - memory summarizer model (#420)', () {

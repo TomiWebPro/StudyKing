@@ -218,6 +218,7 @@ Future<void> _drainBudgetLoad() async {
 ProviderContainer _createContainer({
   String apiKey = '',
   LlmProvider provider = LlmProvider.openRouter,
+  String baseUrl = '',
   MasteryGraphService? masteryService,
   QuestionRepository? questionRepository,
   PlannerService? plannerService,
@@ -240,6 +241,7 @@ ProviderContainer _createContainer({
           config: LlmConfiguration(
             provider: provider,
             apiKey: apiKey,
+            baseUrl: baseUrl,
           ),
         ),
       ),
@@ -550,6 +552,33 @@ void main() {
       final container = _createContainer(
         apiKey: '',
         provider: LlmProvider.ollama,
+      );
+      addTearDown(() => container.dispose());
+
+      final agent = container.read(llmAgentProvider('student-1'));
+      await _drainBudgetLoad();
+      expect(agent, isA<LlmAgent>());
+    });
+
+    test('returns null for a custom provider without its own base URL',
+        () async {
+      final container = _createContainer(
+        apiKey: 'test-key',
+        provider: LlmProvider.custom,
+      );
+      addTearDown(() => container.dispose());
+
+      final agent = container.read(llmAgentProvider('student-1'));
+      await _drainBudgetLoad();
+      expect(agent, isNull);
+    });
+
+    test('returns LlmAgent for custom provider with base URL and key',
+        () async {
+      final container = _createContainer(
+        apiKey: 'test-key',
+        provider: LlmProvider.custom,
+        baseUrl: 'https://local.example/v1',
       );
       addTearDown(() => container.dispose());
 

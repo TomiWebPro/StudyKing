@@ -105,13 +105,10 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     return ref.read(llmServiceProvider);
   }
 
-  /// Keyless local providers (Ollama) are usable without an API key,
-  /// mirroring the gate inside [LlmService] itself and
-  /// `MentorService.hasApiKey` (#419).
-  bool get _hasApiKey {
-    final config = _getLlmService().config;
-    return config.provider == LlmProvider.ollama || config.apiKey.isNotEmpty;
-  }
+  /// The one capability decision from [LlmConfiguration]: keyless local
+  /// providers (Ollama) are usable without an API key, cloud providers are
+  /// not (#419).
+  bool get _canUseProvider => _getLlmService().config.canUseProvider;
 
   /// Model id shared by the chat turn and the memory summarizer so the
   /// summarizer never calls [LlmService.chat] with an empty model id (#420).
@@ -171,7 +168,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
     final buffer = StringBuffer();
     try {
       final llm = _getLlmService();
-      if (!_hasApiKey) {
+      if (!_canUseProvider) {
         await _showNoApiKeyMessage(l10n, tutorMessageId);
         if (mounted) {
           final idx = _indexOfMessage(tutorMessageId);
@@ -451,7 +448,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
           constraints: BoxConstraints(maxWidth: ResponsiveUtils.formMaxWidth + ResponsiveUtils.screenPadding(context).horizontal),
           child: Column(
           children: [
-            if (!_hasApiKey)
+            if (!_canUseProvider)
               _buildApiKeyBanner(l10n, theme),
             if (_showSuggestions && !_hasInteracted && widget.showModeNavigation)
               const ModeNavigationWidget(),

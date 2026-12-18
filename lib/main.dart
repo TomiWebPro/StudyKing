@@ -1312,8 +1312,15 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
     // Derived live from the key provider (#994): the banner disappears as
     // soon as a key is saved and reappears if it is removed again, instead
-    // of staying up until manually dismissed.
+    // of staying up until manually dismissed. The capability decision comes
+    // from the configuration so keyless local providers (Ollama) never see
+    // the banner (#419).
     final apiKey = ref.watch(apiKeyProvider);
+    final providerConfig = LlmConfiguration(
+      provider: ref.watch(llmProviderProvider),
+      credential: apiKey,
+      baseUrl: ref.watch(apiBaseUrlProvider),
+    );
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _engagementScheduler?.updateLocalization(l10n);
@@ -1354,7 +1361,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       selectedIndex: _selectedIndex,
       onSelected: (index) => setState(() => _selectedIndex = index),
       bodyContent: bodyContent,
-      banner: _apiKeyBannerEligible && !_apiKeyBannerDismissed && apiKey.isEmpty
+      banner: _apiKeyBannerEligible &&
+              !_apiKeyBannerDismissed &&
+              !providerConfig.canUseProvider
           ? ApiKeyBanner(
               onDismiss: () {
                 unawaited(

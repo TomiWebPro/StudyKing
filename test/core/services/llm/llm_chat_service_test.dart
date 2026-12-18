@@ -68,6 +68,54 @@ class _FakeHttpClient extends http.BaseClient {
   }
 }
 
+/// Provider-shaped success response for the capability table: Ollama's
+/// `/api/chat` answers with JSON lines, OpenAI-compatible endpoints with
+/// either a JSON body or SSE chunks when the request asks for streaming.
+http.Response _providerResponse(http.Request request) {
+  final isStream = request.body.contains('"stream": true') ||
+      request.body.contains('"stream":true');
+  if (request.url.path.endsWith('/api/chat')) {
+    if (isStream) {
+      return http.Response(
+        '${jsonEncode({
+          'message': {'content': 'local'},
+          'done': true,
+        })}\n',
+        200,
+      );
+    }
+    return http.Response(
+      jsonEncode({
+        'message': {'content': 'local'},
+      }),
+      200,
+    );
+  }
+  if (isStream) {
+    return http.Response(
+      'data: ${jsonEncode({
+        'choices': [
+          {
+            'delta': {'content': 'remote'},
+          },
+        ],
+      })}\n'
+      'data: [DONE]\n',
+      200,
+    );
+  }
+  return http.Response(
+    jsonEncode({
+      'choices': [
+        {
+          'message': {'content': 'remote'},
+        },
+      ],
+    }),
+    200,
+  );
+}
+
 /// Fake client whose response stream emits one SSE chunk and then
 /// stays open until its subscription is cancelled (#728).
 class _GatedStreamHttpClient extends http.BaseClient {
@@ -1545,6 +1593,193 @@ void main() {
           backupProvider: LlmProvider.openAI,
         );
         expect(config.hasBackup, isFalse);
+      });
+    });
+
+    group('provider capability gate', () {
+      // Table: provider × key presence (× custom base URL). Every consumer
+      // below must give the same answer as LlmConfiguration.canUseProvider
+      // instead of re-deriving the keyless-local / custom-base-URL rules.
+      final cases = <({
+        LlmProvider provider,
+        String apiKey,
+        String baseUrl,
+        bool canUse,
+        bool requiresApiKey,
+        LlmProviderSetupIssue? issue,
+      })>[
+        (
+          provider: LlmProvider.openRouter,
+          apiKey: '',
+          baseUrl: '',
+          canUse: false,
+          requiresApiKey: true,
+          issue: LlmProviderSetupIssue.missingApiKey,
+        ),
+        (
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          baseUrl: '',
+          canUse: true,
+          requiresApiKey: true,
+          issue: null,
+        ),
+        (
+          provider: LlmProvider.openAI,
+          apiKey: '',
+          baseUrl: '',
+          canUse: false,
+          requiresApiKey: true,
+          issue: LlmProviderSetupIssue.missingApiKey,
+        ),
+        (
+          provider: LlmProvider.openAI,
+          apiKey: 'key',
+          baseUrl: '',
+          canUse: true,
+          requiresApiKey: true,
+          issue: null,
+        ),
+        (
+          provider: LlmProvider.ollama,
+          apiKey: '',
+          baseUrl: '',
+          canUse: true,
+          requiresApiKey: false,
+          issue: null,
+        ),
+        (
+          provider: LlmProvider.ollama,
+          apiKey: 'key',
+          baseUrl: '',
+          canUse: true,
+          requiresApiKey: false,
+          issue: null,
+        ),
+        (
+          provider: LlmProvider.custom,
+          apiKey: 'key',
+          baseUrl: '',
+          canUse: false,
+          requiresApiKey: true,
+          issue: LlmProviderSetupIssue.missingCustomBaseUrl,
+        ),
+        (
+          provider: LlmProvider.custom,
+          apiKey: '',
+          baseUrl: 'https://local.example/v1',
+          canUse: false,
+          requiresApiKey: true,
+          issue: LlmProviderSetupIssue.missingApiKey,
+        ),
+        (
+          provider: LlmProvider.custom,
+          apiKey: 'key',
+          baseUrl: 'https://local.example/v1',
+          canUse: true,
+          requiresApiKey: true,
+          issue: null,
+        ),
+      ];
+
+      String label(({
+        LlmProvider provider,
+        String apiKey,
+        String baseUrl,
+        bool canUse,
+        bool requiresApiKey,
+        LlmProviderSetupIssue? issue,
+      }) c) =>
+          '${c.provider.name} key="${c.apiKey}" baseUrl="${c.baseUrl}"';
+
+      for (final c in cases) {
+        test('LlmConfiguration: ${label(c)}', () {
+          final config = LlmConfiguration(
+            provider: c.provider,
+            apiKey: c.apiKey,
+            baseUrl: c.baseUrl,
+          );
+          expect(config.requiresApiKey, c.requiresApiKey);
+          expect(config.providerSetupIssue, c.issue);
+          expect(config.canUseProvider, c.canUse);
+        });
+      }
+
+      test('LlmService.chat agrees with canUseProvider for the whole table',
+          () async {
+        for (final c in cases) {
+          final client = _FakeHttpClient()
+            ..handler = (request) async => _providerResponse(request);
+          final service = LlmService(
+            config: LlmConfiguration(
+              provider: c.provider,
+              apiKey: c.apiKey,
+              baseUrl: c.baseUrl,
+            ),
+            httpClient: client,
+          );
+
+          final result = await service.chat(message: 'Hi', modelId: 'm');
+
+          expect(result.isSuccess, c.canUse, reason: label(c));
+          if (c.canUse) {
+            expect(client.callCount, 1, reason: label(c));
+          } else {
+            expect(result.error, c.issue!.message, reason: label(c));
+            expect(client.callCount, 0, reason: label(c));
+          }
+        }
+      });
+
+      test(
+          'LlmService.chatStream agrees with canUseProvider for the whole table',
+          () async {
+        for (final c in cases) {
+          final client = _FakeHttpClient()
+            ..handler = (request) async => _providerResponse(request);
+          final service = LlmService(
+            config: LlmConfiguration(
+              provider: c.provider,
+              apiKey: c.apiKey,
+              baseUrl: c.baseUrl,
+            ),
+            httpClient: client,
+          );
+
+          final chunks =
+              await service.chatStream(message: 'Hi', modelId: 'm').toList();
+
+          if (c.canUse) {
+            expect(chunks, isNotEmpty, reason: label(c));
+            expect(client.callCount, 1, reason: label(c));
+          } else {
+            expect(chunks.first, contains('not configured'), reason: label(c));
+            expect(client.callCount, 0, reason: label(c));
+          }
+        }
+      });
+
+      test('hasBackup applies the same keyless rule to the backup provider',
+          () {
+        const keylessBackup = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.ollama,
+        );
+        const keyedBackup = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.openAI,
+          backupApiKey: 'backup-key',
+        );
+        const keylessCloudBackup = LlmConfiguration(
+          provider: LlmProvider.openRouter,
+          apiKey: 'key',
+          backupProvider: LlmProvider.openAI,
+        );
+        expect(keylessBackup.hasBackup, isTrue);
+        expect(keyedBackup.hasBackup, isTrue);
+        expect(keylessCloudBackup.hasBackup, isFalse);
       });
     });
 
