@@ -50,10 +50,33 @@ void main() {
       expect(QuestionType.mathExpression.localizedLabel(l10n), 'Math');
     });
 
+    test('fileUpload returns File Upload', () {
+      expect(QuestionType.fileUpload.localizedLabel(l10n), 'File Upload');
+    });
+
+    test('audioRecording returns Audio Recording', () {
+      expect(QuestionType.audioRecording.localizedLabel(l10n), 'Audio Recording');
+    });
+
     test('all QuestionType values have a label (exhaustive coverage)', () {
       for (final type in QuestionType.values) {
         expect(type.localizedLabel(l10n), isNotEmpty);
       }
+    });
+
+    test('fileUpload and audioRecording have distinct specific labels', () {
+      expect(
+        QuestionType.fileUpload.localizedLabel(l10n),
+        isNot(equals(QuestionType.audioRecording.localizedLabel(l10n))),
+      );
+      expect(
+        QuestionType.fileUpload.localizedLabel(l10n),
+        isNot(equals(l10n.questionTypeDefault)),
+      );
+      expect(
+        QuestionType.audioRecording.localizedLabel(l10n),
+        isNot(equals(l10n.questionTypeDefault)),
+      );
     });
 
     group('error-state: exhaustive coverage', () {

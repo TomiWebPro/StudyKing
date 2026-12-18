@@ -1,7 +1,7 @@
-import 'dart:convert';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/id_generator.dart';
+import 'package:studyking/core/utils/llm_json.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/flashcards/data/models/concept_map_model.dart';
 import 'package:studyking/features/flashcards/data/repositories/concept_map_repository.dart';
@@ -75,53 +75,149 @@ class ConceptMapGenerator {
     required String subjectId,
     required String title,
   }) {
-    try {
-      final cleaned = response
-          .replaceAll(RegExp(r'^```(?:json)?\s*', multiLine: true), '')
-          .replaceAll(RegExp(r'\s*```$', multiLine: true), '')
-          .trim();
-
-      final decoded = jsonDecode(cleaned);
-      final map = decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
-
-      final nodesList = map['nodes'] as List<dynamic>? ?? [];
-      final edgesList = map['edges'] as List<dynamic>? ?? [];
-
-      final nodes = nodesList.map((item) {
-        final m = item as Map<String, dynamic>;
-        return ConceptNode(
-          id: m['id'] as String? ?? IdGenerator.generate('cn'),
-          label: m['label'] as String? ?? '',
-          description: m['description'] as String?,
-        );
-      }).toList();
-
-      final edges = edgesList.map((item) {
-        final m = item as Map<String, dynamic>;
-        return ConceptEdge(
-          fromId: m['fromId'] as String? ?? '',
-          toId: m['toId'] as String? ?? '',
-          relationship: m['relationship'] as String? ?? '',
-        );
-      }).toList();
-
-      if (nodes.isEmpty) return null;
-
-      return ConceptMap(
-        id: IdGenerator.generate('cm'),
-        sourceId: sourceId,
-        topicId: topicId,
-        subjectId: subjectId,
-        // Data-only title: presentation layers add their own localized label.
-        title: title,
-        nodes: nodes,
-        edges: edges,
-        createdAt: DateTime.now(),
-      );
-    } catch (e) {
-      _logger.w('Failed to parse concept map response', e);
+    final decoded = LlmJson.decodeObject(
+      response,
+      context: 'ConceptMapGenerator',
+    );
+    if (decoded.isFailure) {
+      _logger.w('Failed to decode concept map response: ${decoded.error}');
       return null;
     }
+    final map = decoded.data!;
+
+    final nodes = _parseNodes(map['nodes']);
+    if (nodes.isEmpty) {
+      _logger.w('Concept map response has no valid nodes');
+      return null;
+    }
+
+    final nodeIds = nodes.map((node) => node.id).toSet();
+    final edges = _parseEdges(map['edges'], nodeIds: nodeIds);
+
+    return ConceptMap(
+      id: IdGenerator.generate('cm'),
+      sourceId: sourceId,
+      topicId: topicId,
+      subjectId: subjectId,
+      // Data-only title: presentation layers add their own localized label.
+      title: title,
+      nodes: nodes,
+      edges: edges,
+      createdAt: DateTime.now(),
+    );
+  }
+
+  /// Parses the node list, skipping malformed items and collapsing duplicate
+  /// ids so the persisted graph never has two nodes with the same id.
+  List<ConceptNode> _parseNodes(Object? rawNodes) {
+    if (rawNodes == null) return [];
+    if (rawNodes is! List) {
+      _logger.w(
+        'ConceptMapGenerator: "nodes" was ${rawNodes.runtimeType}, expected a JSON array',
+      );
+      return [];
+    }
+
+    final parsed = LlmJson.mapItems<ConceptNode>(
+      rawNodes,
+      context: 'ConceptMapGenerator',
+      parse: _parseNode,
+    );
+    if (parsed.isFailure) {
+      _logger.w('ConceptMapGenerator: no valid nodes: ${parsed.error}');
+      return [];
+    }
+
+    final seenIds = <String>{};
+    final nodes = <ConceptNode>[];
+    for (final node in parsed.data!) {
+      if (!seenIds.add(node.id)) {
+        _logger.w(
+          'ConceptMapGenerator: dropping duplicate node id "${node.id}"',
+        );
+        continue;
+      }
+      nodes.add(node);
+    }
+    return nodes;
+  }
+
+  ConceptNode? _parseNode(dynamic item) {
+    if (item is! Map<String, dynamic>) return null;
+
+    final label = switch (item['label']) {
+      final String value => value.trim(),
+      _ => '',
+    };
+    if (label.isEmpty) return null;
+
+    final rawId = switch (item['id']) {
+      final String value => value.trim(),
+      _ => '',
+    };
+    final description = switch (item['description']) {
+      final String value when value.trim().isNotEmpty => value.trim(),
+      _ => null,
+    };
+
+    return ConceptNode(
+      id: rawId.isEmpty ? IdGenerator.generate('cn') : rawId,
+      label: label,
+      description: description,
+    );
+  }
+
+  /// Parses the edge list, dropping edges whose endpoints are not persisted
+  /// nodes. A malformed edge never discards valid nodes or edges.
+  List<ConceptEdge> _parseEdges(
+    Object? rawEdges, {
+    required Set<String> nodeIds,
+  }) {
+    if (rawEdges == null) return [];
+    if (rawEdges is! List) {
+      _logger.w(
+        'ConceptMapGenerator: "edges" was ${rawEdges.runtimeType}, expected a JSON array',
+      );
+      return [];
+    }
+
+    final parsed = LlmJson.mapItems<ConceptEdge>(
+      rawEdges,
+      context: 'ConceptMapGenerator',
+      parse: (item) => _parseEdge(item, nodeIds: nodeIds),
+    );
+    if (parsed.isFailure) {
+      // Every edge was malformed or dangling: keep the valid nodes.
+      _logger.w('ConceptMapGenerator: no valid edges: ${parsed.error}');
+      return [];
+    }
+    return parsed.data!;
+  }
+
+  ConceptEdge? _parseEdge(dynamic item, {required Set<String> nodeIds}) {
+    if (item is! Map<String, dynamic>) return null;
+
+    final fromId = switch (item['fromId']) {
+      final String value => value.trim(),
+      _ => '',
+    };
+    final toId = switch (item['toId']) {
+      final String value => value.trim(),
+      _ => '',
+    };
+    if (fromId.isEmpty || toId.isEmpty) return null;
+    if (!nodeIds.contains(fromId) || !nodeIds.contains(toId)) {
+      _logger.w(
+        'ConceptMapGenerator: dropping edge "$fromId" -> "$toId" with missing node endpoint',
+      );
+      return null;
+    }
+
+    final relationship = switch (item['relationship']) {
+      final String value => value.trim(),
+      _ => '',
+    };
+    return ConceptEdge(fromId: fromId, toId: toId, relationship: relationship);
   }
 
   String _buildPrompt(String content, String topicTitle) {

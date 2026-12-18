@@ -446,9 +446,16 @@ MentorService createMentorService({
 class _FakeNudgeRepo extends EngagementNudgeRepository {
   final List<EngagementNudgeModel> _nudges = [];
   Result<List<EngagementNudgeModel>>? _recentResult;
+  Result<List<EngagementNudgeModel>>? _unactedResult;
+  Result<void>? _markResult;
 
   void setRecentResult(Result<List<EngagementNudgeModel>> result) =>
       _recentResult = result;
+
+  void setUnactedResult(Result<List<EngagementNudgeModel>> result) =>
+      _unactedResult = result;
+
+  void setMarkResult(Result<void> result) => _markResult = result;
 
   @override
   Future<void> init() async {}
@@ -465,6 +472,27 @@ class _FakeNudgeRepo extends EngagementNudgeRepository {
     return _recentResult ??
         Result.success(
             _nudges.where((n) => n.studentId == studentId).take(limit).toList());
+  }
+
+  @override
+  Future<Result<List<EngagementNudgeModel>>> getUnactedByStudent(
+      String studentId) async {
+    return _unactedResult ??
+        Result.success(_nudges
+            .where((n) => n.studentId == studentId && !n.wasActedUpon)
+            .toList());
+  }
+
+  @override
+  Future<Result<void>> markActedUpon(String id) async {
+    final mark = _markResult;
+    if (mark != null) return mark;
+    final idx = _nudges.indexWhere((n) => n.id == id);
+    if (idx >= 0) {
+      _nudges[idx] = _nudges[idx]
+          .copyWith(wasActedUpon: true, actedUponAt: DateTime.now());
+    }
+    return Result.success(null);
   }
 
   @override
@@ -548,14 +576,19 @@ class _FakeThrowingInitLTM extends LongTermMemory {
 class _FakeStreamingAgent extends LlmAgent {
   final List<String> _chunks;
   final AgentToolCall? _toolCallToReport;
+  final Object? _streamError;
   final List<String> capturedMessages = [];
   final List<String> capturedSystemPrompts = [];
   final List<List<Map<String, String>>> capturedHistories = [];
   int chatStreamCallCount = 0;
 
-  _FakeStreamingAgent(List<String> chunks, {AgentToolCall? toolCallToReport})
-      : _chunks = chunks,
+  _FakeStreamingAgent(
+    List<String> chunks, {
+    AgentToolCall? toolCallToReport,
+    Object? streamError,
+  })  : _chunks = chunks,
         _toolCallToReport = toolCallToReport,
+        _streamError = streamError,
         super(
           loop: AgentLoop(
             llmService: FakeLlmService(),
@@ -591,6 +624,10 @@ class _FakeStreamingAgent extends LlmAgent {
     }
     for (final chunk in _chunks) {
       yield chunk;
+    }
+    final error = _streamError;
+    if (error != null) {
+      throw error;
     }
   }
 }
@@ -660,6 +697,31 @@ void main() {
         expect(history[1].content, equals('Response chunk two'));
       });
 
+      test('a stream failure is never persisted as an assistant reply (#2169)',
+          () async {
+        final agent = _FakeStreamingAgent(
+          ['partial '],
+          streamError: StateError('stream boom'),
+        );
+        final service = createMentorService(agent: agent);
+
+        await expectLater(
+          service.chat('Hello').toList(),
+          throwsA(isA<StateError>()),
+        );
+
+        final history = service.memory.getHistory();
+        expect(
+          history.any((m) => m.role == MessageRole.tutor),
+          isFalse,
+          reason: 'the failed turn must not be stored as an assistant reply',
+        );
+        expect(
+          history.any((m) => m.content.contains('An error occurred')),
+          isFalse,
+        );
+      });
+
       test('streaming agent does not freeze the UI between chunks', () async {
         final agent = _FakeStreamingAgent(['a', 'b', 'c', 'd', 'e']);
         final service = createMentorService(agent: agent);
@@ -670,18 +732,24 @@ void main() {
         expect(chunks, equals(['a', 'b', 'c', 'd', 'e']));
       });
 
-      test('planning intent still recognized with agent streaming', () async {
-        final agent = _FakeStreamingAgent(['I ', 'will ', 'schedule ', 'that']);
-        final service = createMentorService(agent: agent, planningIntentResolver: ScriptedMentorPlanningIntentResolver(scheduleIntent()));
+      test('question about scheduling in agent mode opens no proposal', () async {
+        // #2549: agent mode has exactly one planning-intent mechanism (the
+        // agent's tool calls). The separate resolver must not even be
+        // consulted, so a question can never become a proposal.
+        final resolver = ScriptedMentorPlanningIntentResolver(scheduleIntent());
+        final agent = _FakeStreamingAgent(['I ', 'can ', 'explain ', 'that']);
+        final service = createMentorService(agent: agent, planningIntentResolver: resolver);
 
-        await service.chat('schedule a math lesson').toList();
+        await service.chat('I have a question about scheduling').toList();
 
-        expect(service.pendingScheduleProposal, isNotNull);
+        expect(service.pendingScheduleProposal, isNull);
+        expect(resolver.resolveCallCount, 0);
       });
 
       test(
           'agent-issued schedule_lesson does not also create a planning proposal',
           () async {
+        final resolver = ScriptedMentorPlanningIntentResolver(scheduleIntent());
         final agent = _FakeStreamingAgent(
           ['Here is the proposal. Please confirm.'],
           toolCallToReport: AgentToolCall(
@@ -690,7 +758,7 @@ void main() {
             arguments: const {},
           ),
         );
-        final service = createMentorService(agent: agent, planningIntentResolver: ScriptedMentorPlanningIntentResolver(scheduleIntent()));
+        final service = createMentorService(agent: agent, planningIntentResolver: resolver);
 
         await service.chat('schedule a math lesson').toList();
 
@@ -698,6 +766,7 @@ void main() {
         // A second resolver-derived proposal would show a duplicate dialog
         // and could double-book the same lesson.
         expect(service.pendingScheduleProposal, isNull);
+        expect(resolver.resolveCallCount, 0);
         expect(
           service.memory.getHistory().map((m) => m.content),
           anyElement(contains('[schedule_lesson]')),
@@ -706,6 +775,98 @@ void main() {
           agent.capturedSystemPrompts.single,
           contains('AGENT SCHEDULING RULE'),
         );
+      });
+
+      test('agent scheduling tool call queues no second reschedule action',
+          () async {
+        // Reproduces #2549: schedule_lesson used to set the handled flag only
+        // for the schedule branch, so the reschedule branch still ran after
+        // the agent had already acted and queued a second commitment.
+        final planner = FakePlannerService();
+        planner.setScheduledLessons([
+          Session(
+            id: 'session-1',
+            studentId: 'test-student',
+            startTime: DateTime.now().add(const Duration(hours: 2)),
+          ),
+        ]);
+        final resolver =
+            ScriptedMentorPlanningIntentResolver(rescheduleIntent('session-1'));
+        final agent = _FakeStreamingAgent(
+          ['Moved.'],
+          toolCallToReport: AgentToolCall(
+            id: 'call-2',
+            toolName: 'schedule_lesson',
+            arguments: const {},
+          ),
+        );
+        final service = createMentorService(
+          agent: agent,
+          plannerService: planner,
+          planningIntentResolver: resolver,
+        );
+
+        await service.chat('reschedule atoms to 3pm').toList();
+
+        expect(service.pendingRescheduleSessionId, isNull);
+        expect(resolver.resolveCallCount, 0);
+      });
+
+      test('agent rest-day tool call opens no second schedule proposal',
+          () async {
+        // schedule_rest_day was the other tool #2549 named: it never set the
+        // handled flag, so the schedule branch could propose a lesson booking
+        // right after the rest-day flow.
+        final resolver = ScriptedMentorPlanningIntentResolver(scheduleIntent());
+        final agent = _FakeStreamingAgent(
+          ['Rest day proposed.'],
+          toolCallToReport: AgentToolCall(
+            id: 'call-3',
+            toolName: 'schedule_rest_day',
+            arguments: const {},
+          ),
+        );
+        final service = createMentorService(agent: agent, planningIntentResolver: resolver);
+
+        await service.chat('schedule a rest day tomorrow').toList();
+
+        expect(service.pendingScheduleProposal, isNull);
+        expect(resolver.resolveCallCount, 0);
+      });
+
+      test('mentions, questions and negations in agent mode never schedule',
+          () async {
+        final planner = FakePlannerService();
+        planner.setScheduledLessons([
+          Session(
+            id: 'session-1',
+            studentId: 'test-student',
+            startTime: DateTime.now().add(const Duration(hours: 2)),
+          ),
+        ]);
+        // A resolver that WOULD queue a reschedule if it were consulted: the
+        // guarantee is that agent mode never consults it.
+        final resolver =
+            ScriptedMentorPlanningIntentResolver(rescheduleIntent('session-1'));
+        final agent = _FakeStreamingAgent(['ok']);
+        final service = createMentorService(
+          agent: agent,
+          plannerService: planner,
+          planningIntentResolver: resolver,
+        );
+
+        const messages = [
+          'I have a question about scheduling',
+          "don't reschedule anything",
+          'what would a study plan look like?',
+        ];
+        for (final message in messages) {
+          await service.chat(message).toList();
+          expect(service.pendingScheduleProposal, isNull, reason: message);
+          expect(service.pendingPlanProposal, isNull, reason: message);
+          expect(service.pendingRescheduleSessionId, isNull, reason: message);
+        }
+        expect(resolver.resolveCallCount, 0);
       });
 
       // #1744: canonical role mapping — system stays `system` (tool
@@ -1693,6 +1854,68 @@ void main() {
         final result = await service.getRecentNudges();
         expect(result.isFailure, isTrue);
         expect(result.error, contains('Nudge storage unavailable'));
+      });
+    });
+
+    group('unacted nudges (#1254)', () {
+      EngagementNudgeModel nudge(String id) => EngagementNudgeModel(
+            id: id,
+            studentId: 'test-student',
+            nudgeType: 'reminder',
+            message: 'Time to study!',
+            sentAt: DateTime.now(),
+          );
+
+      test('getUnactedNudges returns only unacted nudges', () async {
+        final nudgeRepo = _FakeNudgeRepo();
+        await nudgeRepo.create(nudge('n1'));
+        await nudgeRepo.markActedUpon('n1');
+        await nudgeRepo.create(nudge('n2'));
+        final service = createMentorService(nudgeRepo: nudgeRepo);
+
+        final result = await service.getUnactedNudges();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data!.map((n) => n.id), ['n2']);
+      });
+
+      test('a shown nudge is not returned again after markNudgeActedUpon',
+          () async {
+        final nudgeRepo = _FakeNudgeRepo();
+        await nudgeRepo.create(nudge('n1'));
+        final service = createMentorService(nudgeRepo: nudgeRepo);
+
+        final first = await service.getUnactedNudges();
+        expect(first.data!.map((n) => n.id), ['n1']);
+
+        final mark = await service.markNudgeActedUpon('n1');
+        expect(mark.isSuccess, isTrue);
+
+        final second = await service.getUnactedNudges();
+        expect(second.data, isEmpty);
+      });
+
+      test('getUnactedNudges returns failure Result when the query fails',
+          () async {
+        final nudgeRepo = _FakeNudgeRepo();
+        nudgeRepo.setUnactedResult(Result.failure('Nudge storage unavailable'));
+        final service = createMentorService(nudgeRepo: nudgeRepo);
+
+        final result = await service.getUnactedNudges();
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Nudge storage unavailable'));
+      });
+
+      test('markNudgeActedUpon propagates a write failure', () async {
+        final nudgeRepo = _FakeNudgeRepo();
+        nudgeRepo.setMarkResult(Result.failure('write failed'));
+        final service = createMentorService(nudgeRepo: nudgeRepo);
+
+        final result = await service.markNudgeActedUpon('n1');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('write failed'));
       });
     });
 

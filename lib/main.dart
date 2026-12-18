@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -15,7 +15,7 @@ import 'core/utils/error_boundary.dart';
 import 'core/theme/app_theme.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'core/providers/app_providers.dart';
-import 'core/services/llm/llm_chat_service.dart';
+import 'core/services/llm/llm_chat_service.dart' show LlmProvider;
 import 'core/providers/llm_providers.dart';
 import 'core/providers/ai_config_provider.dart';
 import 'core/services/secure_api_key_service.dart';
@@ -25,6 +25,7 @@ import 'core/data/data.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/features/settings/services/data_backup_service.dart';
+import 'package:studyking/features/settings/services/auto_backup_settings.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
@@ -37,13 +38,11 @@ import 'package:studyking/features/teaching/data/repositories/tutor_session_repo
 
 import 'core/routes/app_router.dart';
 import 'core/routes/tab_navigator.dart';
+import 'core/utils/time_utils.dart';
 import 'core/services/engagement_scheduler.dart';
-import 'core/services/study_progress_tracker.dart';
-import 'core/services/mastery_graph_service.dart';
-import 'core/services/plan_adherence_orchestrator.dart';
-import 'core/data/repositories/engagement_nudge_repository.dart';
-import 'core/data/repositories/plan_adherence_repository.dart';
-import 'features/planner/services/planner_service.dart';
+import 'features/planner/providers/planner_providers.dart'
+    show plannerServiceProvider;
+import 'features/teaching/data/models/tutor_session_model.dart';
 import 'features/subjects/presentation/subject_list_screen.dart';
 import 'features/practice/presentation/screens/practice_screen.dart';
 import 'features/mentor/presentation/mentor_screen.dart';
@@ -61,7 +60,6 @@ import 'core/widgets/splash_screen.dart';
 
 final Logger _mainLogger = const Logger('App');
 
-EngagementScheduler? _engagementScheduler;
 ApiCredential _effectiveApiKey = const ApiCredential('');
 ApiCredential _effectiveBackupApiKey = const ApiCredential('');
 
@@ -153,8 +151,6 @@ Future<Result<void>> runStartupWithTimeout(
   }
 }
 
-EngagementScheduler? getEngagementScheduler() => _engagementScheduler;
-
 /// Resolves the initial language code at startup.
 ///
 /// A non-empty [savedLanguage] (returning user) always wins. Otherwise
@@ -167,42 +163,117 @@ String resolveInitialLanguageCode(String? savedLanguage, Locale deviceLocale) {
   return AppLocale.fromLocale(deviceLocale).locale.languageCode;
 }
 
-Future<void> _runAutoBackupCheck() async {
+/// Runs one auto-backup check: when the configured interval has elapsed
+/// since the last recorded backup, exports all study data to the persistent
+/// directory and records the backup date/path.
+///
+/// This is the one canonical due-predicate for auto-backup (#416, #433):
+///
+/// - A missing or unreadable `lastAutoBackupDate` counts as "never backed
+///   up" and is due exactly once, so enabling Daily/Weekly on a fresh
+///   install arms the first backup without a manual export first.
+/// - The interval is measured in calendar days ([calendarDaysBetween]) via
+///   the shared date utils, not elapsed 24h multiples, so a week means a
+///   week across DST transitions.
+/// - `lastAutoBackupDate` is written only after a successful export: a
+///   failed or partial export logs with `.w` and retries next check, and
+///   the web build never advances the date because it cannot write a
+///   backup at all (it used to pretend one happened).
+///
+/// [settingsBox], [backupService], [now] and [isWeb] are injectable for
+/// tests.
+@visibleForTesting
+Future<void> runAutoBackupCheck({
+  Box? settingsBox,
+  DataBackupService? backupService,
+  DateTime? now,
+  bool isWeb = kIsWeb,
+}) {
+  // Startup, the hourly timer and app-resume all fire this unawaited; without
+  // a shared in-flight future two runs would race on the same backup file and
+  // `lastAutoBackupDate` (#2085). Overlapping triggers await the running one.
+  final inFlight = _autoBackupInFlight;
+  if (inFlight != null) return inFlight;
+  late final Future<void> run;
+  run = _performAutoBackupCheck(
+    settingsBox: settingsBox,
+    backupService: backupService,
+    now: now,
+    isWeb: isWeb,
+  ).whenComplete(() {
+    if (identical(_autoBackupInFlight, run)) _autoBackupInFlight = null;
+  });
+  _autoBackupInFlight = run;
+  return run;
+}
+
+Future<void>? _autoBackupInFlight;
+
+/// Clears the in-flight auto-backup future between tests (#2085).
+@visibleForTesting
+void resetAutoBackupInFlight() => _autoBackupInFlight = null;
+
+Future<void> _performAutoBackupCheck({
+  Box? settingsBox,
+  DataBackupService? backupService,
+  DateTime? now,
+  bool isWeb = kIsWeb,
+}) async {
   try {
-    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return;
-    final box = Hive.box(HiveBoxNames.settings);
-    final intervalDays =
-        box.get('autoBackupIntervalDays', defaultValue: 0) as int;
+    var box = settingsBox;
+    if (box == null) {
+      if (!Hive.isBoxOpen(HiveBoxNames.settings)) return;
+      box = Hive.box(HiveBoxNames.settings);
+    }
+    final intervalDays = AutoBackupSettings.intervalDays(box);
     if (intervalDays <= 0) return;
-    final lastBackupStr =
-        box.get('lastAutoBackupDate', defaultValue: '') as String;
-    if (lastBackupStr.isEmpty) return;
-    final lastBackup = DateTime.tryParse(lastBackupStr);
-    if (lastBackup == null) return;
-    final nextBackup = lastBackup.add(Duration(days: intervalDays));
-    if (DateTime.now().isAfter(nextBackup)) {
-      final backupService = DataBackupService();
-      final boxData = backupService.collectAllBoxData();
-      boxData.remove(HiveBoxNames.settings);
-      if (kIsWeb) {
-        box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
-        _mainLogger.i('Auto-backup skipped: not supported on web');
-      } else {
-        final result = await backupService.exportAllData(
-          boxData: boxData,
-          outputDir: 'persistent',
-        );
-        if (result.isSuccess) {
-          box.put('lastAutoBackupDate', DateTime.now().toIso8601String());
-          box.put('lastAutoBackupPath', result.data);
-          _mainLogger.i('Auto-backup completed: ${result.data}');
-        }
-      }
+    final current = now ?? DateTime.now();
+    final lastBackup = AutoBackupSettings.lastBackupDate(box);
+    // Missing date => due once; otherwise compare whole calendar days.
+    final isDue = lastBackup == null ||
+        calendarDaysBetween(current, lastBackup) >= intervalDays;
+    if (!isDue) return;
+    // Web has no persistent backup directory: never advance the stored
+    // date there, or the app claims a backup that never happened and stops
+    // checking forever (#416).
+    if (isWeb) {
+      _mainLogger.i('Auto-backup skipped: not supported on web');
+      return;
+    }
+    final service = backupService ?? DataBackupService();
+    final snapshot = service.collectAllBoxData();
+    if (snapshot.isFailure) {
+      _mainLogger.w('Auto-backup aborted: ${snapshot.error}');
+      return;
+    }
+    final boxData = snapshot.data!.boxData;
+    boxData.remove(HiveBoxNames.settings);
+    if (!snapshot.data!.isComplete) {
+      // A partial snapshot would overwrite the last good auto-backup with
+      // an incomplete one; keep the old file and retry on the next check.
+      _mainLogger.w(
+        'Auto-backup aborted: unavailable boxes '
+        '${snapshot.data!.skippedBoxes.join(', ')}',
+      );
+      return;
+    }
+    final result = await service.exportAllData(
+      boxData: boxData,
+      outputDir: BackupDirectory.persistent,
+    );
+    if (result.isSuccess) {
+      box.put('lastAutoBackupDate', current.toIso8601String());
+      box.put('lastAutoBackupPath', result.data);
+      _mainLogger.i('Auto-backup completed: ${result.data}');
+    } else {
+      _mainLogger.w('Auto-backup export failed: ${result.error}');
     }
   } catch (e) {
     _mainLogger.w('Auto-backup check failed', e);
   }
 }
+
+Future<void> _runAutoBackupCheck() => runAutoBackupCheck();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -321,10 +392,13 @@ Future<Result<void>> _runAppInitialization({
       _mainLogger.w('Error loading profile locale', e, stackTrace);
     }
 
-    // Initialize student ID service
+    // Initialize student ID service. Deliberately NOT recording
+    // activity at launch: absence gates (welcome-back banner, plan
+    // auto-extension) must measure against the previous session's
+    // timestamp. Activity is recorded on app resume, on session
+    // completion, and by the periodic in-use heartbeat instead.
     final studentIdService = StudentIdService.shared;
     await studentIdService.init();
-    await studentIdService.updateLastActivity();
 
     // Load initial settings, reading API keys from secure storage if available
     var settingsResult = await initSettingsRepo.getSettings();
@@ -355,66 +429,31 @@ Future<Result<void>> _runAppInitialization({
       _mainLogger.w('Error loading initial settings: ${settingsResult.error}');
     }
 
-    try {
-      final masteryService = MasteryGraphService();
-      _mainLogger.w(
-        'Using English locale fallback for EngagementScheduler during startup',
-      );
-      final defaultL10n = lookupAppLocalizations(const Locale('en'));
-
-      // The scheduler must address the persisted student; falling back to
-      // the scheduler's `'default'` id silently attributes every nudge to
-      // a student that never exists.
-      final schedulerStudentId =
-          studentIdService.getStudentId().data ??
-          EngagementSchedulerConfig.fallbackStudentId;
-      // No MentorService is built here: a startup-built instance would
-      // freeze the API-key snapshot from launch, so saving/rotating a key
-      // later in the session would never reach the proactive nudges
-      // (#1127). Instead `_StudyKingAppState.build` pushes the live
-      // provider-built mentor (which rebuilds whenever the LLM config
-      // changes) into the scheduler after initialization.
-      final schedulerRef = EngagementScheduler(
-        tracker: StudyProgressTracker(
-          attemptRepo: mainDb.attemptRepository,
-          masteryService: masteryService,
-          sessionRepo: mainDb.sessionRepository,
-          questionRepo: mainDb.questionRepository,
-          l10n: defaultL10n,
-        ),
-        masteryService: masteryService,
-        nudgeRepository: EngagementNudgeRepository(),
-        adherenceRepository: PlanAdherenceRepository(),
-        planOrchestrator: PlanAdherenceOrchestrator(l10n: defaultL10n),
-        sessionRepository: mainDb.sessionRepository,
-        plannerService: PlannerService(l10n: defaultL10n),
-        config: EngagementSchedulerConfig(studentId: schedulerStudentId),
-        l10n: defaultL10n,
-      );
-      final schedulerInitResult = await schedulerRef.init();
-      if (schedulerInitResult.isFailure) {
-        _mainLogger.w(
-          'Failed to init EngagementScheduler: ${schedulerInitResult.error}',
-        );
-        schedulerRef.dispose();
-      } else {
-        _engagementScheduler = schedulerRef;
-        if (settings != null) {
-          await schedulerRef.updateSettings(settings);
-        }
-      }
-    } catch (e, stackTrace) {
-      _mainLogger.w('Failed to init EngagementScheduler', e, stackTrace);
-    }
-
     // Run auto-backup check
     unawaited(_runAutoBackupCheck());
 
     return Result<void>.success(null);
   } catch (e, stackTrace) {
     _mainLogger.w('Error during initialization', e, stackTrace);
-    return Result<void>.failure(e.toString());
+    return startupFailureFor(e);
   }
+}
+
+/// Maps a startup [error] to the failure [Result] shown on the startup error
+/// screen.
+///
+/// Exceptions that already carry a user-facing message (a key-vault failure,
+/// or a database written by a newer app version) keep it verbatim; anything
+/// else falls back to its string form (#1698, #2417).
+@visibleForTesting
+Result<void> startupFailureFor(Object error) {
+  if (error is HiveKeyUnavailableException) {
+    return Result<void>.failure(error.message);
+  }
+  if (error is UnsupportedDatabaseVersionException) {
+    return Result<void>.failure(error.message);
+  }
+  return Result<void>.failure(error.toString());
 }
 
 class _CloseDialogIntent extends Intent {
@@ -512,7 +551,12 @@ List<DestinationData> _buildDestinations(AppLocalizations l10n) {
 class StartupErrorScreen extends StatelessWidget {
   final VoidCallback? onRetry;
 
-  const StartupErrorScreen({super.key, this.onRetry});
+  /// User-facing reason for the failure, when the startup code produced
+  /// one (e.g. an unreadable storage key, #1698). Kept short: the full
+  /// technical error stays in the logs.
+  final String? detail;
+
+  const StartupErrorScreen({super.key, this.onRetry, this.detail});
 
   @override
   Widget build(BuildContext context) {
@@ -544,6 +588,16 @@ class StartupErrorScreen extends StatelessWidget {
                 ),
                 textAlign: TextAlign.center,
               ),
+              if (detail != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  detail!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
               if (onRetry != null) ...[
                 const SizedBox(height: 24),
                 FilledButton.icon(
@@ -586,8 +640,15 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   bool _initialized = false;
   bool _startupLaunched = false;
   bool _startupFailed = _preRunAppFailed;
+  String? _startupErrorDetail;
   StartupRunHandle? _startupHandle;
   Timer? _autoBackupTimer;
+
+  // The single EngagementScheduler owned by engagementSchedulerProvider.
+  // Tracked so init runs once per instance (including after a provider
+  // invalidation) and so dispose does not construct a scheduler just to
+  // tear it down.
+  EngagementScheduler? _scheduler;
 
   @override
   void initState() {
@@ -635,7 +696,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
                 'Startup initialization failed: ${result.error}',
               );
               _startupStateNotifier.value = AppStartupState.failed;
-              setState(() => _startupFailed = true);
+              setState(() {
+                _startupFailed = true;
+                _startupErrorDetail = result.error;
+              });
               return;
             }
             _startupStateNotifier.value = AppStartupState.ready;
@@ -656,6 +720,7 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     setState(() {
       _startupFailed = false;
       _initialized = false;
+      _startupErrorDetail = null;
     });
     _launchStartup();
   }
@@ -664,6 +729,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     _autoBackupTimer?.cancel();
     _autoBackupTimer = Timer.periodic(const Duration(hours: 1), (_) {
       _runAutoBackupCheck();
+      // Periodic in-use heartbeat: a long-running session must keep
+      // lastActivityAt fresh so absence gates measure real days
+      // since activity, not days since the app was launched.
+      unawaited(StudentIdService.shared.updateLastActivity());
     });
   }
 
@@ -673,8 +742,9 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     _autoBackupTimer?.cancel();
     // The app-level scheduler owns daily/evening/lesson timers; dispose
     // is terminal and must run with the rest of app teardown (#2270).
-    _engagementScheduler?.dispose();
-    _engagementScheduler = null;
+    final scheduler = _scheduler;
+    _scheduler = null;
+    scheduler?.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -683,6 +753,18 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _initialized) {
       _runAutoBackupCheck();
+      // Resuming the app is real activity: refresh lastActivityAt
+      // so the welcome-back banner and absence gates clear instead
+      // of staying frozen at their launch-time values.
+      unawaited(StudentIdService.shared.updateLastActivity());
+      // Catch up the daily nudge batch when the app returns to the
+      // foreground after the check time on a day it has not run yet.
+      _scheduler?.runDailyCheckCatchUpIfDue();
+      // Re-apply the settings so a timezone change while the app was
+      // running re-arms the daily reminder in the new zone (#1576). The
+      // applied-spec dedupe keeps this a no-op when nothing changed.
+      final settings = ref.read(settingsProvider);
+      unawaited(_scheduler?.updateSettings(settings));
     }
   }
 
@@ -697,6 +779,14 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     return MaterialApp(
       locale: locale,
       debugShowCheckedModeBanner: false,
+      // The splash/error screens render before settings are loaded, so the
+      // app theme is applied with its defaults following the platform
+      // brightness (#440). Without this the whole init window painted in
+      // Flutter's default M3 purple and a dark-mode device got a light
+      // splash.
+      theme: AppTheme.lightTheme(),
+      darkTheme: AppTheme.darkTheme(),
+      themeMode: ThemeMode.system,
       localizationsDelegates: const [
         AppLocalizations.delegate,
         GlobalMaterialLocalizations.delegate,
@@ -705,6 +795,18 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
       ],
       supportedLocales: AppLocale.supportedLocales,
       localeResolutionCallback: AppLocale.resolveLocale,
+      // The documented 1.0-2.0 text-scale clamp (docs/core/theme.md) must
+      // hold on the startup path too: the splash/error screens render
+      // before the settings-backed [AppMediaQueryOverrides] exist (#2525).
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: MediaQuery.textScalerOf(context).clamp(
+            minScaleFactor: 1.0,
+            maxScaleFactor: 2.0,
+          ),
+        ),
+        child: child!,
+      ),
       home: home,
     );
   }
@@ -716,7 +818,10 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
     if (_startupFailed) {
       return _buildStartupMaterialApp(
         locale: locale,
-        home: StartupErrorScreen(onRetry: _retryStartup),
+        home: StartupErrorScreen(
+          onRetry: _retryStartup,
+          detail: _startupErrorDetail,
+        ),
       );
     }
 
@@ -744,10 +849,24 @@ class _StudyKingAppState extends ConsumerState<StudyKingApp>
         liveMentorService != null && liveMentorService.hasApiKey
             ? liveMentorService
             : null;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _engagementScheduler?.updateSettings(settings);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      // engagementSchedulerProvider owns the single EngagementScheduler:
+      // apply settings before init() (init delivers the weekly digest and
+      // runs the first lesson check, #474), then init once per instance.
+      final scheduler = ref.read(engagementSchedulerProvider);
+      await scheduler.updateSettings(settings);
+      if (!identical(_scheduler, scheduler)) {
+        final initResult = await scheduler.init();
+        if (initResult.isFailure) {
+          _mainLogger.w(
+            'Failed to init EngagementScheduler: ${initResult.error}',
+          );
+        } else {
+          _scheduler = scheduler;
+        }
+      }
       if (liveStudentId.isNotEmpty) {
-        _engagementScheduler?.updateMentorService(schedulerMentor);
+        scheduler.updateMentorService(schedulerMentor);
       }
       if (!_providersInited) {
         _providersInited = true;
@@ -1052,15 +1171,18 @@ class _MainScreenState extends ConsumerState<MainScreen> {
 
   Future<void> _checkPlanAutoExtension() async {
     try {
-      final daysSinceLastActivity = StudentIdService.shared
-          .getDaysSinceLastActivity();
+      final daysSinceLastActivity =
+          ref.read(studentIdServiceProvider).getDaysSinceLastActivity();
       if (daysSinceLastActivity < 7) return;
 
       final l10n = AppLocalizations.of(context);
       if (l10n == null) return;
 
-      final studentId = StudentIdService.shared.getStudentId().data ?? '';
-      final plannerService = PlannerService();
+      final studentId = _resolveStudentId();
+      // The provider-built service carries the app's locale, clock and
+      // repository wiring; a bare `PlannerService()` would silently drop
+      // them (#2649).
+      final plannerService = ref.read(plannerServiceProvider);
       final planResult = await plannerService.loadExistingPlan();
       final plan = planResult.data;
       if (plan == null) return;
@@ -1085,10 +1207,21 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       );
 
       if (needsExtension == true && mounted) {
-        await plannerService.planService.extendPlan(
+        // extendPlan reports "no daily plans" / failed save as a failure
+        // Result; discarding it made a failed catch-up look successful
+        // (#2649).
+        final extendResult = await plannerService.planService.extendPlan(
           studentId,
           daysSinceLastActivity,
         );
+        if (extendResult.isFailure) {
+          _mainLogger.w('Failed to extend plan: ${extendResult.error}');
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(l10n.failedToExtendPlan)),
+            );
+          }
+        }
       }
     } catch (e) {
       _mainLogger.w('Plan auto-extension check failed: $e');
@@ -1131,24 +1264,63 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       );
 
       if (action == 'discard' && mounted) {
-        final cancelled = session.copyWith(
-          status: SessionStatus.cancelled,
-          endTime: DateTime.now(),
-        );
-        await db.tutorSessionRepository.saveSession(cancelled);
+        await _cancelOrphanedSession(db.tutorSessionRepository, session, l10n);
       }
     } catch (e) {
       _mainLogger.w('Orphaned session cleanup check failed: $e');
     }
   }
 
+  /// Persists the discard of an orphaned session and keeps the dialog state
+  /// honest: a failed write is surfaced with a retry instead of silently
+  /// coming back as the same "Incomplete Lesson Found" dialog on the next
+  /// launch (#2650).
+  Future<void> _cancelOrphanedSession(
+    TutorSessionRepository repository,
+    TutorSession session,
+    AppLocalizations l10n,
+  ) async {
+    final cancelled = session.copyWith(
+      status: SessionStatus.cancelled,
+      endTime: DateTime.now(),
+    );
+    final saveResult = await repository.saveSession(cancelled);
+    if (saveResult.isSuccess) return;
+    _mainLogger.w(
+      'Failed to persist orphaned session cancel: ${saveResult.error}',
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(l10n.failedToSaveSession(saveResult.error ?? '')),
+        action: SnackBarAction(
+          label: l10n.retry,
+          onPressed: () => _cancelOrphanedSession(repository, session, l10n),
+        ),
+      ),
+    );
+  }
+
+  /// The student id for this shell: the [MainScreen.fixedStudentId] test
+  /// seam wins, otherwise the shared service through its provider. A
+  /// failed read is logged and yields '' instead of being swallowed as a
+  /// silent empty id (#2647).
+  String _resolveStudentId() {
+    final fixed = widget.fixedStudentId;
+    if (fixed != null && fixed.isNotEmpty) return fixed;
+    final result = ref.read(studentIdServiceProvider).getStudentId();
+    if (result.isFailure) {
+      _mainLogger.w('Failed to read student id: ${result.error}');
+      return '';
+    }
+    return result.data ?? '';
+  }
+
   List<Widget> _buildTabNavigators() {
     return [
       TabNavigator(
         key: const ValueKey('tab_dashboard'),
-        rootScreen: DashboardScreen(
-          studentId: StudentIdService.shared.getStudentId().data ?? '',
-        ),
+        rootScreen: DashboardScreen(studentId: _resolveStudentId()),
         navigatorKey: _navigatorKeys[0],
       ),
       TabNavigator(
@@ -1178,41 +1350,46 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
 
-    final reduceMotion =
-        ref.watch(settingsProvider).reduceMotion ||
-        MediaQuery.disableAnimationsOf(context);
-
     // Derived live from the key provider (#994): the banner disappears as
     // soon as a key is saved and reappears if it is removed again, instead
     // of staying up until manually dismissed.
     final apiKey = ref.watch(apiKeyProvider);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _engagementScheduler?.updateLocalization(l10n);
+      // engagementSchedulerProvider keeps its scheduler's localization in
+      // sync (it watches l10nProvider), so publishing the locale is enough.
       ref.read(l10nProvider.notifier).state = l10n;
     });
 
-    // Per-tab error boundary (#856): a build error inside a tab shows the
-    // retryable fallback in the tab body while the shell navigation keeps
-    // working. KeyedSubtree keeps the boundary per-tab (fresh on switch).
-    final bodyContent = reduceMotion
-        ? KeyedSubtree(
-            key: ValueKey(_selectedIndex),
-            child: ErrorBoundary(
-              child: RepaintBoundary(child: _tabNavigators[_selectedIndex]),
-            ),
-          )
-        : AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            switchInCurve: Curves.easeIn,
-            switchOutCurve: Curves.easeOut,
-            child: KeyedSubtree(
-              key: ValueKey(_selectedIndex),
-              child: ErrorBoundary(
-                child: RepaintBoundary(child: _tabNavigators[_selectedIndex]),
+    // Keep every tab's Navigator mounted (#2635): replacing the child (the
+    // old AnimatedSwitcher/KeyedSubtree) disposed the outgoing tab's stack
+    // after the switch animation, so a route pushed in tab A was lost once
+    // the user visited tab B and came back. Offstage hides without
+    // unmounting, TickerMode parks animation work in hidden tabs, and
+    // ExcludeFocus keeps hidden tabs out of the focus tree (the same
+    // semantics IndexedStack applies). This trades the 200 ms switch
+    // animation for stack preservation.
+    final bodyContent = Stack(
+      fit: StackFit.expand,
+      children: [
+        for (var i = 0; i < _tabNavigators.length; i++)
+          Offstage(
+            offstage: i != _selectedIndex,
+            child: TickerMode(
+              enabled: i == _selectedIndex,
+              child: ExcludeFocus(
+                excluding: i != _selectedIndex,
+                // Per-tab error boundary (#856): a build error inside a tab
+                // shows the retryable fallback in the tab body while the
+                // shell navigation keeps working.
+                child: ErrorBoundary(
+                  child: RepaintBoundary(child: _tabNavigators[i]),
+                ),
               ),
             ),
-          );
+          ),
+      ],
+    );
 
     return StudyKingShell(
       selectedIndex: _selectedIndex,

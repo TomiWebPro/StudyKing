@@ -16,7 +16,6 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
@@ -35,6 +34,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 
 import 'planner_screen_test_helpers.dart';
+import '../../../helpers/fakes.dart' show InMemoryMasteryGraphService;
 import '../../../helpers/visual_goldens.dart';
 
 /// Fixed clock so golden renders are deterministic (no DST-dependent dates).
@@ -170,7 +170,7 @@ Widget buildPlannerGolden(
   }
   final svc = PlannerService(
     planRepo: plans,
-    masteryService: MasteryGraphService(),
+    masteryService: InMemoryMasteryGraphService(),
     repository: FakeMasteryGraphRepository(),
     topicRepository: FakeTopicRepository(),
     roadmapRepo: FakeRoadmapRepository(roadmap: fixture?.$2),

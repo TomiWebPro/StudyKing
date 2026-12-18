@@ -27,14 +27,10 @@ class FocusPracticeService {
     int limit = 20,
   }) async {
     try {
-      final dueResult = await _srService.getQuestionsDueForReview();
+      final dueResult = await _loadDueForStudent(studentId);
       if (dueResult.isFailure) {
         _logger.w('Failed to get due questions: ${dueResult.error}');
         return Result.failure(dueResult.error);
-      }
-      if (dueResult.data == null) {
-        _logger.w('Due questions data is null');
-        return Result.failure('FocusPracticeService.getDueQuestions: data is null');
       }
 
       var dueQuestions = dueResult.data!;
@@ -42,25 +38,22 @@ class FocusPracticeService {
       if (subjectIds != null && subjectIds.isNotEmpty) {
         dueQuestions = dueQuestions.where((q) => subjectIds.contains(q.subjectId)).toList();
       }
-      // Filter by topic BEFORE shuffle/take(limit): filtering a truncated
-      // sample afterwards can starve the requested topic (#2671).
+      // Filter by topic BEFORE take(limit): filtering a truncated sample
+      // afterwards can starve the requested topic (#2671).
       if (topicId != null && topicId.isNotEmpty) {
         dueQuestions = dueQuestions.where((q) => q.topicId == topicId).toList();
       }
 
+      // Stable weak-topic partition: weak topics first, each group keeping
+      // the most-overdue-first order from the per-student queue.
       final weakResult = await _masteryGraphService.getWeakTopics(studentId);
       if (weakResult.isFailure) {
         _logger.w('Failed to get weak topics for prioritization: ${weakResult.error}');
-        dueQuestions.shuffle();
-      } else if (weakResult.isSuccess && weakResult.data != null && weakResult.data!.isNotEmpty) {
+      } else if (weakResult.data != null && weakResult.data!.isNotEmpty) {
         final weakTopicIds = weakResult.data!.map((s) => s.topicId).toSet();
         final weakQuestions = dueQuestions.where((q) => weakTopicIds.contains(q.topicId)).toList();
         final otherQuestions = dueQuestions.where((q) => !weakTopicIds.contains(q.topicId)).toList();
-        weakQuestions.shuffle();
-        otherQuestions.shuffle();
         dueQuestions = [...weakQuestions, ...otherQuestions];
-      } else {
-        dueQuestions.shuffle();
       }
 
       return Result.success(dueQuestions.take(limit).toList());
@@ -70,6 +63,55 @@ class FocusPracticeService {
     }
   }
 
+  /// Builds the due queue from this student's own question-mastery state so
+  /// another student's attempts can never mark questions due here (#1369).
+  /// Ordered most-overdue first, then by review urgency. The global
+  /// spaced-repetition queue is only a fallback for a failed per-student
+  /// lookup.
+  Future<Result<List<Question>>> _loadDueForStudent(String studentId) async {
+    final masteryDueResult =
+        await _masteryGraphService.getQuestionsDueForReview(studentId);
+    if (masteryDueResult.isSuccess && masteryDueResult.data != null) {
+      final allResult = await _questionRepository.getAll();
+      if (allResult.isFailure) {
+        _logger.w(
+            'Failed to load questions for the per-student review queue: ${allResult.error}');
+        return Result.failure(allResult.error);
+      }
+      final byId = <String, Question>{
+        for (final q in allResult.data ?? const <Question>[]) q.id: q,
+      };
+      final dueStates = [...masteryDueResult.data!]..sort((a, b) {
+          final byNextReview = (a.nextReview?.millisecondsSinceEpoch ?? 0)
+              .compareTo(b.nextReview?.millisecondsSinceEpoch ?? 0);
+          if (byNextReview != 0) return byNextReview;
+          return b.reviewUrgency.compareTo(a.reviewUrgency);
+        });
+      return Result.success([
+        for (final state in dueStates)
+          if (byId[state.questionId] != null) byId[state.questionId]!,
+      ]);
+    }
+
+    _logger.w(
+        'Per-student review queue unavailable, falling back to global spaced repetition: ${masteryDueResult.error}');
+    final dueResult = await _srService.getQuestionsDueForReview();
+    if (dueResult.isFailure) {
+      _logger.w('Failed to get due questions: ${dueResult.error}');
+      return Result.failure(dueResult.error);
+    }
+    if (dueResult.data == null) {
+      _logger.w('Due questions data is null');
+      return Result.failure('FocusPracticeService.getDueQuestions: data is null');
+    }
+    return Result.success(dueResult.data!);
+  }
+
+  /// Weak topics are defined once by
+  /// `MasteryStateRepository.weakTopicAccuracyThreshold` (accuracy below
+  /// 70%); this delegates to `MasteryGraphService.getWeakTopics`, which
+  /// proxies that repository filter, so Focus Mode and the mastery
+  /// snapshot agree on the same threshold (#1077).
   Future<Result<List<Question>>> getWeakAreaQuestions({
     required String studentId,
     List<String>? subjectIds,
