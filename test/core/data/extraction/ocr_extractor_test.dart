@@ -334,7 +334,7 @@ void main() {
     });
 
     test('oversized base64 is rejected before decode/engine call', () async {
-      final limit = OcrExtractor.maxImageBytes * 4 ~/ 3;
+      final limit = 4 * ((OcrExtractor.maxImageBytes + 2) ~/ 3);
       final extractor = runWith(
         mode: OcrMode.fast,
         mlKitResult: Result.success(highConf),
@@ -371,6 +371,112 @@ void main() {
         expect(result.errorMessage, contains('Invalid base64'));
       },
     );
+
+    test('accepts a base64 payload decoding to exactly the ceiling', () async {
+      // 4 * ceil(n / 3) chars with '==' padding decodes to exactly n bytes.
+      final maxBase64Length = 4 * ((OcrExtractor.maxImageBytes + 2) ~/ 3);
+      final payload = '${'A' * (maxBase64Length - 2)}==';
+      final extractor = runWith(
+        mode: OcrMode.fast,
+        mlKitResult: Result.success(highConf),
+      );
+      final result = await extractor.extractText(
+        rawContent: payload,
+        sourceUrl: null,
+      );
+      expect(result.text, 'on-device text');
+      expect(mlKit.calls.single.bytes, hasLength(OcrExtractor.maxImageBytes));
+    });
+
+    test('rejects a base64 payload one byte past the ceiling', () async {
+      final maxBase64Length = 4 * ((OcrExtractor.maxImageBytes + 2) ~/ 3);
+      // '=' padding: the same char count as the exactly-at-ceiling payload
+      // decodes to one byte more, so the padding-aware check must reject it.
+      final payload = '${'A' * (maxBase64Length - 1)}=';
+      final extractor = runWith(
+        mode: OcrMode.fast,
+        mlKitResult: Result.success(highConf),
+      );
+      final result = await extractor.extractText(
+        rawContent: payload,
+        sourceUrl: null,
+      );
+      expect(mlKit.calls, isEmpty);
+      expect(result.text, isEmpty);
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'ocr_input_too_large');
+      expect(result.errorMessage, contains('size ceiling'));
+    });
+
+    test('rejects an oversized data: image URL before the engine call',
+        () async {
+      final maxBase64Length = 4 * ((OcrExtractor.maxImageBytes + 2) ~/ 3);
+      final dataUrl = 'data:image/png;base64,${'A' * (maxBase64Length + 4)}';
+      final extractor = runWith(
+        mode: OcrMode.fast,
+        mlKitResult: Result.success(highConf),
+      );
+      final result = await extractor.extractText(
+        rawContent: dataUrl,
+        sourceUrl: null,
+      );
+      expect(mlKit.calls, isEmpty);
+      expect(result.text, isEmpty);
+      expect(result.isError, isTrue);
+      expect(result.extractionMethod, 'ocr_input_too_large');
+      expect(result.extractionMethod, isNot('ocr_input_unreadable'));
+      expect(result.errorMessage, contains('size ceiling'));
+    });
+
+    test('rejects a data: image URL one byte past the ceiling', () async {
+      final maxBase64Length = 4 * ((OcrExtractor.maxImageBytes + 2) ~/ 3);
+      final dataUrl = 'data:image/png;base64,${'A' * (maxBase64Length - 1)}=';
+      final extractor = runWith(
+        mode: OcrMode.fast,
+        mlKitResult: Result.success(highConf),
+      );
+      final result = await extractor.extractText(
+        rawContent: dataUrl,
+        sourceUrl: null,
+      );
+      expect(mlKit.calls, isEmpty);
+      expect(result.extractionMethod, 'ocr_input_too_large');
+      expect(result.errorMessage, contains('size ceiling'));
+    });
+
+    test('passes a valid small data: URL to the engine unchanged', () async {
+      final imageBytes = utf8.encode('tiny image payload');
+      final dataUrl = 'data:image/png;base64,${base64Encode(imageBytes)}';
+      final extractor = runWith(
+        mode: OcrMode.fast,
+        mlKitResult: Result.success(highConf),
+      );
+      final result = await extractor.extractText(
+        rawContent: dataUrl,
+        sourceUrl: null,
+      );
+      expect(result.text, 'on-device text');
+      // Engines forwarding the original string (LLM vision) must still see
+      // the data URL verbatim, while on-device engines get decoded bytes.
+      expect(mlKit.calls.single.rawContent, dataUrl);
+      expect(mlKit.calls.single.bytes, imageBytes);
+    });
+
+    test('rejects a malformed data: URL base64 payload distinctly', () async {
+      final dataUrl = 'data:image/png;base64,${'A' * 120}!!!not-base64!!!';
+      final extractor = runWith(
+        mode: OcrMode.fast,
+        mlKitResult: Result.success(highConf),
+      );
+      final result = await extractor.extractText(
+        rawContent: dataUrl,
+        sourceUrl: null,
+      );
+      expect(mlKit.calls, isEmpty);
+      expect(result.extractionMethod, 'ocr_input_invalid_base64');
+      expect(result.extractionMethod, isNot('ocr_input_unreadable'));
+      expect(result.errorMessage, contains('Invalid base64'));
+    });
   });
 
   // -------------------------------------------------------------------------
@@ -413,7 +519,9 @@ void main() {
         );
 
         expect(result.text, isEmpty);
-        expect(result.extractionMethod, 'ocr_input_unreadable');
+        expect(result.extractionMethod, 'ocr_input_too_large');
+        expect(result.extractionMethod, isNot('ocr_input_unreadable'));
+        expect(result.errorMessage, contains('size ceiling'));
         // The content-length pre-check fires before a single body byte flows.
         expect(client.consumedBytes, 0);
         extractor.dispose();
@@ -434,7 +542,8 @@ void main() {
       );
 
       expect(result.text, isEmpty);
-      expect(result.extractionMethod, 'ocr_input_unreadable');
+      expect(result.extractionMethod, 'ocr_input_too_large');
+      expect(result.errorMessage, contains('size ceiling'));
       // Aborted at the ceiling instead of buffering all 20MB.
       expect(
         client.consumedBytes,
@@ -485,7 +594,9 @@ void main() {
         );
 
         expect(result.text, isEmpty);
-        expect(result.extractionMethod, 'ocr_input_unreadable');
+        expect(result.extractionMethod, 'ocr_input_too_large');
+        expect(result.extractionMethod, isNot('ocr_input_unreadable'));
+        expect(result.errorMessage, contains('size ceiling'));
         extractor.dispose();
       } finally {
         dir.deleteSync(recursive: true);

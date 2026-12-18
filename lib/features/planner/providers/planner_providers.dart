@@ -63,6 +63,7 @@ class PlannerState {
   final List<PendingActionModel> pendingActions;
   final List<Session> scheduledLessons;
   final List<Session> missedLessons;
+  final bool missedLessonsFailed;
   final AdherenceDeviation? adherenceDeviation;
   final int activeTab;
 
@@ -76,6 +77,7 @@ class PlannerState {
     this.pendingActions = const [],
     this.scheduledLessons = const [],
     this.missedLessons = const [],
+    this.missedLessonsFailed = false,
     this.adherenceDeviation,
     this.activeTab = 0,
   });
@@ -90,6 +92,7 @@ class PlannerState {
     List<PendingActionModel>? pendingActions,
     List<Session>? scheduledLessons,
     List<Session>? missedLessons,
+    bool? missedLessonsFailed,
     AdherenceDeviation? adherenceDeviation,
     int? activeTab,
   }) {
@@ -103,6 +106,7 @@ class PlannerState {
       pendingActions: pendingActions ?? this.pendingActions,
       scheduledLessons: scheduledLessons ?? this.scheduledLessons,
       missedLessons: missedLessons ?? this.missedLessons,
+      missedLessonsFailed: missedLessonsFailed ?? this.missedLessonsFailed,
       adherenceDeviation: adherenceDeviation ?? this.adherenceDeviation,
       activeTab: activeTab ?? this.activeTab,
     );
@@ -183,9 +187,22 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
   Future<void> loadMissedLessons() async {
     try {
       final missedResult = await _service.getMissedLessons();
-      state = state.copyWith(missedLessons: missedResult.data ?? []);
+      if (missedResult.isFailure) {
+        // #525: a read failure must not masquerade as "no missed lessons"
+        // -- the section shows an error/retry state instead of
+        // "all caught up".
+        _logger.w(
+          'Failed to load missed lessons',
+          missedResult.error,
+        );
+      }
+      state = state.copyWith(
+        missedLessons: missedResult.data ?? const [],
+        missedLessonsFailed: missedResult.isFailure,
+      );
     } catch (e) {
       _logger.w('Failed to load missed lessons', e);
+      state = state.copyWith(missedLessonsFailed: true);
     }
   }
 
@@ -381,7 +398,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     _ref?.invalidate(planProgressProvider);
   }
 
-  Future<void> createRoadmap({
+  /// Creates a roadmap and reports the outcome to the caller.
+  ///
+  /// Returns the service's [Result] so the caller can tell a created roadmap
+  /// from a failed one; the notifier state is still updated for the planner UI.
+  Future<Result<RoadmapModel?>> createRoadmap({
     required String goal,
     required int days,
     required AppLocalizations l10n,
@@ -401,9 +422,11 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
       } else if (roadmapResult.isFailure) {
         state = state.copyWith(error: l10n.failedToCreateRoadmap);
       }
+      return roadmapResult;
     } catch (e) {
       _logger.w('Failed to create roadmap', e);
       state = state.copyWith(error: l10n.failedToCreateRoadmap);
+      return Result.failure(e.toString());
     }
   }
 
@@ -478,7 +501,12 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     try {
       final successResult = await _service.acceptPendingAction(actionId);
       await loadPendingActions();
-      if (successResult.data ?? false) {
+      if (successResult.isFailure) {
+        // Surface why the confirmation was refused (e.g. the active plan
+        // changed since the proposal) instead of a generic failure.
+        state = state.copyWith(
+            error: successResult.error ?? l10n.failedToExecuteAction);
+      } else if (successResult.data ?? false) {
         state = state.copyWith(successMessage: l10n.actionAccepted);
       } else {
         state = state.copyWith(error: l10n.failedToExecuteAction);
@@ -566,6 +594,16 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
         startTime: scheduledTime,
         durationMinutes: durationMinutes,
       );
+      if (hasConflictResult.isFailure) {
+        // Fail closed (#2033/#2048): an unreadable schedule is not a free
+        // slot — refuse to book and surface an error.
+        _logger.w(
+          'Failed to check scheduling conflict before booking',
+          hasConflictResult.error,
+        );
+        state = state.copyWith(error: l10n.failedToScheduleLesson);
+        return false;
+      }
       if (hasConflictResult.data ?? false) {
         state = state.copyWith(error: l10n.timeConflict);
         return false;
@@ -631,7 +669,12 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
 
   Future<void> redistributeWorkload(int missedMinutes, AppLocalizations l10n, {String strategy = 'days:3'}) async {
     try {
-      await _service.planService.redistributeMissedWorkloadForStudent(_service.studentId, missedMinutes, strategy: strategy);
+      final result = await _service.planService.redistributeMissedWorkloadForStudent(_service.studentId, missedMinutes, strategy: strategy);
+      if (result.isFailure) {
+        _logger.w('Failed to redistribute workload', result.error);
+        state = state.copyWith(error: l10n.failedToRedistributeWorkload);
+        return;
+      }
       await loadExistingPlan();
       state = state.copyWith(
         successMessage: l10n.missedWorkloadRedistributed,

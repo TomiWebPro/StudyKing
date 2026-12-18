@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
@@ -191,7 +192,7 @@ class AgentFactory {
       // enqueued by TutorService.endLesson() survives process termination.
       // Mirrors ingestion_providers.dart (init() before startIdleMonitoring).
       // init() is fire-and-forget and non-throwing (see IdleExecutor.init).
-      executor.init();
+      unawaited(executor.init());
       executor.startIdleMonitoring();
     }
 

@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive/hive.dart';
 import 'package:http/http.dart' as http;
-import 'dart:io' show Directory, InternetAddress;
+import 'dart:io' show Directory, InternetAddress, HttpClient, HttpOverrides;
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
@@ -18,11 +18,19 @@ import 'package:studyking/features/ingestion/services/web_scraper.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/features/ingestion/providers/ingestion_providers.dart';
+import 'package:studyking/features/lessons/data/models/lesson_model.dart';
+import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
+import 'package:studyking/features/lessons/providers/lesson_providers.dart'
+    show slideDeckGeneratorProvider;
+import 'package:studyking/features/lessons/services/slide_deck_generator.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/services/llm/model_router.dart' show TaskModelConfig;
 import 'package:studyking/core/providers/app_providers.dart' show selectedModelProvider;
 import 'package:studyking/core/providers/shared_providers.dart' show initSettingsRepository;
 import 'package:studyking/core/constants/app_config.dart';
+import 'package:studyking/core/constants/app_api_config.dart';
+import 'package:studyking/core/constants/app_build_config.dart';
+import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
@@ -147,6 +155,38 @@ class _ModelCapturingLlmService extends LlmService {
   }
 }
 
+/// SlideDeckGenerator fake recording invocations (#2741), injected via
+/// `slideDeckGeneratorProvider` to prove `contentPipelineProvider`
+/// forwards it into the pipeline.
+class _FakeSlideDeckGenerator extends SlideDeckGenerator {
+  int calls = 0;
+
+  _FakeSlideDeckGenerator()
+      : super(
+          llmService: LlmService(
+            config: const LlmConfiguration(
+              provider: LlmProvider.openRouter,
+              apiKey: 'test-key',
+            ),
+          ),
+          modelId: 'test-model',
+          lessonRepository: LessonRepository(),
+        );
+
+  @override
+  Future<Result<List<Lesson>>> generateSlideDeck({
+    required String subjectId,
+    required String topicId,
+    required String topicTitle,
+    required String sourceContent,
+    required String localeName,
+    SlideDeckStyle style = SlideDeckStyle.detailed,
+  }) async {
+    calls++;
+    return Result.success([]);
+  }
+}
+
 class _FakeSettingsRepository extends SettingsRepository {
   final SettingsBox _box = SettingsBox();
 
@@ -155,6 +195,22 @@ class _FakeSettingsRepository extends SettingsRepository {
 
   @override
   Future<Result<void>> updateSettings(SettingsUpdate update) async => Result.success(null);
+}
+
+/// [HttpClient] that only records [close], so a test can observe that a
+/// provider's `ref.onDispose` released the client it created. Every other
+/// member is unused and forwarded to [noSuchMethod].
+class _RecordingHttpClient implements HttpClient {
+  bool closed = false;
+
+  @override
+  void close({bool force = false}) {
+    closed = true;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      super.noSuchMethod(invocation);
 }
 
 void main() {
@@ -704,6 +760,30 @@ void main() {
         expect(all.data!.first.title, 'Pipeline Source');
       });
 
+      test(
+          'behavioral: pipeline receives the generator from '
+          'slideDeckGeneratorProvider (#2741)', () {
+        final fakeGenerator = _FakeSlideDeckGenerator();
+        final container = ProviderContainer(
+          overrides: [
+            llmServiceProvider.overrideWithValue(
+              LlmService(
+                config: const LlmConfiguration(
+                  provider: LlmProvider.openRouter,
+                  apiKey: 'test-key',
+                ),
+              ),
+            ),
+            slideDeckGeneratorProvider
+                .overrideWithValue(fakeGenerator),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final pipeline = container.read(contentPipelineProvider);
+        expect(pipeline.slideDeckGenerator, same(fakeGenerator));
+      });
+
       test('error-state: pipeline handles LLM service failure gracefully', () async {
         final failingLlm = _FailingLlmService();
         final container = ProviderContainer(
@@ -715,6 +795,87 @@ void main() {
 
         final pipeline = container.read(contentPipelineProvider);
         expect(pipeline, isA<ContentPipeline>());
+      });
+    });
+
+    group('disposal wiring', () {
+      // Each provider owns the http.Client it creates; ref.onDispose must
+      // release exactly those and leave injected/shared objects alone. The
+      // zone-level HttpOverrides makes the internally created clients
+      // observable through their close() call.
+      List<_RecordingHttpClient> runInRecordingZone(
+        void Function(List<_RecordingHttpClient> created) body,
+      ) {
+        final created = <_RecordingHttpClient>[];
+        HttpOverrides.runZoned(
+          () => body(created),
+          createHttpClient: (_) {
+            final client = _RecordingHttpClient();
+            created.add(client);
+            return client;
+          },
+        );
+        return created;
+      }
+
+      test('container dispose closes the client created by '
+          'transcriptionExtractorProvider', () {
+        // Constructed outside the recording zone so only the client created
+        // by the provider under test is observed.
+        final fakeLlm = _ModelCapturingLlmService();
+        final created = runInRecordingZone((created) {
+          final container = ProviderContainer(
+            overrides: [llmServiceProvider.overrideWithValue(fakeLlm)],
+          );
+          container.read(transcriptionExtractorProvider);
+          expect(created, hasLength(1));
+          expect(created.single.closed, isFalse);
+          container.dispose();
+        });
+
+        expect(created.single.closed, isTrue);
+      });
+
+      test('container dispose closes the clients created by '
+          'transcriptionPipelineProvider and its extractor', () {
+        final fakeLlm = _ModelCapturingLlmService();
+        final created = runInRecordingZone((created) {
+          final container = ProviderContainer(
+            overrides: [llmServiceProvider.overrideWithValue(fakeLlm)],
+          );
+          container.read(transcriptionPipelineProvider);
+          // one client for the extractor, one for the pipeline.
+          expect(created, hasLength(2));
+          expect(created.every((c) => c.closed), isFalse);
+          container.dispose();
+        });
+
+        expect(created.every((c) => c.closed), isTrue);
+      });
+
+      test('container dispose disposes the whisper engine owned by '
+          'whisperAsrEngineProvider', () {
+        AppConstants.injectForTesting(AppConfig(
+          environment: AppEnvironment.development,
+          apiConfig: ApiConfig.forEnvironment(AppEnvironment.development),
+          secrets: const ApiSecrets(
+            openRouterApiKey: 'openrouter-test-key',
+            googleApiKey: null,
+            whisperApiKey: 'whisper-test-key',
+          ),
+        ));
+        addTearDown(AppConstants.resetForTesting);
+
+        final created = runInRecordingZone((created) {
+          final container = ProviderContainer();
+          final engine = container.read(whisperAsrEngineProvider);
+          expect(engine, isA<WhisperApiAsrEngine>());
+          expect(created, hasLength(1));
+          expect(created.single.closed, isFalse);
+          container.dispose();
+        });
+
+        expect(created.single.closed, isTrue);
       });
     });
   });

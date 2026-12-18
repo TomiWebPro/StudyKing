@@ -165,17 +165,21 @@ class ThrowingQuestionRepository extends QuestionRepository {
   }
 }
 
-Question buildSourceQuestion({String id = 'q1'}) {
+Question buildSourceQuestion({
+  String id = 'q1',
+  QuestionType type = QuestionType.singleChoice,
+  List<String> options = const ['4', '5', '6', '7'],
+}) {
   return Question(
     id: id,
     text: 'What is 2 + 3?',
-    type: QuestionType.singleChoice,
+    type: type,
     difficulty: 1,
     subjectId: 'math',
     topicId: 'arithmetic',
-    options: const ['4', '5', '6', '7'],
+    options: options,
     markscheme: Markscheme(
-      questionId: 'q1',
+      questionId: id,
       correctAnswer: '5',
       explanation: '2 + 3 = 5',
     ),
@@ -303,6 +307,112 @@ void main() {
         expect(v.topicId, source.topicId);
         expect(v.markscheme, isNotNull);
       }
+    });
+
+    test('persists acceptableAnswers from the LLM payload (#2093)', () async {
+      const json = '''
+[
+  {
+    "text": "What is 4 + 3?",
+    "options": [],
+    "correctAnswer": "7",
+    "acceptableAnswers": ["seven", " 7 ", ""],
+    "explanation": "4 + 3 = 7"
+  }
+]
+''';
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(json)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result = await service.generateVariants(
+        buildSourceQuestion(type: QuestionType.typedAnswer, options: const []),
+        count: 1,
+      );
+
+      expect(result.isSuccess, isTrue);
+      // Trimmed and non-empty; the blank entry is dropped.
+      expect(result.data!.single.markscheme!.acceptableAnswers,
+          ['seven', '7']);
+    });
+
+    test('keeps steps from the LLM payload for a stepByStep variant (#2093)',
+        () async {
+      const json = '''
+[
+  {
+    "text": "Solve 3x = 12",
+    "options": [],
+    "correctAnswer": "x = 4",
+    "steps": [
+      {"stepNumber": "1", "requiredAnswer": "3x = 12", "points": 1, "description": "Write the equation"},
+      {"stepNumber": "2", "requiredAnswer": "x = 4", "points": 2}
+    ],
+    "explanation": "Divide both sides by 3"
+  }
+]
+''';
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(json)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result = await service.generateVariants(
+        buildSourceQuestion(type: QuestionType.stepByStep, options: const []),
+        count: 1,
+      );
+
+      expect(result.isSuccess, isTrue);
+      final markscheme = result.data!.single.markscheme!;
+      expect(markscheme.steps, hasLength(2));
+      expect(markscheme.steps.first.requiredAnswer, '3x = 12');
+      expect(markscheme.steps.last.points, 2);
+    });
+
+    test(
+        'skips a stepByStep variant without steps instead of persisting an '
+        'ungradable question (#2093)', () async {
+      const json = '''
+[
+  {
+    "text": "Solve 2x = 8",
+    "options": [],
+    "correctAnswer": "x = 4",
+    "steps": [],
+    "explanation": "Divide both sides by 2"
+  }
+]
+''';
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(json)],
+      );
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result = await service.generateVariants(
+        buildSourceQuestion(type: QuestionType.stepByStep, options: const []),
+        count: 1,
+      );
+
+      // Nothing persisted: an empty-steps stepByStep variant would accept any
+      // answer as correct (steps.every on an empty list is vacuously true).
+      expect(result.isFailure, isTrue);
+      expect(repo.created, isEmpty);
     });
 
     test('skips variants with empty or malformed fields, persists valid ones',

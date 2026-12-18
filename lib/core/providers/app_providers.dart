@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -113,7 +114,13 @@ final engagementSchedulerProvider = Provider<EngagementScheduler>((ref) {
 });
 
 final notificationServiceProvider = Provider<NotificationService>((ref) {
-  return NotificationService();
+  return NotificationService(
+    // #1221: the master "Enable Notifications" switch must gate every
+    // delivery path, not only the scheduler's per-channel checks. Read
+    // lazily so toggling the switch takes effect without rebuilding the
+    // service (and so construction touches no Hive box).
+    isDeliveryEnabled: () => ref.read(settingsProvider).studyRemindersEnabled,
+  );
 });
 
 final badgeRepositoryProvider = Provider<BadgeRepository>((ref) {
