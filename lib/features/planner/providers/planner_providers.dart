@@ -63,6 +63,7 @@ class PlannerState {
   final List<PendingActionModel> pendingActions;
   final List<Session> scheduledLessons;
   final List<Session> missedLessons;
+  final bool missedLessonsFailed;
   final AdherenceDeviation? adherenceDeviation;
   final int activeTab;
 
@@ -76,6 +77,7 @@ class PlannerState {
     this.pendingActions = const [],
     this.scheduledLessons = const [],
     this.missedLessons = const [],
+    this.missedLessonsFailed = false,
     this.adherenceDeviation,
     this.activeTab = 0,
   });
@@ -94,6 +96,7 @@ class PlannerState {
     List<PendingActionModel>? pendingActions,
     List<Session>? scheduledLessons,
     List<Session>? missedLessons,
+    bool? missedLessonsFailed,
     AdherenceDeviation? adherenceDeviation,
     int? activeTab,
   }) {
@@ -109,6 +112,7 @@ class PlannerState {
       pendingActions: pendingActions ?? this.pendingActions,
       scheduledLessons: scheduledLessons ?? this.scheduledLessons,
       missedLessons: missedLessons ?? this.missedLessons,
+      missedLessonsFailed: missedLessonsFailed ?? this.missedLessonsFailed,
       adherenceDeviation: adherenceDeviation ?? this.adherenceDeviation,
       activeTab: activeTab ?? this.activeTab,
     );
@@ -220,9 +224,22 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
   Future<void> loadMissedLessons() async {
     try {
       final missedResult = await _service.getMissedLessons();
-      state = state.copyWith(missedLessons: missedResult.data ?? []);
+      if (missedResult.isFailure) {
+        // #525: a read failure must not masquerade as "no missed lessons"
+        // -- the section shows an error/retry state instead of
+        // "all caught up".
+        _logger.w(
+          'Failed to load missed lessons',
+          missedResult.error,
+        );
+      }
+      state = state.copyWith(
+        missedLessons: missedResult.data ?? const [],
+        missedLessonsFailed: missedResult.isFailure,
+      );
     } catch (e) {
       _logger.w('Failed to load missed lessons', e);
+      state = state.copyWith(missedLessonsFailed: true);
     }
   }
 
@@ -537,7 +554,12 @@ class PlannerNotifier extends StateNotifier<PlannerState> {
     try {
       final successResult = await _service.acceptPendingAction(actionId);
       await loadPendingActions();
-      if (successResult.data ?? false) {
+      if (successResult.isFailure) {
+        // Surface why the confirmation was refused (e.g. the active plan
+        // changed since the proposal) instead of a generic failure.
+        state = state.copyWith(
+            error: successResult.error ?? l10n.failedToExecuteAction);
+      } else if (successResult.data ?? false) {
         state = state.copyWith(successMessage: l10n.actionAccepted);
       } else {
         state = state.copyWith(error: l10n.failedToExecuteAction);

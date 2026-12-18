@@ -7,16 +7,26 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/instrumentation_service.dart';
 import 'package:studyking/core/services/progress_export_service.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/features/dashboard/providers/dashboard_providers.dart';
 import 'package:studyking/features/settings/providers/settings_providers.dart';
+import 'package:studyking/features/settings/services/data_backup_service.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/csv_encoding.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
+import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+/// What the backup export dialog promised the user (#1597).
+///
+/// The dialog copy is driven by this choice, so the exported box set always
+/// matches what was promised: the settings box (API keys, model
+/// configuration) is left out for [excludeSensitiveData] and kept for
+/// [includeSensitiveData].
+enum BackupSensitiveDataScope { excludeSensitiveData, includeSensitiveData }
 
 class ExportSection extends ConsumerWidget {
   static final Logger _logger = const Logger('ExportSection');
@@ -135,7 +145,13 @@ class ExportSection extends ConsumerWidget {
     );
   }
 
-  Future<bool> _showExportConfirmation(BuildContext context, String title, String description, String details) async {
+  Future<bool> _showExportConfirmation(
+    BuildContext context,
+    String title,
+    String description,
+    String details,
+    String confirmLabel,
+  ) async {
     final l10n = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -170,7 +186,7 @@ class ExportSection extends ConsumerWidget {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(l10n.exportBackup),
+            child: Text(confirmLabel),
           ),
         ],
       ),
@@ -178,13 +194,43 @@ class ExportSection extends ConsumerWidget {
     return confirmed == true;
   }
 
+  /// Routes one share through [ShareHelper] and reports the outcome:
+  /// a failed platform call and a dismissed/unavailable sheet get their
+  /// message, a confirmed share shows [sharedMessage] when given.
+  Future<void> _shareExport(
+    BuildContext context,
+    AppLocalizations l10n,
+    ShareParams params, {
+    String? sharedMessage,
+  }) async {
+    final shareResult = await ShareHelper.shareWithOutcome(params);
+    if (!context.mounted) return;
+    final message = shareResult.when(
+      success: (outcome) => ShareHelper.outcomeMessage(
+        l10n,
+        outcome,
+        sharedMessage: sharedMessage,
+      ),
+      failure: (error) {
+        _logger.w('Share failed', error);
+        return l10n.exportFailed(l10n.somethingWentWrong);
+      },
+    );
+    if (message != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+    }
+  }
+
   Future<void> _exportCSV(BuildContext context, ProgressExportService exportService, String studentId) async {
     final l10n = AppLocalizations.of(context)!;
     final confirmed = await _showExportConfirmation(
       context,
       l10n.exportCsv,
-      l10n.comprehensiveReportExported,
+      l10n.exportCsvPrompt,
       l10n.exportCsvDetail,
+      l10n.exportAction,
     );
     if (!confirmed || !context.mounted) return;
     try {
@@ -198,10 +244,12 @@ class ExportSection extends ConsumerWidget {
         return;
       }
       final csv = csvResult.data!;
-      await SharePlus.instance.share(
+      await _shareExport(
+        context,
+        l10n,
         ShareParams(
           files: [
-            XFile.fromData(Uint8List.fromList(utf8.encode(csv)), name: 'studyking_full_report_${DateTime.now().millisecondsSinceEpoch}.csv', mimeType: 'text/csv'),
+            XFile.fromData(csvBytes(csv), name: 'studyking_full_report_${DateTime.now().millisecondsSinceEpoch}.csv', mimeType: 'text/csv'),
           ],
           text: l10n.comprehensiveReportExported,
         ),
@@ -220,8 +268,9 @@ class ExportSection extends ConsumerWidget {
     final confirmed = await _showExportConfirmation(
       context,
       l10n.exportPdf,
-      l10n.comprehensiveReportExported,
+      l10n.exportPdfPrompt,
       l10n.exportPdfDetail,
+      l10n.exportAction,
     );
     if (!confirmed || !context.mounted) return;
     try {
@@ -235,7 +284,9 @@ class ExportSection extends ConsumerWidget {
         return;
       }
       final pdfBytes = pdfResult.data!;
-      await SharePlus.instance.share(
+      await _shareExport(
+        context,
+        l10n,
         ShareParams(
           files: [
             XFile.fromData(Uint8List.fromList(pdfBytes), name: 'studyking_full_report_${DateTime.now().millisecondsSinceEpoch}.pdf', mimeType: 'application/pdf'),
@@ -257,8 +308,9 @@ class ExportSection extends ConsumerWidget {
     final confirmed = await _showExportConfirmation(
       context,
       l10n.labelJson,
-      l10n.comprehensiveReportExported,
+      l10n.exportJsonPrompt,
       l10n.exportJsonDetail,
+      l10n.exportAction,
     );
     if (!confirmed || !context.mounted) return;
     try {
@@ -272,7 +324,9 @@ class ExportSection extends ConsumerWidget {
         return;
       }
       final jsonStr = jsonResult.data!;
-      await SharePlus.instance.share(
+      await _shareExport(
+        context,
+        l10n,
         ShareParams(
           files: [
             XFile.fromData(Uint8List.fromList(utf8.encode(jsonStr)), name: 'studyking_full_report_${DateTime.now().millisecondsSinceEpoch}.json', mimeType: 'application/json'),
@@ -295,8 +349,9 @@ class ExportSection extends ConsumerWidget {
     final confirmed = await _showExportConfirmation(
       context,
       l10n.exportProgressCsv,
-      l10n.shareProgressReport,
+      l10n.exportProgressCsvPrompt,
       l10n.exportProgressCsvDetail,
+      l10n.exportAction,
     );
     if (!confirmed || !context.mounted) return;
     try {
@@ -310,10 +365,13 @@ class ExportSection extends ConsumerWidget {
         return;
       }
       final csv = csvResult.data!;
-      await SharePlus.instance.share(
+      if (!context.mounted) return;
+      await _shareExport(
+        context,
+        l10n,
         ShareParams(
           files: [
-            XFile.fromData(Uint8List.fromList(utf8.encode(csv)), name: 'studyking_progress_${DateTime.now().millisecondsSinceEpoch}.csv', mimeType: 'text/csv'),
+            XFile.fromData(csvBytes(csv), name: 'studyking_progress_${DateTime.now().millisecondsSinceEpoch}.csv', mimeType: 'text/csv'),
           ],
           text: l10n.shareProgressReport,
         ),
@@ -330,86 +388,135 @@ class ExportSection extends ConsumerWidget {
   Future<void> _exportBackupDirect(BuildContext context, WidgetRef ref) async {
     final l10n = AppLocalizations.of(context)!;
 
-    // Show sensitive data dialog before backup
+    // Ask what the backup should contain before collecting any box data.
+    // The copy follows the selection so it never promises exclusion while
+    // the chosen action would include the settings box (#1597).
     if (!context.mounted) return;
-    final includeSensitive = await showDialog<bool>(
+    final scope = await showDialog<BackupSensitiveDataScope>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.exportBackup),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(l10n.backupContainsSensitiveData),
-            const SizedBox(height: 8),
-            Text(
-              l10n.sensitiveDataWillBeExcluded,
-              style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Theme.of(ctx).colorScheme.errorContainer.withValues(alpha: 0.3),
-                borderRadius: BorderRadius.circular(AppRadius.sm),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.warning_amber_rounded, size: AppIconSize.inline, color: Theme.of(ctx).colorScheme.error),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          l10n.sensitiveDataWillBeExcluded,
-                          style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                            color: Theme.of(ctx).colorScheme.error,
+      builder: (ctx) {
+        var excludeSensitive = true;
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: Text(l10n.exportBackup),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(l10n.backupContainsSensitiveData),
+                CheckboxListTile(
+                  value: excludeSensitive,
+                  onChanged: (value) => setDialogState(
+                    () => excludeSensitive = value ?? true,
+                  ),
+                  title: Text(l10n.excludeSensitiveData),
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                ),
+                if (excludeSensitive)
+                  Text(
+                    l10n.sensitiveDataWillBeExcluded,
+                    style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                    ),
+                  )
+                else
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Theme.of(ctx)
+                          .colorScheme
+                          .errorContainer
+                          .withValues(alpha: 0.3),
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.warning_amber_rounded,
+                          size: AppIconSize.inline,
+                          color: Theme.of(ctx).colorScheme.error,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            l10n.apiKeyPlaintextWarning,
+                            style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                              color: Theme.of(ctx).colorScheme.error,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    l10n.apiKeyPlaintextWarning,
-                    style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(ctx).colorScheme.error,
+                      ],
                     ),
                   ),
-                ],
-              ),
+              ],
             ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, null),
-            child: Text(l10n.cancel),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(
+                  ctx,
+                  excludeSensitive
+                      ? BackupSensitiveDataScope.excludeSensitiveData
+                      : BackupSensitiveDataScope.includeSensitiveData,
+                ),
+                child: Text(l10n.exportBackup),
+              ),
+            ],
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(l10n.excludeSensitiveData),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(l10n.exportBackup),
-          ),
-        ],
-      ),
+        );
+      },
     );
 
-    if (includeSensitive == null || !context.mounted) return;
+    if (scope == null || !context.mounted) return;
 
     try {
       final backupService = ref.read(dataBackupServiceProvider);
-      var boxData = backupService.collectAllBoxData();
+      final snapshot = backupService.collectAllBoxData();
+      if (snapshot.isFailure) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.backupExportFailedWithError(snapshot.error!)),
+            ),
+          );
+        }
+        return;
+      }
+      final boxData = snapshot.data!.boxData;
 
-      // Exclude sensitive data if user chose so
-      if (includeSensitive == true) {
-        boxData.remove(HiveBoxNames.settings);
+      // Exclude sensitive data if the user chose so: strip only credential
+      // material, keeping the rest of the settings preferences (#2077).
+      if (scope == BackupSensitiveDataScope.excludeSensitiveData) {
+        DataBackupService.stripSensitiveSettings(boxData);
+      }
+
+      // Warn before sharing an incomplete backup instead of proceeding
+      // silently (#2210).
+      final skippedBoxes = snapshot.data!.skippedBoxes;
+      if (skippedBoxes.isNotEmpty) {
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(l10n.exportBackup),
+            content: Text(l10n.backupPartialWarning(skippedBoxes.join(', '))),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.exportBackup),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true || !context.mounted) return;
       }
 
       final result = await backupService.exportAllData(boxData: boxData);
@@ -428,7 +535,7 @@ class ExportSection extends ConsumerWidget {
         // failed share keeps the file so the user can retry (#921).
         final shareResult = await backupService.shareBackupFileAndCleanup(
           filePath: filePath,
-          share: () => SharePlus.instance.share(
+          share: () => ShareHelper.shareWithOutcome(
             ShareParams(
               files: [XFile(filePath)],
               text: '$shareText — ${DateTime.now().toIso8601String().substring(0, 10)} — $sizeStr',
@@ -447,9 +554,19 @@ class ExportSection extends ConsumerWidget {
             );
           }
         } else if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.backupExported)),
+          // Only a confirmed share is a completed backup; a dismissed sheet
+          // or a platform that cannot report the outcome must not claim the
+          // backup was exported (#1334).
+          final message = ShareHelper.outcomeMessage(
+            l10n,
+            shareResult.data!,
+            sharedMessage: l10n.backupExported,
           );
+          if (message != null) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(message)),
+            );
+          }
         }
       }
     } catch (e) {
@@ -468,8 +585,9 @@ class ExportSection extends ConsumerWidget {
     final confirmed = await _showExportConfirmation(
       context,
       l10n.instrumentation,
-      l10n.shareInstrumentationData,
+      l10n.exportInstrumentationPrompt,
       l10n.exportInstrumentationDetail,
+      l10n.exportAction,
     );
     if (!confirmed || !context.mounted) return;
     try {
@@ -485,7 +603,9 @@ class ExportSection extends ConsumerWidget {
       final data = result.data!;
       final jsonString = formatInstrumentation(data, l10n);
       if (!context.mounted) return;
-      await SharePlus.instance.share(
+      await _shareExport(
+        context,
+        l10n,
         ShareParams(
           files: [
             XFile.fromData(Uint8List.fromList(utf8.encode(jsonString)), name: 'studyking_instrumentation_${DateTime.now().millisecondsSinceEpoch}.json', mimeType: 'application/json'),

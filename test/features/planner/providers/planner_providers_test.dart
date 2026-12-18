@@ -490,6 +490,7 @@ class _FakeErrorPlannerService extends PlannerService {
   final bool throwOnRedistribute;
   final bool throwOnAdjustPace;
   final bool throwOnUpdateSyllabusGoalHours;
+  final String? acceptPendingActionFailure;
 
   _FakeErrorPlannerService({
     required PlanRepository super.planRepo,
@@ -509,6 +510,7 @@ class _FakeErrorPlannerService extends PlannerService {
     this.throwOnRedistribute = false,
     this.throwOnAdjustPace = false,
     this.throwOnUpdateSyllabusGoalHours = false,
+    this.acceptPendingActionFailure,
   });
 
   @override
@@ -532,6 +534,8 @@ class _FakeErrorPlannerService extends PlannerService {
   @override
   Future<Result<bool>> acceptPendingAction(String actionId) async {
     if (throwOnAcceptPendingAction) throw Exception('accept error');
+    final failure = acceptPendingActionFailure;
+    if (failure != null) return Result.failure(failure);
     return super.acceptPendingAction(actionId);
   }
 
@@ -634,6 +638,7 @@ _FakeErrorPlannerService _createErrorService({
   bool throwOnRedistribute = false,
   bool throwOnAdjustPace = false,
   bool throwOnUpdateSyllabusGoalHours = false,
+  String? acceptPendingActionFailure,
 }) {
   return _FakeErrorPlannerService(
     planRepo: planRepo ?? _FakePlanRepository(),
@@ -654,6 +659,7 @@ _FakeErrorPlannerService _createErrorService({
     throwOnRedistribute: throwOnRedistribute,
     throwOnAdjustPace: throwOnAdjustPace,
     throwOnUpdateSyllabusGoalHours: throwOnUpdateSyllabusGoalHours,
+    acceptPendingActionFailure: acceptPendingActionFailure,
   );
 }
 
@@ -1068,6 +1074,13 @@ void main() {
 
       test('creates roadmap with subject id', () async {
         final l10n = AppLocalizationsEn();
+        topicRepo.addTopic(Topic(
+          id: 'topic-physics-1',
+          subjectId: 'sub_physics',
+          title: 'Kinematics',
+          description: 'Motion',
+          syllabusText: 'IB Physics topic',
+        ));
 
         await notifier.createRoadmap(
           goal: 'Learn Physics',
@@ -1077,6 +1090,22 @@ void main() {
         );
 
         expect(notifier.currentState.roadmaps.first.subjectId, 'sub_physics');
+      });
+
+      test('returns failure and sets error when syllabus resolution fails',
+          () async {
+        // Subject without any topics: the roadmap would have topic-less
+        // milestones, so creation must fail instead (#1262).
+        final result = await notifier.createRoadmap(
+          goal: 'Learn Physics',
+          days: 14,
+          l10n: AppLocalizationsEn(),
+          subjectId: 'sub_without_topics',
+        );
+
+        expect(result.isFailure, isTrue);
+        expect(notifier.currentState.error, 'Failed to create roadmap');
+        expect(notifier.currentState.roadmaps, isEmpty);
       });
 
       test('sets error when service throws', () async {
@@ -1438,6 +1467,35 @@ void main() {
         expect(notifier.currentState.error, 'Failed to execute action — missing parameters');
         expect(notifier.currentState.successMessage, isNull);
       });
+
+      test('acceptPendingAction surfaces the refusal message', () async {
+        // e.g. #2781: the active plan changed since the proposal, so the
+        // service refuses with a localized explanation instead of a generic
+        // failure.
+        const refusal = 'The active plan changed since this proposal.';
+        final fakeService = _createErrorService(
+          planRepo: planRepo,
+          masteryRepo: masteryRepo,
+          topicRepo: topicRepo,
+          roadmapRepo: roadmapRepo,
+          sessionRepo: sessionRepo,
+          pendingActionRepo: pendingActionRepo,
+          planOrchestrator: planOrchestrator,
+          acceptPendingActionFailure: refusal,
+        );
+        final refusingNotifier = PlannerNotifier(fakeService);
+        pendingActionRepo.addAction(PendingActionModel(
+          id: 'action-stale',
+          studentId: 'test-student',
+          actionType: 'createPlan',
+          status: 'pending',
+        ));
+
+        await refusingNotifier.acceptPendingAction('action-stale', l10n);
+
+        expect(refusingNotifier.currentState.error, refusal);
+        expect(refusingNotifier.currentState.successMessage, isNull);
+      });
     });
 
     group('regenerateFromAdherence', () {
@@ -1634,6 +1692,37 @@ void main() {
         await notifier.loadScheduledLessons();
 
         expect(notifier.currentState.scheduledLessons, isEmpty);
+      });
+    });
+
+    group('loadMissedLessons', () {
+      test('flags a failed read instead of an empty caught-up state',
+          () async {
+        // #525: the UI reads missedLessonsFailed to decide between
+        // "all caught up" and an error/retry state.
+        sessionRepo.returnFailureOnGetAll = true;
+
+        await notifier.loadMissedLessons();
+
+        expect(notifier.currentState.missedLessons, isEmpty);
+        expect(notifier.currentState.missedLessonsFailed, isTrue);
+      });
+
+      test('clears the failure flag on a successful read', () async {
+        notifier.currentState =
+            notifier.currentState.copyWith(missedLessonsFailed: true);
+
+        await notifier.loadMissedLessons();
+
+        expect(notifier.currentState.missedLessonsFailed, isFalse);
+      });
+
+      test('handles exception gracefully', () async {
+        sessionRepo.setThrowOnGetSessions();
+
+        await notifier.loadMissedLessons();
+
+        expect(notifier.currentState.missedLessonsFailed, isTrue);
       });
     });
 

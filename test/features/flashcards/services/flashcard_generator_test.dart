@@ -399,6 +399,47 @@ void main() {
       }
     });
 
+    test('truncates an over-limit LLM response to maxCards and logs it', () async {
+      final records = <String>[];
+      final originalPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) => records.add(message ?? '');
+
+      final List<Flashcard> saved;
+      final Result<List<Flashcard>> result;
+      try {
+        final cards = List.generate(
+          5,
+          (i) => '{"front": "Q$i", "back": "A$i"}',
+        ).join(',');
+        final llm = _FakeLlmService(responseJson: '[$cards]');
+        final generator = FlashcardGenerator(
+          llmService: llm,
+          flashcardRepository: repo,
+        );
+
+        result = await generator.generateFlashcards(
+          content: 'Content.',
+          sourceId: 'src_1',
+          topicId: 'topic_1',
+          subjectId: 'sub_1',
+          modelId: 'test-model',
+          maxCards: 2,
+        );
+        saved = (await repo.getAll()).data!;
+      } finally {
+        debugPrint = originalPrint;
+      }
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data?.length, 2, reason: 'the cap is a contract, not a prompt hint');
+      expect(saved.length, 2, reason: 'exactly maxCards cards may be persisted');
+      expect(
+        records.any((r) => r.contains('truncating')),
+        isTrue,
+        reason: 'expected truncation to be logged',
+      );
+    });
+
     test('returns failure when every card save fails (no unsaved cards reported)',
         () async {
       final flashcardsJson = '''[

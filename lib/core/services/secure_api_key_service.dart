@@ -44,8 +44,13 @@ class SecureApiKeyService {
 
   Future<Result<void>> saveForService(String service, String key) =>
       Result.capture(() async {
-        if (service != 'default') await _write('$_prefix$service', key);
-        await _write(_primary, key);
+        // Each service owns its own slot: saving a per-service credential
+        // (e.g. Jev) must never overwrite the active primary key.
+        if (service == 'default') {
+          await _write(_primary, key);
+        } else {
+          await _write('$_prefix$service', key);
+        }
       }, context: 'saveForService');
 
   Future<Result<String?>> getForService(String service) => Result.capture(
