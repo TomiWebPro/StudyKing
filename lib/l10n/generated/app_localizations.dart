@@ -7473,13 +7473,13 @@ abstract class AppLocalizations {
   /// System prompt for content classification
   ///
   /// In en, this message translates to:
-  /// **'You are a content classifier. Respond only with the topic name.'**
+  /// **'You are a content classifier. Answer only with the JSON choice object requested by the user.'**
   String get classifySystemPrompt;
 
   /// User prompt for content classification
   ///
   /// In en, this message translates to:
-  /// **'Classify the following content into one of these topics: {topics}.\n\nContent:\n{content}\n\nReturn only the single most relevant topic name from the list. Do not explain. Do not add extra text.'**
+  /// **'Classify the following content into one of these topics:\n{topics}\n\nContent:\n{content}\n\nAnswer with one JSON object: type must be \"choice\", choice must be one of the keys above or \"unsure\", confidence a number from 0 to 1, probabilities an object containing every key mapped to a number from 0 to 1 that sums to 1. Use the keys, never the topic titles. Choose \"unsure\" if no topic clearly matches. Do not explain.'**
   String classifyUserPrompt(String topics, String content);
 
   /// System prompt for content summarization
@@ -9947,6 +9947,12 @@ abstract class AppLocalizations {
   /// **'Share'**
   String get share;
 
+  /// Snackbar shown when sharing the practice results fails
+  ///
+  /// In en, this message translates to:
+  /// **'Could not share the results.'**
+  String get shareFailed;
+
   /// Share text for backup file
   ///
   /// In en, this message translates to:
@@ -10022,7 +10028,7 @@ abstract class AppLocalizations {
   /// Prompt for generating lesson blocks from LLM
   ///
   /// In en, this message translates to:
-  /// **'Generate a structured lesson plan for the topic: \"{topicTitle}\". Include slides (key concepts), examples, exercises, and a summary. Respond in {localeName}. Format your response as a JSON array of blocks, each with \"type\" (slide, text, example, exercise, quiz, summary) and \"content\" fields.'**
+  /// **'Generate a structured lesson plan for the topic: \"{topicTitle}\". Include slides (key concepts), examples, exercises, and a summary. Respond in {localeName}. Format your response as a JSON array of blocks, each with \"type\" (slide, text, example, exercise, quiz, summary) and \"content\" fields. For quiz blocks also include \"answerKey\" (the correct answer, \"||\" between alternatives) and \"options\" (a JSON array of choice labels; omit it or use an empty array for open-ended questions).'**
   String lessonBuildPrompt(String topicTitle, String localeName);
 
   /// Prompt for generating lesson from source material
@@ -10106,6 +10112,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Incorrect answer'**
   String get incorrectAnswer;
+
+  /// Feedback shown when a quiz has no answer key and the answer is kept for manual review instead of being graded
+  ///
+  /// In en, this message translates to:
+  /// **'Answer submitted for review'**
+  String get answerSubmittedForReview;
 
   /// Accessible label for shimmer loading state
   ///
@@ -10448,6 +10460,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Backup API Key'**
   String get backupApiKey;
+
+  /// No description provided for @jevTopicClassification.
+  ///
+  /// In en, this message translates to:
+  /// **'Document preparation with Jev'**
+  String get jevTopicClassification;
+
+  /// No description provided for @jevApiKey.
+  ///
+  /// In en, this message translates to:
+  /// **'TypeSafe API key (optional)'**
+  String get jevApiKey;
+
+  /// No description provided for @jevApiKeyDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Adding a key sends extracted text and topic names to TypeSafe to classify topics, identify boilerplate and check section breaks in mentor imports. Your LLM handles uncertain cases and errors. Clear the key to disable Jev.'**
+  String get jevApiKeyDescription;
 
   /// Description text for backup API key
   ///

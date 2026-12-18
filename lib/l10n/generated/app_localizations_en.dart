@@ -4540,11 +4540,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get classifySystemPrompt =>
-      'You are a content classifier. Respond only with the topic name.';
+      'You are a content classifier. Answer only with the JSON choice object requested by the user.';
 
   @override
   String classifyUserPrompt(String topics, String content) {
-    return 'Classify the following content into one of these topics: $topics.\n\nContent:\n$content\n\nReturn only the single most relevant topic name from the list. Do not explain. Do not add extra text.';
+    return 'Classify the following content into one of these topics:\n$topics\n\nContent:\n$content\n\nAnswer with one JSON object: type must be \"choice\", choice must be one of the keys above or \"unsure\", confidence a number from 0 to 1, probabilities an object containing every key mapped to a number from 0 to 1 that sums to 1. Use the keys, never the topic titles. Choose \"unsure\" if no topic clearly matches. Do not explain.';
   }
 
   @override
@@ -6125,6 +6125,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get share => 'Share';
 
   @override
+  String get shareFailed => 'Could not share the results.';
+
+  @override
   String backupShareText(String date) {
     return 'StudyKing Backup — $date';
   }
@@ -6166,7 +6169,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String lessonBuildPrompt(String topicTitle, String localeName) {
-    return 'Generate a structured lesson plan for the topic: \"$topicTitle\". Include slides (key concepts), examples, exercises, and a summary. Respond in $localeName. Format your response as a JSON array of blocks, each with \"type\" (slide, text, example, exercise, quiz, summary) and \"content\" fields.';
+    return 'Generate a structured lesson plan for the topic: \"$topicTitle\". Include slides (key concepts), examples, exercises, and a summary. Respond in $localeName. Format your response as a JSON array of blocks, each with \"type\" (slide, text, example, exercise, quiz, summary) and \"content\" fields. For quiz blocks also include \"answerKey\" (the correct answer, \"||\" between alternatives) and \"options\" (a JSON array of choice labels; omit it or use an empty array for open-ended questions).';
   }
 
   @override
@@ -6253,6 +6256,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get incorrectAnswer => 'Incorrect answer';
+
+  @override
+  String get answerSubmittedForReview => 'Answer submitted for review';
 
   @override
   String get loadingWithEllipsis => 'Loading...';
@@ -6447,6 +6453,16 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get backupApiKey => 'Backup API Key';
+
+  @override
+  String get jevTopicClassification => 'Document preparation with Jev';
+
+  @override
+  String get jevApiKey => 'TypeSafe API key (optional)';
+
+  @override
+  String get jevApiKeyDescription =>
+      'Adding a key sends extracted text and topic names to TypeSafe to classify topics, identify boilerplate and check section breaks in mentor imports. Your LLM handles uncertain cases and errors. Clear the key to disable Jev.';
 
   @override
   String get backupApiKeyDescription => 'API key for the backup provider';

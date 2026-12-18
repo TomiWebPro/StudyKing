@@ -5919,11 +5919,11 @@
   "@evaluatorSystemPrompt": {
     "description": "System prompt for exercise evaluator"
   },
-  "classifySystemPrompt": "Usted es un clasificador de contenido. Responda solo con el nombre del tema.",
+  "classifySystemPrompt": "Usted es un clasificador de contenido. Responda solo con el objeto JSON de elección que pide el usuario.",
   "@classifySystemPrompt": {
     "description": "System prompt for content classification"
   },
-  "classifyUserPrompt": "Clasifique el siguiente contenido en uno de estos temas: {topics}.\n\nContenido:\n{content}\n\nDevuelva solo el nombre del tema más relevante de la lista. No explique. No añada texto adicional.",
+  "classifyUserPrompt": "Clasifique el siguiente contenido en uno de estos temas:\n{topics}\n\nContenido:\n{content}\n\nResponda con un solo objeto JSON: type debe ser \"choice\", choice debe ser una de las claves anteriores o \"unsure\", confidence un número de 0 a 1, y probabilities un objeto que contenga todas las claves asociadas a un número de 0 a 1 que sume 1. Use las claves, nunca los títulos de los temas. Elija \"unsure\" si ningún tema coincide claramente. No explique.",
   "@classifyUserPrompt": {
     "description": "User prompt for content classification",
     "placeholders": {
@@ -7974,6 +7974,10 @@
     "@share": {
       "description": "SnackBarAction label for sharing backup"
     },
+    "shareFailed": "No se pudieron compartir los resultados.",
+    "@shareFailed": {
+      "description": "Snackbar shown when sharing the practice results fails"
+    },
     "backupShareText": "Copia de seguridad de StudyKing — {date}",
     "@backupShareText": {
       "description": "Share text for backup file",
@@ -8028,7 +8032,7 @@
         "localeName": { "type": "String" }
       }
     },
-    "lessonBuildPrompt": "Genera un plan de lección estructurado para el tema: \"{topicTitle}\". Incluye diapositivas (conceptos clave), ejemplos, ejercicios y un resumen. Responde en {localeName}. Formatea tu respuesta como un arreglo JSON de bloques, cada uno con campos \"type\" (slide, text, example, exercise, quiz, summary) y \"content\".",
+    "lessonBuildPrompt": "Genera un plan de lección estructurado para el tema: \"{topicTitle}\". Incluye diapositivas (conceptos clave), ejemplos, ejercicios y un resumen. Responde en {localeName}. Formatea tu respuesta como un arreglo JSON de bloques, cada uno con campos \"type\" (slide, text, example, exercise, quiz, summary) y \"content\". Para los bloques de quiz incluye también \"answerKey\" (la respuesta correcta; usa \"||\" entre alternativas) y \"options\" (un arreglo JSON de etiquetas de opción; omítelo o usa un arreglo vacío para preguntas abiertas).",
     "@lessonBuildPrompt": {
       "description": "Prompt for generating lesson blocks from LLM",
       "placeholders": {
@@ -8107,6 +8111,10 @@
     "incorrectAnswer": "Respuesta incorrecta",
     "@incorrectAnswer": {
       "description": "Feedback shown when quiz answer is incorrect"
+    },
+    "answerSubmittedForReview": "Respuesta enviada para revisión",
+    "@answerSubmittedForReview": {
+      "description": "Feedback shown when a quiz has no answer key and the answer is kept for manual review instead of being graded"
     },
     "loadingWithEllipsis": "Cargando...",
     "@loadingWithEllipsis": {
@@ -8369,6 +8377,9 @@
     "@backupApiKey": {
       "description": "Label for backup API key field"
     },
+    "jevTopicClassification": "Preparación de documentos con Jev",
+    "jevApiKey": "Clave de API de TypeSafe (opcional)",
+    "jevApiKeyDescription": "Al añadir una clave, se envían el texto extraído y los nombres de los temas a TypeSafe para clasificar temas, detectar texto de relleno y verificar las secciones de los documentos importados por el mentor. Su modelo de lenguaje se encarga de los casos dudosos y los errores. Borre la clave para desactivar Jev.",
     "backupApiKeyDescription": "Clave API para el proveedor de respaldo",
     "@backupApiKeyDescription": {
       "description": "Description text for backup API key"

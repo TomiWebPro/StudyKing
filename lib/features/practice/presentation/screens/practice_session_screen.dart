@@ -1150,6 +1150,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         child: PracticeResultsScreen(
           totalQuestions: _questions.length,
           correctAnswers: _correctAnswers,
+          answeredQuestions: _answerRecords.length,
           onPracticeAgain: _restartSession,
           topicBreakdown: _computeTopicBreakdown(),
           reviewQuestions: _buildReviewData(),
@@ -1354,6 +1355,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   /// stuck on. (issues/open/practice-ask-tutor-help-missing.md)
   void _askTutorForHelp() {
     if (_questions.isEmpty || _currentIndex >= _questions.length) return;
+    // The practice route stays mounted underneath the pushed tutor route, so
+    // an in-flight voice capture (and its 15s timeout) would survive the push
+    // and later overwrite the current answer. Every other navigation action
+    // cancels capture; this one must too (#2514).
+    _cancelVoiceCapture();
     final question = _questions[_currentIndex];
     final topicTitle =
         (question.topic != null && question.topic!.isNotEmpty)

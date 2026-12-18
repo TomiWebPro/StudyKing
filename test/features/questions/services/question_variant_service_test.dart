@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -107,6 +109,29 @@ class FailingSourceSaveRepository extends FakeQuestionRepository {
   Future<Result<void>> save(String key, Question item) async {
     return Result.failure('Source save failed');
   }
+}
+
+/// Hand-written fake of [QuestionRepository] whose reads fail with a
+/// [Result.failure] (e.g. Hive box error), used to verify a variant read
+/// failure is surfaced instead of masked as success-with-original (#2771).
+class FailingGetRepository extends FakeQuestionRepository {
+  @override
+  Future<Result<Question?>> get(String key) async {
+    return Result.failure('Variant read failed: $key');
+  }
+}
+
+/// Deterministic [Random] that always picks the last index, so retry
+/// selection from a cross-linked variant resolves to its last sibling.
+class _LastRandom implements Random {
+  @override
+  int nextInt(int max) => max - 1;
+
+  @override
+  double nextDouble() => 0.0;
+
+  @override
+  bool nextBool() => false;
 }
 
 /// Hand-written fake of [QuestionRepository] whose storage methods throw,
@@ -701,7 +726,77 @@ void main() {
           await service.generateVariants(buildSourceQuestion(), count: 2);
 
       expect(result.isSuccess, isTrue);
-      expect(repo.savedSourceIds.length, 1);
+      // The source itself is saved exactly once; sibling cross-link
+      // rewrites of earlier variants (#2767) save under their own ids.
+      expect(
+        repo.savedSourceIds.where((id) => id == 'q1').length,
+        1,
+      );
+    });
+
+    test(
+        'generated variants are cross-linked to later siblings (#2767)',
+        () async {
+      const threeVariantJson = '''
+[
+  {
+    "text": "What is 3 + 4?",
+    "options": ["6", "7", "8", "9"],
+    "correctAnswer": "7",
+    "explanation": "3 + 4 = 7"
+  },
+  {
+    "text": "What is 5 + 1?",
+    "options": ["5", "6", "7", "8"],
+    "correctAnswer": "6",
+    "explanation": "5 + 1 = 6"
+  },
+  {
+    "text": "What is 9 - 2?",
+    "options": ["6", "7", "8", "9"],
+    "correctAnswer": "7",
+    "explanation": "9 - 2 = 7"
+  }
+]
+''';
+      final repo = FakeQuestionRepository();
+      final llm = FakeLlmService(
+        queuedResponses: [Result.success(threeVariantJson)],
+      );
+      final source = buildSourceQuestion();
+      final service = QuestionVariantService(
+        questionRepo: repo,
+        llmService: llm,
+        modelId: 'model-x',
+      );
+
+      final result = await service.generateVariants(source, count: 3);
+
+      expect(result.isSuccess, isTrue);
+      final variants = result.data!;
+      expect(variants, hasLength(3));
+      final ids = variants.map((v) => v.id).toList();
+      for (final v in variants) {
+        final others = ids.where((id) => id != v.id);
+        // Returned objects and persisted records both list every sibling.
+        expect(v.variantIds, containsAll(others));
+        expect(v.variantIds, contains(source.id));
+        expect(v.variantIds, isNot(contains(v.id)));
+        expect(repo.store[v.id]!.variantIds, containsAll(others));
+        expect(repo.store[v.id]!.variantIds, contains(source.id));
+      }
+      // A retry from variant 1 can select variant 3 (last sibling).
+      final retryService = QuestionVariantService(
+        questionRepo: repo,
+        llmService: FakeLlmService(),
+        modelId: 'model-x',
+        random: _LastRandom(),
+      );
+      final retry = await retryService.selectVariantForRetry(
+        repo.store[ids[0]]!,
+      );
+      expect(retry.isSuccess, isTrue);
+      expect(retry.data!.id, ids[2]);
     });
   });
 
@@ -779,6 +874,23 @@ void main() {
 
       expect(result.isSuccess, isTrue);
       expect(result.data!.id, 'q1');
+    });
+
+    test(
+        'returns failure when the variant read fails, not the original (#2771)',
+        () async {
+      final service = QuestionVariantService(
+        questionRepo: FailingGetRepository(),
+        llmService: FakeLlmService(),
+        modelId: 'model-x',
+      );
+      final source = buildSourceQuestion().copyWith(variantIds: ['v1']);
+
+      final result = await service.selectVariantForRetry(source);
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Variant read failed'));
+      expect(result.data, isNull);
     });
   });
 

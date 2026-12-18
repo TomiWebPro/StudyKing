@@ -12,7 +12,6 @@ import 'package:pointycastle/export.dart'
     show HMac, Pbkdf2Parameters, PBKDF2KeyDerivator, SHA256Digest;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart' show ShareResult;
 import 'package:studyking/core/data/models/learning_preference_model.dart'
     show LearningPreference;
 import 'package:studyking/core/data/models/mastery_state_model.dart'
@@ -692,29 +691,27 @@ class DataBackupService {
   /// Runs [share] for the backup at [filePath] and, once the share-sheet
   /// interaction completes, deletes the (temporary) backup file so a full
   /// copy of the study database does not linger in the temp directory
-  /// (#921). The platform's [ShareResult] is mapped to a [ShareOutcome] so
-  /// callers never report a dismissed sheet as a completed backup (#1334).
-  /// When [share] throws, the file is kept so the user can retry, and the
+  /// (#921). [share] goes through the app's single share entry point, so
+  /// the platform's status is already mapped to a [ShareOutcome] and a
+  /// dismissed sheet is never reported as a completed backup (#1334).
+  /// When the share fails, the file is kept so the user can retry, and the
   /// failure is returned as a [Result] for the caller to surface.
   /// A cleanup failure after a successful share is logged, not surfaced:
   /// the user already has their backup.
   Future<Result<ShareOutcome>> shareBackupFileAndCleanup({
     required String filePath,
-    required Future<ShareResult> Function() share,
+    required Future<Result<ShareOutcome>> Function() share,
   }) async {
-    final ShareOutcome outcome;
-    try {
-      outcome = (await share()).outcome;
-    } catch (e, stackTrace) {
+    final shareResult = await share();
+    if (shareResult.isFailure) {
       _logger.w(
         'Could not share backup file; keeping it for retry',
-        e,
-        stackTrace,
+        shareResult.error,
       );
-      return Result.failure('Could not share backup: $e');
+      return shareResult;
     }
     await _deleteBackupFile(filePath);
-    return Result.success(outcome);
+    return shareResult;
   }
 
   Future<void> _deleteBackupFile(String filePath) async {

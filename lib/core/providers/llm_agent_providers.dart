@@ -420,6 +420,7 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     // Now the agent can call them and they stamp the correct taskTypeKey that
     // [PrepBudgetService.spendingByCategory] reads live.
     IngestPdfToKbTool(
+      jev: ref.watch(jevDocumentServiceProvider),
       llmService: llmService,
       modelId: modelId,
       taskManager: taskManager,

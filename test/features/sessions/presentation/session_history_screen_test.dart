@@ -1245,6 +1245,77 @@ void main() {
       expect(dismissed.actualDurationMs, 600000);
     });
 
+    // #2562: dismissing a never-started planned lesson must close it as
+    // missed with zero credited study time, not fabricate a completed
+    // session of planned/elapsed length.
+    testWidgets('dismissing a never-started planned lesson records no study time (#2562)', (tester) async {
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 'missed1', studentId: 'u1', subjectId: 'math',
+          startTime: DateTime.now().subtract(const Duration(days: 1)),
+          endTime: null, completed: false,
+          status: SessionStatus.planned,
+          plannedDurationMinutes: 45,
+          actualDurationMs: 0,
+          type: SessionType.tutoring,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Not completed'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Dismiss session'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Dismiss session'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Dismiss'));
+      await tester.pumpAndSettle();
+
+      final dismissed = repo.sessions.singleWhere((s) => s.id == 'missed1');
+      expect(dismissed.completed, isFalse);
+      expect(dismissed.status, SessionStatus.cancelled);
+      expect(dismissed.actualDurationMs, 0);
+      expect(dismissed.endTime, isNotNull);
+      // The row stays listed but is no longer stale, and the screen's
+      // total time (a fold of actualDurationMs) stays at zero.
+      expect(find.text('Not completed'), findsNothing);
+      expect(find.byKey(const Key('missed1')), findsOneWidget);
+      expect(find.text('0s'), findsWidgets);
+    });
+
+    // #2562: a stale session that actually started (inProgress) still
+    // closes as completed, credited min(elapsed, planned).
+    testWidgets('dismissing a stale in-progress session credits min(elapsed, planned) (#2562)', (tester) async {
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 'abandoned1', studentId: 'u1', subjectId: 'math',
+          startTime: DateTime.now().subtract(const Duration(hours: 3)),
+          endTime: null, completed: false,
+          status: SessionStatus.inProgress,
+          plannedDurationMinutes: 45,
+          actualDurationMs: 0,
+          type: SessionType.focus,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(TextButton, 'Dismiss session'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Dismiss session'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Dismiss'));
+      await tester.pumpAndSettle();
+
+      final dismissed = repo.sessions.singleWhere((s) => s.id == 'abandoned1');
+      expect(dismissed.completed, isTrue);
+      expect(dismissed.status, SessionStatus.completed);
+      expect(dismissed.actualDurationMs, const Duration(minutes: 45).inMilliseconds);
+      expect(dismissed.endTime, isNotNull);
+    });
+
     testWidgets('running 90-minute timer session is neither stale nor dismissable (#1014)', (tester) async {
       final repo = _FakeSessionRepository(seed: [
         Session(
@@ -1342,6 +1413,43 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, 'Clear'));
       await tester.pumpAndSettle();
       expect(find.byType(Dismissible), findsNWidgets(2));
+    });
+
+    testWidgets('barrier dismissal leaves active subject filter unchanged (#1755)', (tester) async {
+      final now = DateTime.now();
+      final repo = _FakeSessionRepository(seed: [
+        Session(
+          id: 's1', studentId: 'u1', subjectId: 'math',
+          startTime: now, actualDurationMs: 600000,
+          type: SessionType.manual,
+        ),
+        Session(
+          id: 's2', studentId: 'u1', subjectId: 'science',
+          startTime: now, actualDurationMs: 600000,
+          type: SessionType.manual,
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Filter by Subject'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('math'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dismissible), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, 'math'), findsOneWidget);
+
+      // Reopen and dismiss via the barrier: filter must survive.
+      await tester.tap(find.widgetWithText(OutlinedButton, 'math'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.widgetWithText(OutlinedButton, 'math'), findsOneWidget);
+      expect(find.byType(Dismissible), findsOneWidget);
     });
 
     testWidgets('shows subject name in filter button after selection', (tester) async {

@@ -11,10 +11,11 @@ import 'package:studyking/features/planner/data/repositories/plan_repository.dar
 
 PersonalLearningPlan createPlan({
   String studentId = 'student-1',
-  int planDurationDays = 7,
   String? planId,
+  int planDurationDays = 7,
+  DateTime? generatedAt,
 }) {
-  final now = DateTime(2025, 1, 15);
+  final now = generatedAt ?? DateTime(2025, 1, 15);
   return PersonalLearningPlan(
     studentId: studentId,
     planId: planId,
@@ -238,212 +239,173 @@ void main() {
       });
     });
 
-    group('re-keyed (UUID planId) plans (#2410)', () {
-      const uuidPlanId = '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d';
-
-      Future<PlanContextRepository> contextRepo() async {
-        final ctx = PlanContextRepository();
-        await ctx.init();
-        return ctx;
+    group('uuid-keyed plans (planId != studentId)', () {
+      Future<PlanContextRepository> openContextStore() async {
+        final contextRepo = PlanContextRepository();
+        final initResult = await contextRepo.init();
+        expect(initResult.isSuccess, isTrue);
+        return contextRepo;
       }
 
-      test('loadPlan(studentId) returns the active re-keyed plan', () async {
-        final plan = createPlan(planId: uuidPlanId, planDurationDays: 21);
-        await repository.savePlan(plan);
-        await (await contextRepo()).setActivePlanId('student-1', uuidPlanId);
+      test('loadPlan reads the active plan id, not the student id', () async {
+        final contextRepo = await openContextStore();
+        final scoped = PlanRepository(planContextRepo: contextRepo);
+        await scoped.init();
+        await scoped.savePlan(createPlan(
+          studentId: 'student-1',
+          planId: 'plan-old',
+          generatedAt: DateTime(2025, 1, 10),
+        ));
+        await scoped.savePlan(createPlan(
+          studentId: 'student-1',
+          planId: 'plan-new',
+          generatedAt: DateTime(2025, 1, 20),
+        ));
+        await contextRepo.setActivePlanId('student-1', 'plan-old');
 
+        final stored = await scoped.loadPlan('student-1');
+        expect(stored.isSuccess, isTrue);
+        expect(stored.data!.planId, 'plan-old');
+      });
+
+      test('loadPlan does not scan when no active id is recorded', () async {
+        await repository.savePlan(createPlan(
+          studentId: 'student-1',
+          planId: 'uuid-plan-1',
+          generatedAt: DateTime(2025, 1, 20),
+        ));
+        await repository.savePlan(createPlan(
+          studentId: 'student-1',
+          generatedAt: DateTime(2025, 1, 10),
+        ));
+
+        // Only the legacy plan id (the student id) is read: the newer
+        // uuid-keyed plan is not scanned for.
         final stored = await repository.loadPlan('student-1');
-        expect(stored.data, isNotNull);
-        expect(stored.data!.planId, uuidPlanId);
-        expect(stored.data!.planDurationDays, 21);
-      });
-
-      test('loadPlan(studentId) finds a re-keyed plan without an active pointer', () async {
-        await repository.savePlan(createPlan(planId: uuidPlanId));
-
-        final stored = await repository.loadPlan('student-1');
-        expect(stored.data?.planId, uuidPlanId);
-      });
-
-      test('active re-keyed plan wins over a stale legacy entry', () async {
-        await repository.savePlan(createPlan(planDurationDays: 7));
-        await repository.savePlan(createPlan(planId: uuidPlanId, planDurationDays: 30));
-        await (await contextRepo()).setActivePlanId('student-1', uuidPlanId);
-
-        final stored = await repository.loadPlan('student-1');
-        expect(stored.data?.planId, uuidPlanId);
-        expect(stored.data?.planDurationDays, 30);
-      });
-
-      test('hasPlan and deletePlan work for a re-keyed plan', () async {
-        await repository.savePlan(createPlan(planId: uuidPlanId));
-        expect((await repository.hasPlan('student-1')).data, isTrue);
-
-        await repository.deletePlan('student-1');
-
-        expect((await repository.loadPlan('student-1')).data, isNull);
-        expect((await repository.hasPlan('student-1')).data, isFalse);
-        expect((await repository.getAllPlans()).data, isEmpty);
-      });
-
-      test('deletePlan(studentId) does not delete other students re-keyed plans', () async {
-        await repository.savePlan(createPlan(studentId: 's1', planId: 'uuid-s1'));
-        await repository.savePlan(createPlan(studentId: 's2', planId: 'uuid-s2'));
-        await (await contextRepo()).setActivePlanId('s1', 'uuid-s1');
-
-        await repository.deletePlan('s1');
-
-        expect((await repository.loadPlan('s1')).data, isNull);
-        expect((await repository.loadPlan('s2')).data?.planId, 'uuid-s2');
-      });
-    });
-
-    group('plan resolution never guesses (#2410)', () {
-      Future<PlanContextRepository> contextRepo() async {
-        final ctx = PlanContextRepository();
-        await ctx.init();
-        return ctx;
-      }
-
-      test('loadPlan fails when the active plan pointer cannot be read', () async {
-        final repo = PlanRepository(
-          planContextRepository: _FailingPlanContextRepository(),
+        expect(stored.isSuccess, isTrue);
+        expect(stored.data!.planId, 'student-1');
+        expect(
+          (await repository.loadPlanById('uuid-plan-1')).data,
+          isNotNull,
         );
-        await repo.init();
-        await repo.savePlan(createPlan(planId: 'uuid-1'));
-
-        final result = await repo.loadPlan('student-1');
-
-        expect(result.isFailure, isTrue);
-        expect(result.error, contains('Plan context init failed'));
       });
 
-      test('loadPlan fails when reading the active plan pointer fails', () async {
-        final repo = PlanRepository(
-          planContextRepository: _FailingActiveIdPlanContextRepository(),
+      test('loadPlan returns null when the active id points at a missing plan',
+          () async {
+        final contextRepo = await openContextStore();
+        final scoped = PlanRepository(planContextRepo: contextRepo);
+        await scoped.init();
+        await scoped.savePlan(
+          createPlan(studentId: 'student-1', planId: 'uuid-plan-1'),
         );
-        await repo.init();
-        await repo.savePlan(createPlan(planId: 'uuid-1'));
+        await contextRepo.setActivePlanId('student-1', 'missing-id');
 
-        final result = await repo.loadPlan('student-1');
-
-        expect(result.isFailure, isTrue);
-        expect(result.error, contains('Reading active plan id failed'));
+        // The active id is the single key: no scan and no second key read.
+        final stored = await scoped.loadPlan('student-1');
+        expect(stored.isSuccess, isTrue);
+        expect(stored.data, isNull);
       });
 
-      test('hasPlan and deletePlan surface the pointer failure too', () async {
-        final repo = PlanRepository(
-          planContextRepository: _FailingPlanContextRepository(),
+      test('deletePlan deletes the resolved plan only', () async {
+        final contextRepo = await openContextStore();
+        final scoped = PlanRepository(planContextRepo: contextRepo);
+        await scoped.init();
+        await scoped.savePlan(
+          createPlan(studentId: 'student-1', planId: 'plan-old'),
         );
-        await repo.init();
-        await repo.savePlan(createPlan(planId: 'uuid-1'));
-
-        final has = await repo.hasPlan('student-1');
-        final deleted = await repo.deletePlan('student-1');
-
-        expect(has.isFailure, isTrue);
-        expect(deleted.isFailure, isTrue);
-        // Nothing was deleted on a failed resolution.
-        expect((await repo.getAllPlans()).data, hasLength(1));
-      });
-
-      test('deletePlan completes when clearing the active pointer fails', () async {
-        final repo = PlanRepository(
-          planContextRepository: _FailingClearPlanContextRepository(),
+        await scoped.savePlan(
+          createPlan(studentId: 'student-1', planId: 'plan-new'),
         );
-        await repo.init();
-        await repo.savePlan(createPlan(planId: 'uuid-1'));
+        await contextRepo.setActivePlanId('student-1', 'plan-old');
 
-        final deleted = await repo.deletePlan('student-1');
-
+        final deleted = await scoped.deletePlan('student-1');
         expect(deleted.isSuccess, isTrue);
-        expect((await repo.getAllPlans()).data, isEmpty);
+        expect((await scoped.loadPlanById('plan-old')).data, isNull);
+        expect((await scoped.loadPlanById('plan-new')).data, isNotNull);
       });
 
-      test('multiple matching plans without a pointer resolve to null, not the first', () async {
-        await repository.savePlan(createPlan(planId: 'uuid-a', planDurationDays: 7));
-        await repository.savePlan(createPlan(planId: 'uuid-b', planDurationDays: 14));
-
-        final result = await repository.loadPlan('student-1');
-
-        expect(result.isSuccess, isTrue);
-        expect(result.data, isNull);
-        expect((await repository.hasPlan('student-1')).data, isFalse);
-      });
-
-      test('an active pointer disambiguates multiple matching plans', () async {
-        await repository.savePlan(createPlan(planId: 'uuid-a', planDurationDays: 7));
-        await repository.savePlan(createPlan(planId: 'uuid-b', planDurationDays: 14));
-        await (await contextRepo()).setActivePlanId('student-1', 'uuid-b');
-
-        final result = await repository.loadPlan('student-1');
-
-        expect(result.isSuccess, isTrue);
-        expect(result.data?.planId, 'uuid-b');
-      });
-
-      test('a dangling active pointer falls back to the only stored plan', () async {
-        await repository.savePlan(createPlan(planId: 'uuid-real'));
-        await (await contextRepo()).setActivePlanId('student-1', 'uuid-gone');
-
-        final result = await repository.loadPlan('student-1');
-
-        expect(result.isSuccess, isTrue);
-        expect(result.data?.planId, 'uuid-real');
-      });
-    });
-
-    group('plan context maintenance (#2410)', () {
-      Future<PlanContextRepository> contextRepo() async {
-        final ctx = PlanContextRepository();
-        await ctx.init();
-        return ctx;
-      }
-
-      test('deletePlan clears the matching active pointer', () async {
-        await repository.savePlan(createPlan(planId: 'uuid-1'));
-        final ctx = await contextRepo();
-        await ctx.setActivePlanId('student-1', 'uuid-1');
-
-        await repository.deletePlan('student-1');
-
-        expect((await ctx.getActivePlanId('student-1')).data, isNull);
-      });
-
-      test('deletePlan still deletes when clearing the pointer fails', () async {
-        final repo = PlanRepository(
-          planContextRepository: _FailingClearPlanContextRepository(),
+      test('hasPlan does not scan for other plans of the student', () async {
+        final contextRepo = await openContextStore();
+        final scoped = PlanRepository(planContextRepo: contextRepo);
+        await scoped.init();
+        await scoped.savePlan(
+          createPlan(studentId: 'student-1', planId: 'plan-old'),
         );
-        await repo.init();
-        await repo.savePlan(createPlan(planId: 'uuid-1'));
-        final ctx = await contextRepo();
-        await ctx.setActivePlanId('student-1', 'uuid-1');
+        await scoped.savePlan(
+          createPlan(studentId: 'student-1', planId: 'plan-new'),
+        );
+        await contextRepo.setActivePlanId('student-1', 'plan-old');
+        await scoped.deletePlanById('plan-old');
 
-        final result = await repo.deletePlan('student-1');
-
-        expect(result.isSuccess, isTrue);
-        expect((await repo.getAllPlans()).data, isEmpty);
-        // The clear failed, so the stale pointer is still stored.
-        expect((await ctx.getActivePlanId('student-1')).data, 'uuid-1');
+        expect((await scoped.hasPlan('student-1')).data, isFalse);
+        expect(
+          (await scoped.getAllPlansForStudent('student-1')).data,
+          hasLength(1),
+        );
       });
 
-      test('loadPlanById and deletePlanById address the raw key', () async {
-        await repository.savePlan(createPlan(planId: 'uuid-1'));
+      test('savePlan round-trips mutations under the same key', () async {
+        final contextRepo = await openContextStore();
+        final scoped = PlanRepository(planContextRepo: contextRepo);
+        await scoped.init();
+        await scoped.savePlan(
+          createPlan(studentId: 'student-1', planId: 'uuid-plan-1'),
+        );
+        await contextRepo.setActivePlanId('student-1', 'uuid-plan-1');
 
-        expect((await repository.loadPlanById('uuid-1')).data?.planId, 'uuid-1');
+        final loaded = await scoped.loadPlan('student-1');
+        final updated = loaded.data!.copyWith(planDurationDays: 14);
+        await scoped.savePlan(updated);
 
-        await repository.deletePlanById('uuid-1');
-
-        expect((await repository.loadPlanById('uuid-1')).data, isNull);
+        final stored = await scoped.loadPlanById('uuid-plan-1');
+        expect(stored.data!.planDurationDays, 14);
+        expect(
+          (await scoped.getAllPlansForStudent('student-1')).data,
+          hasLength(1),
+        );
       });
 
-      test('getAllPlansForStudent scopes by student', () async {
-        await repository.savePlan(createPlan(studentId: 's1', planId: 'p1'));
-        await repository.savePlan(createPlan(studentId: 's2', planId: 'p2'));
+      test('loadPlan fails when the plan context cannot be read', () async {
+        final contextRepo = _StubPlanContextRepository(
+          getFails: true,
+          initFails: true,
+        );
+        final scoped = PlanRepository(planContextRepo: contextRepo);
+        await scoped.init();
+        await scoped.savePlan(
+          createPlan(studentId: 'student-1', planId: 'uuid-plan-1'),
+        );
 
-        final plans = await repository.getAllPlansForStudent('s1');
+        final stored = await scoped.loadPlan('student-1');
+        expect(stored.isFailure, isTrue);
+        expect(contextRepo.getCalls, 1);
+        expect(contextRepo.initCalls, 1);
+      });
 
-        expect(plans.data!.map((p) => p.planId), ['p1']);
+      test('loadPlan fails when the active-id re-read fails', () async {
+        final contextRepo = _StubPlanContextRepository(getFails: true);
+        final scoped = PlanRepository(planContextRepo: contextRepo);
+        await scoped.init();
+        await scoped.savePlan(
+          createPlan(studentId: 'student-1', planId: 'uuid-plan-1'),
+        );
+
+        final stored = await scoped.loadPlan('student-1');
+        expect(stored.isFailure, isTrue);
+        // First read fails, init succeeds, the re-read fails again.
+        expect(contextRepo.getCalls, 2);
+        expect(contextRepo.initCalls, 1);
+      });
+
+      test('loadPlan propagates a failure reading the active plan by id',
+          () async {
+        final contextRepo = _StubPlanContextRepository(activeId: 'uuid-plan-1');
+        final scoped = PlanRepository(planContextRepo: contextRepo);
+        scoped.attachBox(_ThrowingPlanBox());
+
+        final stored = await scoped.loadPlan('student-1');
+        expect(stored.isFailure, isTrue);
+        expect(stored.error, isNotNull);
       });
     });
 
@@ -479,34 +441,32 @@ class _ThrowingPlanBox implements Box<PersonalLearningPlan> {
   }
 }
 
-/// Plan-context repository whose box can never be opened, so reading the
-/// active plan id must fail instead of silently returning `null`.
-class _FailingPlanContextRepository extends PlanContextRepository {
-  @override
-  Future<Result<void>> init() async =>
-      Result.failure('plan context box unavailable');
-}
+/// Hand-written fake plan-context store driving [PlanRepository]'s single
+/// key resolution: an active id, a failing read, and a failing init.
+class _StubPlanContextRepository extends PlanContextRepository {
+  _StubPlanContextRepository({
+    this.activeId,
+    this.getFails = false,
+    this.initFails = false,
+  });
 
-/// Plan-context repository that initializes but cannot read the pointer.
-class _FailingActiveIdPlanContextRepository extends PlanContextRepository {
-  @override
-  Future<Result<void>> init() async => Result.success(null);
-
-  @override
-  Future<Result<String?>> getActivePlanId(String studentId) async =>
-      Result.failure('active plan id unreadable');
-}
-
-/// Plan-context repository that resolves the pointer but cannot clear it.
-class _FailingClearPlanContextRepository extends PlanContextRepository {
-  @override
-  Future<Result<void>> init() async => Result.success(null);
+  final String? activeId;
+  final bool getFails;
+  final bool initFails;
+  int getCalls = 0;
+  int initCalls = 0;
 
   @override
-  Future<Result<String?>> getActivePlanId(String studentId) async =>
-      Result.success('uuid-1');
+  Future<Result<String?>> getActivePlanId(String studentId) async {
+    getCalls++;
+    if (getFails) return Result.failure('context read failed');
+    return Result.success(activeId);
+  }
 
   @override
-  Future<Result<void>> clearActivePlanId(String studentId) async =>
-      Result.failure('clear failed');
+  Future<Result<void>> init() async {
+    initCalls++;
+    if (initFails) return Result.failure('context init failed');
+    return Result.success(null);
+  }
 }

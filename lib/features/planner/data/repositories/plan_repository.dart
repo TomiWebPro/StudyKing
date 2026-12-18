@@ -5,14 +5,24 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
 
+/// Persists [PersonalLearningPlan]s under a single key space.
+///
+/// The one storage key is [PersonalLearningPlan.planId]: it is a UUID for
+/// generated plans and equals the student id for rows created before the
+/// UUID re-key, because the model defines `planId = planId ?? studentId`.
+/// The student-facing helpers ([loadPlan], [deletePlan], [hasPlan]) resolve
+/// that key exactly once through [PlanContextRepository] (the active plan id
+/// recorded for the student) and then perform a single box read/delete.
+/// There is no second key space and no `box.values` scan fallback: a plan
+/// is only ever found by its plan id.
 class PlanRepository extends Repository<PersonalLearningPlan> {
   static final Logger _logger = const Logger('PlanRepository');
 
-  final PlanContextRepository _planContextRepository;
+  final PlanContextRepository _planContextRepo;
 
-  PlanRepository({PlanContextRepository? planContextRepository})
-    : _planContextRepository = planContextRepository ?? PlanContextRepository(),
-      super(boxName: HiveBoxNames.learningPlans);
+  PlanRepository({PlanContextRepository? planContextRepo})
+      : _planContextRepo = planContextRepo ?? PlanContextRepository(),
+        super(boxName: HiveBoxNames.learningPlans);
 
   Future<Result<void>> init() async {
     return Result.capture(
@@ -29,21 +39,16 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
     return create(plan);
   }
 
-  /// Resolves the plan owned by [studentId].
+  /// Loads the student-facing plan through the single key space.
   ///
-  /// Plans are stored under their `planId` (a UUID once the planner
-  /// re-keys a generated plan), so a plain `box.get(studentId)` misses
-  /// them. Resolution:
-  /// 1. the student's active plan id from [PlanContextRepository] wins;
-  ///    a failure to read it fails the whole resolution instead of
-  ///    silently degrading to a guess,
-  /// 2. otherwise the stored plans owned by the student are collected:
-  ///    exactly one resolves, none resolves to `null`, and several are
-  ///    ambiguous and also resolve to `null` (the first box entry is never
-  ///    picked).
+  /// The plan id is resolved exactly once ([_resolvePlanId]): the active plan
+  /// id recorded in [PlanContextRepository], or the legacy plan id (the
+  /// student id) when no active id is recorded. The box is then read once
+  /// with that key - never under a second key and never by scanning values.
   Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async {
-    final resolved = await _resolvePlanForStudent(studentId);
-    return resolved.map((entry) => entry?.value);
+    final idResult = await _resolvePlanId(studentId);
+    if (idResult.isFailure) return Result.failure(idResult.error);
+    return super.get(idResult.data!);
   }
 
   Future<Result<PersonalLearningPlan?>> loadPlanById(String planId) async {
@@ -51,33 +56,24 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
   }
 
   Future<Result<List<PersonalLearningPlan>>> getAllPlansForStudent(
-    String studentId,
-  ) async {
+      String studentId) async {
+    // Enumeration query (list all plans of a student), not a single-plan
+    // read: it is the only consumer of the box scan and is not used to
+    // resolve which plan is active.
     return Result.capture(
-      () async => box.values.where((p) => p.studentId == studentId).toList(),
+      () async => box.values
+          .where((p) => p.studentId == studentId)
+          .toList(),
       context: 'getAllPlansForStudent',
     );
   }
 
-  /// Deletes the plan resolved for [studentId] (see [loadPlan]), or the
-  /// plan stored under [studentId] when it is itself a plan id.
+  /// Deletes the plan the student-facing API resolves to, using the same
+  /// single key resolution as [loadPlan].
   Future<Result<void>> deletePlan(String studentId) async {
-    final resolved = await _resolvePlanForStudent(studentId);
-    if (resolved.isFailure) {
-      return Result.failure(
-        resolved.error ?? 'Unknown error',
-        errorKind: resolved.errorKind,
-      );
-    }
-    final entry = resolved.data;
-    // Nothing to delete (missing or ambiguous): never guess one of several.
-    if (entry == null) return Result.success(null);
-    final deleteResult = await Result.capture(() async {
-      await box.delete(entry.key);
-    }, context: 'deletePlan');
-    if (deleteResult.isFailure) return deleteResult;
-    await _clearActivePlanIdIfMatches(studentId, entry.key);
-    return Result.success(null);
+    final idResult = await _resolvePlanId(studentId);
+    if (idResult.isFailure) return Result.failure(idResult.error);
+    return super.delete(idResult.data!);
   }
 
   Future<Result<void>> deletePlanById(String planId) async {
@@ -85,122 +81,44 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
   }
 
   Future<Result<bool>> hasPlan(String studentId) async {
-    final resolved = await _resolvePlanForStudent(studentId);
-    return resolved.map((entry) => entry != null);
+    final planResult = await loadPlan(studentId);
+    return planResult.map((plan) => plan != null);
+  }
+
+  /// Resolves the single storage key for [studentId]'s plan exactly once.
+  ///
+  /// Returns the active plan id recorded in [PlanContextRepository] when one
+  /// is set; otherwise the legacy plan id, which is the student id by the
+  /// model invariant `planId = planId ?? studentId`. The context box is
+  /// initialized on demand because standalone users (e.g. the session
+  /// tracker) only open the plan box. A context read failure is propagated
+  /// as a failure - it is never papered over by guessing a plan.
+  Future<Result<String>> _resolvePlanId(String studentId) async {
+    var activeResult = await _planContextRepo.getActivePlanId(studentId);
+    if (activeResult.isFailure) {
+      final initResult = await _planContextRepo.init();
+      if (initResult.isFailure) {
+        _logger.w(
+          'PlanRepository: plan context unavailable, cannot resolve plan id',
+          initResult.error,
+        );
+        return Result.failure(initResult.error);
+      }
+      activeResult = await _planContextRepo.getActivePlanId(studentId);
+      if (activeResult.isFailure) {
+        _logger.w(
+          'PlanRepository: failed to read active plan id',
+          activeResult.error,
+        );
+        return Result.failure(activeResult.error);
+      }
+    }
+    final activeId = activeResult.data;
+    if (activeId != null && activeId.isNotEmpty) return Result.success(activeId);
+    return Result.success(studentId);
   }
 
   Future<Result<List<PersonalLearningPlan>>> getAllPlans() async {
     return super.getAll();
-  }
-
-  /// Finds the box entry for [studentId]'s active/legacy plan.
-  ///
-  /// Returns a failure when the box or the plan-context read fails, so an
-  /// unreadable pointer never degrades into a guess. When no active pointer
-  /// disambiguates several stored plans, the result is `null` (ambiguous)
-  /// rather than the first box entry.
-  Future<Result<MapEntry<String, PersonalLearningPlan>?>> _resolvePlanForStudent(
-    String studentId,
-  ) async {
-    final activeIdResult = await _activePlanIdFor(studentId);
-    if (activeIdResult.isFailure) {
-      return Result.failure(
-        activeIdResult.error ?? 'Unknown plan context error',
-        errorKind: activeIdResult.errorKind,
-      );
-    }
-    return Result.captureSync(
-      () => _lookupPlan(studentId, activeIdResult.data),
-      context: 'planResolution',
-    );
-  }
-
-  /// Looks [studentId]'s plan up in the learning-plans box.
-  ///
-  /// Prefers [activeId]; a stale pointer falls back to the plans owned by
-  /// the student. Returns `null` when none or several match (ambiguous).
-  MapEntry<String, PersonalLearningPlan>? _lookupPlan(
-    String studentId,
-    String? activeId,
-  ) {
-    final planBox = box;
-    final direct = planBox.get(studentId);
-
-    if (activeId != null && activeId.isNotEmpty) {
-      final active = planBox.get(activeId);
-      if (active != null && active.studentId == studentId) {
-        return MapEntry(activeId, active);
-      }
-      _logger.w(
-        'Active plan id $activeId for $studentId does not resolve to a plan '
-        'owned by that student; ignoring the stale pointer.',
-      );
-    }
-
-    final matches = <String, PersonalLearningPlan>{};
-    for (final entry in planBox.toMap().entries) {
-      final key = entry.key.toString();
-      if (entry.value.studentId == studentId) {
-        matches[key] = entry.value;
-      }
-    }
-    // Legacy plans were stored under the student id itself; keep that key
-    // reachable even when it is not part of the by-student scan.
-    if (direct != null) {
-      matches[studentId] = direct;
-    }
-
-    if (matches.length > 1) {
-      _logger.w(
-        '${matches.length} plans match $studentId and no active plan id '
-        'disambiguates them (${matches.keys.join(', ')}); refusing to guess.',
-      );
-      return null;
-    }
-    if (matches.isEmpty) return null;
-    final only = matches.entries.first;
-    return MapEntry(only.key, only.value);
-  }
-
-  /// Reads the student's active plan id.
-  ///
-  /// Returns a failure when the plan-context box cannot be initialised or
-  /// read, so an unreadable pointer surfaces as `Result.failure` rather
-  /// than silently degrading to a scan.
-  Future<Result<String?>> _activePlanIdFor(String studentId) async {
-    final initResult = await _planContextRepository.init();
-    if (initResult.isFailure) {
-      return Result.failure(
-        'Plan context init failed for $studentId: ${initResult.error}',
-      );
-    }
-    final activeResult = await _planContextRepository.getActivePlanId(
-      studentId,
-    );
-    if (activeResult.isFailure) {
-      return Result.failure(
-        'Reading active plan id failed for $studentId: ${activeResult.error}',
-      );
-    }
-    return Result.success(activeResult.data);
-  }
-
-  Future<void> _clearActivePlanIdIfMatches(
-    String studentId,
-    String deletedKey,
-  ) async {
-    final activeResult = await _planContextRepository.getActivePlanId(
-      studentId,
-    );
-    if (activeResult.isSuccess && activeResult.data == deletedKey) {
-      final clearResult = await _planContextRepository.clearActivePlanId(
-        studentId,
-      );
-      if (clearResult.isFailure) {
-        _logger.w(
-          'deletePlan: clearing active plan id failed for $studentId: ${clearResult.error}',
-        );
-      }
-    }
   }
 }

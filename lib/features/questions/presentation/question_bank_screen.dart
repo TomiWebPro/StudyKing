@@ -30,6 +30,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:studyking/core/widgets/dialog_utils.dart';
 import 'package:studyking/core/utils/question_export_utils.dart';
 import 'package:studyking/core/utils/question_import_utils.dart';
+import 'package:studyking/core/utils/share_helper.dart';
 
 class QuestionBankScreen extends ConsumerStatefulWidget {
   final String? initialQuestionId;
@@ -475,9 +476,17 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       result.data!,
       sharePositionOrigin: _sharePositionOrigin(),
     );
-    if (shareResult.isFailure && mounted) {
+    if (!mounted) return;
+    if (shareResult.isFailure) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+      );
+      return;
+    }
+    final message = ShareHelper.outcomeMessage(l10n, shareResult.data!);
+    if (message != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
       );
     }
   }

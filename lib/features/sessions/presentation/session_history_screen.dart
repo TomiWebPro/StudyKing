@@ -10,7 +10,9 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/core/utils/share_outcome.dart';
+import 'package:studyking/core/utils/study_time.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
@@ -395,11 +397,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
   /// platform cannot report what happened - neither is a success (#1334).
   void _showShareOutcome(AppLocalizations l10n, ShareOutcome outcome) {
     if (!mounted) return;
-    final message = switch (outcome) {
-      ShareOutcome.shared => null,
-      ShareOutcome.dismissed => l10n.exportCancelled,
-      ShareOutcome.unavailable => l10n.shareResultUnavailable,
-    };
+    final message = ShareHelper.outcomeMessage(l10n, outcome);
     if (message == null) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message)),
@@ -785,8 +783,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       // No planned duration recorded (legacy rows): an explicitly running
       // session gets the maximum timer length, plus the recent window,
       // before it can be considered abandoned.
-      const maxTimerDuration = Duration(minutes: 180);
-      return elapsed > maxTimerDuration + Timeouts.recentSessionWindow;
+      return elapsed > maxTimerSessionDuration + Timeouts.recentSessionWindow;
     }
     return elapsed > Timeouts.recentSessionWindow;
   }
@@ -811,25 +808,29 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       ),
     );
     if (confirmed == true && mounted) {
-      // Dismissal must write a proper end state, not just completed:true
-      // with endTime still null and a zero persisted duration: close the
-      // session out with an end time and the elapsed duration. A recorded
-      // duration is kept; otherwise elapsed time is capped at the planned
-      // duration when one was recorded (the timer would have stopped there).
+      // Canonical study-time rule (#2562, architect-marker:
+      // canonical-study-time): [creditedStudyDurationMs] decides how much
+      // time this session actually earned. A started session (inProgress,
+      // or a recorded actualDurationMs) closes as completed with exactly
+      // that credited time. A never-started planned lesson was missed, not
+      // studied: close it as cancelled with zero credited minutes so it
+      // cannot inflate totals, streaks, or the daily cap.
       final now = DateTime.now();
-      final elapsedMs = now.difference(session.startTime).inMilliseconds;
-      final plannedMs = session.plannedDuration?.inMilliseconds;
-      final dismissedDurationMs = session.actualDurationMs > 0
-          ? session.actualDurationMs
-          : (plannedMs != null && elapsedMs > plannedMs)
-              ? plannedMs
-              : elapsedMs;
-      final dismissed = session.copyWith(
-        completed: true,
-        status: SessionStatus.completed,
-        endTime: now,
-        actualDurationMs: dismissedDurationMs,
-      );
+      final creditedMs = creditedStudyDurationMs(session, now);
+      final started = SessionRepository.sessionActuallyHappened(session);
+      final dismissed = started
+          ? session.copyWith(
+              completed: true,
+              status: SessionStatus.completed,
+              endTime: now,
+              actualDurationMs: creditedMs,
+            )
+          : session.copyWith(
+              completed: false,
+              status: SessionStatus.cancelled,
+              endTime: now,
+              actualDurationMs: 0,
+            );
       final saveResult = await _sessionRepository.save(dismissed.id, dismissed);
       if (saveResult.isFailure) {
         _logger.w('Failed to dismiss stale session', saveResult.error);
@@ -1047,20 +1048,26 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            // Explicit '' sentinel for Clear (#1755): a bare pop returns
+            // null, indistinguishable from barrier/back dismissal.
+            onPressed: () => Navigator.pop(context, ''),
             child: Text(l10n.clearFilterLabel),
           ),
         ],
       ),
     );
 
-    if (!mounted) return;
+    // #1755: null means dismissed (barrier/back) — leave the active
+    // filter untouched, mirroring the date picker's `picked != null`
+    // guard. The '' sentinel from Clear maps back to null.
+    if (selected == null || !mounted) return;
     setState(() {
       // Keep the id for filtering, but display the resolved subject name:
       // production ids are generated (subject_1729...) and must never be
       // shown as the filter label (#1958).
-      _selectedSubject = selected;
-      _selectedSubjectName = selected != null ? subjectNames[selected] : null;
+      // #1755: the '' sentinel from Clear maps back to null.
+      _selectedSubject = selected.isEmpty ? null : selected;
+      _selectedSubjectName = selected.isEmpty ? null : subjectNames[selected];
     });
     _filterSessions();
   }
