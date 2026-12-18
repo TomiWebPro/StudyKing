@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,46 @@ import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 
 void main() {
+  group('LlmTaskManager.init without usable storage', () {
+    // #2429: init() is called fire-and-forget by the provider, so a failed
+    // box open must be logged and swallowed instead of escaping as an
+    // unhandled async error.
+    test('init never throws when the task box cannot be opened (#2429)',
+        () async {
+      final lines = <String?>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) => lines.add(message);
+      addTearDown(() => debugPrint = originalDebugPrint);
+
+      // A Hive path below a regular file can never be created, so opening
+      // the box fails deterministically. Restore the shared test path after.
+      final blocker = File(
+        '${Directory.systemTemp.path}/studyking_hive_blocker_'
+        '${DateTime.now().microsecondsSinceEpoch}',
+      );
+      await blocker.writeAsString('not a directory');
+      addTearDown(() async {
+        if (await blocker.exists()) await blocker.delete();
+      });
+      final originalPath = (Hive as dynamic).homePath as String?;
+      Hive.init('${blocker.path}/unopenable');
+      addTearDown(() => Hive.init(originalPath));
+
+      final manager = LlmTaskManager();
+      await expectLater(manager.init(), completes);
+
+      expect(manager.tasks, isEmpty);
+      expect(
+        lines.where((l) =>
+            l != null &&
+            l.contains('[W][LlmTaskManager]') &&
+            l.contains('Failed to open the LLM tasks box')),
+        isNotEmpty,
+        reason: 'the open failure must be logged, not thrown',
+      );
+    });
+  });
+
   group('LlmTask', () {
     test('creates task with default status queued', () {
       final task = LlmTask(
@@ -292,6 +333,34 @@ void main() {
       expect(task.tokensUsed, 500);
       expect(task.estimatedCost, 0.01);
       expect(task.endTime, isNotNull);
+    });
+
+    test('completeTaskWithTokenSplit stores the real input/output split (#1289)',
+        () {
+      final taskId = manager.createTask(feature: 'chat', modelId: 'gpt-4');
+      manager.startTask(taskId);
+      manager.completeTaskWithTokenSplit(
+        taskId,
+        tokensUsed: 500,
+        inputTokens: 300,
+        outputTokens: 200,
+        estimatedCost: 0.01,
+      );
+
+      final task = manager.tasks.first;
+      expect(task.status, LlmTaskStatus.done);
+      expect(task.tokensUsed, 500);
+      expect(task.inputTokens, 300);
+      expect(task.outputTokens, 200);
+      expect(task.estimatedCost, 0.01);
+    });
+
+    test('completeTaskWithTokenSplit on an unknown task does not throw', () {
+      expect(
+        () => manager.completeTaskWithTokenSplit('missing',
+            tokensUsed: 1, inputTokens: 1),
+        returnsNormally,
+      );
     });
 
     test('activeTasks returns only queued and running tasks', () {
@@ -731,6 +800,38 @@ void main() {
       expect(reloaded.tasks, isEmpty);
     });
 
+    // #2282: a task created while init is in flight (the provider
+    // hands the instance out before init completes) must survive the
+    // box load — merge, not clear — and must persist for reload.
+    test('task created before init completes survives load and persists',
+        () async {
+      final box = Hive.box<dynamic>(HiveBoxNames.llmTasks);
+      await box.clear();
+      final seed = LlmTask(
+        id: 'task_9_111',
+        feature: 'chat',
+        modelId: 'gpt-4',
+        status: LlmTaskStatus.done,
+        startTime: DateTime(2026, 1, 1),
+        tokensUsed: 10,
+      );
+      await box.put(seed.id, seed.toJson());
+
+      final pending = LlmTaskManager();
+      final initFuture = pending.init();
+      final newId = pending.createTask(feature: 'chat', modelId: 'gpt-4');
+      await initFuture;
+      await pending.persistenceComplete;
+
+      expect(pending.tasks.map((t) => t.id),
+          containsAll([seed.id, newId]));
+
+      final reloaded = LlmTaskManager();
+      await reloaded.init();
+      expect(reloaded.tasks.map((t) => t.id),
+          containsAll([seed.id, newId]));
+    });
+
     // #1039: the 1000-task cap must prune only terminal tasks. An
     // uninitialized manager has no box, so _persist is a no-op and
     // creating >1000 tasks stays cheap (no full-list Hive writes).
@@ -815,6 +916,8 @@ void main() {
         modelId: 'm',
         status: LlmTaskStatus.running,
         startTime: DateTime(2026, 1, 1),
+        tokensUsed: 480,
+        estimatedCost: 0.012,
       ).toJson();
       box.store['task_2'] = LlmTask(
         id: 'task_2',
@@ -844,9 +947,18 @@ void main() {
         interrupted.every((t) => t.error == 'Interrupted by app restart'),
         isTrue,
       );
+      // #2428: settling the interrupted task must keep the usage it
+      // already recorded instead of discarding it.
+      final interruptedTask1 =
+          interrupted.firstWhere((t) => t.id == 'task_1');
+      expect(interruptedTask1.tokensUsed, 480);
+      expect(interruptedTask1.estimatedCost, 0.012);
+      expect(interruptedTask1.endTime, isNotNull);
       // The reconciliation is persisted: a second restart must not see the
       // ghosts again.
       expect((box.store['task_1'] as Map)['status'], 'failed');
+      expect((box.store['task_1'] as Map)['tokensUsed'], 480);
+      expect((box.store['task_1'] as Map)['estimatedCost'], 0.012);
       expect((box.store['task_2'] as Map)['status'], 'failed');
       expect((box.store['task_3'] as Map)['status'], 'done');
 
@@ -857,6 +969,92 @@ void main() {
         secondRestart.tasks.where((t) => t.status == LlmTaskStatus.failed),
         hasLength(2),
       );
+    });
+
+    // #2429: one malformed persisted entry must not abort the restore of
+    // the others, and the next save must not rewrite a truncated history.
+    test(
+        'malformed persisted entry is skipped and valid history survives the next save (#2429)',
+        () async {
+      final lines = <String?>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) => lines.add(message);
+      addTearDown(() => debugPrint = originalDebugPrint);
+
+      final box = _RecordingBox();
+      box.store['task_1'] = LlmTask(
+        id: 'task_1',
+        feature: 'chat',
+        modelId: 'm',
+        status: LlmTaskStatus.done,
+        startTime: DateTime(2026, 1, 1),
+        tokensUsed: 10,
+      ).toJson();
+      // Partial write from an aborted save: no modelId/startTime.
+      box.store['task_2'] = <String, dynamic>{
+        'id': 'task_2',
+        'feature': 'chat',
+      };
+      box.store['task_3'] = LlmTask(
+        id: 'task_3',
+        feature: 'chat',
+        modelId: 'm',
+        status: LlmTaskStatus.done,
+        startTime: DateTime(2026, 1, 1),
+        tokensUsed: 20,
+      ).toJson();
+
+      final manager = LlmTaskManager(box: box);
+      await manager.init();
+
+      expect(
+        manager.tasks.map((t) => t.id),
+        containsAll(<String>['task_1', 'task_3']),
+      );
+      expect(manager.tasks.any((t) => t.id == 'task_2'), isFalse);
+      expect(
+        lines.where((l) =>
+            l != null &&
+            l.contains('[W][LlmTaskManager]') &&
+            l.contains('malformed')),
+        isNotEmpty,
+        reason: 'a skipped entry must be logged',
+      );
+
+      final newId = manager.createTask(feature: 'chat', modelId: 'm');
+      await manager.persistenceComplete;
+
+      expect(
+        box.store.keys,
+        containsAll(<String>['task_1', 'task_3', newId]),
+      );
+      expect(box.store.length, 3,
+          reason: 'the next save must keep every restored task');
+    });
+
+    // #2429: a box that fails mid-read must leave the persisted history
+    // untouched instead of being overwritten by the partial restore.
+    test(
+        'init never throws on an unreadable box and never persists a partial restore (#2429)',
+        () async {
+      final box = _RecordingBox()..failOnValues = true;
+      box.store['task_1'] = LlmTask(
+        id: 'task_1',
+        feature: 'chat',
+        modelId: 'm',
+        status: LlmTaskStatus.done,
+        startTime: DateTime(2026, 1, 1),
+      ).toJson();
+
+      final manager = LlmTaskManager(box: box);
+      await expectLater(manager.init(), completes);
+      expect(manager.tasks, isEmpty);
+
+      manager.createTask(feature: 'chat', modelId: 'm');
+      await manager.persistenceComplete;
+
+      expect(box.store.keys, <dynamic>['task_1'],
+          reason: 'the unread history must not be cleared by a later save');
     });
 
     // #2170: _saveToBox must iterate a snapshot, not the live list, so a
@@ -931,6 +1129,10 @@ class _RecordingBox implements Box<dynamic> {
   int _putsSinceClear = 0;
   int _clears = 0;
 
+  /// When true, reading [values] (as `_loadFromBox` does) throws, simulating
+  /// a box whose stored frames cannot be read.
+  bool failOnValues = false;
+
   @override
   String get name => 'recording-box';
 
@@ -991,7 +1193,10 @@ class _RecordingBox implements Box<dynamic> {
   dynamic getAt(int index) => store.values.elementAt(index);
 
   @override
-  Iterable<dynamic> get values => store.values;
+  Iterable<dynamic> get values {
+    if (failOnValues) throw StateError('box frames are unreadable');
+    return store.values;
+  }
 
   @override
   Iterable<dynamic> valuesBetween({dynamic startKey, dynamic endKey}) =>

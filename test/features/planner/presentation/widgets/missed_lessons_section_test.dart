@@ -118,5 +118,18 @@ void main() {
       expect(find.textContaining(secondDate), findsOneWidget);
       expect(find.textContaining(time), findsNWidgets(2));
     });
+
+    testWidgets('shows an error with retry, not all caught up, when the read '
+        'failed', (tester) async {
+      // #525: a failed session read must never render as "all caught up".
+      await tester.pumpWidget(buildApp(
+        const MissedLessonsSection(),
+        state: const PlannerState(missedLessonsFailed: true),
+      ));
+
+      expect(find.byIcon(Icons.check_circle), findsNothing);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+    });
   });
 }

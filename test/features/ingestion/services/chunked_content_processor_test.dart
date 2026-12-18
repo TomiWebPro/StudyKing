@@ -56,14 +56,20 @@ void main() {
       expect(chunks.length, greaterThan(1));
       for (var i = 0; i < chunks.length; i++) {
         expect(chunks[i].chunkIndex, i);
+        // #1315: the ceiling holds even without any section structure.
+        expect(
+          chunks[i].text.length,
+          lessThanOrEqualTo(ChunkedContentProcessor.maxCharsPerChunk),
+          reason: 'chunk $i exceeds the ceiling',
+        );
       }
     });
 
-    test('splits textbook text at chapter boundaries and detects headings', () {
+    test('splits at markdown chapter boundaries and detects headings', () {
       final content = 'A' * 1500;
-      final textbookText = 'Chapter 1 Introduction to Biology\n\n'
+      final textbookText = '# Chapter 1 Introduction to Biology\n\n'
           '$content\n\n'
-          'Chapter 2 The Cell Structure\n\n'
+          '# Chapter 2 The Cell Structure\n\n'
           '$content';
 
       final chunks = processor.splitIntoChunks(textbookText);
@@ -75,19 +81,109 @@ void main() {
       expect(chapterHeadings.any((c) => c.heading!.contains('Chapter 2')), isTrue);
     });
 
-    test('splits textbook text at numbered section boundaries', () {
-      final content = 'B' * 1500;
-      final textbookText = '1.1 The Scientific Method\n\n'
+    test('plain-text chapter keywords are not structure (no locale table)',
+        () {
+      final content = 'A' * 1500;
+      // Same lines without Markdown: the words "Chapter"/"Section" are a
+      // language-specific guess, so they must not start sections or label
+      // headings (#2155 direction: one locale-agnostic classifier).
+      final textbookText = 'Chapter 1 Introduction to Biology\n\n'
           '$content\n\n'
-          '2.3 Experimental Results\n\n'
+          'Chapter 2 The Cell Structure\n\n'
+          '$content';
+
+      final chunks = processor.splitIntoChunks(textbookText);
+
+      expect(chunks.every((c) => c.heading == null), isTrue);
+    });
+
+    test('splits at multi-level numbered section boundaries', () {
+      final content = 'B' * 1500;
+      final textbookText = '1.1.1 The Scientific Method\n\n'
+          '$content\n\n'
+          '2.3.1 Experimental Results\n\n'
           '$content';
 
       final chunks = processor.splitIntoChunks(textbookText);
 
       expect(chunks.length, greaterThan(1));
       final numberHeadings = chunks.where((c) => c.heading != null).toList();
-      expect(numberHeadings.any((c) => c.heading!.contains('1.1')), isTrue);
-      expect(numberHeadings.any((c) => c.heading!.contains('2.3')), isTrue);
+      expect(numberHeadings.any((c) => c.heading == 'The Scientific Method'), isTrue);
+      expect(numberHeadings.any((c) => c.heading == 'Experimental Results'), isTrue);
+    });
+
+    test('2.3.4 Deep Dive still splits with heading Deep Dive (#2155)', () {
+      final content = 'b' * 1500;
+      final textbookText = '2.3.4 Deep Dive\n\n'
+          '$content\n\n'
+          '2.3.5 Next Topic\n\n'
+          '$content';
+
+      final chunks = processor.splitIntoChunks(textbookText);
+
+      expect(chunks.length, greaterThan(1));
+      expect(chunks.any((c) => c.heading == 'Deep Dive'), isTrue);
+      expect(chunks.any((c) => c.heading == 'Next Topic'), isTrue);
+    });
+
+    test('line-start decimal prose is neither split nor labeled (#2155)', () {
+      final textbookText = '${'alpha ' * 400}\n\n'
+          '3.14 is the value of pi.\n\n'
+          '${'beta ' * 400}';
+
+      final chunks = processor.splitIntoChunks(textbookText);
+
+      expect(chunks.every((c) => c.heading == null), isTrue);
+      // No section started at the decimal line: the paragraph stays attached
+      // to the preceding prose instead of leading its own chunk.
+      expect(chunks.any((c) => c.text.startsWith('3.14')), isFalse);
+    });
+
+    test('ambiguous decimal-like line returns null, never a guessed heading',
+        () {
+      final content = 'd' * 1500;
+      for (final line in ['3.14 Pi constants', '1.1 Introduction']) {
+        final textbookText = '$line\n\n$content\n\n$content';
+
+        final chunks = processor.splitIntoChunks(textbookText);
+
+        expect(
+          chunks.every((c) => c.heading == null),
+          isTrue,
+          reason: '"$line" is indistinguishable from a decimal from '
+              'structure alone and must not be guessed as a heading',
+        );
+      }
+    });
+
+    test('uncased scripts are not all-caps headings (#2592)', () {
+      for (final uncased in ['第一章 绪论', 'الفصل الأول']) {
+        final textbookText = '2.3.4 Deep Dive\n\n'
+            '${'x' * 1500}\n\n'
+            '$uncased\n\n'
+            '${'y' * 1500}';
+
+        final chunks = processor.splitIntoChunks(textbookText);
+
+        expect(
+          chunks.any((c) => c.heading == uncased),
+          isFalse,
+          reason: '"$uncased" has no letter case, so it is not an '
+              'all-caps heading',
+        );
+      }
+    });
+
+    test('short all-caps line in a cased script keeps its heading style', () {
+      final content = 'x' * 1500;
+      final textbookText = '2.3.4 Deep Dive\n\n'
+          '$content\n\n'
+          'INTRODUCTION\n\n'
+          '${'y' * 1500}';
+
+      final chunks = processor.splitIntoChunks(textbookText);
+
+      expect(chunks.any((c) => c.heading == 'INTRODUCTION'), isTrue);
     });
 
     test('hard-splits a single long section to the per-chunk ceiling (#2335)',
@@ -451,6 +547,63 @@ void main() {
       );
 
       expect(result.length, ChunkedContentProcessor.maxQuestionsPerSource);
+    });
+
+    test('invalid items do not consume the per-chunk cap (#1776)', () async {
+      // 8 invalid (missing explanation) followed by 1 valid: the valid
+      // question must survive the cap instead of being dropped as #9.
+      final invalid = List.generate(
+        8,
+        (i) => jsonEncode({
+          'text': 'Invalid $i',
+          'type': 'singleChoice',
+          'correctAnswer': 'a',
+          'options': ['a', 'b'],
+        }),
+      );
+      final valid = jsonEncode({
+        'text': 'Valid survivor',
+        'type': 'singleChoice',
+        'correctAnswer': 'a',
+        'options': ['a', 'b'],
+        'explanation': 'because',
+      });
+      final processor = ChunkedContentProcessor(
+        llmService: FakeLlmService('[${[...invalid, valid].join(',')}]'),
+        localeName: 'en',
+        retryInitialDelay: Duration.zero,
+      );
+
+      final result = await processor.generateQuestionsFromChunks(
+        chunks: [SourceChunk(chunkIndex: 0, text: 'page')],
+        modelId: 'm',
+        questionParser: QuestionParser(),
+      );
+
+      expect(result.length, 1);
+      expect(result.single.questionData['text'], 'Valid survivor');
+    });
+
+    test('duplicates do not consume the per-source cap (#1776)', () async {
+      // Every chunk returns the same 8 valid questions; dedupe happens
+      // before the per-source cap, so the unique total stays 8.
+      final processor = ChunkedContentProcessor(
+        llmService: FakeLlmService(_questionBankJson(8)),
+        localeName: 'en',
+        retryInitialDelay: Duration.zero,
+      );
+      final chunks = List.generate(
+        7,
+        (i) => SourceChunk(chunkIndex: i, text: 'chunk $i'),
+      );
+
+      final result = await processor.generateQuestionsFromChunks(
+        chunks: chunks,
+        modelId: 'm',
+        questionParser: QuestionParser(),
+      );
+
+      expect(result.length, 8);
     });
 
     test('does not clamp when the LLM returns within caps', () async {

@@ -12,8 +12,8 @@ extension QuestionTypeLocalized on QuestionType {
       QuestionType.stepByStep => l10n.stepByStep,
       QuestionType.mathExpression => l10n.math,
       QuestionType.graphDrawing => l10n.graphQuestion,
-      QuestionType.fileUpload => l10n.questionTypeDefault,
-      QuestionType.audioRecording => l10n.questionTypeDefault,
+      QuestionType.fileUpload => l10n.fileUpload,
+      QuestionType.audioRecording => l10n.audioRecording,
     };
   }
 }

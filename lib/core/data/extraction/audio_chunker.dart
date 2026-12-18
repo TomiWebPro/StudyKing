@@ -323,9 +323,30 @@ class AudioChunker {
     }
     final (dataOffset, dataSize) = data;
     final (fmtOff, fmtSize) = fmt;
+
+    // The fmt fields read below live in the first 16 bytes of the chunk; a
+    // short or truncated fmt chunk cannot be read safely.
+    if (fmtSize < 16 || fmtOff + fmtSize > b.length) {
+      return AudioChunkResult(
+        errorMessage: 'WAV fmt chunk is truncated.',
+        estimatedDurationSeconds: _estimateDurationFromSize(b),
+      );
+    }
     if (dataSize == 0) {
       return const AudioChunkResult(
         errorMessage: 'WAV file has an empty audio data chunk.',
+      );
+    }
+    // Streaming writers leave a placeholder (0xFFFFFFFF) in the data size
+    // field and truncated files simply end early: in both cases the declared
+    // data runs past the buffer. Reject the header here instead of letting
+    // the slicing below throw a raw RangeError.
+    if (dataOffset + dataSize > b.length) {
+      final available = b.length - dataOffset;
+      return AudioChunkResult(
+        errorMessage: 'WAV data chunk is truncated: header declares '
+            '$dataSize bytes but only $available are present.',
+        estimatedDurationSeconds: _estimateDurationFromSize(b),
       );
     }
 

@@ -506,6 +506,96 @@ void main() {
       });
     });
 
+    group('_parseBlock field coercion (#2540)', () {
+      test('numeric content and string order are coerced, block kept', () async {
+        fakeLlm.setResult(Result.success(jsonEncode([
+          {'type': 'slide', 'content': 123, 'order': '2'},
+        ])));
+
+        final lesson = (await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Coercion',
+          localeName: 'en',
+        )).data;
+
+        expect(lesson, isNotNull);
+        expect(lesson!.blocks.single.type, LessonBlockType.slide);
+        expect(lesson.blocks.single.content, '123');
+        expect(lesson.blocks.single.order, 2);
+      });
+
+      test('numeric order is truncated to int', () async {
+        fakeLlm.setResult(Result.success(jsonEncode([
+          {'type': 'text', 'content': 'Body', 'order': 2.7},
+        ])));
+
+        final lesson = (await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Coercion',
+          localeName: 'en',
+        )).data;
+
+        expect(lesson, isNotNull);
+        expect(lesson!.blocks.single.order, 2);
+      });
+
+      test('numeric type is coerced to text instead of dropping the block',
+          () async {
+        fakeLlm.setResult(Result.success(jsonEncode([
+          {'type': 7, 'content': 'Kept body', 'order': 0},
+        ])));
+
+        final lesson = (await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Coercion',
+          localeName: 'en',
+        )).data;
+
+        expect(lesson, isNotNull);
+        expect(lesson!.blocks.single.type, LessonBlockType.text);
+        expect(lesson.blocks.single.content, 'Kept body');
+      });
+
+      test('case-variant type name still maps to its enum', () async {
+        fakeLlm.setResult(Result.success(jsonEncode([
+          {'type': 'Slide', 'content': 'Body', 'order': 0},
+        ])));
+
+        final lesson = (await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Coercion',
+          localeName: 'en',
+        )).data;
+
+        expect(lesson, isNotNull);
+        expect(lesson!.blocks.single.type, LessonBlockType.slide);
+      });
+
+      test('map content is stringified, block kept', () async {
+        fakeLlm.setResult(Result.success(jsonEncode([
+          {
+            'type': 'text',
+            'content': {'body': 'structured'},
+            'order': 0,
+          },
+        ])));
+
+        final lesson = (await service.generateLesson(
+          subjectId: 'sub-1',
+          topicId: 'topic-1',
+          topicTitle: 'Coercion',
+          localeName: 'en',
+        )).data;
+
+        expect(lesson, isNotNull);
+        expect(lesson!.blocks.single.content, contains('structured'));
+      });
+    });
+
     group('_parseBlocksFromText markers', () {
       test('parses #visual: marker as visual block', () async {
         // Non-JSON text triggers the _parseBlocksFromText fallback path.

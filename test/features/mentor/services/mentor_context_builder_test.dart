@@ -20,6 +20,7 @@ import 'package:studyking/core/services/plan_adherence_orchestrator.dart';
 import 'package:studyking/core/services/study_progress_tracker.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/practice/services/readiness_scorer.dart';
@@ -39,12 +40,14 @@ class _FakeSessionRepo extends SessionRepository {
   List<Session> _todaySessions = [];
   int _todayDurationMs = 0;
   Map<String, int> _todayDurationBySubject = {};
+  bool _failTodayDuration = false;
 
   void setAllSessions(List<Session> sessions) => _allSessions = sessions;
   void setTodaySessions(List<Session> sessions) => _todaySessions = sessions;
   void setTodayDurationMs(int ms) => _todayDurationMs = ms;
   void setTodayDurationBySubject(Map<String, int> map) =>
       _todayDurationBySubject = Map<String, int>.from(map);
+  void setFailTodayDuration(bool v) => _failTodayDuration = v;
 
   @override
   Future<Result<List<Session>>> getAll() async => Result.success(_allSessions);
@@ -53,7 +56,9 @@ class _FakeSessionRepo extends SessionRepository {
   Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async => Result.success(_todaySessions);
 
   @override
-  Future<Result<int>> getTodayDurationMs(String studentId) async => Result.success(_todayDurationMs);
+  Future<Result<int>> getTodayDurationMs(String studentId) async => _failTodayDuration
+      ? Result.failure('simulated today duration read failure')
+      : Result.success(_todayDurationMs);
 
   @override
   Future<Result<Map<String, int>>> getTodayDurationBySubject(String studentId) async =>
@@ -104,6 +109,36 @@ class _FakeSourceRepo extends SourceRepository {
   }
 }
 
+/// Counting fake [SourceRepository] for the #2309 regression: the mentor
+/// context must read the student's sources once per build and search the
+/// parsed index in memory instead of re-reading for every query.
+class _CountingSourceRepo extends _FakeSourceRepo {
+  int studentReads = 0;
+  int chunkSearches = 0;
+
+  @override
+  Future<Result<List<Source>>> getByStudent(String studentId) {
+    studentReads++;
+    return super.getByStudent(studentId);
+  }
+
+  @override
+  Future<Result<List<SourceChunkSearchMatch>>> searchChunks(
+    String query,
+    String studentId, {
+    String? subjectId,
+    int limit = 10,
+  }) {
+    chunkSearches++;
+    return super.searchChunks(
+      query,
+      studentId,
+      subjectId: subjectId,
+      limit: limit,
+    );
+  }
+}
+
 /// Hand-written fake [QuestionRepository] for deterministic testing of the
 /// per-question mistake context injection (no Hive I/O).
 class _FakeQuestionRepository extends QuestionRepository {
@@ -123,6 +158,11 @@ class _FakePlannerService extends PlannerService {
   List<PendingActionModel> _pendingActions = [];
   List<Session> _scheduledLessons = [];
   List<Session> _missedLessons = [];
+  bool _failPlan = false;
+
+  /// Number of plan reads issued through [loadExistingPlan], so tests can
+  /// assert one read per context build (#1340).
+  int planReads = 0;
 
   _FakePlannerService({
     PlanAdherenceOrchestrator? planOrchestrator,
@@ -132,13 +172,18 @@ class _FakePlannerService extends PlannerService {
        );
 
   void setPlan(PersonalLearningPlan? plan) => _plan = plan;
+  void setPlanFailure(bool v) => _failPlan = v;
   void setRoadmaps(List<RoadmapModel> roadmaps) => _roadmaps = roadmaps;
   void setPendingActions(List<PendingActionModel> actions) => _pendingActions = actions;
   void setScheduledLessons(List<Session> lessons) => _scheduledLessons = lessons;
   void setMissedLessons(List<Session> lessons) => _missedLessons = lessons;
 
   @override
-  Future<Result<PersonalLearningPlan?>> loadExistingPlan() async => Result.success(_plan);
+  Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
+    planReads++;
+    if (_failPlan) return Result.failure('simulated plan read failure');
+    return Result.success(_plan);
+  }
 
   @override
   Future<Result<List<RoadmapModel>>> loadRoadmaps() async => Result.success(_roadmaps);
@@ -471,6 +516,81 @@ void main() {
         expect(result.isSuccess, isTrue);
         expect(result.data, contains('Plan exists'));
         expect(result.data, contains('day 1 of 7'));
+      });
+
+      PersonalLearningPlan planFromDays(List<DateTime> dates) => PersonalLearningPlan(
+            studentId: 'test-student',
+            generatedAt: DateTime.now(),
+            dailyPlans: [
+              for (var i = 0; i < dates.length; i++)
+                DailyPlan(
+                  date: dates[i],
+                  dayNumber: i + 1,
+                  priorityTopics: [],
+                  reviewQuestionIds: [],
+                  stretchGoalQuestionIds: [],
+                  targetQuestions: 10,
+                  targetMinutes: 30,
+                ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 30,
+              totalMinutes: 90,
+              newTopics: 2,
+              reviewTopics: 1,
+              estimatedCoverage: 0.7,
+              focusAreas: const [],
+            ),
+            recommendations: const [],
+          );
+
+      test('omits the plan phase line for an expired plan instead of day 0',
+          () async {
+        final now = DateTime.now();
+        final planner = _FakePlannerService()
+          ..setPlan(planFromDays([
+            now.subtract(const Duration(days: 5)),
+            now.subtract(const Duration(days: 4)),
+            now.subtract(const Duration(days: 3)),
+          ]));
+
+        final builder = _createBuilder(plannerService: planner);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNot(contains('day 0 of')));
+        expect(result.data, isNot(contains('current phase')));
+      });
+
+      test('omits the plan phase line for a future plan instead of day 0',
+          () async {
+        final now = DateTime.now();
+        final planner = _FakePlannerService()
+          ..setPlan(planFromDays([
+            now.add(const Duration(days: 3)),
+            now.add(const Duration(days: 4)),
+          ]));
+
+        final builder = _createBuilder(plannerService: planner);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNot(contains('day 0 of')));
+        expect(result.data, isNot(contains('current phase')));
+      });
+
+      test('still shows the day number for an in-range plan', () async {
+        final now = DateTime.now();
+        final planner = _FakePlannerService()
+          ..setPlan(planFromDays([
+            now.subtract(const Duration(days: 2)),
+            now.subtract(const Duration(days: 1)),
+            now,
+            now.add(const Duration(days: 1)),
+          ]));
+
+        final builder = _createBuilder(plannerService: planner);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, contains('day 3 of 4'));
       });
 
       test('includes upcoming lessons', () async {
@@ -806,6 +926,45 @@ void main() {
         final result = await builder.buildContextPrompt();
         expect(result.isSuccess, isTrue);
         expect(result.data, isNot(contains('Source-topic classification confidence')));
+      });
+
+      test('counts only parsed confidences and clamps out-of-range values (#1598)',
+          () async {
+        final sourceRepo = _FakeSourceRepo();
+        sourceRepo.setSources([
+          Source(
+            id: 's1',
+            title: 'Parsed',
+            type: SourceType.pdf,
+            studentId: 'test-student',
+            topicId: 'topic-1',
+            topicConfidence: '0.8',
+          ),
+          Source(
+            id: 's2',
+            title: 'Unparseable',
+            type: SourceType.pdf,
+            studentId: 'test-student',
+            topicId: 'topic-2',
+            topicConfidence: 'high',
+          ),
+          Source(
+            id: 's3',
+            title: 'Out of range',
+            type: SourceType.pdf,
+            studentId: 'test-student',
+            topicId: 'topic-3',
+            topicConfidence: '2.0',
+          ),
+        ]);
+
+        final builder = _createBuilder(sourceRepository: sourceRepo);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        // 'high' contributed nothing, so it must not be counted; '2.0' is
+        // clamped to 1.0 before averaging: (0.8 + 1.0) / 2 = 90%.
+        expect(result.data, contains('2 sources classified'));
+        expect(result.data, contains('avg 90%'));
       });
     });
 
@@ -1275,6 +1434,93 @@ void main() {
         expect(result.data, contains('Aldol condensation reaction discussion 2'));
         expect(result.data, isNot(contains('Aldol condensation reaction discussion 3')));
       });
+
+      test('reads sources once per build and searches the parsed index in memory (#2309)',
+          () async {
+        final planner = _FakePlannerService();
+        planner.setPlan(planWithGoals([
+          {'subjectId': 'chem-1', 'subjectTitle': 'Organic Chemistry'},
+        ]));
+        planner.setScheduledLessons([
+          for (var i = 0; i < 3; i++)
+            Session(
+              id: 'lesson-$i',
+              studentId: 'test-student',
+              subjectId: 'chem-1',
+              startTime: DateTime.now().add(Duration(hours: i + 2)),
+              tutorMetadata: TutorMetadata(
+                topicTitle: ['Aldol Condensation', 'SN2 Reactions', 'Grignard Reagents'][i],
+              ),
+            ),
+        ]);
+
+        final sourceRepo = _CountingSourceRepo();
+        sourceRepo.setSources([
+          Source(
+            id: 'chem-textbook',
+            title: 'Organic Chemistry Textbook',
+            type: SourceType.pdf,
+            studentId: 'test-student',
+            subjectId: 'chem-1',
+            chunks: jsonEncode([
+              {'chunkIndex': 0, 'text': 'Aldol condensation forms carbon-carbon bonds.'},
+              {'chunkIndex': 1, 'text': 'SN2 reactions proceed through backside attack.'},
+            ]),
+          ),
+        ]);
+
+        final builder = _createBuilder(
+          plannerService: planner,
+          sourceRepository: sourceRepo,
+        );
+        final result = await builder.buildContextPrompt(
+          userMessage: 'tell me about aldol condensation reactions',
+        );
+        expect(result.isSuccess, isTrue);
+        // Many queries run in one build, but the sources are read exactly once
+        // (for the inventory) and matched against the in-memory index.
+        expect(sourceRepo.studentReads, 1);
+        expect(sourceRepo.chunkSearches, 0);
+        expect(result.data, contains('Relevant source excerpts'));
+      });
+
+      test('keeps accented Spanish words whole as search terms (#2561)',
+          () async {
+        final planner = _FakePlannerService();
+        planner.setPlan(planWithGoals([
+          {'subjectId': 'sci-1', 'subjectTitle': 'Ciencias'},
+        ]));
+
+        final sourceRepo = _FakeSourceRepo();
+        // The fragment-only chunk comes first: an ASCII tokenizer turns
+        // "fotosíntesis" into "fotos" + "ntesis", so "fotos" would fill the
+        // excerpt budget with the wrong chunk before the real one is reached.
+        sourceRepo.setSources([
+          Source(
+            id: 'bio-1',
+            title: 'Biología',
+            type: SourceType.pdf,
+            studentId: 'test-student',
+            subjectId: 'sci-1',
+            chunks: jsonEncode([
+              {'chunkIndex': 0, 'text': 'Las fotos de la célula muestran cloroplastos.'},
+              {'chunkIndex': 1, 'text': 'La fotosíntesis convierte la luz en energía química.'},
+            ]),
+          ),
+        ]);
+
+        final builder = _createBuilder(
+          plannerService: planner,
+          sourceRepository: sourceRepo,
+          localeName: 'es',
+        );
+        final result = await builder.buildContextPrompt(
+          userMessage: 'Explícame la fotosíntesis',
+        );
+        expect(result.isSuccess, isTrue);
+        expect(result.data, contains('La fotosíntesis convierte'));
+        expect(result.data, isNot(contains('Las fotos de la célula')));
+      });
     });
 
     group('missed lessons', () {
@@ -1640,6 +1886,25 @@ void main() {
         // the student hasn't studied today
         expect(result.data, isNot(contains('good consistency')));
         expect(result.data, isNot(contains('day study streak')));
+      });
+
+      test('a failing today-duration read produces no streak-at-risk line', () async {
+        final sessionRepo = _FakeSessionRepo();
+        final now = DateTime.now();
+        sessionRepo.setAllSessions(List.generate(5, (i) => Session(
+          id: 's$i', studentId: 'test-student',
+          startTime: now.subtract(Duration(days: i)),
+          completed: true,
+        )));
+        // The read fails: minutes today are unknown, not zero.
+        sessionRepo.setFailTodayDuration(true);
+
+        final builder = _createBuilder(sessionRepository: sessionRepo);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNot(contains('streak is at risk')));
+        // The streak itself is still reported.
+        expect(result.data, contains('consecutive study days'));
       });
 
       test('does not show streak-at-risk when streak exists and student studied today', () async {
@@ -2121,6 +2386,45 @@ void main() {
         expect(result.data!.first.subjectTitle, 'Math');
       });
 
+      test('loadSyllabusGoals propagates a failed plan read', () async {
+        final planner = _FakePlannerService()..setPlanFailure(true);
+        final builder = _createBuilder(plannerService: planner);
+        final result = await builder.loadSyllabusGoals();
+        expect(result.isFailure, isTrue);
+      });
+
+      test('a failing plan read does not claim the student has no subjects or syllabi', () async {
+        final planner = _FakePlannerService()..setPlanFailure(true);
+        final sourceRepo = _FakeSourceRepo()
+          ..setSources([
+            Source(
+              id: 's1',
+              title: 'Algebra Notes',
+              type: SourceType.pdf,
+              studentId: 'test-student',
+            ),
+          ]);
+        final builder = _createBuilder(
+          plannerService: planner,
+          sourceRepository: sourceRepo,
+        );
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        expect(result.data, contains('Uploaded study materials (1)'));
+        expect(
+          result.data,
+          isNot(contains('has not set up any subjects or syllabi')),
+        );
+      });
+
+      test('reads the plan once per context build', () async {
+        final planner = _FakePlannerService();
+        planner.setPlan(planWithGoals());
+        final builder = _createBuilder(plannerService: planner);
+        await builder.buildContextPrompt();
+        expect(planner.planReads, 1);
+      });
+
       test('includes syllabus goals in the built context', () async {
         final planner = _FakePlannerService();
         planner.setPlan(planWithGoals());
@@ -2155,6 +2459,43 @@ void main() {
         expect(builder.currentSyllabusContext, contains('Active syllabus'));
         // And it must appear in the built prompt buffer
         expect(result.data, contains(builder.currentSyllabusContext));
+      });
+
+      test('labels only the resolved goal as active syllabus (#1594)', () async {
+        final planner = _FakePlannerService();
+        planner.setPlan(planWithGoals());
+        planner.setScheduledLessons([
+          Session(
+            id: 's-1',
+            studentId: 'test-student',
+            subjectId: 'subj2', // Science resolves as the active syllabus
+            startTime: DateTime.now().add(const Duration(days: 1)),
+          ),
+        ]);
+        final builder = _createBuilder(plannerService: planner);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        final activeLabel =
+            lookupAppLocalizations(const Locale('en')).mentorContextActiveSyllabus;
+        // Exactly one goal is resolved, so exactly one line may call a goal
+        // active — Math must not be labelled active alongside Science.
+        expect(activeLabel.allMatches(result.data!).length, 1);
+        expect(result.data, contains('$activeLabel: Science'));
+      });
+
+      test('lists ambiguous goals under the goals label, not as active (#1594)',
+          () async {
+        final planner = _FakePlannerService();
+        planner.setPlan(planWithGoals());
+        final builder = _createBuilder(plannerService: planner);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        expect(l10n.mentorContextActiveSyllabus.allMatches(result.data!).length, 0);
+        expect(
+          result.data,
+          contains('${l10n.mentorContextSyllabusGoals}: Math, Science'),
+        );
       });
 
       test('auto-identifies single syllabus as current', () async {
@@ -2270,6 +2611,47 @@ void main() {
         focusService.clearFocus();
         await builder.buildContextPrompt();
         expect(builder.currentSyllabusContext, contains('Math'));
+      });
+
+      test('a focus subject absent from the plan is cleared, never shown as active',
+          () async {
+        final focusService = SyllabusFocusService()
+          ..setFocus('subj-gone', subjectTitle: 'History');
+        final planner = _FakePlannerService();
+        planner.setPlan(planWithGoals());
+        final builder = _createBuilder(
+          plannerService: planner,
+          focusService: focusService,
+        );
+
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(builder.currentSyllabusContext, isNot(contains('History')));
+        expect(builder.currentSyllabusContext, contains('Syllabus goals'));
+        expect(result.data, isNot(contains('Syllabus focus explicitly set')));
+        expect(focusService.hasFocus, isFalse);
+      });
+
+      test('an upcoming lesson subject absent from the plan does not substitute the first goal',
+          () async {
+        final planner = _FakePlannerService();
+        planner.setPlan(planWithGoals());
+        planner.setScheduledLessons([
+          Session(
+            id: 's-1',
+            studentId: 'test-student',
+            subjectId: 'subj-gone',
+            startTime: DateTime.now().add(const Duration(days: 1)),
+          ),
+        ]);
+        final builder = _createBuilder(plannerService: planner);
+
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(builder.currentSyllabusContext, isNot(contains('Active syllabus')));
+        expect(builder.currentSyllabusContext, contains('Syllabus goals'));
       });
     });
 
@@ -2412,6 +2794,33 @@ void main() {
         // Recent accuracy trend (per-topic past-session accuracy) is injected.
         expect(result.data, contains('recent:'));
         expect(result.data, contains('70%'));
+      });
+
+      test('shows the newest accuracy points, not the oldest, in chronological order', () async {
+        final now = DateTime.now();
+        final mastery = MasteryState(
+          studentId: 'test-student',
+          topicId: 'topic_alpha',
+          subjectId: 'subj1',
+          accuracy: 0.5,
+          totalAttempts: 10,
+          readinessScore: 0.45,
+          // Oldest-first, as MasteryState.recentAccuracy is appended and
+          // trimmed from the front by the mastery calculation service.
+          recentAccuracy: [0.1, 0.2, 0.3, 0.4, 0.5],
+          lastAttempt: now,
+          lastUpdated: now,
+        );
+        final scorer = ReadinessScorer(
+          topicMasteryMap: {'topic_alpha': mastery},
+        );
+
+        final builder = _createBuilder(readinessScorer: scorer);
+        final result = await builder.buildContextPrompt();
+        expect(result.isSuccess, isTrue);
+        // The last three points, still in chronological order.
+        expect(result.data, contains('recent: 30%, 40%, 50%'));
+        expect(result.data, isNot(contains('recent: 10%, 20%, 30%')));
       });
 
       test('omits readiness block when no scorer is wired', () async {

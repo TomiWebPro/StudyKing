@@ -635,7 +635,13 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                     onAnswerSelected: _onAnswerSelected,
                   ),
                   SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
-                  if (!_isSubmitted)
+                  // The confidence must be chosen before submitting: the
+                  // mastery attempt is recorded with it at submit time, so
+                  // changing it afterwards could never reach the persisted
+                  // attempt (#2105).
+                  if (!_isSubmitted) ...[
+                    _buildConfidenceSelector(),
+                    SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                     FilledButton(
                       onPressed: _currentAnswer != null && !_isSubmitting
                           ? _submitAnswer
@@ -643,6 +649,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                       style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                       child: Text(l10n.submitAnswer),
                     ),
+                  ],
                     if (_isSubmitted)
                     Column(
                       children: [
@@ -650,8 +657,6 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                           isCorrect: _isCorrect,
                           explanation: question.explanation,
                         ),
-                        SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-                        _buildConfidenceSelector(),
                         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                         PracticeSessionNavButtons(
                           onPrevious: null,

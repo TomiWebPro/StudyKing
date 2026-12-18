@@ -50,13 +50,19 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
 
   ConversationMemory _getMemory() {
     if (_memory != null) return _memory!;
-    final llm = _getLlmService();
-    // Resolved while the State is alive: the summarizer can run after a
-    // pop, when reading providers would throw (#420).
-    final modelId = _effectiveModelId(llm);
     _memory = ConversationMemory(
       sessionId: 'quickguide',
-      summarizer: (messages) => _summarizeMessages(messages, llm, modelId),
+      // Resolve the service at summarization time, not when the memory is
+      // first created: llmServiceProvider rebuilds when the API key, base
+      // URL, provider or model changes, and the chat stream already picks
+      // up the new instance. Capturing the first one here would keep
+      // history compression on a stale configuration forever (#2382).
+      // The model id comes from that same live instance so the summarizer
+      // never calls chat() with an empty model id (#420).
+      summarizer: (messages) {
+        final llm = _getLlmService();
+        return _summarizeMessages(messages, llm, _effectiveModelId(llm));
+      },
     );
     return _memory!;
   }
