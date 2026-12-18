@@ -29,7 +29,10 @@ class TutorSessionRepository extends Repository<TutorSession> {
   Future<Result<List<TutorSession>>> getAllSessions() async {
     final getAllResult = await getAll();
     if (getAllResult.isFailure) {
-      return Result.failure(getAllResult.error);
+      _logger.w('Failed to load tutor sessions: ${getAllResult.error}');
+      return Result.failure(
+        getAllResult.error ?? 'Failed to load tutor sessions',
+      );
     }
     final all = getAllResult.data ?? [];
     all.sort((a, b) => b.startTime.compareTo(a.startTime));
@@ -55,11 +58,24 @@ class TutorSessionRepository extends Repository<TutorSession> {
     }, context: 'getSubjectSessions');
   }
 
-  Future<Result<List<TutorSession>>> getActiveSessions() async {
-    return Result.capture(
-      () async => filterBy((s) => s.status, SessionStatus.inProgress),
-      context: 'getActiveSessions',
-    );
+  /// In-progress tutor sessions for one [studentId], newest first.
+  ///
+  /// Student-scoped like its siblings ([getStudentSessions],
+  /// [getSubjectSessions], [getCompletedSessions]): the box holds every
+  /// profile's rows, and callers resume/cancel `.first`, so an unscoped,
+  /// unsorted list could show, resume or cancel another student's session
+  /// (#2659). Sorted by [TutorSession.startTime] descending so `.first` is
+  /// the most recent active session deterministically.
+  Future<Result<List<TutorSession>>> getActiveSessions(
+      String studentId) async {
+    return Result.capture(() async {
+      final byStudent = filterBy((s) => s.studentId, studentId);
+      final active = byStudent
+          .where((s) => s.status == SessionStatus.inProgress)
+          .toList()
+        ..sort((a, b) => b.startTime.compareTo(a.startTime));
+      return active;
+    }, context: 'getActiveSessions');
   }
 
   Future<Result<List<TutorSession>>> getCompletedSessions(
@@ -90,6 +106,12 @@ class TutorSessionRepository extends Repository<TutorSession> {
       final sessions = sessionsResult.data!;
       final completed =
           sessions.where((s) => s.status == SessionStatus.completed);
+      // Explanation-only lessons (or sessions the student ended before
+      // answering anything) have no accuracy to contribute: their
+      // `accuracy` is a hard 0.0 by definition, so averaging them in drags
+      // the mean down for every student who also did a graded lesson
+      // (#1364). completedSessions still counts every completed session.
+      final graded = completed.where((s) => s.questionsAsked > 0);
 
       return Result.success({
         'totalSessions': sessions.length,
@@ -98,10 +120,10 @@ class TutorSessionRepository extends Repository<TutorSession> {
             0, (sum, s) => sum + (s.elapsedMinutes / 60.0)),
         'totalQuestions':
             completed.fold<int>(0, (sum, s) => sum + s.questionsAsked),
-        'averageAccuracy': completed.isEmpty
+        'averageAccuracy': graded.isEmpty
             ? 0.0
-            : completed.fold<double>(0, (sum, s) => sum + s.accuracy) /
-                completed.length,
+            : graded.fold<double>(0, (sum, s) => sum + s.accuracy) /
+                graded.length,
       });
     } catch (e, stackTrace) {
       _logger.w('Failed to get session stats', e, stackTrace);

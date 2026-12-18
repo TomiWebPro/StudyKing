@@ -138,7 +138,11 @@ while IFS= read -r src; do
       expected="${base%.dart}_test.dart"
       _check_file "$src" "$expected"
       ;;
-    lib/core/data/**/*.dart)
+    # `lib/core/data/**/*.dart` alone never matches direct children when
+    # globstar is off (`**/` requires a subdirectory), so include the direct
+    # `lib/core/data/*.dart` arm as well. In a bash case pattern `*` also
+    # matches `/`, so the direct arm covers nested files too.
+    lib/core/data/*.dart|lib/core/data/**/*.dart)
       base="test/${src#lib/}"
       expected="${base%.dart}_test.dart"
       _check_file "$src" "$expected"
@@ -150,6 +154,7 @@ if [ "$MISSING" -eq 0 ]; then
   echo "  PASS: All source files have corresponding test files."
 else
   echo "  FAIL: $MISSING source file(s) missing test files."
+  EXIT_CODE=1
 fi
 
 # ---- Summary ----

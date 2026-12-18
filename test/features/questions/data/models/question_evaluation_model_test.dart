@@ -227,13 +227,12 @@ void main() {
         expect(eval.correctAnswer, 'Ans');
       });
 
-      test('passes options as acceptableAnswers', () {
+      test('never treats legacy MCQ options as acceptable answers', () {
         final eval = QuestionEvaluation.fromLegacy(
           questionId: questionId,
           markscheme: 'Correct',
-          options: ['Opt1', 'Opt2'],
         );
-        expect(eval.acceptableAnswers, ['Opt1', 'Opt2']);
+        expect(eval.acceptableAnswers, isEmpty);
       });
 
       test('fromLegacy with all null optionals', () {
@@ -296,6 +295,21 @@ void main() {
         expect(eval.isMatch('Paris'), isTrue);
       });
 
+      test('empty correct answer matches only an empty answer', () {
+        final eval = QuestionEvaluation(
+          questionId: questionId, correctAnswer: '',
+        );
+        expect(eval.isMatch(''), isTrue);
+        expect(eval.isMatch('anything'), isFalse);
+      });
+
+      test('does not match on substrings', () {
+        final eval = QuestionEvaluation(
+          questionId: questionId, correctAnswer: 'cat',
+        );
+        expect(eval.isMatch('concatenate'), isFalse);
+      });
+
       test('matches acceptable answer', () {
         final eval = QuestionEvaluation(
           questionId: questionId, correctAnswer: 'Paris',
@@ -311,12 +325,12 @@ void main() {
         expect(eval.isMatch('London'), isFalse);
       });
 
-      test('fuzzyMatch with high word overlap', () {
+      test('fuzzyMatch with extra words does not match', () {
         final eval = QuestionEvaluation(
           questionId: questionId, correctAnswer: 'Newton second law motion',
           evaluationType: EvaluationType.fuzzyMatch,
         );
-        expect(eval.isMatch('Newton second law motion'), isTrue);
+        expect(eval.isMatch('Newton second law of motion'), isFalse);
       });
 
       test('fuzzyMatch with low word overlap', () {
@@ -327,7 +341,7 @@ void main() {
         expect(eval.isMatch('Einstein relativity'), isFalse);
       });
 
-      test('stepBased matches all steps', () {
+      test('stepBased does not grade by substring containment', () {
         final step1 = EvaluationStep(
           stepNumber: '1', requiredAnswer: 'F=ma', points: 1.0,
         );
@@ -339,7 +353,8 @@ void main() {
           evaluationType: EvaluationType.stepBased,
           steps: [step1, step2],
         );
-        expect(eval.isMatch('Using F=ma we get a=F/m'), isTrue);
+        expect(eval.isMatch('Using F=ma we get a=F/m'), isFalse);
+        expect(eval.isMatch('F=ma'), isTrue);
       });
 
       test('stepBased fails when missing a step', () {
@@ -365,13 +380,20 @@ void main() {
         expect(eval.isMatch(''), isFalse);
       });
 
-      test('partialMatch returns false (no special handling)', () {
+      test('partialMatch matches only the exact answer', () {
         final eval = QuestionEvaluation(
           questionId: questionId, correctAnswer: 'Paris',
           evaluationType: EvaluationType.partialMatch,
         );
         expect(eval.isMatch('Paris'), isTrue);
         expect(eval.isMatch('London'), isFalse);
+
+        final multiWord = QuestionEvaluation(
+          questionId: questionId, correctAnswer: 'the quick brown fox',
+          evaluationType: EvaluationType.partialMatch,
+        );
+        expect(multiWord.isMatch('the quick brown fox jumps'), isFalse);
+        expect(multiWord.isMatch('quick fox'), isFalse);
       });
 
       test('acceptableMatch returns false when not in acceptable list', () {
@@ -385,12 +407,12 @@ void main() {
         expect(eval.isMatch('Marseille'), isFalse);
       });
 
-      test('fuzzyMatch with matching ratio > 0.7 returns true', () {
+      test('fuzzyMatch with one wrong word does not match', () {
         final eval = QuestionEvaluation(
           questionId: questionId, correctAnswer: 'one two three four',
           evaluationType: EvaluationType.fuzzyMatch,
         );
-        expect(eval.isMatch('one two three different'), isTrue);
+        expect(eval.isMatch('one two three different'), isFalse);
       });
 
       test('fuzzyMatch with low matching ratio returns false', () {
