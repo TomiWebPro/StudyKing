@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/study_streak.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'planner_providers.dart' show plannerServiceProvider, clockProvider;
@@ -30,7 +31,7 @@ class AdherenceSummaryData {
 final adherenceSummaryProvider =
     FutureProvider.family<AdherenceSummaryData, String>((ref, studentId) async {
   final service = ref.watch(plannerServiceProvider);
-  final recordsResult = await service.getAdherenceRecords();
+  final recordsResult = await service.getAdherenceRecordsFor(studentId);
   if (recordsResult.isFailure) {
     final error = recordsResult.error ?? 'Failed to load adherence records';
     _logger.w('Failed to load adherence records: $error');
@@ -41,13 +42,41 @@ final adherenceSummaryProvider =
     return const AdherenceSummaryData();
   }
   try {
+    // Rest days are neutral for adherence: the plan schedules no work
+    // on them, so a rest-day session must not add an adherence day and
+    // a rest day without a session must not break a streak (#520). The
+    // plan is the only source that knows which days are rest days, and
+    // it is read for the requested [studentId] (the provider is
+    // family-keyed by it), never for the session student. A failed read
+    // is surfaced, not flattened to "no rest days": silently recomputing
+    // without them would break the streak exactly when storage is
+    // unhealthy.
+    final planResult = await service.loadExistingPlanFor(studentId);
+    if (planResult.isFailure) {
+      final error = planResult.error ?? 'Failed to load plan';
+      _logger.w('Failed to load plan for adherence summary: $error');
+      throw Exception(error);
+    }
+    final plan = planResult.data;
+    final restDays = <DateTime>{
+      if (plan != null)
+        for (final day in plan.dailyPlans)
+          if (day.isRestDay) day.date.dateOnly,
+    };
+
     // Adherence records are created per finished session, so a day
     // can have several records and inactive days none. Aggregate to
     // one mean adherence value per calendar day before computing
     // any day-based stat (matches the weeklyTrend aggregation below).
     final recordsByDay = <DateTime, List<PlanAdherenceModel>>{};
     for (final record in records) {
-      recordsByDay.putIfAbsent(record.date.dateOnly, () => []).add(record);
+      final day = record.date.dateOnly;
+      // A rest day is not an adherence day, whatever was recorded on it.
+      if (restDays.contains(day)) continue;
+      recordsByDay.putIfAbsent(day, () => []).add(record);
+    }
+    if (recordsByDay.isEmpty) {
+      return const AdherenceSummaryData();
     }
     final dayScores = <DateTime, double>{};
     for (final entry in recordsByDay.entries) {
@@ -58,9 +87,9 @@ final adherenceSummaryProvider =
 
     final totalDays = dayScores.length;
     final completedDays =
-        dayScores.values.where((score) => score >= 0.5).length;
+        dayScores.values.where((score) => score >= lowAdherenceThreshold).length;
     final lowAdherenceDays =
-        dayScores.values.where((score) => score < 0.3).length;
+        dayScores.values.where((score) => score < criticalAdherenceThreshold).length;
     final averageAdherence = totalDays > 0
         ? dayScores.values.fold<double>(0, (sum, score) => sum + score) /
             totalDays
@@ -68,22 +97,15 @@ final adherenceSummaryProvider =
 
     final now = ref.watch(clockProvider).now().dateOnly;
 
-    // Canonical streak semantics (#351): a day qualifies when its
-    // mean adherence is >= 0.5; the today-or-yesterday anchor for the
-    // current streak and the consecutive-run rule for the best streak
-    // both come from study_streak.dart.
-    final goodDays = dayScores.entries
-        .where((e) => e.value >= 0.5)
-        .map((e) => e.key)
-        .toSet();
-    // Every recorded day is evaluated: a low record today breaks the
-    // good streak rather than falling back to yesterday.
-    final currentStreak = currentStreakLength(
-      goodDays,
+    // Streak semantics (rest days neutral, in-progress grace for today)
+    // live in the shared day walk so the summary and the plan
+    // regeneration trigger cannot disagree about the same week.
+    final streaks = adherenceStreaks(
+      dayScores,
       now,
-      evaluatedDays: dayScores.keys.toSet(),
+      restDays: restDays,
+      threshold: lowAdherenceThreshold,
     );
-    final bestStreak = longestStreakLength(goodDays);
 
     final trend = <double>[];
     for (var i = 6; i >= 0; i--) {
@@ -111,8 +133,8 @@ final adherenceSummaryProvider =
       totalDays: totalDays,
       completedDays: completedDays,
       lowAdherenceDays: lowAdherenceDays,
-      currentStreak: currentStreak,
-      bestStreak: bestStreak,
+      currentStreak: streaks.current,
+      bestStreak: streaks.best,
       weeklyTrend: trend,
     );
   } catch (e) {
@@ -141,12 +163,22 @@ final todayAdherenceProvider =
     FutureProvider.family<TodayAdherenceData, String>((ref, studentId) async {
   final service = ref.watch(plannerServiceProvider);
   try {
-    final metricsResult = await service.getAdherenceMetrics();
+    final metricsResult = await service.getAdherenceMetricsFor(studentId);
+    if (metricsResult.isFailure) {
+      final error = metricsResult.error ?? 'Failed to load adherence metrics';
+      _logger.w('Failed to load adherence metrics: $error');
+      throw Exception(error);
+    }
     final metrics = metricsResult.data ?? {};
     final actualMinutes = metrics['actualMinutesToday'] ?? 0;
     final actualQuestions = metrics['actualQuestionsToday'] ?? 0;
 
-    final planResult = await service.loadExistingPlan();
+    final planResult = await service.loadExistingPlanFor(studentId);
+    if (planResult.isFailure) {
+      final error = planResult.error ?? 'Failed to load plan';
+      _logger.w('Failed to load plan for today adherence: $error');
+      throw Exception(error);
+    }
     final plan = planResult.data;
     if (plan == null) {
       return TodayAdherenceData(
@@ -178,7 +210,9 @@ final todayAdherenceProvider =
       progress: progress,
     );
   } catch (e) {
+    // A failed read is not an idle day: surface it as an async error
+    // instead of fabricating zero activity (#2368).
     _logger.w('Failed to load today adherence', e);
-    return const TodayAdherenceData();
+    rethrow;
   }
 });
