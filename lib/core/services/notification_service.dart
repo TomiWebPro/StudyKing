@@ -269,30 +269,91 @@ class NotificationService {
     required TimeOfDay remindAt,
     String? payload,
     tz.Location? location,
+  }) {
+    return _scheduleRepeatingReminder(
+      id: id,
+      title: title,
+      body: body,
+      remindAt: remindAt,
+      payload: payload,
+      location: location,
+      buildDetails: (l10n) => NotificationDetails(
+        android: AndroidNotificationDetails(
+          NotificationChannelIds.dailyReminder,
+          l10n.notifChannelDailyReminder,
+          channelDescription: l10n.notifChannelDailyReminderDesc,
+          importance: Importance.high,
+          priority: Priority.high,
+        ),
+        iOS: DarwinNotificationDetails(
+          presentAlert: true,
+          presentBadge: true,
+          presentSound: true,
+        ),
+      ),
+    );
+  }
+
+  /// Arms a repeating wellbeing reminder (bedtime/break/pacing) at
+  /// [remindAt] on the wellbeing channel.
+  ///
+  /// Shares [showDailyReminder]'s scheduling body so the two recurring
+  /// reminder kinds keep the same zone handling, platform fallback and
+  /// delivery gate; only the channel differs.
+  Future<Result<void>> showWellbeingReminder({
+    required int id,
+    required String title,
+    required String body,
+    required TimeOfDay remindAt,
+    String? payload,
+    tz.Location? location,
+  }) {
+    return _scheduleRepeatingReminder(
+      id: id,
+      title: title,
+      body: body,
+      remindAt: remindAt,
+      payload: payload,
+      location: location,
+      buildDetails: (l10n) => NotificationDetails(
+        android: AndroidNotificationDetails(
+          NotificationChannelIds.wellbeing,
+          l10n.notifChannelWellbeing,
+          channelDescription: l10n.notifChannelWellbeingDesc,
+          importance: Importance.high,
+          priority: Priority.high,
+        ),
+        iOS: DarwinNotificationDetails(
+          presentAlert: true,
+          presentBadge: true,
+          presentSound: true,
+        ),
+      ),
+    );
+  }
+
+  /// Shared scheduling body for the recurring reminder alarms.
+  ///
+  /// [buildDetails] resolves the channel-specific details once l10n is
+  /// available. The delivery gate is checked first so a suppressed reminder
+  /// still succeeds on platforms where l10n was never set.
+  Future<Result<void>> _scheduleRepeatingReminder({
+    required int id,
+    required String title,
+    required String body,
+    required TimeOfDay remindAt,
+    required NotificationDetails Function(AppLocalizations l10n) buildDetails,
+    String? payload,
+    tz.Location? location,
   }) async {
     try {
       if (!_deliveryEnabled) {
-        _logger.d('Daily reminder $id suppressed: notifications disabled');
+        _logger.d('Reminder $id suppressed: notifications disabled');
         return Result.success(null);
       }
       final l10n = _l10n;
       if (l10n == null) return Result.failure('l10n not initialized');
-      final androidDetails = AndroidNotificationDetails(
-        NotificationChannelIds.dailyReminder,
-        l10n.notifChannelDailyReminder,
-        channelDescription: l10n.notifChannelDailyReminderDesc,
-        importance: Importance.high,
-        priority: Priority.high,
-      );
-      final iosDetails = DarwinNotificationDetails(
-        presentAlert: true,
-        presentBadge: true,
-        presentSound: true,
-      );
-      final details = NotificationDetails(
-        android: androidDetails,
-        iOS: iosDetails,
-      );
+      final details = buildDetails(l10n);
 
       try {
         final local = location ?? await _resolveLocalLocation();
@@ -331,7 +392,7 @@ class NotificationService {
       }
       return Result.success(null);
     } catch (e) {
-      _logger.w('Failed to show daily reminder $id', e);
+      _logger.w('Failed to schedule reminder $id', e);
       return Result.failure(e.toString());
     }
   }

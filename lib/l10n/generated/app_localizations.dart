@@ -8370,6 +8370,30 @@ abstract class AppLocalizations {
   /// **'Time to study! You have study tasks planned for today.'**
   String get dailyReminderNotificationBody;
 
+  /// Title for wellbeing reminder notifications (bedtime, break, pacing)
+  ///
+  /// In en, this message translates to:
+  /// **'Wellbeing Reminder'**
+  String get wellbeingReminderNotificationTitle;
+
+  /// Body for the bedtime wellbeing reminder notification
+  ///
+  /// In en, this message translates to:
+  /// **'Time to wind down and rest. Tomorrow\'s study will be easier for it.'**
+  String get wellbeingReminderBedtimeBody;
+
+  /// Body for the break wellbeing reminder notification
+  ///
+  /// In en, this message translates to:
+  /// **'Take a short break: stretch, hydrate, breathe.'**
+  String get wellbeingReminderBreakBody;
+
+  /// Body for the pacing wellbeing reminder notification
+  ///
+  /// In en, this message translates to:
+  /// **'Check your pace. Steady progress beats burnout.'**
+  String get wellbeingReminderPacingBody;
+
   /// Hint shown in focus timer when no subjects exist yet
   ///
   /// In en, this message translates to:

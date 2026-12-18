@@ -5083,6 +5083,21 @@ class AppLocalizationsEn extends AppLocalizations {
       'Time to study! You have study tasks planned for today.';
 
   @override
+  String get wellbeingReminderNotificationTitle => 'Wellbeing Reminder';
+
+  @override
+  String get wellbeingReminderBedtimeBody =>
+      'Time to wind down and rest. Tomorrow\'s study will be easier for it.';
+
+  @override
+  String get wellbeingReminderBreakBody =>
+      'Take a short break: stretch, hydrate, breathe.';
+
+  @override
+  String get wellbeingReminderPacingBody =>
+      'Check your pace. Steady progress beats burnout.';
+
+  @override
   String get addSubjectsForFocusHint =>
       'Add subjects in Settings to track focus by subject.';
 

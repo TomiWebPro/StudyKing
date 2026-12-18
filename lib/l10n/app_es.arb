@@ -6614,6 +6614,22 @@
   "@dailyReminderNotificationBody": {
     "description": "Body for daily reminder study notification"
   },
+  "wellbeingReminderNotificationTitle": "Recordatorio de bienestar",
+  "@wellbeingReminderNotificationTitle": {
+    "description": "Title for wellbeing reminder notifications (bedtime, break, pacing)"
+  },
+  "wellbeingReminderBedtimeBody": "Es hora de bajar el ritmo y descansar. El estudio de mañana será más fácil así.",
+  "@wellbeingReminderBedtimeBody": {
+    "description": "Body for the bedtime wellbeing reminder notification"
+  },
+  "wellbeingReminderBreakBody": "Tome una pausa breve: estírese, hidrátese y respire.",
+  "@wellbeingReminderBreakBody": {
+    "description": "Body for the break wellbeing reminder notification"
+  },
+  "wellbeingReminderPacingBody": "Revise su ritmo. La constancia rinde más que el agotamiento.",
+  "@wellbeingReminderPacingBody": {
+    "description": "Body for the pacing wellbeing reminder notification"
+  },
   "addSubjectsForFocusHint": "Agregue materias en Ajustes para realizar un seguimiento del enfoque por materia.",
   "@addSubjectsForFocusHint": {
     "description": "Hint shown in focus timer when no subjects exist yet"

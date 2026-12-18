@@ -6659,6 +6659,22 @@
   "@dailyReminderNotificationBody": {
     "description": "Body for daily reminder study notification"
   },
+  "wellbeingReminderNotificationTitle": "Wellbeing Reminder",
+  "@wellbeingReminderNotificationTitle": {
+    "description": "Title for wellbeing reminder notifications (bedtime, break, pacing)"
+  },
+  "wellbeingReminderBedtimeBody": "Time to wind down and rest. Tomorrow's study will be easier for it.",
+  "@wellbeingReminderBedtimeBody": {
+    "description": "Body for the bedtime wellbeing reminder notification"
+  },
+  "wellbeingReminderBreakBody": "Take a short break: stretch, hydrate, breathe.",
+  "@wellbeingReminderBreakBody": {
+    "description": "Body for the break wellbeing reminder notification"
+  },
+  "wellbeingReminderPacingBody": "Check your pace. Steady progress beats burnout.",
+  "@wellbeingReminderPacingBody": {
+    "description": "Body for the pacing wellbeing reminder notification"
+  },
   "addSubjectsForFocusHint": "Add subjects in Settings to track focus by subject.",
   "@addSubjectsForFocusHint": {
     "description": "Hint shown in focus timer when no subjects exist yet"
