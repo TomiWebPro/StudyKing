@@ -4,8 +4,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/live_voice.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/widgets/live_voice_dialog.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+class _FixedClock implements Clock {
+  _FixedClock(this.fixed);
+
+  DateTime fixed;
+
+  void advance(Duration by) => fixed = fixed.add(by);
+
+  @override
+  DateTime now() => fixed;
+}
 
 class _Call extends ChangeNotifier implements LiveVoice {
   @override
@@ -53,8 +65,14 @@ void main() {
           home: Scaffold(
             body: Consumer(
               builder: (context, ref, _) => TextButton(
-                onPressed: () =>
-                    showLiveVoice(context, ref, [], topic: 'Math', call: true),
+                onPressed: () => showLiveVoice(
+                  context,
+                  ref,
+                  [],
+                  clock: _FixedClock(DateTime.utc(2026, 1, 1, 12)),
+                  topic: 'Math',
+                  call: true,
+                ),
                 child: const Text('Call'),
               ),
             ),
@@ -75,6 +93,7 @@ void main() {
   for (final reason in ['hang-up', 'background', 'deadline']) {
     testWidgets('mute and release on $reason', (tester) async {
       final call = _Call();
+      final clock = _FixedClock(DateTime.utc(2026, 1, 1, 12));
       await tester.pumpWidget(
         MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -86,7 +105,9 @@ void main() {
                 MaterialPageRoute(
                   builder: (_) => LiveVoiceDialog(
                     session: call,
+                    clock: clock,
                     lesson: LiveLesson(
+                      clock: clock,
                       locale: 'en',
                       topic: 'Algebra',
                       deadline: reason == 'deadline' ? DateTime(2020) : null,
@@ -122,4 +143,49 @@ void main() {
       expect(find.text('Open'), findsOneWidget);
     });
   }
+
+  testWidgets('call ends only after the clock passes the deadline', (
+    tester,
+  ) async {
+    final call = _Call();
+    final clock = _FixedClock(DateTime.utc(2026, 1, 1, 12));
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => LiveVoiceDialog(
+                  session: call,
+                  clock: clock,
+                  lesson: LiveLesson(
+                    clock: clock,
+                    locale: 'en',
+                    topic: 'Algebra',
+                    deadline: clock.now().add(const Duration(minutes: 1)),
+                    messages: [],
+                  ),
+                ),
+              ),
+            ),
+            child: const Text('Open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Open'), findsNothing);
+    expect(call.phase, isNot(LivePhase.ended));
+
+    clock.advance(const Duration(minutes: 2));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(call.phase, LivePhase.ended);
+    expect(find.text('Open'), findsOneWidget);
+  });
 }

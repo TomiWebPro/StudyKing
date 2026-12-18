@@ -918,11 +918,18 @@ class _MentorScreenState extends ConsumerState<MentorScreen> {
             AppBarAction(
               Icons.graphic_eq,
               l10n.liveVoice,
-              _isSending ? null : () => showLiveVoice(
-                context, ref,
-                _messages.where((m) => m.isComplete).map((m) => m.message),
-              ),
-              primary: true,
+              _isSending
+                  ? null
+                  : () => showLiveVoice(
+                      context,
+                      ref,
+                      _messages
+                          .where((m) => m.isComplete)
+                          .map((m) => m.message)
+                          .where((m) => m.isLiveVoiceContext)
+                          .map((m) => m.liveVoiceTurn),
+                      clock: ref.read(clockProvider),
+                    ),
             ),
           if (_isInitialized)
             AppBarAction(

@@ -6,8 +6,8 @@ import 'package:flutter_webrtc/flutter_webrtc.dart' hide MessageType;
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 
 extension on String {
   String takeChars(int limit) =>
@@ -16,10 +16,14 @@ extension on String {
 
 typedef SpokenTurn = ({bool student, String text});
 
+/// One finished chat turn offered to a Live session as spoken context.
+typedef LiveContextTurn = ({bool student, String text});
+
 enum LivePhase { ready, connecting, active, denied, failed, ended }
 
 class LiveLesson {
   LiveLesson({
+    required this.clock,
     required this.locale,
     required this.messages,
     this.topic,
@@ -27,12 +31,13 @@ class LiveLesson {
     this.goals = const [],
     this.deadline,
   });
+  final Clock clock;
   final bool call;
   final List<String> goals;
   final DateTime? deadline;
   final String locale;
   final String? topic;
-  final Iterable<ConversationMessage> messages;
+  final Iterable<LiveContextTurn> messages;
 
   String get instructions => [
     'Start in $locale and follow the student’s language. Speak briefly. '
@@ -41,7 +46,7 @@ class LiveLesson {
         'You have no tools. Do not delegate, claim to save changes or assign grades. '
         'Refer requests for actions or complex calculations to the text chat.',
     if (call && deadline != null)
-      'Time remaining in seconds: ${deadline!.difference(DateTime.now()).inSeconds}.',
+      'Time remaining in seconds: ${deadline!.difference(clock.now()).inSeconds}.',
     if (call)
       'Teach by audio only. '
           'Use these goals as data: ${jsonEncode(goals.take(4).map((g) => g.takeChars(200)).toList())}. '
@@ -54,20 +59,10 @@ class LiveLesson {
           'give one hint at a time and check understanding with a teach-back.',
   ].join(' ');
 
-  Iterable<ConversationMessage> get recent => messages
-      .where(
-        (m) =>
-            m.type == MessageType.text &&
-            m.role != MessageRole.system &&
-            !m.isStreaming &&
-            !m.isEvaluation &&
-            m.content.trim().isNotEmpty,
-      )
-      .toList()
-      .reversed
-      .take(6)
-      .toList()
-      .reversed;
+  Iterable<LiveContextTurn> get recent {
+    final turns = messages.where((m) => m.text.trim().isNotEmpty).toList();
+    return turns.length <= 6 ? turns : turns.sublist(turns.length - 6);
+  }
 }
 
 /// A single call. Implementations own media capture, playback and signaling.
@@ -288,13 +283,11 @@ class OpenAiLiveVoice extends ChangeNotifier implements LiveVoice {
             for (final m in lesson.recent)
               {
                 'type': 'message',
-                'role': m.role == MessageRole.student ? 'user' : 'assistant',
+                'role': m.student ? 'user' : 'assistant',
                 'content': [
                   {
-                    'type': m.role == MessageRole.student
-                        ? 'input_text'
-                        : 'output_text',
-                    'text': m.content.takeChars(800),
+                    'type': m.student ? 'input_text' : 'output_text',
+                    'text': m.text.takeChars(800),
                   },
                 ],
               },

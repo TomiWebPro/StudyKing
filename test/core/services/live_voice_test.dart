@@ -7,7 +7,16 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:studyking/core/services/live_voice.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
-import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
+import 'package:studyking/core/utils/clock.dart';
+
+class _FixedClock implements Clock {
+  _FixedClock(this.fixed);
+
+  DateTime fixed;
+
+  @override
+  DateTime now() => fixed;
+}
 
 class _Track extends Fake implements MediaStreamTrack {
   @override
@@ -97,23 +106,15 @@ void main() {
   late http.Request request;
   late OpenAiLiveVoice session;
   int status = 201;
+  final clock = _FixedClock(DateTime.utc(2026, 1, 1, 12));
   final lesson = LiveLesson(
+    clock: clock,
     locale: 'es',
     topic: 'Algebra',
     call: true,
     goals: ['Factor'],
-    deadline: DateTime.now().add(const Duration(minutes: 10)),
-    messages: List.generate(
-      9,
-      (i) => ConversationMessage(
-        id: '$i',
-        sessionId: 's',
-        role: i == 8 ? MessageRole.system : MessageRole.student,
-        type: MessageType.text,
-        content: 'turn $i',
-        timestamp: DateTime.now(),
-      ),
-    ),
+    deadline: clock.now().add(const Duration(minutes: 10)),
+    messages: [for (var i = 0; i < 8; i++) (student: true, text: 'turn $i')],
   );
   setUp(() {
     status = 201;
@@ -143,6 +144,10 @@ void main() {
       expect(config['model'], 'gpt-live-1.1');
       expect(config['store'], false);
       expect(config['instructions'], contains('Factor'));
+      expect(
+        config['instructions'],
+        contains('Time remaining in seconds: 600'),
+      );
       expect(config['input'], hasLength(6));
       expect(config['input'].first['content'].first['text'], 'turn 2');
       peer.channel.emit('session.started');
@@ -192,7 +197,11 @@ void main() {
   });
 
   test('mentor coaching has no lesson or grading instructions to perform', () {
-    final prompt = LiveLesson(locale: 'es', messages: []).instructions;
+    final prompt = LiveLesson(
+      clock: _FixedClock(DateTime.utc(2026, 1, 1, 12)),
+      locale: 'es',
+      messages: [],
+    ).instructions;
     expect(prompt, contains('Mentor'));
     expect(prompt, contains('Start in es'));
     expect(prompt, isNot(contains('Teach by audio only')));

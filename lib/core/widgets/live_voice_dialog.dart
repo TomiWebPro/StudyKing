@@ -5,16 +5,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart';
 import 'package:studyking/core/services/live_voice.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/time_utils.dart';
-import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 Future<List<SpokenTurn>> showLiveVoice(
   BuildContext context,
   WidgetRef ref,
-  Iterable<ConversationMessage> messages, {
+  Iterable<LiveContextTurn> messages, {
+  required Clock clock,
   String? topic,
   bool call = false,
   List<String> goals = const [],
@@ -32,6 +33,7 @@ Future<List<SpokenTurn>> showLiveVoice(
   }
   final session = factory();
   final lesson = LiveLesson(
+    clock: clock,
     locale: l.localeName,
     messages: messages.toList(),
     topic: topic,
@@ -65,13 +67,14 @@ Future<List<SpokenTurn>> showLiveVoice(
     await voice.stopSpeaking();
     if (!context.mounted ||
         ModalRoute.of(context)?.isCurrent == false ||
-        deadline?.isBefore(DateTime.now()) == true) {
+        deadline?.isBefore(clock.now()) == true) {
       return [];
     }
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         fullscreenDialog: true,
-        builder: (_) => LiveVoiceDialog(session: session, lesson: lesson),
+        builder: (_) =>
+            LiveVoiceDialog(session: session, lesson: lesson, clock: clock),
       ),
     );
   } finally {
@@ -85,9 +88,11 @@ class LiveVoiceDialog extends StatefulWidget {
     super.key,
     required this.session,
     required this.lesson,
+    required this.clock,
   });
   final LiveVoice session;
   final LiveLesson lesson;
+  final Clock clock;
 
   @override
   State<LiveVoiceDialog> createState() => _LiveVoiceDialogState();
@@ -109,8 +114,8 @@ class _LiveVoiceDialogState extends State<LiveVoiceDialog>
     session.addListener(_changed);
     unawaited(session.start(widget.lesson));
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (widget.lesson.deadline?.isBefore(DateTime.now()) == true) {
-        _hangUp();
+      if (widget.lesson.deadline?.isBefore(widget.clock.now()) == true) {
+        unawaited(_hangUp());
       } else if (_elapsed.isRunning) {
         setState(() {});
       }
@@ -154,7 +159,7 @@ class _LiveVoiceDialogState extends State<LiveVoiceDialog>
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
-      _hangUp();
+      unawaited(_hangUp());
     }
   }
 

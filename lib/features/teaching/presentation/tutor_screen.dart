@@ -26,7 +26,7 @@ import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/widgets/loading_screen.dart';
 import 'package:studyking/core/services/prerequisite_check_service.dart';
 import 'package:studyking/features/teaching/providers/teaching_providers.dart'
-    show tutorServiceProvider;
+    show clockProvider, tutorServiceProvider;
 import '../../../l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import '../services/conversation_manager.dart';
@@ -260,7 +260,10 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
       _lessonPlan = manager.lessonPlan;
       _timer?.cancel();
 
-      _deadline = DateTime.now().add(Duration(minutes: _plannedDurationMinutes));
+      _deadline = ref
+          .read(clockProvider)
+          .now()
+          .add(Duration(minutes: _plannedDurationMinutes));
       _timer = Timer.periodic(const Duration(minutes: 1), (_) {
         if (!mounted) return;
         setState(() => _elapsedMinutes++);
@@ -306,8 +309,16 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     final manager = _manager;
     if (manager == null || _isSending) return;
     final turns = await showLiveVoice(
-      context, ref, _displayMessages, topic: widget.topicTitle,
-      call: call, goals: _lessonPlan?.goals ?? const [], deadline: _deadline,
+      context,
+      ref,
+      _displayMessages
+          .where((m) => m.isLiveVoiceContext)
+          .map((m) => m.liveVoiceTurn),
+      clock: ref.read(clockProvider),
+      topic: widget.topicTitle,
+      call: call,
+      goals: _lessonPlan?.goals ?? const [],
+      deadline: _deadline,
     );
     if (!mounted || manager != _manager || turns.isEmpty) return;
     setState(() => _isSending = true);
