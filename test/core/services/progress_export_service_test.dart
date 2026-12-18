@@ -22,6 +22,7 @@ import 'package:studyking/features/practice/data/repositories/question_evaluatio
 import 'package:studyking/features/practice/data/repositories/topic_dependency_repository.dart';
 import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 
 /// Captures the [ShareParams] the export service hands to share_plus.
 class _CapturingSharePlatform extends SharePlatform {
@@ -839,14 +840,35 @@ void main() {
       test('shareComprehensiveJSON logs warnings and degrades gracefully', () async {
         _installLogCapture();
         addTearDown(_uninstallLogCapture);
+        // share_plus is not registered in unit tests; stub the platform so the
+        // share itself succeeds and the only failures are the data-source ones.
+        final fakeShare = _FakeSharePlatform();
+        SharePlatform.instance = fakeShare;
 
         final result = await failingService().shareComprehensiveJSON("student1", "file", l10n);
 
-        expect(result.isSuccess || result.isFailure, isTrue);
+        expect(result.isSuccess, isTrue);
+        expect(fakeShare.sharedParams, isNotNull,
+            reason: 'the JSON must reach the share sheet, not abort early');
+        expect(fakeShare.sharedParams!.files, hasLength(1));
+        expect(fakeShare.sharedParams!.files!.single.mimeType,
+            'application/json');
         final warnings = _capturedLogs.where((l) => l.contains('[W]')).toList();
         expect(warnings, isNotEmpty);
         expect(warnings.any((l) => l.contains('getBadges')), isTrue);
       });
     });
   });
+}
+
+/// Records the payload handed to the share sheet and reports "unavailable"
+/// like the real Linux implementation does when no share result exists.
+class _FakeSharePlatform extends SharePlatform {
+  ShareParams? sharedParams;
+
+  @override
+  Future<ShareResult> share(ShareParams params) async {
+    sharedParams = params;
+    return ShareResult.unavailable;
+  }
 }
