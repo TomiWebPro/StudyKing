@@ -557,6 +557,20 @@ void main() {
       });
     });
 
+    group('getConsecutiveStudyDays', () {
+      test('propagates a failed session read as Result.failure, never a '
+          '0-day streak (architect-marker: failure-as-empty)', () async {
+        repo.setFailNextOperations(true);
+
+        final result = await repo.getConsecutiveStudyDays();
+
+        expect(result.isFailure, isTrue);
+        // The whole point of the marker: a failure must not masquerade
+        // as a plausible empty streak.
+        expect(result.data, isNull);
+      });
+    });
+
     group('getTodayDurationBySubject', () {
       test('returns per-subject durations for today', () async {
         final today = clock.now();

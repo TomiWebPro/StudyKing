@@ -104,6 +104,19 @@ class _GatedSaveSessionRepository extends _FakeSessionRepository {
   }
 }
 
+/// Lets the initial screen load read sessions, then fails the streak
+/// read that [SessionRepository.getConsecutiveStudyDays] performs.
+class _FailSecondGetAllSessionRepository extends _FakeSessionRepository {
+  int getAllCalls = 0;
+
+  @override
+  Future<Result<List<Session>>> getAll() async {
+    getAllCalls++;
+    if (getAllCalls > 1) return Result.failure('streak read failed');
+    return super.getAll();
+  }
+}
+
 class _FakeSubjectRepository extends SubjectRepository {
   _FakeSubjectRepository({List<Subject>? subjects}) : _subjects = subjects ?? [];
 
@@ -383,6 +396,18 @@ void main() {
 
       expect(find.text('An error occurred. Please try again.'), findsNothing);
       expect(find.text('No sessions yet'), findsOneWidget);
+    });
+
+    testWidgets('streak read failure shows error/retry, not a 0-day streak '
+        '(architect-marker: failure-as-empty)', (tester) async {
+      final repo = _FailSecondGetAllSessionRepository();
+      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpAndSettle();
+
+      // The initial session load succeeded; only the streak read failed.
+      // It must surface the retry state instead of rendering streak 0.
+      expect(find.text('An error occurred. Please try again.'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Retry'), findsOneWidget);
     });
 
     testWidgets('failed subject read shows retry message instead of hiding the picker (#1664)', (tester) async {

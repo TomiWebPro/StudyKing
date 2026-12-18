@@ -18,11 +18,13 @@ class _FakeSessionRepo extends SessionRepository {
   List<Session> _todaySessions = [];
   int _todayDurationMs = 0;
   int? _consecutiveDays;
+  bool _failConsecutiveDays = false;
 
   void setAllSessions(List<Session> sessions) => _allSessions = sessions;
   void setTodaySessions(List<Session> sessions) => _todaySessions = sessions;
   void setTodayDurationMs(int ms) => _todayDurationMs = ms;
   void setConsecutiveDays(int days) => _consecutiveDays = days;
+  void setFailConsecutiveDays(bool fail) => _failConsecutiveDays = fail;
 
   @override
   Future<Result<List<Session>>> getAll() async => Result.success(_allSessions);
@@ -35,6 +37,9 @@ class _FakeSessionRepo extends SessionRepository {
 
   @override
   Future<Result<int>> getConsecutiveStudyDays() async {
+    if (_failConsecutiveDays) {
+      return Result.failure('simulated streak read failure');
+    }
     if (_consecutiveDays != null) return Result.success(_consecutiveDays!);
     return super.getConsecutiveStudyDays();
   }
@@ -697,6 +702,32 @@ void main() {
 
           await service.checkWellbeingAndGenerateNudges();
           expect(nudgeRepo.createdNudges.where((n) => n.message.contains('study streak')), isEmpty);
+        });
+
+        test('a failed streak read is unknown, not a 0-day streak '
+            '(architect-marker: failure-as-empty)', () async {
+          final sessionRepo = _FakeSessionRepo();
+          sessionRepo.setConsecutiveDays(7);
+          sessionRepo.setFailConsecutiveDays(true);
+
+          final nudgeRepo = _FakeNudgeRepo();
+          final service = _createService(
+            sessionRepository: sessionRepo,
+            nudgeRepo: nudgeRepo,
+          );
+
+          final result = await service.checkWellbeingAndGenerateNudges();
+          expect(result.isSuccess, isTrue);
+          expect(
+            nudgeRepo.createdNudges.where((n) => n.message.contains('study streak')),
+            isEmpty,
+          );
+          // The inactivity fallback must not fire either: it is reserved
+          // for a known zero streak.
+          expect(
+            nudgeRepo.createdNudges.where((n) => n.dayCount != null),
+            isEmpty,
+          );
         });
       });
 
