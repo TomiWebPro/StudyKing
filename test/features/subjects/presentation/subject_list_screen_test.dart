@@ -25,10 +25,14 @@ class _FakeSubjectBox {
 
 class _FakeSubjectRepository extends SubjectRepository {
   final _FakeSubjectBox _box;
+  int getAllCalls = 0;
   _FakeSubjectRepository(this._box);
 
   @override
-  Future<Result<List<Subject>>> getAll() async => Result.success(_box.values.toList());
+  Future<Result<List<Subject>>> getAll() async {
+    getAllCalls++;
+    return Result.success(_box.values.toList());
+  }
 
   @override
   Future<Result<Subject?>> get(String id) async => Result.success(_box.get(id));
@@ -185,6 +189,45 @@ void main() {
       expect(find.text('Physics'), findsOneWidget);
       expect(find.text('MATH101'), findsOneWidget);
       expect(find.text('PHY101'), findsOneWidget);
+    });
+
+    testWidgets('a rebuild does not re-read the subjects box (#2250)',
+        (tester) async {
+      final box = _FakeSubjectBox();
+      box.addSubject(_subject(id: '1', name: 'Mathematics'));
+      final repo = _FakeSubjectRepository(box);
+      late StateSetter rebuildHost;
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          subjectsRepositoryProvider.overrideWith(() => _TestNotifier(repo)),
+          sessionRepositoryProvider.overrideWithValue(_FakeSessionRepository()),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          onGenerateRoute: _testRoute,
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              rebuildHost = setState;
+              // Non-const on purpose: an identical const widget would let
+              // Flutter skip the child rebuild entirely.
+              // ignore: prefer_const_constructors
+              return SubjectListScreen();
+            },
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final callsAfterFirstBuild = repo.getAllCalls;
+      expect(callsAfterFirstBuild, greaterThan(0));
+
+      rebuildHost(() {});
+      await tester.pumpAndSettle();
+
+      expect(repo.getAllCalls, callsAfterFirstBuild);
+      expect(find.text('Mathematics'), findsOneWidget);
     });
 
     testWidgets('displays subject cards with icons', (tester) async {

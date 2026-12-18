@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/features/sessions/services/session_export_service.dart';
 import 'package:studyking/l10n/generated/app_localizations_en.dart';
 
@@ -14,10 +15,28 @@ import 'package:studyking/l10n/generated/app_localizations_en.dart';
 class _CapturingSharePlatform extends SharePlatform {
   final calls = <ShareParams>[];
 
+  /// Bytes of every shared file, read while the file still exists: the
+  /// export service deletes its temp files as soon as sharing finishes
+  /// (#2186), so tests cannot read them afterwards.
+  final sharedFileBytes = <List<int>>[];
+
+  bool fail = false;
+
+  /// What the platform reports for each share; tests override it to
+  /// simulate a dismissed sheet or a platform that cannot report.
+  ShareResultStatus status = ShareResultStatus.success;
+
   @override
   Future<ShareResult> share(ShareParams params) async {
     calls.add(params);
-    return const ShareResult('shared', ShareResultStatus.success);
+    final files = params.files;
+    if (files != null) {
+      for (final file in files) {
+        sharedFileBytes.add(await file.readAsBytes());
+      }
+    }
+    if (fail) throw Exception('share unavailable');
+    return ShareResult('shared', status);
   }
 }
 
@@ -112,6 +131,9 @@ void main() {
 
   setUp(() {
     sharePlatform.calls.clear();
+    sharePlatform.sharedFileBytes.clear();
+    sharePlatform.fail = false;
+    sharePlatform.status = ShareResultStatus.success;
   });
 
   group('SessionExportService', () {
@@ -161,8 +183,29 @@ void main() {
         expect(csv, contains('session-1'));
         expect(csv, contains('student-1'));
         expect(csv, contains('subject-1'));
-        expect(csv, contains(startTime.toIso8601String()));
-        expect(csv, contains(endTime.toIso8601String()));
+        expect(csv, contains(startTime.toUtc().toIso8601String()));
+        expect(csv, contains(endTime.toUtc().toIso8601String()));
+      });
+
+      test('timestamps carry a UTC offset and round-trip to the same '
+          'instant', () {
+        final sessions = [
+          createSession(start: startTime, end: endTime),
+        ];
+        final csv = SessionExportService.sessionsToCSV(sessions);
+        final startUtc = startTime.toUtc().toIso8601String();
+        final endUtc = endTime.toUtc().toIso8601String();
+        expect(startUtc.endsWith('Z'), isTrue);
+        expect(csv, contains(startUtc));
+        expect(csv, contains(endUtc));
+        expect(
+          DateTime.parse(startUtc).millisecondsSinceEpoch,
+          startTime.millisecondsSinceEpoch,
+        );
+        expect(
+          DateTime.parse(endUtc).millisecondsSinceEpoch,
+          endTime.millisecondsSinceEpoch,
+        );
       });
 
       test('handles optional fields being null', () {
@@ -198,12 +241,18 @@ void main() {
         expect(csv, contains('70.0'));
       });
 
-      test('shows 0.0 accuracy when no questions answered', () {
+      test('uses the PDF undefined token when no questions answered', () async {
         final sessions = [
           createSession(start: startTime),
         ];
         final csv = SessionExportService.sessionsToCSV(sessions);
-        expect(csv, contains('0.0'));
+        final accuracyField = csv.trim().split('\n').last.split(',').last;
+        expect(accuracyField, '-');
+
+        final bytes = await SessionExportService.sessionsToPDF(
+            sessions, AppLocalizationsEn());
+        final rendered = _extractPdfStrings(bytes).join(' ');
+        expect(rendered, contains('-'));
       });
 
       test('escapes commas in values', () {
@@ -302,6 +351,23 @@ void main() {
         final json = SessionExportService.sessionsToJSON([session]);
         expect(json[0], equals(session.toJson()));
       });
+
+      test('timestamps carry a UTC offset and round-trip to the same '
+          'instant', () {
+        final sessions = [
+          createSession(start: startTime, end: endTime),
+        ];
+        final json = SessionExportService.sessionsToJSON(sessions);
+        final startStr = json.first['startTime'] as String;
+        final endStr = json.first['endTime'] as String;
+        expect(startStr.endsWith('Z'), isTrue);
+        expect(endStr.endsWith('Z'), isTrue);
+        expect(startStr, startTime.toUtc().toIso8601String());
+        expect(
+          DateTime.parse(startStr).millisecondsSinceEpoch,
+          startTime.millisecondsSinceEpoch,
+        );
+      });
     });
 
     group('sessionsToPDF', () {
@@ -382,6 +448,29 @@ void main() {
             reason: 'U+${rune.toRadixString(16).toUpperCase()} was not drawn',
           );
         }
+      });
+      // #1499: the summary total must keep the seconds the rows show.
+      test('total duration keeps seconds for sub-minute totals', () async {
+        final session = _createExportSession(actualDurationMs: 59000);
+        final bytes = await SessionExportService.sessionsToPDF([session], l10n);
+        final rendered = _extractPdfStrings(bytes).join(' ');
+        expect(rendered, isNot(contains('0m')));
+        expect(rendered, contains('59s'));
+      });
+
+      test('total duration keeps leftover seconds above a minute', () async {
+        final session = _createExportSession(actualDurationMs: 90000);
+        final bytes = await SessionExportService.sessionsToPDF([session], l10n);
+        final rendered = _extractPdfStrings(bytes).join(' ');
+        expect(rendered, contains('1m 30s'));
+      });
+
+      test('total duration includes seconds in the hours form', () async {
+        // 1h 1m 40s
+        final session = _createExportSession(actualDurationMs: 3700000);
+        final bytes = await SessionExportService.sessionsToPDF([session], l10n);
+        final rendered = _extractPdfStrings(bytes).join(' ');
+        expect(rendered, contains('1h 1m 40s'));
       });
     });
 
@@ -778,9 +867,10 @@ void main() {
         expect(origin, isNotNull);
         expect(origin!.width, greaterThan(0));
         expect(origin.height, greaterThan(0));
-        // #2406: the shared CSV file carries the UTF-8 BOM.
-        final sharedBytes =
-            await sharePlatform.calls.single.files!.single.readAsBytes();
+        // #2406: the shared CSV file carries the UTF-8 BOM. The bytes were
+        // captured at share time because the service deletes the temp file
+        // once sharing finishes (#2186).
+        final sharedBytes = sharePlatform.sharedFileBytes.single;
         expect(sharedBytes.take(3).toList(), [0xEF, 0xBB, 0xBF]);
         final view = PlatformDispatcher.instance.implicitView!;
         final screen = Rect.fromLTWH(
@@ -809,6 +899,114 @@ void main() {
           sharePlatform.calls.single.sharePositionOrigin,
           const Rect.fromLTWH(5, 6, 7, 8),
         );
+      });
+    });
+
+    group('temporary export files are removed after sharing (#2186)', () {
+      final l10n = AppLocalizationsEn();
+
+      test('shareCSV deletes the file after a successful share', () async {
+        final dir = await Directory.systemTemp.createTemp('pii_csv_');
+        addTearDown(() => dir.delete(recursive: true));
+
+        final result = await SessionExportService.shareCSV(
+          [createSession(start: startTime, end: endTime)],
+          'pii',
+          l10n: l10n,
+          directory: dir,
+        );
+
+        expect(result.isSuccess, isTrue);
+        final sharedPath = sharePlatform.calls.single.files!.single.path;
+        expect(File(sharedPath).existsSync(), isFalse);
+        expect(dir.listSync(), isEmpty);
+      });
+
+      test('shareJSON deletes the file when sharing fails', () async {
+        sharePlatform.fail = true;
+        final dir = await Directory.systemTemp.createTemp('pii_json_');
+        addTearDown(() => dir.delete(recursive: true));
+
+        final result = await SessionExportService.shareJSON(
+          [createSession(start: startTime, end: endTime)],
+          'pii',
+          l10n: l10n,
+          directory: dir,
+        );
+
+        expect(result.isFailure, isTrue);
+        final sharedPath = sharePlatform.calls.single.files!.single.path;
+        expect(File(sharedPath).existsSync(), isFalse);
+        expect(dir.listSync(), isEmpty);
+      });
+
+      test('sharePDF deletes the file after a successful share', () async {
+        final dir = await Directory.systemTemp.createTemp('pii_pdf_');
+        addTearDown(() => dir.delete(recursive: true));
+
+        final result = await SessionExportService.sharePDF(
+          [_createExportSession()],
+          'pii',
+          l10n,
+          directory: dir,
+        );
+
+        expect(result.isSuccess, isTrue);
+        final sharedPath = sharePlatform.calls.single.files!.single.path;
+        expect(File(sharedPath).existsSync(), isFalse);
+        expect(dir.listSync(), isEmpty);
+      });
+    });
+    group('share outcome is reported truthfully (#1334)', () {
+      final l10n = AppLocalizationsEn();
+
+      test('a dismissed share sheet is not reported as success', () async {
+        sharePlatform.status = ShareResultStatus.dismissed;
+        final dir = await Directory.systemTemp.createTemp('share_dismissed_');
+        addTearDown(() => dir.delete(recursive: true));
+
+        final result = await SessionExportService.shareCSV(
+          [createSession(start: startTime, end: endTime)],
+          'dismissed',
+          l10n: l10n,
+          directory: dir,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ShareOutcome.dismissed);
+        // The temp file is still cleaned up after the sheet closes (#2186).
+        expect(dir.listSync(), isEmpty);
+      });
+
+      test('an unavailable result is surfaced distinctly', () async {
+        sharePlatform.status = ShareResultStatus.unavailable;
+        final dir = await Directory.systemTemp.createTemp('share_unavailable_');
+        addTearDown(() => dir.delete(recursive: true));
+
+        final result = await SessionExportService.sharePDF(
+          [_createExportSession()],
+          'unavailable',
+          l10n,
+          directory: dir,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ShareOutcome.unavailable);
+      });
+
+      test('a confirmed share reports shared', () async {
+        final dir = await Directory.systemTemp.createTemp('share_shared_');
+        addTearDown(() => dir.delete(recursive: true));
+
+        final result = await SessionExportService.shareJSON(
+          [createSession(start: startTime, end: endTime)],
+          'shared',
+          l10n: l10n,
+          directory: dir,
+        );
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, ShareOutcome.shared);
       });
     });
   });

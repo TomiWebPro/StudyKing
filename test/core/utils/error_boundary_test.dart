@@ -51,6 +51,10 @@ void main() {
         // which forwarded it to the boundary.
         expect(tester.takeException(), isNotNull);
         expect(find.text('Something went wrong'), findsOneWidget);
+        // #2284: the fallback shows a non-empty, actionable message —
+        // never the bare "Error: " produced by errorWithMessage('').
+        expect(find.text('Error: Exception: boom'), findsOneWidget);
+        expect(find.text('Error: '), findsNothing);
         expect(find.text('Retry'), findsOneWidget);
         // The rest of the shell around the boundary keeps working.
         expect(find.text('ShellNav'), findsOneWidget);
@@ -131,7 +135,48 @@ void main() {
 
       expect(find.byIcon(Icons.error_outline), findsOneWidget);
       expect(find.text('Something went wrong'), findsOneWidget);
-      expect(find.textContaining('Error:'), findsOneWidget);
+      // #2284: the visible message carries the sanitized exception
+      // summary instead of an empty error string.
+      expect(find.text('Error: Exception: test error'), findsOneWidget);
+      expect(find.text('Error: '), findsNothing);
+    });
+
+    testWidgets('shows only the first line of a multi-line exception (#2284)',
+        (tester) async {
+      final details = FlutterErrorDetails(
+        exception: Exception('first-line-marker\nsecond-line-secret'),
+      );
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: AppErrorWidgetBuilder.build(details),
+        ),
+      ));
+
+      expect(find.text('Error: Exception: first-line-marker'), findsOneWidget);
+      expect(find.textContaining('second-line-secret'), findsNothing);
+    });
+
+    testWidgets('truncates a very long exception summary (#2284)',
+        (tester) async {
+      final details = FlutterErrorDetails(
+        exception: Exception('x' * 300),
+      );
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: AppErrorWidgetBuilder.build(details),
+        ),
+      ));
+
+      final textWidget = tester.widget<Text>(find.textContaining('xxxx'));
+      expect(textWidget.data, endsWith('…'));
+      expect(
+        textWidget.data!.length,
+        lessThanOrEqualTo('Error: '.length + 120),
+      );
     });
 
     testWidgets('renders error UI without retry when no callback provided', (
@@ -165,7 +210,12 @@ void main() {
 
       expect(find.byIcon(Icons.error_outline), findsOneWidget);
       expect(find.text('Something went wrong'), findsOneWidget);
-      expect(find.text('An unexpected error occurred.'), findsOneWidget);
+      // #2284: even without localization the message is non-empty and
+      // carries the sanitized summary (English fallback pattern).
+      expect(
+        find.text('An unexpected error occurred: Exception: test error'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('renders without MaterialApp/Directionality ancestor (#2702)',

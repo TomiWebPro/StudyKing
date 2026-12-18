@@ -518,6 +518,12 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{1 random question} other{{count} random questions}}'**
   String randomQuestions(int count);
 
+  /// Quick practice subtitle when the session is capped and readiness-ordered
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Up to 1 question, prioritised for you} other{Up to {count} questions, prioritised for you}}'**
+  String quickPracticeUpToQuestions(int count);
+
   /// Label for unavailable features
   ///
   /// In en, this message translates to:
@@ -800,6 +806,12 @@ abstract class AppLocalizations {
   /// **'Accuracy'**
   String get accuracy;
 
+  /// Screen-reader label for a topic's accuracy progress bar
+  ///
+  /// In en, this message translates to:
+  /// **'{percent} accuracy'**
+  String topicAccuracySemantics(String percent);
+
   /// Heading for exam configuration screen
   ///
   /// In en, this message translates to:
@@ -1043,8 +1055,8 @@ abstract class AppLocalizations {
   /// Semantic label for avatar selection
   ///
   /// In en, this message translates to:
-  /// **'Select avatar {iconKey}'**
-  String selectAvatar(String iconKey);
+  /// **'Select avatar {avatarName}'**
+  String selectAvatar(String avatarName);
 
   /// Label for full name input field
   ///
@@ -3332,7 +3344,7 @@ abstract class AppLocalizations {
   /// **'Adjust Plan'**
   String get adjustPlan;
 
-  /// Button to dismiss a nudge
+  /// Affirmative button that dismisses the stale session
   ///
   /// In en, this message translates to:
   /// **'Dismiss'**
@@ -4886,6 +4898,54 @@ abstract class AppLocalizations {
   /// **'Progress Analytics: plan adherence and mastery improvement metrics for analysis.'**
   String get exportInstrumentationDetail;
 
+  /// Confirm button label in export confirmation dialogs
+  ///
+  /// In en, this message translates to:
+  /// **'Export'**
+  String get exportAction;
+
+  /// Imperative description for CSV export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your full progress report as CSV.'**
+  String get exportCsvPrompt;
+
+  /// Imperative description for PDF export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your full progress report as PDF.'**
+  String get exportPdfPrompt;
+
+  /// Imperative description for JSON export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your full progress report as JSON.'**
+  String get exportJsonPrompt;
+
+  /// Imperative description for progress CSV export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your progress statistics as CSV.'**
+  String get exportProgressCsvPrompt;
+
+  /// Imperative description for instrumentation export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your progress analytics data.'**
+  String get exportInstrumentationPrompt;
+
+  /// Neutral message when the share sheet is dismissed without sharing
+  ///
+  /// In en, this message translates to:
+  /// **'Export cancelled'**
+  String get exportCancelled;
+
+  /// Message when the platform cannot report the share outcome
+  ///
+  /// In en, this message translates to:
+  /// **'Shared, but this device cannot confirm the result'**
+  String get shareResultUnavailable;
+
   /// Hint text suggesting to use Settings for full data backup
   ///
   /// In en, this message translates to:
@@ -5546,6 +5606,24 @@ abstract class AppLocalizations {
   /// **'Plan adjustment suggested'**
   String get planAdjustmentTitle;
 
+  /// Action title for a mentor-proposed study plan awaiting UI confirmation
+  ///
+  /// In en, this message translates to:
+  /// **'Create study plan'**
+  String get createPlanActionTitle;
+
+  /// Details of a mentor-proposed study plan in the pending actions list
+  ///
+  /// In en, this message translates to:
+  /// **'A {days}-day plan for {course}'**
+  String createPlanActionDetail(String course, int days);
+
+  /// Rejection shown when the active plan differs from the one a pending action was proposed against
+  ///
+  /// In en, this message translates to:
+  /// **'The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.'**
+  String get planChangedSinceProposal;
+
   /// Fallback action title
   ///
   /// In en, this message translates to:
@@ -5941,6 +6019,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'A weekly summary of your study time, accuracy, weak areas, and badges.'**
   String get weeklyDigestDescription;
+
+  /// Caption in notification settings disclosing that proactive nudges are delivered in the foreground only
+  ///
+  /// In en, this message translates to:
+  /// **'Nudges and digests run while StudyKing is open and catch up when you next launch it. Only the daily reminder and lesson alarms are scheduled with the system, so they still fire while the app is closed.'**
+  String get foregroundDeliveryNotice;
 
   /// Body of revision reminder notification
   ///
@@ -7016,6 +7100,24 @@ abstract class AppLocalizations {
   /// **'Dismiss All Missed'**
   String get dismissAllMissed;
 
+  /// Row action to dismiss a single stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss session'**
+  String get dismissSession;
+
+  /// Confirmation body when dismissing a stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.'**
+  String get dismissStaleSessionConfirmation;
+
+  /// Negative button that keeps the stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Keep session'**
+  String get keepSession;
+
   /// Section header for missed lessons with count
   ///
   /// In en, this message translates to:
@@ -7081,6 +7183,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Invalid scheduledTime. Provide an ISO 8601 datetime string (e.g. 2025-01-31T14:00:00Z).'**
   String get toolScheduleLessonInvalidTime;
+
+  /// Error message when schedule_lesson receives a past or date-only scheduledTime
+  ///
+  /// In en, this message translates to:
+  /// **'scheduledTime must be in the future and include a time of day. Provide a future ISO 8601 datetime (e.g. 2025-01-31T14:00:00Z).'**
+  String get toolScheduleLessonPastTime;
 
   /// Result message when a rest day is scheduled via tool
   ///
@@ -8364,6 +8472,12 @@ abstract class AppLocalizations {
   /// **'All types'**
   String get allTypes;
 
+  /// Filter label showing all question provenance models (AI or manual)
+  ///
+  /// In en, this message translates to:
+  /// **'All models'**
+  String get allModels;
+
   /// Label for the task-type filter dropdown in the LLM task manager
   ///
   /// In en, this message translates to:
@@ -8794,6 +8908,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No structured content available for this source'**
   String get noChunksAvailable;
+
+  /// Warning when part of a source's stored chunk index is corrupt
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 stored chunk could not be read} other{{count} stored chunks could not be read}}'**
+  String unreadableChunks(int count);
 
   /// Label for a chunk without a heading, showing its 1-based number
   ///
@@ -10287,6 +10407,30 @@ abstract class AppLocalizations {
   /// **'Marks this upload as a syllabus for structured topic generation'**
   String get syllabusUploadToggleHint;
 
+  /// Marker shown next to a suggested curriculum that has seed topics
+  ///
+  /// In en, this message translates to:
+  /// **'Curriculum topics available'**
+  String get curriculumTopicsAvailable;
+
+  /// Shown after creating a subject whose name matches no curriculum seed
+  ///
+  /// In en, this message translates to:
+  /// **'No curriculum topics found for \"{name}\". You can add topics manually.'**
+  String noCurriculumTopicsFor(String name);
+
+  /// Inline error in the source detail topic card when topics cannot be read
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to load topics'**
+  String get failedToLoadTopics;
+
+  /// Shown when Undo finds the deleted source was recreated meanwhile and must not be overwritten
+  ///
+  /// In en, this message translates to:
+  /// **'Undo skipped: this source already exists again.'**
+  String get undoSkippedSourceExists;
+
   /// Section title for backup AI provider configuration
   ///
   /// In en, this message translates to:
@@ -10550,6 +10694,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Leave empty for no encryption'**
   String get backupEncryptionPasswordHint;
+
+  /// Label for the backup password confirmation field
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm password'**
+  String get backupPasswordConfirm;
+
+  /// Inline error when the backup password and its confirmation differ
+  ///
+  /// In en, this message translates to:
+  /// **'Passwords do not match'**
+  String get backupPasswordMismatch;
+
+  /// Inline error when the backup encryption password is too short
+  ///
+  /// In en, this message translates to:
+  /// **'Use at least {minLength} characters'**
+  String backupPasswordTooShort(int minLength);
+
+  /// Tooltip for the button that reveals a password field
+  ///
+  /// In en, this message translates to:
+  /// **'Show password'**
+  String get showPassword;
+
+  /// Tooltip for the button that hides a password field
+  ///
+  /// In en, this message translates to:
+  /// **'Hide password'**
+  String get hidePassword;
+
+  /// Explains why backup actions are disabled on web
+  ///
+  /// In en, this message translates to:
+  /// **'Backup and restore are not available in the web app. Use the mobile or desktop app.'**
+  String get backupUnavailableOnWeb;
 
   /// Button label in lesson summary to practice lesson topics in study hub
   ///
@@ -11162,6 +11342,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This content was already uploaded as \"{title}\". It was not uploaded again.'**
   String pipelineErrorDuplicateTitle(String title);
+
+  /// Content pipeline error: the student cancelled the run
+  ///
+  /// In en, this message translates to:
+  /// **'Processing was cancelled.'**
+  String get pipelineErrorCancelled;
+
+  /// Button label while a cancelled upload waits for its run to end
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelling...'**
+  String get cancelling;
 
   /// Content pipeline progress stage: extracting text
   ///
