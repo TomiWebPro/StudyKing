@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/adapters/plan_adherence_model_adapter.dart';
 import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
@@ -331,15 +332,17 @@ void main() {
 
       test('getWeeklyForPlan returns only the requested plan this week',
           () async {
+        // Fake clock is fixed at 2024-06-03 (Monday): the calendar week is
+        // [2024-06-03, 2024-06-10), the same window getWeekly uses.
         await repository.create(createTestAdherence(
           id: 'a1', studentId: 's1', planId: 'plan-a',
-          date: DateTime.now().subtract(const Duration(days: 2))));
+          date: DateTime(2024, 6, 4)));
         await repository.create(createTestAdherence(
           id: 'b1', studentId: 's1', planId: 'plan-b',
-          date: DateTime.now().subtract(const Duration(days: 2))));
+          date: DateTime(2024, 6, 4)));
         await repository.create(createTestAdherence(
           id: 'a-old', studentId: 's1', planId: 'plan-a',
-          date: DateTime.now().subtract(const Duration(days: 10))));
+          date: DateTime(2024, 5, 20)));
 
         final result = await repository.getWeeklyForPlan('s1', 'plan-a');
         expect(result.data!.map((m) => m.id), ['a1']);
@@ -552,6 +555,35 @@ void main() {
     });
   });
 
+  group('day aggregation helpers', () {
+    test('meanAdherenceByDay collapses a day to the mean of its records', () {
+      final scores = PlanAdherenceRepository.meanAdherenceByDay([
+        createTestAdherence(
+            id: 'a1', date: DateTime(2024, 6, 3, 9), adherenceScore: 0.2),
+        createTestAdherence(
+            id: 'a2', date: DateTime(2024, 6, 3, 15), adherenceScore: 0.6),
+        createTestAdherence(
+            id: 'a3', date: DateTime(2024, 6, 2, 9), adherenceScore: 0.9),
+      ]);
+      expect(scores[DateTime(2024, 6, 3)], closeTo(0.4, 0.001));
+      expect(scores[DateTime(2024, 6, 2)], closeTo(0.9, 0.001));
+      expect(scores, hasLength(2));
+    });
+
+    test('isDayCompleted honours the shared lowAdherenceThreshold', () {
+      expect(PlanAdherenceRepository.isDayCompleted(null), isFalse);
+      expect(
+        PlanAdherenceRepository.isDayCompleted(lowAdherenceThreshold - 0.01),
+        isFalse,
+      );
+      expect(
+        PlanAdherenceRepository.isDayCompleted(lowAdherenceThreshold),
+        isTrue,
+      );
+      expect(PlanAdherenceRepository.isDayCompleted(0.9), isTrue);
+    });
+  });
+
   group('error handling', () {
     test('getByStudent returns failure when box throws', () async {
       final repo = PlanAdherenceRepository();
@@ -590,12 +622,22 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
-    test('getAverageAdherence returns 0.0 when box throws', () async {
+    test('getAverageAdherence propagates a box read failure', () async {
       final repo = PlanAdherenceRepository();
       repo.attachBox(_ThrowingAdherenceBox());
       final result = await repo.getAverageAdherence('test');
-      expect(result.isSuccess, isTrue);
-      expect(result.data, 0.0);
+      // A failed read must not masquerade as a healthy 0% average
+      // (architect-marker: failure-as-zero-adherence).
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
+    });
+
+    test('getAverageAdherenceForPlan propagates a box read failure', () async {
+      final repo = PlanAdherenceRepository();
+      repo.attachBox(_ThrowingAdherenceBox());
+      final result = await repo.getAverageAdherenceForPlan('test', 'plan-a');
+      expect(result.isFailure, isTrue);
+      expect(result.data, isNull);
     });
 
     test('getConsecutiveLowAdherenceDays returns failure when box throws',

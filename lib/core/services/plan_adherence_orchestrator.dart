@@ -237,8 +237,7 @@ class PlanAdherenceOrchestrator {
       // score is the mean adherenceScore (mirrors the repository streak).
       final plannedByDay = <DateTime, int>{};
       final actualByDay = <DateTime, int>{};
-      final scoreSumByDay = <DateTime, double>{};
-      final countByDay = <DateTime, int>{};
+      final dayScores = PlanAdherenceRepository.meanAdherenceByDay(records);
       for (final record in records) {
         final day = record.date.dateOnly;
         final planned = plannedByDay[day] ?? 0;
@@ -246,22 +245,19 @@ class PlanAdherenceOrchestrator {
           plannedByDay[day] = record.plannedMinutes;
         }
         actualByDay[day] = (actualByDay[day] ?? 0) + record.actualMinutes;
-        scoreSumByDay[day] = (scoreSumByDay[day] ?? 0.0) + record.adherenceScore;
-        countByDay[day] = (countByDay[day] ?? 0) + 1;
       }
 
       var expected = DateTime.now().dateOnly;
-      if (!scoreSumByDay.containsKey(expected)) {
+      if (!dayScores.containsKey(expected)) {
         expected = DateTime(expected.year, expected.month, expected.day - 1);
       }
 
       var missed = 0;
       var streak = 0;
       while (streak < lowDays) {
-        final scoreSum = scoreSumByDay[expected];
-        if (scoreSum == null) break;
-        final dayScore = scoreSum / countByDay[expected]!;
-        if (dayScore >= 0.5) break;
+        final dayScore = dayScores[expected];
+        if (dayScore == null) break;
+        if (dayScore >= lowAdherenceThreshold) break;
 
         final recordedPlanned = plannedByDay[expected] ?? 0;
         final dayPlanned = recordedPlanned > 0

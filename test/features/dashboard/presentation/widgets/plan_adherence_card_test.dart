@@ -27,6 +27,11 @@ class _FakePlannerService extends PlannerService {
   @override
   Future<Result<List<PlanAdherenceModel>>> getAdherenceRecords() async =>
       Result.success(_records);
+
+  @override
+  Future<Result<List<PlanAdherenceModel>>> getAdherenceRecordsFor(
+          String studentId) async =>
+      Result.success(_records);
 }
 
 Widget _buildTestApp(Widget child, {TestNavigatorObserver? navigatorObserver}) {

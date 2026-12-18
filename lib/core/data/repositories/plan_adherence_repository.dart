@@ -15,6 +15,29 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       : _clock = clock ?? SystemClock(),
         super(boxName: HiveBoxNames.planAdherence);
 
+  /// Collapses per-session adherence records to one mean score per
+  /// calendar day. Records are written per finished session, so a day can
+  /// hold several: every day-based decision must aggregate them through
+  /// this single rule instead of letting one record decide the whole day.
+  static Map<DateTime, double> meanAdherenceByDay(
+      Iterable<PlanAdherenceModel> records) {
+    final totals = <DateTime, double>{};
+    final counts = <DateTime, int>{};
+    for (final record in records) {
+      final day = record.date.dateOnly;
+      totals[day] = (totals[day] ?? 0.0) + record.adherenceScore;
+      counts[day] = (counts[day] ?? 0) + 1;
+    }
+    return {
+      for (final day in totals.keys) day: totals[day]! / counts[day]!,
+    };
+  }
+
+  /// Whether a day's mean adherence (see [meanAdherenceByDay]) reaches the
+  /// shared [lowAdherenceThreshold]. A day without records is not completed.
+  static bool isDayCompleted(double? dayScore) =>
+      dayScore != null && dayScore >= lowAdherenceThreshold;
+
   Future<Result<void>> init() async {
     return Result.capture(() async {
       await openBox(HiveBoxNames.planAdherence);
@@ -95,7 +118,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
       }
       return Result.success(
         (result.data ?? [])
-            .where((m) => m.date.isAfter(start) && m.date.isBefore(end))
+            .where((m) => !m.date.isBefore(start) && m.date.isBefore(end))
             .toList(),
       );
     } catch (e) {
@@ -106,21 +129,32 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
 
   Future<Result<List<PlanAdherenceModel>>> getWeeklyForPlan(
       String studentId, String planId) async {
-    final now = DateTime.now();
-    final weekAgo = now.subtract(Timeouts.week);
-    return getByDateRangeForPlan(studentId, planId, weekAgo, now);
+    // Same calendar-week window as [getWeekly] (#1148): a rolling 7×24h span
+    // shifts by an hour across DST and disagrees with the digest and tracker.
+    final now = _clock.now();
+    return getByDateRangeForPlan(
+        studentId, planId, startOfWeek(now), startOfNextWeek(now));
   }
 
   Future<Result<double>> getAverageAdherenceForPlan(
       String studentId, String planId) async {
-    return Result.capture(() async {
-      final metricsResult = await getByPlan(studentId, planId);
-      if (metricsResult.isFailure) return 0.0;
-      final metrics = metricsResult.data!;
-      if (metrics.isEmpty) return 0.0;
-      return metrics.fold<double>(0.0, (sum, m) => sum + m.adherenceScore) /
-          metrics.length;
-    }, context: 'getAverageAdherenceForPlan');
+    final metricsResult = await getByPlan(studentId, planId);
+    if (metricsResult.isFailure) {
+      // A failed read is not a zero score: propagate it so the card shows
+      // an error state instead of a healthy-looking 0%.
+      _logger.w(
+        'getAverageAdherenceForPlan failed to read adherence records '
+        'for $studentId',
+        metricsResult.error,
+      );
+      return Result.failure(
+          metricsResult.error ?? 'Failed to read adherence records');
+    }
+    final metrics = metricsResult.data ?? [];
+    if (metrics.isEmpty) return Result.success(0.0);
+    return Result.success(
+        metrics.fold<double>(0.0, (sum, m) => sum + m.adherenceScore) /
+            metrics.length);
   }
 
   Future<Result<List<PlanAdherenceModel>>> getByDateRange(
@@ -147,14 +181,22 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
   }
 
   Future<Result<double>> getAverageAdherence(String studentId) async {
-    return Result.capture(() async {
-      final metricsResult = await getByStudent(studentId);
-      if (metricsResult.isFailure) return 0.0;
-      final metrics = metricsResult.data!;
-      if (metrics.isEmpty) return 0.0;
-      return metrics.fold<double>(0.0, (sum, m) => sum + m.adherenceScore) /
-          metrics.length;
-    }, context: 'getAverageAdherence');
+    final metricsResult = await getByStudent(studentId);
+    if (metricsResult.isFailure) {
+      // A failed read is not a zero score: propagate it so callers can
+      // surface the error instead of a healthy-looking 0%.
+      _logger.w(
+        'getAverageAdherence failed to read adherence records for $studentId',
+        metricsResult.error,
+      );
+      return Result.failure(
+          metricsResult.error ?? 'Failed to read adherence records');
+    }
+    final metrics = metricsResult.data ?? [];
+    if (metrics.isEmpty) return Result.success(0.0);
+    return Result.success(
+        metrics.fold<double>(0.0, (sum, m) => sum + m.adherenceScore) /
+            metrics.length);
   }
 
   Future<Result<int>> getConsecutiveLowAdherenceDays(String studentId,
@@ -170,8 +212,8 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
         return Result.failure(
             metricsResult.error ?? 'Failed to read adherence records');
       }
-      return Result.success(
-          _countConsecutiveLowDays(metricsResult.data ?? [], threshold));
+      return Result.success(_countConsecutiveLowDays(
+          meanAdherenceByDay(metricsResult.data ?? []), threshold));
     } catch (e) {
       _logger.w(
           'getConsecutiveLowAdherenceDays failed for $studentId', e);
@@ -185,7 +227,7 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
   /// plan's targets.
   Future<Result<int>> getConsecutiveLowAdherenceDaysForPlan(
       String studentId, String planId,
-      {double threshold = 0.5}) async {
+      {double threshold = lowAdherenceThreshold}) async {
     try {
       final metricsResult = await getByPlan(studentId, planId);
       if (metricsResult.isFailure) {
@@ -197,8 +239,8 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
         return Result.failure(
             metricsResult.error ?? 'Failed to read adherence records');
       }
-      return Result.success(
-          _countConsecutiveLowDays(metricsResult.data ?? [], threshold));
+      return Result.success(_countConsecutiveLowDays(
+          meanAdherenceByDay(metricsResult.data ?? []), threshold));
     } catch (e) {
       _logger.w(
           'getConsecutiveLowAdherenceDaysForPlan failed for $studentId', e);
@@ -207,23 +249,8 @@ class PlanAdherenceRepository extends Repository<PlanAdherenceModel> {
   }
 
   int _countConsecutiveLowDays(
-      List<PlanAdherenceModel> metrics, double threshold) {
-    if (metrics.isEmpty) return 0;
-
-    // Adherence records are written per finished session (several per
-    // day), so collapse to one mean score per calendar day first:
-    // three bad sessions on one day must count as a single low day.
-    final dayTotals = <DateTime, double>{};
-    final dayCounts = <DateTime, int>{};
-    for (final metric in metrics) {
-      final day = metric.date.dateOnly;
-      dayTotals[day] = (dayTotals[day] ?? 0.0) + metric.adherenceScore;
-      dayCounts[day] = (dayCounts[day] ?? 0) + 1;
-    }
-    final dayScores = <DateTime, double>{
-      for (final day in dayTotals.keys)
-        day: dayTotals[day]! / dayCounts[day]!,
-    };
+      Map<DateTime, double> dayScores, double threshold) {
+    if (dayScores.isEmpty) return 0;
 
     // Walk back from today one calendar day at a time (construction,
     // not Duration arithmetic, so DST days step correctly). A good

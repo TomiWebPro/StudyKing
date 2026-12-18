@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/services/remaining_workload_estimator.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -159,15 +160,25 @@ final dashboardAdherenceDataProvider =
     final avgResult = planId != null
         ? await adherenceRepo.getAverageAdherenceForPlan(studentId, planId)
         : await adherenceRepo.getAverageAdherence(studentId);
+    if (avgResult.isFailure) {
+      _dashboardLogger.w(
+        'Failed to load average adherence',
+        avgResult.error,
+      );
+    }
     final averageAdherence = avgResult.data ?? 0.0;
     final weeklyResult = planId != null
         ? await adherenceRepo.getWeeklyForPlan(studentId, planId)
         : await adherenceRepo.getWeekly(studentId);
-    final weeklyRecords = weeklyResult.data ?? [];
-    final weeklyAdherence = weeklyRecords.isEmpty
+    // Weight each calendar day once (shared rule
+    // PlanAdherenceRepository.meanAdherenceByDay) instead of weighting a day
+    // by how many sessions it happened to record.
+    final weeklyDayScores =
+        PlanAdherenceRepository.meanAdherenceByDay(weeklyResult.data ?? []);
+    final weeklyAdherence = weeklyDayScores.isEmpty
         ? 0.0
-        : weeklyRecords.fold<double>(0.0, (sum, r) => sum + r.adherenceScore) /
-            weeklyRecords.length;
+        : weeklyDayScores.values.fold<double>(0.0, (sum, s) => sum + s) /
+            weeklyDayScores.length;
     return AdherenceData(
       averageAdherence: averageAdherence,
       weeklyAdherence: weeklyAdherence,
