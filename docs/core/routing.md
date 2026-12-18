@@ -34,6 +34,7 @@ class AppRoutes {
   static const String questionBank = '/question-bank';
   static const String topicList = '/topic-list';
   static const String topicDetail = '/topic-detail';
+  static const String flashcards = '/flashcards';
 }
 ```
 
@@ -73,16 +74,17 @@ Navigator.pushNamed(
 
 ## Tab Navigation
 
-The main screen (`MainScreen` in `lib/main.dart`) uses a tab-based layout with six tabs:
+The main screen (`MainScreen` in `lib/main.dart`) uses a tab-based layout with five tabs (`_buildDestinations`):
 
 | Index | Tab | Screen | Icon |
 |---|---|---|---|
-| 0 | Dashboard | `DashboardScreen` | `dashboard_outlined` |
+| 0 | Home | `DashboardScreen` | `dashboard_outlined` |
 | 1 | Subjects | `SubjectListScreen` | `school_outlined` |
 | 2 | Practice | `PracticeScreen` | `play_arrow_outlined` |
 | 3 | Mentor | `MentorScreen` | `auto_awesome_outlined` |
 | 4 | Focus | `FocusTimerScreen` | `menu_book_outlined` |
-| 5 | Settings | `SettingsScreen` | `settings_outlined` |
+
+Settings is not a tab: it is pushed from the dashboard header's settings action (`AppRoutes.settings`).
 
 Each tab has its own `Navigator` (via `TabNavigator`) to maintain independent navigation stacks. On wide screens, a `NavigationRail` is used; on narrow screens, a `NavigationBar` at the bottom.
 

@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -63,6 +64,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   bool _isLoading = true;
   bool _isComplete = false;
   bool _isCompleting = false;
+  bool _advancing = false;
   int _correctCount = 0;
   final _perTopicCorrect = <String, int>{};
   final _perTopicTotal = <String, int>{};
@@ -169,8 +171,16 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
   }
 
   Future<void> _nextQuestion() async {
+    // Synchronous latch, set before any await: a second Next tap while the
+    // mastery write is in flight must not record the same attempt twice or
+    // advance two questions (#2013).
+    if (_advancing) return;
+    _advancing = true;
+    if (mounted) setState(() {});
+
+    final index = _currentIndex;
+    final question = _questions[index];
     try {
-      final question = _questions[_currentIndex];
       var studentId = ref.read(studentIdValueProvider);
       if (studentId.isEmpty) {
         studentId = await ref.read(studentIdProvider.future);
@@ -187,17 +197,22 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
       );
     } catch (e) {
       _logger.w('Failed to record attempt in inline practice', e);
+    } finally {
+      _advancing = false;
+      if (mounted) setState(() {});
     }
 
     if (!mounted) return;
 
-    if (_currentIndex + 1 >= _questions.length) {
+    // Advance from the captured index: exactly one step, whatever the
+    // record write did meanwhile.
+    if (index + 1 >= _questions.length) {
       _finish();
       return;
     }
 
     setState(() {
-      _currentIndex++;
+      _currentIndex = index + 1;
       _currentAnswer = null;
       _isSubmitted = false;
       _isCorrect = false;
@@ -258,7 +273,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
             children: [
               Icon(Icons.check_circle, size: 48, color: theme.colorScheme.primary),
               const SizedBox(height: 16),
-              Text(l10n.correctFeedback, style: theme.textTheme.titleLarge?.copyWith(fontWeight: AppWeight.emphasis)),
+              Text(l10n.practiceComplete, style: theme.textTheme.titleLarge?.copyWith(fontWeight: AppWeight.emphasis)),
               const SizedBox(height: 12),
               Text('${formatDecimal(_correctCount.toDouble(), l10n.localeName, minFractionDigits: 0)} / ${formatDecimal(_questions.length.toDouble(), l10n.localeName, minFractionDigits: 0)} ${l10n.correct}',
                 style: theme.textTheme.headlineMedium?.copyWith(
@@ -329,7 +344,7 @@ class _InlinePracticeWidgetState extends ConsumerState<InlinePracticeWidget> {
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
-              onPressed: _nextQuestion,
+              onPressed: _advancing ? null : _nextQuestion,
               icon: Icon(_currentIndex + 1 >= _questions.length ? Icons.check : Icons.arrow_forward),
               label: Text(_currentIndex + 1 >= _questions.length ? l10n.done : l10n.next),
             ),

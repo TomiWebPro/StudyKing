@@ -7,6 +7,24 @@ import 'package:studyking/core/errors/result.dart';
 
 class LearningMethodAnalyticsService {
 
+  /// Keys of [LearningPreference.methodEffectivenessScores] that name an
+  /// actual lesson block type. Modality (`visual_slides`/`visual_text`) and
+  /// spaced-repetition (`sr_adherence`) analytics share the same map, so the
+  /// preferred-type fold must filter to this set — otherwise an analytics key
+  /// becomes the student's "preferred content type" and is injected into the
+  /// tutor prompt (#2455).
+  static const Set<String> _blockTypeKeys = {
+    'text',
+    'visual',
+    'explanation',
+    'example',
+    'exercise',
+    'slide',
+    'quiz',
+    'summary',
+    'analogy',
+  };
+
   Box<LearningPreference>? _box;
 
   Future<void> init() async {
@@ -50,10 +68,12 @@ class LearningMethodAnalyticsService {
       scores[blockType] = newScore;
       counts[blockType] = count + 1;
 
-      final preferred = scores.entries.fold<MapEntry<String, double>?>(
-        null,
-        (best, e) => best == null || e.value > best.value ? e : best,
-      );
+      final preferred = scores.entries
+          .where((e) => _blockTypeKeys.contains(e.key))
+          .fold<MapEntry<String, double>?>(
+            null,
+            (best, e) => best == null || e.value > best.value ? e : best,
+          );
 
       await box.put(
         studentId,

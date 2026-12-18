@@ -1,8 +1,22 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/question_model.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/mentor/services/tools/search_questions_tool.dart';
+import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'test_helpers.dart';
+
+/// A question repository whose reads always fail, like an unattached
+/// repository when the question bank is closed.
+class _FailingQuestionRepository extends QuestionRepository {
+  @override
+  Future<Result<List<Question>>> getBySubject(String subjectId) async =>
+      Result.failure('Question_bank_not_open');
+
+  @override
+  Future<Result<List<Question>>> getAll() async =>
+      Result.failure('Question_bank_not_open');
+}
 
 Question _q(String id, String text, String subjectId, String topicId,
     {String? topic}) {
@@ -159,6 +173,21 @@ void main() {
       expect(result['count'], equals(0));
       expect(result['questions'], equals([]));
       expect(result['questions'], isA<List>());
+    });
+
+    test('surfaces a read failure instead of reporting 0 questions', () async {
+      final tool =
+          SearchQuestionsTool(questionRepo: _FailingQuestionRepository());
+
+      final bySubject = await tool.execute({'subjectId': 's1'});
+      expect(bySubject['success'], isFalse);
+      expect(bySubject['error'], contains('Question_bank_not_open'));
+      expect(bySubject['count'], equals(0));
+      expect(bySubject['questions'], isEmpty);
+
+      final all = await tool.execute({});
+      expect(all['success'], isFalse);
+      expect(all['error'], contains('Question_bank_not_open'));
     });
   });
 }

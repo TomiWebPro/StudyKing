@@ -104,6 +104,12 @@ abstract class AppLocalizations {
   /// **'Could not load lessons.'**
   String get lessonsLoadFailed;
 
+  /// Could not load topics.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load topics.'**
+  String get topicsLoadFailed;
+
   /// Could not load lesson progress.
   ///
   /// In en, this message translates to:
@@ -512,6 +518,12 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{1 random question} other{{count} random questions}}'**
   String randomQuestions(int count);
 
+  /// Quick practice subtitle when the session is capped and readiness-ordered
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Up to 1 question, prioritised for you} other{Up to {count} questions, prioritised for you}}'**
+  String quickPracticeUpToQuestions(int count);
+
   /// Label for unavailable features
   ///
   /// In en, this message translates to:
@@ -794,6 +806,12 @@ abstract class AppLocalizations {
   /// **'Accuracy'**
   String get accuracy;
 
+  /// Screen-reader label for a topic's accuracy progress bar
+  ///
+  /// In en, this message translates to:
+  /// **'{percent} accuracy'**
+  String topicAccuracySemantics(String percent);
+
   /// Heading for exam configuration screen
   ///
   /// In en, this message translates to:
@@ -1037,8 +1055,8 @@ abstract class AppLocalizations {
   /// Semantic label for avatar selection
   ///
   /// In en, this message translates to:
-  /// **'Select avatar {iconKey}'**
-  String selectAvatar(String iconKey);
+  /// **'Select avatar {avatarName}'**
+  String selectAvatar(String avatarName);
 
   /// Label for full name input field
   ///
@@ -1382,6 +1400,12 @@ abstract class AppLocalizations {
   /// **'Search models'**
   String get searchModels;
 
+  /// Empty state shown when the model search filters out every model
+  ///
+  /// In en, this message translates to:
+  /// **'No models match your search'**
+  String get noModelsMatch;
+
   /// Error message when model request times out
   ///
   /// In en, this message translates to:
@@ -1579,6 +1603,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Data restored successfully'**
   String get importSuccess;
+
+  /// How many backup records were actually written during restore
+  ///
+  /// In en, this message translates to:
+  /// **'{count,plural,=1{1 record restored} other{{count} records restored}}'**
+  String importRestoredRecords(int count);
+
+  /// How many backup records merge restore left untouched because their key already existed
+  ///
+  /// In en, this message translates to:
+  /// **'{count,plural,=1{1 record skipped} other{{count} records skipped}}'**
+  String importSkippedRecords(int count);
+
+  /// Shown instead of the success dialog when a restore applied no records
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing was restored: every selected record was skipped.'**
+  String get importNothingRestored;
+
+  /// Shown when clearing study data failed, with the boxes that could not be recovered
+  ///
+  /// In en, this message translates to:
+  /// **'Could not clear study data: {error}'**
+  String clearStudyDataFailed(String error);
 
   /// Error message when data restore fails
   ///
@@ -3296,7 +3344,7 @@ abstract class AppLocalizations {
   /// **'Adjust Plan'**
   String get adjustPlan;
 
-  /// Button to dismiss a nudge
+  /// Affirmative button that dismisses the stale session
   ///
   /// In en, this message translates to:
   /// **'Dismiss'**
@@ -3361,6 +3409,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Performance Metrics'**
   String get performanceMetrics;
+
+  /// Section header for per-subject study time breakdown
+  ///
+  /// In en, this message translates to:
+  /// **'Study Time by Subject'**
+  String get studyTimeBySubject;
+
+  /// Empty state for the per-subject study time breakdown
+  ///
+  /// In en, this message translates to:
+  /// **'No study time recorded yet'**
+  String get noStudyTimeRecorded;
 
   /// Number of days (e.g. for streak count)
   ///
@@ -3583,6 +3643,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No sources available'**
   String get noSourcesAvailable;
+
+  /// Message when sources exist but none match the active filters
+  ///
+  /// In en, this message translates to:
+  /// **'No sources match the current filters'**
+  String get noSourcesMatchFilters;
 
   /// Label for confidence selector
   ///
@@ -4832,6 +4898,54 @@ abstract class AppLocalizations {
   /// **'Progress Analytics: plan adherence and mastery improvement metrics for analysis.'**
   String get exportInstrumentationDetail;
 
+  /// Confirm button label in export confirmation dialogs
+  ///
+  /// In en, this message translates to:
+  /// **'Export'**
+  String get exportAction;
+
+  /// Imperative description for CSV export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your full progress report as CSV.'**
+  String get exportCsvPrompt;
+
+  /// Imperative description for PDF export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your full progress report as PDF.'**
+  String get exportPdfPrompt;
+
+  /// Imperative description for JSON export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your full progress report as JSON.'**
+  String get exportJsonPrompt;
+
+  /// Imperative description for progress CSV export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your progress statistics as CSV.'**
+  String get exportProgressCsvPrompt;
+
+  /// Imperative description for instrumentation export confirmation dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Export your progress analytics data.'**
+  String get exportInstrumentationPrompt;
+
+  /// Neutral message when the share sheet is dismissed without sharing
+  ///
+  /// In en, this message translates to:
+  /// **'Export cancelled'**
+  String get exportCancelled;
+
+  /// Message when the platform cannot report the share outcome
+  ///
+  /// In en, this message translates to:
+  /// **'Shared, but this device cannot confirm the result'**
+  String get shareResultUnavailable;
+
   /// Hint text suggesting to use Settings for full data backup
   ///
   /// In en, this message translates to:
@@ -5492,6 +5606,24 @@ abstract class AppLocalizations {
   /// **'Plan adjustment suggested'**
   String get planAdjustmentTitle;
 
+  /// Action title for a mentor-proposed study plan awaiting UI confirmation
+  ///
+  /// In en, this message translates to:
+  /// **'Create study plan'**
+  String get createPlanActionTitle;
+
+  /// Details of a mentor-proposed study plan in the pending actions list
+  ///
+  /// In en, this message translates to:
+  /// **'A {days}-day plan for {course}'**
+  String createPlanActionDetail(String course, int days);
+
+  /// Rejection shown when the active plan differs from the one a pending action was proposed against
+  ///
+  /// In en, this message translates to:
+  /// **'The active plan changed since this proposal was made, so nothing was created. Ask your mentor to propose the plan again.'**
+  String get planChangedSinceProposal;
+
   /// Fallback action title
   ///
   /// In en, this message translates to:
@@ -5887,6 +6019,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'A weekly summary of your study time, accuracy, weak areas, and badges.'**
   String get weeklyDigestDescription;
+
+  /// Caption in notification settings disclosing that proactive nudges are delivered in the foreground only
+  ///
+  /// In en, this message translates to:
+  /// **'Nudges and digests run while StudyKing is open and catch up when you next launch it. Only the daily reminder and lesson alarms are scheduled with the system, so they still fire while the app is closed.'**
+  String get foregroundDeliveryNotice;
 
   /// Body of revision reminder notification
   ///
@@ -6962,6 +7100,24 @@ abstract class AppLocalizations {
   /// **'Dismiss All Missed'**
   String get dismissAllMissed;
 
+  /// Row action to dismiss a single stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss session'**
+  String get dismissSession;
+
+  /// Confirmation body when dismissing a stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Are you sure you want to dismiss this session? It will be marked as completed with the time you have studied so far.'**
+  String get dismissStaleSessionConfirmation;
+
+  /// Negative button that keeps the stale session
+  ///
+  /// In en, this message translates to:
+  /// **'Keep session'**
+  String get keepSession;
+
   /// Section header for missed lessons with count
   ///
   /// In en, this message translates to:
@@ -7027,6 +7183,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Invalid scheduledTime. Provide an ISO 8601 datetime string (e.g. 2025-01-31T14:00:00Z).'**
   String get toolScheduleLessonInvalidTime;
+
+  /// Error message when schedule_lesson receives a past or date-only scheduledTime
+  ///
+  /// In en, this message translates to:
+  /// **'scheduledTime must be in the future and include a time of day. Provide a future ISO 8601 datetime (e.g. 2025-01-31T14:00:00Z).'**
+  String get toolScheduleLessonPastTime;
 
   /// Result message when a rest day is scheduled via tool
   ///
@@ -7311,13 +7473,13 @@ abstract class AppLocalizations {
   /// System prompt for content classification
   ///
   /// In en, this message translates to:
-  /// **'You are a content classifier. Respond only with the topic name.'**
+  /// **'You are a content classifier. Answer only with the JSON choice object requested by the user.'**
   String get classifySystemPrompt;
 
   /// User prompt for content classification
   ///
   /// In en, this message translates to:
-  /// **'Classify the following content into one of these topics: {topics}.\n\nContent:\n{content}\n\nReturn only the single most relevant topic name from the list. Do not explain. Do not add extra text.'**
+  /// **'Classify the following content into one of these topics:\n{topics}\n\nContent:\n{content}\n\nAnswer with one JSON object: type must be \"choice\", choice must be one of the keys above or \"unsure\", confidence a number from 0 to 1, probabilities an object containing every key mapped to a number from 0 to 1 that sums to 1. Use the keys, never the topic titles. Choose \"unsure\" if no topic clearly matches. Do not explain.'**
   String classifyUserPrompt(String topics, String content);
 
   /// System prompt for content summarization
@@ -7608,6 +7770,12 @@ abstract class AppLocalizations {
   /// **'{topicId}, {time}{completedSuffix}'**
   String lessonTimeStatus(String topicId, String time, String completedSuffix);
 
+  /// Date and time of a lesson row, shared by upcoming and missed lessons
+  ///
+  /// In en, this message translates to:
+  /// **'{date}, {time}'**
+  String lessonDateTime(String date, String time);
+
   /// AppBar title combining practice mode and subject name
   ///
   /// In en, this message translates to:
@@ -7637,6 +7805,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to export backup: {error}'**
   String backupExportFailedWithError(String error);
+
+  /// Warning shown before exporting a backup that skipped unopened data boxes
+  ///
+  /// In en, this message translates to:
+  /// **'These data sections could not be opened and will be missing from this backup: {boxes}. Export anyway?'**
+  String backupPartialWarning(String boxes);
 
   /// Error message when backup file format is invalid with details
   ///
@@ -8298,6 +8472,12 @@ abstract class AppLocalizations {
   /// **'All types'**
   String get allTypes;
 
+  /// Filter label showing all question provenance models (AI or manual)
+  ///
+  /// In en, this message translates to:
+  /// **'All models'**
+  String get allModels;
+
   /// Label for the task-type filter dropdown in the LLM task manager
   ///
   /// In en, this message translates to:
@@ -8728,6 +8908,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No structured content available for this source'**
   String get noChunksAvailable;
+
+  /// Warning when part of a source's stored chunk index is corrupt
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 stored chunk could not be read} other{{count} stored chunks could not be read}}'**
+  String unreadableChunks(int count);
 
   /// Label for a chunk without a heading, showing its 1-based number
   ///
@@ -9533,6 +9719,18 @@ abstract class AppLocalizations {
   /// **'Failed to update dependencies: {error}'**
   String dependenciesUpdateFailed(String error);
 
+  /// Snackbar shown when a dependency edit would close a prerequisite cycle
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot save: this would create a circular dependency.'**
+  String get dependencyCycleBlocked;
+
+  /// Explains why some topics cannot be picked as prerequisites
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 topic is hidden because it already depends on this topic.} other{{count} topics are hidden because they already depend on this topic.}}'**
+  String prerequisiteCycleHidden(int count);
+
   /// Dialog title for topic deletion
   ///
   /// In en, this message translates to:
@@ -10209,6 +10407,30 @@ abstract class AppLocalizations {
   /// **'Marks this upload as a syllabus for structured topic generation'**
   String get syllabusUploadToggleHint;
 
+  /// Marker shown next to a suggested curriculum that has seed topics
+  ///
+  /// In en, this message translates to:
+  /// **'Curriculum topics available'**
+  String get curriculumTopicsAvailable;
+
+  /// Shown after creating a subject whose name matches no curriculum seed
+  ///
+  /// In en, this message translates to:
+  /// **'No curriculum topics found for \"{name}\". You can add topics manually.'**
+  String noCurriculumTopicsFor(String name);
+
+  /// Inline error in the source detail topic card when topics cannot be read
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to load topics'**
+  String get failedToLoadTopics;
+
+  /// Shown when Undo finds the deleted source was recreated meanwhile and must not be overwritten
+  ///
+  /// In en, this message translates to:
+  /// **'Undo skipped: this source already exists again.'**
+  String get undoSkippedSourceExists;
+
   /// Section title for backup AI provider configuration
   ///
   /// In en, this message translates to:
@@ -10226,6 +10448,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Backup API Key'**
   String get backupApiKey;
+
+  /// No description provided for @jevTopicClassification.
+  ///
+  /// In en, this message translates to:
+  /// **'Document preparation with Jev'**
+  String get jevTopicClassification;
+
+  /// No description provided for @jevApiKey.
+  ///
+  /// In en, this message translates to:
+  /// **'TypeSafe API key (optional)'**
+  String get jevApiKey;
+
+  /// No description provided for @jevApiKeyDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Adding a key sends extracted text and topic names to TypeSafe to classify topics, identify boilerplate and check section breaks in mentor imports. Your LLM handles uncertain cases and errors. Clear the key to disable Jev.'**
+  String get jevApiKeyDescription;
 
   /// Description text for backup API key
   ///
@@ -10472,6 +10712,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Leave empty for no encryption'**
   String get backupEncryptionPasswordHint;
+
+  /// Label for the backup password confirmation field
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm password'**
+  String get backupPasswordConfirm;
+
+  /// Inline error when the backup password and its confirmation differ
+  ///
+  /// In en, this message translates to:
+  /// **'Passwords do not match'**
+  String get backupPasswordMismatch;
+
+  /// Inline error when the backup encryption password is too short
+  ///
+  /// In en, this message translates to:
+  /// **'Use at least {minLength} characters'**
+  String backupPasswordTooShort(int minLength);
+
+  /// Tooltip for the button that reveals a password field
+  ///
+  /// In en, this message translates to:
+  /// **'Show password'**
+  String get showPassword;
+
+  /// Tooltip for the button that hides a password field
+  ///
+  /// In en, this message translates to:
+  /// **'Hide password'**
+  String get hidePassword;
+
+  /// Explains why backup actions are disabled on web
+  ///
+  /// In en, this message translates to:
+  /// **'Backup and restore are not available in the web app. Use the mobile or desktop app.'**
+  String get backupUnavailableOnWeb;
 
   /// Button label in lesson summary to practice lesson topics in study hub
   ///
@@ -11085,6 +11361,18 @@ abstract class AppLocalizations {
   /// **'This content was already uploaded as \"{title}\". It was not uploaded again.'**
   String pipelineErrorDuplicateTitle(String title);
 
+  /// Content pipeline error: the student cancelled the run
+  ///
+  /// In en, this message translates to:
+  /// **'Processing was cancelled.'**
+  String get pipelineErrorCancelled;
+
+  /// Button label while a cancelled upload waits for its run to end
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelling...'**
+  String get cancelling;
+
   /// Content pipeline progress stage: extracting text
   ///
   /// In en, this message translates to:
@@ -11204,6 +11492,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{percent}%'**
   String prepCapPercent(int percent);
+
+  /// Tokens remaining in a preparation budget category
+  ///
+  /// In en, this message translates to:
+  /// **'{tokens} remaining'**
+  String prepRemainingTokens(String tokens);
+
+  /// Label for the estimated cost of one preparation budget category
+  ///
+  /// In en, this message translates to:
+  /// **'Category cost'**
+  String get prepCategoryCost;
 
   /// Caption shown when the preparation budget master switch is off
   ///
@@ -11540,6 +11840,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{saved,plural,=1{1 question saved} other{{saved} questions saved}} — {failed,plural,=1{1 failed to save} other{{failed} failed to save}}'**
   String questionsSavedFailedCount(int saved, int failed);
+
+  /// Error when no ASR or LLM service is configured for transcription
+  ///
+  /// In en, this message translates to:
+  /// **'Transcription is not available. Configure a speech-recognition or AI model in Settings.'**
+  String get transcriptionUnavailable;
+
+  /// Error when the audio file for transcription is missing or unreadable
+  ///
+  /// In en, this message translates to:
+  /// **'The audio file could not be read.'**
+  String get transcriptionFileUnreadable;
+
+  /// Generic transcription failure (ASR/LLM/network error)
+  ///
+  /// In en, this message translates to:
+  /// **'The transcription service failed. Try again later.'**
+  String get transcriptionServiceFailed;
+
+  /// Error when a YouTube video has no captions and cannot be transcribed
+  ///
+  /// In en, this message translates to:
+  /// **'No transcript is available for this video.'**
+  String get transcriptionVideoUnavailable;
+
+  /// Error when speech recognition returned no text for silent audio
+  ///
+  /// In en, this message translates to:
+  /// **'No speech was detected in the recording.'**
+  String get transcriptionNoSpeech;
+
+  /// Error when the audio container cannot be chunked for transcription
+  ///
+  /// In en, this message translates to:
+  /// **'Unsupported audio format. Convert the recording to MP3 or WAV, or split it into shorter segments.'**
+  String get transcriptionUnsupportedFormat;
+
+  /// Error when an audio file exceeds the chunked-transcription size limit
+  ///
+  /// In en, this message translates to:
+  /// **'The audio file is too large to transcribe safely (limit {limit} MB). Split the recording into shorter segments or configure an ASR key in Settings.'**
+  String transcriptionFileTooLarge(String limit);
+
+  /// Error when an audio URL exceeds the download ceiling
+  ///
+  /// In en, this message translates to:
+  /// **'The audio URL is larger than the {limit} MB download limit. Download a shorter segment or import the file locally.'**
+  String transcriptionDownloadTooLarge(String limit);
+
+  /// Error when downloading audio from a URL stalls
+  ///
+  /// In en, this message translates to:
+  /// **'Timed out downloading the audio. Try again, or download the file locally and import it.'**
+  String get transcriptionDownloadTimeout;
 }
 
 class _AppLocalizationsDelegate
