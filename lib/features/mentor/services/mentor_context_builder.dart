@@ -900,9 +900,12 @@ class MentorContextBuilder {
   /// English per AGENTS.md i18n convention.
   String _buildProviderStatusLine() {
     final config = _llmConfig!;
-    final active = config.provider.profile.displayName;
+    // LLM-facing prompt text stays invariant English (AGENTS.md i18n rules);
+    // the labels themselves come from the ARB, never from hardcoded literals.
+    final l10n = lookupAppLocalizations(const Locale('en'));
+    final active = config.provider.profile.displayName(l10n);
     if (config.hasBackup && config.backupProvider != null) {
-      final backup = config.backupProvider!.profile.displayName;
+      final backup = config.backupProvider!.profile.displayName(l10n);
       return 'LLM provider: $active. Backup: $backup configured.';
     }
     return 'LLM provider: $active. Backup: not configured.';

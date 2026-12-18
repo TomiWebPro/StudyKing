@@ -213,6 +213,7 @@ void main() {
         LlmProvider.openRouter,
         LlmProvider.ollama,
         LlmProvider.openAI,
+        LlmProvider.openCodeGo,
         LlmProvider.custom,
       ]);
     });

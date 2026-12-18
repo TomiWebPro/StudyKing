@@ -1567,6 +1567,29 @@ class AppLocalizationsEn extends AppLocalizations {
   String get apiKeyHint => 'sk-or-v1-...';
 
   @override
+  String get openAiApiKeyHint => 'sk-...';
+
+  @override
+  String get openCodeGoApiKeyHint => 'oc_sk_...';
+
+  @override
+  String get customProvider => 'Custom';
+
+  @override
+  String get ollamaNoKeyRequired => 'Not required for local Ollama';
+
+  @override
+  String get openAiKeyDescription =>
+      'Sent to OpenAI. Get your key from https://platform.openai.com/api-keys';
+
+  @override
+  String get customApiKeyHint => 'your-api-key';
+
+  @override
+  String get customKeyDescription =>
+      'Sent as a Bearer token to your custom endpoint.';
+
+  @override
   String get apiBaseUrlHint => 'https://openrouter.ai/api/v1';
 
   @override

@@ -6,15 +6,17 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 
 void main() {
   group('LlmProviderProfile', () {
+    final l10n = lookupAppLocalizations(const Locale('en'));
+
     test('every LlmProvider has a registered profile', () {
       for (final provider in LlmProvider.values) {
         final profile = LlmProviderProfile.forProvider(provider);
         expect(profile.provider, provider);
-        expect(profile.displayName, isNotEmpty);
+        expect(profile.displayName(l10n), isNotEmpty);
         expect(profile.defaultModel, isNotEmpty);
         expect(profile.cheapDefaultModel, isNotEmpty);
         expect(profile.multimodalDefaultModel, isNotEmpty);
-        expect(profile.apiKeyHint, isNotEmpty);
+        expect(profile.apiKeyHint(l10n), isNotEmpty);
         expect(profile.chatPath, isNotEmpty);
         expect(profile.embeddingsPath, isNotEmpty);
         expect(profile.modelsPath, isNotEmpty);
@@ -98,6 +100,27 @@ void main() {
         expect(profile.keyDescription(l10n), isNotEmpty);
         expect(profile.setupGuide(l10n), isNotEmpty);
       }
+    });
+
+    test('user-facing profile copy comes from AppLocalizations, not literals', () {
+      final en = lookupAppLocalizations(const Locale('en'));
+      final es = lookupAppLocalizations(const Locale('es'));
+
+      expect(LlmProvider.openAI.profile.keyDescription(en), en.openAiKeyDescription);
+      expect(LlmProvider.openAI.profile.keyDescription(es), es.openAiKeyDescription);
+      expect(LlmProvider.custom.profile.keyDescription(en), en.customKeyDescription);
+      expect(LlmProvider.custom.profile.keyDescription(es), es.customKeyDescription);
+      expect(LlmProvider.custom.profile.displayName(en), en.customProvider);
+      expect(LlmProvider.custom.profile.displayName(es), es.customProvider);
+      expect(LlmProvider.custom.profile.apiKeyHint(en), en.customApiKeyHint);
+      expect(LlmProvider.ollama.profile.apiKeyHint(en), en.ollamaNoKeyRequired);
+      expect(LlmProvider.openAI.profile.apiKeyHint(en), en.openAiApiKeyHint);
+      expect(LlmProvider.openCodeGo.profile.apiKeyHint(en), en.openCodeGoApiKeyHint);
+      expect(LlmProvider.openRouter.profile.apiKeyHint(en), en.apiKeyHint);
+      // Spanish actually differs where a translation exists: proves the
+      // table routes through l10n instead of a hardcoded English literal.
+      expect(LlmProvider.custom.profile.displayName(es), 'Personalizado');
+      expect(LlmProvider.custom.profile.displayName(es), isNot('Custom'));
     });
   });
 }

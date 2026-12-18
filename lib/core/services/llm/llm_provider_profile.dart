@@ -49,7 +49,7 @@ const List<String> openCodeGoCuratedModels = [
 class LlmProviderProfile {
   final LlmProvider provider;
   final LlmWireProtocol wireProtocol;
-  final String displayName;
+  final String Function(AppLocalizations l10n) displayName;
   final String modelListProviderName;
   final String Function() _defaultBaseUrl;
   final String Function(String rawUrl)? _normalizeBaseUrl;
@@ -67,7 +67,7 @@ class LlmProviderProfile {
   final String cheapDefaultModel;
   final String multimodalDefaultModel;
   final List<String> curatedModels;
-  final String apiKeyHint;
+  final String Function(AppLocalizations l10n) apiKeyHint;
   final String Function(AppLocalizations l10n) _keyDescription;
   final String Function(AppLocalizations l10n) _setupGuide;
   final AiModel Function(dynamic data) parseModel;
@@ -83,7 +83,7 @@ class LlmProviderProfile {
     required this.provider,
     required this.wireProtocol,
     required this.displayName,
-    String? modelListProviderName,
+    required this.modelListProviderName,
     required String Function() defaultBaseUrl,
     String Function(String rawUrl)? normalizeBaseUrl,
     this.chatPath = '/chat/completions',
@@ -111,8 +111,7 @@ class LlmProviderProfile {
       required String feature,
       required bool forModels,
     })? extraHeaders,
-  })  : modelListProviderName = modelListProviderName ?? displayName,
-        _defaultBaseUrl = defaultBaseUrl,
+  })  : _defaultBaseUrl = defaultBaseUrl,
         _normalizeBaseUrl = normalizeBaseUrl,
         _keyDescription = keyDescription,
         _setupGuide = setupGuide,
@@ -179,13 +178,14 @@ class LlmProviderProfile {
     LlmProvider.openRouter: LlmProviderProfile(
       provider: LlmProvider.openRouter,
       wireProtocol: LlmWireProtocol.openAICompatible,
-      displayName: 'OpenRouter',
+      displayName: (_) => 'OpenRouter',
+      modelListProviderName: 'OpenRouter',
       defaultBaseUrl: () => ApiConfig.openRouterBaseUrlString,
       isRecommended: true,
       defaultModel: 'gemini-2.0-flash',
       cheapDefaultModel: 'google/gemma-2-2b-it',
       multimodalDefaultModel: 'google/gemini-2.0-flash-001',
-      apiKeyHint: 'sk-or-v1-...',
+      apiKeyHint: (l10n) => l10n.apiKeyHint,
       keyDescription: (l10n) => l10n.apiKeyDescription,
       setupGuide: (l10n) => l10n.openRouterSetupGuide,
       parseModel: AiModel.fromOpenRouter,
@@ -200,7 +200,8 @@ class LlmProviderProfile {
     LlmProvider.ollama: LlmProviderProfile(
       provider: LlmProvider.ollama,
       wireProtocol: LlmWireProtocol.ollama,
-      displayName: 'Ollama',
+      displayName: (_) => 'Ollama',
+      modelListProviderName: 'Ollama',
       defaultBaseUrl: () => ApiConfig.ollamaDefaultUrl,
       chatPath: '/api/chat',
       embeddingsPath: '/api/embeddings',
@@ -211,7 +212,7 @@ class LlmProviderProfile {
       defaultModel: 'llama3',
       cheapDefaultModel: 'llama3.2',
       multimodalDefaultModel: 'llava',
-      apiKeyHint: 'Not required for local Ollama',
+      apiKeyHint: (l10n) => l10n.ollamaNoKeyRequired,
       keyDescription: (l10n) => l10n.localProviderNoKeyNeeded('Ollama'),
       setupGuide: (l10n) => l10n.ollamaSetupGuide,
       parseModel: AiModel.fromOllama,
@@ -219,21 +220,22 @@ class LlmProviderProfile {
     LlmProvider.openAI: LlmProviderProfile(
       provider: LlmProvider.openAI,
       wireProtocol: LlmWireProtocol.openAICompatible,
-      displayName: 'OpenAI',
+      displayName: (_) => 'OpenAI',
+      modelListProviderName: 'OpenAI',
       defaultBaseUrl: () => ApiConfig.openAIDefaultUrl,
       defaultModel: 'gpt-4o-mini',
       cheapDefaultModel: 'gpt-4o-mini',
       multimodalDefaultModel: 'gpt-4o-mini',
-      apiKeyHint: 'sk-...',
-      keyDescription: (l10n) =>
-          'Sent to OpenAI. Get your key from https://platform.openai.com/api-keys',
+      apiKeyHint: (l10n) => l10n.openAiApiKeyHint,
+      keyDescription: (l10n) => l10n.openAiKeyDescription,
       setupGuide: (l10n) => l10n.openAiSetupGuide,
       parseModel: AiModel.fromOpenAI,
     ),
     LlmProvider.openCodeGo: LlmProviderProfile(
       provider: LlmProvider.openCodeGo,
       wireProtocol: LlmWireProtocol.openAICompatible,
-      displayName: 'OpenCode Go',
+      displayName: (_) => 'OpenCode Go',
+      modelListProviderName: 'OpenCode Go',
       defaultBaseUrl: () => ApiConfig.openCodeGoBaseUrlString,
       normalizeBaseUrl: ApiConfig.normalizeOpenCodeGoBaseUrl,
       prefersSelectedModelForAllTasks: true,
@@ -242,7 +244,7 @@ class LlmProviderProfile {
       cheapDefaultModel: 'kimi-k3',
       multimodalDefaultModel: 'kimi-k3',
       curatedModels: openCodeGoCuratedModels,
-      apiKeyHint: 'oc_sk_...',
+      apiKeyHint: (l10n) => l10n.openCodeGoApiKeyHint,
       keyDescription: (l10n) => l10n.openCodeGoApiKeyDescription,
       setupGuide: (l10n) => l10n.openCodeGoSetupGuide,
       parseModel: AiModel.fromOpenCodeGo,
@@ -271,7 +273,7 @@ class LlmProviderProfile {
     LlmProvider.custom: LlmProviderProfile(
       provider: LlmProvider.custom,
       wireProtocol: LlmWireProtocol.openAICompatible,
-      displayName: 'Custom',
+      displayName: (l10n) => l10n.customProvider,
       modelListProviderName: 'OpenAI',
       defaultBaseUrl: () => '',
       requiresExplicitBaseUrl: true,
@@ -279,8 +281,8 @@ class LlmProviderProfile {
       defaultModel: 'gpt-4o-mini',
       cheapDefaultModel: 'gpt-4o-mini',
       multimodalDefaultModel: 'gpt-4o-mini',
-      apiKeyHint: 'your-api-key',
-      keyDescription: (l10n) => 'Sent as a Bearer token to your custom endpoint.',
+      apiKeyHint: (l10n) => l10n.customApiKeyHint,
+      keyDescription: (l10n) => l10n.customKeyDescription,
       setupGuide: (l10n) => l10n.apiBaseUrlDescription,
       parseModel: AiModel.fromOpenAI,
     ),

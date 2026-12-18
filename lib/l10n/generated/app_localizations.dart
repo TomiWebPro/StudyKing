@@ -78,7 +78,8 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegates.
+  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
+  /// and GlobalWidgetsLocalizations.delegate.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -86,7 +87,9 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        ...GlobalMaterialLocalizations.delegates,
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -2680,6 +2683,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'sk-or-v1-...'**
   String get apiKeyHint;
+
+  /// API key field hint for the OpenAI provider
+  ///
+  /// In en, this message translates to:
+  /// **'sk-...'**
+  String get openAiApiKeyHint;
+
+  /// API key field hint for the OpenCode Go provider
+  ///
+  /// In en, this message translates to:
+  /// **'oc_sk_...'**
+  String get openCodeGoApiKeyHint;
+
+  /// Name of the custom LLM provider option
+  ///
+  /// In en, this message translates to:
+  /// **'Custom'**
+  String get customProvider;
+
+  /// API key hint when the selected provider is Ollama
+  ///
+  /// In en, this message translates to:
+  /// **'Not required for local Ollama'**
+  String get ollamaNoKeyRequired;
+
+  /// API key description when the selected provider is OpenAI
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to OpenAI. Get your key from https://platform.openai.com/api-keys'**
+  String get openAiKeyDescription;
+
+  /// API key field hint for a custom provider
+  ///
+  /// In en, this message translates to:
+  /// **'your-api-key'**
+  String get customApiKeyHint;
+
+  /// API key description for a custom provider
+  ///
+  /// In en, this message translates to:
+  /// **'Sent as a Bearer token to your custom endpoint.'**
+  String get customKeyDescription;
 
   /// Hint text for API base URL input
   ///

@@ -1948,6 +1948,34 @@
   "@apiKeyHint": {
     "description": "Hint text for API key input"
   },
+  "openAiApiKeyHint": "sk-...",
+  "@openAiApiKeyHint": {
+    "description": "API key field hint for the OpenAI provider"
+  },
+  "openCodeGoApiKeyHint": "oc_sk_...",
+  "@openCodeGoApiKeyHint": {
+    "description": "API key field hint for the OpenCode Go provider"
+  },
+  "customProvider": "Personalizado",
+  "@customProvider": {
+    "description": "Name of the custom LLM provider option"
+  },
+  "ollamaNoKeyRequired": "No se requiere para Ollama local",
+  "@ollamaNoKeyRequired": {
+    "description": "API key hint when the selected provider is Ollama"
+  },
+  "openAiKeyDescription": "Se envía a OpenAI. Obtén tu clave en https://platform.openai.com/api-keys",
+  "@openAiKeyDescription": {
+    "description": "API key description when the selected provider is OpenAI"
+  },
+  "customApiKeyHint": "tu-clave-de-api",
+  "@customApiKeyHint": {
+    "description": "API key field hint for a custom provider"
+  },
+  "customKeyDescription": "Se envía como token Bearer a tu endpoint personalizado.",
+  "@customKeyDescription": {
+    "description": "API key description for a custom provider"
+  },
   "apiBaseUrlHint": "https://openrouter.ai/api/v1",
   "@apiBaseUrlHint": {
     "description": "Hint text for API base URL input"

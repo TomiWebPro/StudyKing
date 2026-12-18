@@ -559,9 +559,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             _buildProviderSection(),
             const SizedBox(height: 16),
             _buildApiSection(
-              title: l10n.apiKeyForProvider(_selectedProvider.profile.displayName),
+              title: l10n.apiKeyForProvider(_selectedProvider.profile.displayName(l10n)),
               controller: _apiKeyController,
-              hint: _selectedProvider.profile.apiKeyHint,
+              hint: _selectedProvider.profile.apiKeyHint(l10n),
               description: _selectedProvider.profile.keyDescription(l10n),
               obscureText: _obscureApiKey,
               onToggleVisibility: () => setState(() {
@@ -597,7 +597,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
             _buildApiSection(
               title: l10n.backupApiKey,
               controller: _backupApiKeyController,
-              hint: _selectedBackupProvider.profile.apiKeyHint,
+              hint: _selectedBackupProvider.profile.apiKeyHint(l10n),
               description: l10n.backupApiKeyDescription,
               obscureText: _obscureBackupApiKey,
               onToggleVisibility: () => setState(() {
@@ -756,7 +756,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               value: provider,
               child: Row(
                 children: [
-                  Text(profile.displayName),
+                  Text(profile.displayName(l10n)),
                   if (profile.isRecommended) ...[
                     const SizedBox(width: 8),
                     Container(
@@ -845,7 +845,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  l10n.providerSetupGuide(_selectedProvider.profile.displayName),
+                  l10n.providerSetupGuide(_selectedProvider.profile.displayName(l10n)),
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: AppWeight.title,
                   ),
@@ -976,7 +976,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           items: LlmProvider.values.map((provider) {
             return DropdownMenuItem(
               value: provider,
-              child: Text(provider.profile.displayName),
+              child: Text(provider.profile.displayName(l10n)),
             );
           }).toList(),
           onChanged: (value) {
@@ -1022,7 +1022,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  l10n.providerSetupGuide(_selectedBackupProvider.profile.displayName),
+                  l10n.providerSetupGuide(_selectedBackupProvider.profile.displayName(l10n)),
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: AppWeight.title,
                   ),
