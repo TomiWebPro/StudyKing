@@ -415,10 +415,125 @@ class ConversationManager {
       return;
     }
 
-    PaceFeedback? paceFeedback;
-    if (!isRetry) {
-      paceFeedback = await _beginTurn(content);
+    // Captured before any evaluation below mutates [phase] (#862): a turn
+    // that STARTED in the exercise phase is an exercise ANSWER, so keyword
+    // detection must not run on its text afterwards.
+    final beganInExercisePhase = phase == ConversationPhase.exercise;
+    // Phase this turn started from. Restored when a stopped/failed exercise
+    // REQUEST never captured its question (#1446), so the tutor does not stay
+    // in the exercise phase and grade the next chat message as an answer.
+    final phaseAtTurnStart = phase;
+
+    { final memResult = await _memory.addUserMessage(content); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
+
+    // Whether this turn's student message was graded as an exercise answer
+    // (in the exercise phase or via a pending-question re-entry). A confusion
+    // phrase inside an answer must not double-count with its score (#1453).
+    var evaluatedAsAnswer = false;
+
+    if (phase == ConversationPhase.exercise) {
+      evaluatedAsAnswer = true;
+      final result = await _evaluateExerciseResponse(content);
+      await _persistEvaluationResult(result);
+    } else if (phase == ConversationPhase.feedback) {
+      final lower = content.normalized;
+      final isUnderstandingSignal =
+          _getContinueKeywords().any((k) => lower.contains(k));
+      final isConfusionSignal =
+          _getConfusionKeywords().any((k) => lower.contains(k));
+      // While an exercise question is still pending, a further student
+      // answer (not a continue/confusion signal, and not a request for a
+      // new exercise) is another exercise answer: evaluate it against the
+      // pending question instead of treating it as plain chat, so every
+      // answer in the exercise block is recorded for lesson-end mastery/SM-2.
+      // The pending question is cleared only when the student signals
+      // understanding/continuation.
+      if (_lastExerciseQuestion.isNotEmpty &&
+          !isUnderstandingSignal &&
+          !isConfusionSignal &&
+          !_isExerciseRequest(content)) {
+        _logTransition(
+          phase,
+          ConversationPhase.exercise,
+          'pending exercise question re-entry',
+        );
+        phase = ConversationPhase.exercise;
+        evaluatedAsAnswer = true;
+        final result = await _evaluateExerciseResponse(content);
+        await _persistEvaluationResult(result);
+      } else {
+        if (isUnderstandingSignal && !isConfusionSignal) {
+          _lastExerciseQuestion = '';
+        }
+        if (_consecutiveIncorrect >= 2) {
+          // #1452: a fresh adaptive-review block starts here. Resetting on
+          // entry (not only on the branch's exits) keeps the full exchange
+          // budget even when the previous block was left via an exercise
+          // request / posed-exercise override.
+          _adaptiveReviewExchanges = 0;
+          _logTransition(phase, ConversationPhase.adaptiveReview, 'consecutive incorrect >= 2');
+          phase = ConversationPhase.adaptiveReview;
+        } else {
+          _logTransition(phase, ConversationPhase.teaching, 'student answered correctly');
+          phase = ConversationPhase.teaching;
+        }
+      }
+    } else if (phase == ConversationPhase.adaptiveReview) {
+      _adaptiveReviewExchanges++;
+      final lower = content.normalized;
+      final isUnderstandingSignal =
+          _getContinueKeywords().any((k) => lower.contains(k));
+      final isConfusionSignal =
+          _getConfusionKeywords().any((k) => lower.contains(k));
+      // #1451: a pending exercise question answered during adaptive review is
+      // graded exactly like in the feedback branch. Leaving [phase] at
+      // adaptiveReview while evaluating also makes the 'correct in adaptive
+      // review' success branch reachable instead of dead code.
+      if (_lastExerciseQuestion.isNotEmpty &&
+          !isUnderstandingSignal &&
+          !isConfusionSignal &&
+          !_isExerciseRequest(content)) {
+        evaluatedAsAnswer = true;
+        final result = await _evaluateExerciseResponse(content);
+        await _persistEvaluationResult(result);
+      } else {
+        if (isUnderstandingSignal) {
+          _logTransition(phase, ConversationPhase.teaching, 'student indicates understanding');
+          phase = ConversationPhase.teaching;
+          _adaptiveReviewExchanges = 0;
+        } else if (_adaptiveReviewExchanges >= 3) {
+          _logTransition(phase, ConversationPhase.teaching, 'max adaptive review exchanges reached');
+          phase = ConversationPhase.teaching;
+          _adaptiveReviewExchanges = 0;
+        }
+        _consecutiveIncorrect = 0;
+        _consecutiveConfusionSignals = 0;
+      }
     }
+
+    // Detect exercise requests BEFORE building the prompt so that:
+    // (1) the request turn itself streams under the exercise-phase
+    //     prompt, and (2) the capture block below runs with the flag
+    //     already set, storing the generated exercise question (not the
+    //     follow-up teaching reply) in _lastExerciseQuestion.
+    //
+    // Skipped when the turn began in the exercise phase (#862): that turn
+    // was an answer to the pending exercise (already evaluated above), so
+    // a keyword inside the answer text (e.g. "I practiced this before")
+    // must not re-enter the exercise phase or overwrite
+    // [_lastExerciseQuestion] with the tutor's feedback reply. Explicit
+    // exercise requests from teaching/adaptiveReview/feedback turns still
+    // run detection below as before.
+    if (!beganInExercisePhase) {
+      _detectExerciseRequest(content);
+    }
+    // #1453: a graded answer already drives the confusion directive through
+    // its score; counting a confusion phrase inside it as well would
+    // double-count the same turn.
+    if (!evaluatedAsAnswer) {
+      _updateConfusionSignal(content);
+    }
+    final paceFeedback = _updatePaceFeedback(content);
 
     final buffer = StringBuffer();
     var emittedLength = 0;
@@ -473,6 +588,13 @@ class ConversationManager {
       }
       _cancelActiveTurn = null;
       _stopRequested = false;
+      // #1446: a failed exercise-request turn never captured its question, so
+      // return to the phase the turn started from instead of leaving the
+      // tutor in exercise phase to grade the next chat message.
+      if (_pendingExerciseQuestionCapture) {
+        _pendingExerciseQuestionCapture = false;
+        phase = phaseAtTurnStart;
+      }
       rethrow;
     } finally {
       _cancelActiveTurn = null;
@@ -494,7 +616,12 @@ class ConversationManager {
       // Do not treat an interrupted exercise-request turn as the generated
       // question, and do not speak the truncated reply. The partial text is
       // already persisted above so the student sees where the tutor stopped.
-      _pendingExerciseQuestionCapture = false;
+      // #1446: restore the pre-request phase as well, otherwise the next
+      // ordinary message is graded against an empty/stale question.
+      if (_pendingExerciseQuestionCapture) {
+        _pendingExerciseQuestionCapture = false;
+        phase = phaseAtTurnStart;
+      }
       _logger.d(
         'Tutor turn stopped by student after ${assistantContent.length} chars',
       );
@@ -637,7 +764,10 @@ class ConversationManager {
 
     final imageData = 'data:image/jpeg;base64,$base64Image';
     final l10n = lookupAppLocalizations(Locale(localeName));
-    final message = l10n.tutorImageAnalysisUserPrompt(imageData);
+    // The image travels as a real multimodal content part (#2427); the text
+    // prompt must not embed the base64 payload. The localized template keeps
+    // its (now empty) placeholder so no l10n regeneration is needed.
+    final message = l10n.tutorImageAnalysisUserPrompt('').trim();
 
     final buffer = StringBuffer();
     // If the student dynamically switched syllabi mid-lesson, make the image
@@ -666,6 +796,7 @@ class ConversationManager {
         userMessage: message,
         systemPrompt: imageSystemPrompt,
         feature: 'teaching_image_analysis',
+        imageDataUrl: imageData,
       ))) {
         buffer.write(chunk);
         if (buffer.length > 0) {
@@ -822,6 +953,7 @@ class ConversationManager {
     required String userMessage,
     required String systemPrompt,
     required String feature,
+    String? imageDataUrl,
   }) {
     // #861: both downstream paths append [userMessage] to the request
     // themselves (AgentLoop.runStream builds `history + userMessage`, and
@@ -831,7 +963,10 @@ class ConversationManager {
     // history snapshot or the LLM receives it twice on every turn.
     final history = _historyWithoutCurrentUserMessage(userMessage);
     final agentLoop = _agentLoop;
-    if (agentLoop != null) {
+    // The agent loop's tool-calling stream cannot carry image content parts,
+    // so an image turn goes straight to the multimodal LLM stream instead of
+    // silently degrading to text-only (#2427).
+    if (agentLoop != null && imageDataUrl == null) {
       return agentLoop.runStream(
         userMessage: userMessage,
         studentId: studentId,
@@ -849,6 +984,7 @@ class ConversationManager {
       systemPrompt: systemPrompt,
       feature: feature,
       sessionId: sessionId,
+      imageDataUrl: imageDataUrl,
     );
   }
 
@@ -1119,13 +1255,16 @@ class ConversationManager {
     return _continueKeywordsByLocale[localeName] ?? _continueKeywordsByLocale['en']!;
   }
 
-  bool _isExerciseRequest(String content) {
-    final lower = content.normalized;
+  List<String> _getExerciseKeywords() {
     if (!_exerciseKeywordsByLocale.containsKey(localeName)) {
       _logger.w('No exercise keywords for locale $localeName, falling back to en');
     }
-    final exerciseKeywords = _exerciseKeywordsByLocale[localeName] ?? _exerciseKeywordsByLocale['en']!;
-    return exerciseKeywords.any((k) => lower.contains(k));
+    return _exerciseKeywordsByLocale[localeName] ?? _exerciseKeywordsByLocale['en']!;
+  }
+
+  bool _isExerciseRequest(String content) {
+    final lower = content.normalized;
+    return _getExerciseKeywords().any((k) => lower.contains(k));
   }
 
   void _detectExerciseRequest(String content) {
@@ -1136,31 +1275,47 @@ class ConversationManager {
     }
   }
 
-  /// Markers that turn an exercise keyword in the TUTOR's reply into a
-  /// posed exercise (#1007): a direct question (`?`) or an imperative
-  /// framing ("try …", "your turn: solve …"). Keyword alone is not
-  /// enough — teaching prose like "practice helps you learn" must not
-  /// grade the student's next message.
-  static const Map<String, List<String>> _exercisePoseMarkersByLocale = {
-    'en': ['?', 'try ', 'your turn', 'solve', 'calculate', 'compute'],
-    'es': ['?', 'tu turno', 'resuelve', 'calcula', 'intenta'],
+  /// Imperative sentence openers that turn an exercise keyword in the TUTOR's
+  /// reply into a posed exercise (#1007, #1447): "try …", "solve …",
+  /// "your turn …". Matched only at the START of a sentence on a word
+  /// boundary, so ordinary prose ("practice helps", "I resolved it") never
+  /// counts.
+  static const Map<String, List<String>> _exerciseImperativeMarkersByLocale = {
+    'en': ['try', 'solve', 'calculate', 'compute', 'your turn'],
+    'es': ['intenta', 'resuelve', 'calcula', 'tu turno'],
   };
 
+  /// One sentence, terminator included when present.
+  static final RegExp _sentencePattern = RegExp(r'[^.!?]+[.!?]?');
+
   /// Whether an assistant reply actually poses an exercise to the student
-  /// (#1007): it contains an exercise keyword for the lesson locale AND a
-  /// question/imperative pose marker. Detected on the assistant message
-  /// because the tutor prompt asks the model to run planned exercises
-  /// inline during teaching, so in a normal lesson the exercise is posed
-  /// while the phase is teaching/feedback and the student's next answer
-  /// would otherwise never be evaluated.
+  /// (#1007, #1447): a single sentence must contain an exercise keyword for
+  /// the lesson locale AND have a real pose shape — end with `?` or start
+  /// with an imperative marker. Keyword and marker in different sentences
+  /// ("Nice work on that practice question! Ready for another?") do not
+  /// count, and the marker is anchored so "resolved"/"unsolved" never match.
+  /// Detected on the assistant message because the tutor prompt asks the
+  /// model to run planned exercises inline during teaching, so in a normal
+  /// lesson the exercise is posed while the phase is teaching/feedback and
+  /// the student's next answer would otherwise never be evaluated.
   bool _assistantReplyPosesExercise(String assistantContent) {
     if (assistantContent.trim().isEmpty) return false;
-    if (!_isExerciseRequest(assistantContent)) return false;
-    final lower = assistantContent.normalized;
-    final markers =
-        _exercisePoseMarkersByLocale[localeName] ??
-            _exercisePoseMarkersByLocale['en']!;
-    return markers.any((m) => lower.contains(m));
+    final keywords = _getExerciseKeywords();
+    final imperatives =
+        _exerciseImperativeMarkersByLocale[localeName] ??
+            _exerciseImperativeMarkersByLocale['en']!;
+    final imperativePattern = RegExp(
+      '^(?:${imperatives.map(RegExp.escape).join('|')})\\b',
+    );
+    for (final match in _sentencePattern.allMatches(assistantContent)) {
+      final sentence = match.group(0)!.normalized;
+      if (sentence.isEmpty) continue;
+      if (!keywords.any((k) => sentence.contains(k))) continue;
+      if (sentence.endsWith('?') || imperativePattern.hasMatch(sentence)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   List<String> _getConfusionKeywords() {

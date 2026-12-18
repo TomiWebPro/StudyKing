@@ -37,6 +37,22 @@ void main() {
     }
   });
 
+  test('disabled segments never keep the selected fill', () {
+    for (final theme in [AppTheme.lightTheme(), AppTheme.darkTheme()]) {
+      final segments = theme.segmentedButtonTheme.style!;
+      expect(
+        segments.backgroundColor!
+            .resolve({WidgetState.selected, WidgetState.disabled}),
+        isNull,
+        reason: 'a disabled selected segment must not keep the primary fill',
+      );
+      expect(
+        segments.backgroundColor!.resolve({WidgetState.selected}),
+        theme.colorScheme.primary,
+      );
+    }
+  });
+
   test('text buttons match the other action targets', () {
     for (final large in [false, true]) {
       final theme = AppTheme.lightTheme(largeTouchTargets: large);
@@ -838,6 +854,40 @@ void main() {
         AppTheme.lightTheme(largeTouchTargets: false),
         isNot(AppTheme.lightTheme(largeTouchTargets: true)),
       );
+    });
+  });
+
+  group('chipTheme label colors', () {
+    test('resolves state-aware foreground colors in every theme', () {
+      for (final theme in [
+        AppTheme.lightTheme(),
+        AppTheme.darkTheme(),
+        AppTheme.highContrastLightTheme(),
+        AppTheme.highContrastDarkTheme(),
+      ]) {
+        final labelColor = theme.chipTheme.labelStyle?.color;
+        expect(labelColor, isNotNull);
+        expect(labelColor, isA<WidgetStateColor>());
+
+        expect(
+          WidgetStateProperty.resolveAs<Color?>(labelColor, {}),
+          theme.colorScheme.onSurfaceVariant,
+        );
+        expect(
+          WidgetStateProperty.resolveAs<Color?>(
+            labelColor,
+            {WidgetState.selected},
+          ),
+          theme.colorScheme.onSecondaryContainer,
+        );
+        expect(
+          WidgetStateProperty.resolveAs<Color?>(
+            labelColor,
+            {WidgetState.disabled},
+          ),
+          theme.colorScheme.onSurface,
+        );
+      }
     });
   });
 }

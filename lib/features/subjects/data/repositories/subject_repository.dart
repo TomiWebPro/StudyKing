@@ -49,17 +49,22 @@ class SubjectRepository extends Repository<Subject> {
         return Result.failure(getResult.error);
       }
       final subject = getResult.data;
-      if (subject != null) {
-        if (subject.topicIds.contains(topicId)) {
-          return Result.success(null);
-        }
-        final updated = subject.copyWith(
-          topicIds: [...subject.topicIds, topicId],
+      if (subject == null) {
+        // #1519: an unknown subject is not a successful link - callers
+        // branch on isFailure and would otherwise believe topicIds changed.
+        _logger.w(
+          'Subject $subjectId not found while linking topic $topicId',
+          null,
         );
-        return await super.put(subjectId, updated);
+        return Result.failure('Subject_not_found: $subjectId');
       }
-      // No subject with that id: nothing to link, still a success no-op.
-      return Result.success(null);
+      if (subject.topicIds.contains(topicId)) {
+        return Result.success(null);
+      }
+      final updated = subject.copyWith(
+        topicIds: [...subject.topicIds, topicId],
+      );
+      return await super.put(subjectId, updated);
     } catch (e, stackTrace) {
       _logger.w('Failed to add topic to subject', e, stackTrace);
       return Result.failure(e.toString());
@@ -80,14 +85,18 @@ class SubjectRepository extends Repository<Subject> {
         return Result.failure(getResult.error);
       }
       final subject = getResult.data;
-      if (subject != null) {
-        final updated = subject.copyWith(
-          topicIds: subject.topicIds.where((id) => id != topicId).toList(),
+      if (subject == null) {
+        // #1519: an unknown subject is not a successful unlink.
+        _logger.w(
+          'Subject $subjectId not found while unlinking topic $topicId',
+          null,
         );
-        return await super.put(subjectId, updated);
+        return Result.failure('Subject_not_found: $subjectId');
       }
-      // No subject with that id: nothing to unlink, still a success no-op.
-      return Result.success(null);
+      final updated = subject.copyWith(
+        topicIds: subject.topicIds.where((id) => id != topicId).toList(),
+      );
+      return await super.put(subjectId, updated);
     } catch (e, stackTrace) {
       _logger.w('Failed to remove topic from subject', e, stackTrace);
       return Result.failure(e.toString());

@@ -32,6 +32,7 @@ class _DelayedErrorLlmService extends FakeLlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     await Future<void>.delayed(errorDelay);
     throw Exception('Simulated stream error after delay');
@@ -67,6 +68,28 @@ class _DelayedChatLlmService extends FakeLlmService {
   }
 }
 
+/// Hand-written fake that records summarizer calls and returns a summary,
+/// so a test can tell which LlmService instance history compression used.
+class _CountingChatLlmService extends FakeLlmService {
+  int chatCalls = 0;
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    chatCalls++;
+    return Result.success('summary');
+  }
+}
+
 /// Hand-written fake whose [chatStream] emits `Hello` and then throws,
 /// simulating a connection drop after part of the answer streamed.
 class _PartialThenErrorLlmService extends FakeLlmService {
@@ -81,6 +104,7 @@ class _PartialThenErrorLlmService extends FakeLlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     yield 'Hello';
     throw Exception('Simulated mid-stream error');
@@ -1745,6 +1769,61 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
 
       expect(llm2.capturedMemory, isNotNull);
+    });
+
+    testWidgets(
+        'summarizer resolves the current LlmService after a provider change',
+        (tester) async {
+      final first = _CountingChatLlmService();
+      first.chunks.add('First service response');
+      final second = _CountingChatLlmService();
+      second.chunks.add('Second service response');
+      var current = first;
+
+      final container = ProviderContainer(overrides: [
+        llmServiceProvider.overrideWith((ref) => current),
+        settingsProvider
+            .overrideWith((ref) => FakeSettingsController(SettingsBox())),
+      ]);
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const QuickGuideScreen(showModeNavigation: false),
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // 15 exchanges = 30 memory messages, below the 32-message
+      // compression threshold, so no summary has happened yet.
+      for (var i = 0; i < 15; i++) {
+        await tester.enterText(find.byType(TextField), 'Message $i');
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(first.chatCalls, 0);
+      expect(second.chatCalls, 0);
+
+      // A settings change (API key/model) rebuilds llmServiceProvider
+      // while the same ConversationMemory stays alive.
+      current = second;
+      container.invalidate(llmServiceProvider);
+
+      // The next exchange crosses the compression threshold; the
+      // summarizer must call the new service, not the one captured when
+      // the memory was first created.
+      await tester.enterText(find.byType(TextField), 'Trigger compression');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(first.chatCalls, 0);
+      expect(second.chatCalls, 1);
     });
   });
 
