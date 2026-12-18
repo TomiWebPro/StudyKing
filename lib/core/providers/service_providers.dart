@@ -14,7 +14,11 @@ import 'package:studyking/core/services/learning_method_analytics_service.dart';
 import 'package:studyking/core/services/vision_interpretation_service.dart';
 
 final voiceServiceProvider = Provider<VoiceService>((ref) {
-  return VoiceService();
+  final service = VoiceService();
+  // The service owns broadcast StreamControllers (and possibly a speaking
+  // TTS engine); close them whenever this container is torn down (#2019).
+  ref.onDispose(service.dispose);
+  return service;
 });
 
 final studentIdServiceProvider = Provider<StudentIdService>((ref) {
@@ -23,7 +27,11 @@ final studentIdServiceProvider = Provider<StudentIdService>((ref) {
 
 final handwritingRecognitionServiceProvider =
     Provider<HandwritingRecognitionService>((ref) {
-  return HandwritingRecognitionService();
+  final service = HandwritingRecognitionService();
+  // The service owns broadcast StreamControllers; close them whenever this
+  // container is torn down (#2019).
+  ref.onDispose(service.dispose);
+  return service;
 });
 
 final visionInterpretationServiceProvider =

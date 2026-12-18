@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/constants/timeouts.dart';
@@ -9,11 +10,16 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/share_helper.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
+import 'package:studyking/core/utils/study_time.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
-import 'package:studyking/core/services/study_progress_tracker.dart';
+import 'package:studyking/core/services/badge_service.dart';
+import 'package:studyking/core/providers/study_progress_provider.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
+import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/sessions/presentation/utils/session_utils.dart';
@@ -37,6 +43,14 @@ class SessionHistoryScreen extends StatefulWidget {
   final QuestionRepository? questionRepository;
   final MasteryGraphService? masteryGraphService;
 
+  /// Injectable subject lookup used by the subject filter and the PDF
+  /// export; tests substitute an in-memory fake so no Hive box is read.
+  final SubjectRepository? subjectRepository;
+
+  /// Injectable badge lookup for the comprehensive export; tests
+  /// substitute a fake so no Hive box is opened.
+  final BadgeService? badgeService;
+
   const SessionHistoryScreen({
     super.key,
     this.sessionRepository,
@@ -45,6 +59,8 @@ class SessionHistoryScreen extends StatefulWidget {
     this.attemptRepository,
     this.questionRepository,
     this.masteryGraphService,
+    this.subjectRepository,
+    this.badgeService,
   });
 
   @override
@@ -102,6 +118,10 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
   }
 
   Future<void> _loadSessions() async {
+    // A reload can be scheduled from an async continuation (stale-session
+    // dismissal, undo) after the route was popped; setState on a disposed
+    // State throws, so bail out first (#1206).
+    if (!mounted) return;
     setState(() {
       _isLoading = true;
       _hasError = false;
@@ -188,7 +208,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     final subjectIds = sessions.map((s) => s.subjectId).nonNulls.toSet();
     if (subjectIds.isEmpty) return const {};
     try {
-      final subjectRepo = SubjectRepository();
+      final subjectRepo = widget.subjectRepository ?? SubjectRepository();
       await subjectRepo.init();
       final result = await subjectRepo.getAll();
       if (result.isFailure) {
@@ -230,10 +250,12 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
         case 'csv':
           final csvResult = await SessionExportService.shareCSV(sessions, filename, l10n: l10n, sharePositionOrigin: shareOrigin);
           if (mounted) {
-            if (csvResult.isSuccess) {
+            if (csvResult.isSuccess && csvResult.data == ShareOutcome.shared) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.sessionHistoryExportedCsv)),
               );
+            } else if (csvResult.isSuccess) {
+              _showShareOutcome(l10n, csvResult.data!);
             } else {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
@@ -244,10 +266,12 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
           final subjectNames = await _loadSubjectNames(sessions);
           final pdfResult = await SessionExportService.sharePDF(sessions, filename, l10n, subjectNames: subjectNames, sharePositionOrigin: shareOrigin);
           if (mounted) {
-            if (pdfResult.isSuccess) {
+            if (pdfResult.isSuccess && pdfResult.data == ShareOutcome.shared) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.sessionHistoryExportedPdf)),
               );
+            } else if (pdfResult.isSuccess) {
+              _showShareOutcome(l10n, pdfResult.data!);
             } else {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
@@ -257,10 +281,12 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
         case 'json':
           final jsonResult = await SessionExportService.shareJSON(sessions, filename, l10n: l10n, sharePositionOrigin: shareOrigin);
           if (mounted) {
-            if (jsonResult.isSuccess) {
+            if (jsonResult.isSuccess && jsonResult.data == ShareOutcome.shared) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.sessionHistoryExportedJson)),
               );
+            } else if (jsonResult.isSuccess) {
+              _showShareOutcome(l10n, jsonResult.data!);
             } else {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
@@ -305,15 +331,24 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
               return;
             }
             final studentId = studentIdResult.data!;
-            final tracker = StudyProgressTracker(
+            // One shared construction point (#833): the same wiring the
+            // Dashboard and mentor read, so session time and the
+            // session/tutor/focus counts cannot silently disappear from the
+            // comprehensive report.
+            final tracker = createStudyProgressTracker(
               attemptRepo: attemptRepo,
+              sessionRepo: _sessionRepository,
+              masteryService: masteryService,
               questionRepo: questionRepo,
+              badgeService: widget.badgeService,
               l10n: l10n,
+              debugName: 'SessionHistoryScreen comprehensive export',
             );
             final exportService = ProgressExportService(
               attemptRepo: attemptRepo,
               masteryService: masteryService,
               tracker: tracker,
+              topicRepository: TopicRepository(),
             );
             final compFilename = 'comprehensive_report_${DateTime.now().millisecondsSinceEpoch}';
             final compResult = switch (format) {
@@ -323,13 +358,15 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                 await exportService.shareComprehensivePDF(studentId, compFilename, l10n, sharePositionOrigin: shareOrigin),
               'comprehensive_json' =>
                 await exportService.shareComprehensiveJSON(studentId, compFilename, l10n, sharePositionOrigin: shareOrigin),
-              _ => Result<void>.failure('Unsupported export format'),
+              _ => Result<ShareOutcome>.failure('Unsupported export format'),
             };
             if (mounted) {
-              if (compResult.isSuccess) {
+              if (compResult.isSuccess && compResult.data == ShareOutcome.shared) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text(l10n.comprehensiveReportExported)),
                 );
+              } else if (compResult.isSuccess) {
+                _showShareOutcome(l10n, compResult.data!);
               } else {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
@@ -352,6 +389,18 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+    );
+  }
+
+  /// Feedback for a share that completed without a confirmed target: a
+  /// dismissed sheet exported nothing, and an unavailable status means the
+  /// platform cannot report what happened - neither is a success (#1334).
+  void _showShareOutcome(AppLocalizations l10n, ShareOutcome outcome) {
+    if (!mounted) return;
+    final message = ShareHelper.outcomeMessage(l10n, outcome);
+    if (message == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
     );
   }
 
@@ -734,8 +783,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       // No planned duration recorded (legacy rows): an explicitly running
       // session gets the maximum timer length, plus the recent window,
       // before it can be considered abandoned.
-      const maxTimerDuration = Duration(minutes: 180);
-      return elapsed > maxTimerDuration + Timeouts.recentSessionWindow;
+      return elapsed > maxTimerSessionDuration + Timeouts.recentSessionWindow;
     }
     return elapsed > Timeouts.recentSessionWindow;
   }
@@ -746,39 +794,43 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.staleSessionLabel),
-        content: Text(l10n.cancelLessonConfirmation),
+        content: Text(l10n.dismissStaleSessionConfirmation),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: Text(l10n.noThanks),
+            child: Text(l10n.keepSession),
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(l10n.cancel),
+            child: Text(l10n.dismiss),
           ),
         ],
       ),
     );
     if (confirmed == true && mounted) {
-      // Dismissal must write a proper end state, not just completed:true
-      // with endTime still null and a zero persisted duration: close the
-      // session out with an end time and the elapsed duration. A recorded
-      // duration is kept; otherwise elapsed time is capped at the planned
-      // duration when one was recorded (the timer would have stopped there).
+      // Canonical study-time rule (#2562, architect-marker:
+      // canonical-study-time): [creditedStudyDurationMs] decides how much
+      // time this session actually earned. A started session (inProgress,
+      // or a recorded actualDurationMs) closes as completed with exactly
+      // that credited time. A never-started planned lesson was missed, not
+      // studied: close it as cancelled with zero credited minutes so it
+      // cannot inflate totals, streaks, or the daily cap.
       final now = DateTime.now();
-      final elapsedMs = now.difference(session.startTime).inMilliseconds;
-      final plannedMs = session.plannedDuration?.inMilliseconds;
-      final dismissedDurationMs = session.actualDurationMs > 0
-          ? session.actualDurationMs
-          : (plannedMs != null && elapsedMs > plannedMs)
-              ? plannedMs
-              : elapsedMs;
-      final dismissed = session.copyWith(
-        completed: true,
-        status: SessionStatus.completed,
-        endTime: now,
-        actualDurationMs: dismissedDurationMs,
-      );
+      final creditedMs = creditedStudyDurationMs(session, now);
+      final started = SessionRepository.sessionActuallyHappened(session);
+      final dismissed = started
+          ? session.copyWith(
+              completed: true,
+              status: SessionStatus.completed,
+              endTime: now,
+              actualDurationMs: creditedMs,
+            )
+          : session.copyWith(
+              completed: false,
+              status: SessionStatus.cancelled,
+              endTime: now,
+              actualDurationMs: 0,
+            );
       final saveResult = await _sessionRepository.save(dismissed.id, dismissed);
       if (saveResult.isFailure) {
         _logger.w('Failed to dismiss stale session', saveResult.error);
@@ -789,6 +841,9 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
         }
         return;
       }
+      // The route can be popped while the save is in flight: reloading
+      // then would setState on a disposed State (#1206).
+      if (!mounted) return;
       _loadSessions();
     }
   }
@@ -893,7 +948,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
                     TextButton.icon(
                       onPressed: () => _dismissStaleSession(session),
                       icon: const Icon(Icons.close, size: 16),
-                      label: Text(l10n.dismissAllMissed),
+                      label: Text(l10n.dismissSession),
                     )
                   else ...[
                     Text(
@@ -961,7 +1016,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
     final subjectIds = _allSessions.map((s) => s.subjectId).nonNulls.toSet().toList()..sort();
     if (subjectIds.isEmpty) return;
 
-    final subjectRepo = SubjectRepository();
+    final subjectRepo = widget.subjectRepository ?? SubjectRepository();
     await subjectRepo.init();
     final subjectNames = <String, String>{};
     for (final id in subjectIds) {
@@ -993,20 +1048,26 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            // Explicit '' sentinel for Clear (#1755): a bare pop returns
+            // null, indistinguishable from barrier/back dismissal.
+            onPressed: () => Navigator.pop(context, ''),
             child: Text(l10n.clearFilterLabel),
           ),
         ],
       ),
     );
 
-    if (!mounted) return;
+    // #1755: null means dismissed (barrier/back) — leave the active
+    // filter untouched, mirroring the date picker's `picked != null`
+    // guard. The '' sentinel from Clear maps back to null.
+    if (selected == null || !mounted) return;
     setState(() {
       // Keep the id for filtering, but display the resolved subject name:
       // production ids are generated (subject_1729...) and must never be
       // shown as the filter label (#1958).
-      _selectedSubject = selected;
-      _selectedSubjectName = selected != null ? subjectNames[selected] : null;
+      // #1755: the '' sentinel from Clear maps back to null.
+      _selectedSubject = selected.isEmpty ? null : selected;
+      _selectedSubjectName = selected.isEmpty ? null : subjectNames[selected];
     });
     _filterSessions();
   }
