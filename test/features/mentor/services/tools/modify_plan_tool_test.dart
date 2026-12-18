@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/mentor/services/tools/modify_plan_tool.dart';
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'test_helpers.dart';
 
@@ -40,6 +41,7 @@ class _NoPersistQuestionsPlannerService extends FakePlannerService {
 /// Tripwire fake: any plan-mutating call is counted so a test can prove the
 /// proposal phase never touches the plan.
 class _NoMutationPlannerService extends FakePlannerService {
+
   _NoMutationPlannerService(super.plan);
 
   int mutatingCalls = 0;
@@ -71,6 +73,32 @@ class _NoMutationPlannerService extends FakePlannerService {
     int newTargetQuestionsPerDay,
   ) async {
     mutatingCalls++;
+    return Result.success(null);
+  }
+}
+
+/// Fake whose load of the active plan succeeds [successfulLoads] times and
+/// then fails: proves a failed load inside a mutating path is reported as a
+/// read failure instead of being mistaken for "no plan" (failure-as-empty).
+class _FlakyLoadPlannerService extends FakePlannerService {
+  _FlakyLoadPlannerService(super.plan);
+
+  int successfulLoads = 0;
+  int loadCalls = 0;
+  int extendCalls = 0;
+
+  @override
+  Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
+    loadCalls++;
+    if (loadCalls > successfulLoads) {
+      return Result.failure('hive read failed');
+    }
+    return Result.success(plan);
+  }
+
+  @override
+  Future<Result<void>> extendPlan(int extraDays) async {
+    extendCalls++;
     return Result.success(null);
   }
 }
@@ -134,6 +162,25 @@ void main() {
       expect(result['previousDays'], equals(2));
       expect(result['addedDays'], equals(3));
       expect(result['newTotalDays'], equals(5));
+    });
+
+    test('extend reports a load failure instead of pretending there is no plan',
+        () async {
+      final flaky = _FlakyLoadPlannerService(sampleLearningPlan())
+        ..successfulLoads = 2; // proposal + confirm resolution succeed
+      final tool = ModifyPlanTool(plannerService: flaky, localeName: 'en');
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'extend',
+        'extendDays': 3,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['message'], isNot(contains('No active plan')));
+      expect(result['error'], contains('hive read failed'));
+      expect(flaky.extendCalls, 0,
+          reason: 'a failed plan load must not mutate anything');
+      expect(flaky.plan!.dailyPlans.length, 2);
     });
 
     test('redistribute reports success after confirmation', () async {
