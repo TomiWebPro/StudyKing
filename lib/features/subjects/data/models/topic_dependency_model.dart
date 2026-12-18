@@ -95,17 +95,25 @@ class TopicDependency extends HiveObject {
     'sortOrder': sortOrder,
   };
 
+  static String _requireTopicId(Map<String, dynamic> json) {
+    final topicId = json['topicId'];
+    if (topicId is! String) {
+      throw FormatException('TopicDependency missing topicId', json);
+    }
+    return topicId;
+  }
+
+  static Map<String, double> _weightsFromJson(Map<dynamic, dynamic> raw) =>
+      raw.map((k, v) => MapEntry(k.toString(), (v as num).toDouble()));
+
   factory TopicDependency.fromJson(Map<String, dynamic> json) => TopicDependency(
-    topicId: json['topicId'] as String? ?? '',
+    topicId: _requireTopicId(json),
     prerequisites: List<String>.from(json['prerequisites'] ?? []),
     downstreamTopics: List<String>.from(json['downstreamTopics'] ?? []),
     syllabusWeight: (json['syllabusWeight'] ?? 1.0).toDouble(),
-    dependencyWeights: json['dependencyWeights'] != null
-        ? (json['dependencyWeights'] as Map<dynamic, dynamic>).map(
-            (key, value) =>
-                MapEntry(key.toString(), (value as num).toDouble()),
-          )
-        : {},
+    dependencyWeights: json['dependencyWeights'] == null
+        ? {}
+        : _weightsFromJson(json['dependencyWeights'] as Map<dynamic, dynamic>),
     estimatedQuestions: json['estimatedQuestions'] ?? 10,
     estimatedMinutes: json['estimatedMinutes'] ?? 30,
     masteryThreshold: (json['masteryThreshold'] ?? 0.8).toDouble(),

@@ -336,13 +336,15 @@ void main() {
         expect(dep.dependencyWeights['t0'], isA<double>());
       });
 
-      test('handles missing topicId without throwing', () {
-        final dep = TopicDependency.fromJson({
-          'dependencyWeights': {'t0': 1},
-        });
-        expect(dep.topicId, '');
-        expect(dep.dependencyWeights, {'t0': 1.0});
+      test('surfaces a missing topicId as unreadable, never as a default',
+          () {
+        expect(
+          () => TopicDependency.fromJson({'dependencyWeights': {'t0': 1}}),
+          throwsA(isA<FormatException>()),
+        );
       });
+
+
     });
 
     group('serialization roundtrip', () {
