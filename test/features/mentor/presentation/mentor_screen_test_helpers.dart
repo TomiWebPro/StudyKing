@@ -470,6 +470,7 @@ Widget buildMentorTestApp({
   TopicRepository? topicRepository,
   PlannerService? plannerService,
   MentorService? mentorService,
+  Locale locale = const Locale('en'),
 }) {
   return ProviderScope(
     overrides: [
@@ -510,7 +511,7 @@ Widget buildMentorTestApp({
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
+      locale: locale,
       navigatorObservers: navigatorObserver != null ? [navigatorObserver] : [],
       home: const MentorScreen(),
     ),
