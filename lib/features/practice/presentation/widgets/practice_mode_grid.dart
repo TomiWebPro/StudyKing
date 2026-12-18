@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:studyking/core/widgets/section_header.dart';
@@ -5,6 +6,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_mode_card.dart';
+import 'package:studyking/features/practice/services/practice_session_sizer.dart';
 
 class PracticeModeGrid extends StatelessWidget {
   final bool isLoadingDueCounts;
@@ -245,7 +247,13 @@ class PracticeModeGrid extends StatelessWidget {
   String _getQuickPracticeSubtitle(AppLocalizations l10n) {
     if (totalQuestionCount == 0) return l10n.uploadMaterialsToCreateQuestions;
     if (totalQuestionCount < 10) return l10n.questionsCount(totalQuestionCount);
-    return l10n.randomQuestions(10);
+    // Quick Practice loads the selected subject's questions through
+    // PracticeSessionSizer (capped) and orders them by readiness score,
+    // never randomly. The global count is only an upper bound for the
+    // selected subject, so never promise a fixed 10 random ones (#2462).
+    final cap = PracticeSessionSizer.defaultSessionQuestionCap;
+    final sessionMax = totalQuestionCount < cap ? totalQuestionCount : cap;
+    return l10n.quickPracticeUpToQuestions(sessionMax);
   }
 
   String _getSpacedRepetitionSubtitle(AppLocalizations l10n) {

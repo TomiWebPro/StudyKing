@@ -316,6 +316,16 @@ class _OnboardingDialogState extends ConsumerState<OnboardingDialog> {
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 16),
+                // The banner with the same action sits behind this modal,
+                // so the page itself must offer a way into configuration.
+                FilledButton.icon(
+                  onPressed: () {
+                    Navigator.pushNamed(context, AppRoutes.apiConfig);
+                  },
+                  icon: const Icon(Icons.settings),
+                  label: Text(l10n.configureNow),
+                ),
+                const SizedBox(height: 8),
                 InkWell(
                   onTap: () =>
                       setState(() => _apiKeyExpanded = !_apiKeyExpanded),
