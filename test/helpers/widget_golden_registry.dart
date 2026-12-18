@@ -1,6 +1,5 @@
 // Registry tying every shared widget in `lib/core/widgets/` to the isolated
 // golden fixture that renders it (issue #281).
-// ignore_for_file: discarded_futures, unawaited_futures
 //
 // The shared-widget golden suite (`test/core/widgets/shared_widgets_golden_test.dart`)
 // used to be an ad-hoc list of fixtures: a new file under `lib/core/widgets/`
@@ -13,6 +12,8 @@
 //
 // Model: `test/helpers/screen_golden_registry.dart` for the screen matrix and
 // `scripts/check_screen_goldens.sh` for the deterministic render gate.
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
@@ -344,11 +345,15 @@ final List<WidgetGoldenEntry> widgetGoldenEntries = [
     height: 560,
     inset: false,
     build: (context, l10n) => _OverlayFixture((context) {
-      showConfirmationDialog(
-        context,
-        title: l10n.deleteSession,
-        message: l10n.deleteSessionConfirmation,
-        destructive: true,
+      // Fire-and-forget by design: the dialog is rendered for the golden; the
+      // fixture never needs its dismissal result.
+      unawaited(
+        showConfirmationDialog(
+          context,
+          title: l10n.deleteSession,
+          message: l10n.deleteSessionConfirmation,
+          destructive: true,
+        ),
       );
     }),
   ),
