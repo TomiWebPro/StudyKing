@@ -789,6 +789,87 @@ void main() {
       });
     });
 
+    group('fromOpenAICompatible metadata', () {
+      test('derives the name from the id when name is blank', () {
+        final model =
+            AiModel.fromOpenAICompatible({'id': 'my_model-x', 'name': '  '});
+        expect(model.name, 'my model x');
+      });
+
+      test('reads vision support from architecture input_modalities', () {
+        final vision = AiModel.fromOpenAICompatible({
+          'id': 'm',
+          'architecture': {
+            'input_modalities': ['text', 'image'],
+          },
+        });
+        expect(vision.supportsVision, isTrue);
+
+        final textOnly = AiModel.fromOpenAICompatible({
+          'id': 'm',
+          'architecture': {
+            'input_modalities': ['text'],
+          },
+        });
+        expect(textOnly.supportsVision, isFalse);
+      });
+
+      test('reads vision support from the architecture modality string', () {
+        expect(
+          AiModel.fromOpenAICompatible({
+            'id': 'm',
+            'architecture': {'modality': 'text+image->text'},
+          }).supportsVision,
+          isTrue,
+        );
+        expect(
+          AiModel.fromOpenAICompatible({
+            'id': 'm',
+            'architecture': {'modality': 'text->text'},
+          }).supportsVision,
+          isFalse,
+        );
+        expect(
+          AiModel.fromOpenAICompatible({
+            'id': 'm',
+            'architecture': {'modality': ''},
+          }).supportsVision,
+          isNull,
+        );
+      });
+
+      test('unknown modality shapes stay unknown instead of guessing', () {
+        expect(
+          AiModel.fromOpenAICompatible({
+            'id': 'm',
+            'modalities': {'input': 'text'},
+          }).supportsVision,
+          isNull,
+        );
+        expect(
+          AiModel.fromOpenAICompatible({
+            'id': 'm',
+            'architecture': <String, dynamic>{},
+          }).supportsVision,
+          isNull,
+        );
+      });
+
+      test('tolerates null context and pricing fields', () {
+        final model = AiModel.fromOpenAICompatible({
+          'id': 'm',
+          'limit': {'context': null},
+          'cost': {
+            'text': {
+              'input': {'price': null},
+            },
+          },
+        });
+        expect(model.contextLength, isNull);
+        expect(model.pricing, isNull);
+      });
+    });
+
     group('OpenCode Go provider', () {
       test('fromOpenCodeGo parses metadata including name, context, pricing, and vision', () {
         final visionModel = AiModel.fromOpenCodeGo({

@@ -128,6 +128,19 @@ void main() {
       expect(router.resolve(LlmTaskType.transcription), equals('openai/gpt-4o-mini'));
     });
 
+    test('transcription without a usable fallback uses the multimodal default',
+        () {
+      const router = ModelRouter(
+        config: TaskModelConfig(transcriptionModelId: 'some-text-only-model'),
+        fallbackModelId: '',
+        provider: LlmProvider.openRouter,
+      );
+      expect(
+        router.resolve(LlmTaskType.transcription),
+        equals('google/gemini-2.0-flash-001'),
+      );
+    });
+
     test('background uses the selected local model, not a literal (#2123)', () {
       const localRouter = ModelRouter(
         config: TaskModelConfig(useLocalForBackground: true),

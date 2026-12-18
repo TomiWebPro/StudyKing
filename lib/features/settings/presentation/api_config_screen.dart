@@ -340,15 +340,27 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       return;
     }
 
+    if (profile.requiresExplicitBaseUrl && baseUrl.trim().isEmpty) {
+      // A custom provider without a base URL has no endpoint of its own:
+      // probing would send its API key to another provider's host (#1923).
+      _logger.w('Connection test blocked: missing base URL for custom provider');
+      await _recordConnectionTestResult(error: 'Base URL required for custom provider');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.connectionFailed('Base URL required for custom provider')),
+          backgroundColor: errorColor,
+        ),
+      );
+      return;
+    }
+
     setState(() => _isTesting = true);
 
     try {
       final stopwatch = Stopwatch()..start();
-      final fallbackUrl = profile.defaultBaseUrl.isEmpty
-          ? ApiConfig.openAIDefaultUrl
-          : profile.defaultBaseUrl;
       final endpoint = baseUrl.isEmpty
-          ? fallbackUrl
+          ? profile.defaultBaseUrl
           : profile.normalizeBaseUrl(baseUrl);
       // Never send the API key to an endpoint that fails the shared guard.
       // Mirrors the enforcement in LlmService._resolvedBaseUrl and ModelListingService.

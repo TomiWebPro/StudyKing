@@ -9,6 +9,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart' as http_testing;
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/llm_providers.dart';
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
@@ -2381,6 +2382,109 @@ void main() {
 
         expect(counting.requestCount, greaterThanOrEqualTo(1));
         expect(find.textContaining('Connection successful'), findsOneWidget);
+      });
+    });
+
+    group('ApiConfigScreen - Custom provider without base URL', () {
+      testWidgets(
+          'test connection fails closed without sending the custom key anywhere',
+          (tester) async {
+        final counting = _CountingHttpOverride();
+        HttpOverrides.global = counting;
+        addTearDown(() => HttpOverrides.global = null);
+
+        await pumpApiConfigScreen(
+          tester,
+          initialProvider: LlmProvider.custom,
+          initialBaseUrl: '',
+          initialApiKey: 'sk-custom-secret',
+          initialSelectedModel: 'gpt-4o-mini',
+        );
+
+        await scrollToWidget(
+            tester, find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Test Connection'));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('Base URL required for custom provider'),
+            findsOneWidget);
+        expect(counting.requestCount, 0,
+            reason: 'no request may be sent, so the custom key can never '
+                'reach another provider host');
+        expect(fakeApiRepo.settings.lastLlmError,
+            'Base URL required for custom provider');
+      });
+    });
+
+    group('ApiConfigScreen - Model refresh', () {
+      testWidgets('refresh reloads models and a failing reload shows the error',
+          (tester) async {
+        var calls = 0;
+        await pumpApiConfigScreen(
+          tester,
+          initialProvider: LlmProvider.openCodeGo,
+          initialBaseUrl: 'https://opencode.ai/inference/go/openai/v1',
+          initialApiKey: 'oc_sk_test_123',
+          initialSelectedModel: 'kimi-k3',
+          httpClientFactory: () => http_testing.MockClient((_) async {
+            calls++;
+            if (calls == 1) {
+              return http.Response(
+                jsonEncode({
+                  'data': [
+                    {'id': 'kimi-k3', 'type': 'chat'},
+                  ],
+                }),
+                200,
+              );
+            }
+            throw Exception('boom');
+          }),
+        );
+
+        await scrollToWidget(tester, find.byIcon(Icons.refresh));
+        await tester.tap(find.byIcon(Icons.refresh));
+        await tester.pumpAndSettle();
+
+        expect(calls, greaterThanOrEqualTo(2));
+        expect(find.text('Something went wrong'), findsAtLeastNWidgets(1));
+      });
+
+      testWidgets('a hanging reload times out and shows the error state',
+          (tester) async {
+        var calls = 0;
+        final pending = Completer<http.Response>();
+        await pumpApiConfigScreen(
+          tester,
+          initialProvider: LlmProvider.openCodeGo,
+          initialBaseUrl: 'https://opencode.ai/inference/go/openai/v1',
+          initialApiKey: 'oc_sk_test_123',
+          initialSelectedModel: 'kimi-k3',
+          httpClientFactory: () => http_testing.MockClient((_) {
+            calls++;
+            if (calls == 1) {
+              return Future.value(http.Response(
+                jsonEncode({
+                  'data': [
+                    {'id': 'kimi-k3', 'type': 'chat'},
+                  ],
+                }),
+                200,
+              ));
+            }
+            // Second (manual refresh) request never completes: the screen's
+            // timeout is the only thing that can end it.
+            return pending.future;
+          }),
+        );
+
+        await scrollToWidget(tester, find.byIcon(Icons.refresh));
+        await tester.tap(find.byIcon(Icons.refresh));
+        await tester.pump();
+        await tester.pump(Timeouts.apiCall + const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Something went wrong'), findsAtLeastNWidgets(1));
       });
     });
   });

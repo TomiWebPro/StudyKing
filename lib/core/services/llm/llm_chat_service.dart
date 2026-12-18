@@ -228,6 +228,19 @@ class _ProviderHttpError implements Exception {
   String toString() => message;
 }
 
+/// Setup failure for a provider endpoint that cannot be resolved safely.
+///
+/// Extends [FormatException] so existing stream consumers keep classifying
+/// setup failures the same way, while [toString] exposes the user-facing
+/// message verbatim (no `FormatException:` prefix) so the exact fail-closed
+/// error reaches the caller unchanged.
+class _LlmSetupFailure extends FormatException {
+  const _LlmSetupFailure(super.message);
+
+  @override
+  String toString() => message;
+}
+
 /// Raised when a portal-cancelled task's in-flight request is aborted
 /// (#728). The message must never match [_isTransientError]'s patterns,
 /// otherwise the retry/fallback wrappers would spend tokens again on a
@@ -407,18 +420,37 @@ class LlmService {
     _httpClient.close();
   }
 
-  String _resolvedBaseUrl() {
+  /// Resolves the endpoint base URL for the configured provider.
+  ///
+  /// The provider profile is the only source of a default URL: a global
+  /// fallback would silently redirect a provider that has no endpoint of its
+  /// own (e.g. a custom provider without a base URL) to api.openai.com while
+  /// still sending that provider's API key, disclosing the credential to a
+  /// third party (#985, #1923). Callers must fail closed on a failure before
+  /// performing any HTTP request.
+  Result<String> _resolvedBaseUrl() {
     final profile = config.provider.profile;
-    final fallback = profile.defaultBaseUrl.isEmpty
-        ? ApiConfig.openAIDefaultUrl
-        : profile.defaultBaseUrl;
-    final url = config.baseUrl.isEmpty
-        ? fallback
-        : profile.normalizeBaseUrl(config.baseUrl);
-    if (!isAllowedEndpoint(url, ollama: profile.allowsLocalHttp)) {
-      throw const FormatException('Insecure or invalid provider endpoint');
+    if (profile.requiresExplicitBaseUrl && config.baseUrl.trim().isEmpty) {
+      return Result.failure('Base URL required for custom provider');
     }
-    return url.replaceFirst(RegExp(r'/+$'), '');
+    final url = config.baseUrl.isEmpty
+        ? profile.defaultBaseUrl
+        : profile.normalizeBaseUrl(config.baseUrl);
+    if (url.isEmpty || !isAllowedEndpoint(url, ollama: profile.allowsLocalHttp)) {
+      return Result.failure('Insecure or invalid provider endpoint');
+    }
+    return Result.success(url.replaceFirst(RegExp(r'/+$'), ''));
+  }
+
+  /// Stream counterpart of [_resolvedBaseUrl].
+  ///
+  /// Streams have no `Result` return type, so an unresolvable endpoint is
+  /// thrown as [_LlmSetupFailure] and the stream's catch fails the persisted
+  /// task before rethrowing (#887, #1492).
+  String _resolvedBaseUrlOrThrow() {
+    final result = _resolvedBaseUrl();
+    if (result.isFailure) throw _LlmSetupFailure(result.error!);
+    return result.data!;
   }
 
   Duration get _requestTimeout =>
@@ -1894,7 +1926,12 @@ class LlmService {
       final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
-      final baseUrl = _resolvedBaseUrl();
+      final baseUrlResult = _resolvedBaseUrl();
+      if (baseUrlResult.isFailure) {
+        _failTask(taskId, baseUrlResult.error!);
+        return Result.failure(baseUrlResult.error!);
+      }
+      final baseUrl = baseUrlResult.data!;
       final imageResult = await _resolveOptionalImage(
         imageDataUrl,
         cancelCompleter: cancelCompleter,
@@ -2022,7 +2059,7 @@ class LlmService {
       final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
-      final baseUrl = _resolvedBaseUrl();
+      final baseUrl = _resolvedBaseUrlOrThrow();
       final imageResult = await _resolveOptionalImage(
         imageDataUrl,
         cancelCompleter: cancelCompleter,
@@ -2213,7 +2250,12 @@ class LlmService {
       final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
-      final baseUrl = _resolvedBaseUrl();
+      final baseUrlResult = _resolvedBaseUrl();
+      if (baseUrlResult.isFailure) {
+        _failTask(taskId, baseUrlResult.error!);
+        return Result.failure(baseUrlResult.error!);
+      }
+      final baseUrl = baseUrlResult.data!;
       final ollamaMessages = <Map<String, dynamic>>[
         {'role': 'system', 'content': systemPrompt},
       ];
@@ -2352,7 +2394,7 @@ class LlmService {
       final cancelCompleter = _beginTask(taskId);
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
-      final baseUrl = _resolvedBaseUrl();
+      final baseUrl = _resolvedBaseUrlOrThrow();
       ollamaMessages = <Map<String, dynamic>>[
         {'role': 'system', 'content': systemPrompt},
       ];

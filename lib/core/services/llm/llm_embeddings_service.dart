@@ -60,10 +60,10 @@ class EmbeddingService {
 
   String get _embeddingsUrl {
     final profile = provider.profile;
-    final resolved = baseUrl.trim().isEmpty && profile.defaultBaseUrl.isEmpty
-        ? ApiConfig.openAIDefaultUrl
-        : profile.normalizeBaseUrl(baseUrl);
-    return '$resolved${profile.embeddingsPath}';
+    // A provider that requires an explicit base URL is rejected before this
+    // getter is reached, so every remaining provider has a usable default:
+    // normalizeBaseUrl supplies it when [baseUrl] is empty.
+    return '${profile.normalizeBaseUrl(baseUrl)}${profile.embeddingsPath}';
   }
 
   Map<String, String> get _headers => provider.profile.buildHeaders(

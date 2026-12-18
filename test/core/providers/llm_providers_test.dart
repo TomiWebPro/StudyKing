@@ -122,6 +122,12 @@ void main() {
       addTearDown(() => container.dispose());
       expect(container.read(apiKeyProvider).reveal(), equals(container.read(apiKeyProvider).reveal()));
     });
+
+    test('availableModelsProvider starts empty until a catalog is fetched', () {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      expect(container.read(availableModelsProvider), isEmpty);
+    });
   });
 
   group('llmServiceProvider wiring', () {
