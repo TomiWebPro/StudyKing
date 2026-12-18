@@ -6696,6 +6696,10 @@
   "@allTypes": {
     "description": "Filter label showing all question types"
   },
+  "allModels": "Todos los modelos",
+  "@allModels": {
+    "description": "Filter label showing all question provenance models (AI or manual)"
+  },
   "taskTypeFilterLabel": "Filtro",
   "@taskTypeFilterLabel": {
     "description": "Label for the task-type filter dropdown in the LLM task manager"
