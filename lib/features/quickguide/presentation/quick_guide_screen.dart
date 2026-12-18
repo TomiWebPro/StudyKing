@@ -1,4 +1,6 @@
 // ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/utils/study_chart.dart';
 import 'package:studyking/core/utils/responsive.dart';
@@ -12,7 +14,6 @@ import 'package:studyking/core/providers/llm_providers.dart' show llmServiceProv
 import 'package:studyking/core/constants/app_constants.dart' show defaultModelForProvider, Timeouts;
 import 'package:studyking/core/providers/app_providers.dart' show llmProviderProvider, selectedModelProvider, settingsProvider;
 import 'package:studyking/core/widgets/conversation_input.dart';
-import 'package:studyking/core/widgets/empty_state_widget.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/features/quickguide/presentation/widgets/mode_navigation_widget.dart';
@@ -66,6 +67,15 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
   bool _isStreaming = false;
   bool _hasInteracted = false;
   bool _showSuggestions = true;
+
+  /// The live reply stream, kept so the student can stop a streaming (or
+  /// hung) answer from the input's stop control (#2692).
+  StreamSubscription<String>? _streamSubscription;
+
+  /// Completed when the current reply stream ends, errors, or is stopped;
+  /// [_sendMessage] awaits it to finalize the placeholder bubble.
+  Completer<void>? _streamCompleter;
+  bool _stopRequested = false;
 
   @override
   void didChangeDependencies() {
@@ -179,41 +189,54 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
               ? widget.defaultModelId
               : defaultModelForProvider(provider));
 
-      await for (final chunk in llm.chatStream(
+      final completer = Completer<void>();
+      _streamCompleter = completer;
+      _streamSubscription = llm.chatStream(
         message: text,
         modelId: effectiveModelId,
         memory: _getMemory(),
         systemPrompt: effectiveSystem,
         feature: 'tutor_quick_guide',
-      )) {
-        buffer.write(chunk);
-        if (!mounted) break;
-        final idx = _indexOfMessage(tutorMessageId);
-        if (idx < 0) {
-          // The tutor placeholder is gone (e.g. the conversation was
-          // cleared): never write by last-index onto the welcome
-          // message, and never persist this stale streamed answer.
-          _logger.w('QuickGuide tutor message cleared during stream; dropping chunk');
-          break;
-        }
-        setState(() {
-          _messages[idx] = _messages[idx].copyWith(
-            content: buffer.toString(),
-            isStreaming: true,
-          );
-        });
-        _scrollToBottom();
-      }
+      ).listen(
+        (chunk) {
+          if (_stopRequested) return;
+          buffer.write(chunk);
+          if (!mounted) return;
+          final idx = _indexOfMessage(tutorMessageId);
+          if (idx < 0) {
+            // The tutor placeholder is gone (e.g. the conversation was
+            // cleared): never write by last-index onto the welcome
+            // message, and never persist this stale streamed answer.
+            _logger.w('QuickGuide tutor message cleared during stream; dropping chunk');
+            _stopStreaming();
+            return;
+          }
+          setState(() {
+            _messages[idx] = _messages[idx].copyWith(
+              content: buffer.toString(),
+              isStreaming: true,
+            );
+          });
+          _scrollToBottom();
+        },
+        onError: (Object e, StackTrace stackTrace) {
+          _logger.w('QuickGuide error', e);
+          _appendStreamError(buffer, text, l10n);
+          if (!completer.isCompleted) completer.complete();
+        },
+        onDone: () {
+          if (!completer.isCompleted) completer.complete();
+        },
+        cancelOnError: true,
+      );
+      await completer.future;
     } catch (e) {
       _logger.w('QuickGuide error', e);
-      // Keep the partial answer instead of silently concatenating the
-      // canned fallback onto it; only use the fallback when nothing
-      // arrived (#2528).
-      if (buffer.isEmpty) {
-        buffer.write(_fallbackResponse(text, l10n));
-      } else {
-        buffer.write('\n\n${l10n.responseInterrupted}');
-      }
+      _appendStreamError(buffer, text, l10n);
+    } finally {
+      _streamSubscription = null;
+      _streamCompleter = null;
+      _stopRequested = false;
     }
 
     var persisted = false;
@@ -240,6 +263,18 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       await _getMemory().addAssistantMessage(buffer.toString());
     }
     _scrollToBottom();
+  }
+
+  /// Appends the failure outcome for a stream that already produced
+  /// [buffer]: keep the partial answer instead of silently concatenating the
+  /// canned fallback onto it; only use the fallback when nothing arrived
+  /// (#2528).
+  void _appendStreamError(StringBuffer buffer, String text, AppLocalizations l10n) {
+    if (buffer.isEmpty) {
+      buffer.write(_fallbackResponse(text, l10n));
+    } else {
+      buffer.write('\n\n${l10n.responseInterrupted}');
+    }
   }
 
   String _fallbackResponse(String text, AppLocalizations l10n) {
@@ -277,6 +312,19 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
 
   int _indexOfMessage(String id) =>
       _messages.indexWhere((message) => message.id == id);
+
+  /// Stops the in-flight reply stream. The partial answer stays in its
+  /// bubble and the send flow finalizes it (input re-enables) once the
+  /// awaiting [_sendMessage] resumes (#2692).
+  void _stopStreaming() {
+    if (_stopRequested) return;
+    _stopRequested = true;
+    final subscription = _streamSubscription;
+    _streamSubscription = null;
+    if (subscription != null) unawaited(subscription.cancel());
+    final completer = _streamCompleter;
+    if (completer != null && !completer.isCompleted) completer.complete();
+  }
 
   Future<void> _showNoApiKeyMessage(
     AppLocalizations l10n,
@@ -401,13 +449,11 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
             if (_showSuggestions && !_hasInteracted && widget.showModeNavigation)
               const ModeNavigationWidget(),
             Expanded(
-              child: _messages.isEmpty
-                  ? _buildEmptyState(l10n)
-                  : MessageListWidget(
-                      messages: _messages,
-                      scrollController: _scrollController,
-                      reduceMotion: reduceMotion,
-                    ),
+              child: MessageListWidget(
+                messages: _messages,
+                scrollController: _scrollController,
+                reduceMotion: reduceMotion,
+              ),
             ),
             if (_showSuggestions && !_hasInteracted)
               Padding(
@@ -427,20 +473,13 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
               hintText: l10n.askAnything,
               sendTooltip: l10n.sendMessage,
               onSend: _sendMessage,
+              onStop: _stopStreaming,
               semanticsLabel: l10n.semanticsMessageInput,
               semanticsHint: l10n.messageInputHint,
             ),
           ],
         ))),
       ),
-    );
-  }
-
-  Widget _buildEmptyState(AppLocalizations l10n) {
-    return EmptyStateWidget(
-      icon: Icons.auto_awesome,
-      title: l10n.quickGuide,
-      subtitle: l10n.askAnything,
     );
   }
 
