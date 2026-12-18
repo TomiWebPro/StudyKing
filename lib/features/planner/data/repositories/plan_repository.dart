@@ -33,11 +33,13 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
   ///
   /// Plans are stored under their `planId` (a UUID once the planner
   /// re-keys a generated plan), so a plain `box.get(studentId)` misses
-  /// them. Resolution order:
-  /// 1. the student's active plan id from [PlanContextRepository],
-  /// 2. the legacy direct key (`planId == studentId`),
-  /// 3. a scan of stored plans by `plan.studentId` (fallback when no
-  ///    active pointer exists).
+  /// them. Resolution:
+  /// 1. the student's active plan id from [PlanContextRepository] wins;
+  ///    a failure to read it fails the whole resolution instead of
+  ///    silently degrading to a guess,
+  /// 2. otherwise the stored plans owned by the student are collected:
+  ///    exactly one resolves, none resolves to `null`, and several are
+  ///    ambiguous and fail (the first box entry is never picked).
   Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async {
     return Result.capture(
       () async => (await _resolvePlanForStudent(studentId))?.value,
@@ -86,8 +88,10 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
 
   /// Finds the box entry for [studentId]'s active/legacy plan.
   ///
-  /// Throws whatever the underlying box throws; callers wrap this in
-  /// `Result.capture` so failures surface as `Result.failure`.
+  /// Throws when the underlying box or the plan-context read fails, or when
+  /// several plans match without an active pointer to disambiguate them;
+  /// callers wrap this in `Result.capture` so every failure surfaces as
+  /// `Result.failure` instead of a silently wrong plan.
   Future<MapEntry<String, PersonalLearningPlan>?> _resolvePlanForStudent(
     String studentId,
   ) async {
@@ -102,39 +106,59 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
       if (active != null && active.studentId == studentId) {
         return MapEntry(activeId, active);
       }
+      _logger.w(
+        'Active plan id $activeId for $studentId does not resolve to a plan '
+        'owned by that student; ignoring the stale pointer.',
+      );
     }
 
-    if (direct != null) {
-      return MapEntry(studentId, direct);
-    }
-
+    final matches = <String, PersonalLearningPlan>{};
     for (final entry in planBox.toMap().entries) {
+      final key = entry.key.toString();
       if (entry.value.studentId == studentId) {
-        return MapEntry<String, PersonalLearningPlan>(
-          entry.key.toString(),
-          entry.value,
-        );
+        matches[key] = entry.value;
       }
     }
-    return null;
+    // Legacy plans were stored under the student id itself; keep that key
+    // reachable even when it is not part of the by-student scan.
+    if (direct != null) {
+      matches[studentId] = direct;
+    }
+
+    if (matches.length > 1) {
+      _logger.w(
+        '${matches.length} plans match $studentId and no active plan id '
+        'disambiguates them (${matches.keys.join(', ')}); refusing to guess.',
+      );
+      throw StateError(
+        'Ambiguous plan for $studentId: ${matches.length} plans match and no '
+        'active plan id is set',
+      );
+    }
+    if (matches.isEmpty) return null;
+    final only = matches.entries.first;
+    return MapEntry(only.key, only.value);
   }
 
+  /// Reads the student's active plan id.
+  ///
+  /// Throws when the plan-context box cannot be initialised or read; the
+  /// callers wrap this in `Result.capture`, so an unreadable pointer is
+  /// surfaced as `Result.failure` rather than silently degrading to a scan.
   Future<String?> _activePlanIdFor(String studentId) async {
     final initResult = await _planContextRepository.init();
     if (initResult.isFailure) {
-      _logger.w(
-        'loadPlan: plan context init failed for $studentId: ${initResult.error}',
+      throw StateError(
+        'Plan context init failed for $studentId: ${initResult.error}',
       );
-      return null;
     }
     final activeResult = await _planContextRepository.getActivePlanId(
       studentId,
     );
     if (activeResult.isFailure) {
-      _logger.w(
-        'loadPlan: reading active plan id failed for $studentId: ${activeResult.error}',
+      throw StateError(
+        'Reading active plan id failed for $studentId: ${activeResult.error}',
       );
-      return null;
     }
     return activeResult.data;
   }

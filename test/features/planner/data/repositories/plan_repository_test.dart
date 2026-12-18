@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/adapters/personal_learning_plan_adapter.dart';
 import 'package:studyking/features/planner/data/repositories/plan_context_repository.dart';
@@ -297,6 +298,75 @@ void main() {
       });
     });
 
+    group('plan resolution never guesses (#2410)', () {
+      Future<PlanContextRepository> contextRepo() async {
+        final ctx = PlanContextRepository();
+        await ctx.init();
+        return ctx;
+      }
+
+      test('loadPlan fails when the active plan pointer cannot be read', () async {
+        final repo = PlanRepository(
+          planContextRepository: _FailingPlanContextRepository(),
+        );
+        await repo.init();
+        await repo.savePlan(createPlan(planId: 'uuid-1'));
+
+        final result = await repo.loadPlan('student-1');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Plan context init failed'));
+      });
+
+      test('hasPlan and deletePlan surface the pointer failure too', () async {
+        final repo = PlanRepository(
+          planContextRepository: _FailingPlanContextRepository(),
+        );
+        await repo.init();
+        await repo.savePlan(createPlan(planId: 'uuid-1'));
+
+        final has = await repo.hasPlan('student-1');
+        final deleted = await repo.deletePlan('student-1');
+
+        expect(has.isFailure, isTrue);
+        expect(deleted.isFailure, isTrue);
+        // Nothing was deleted on a failed resolution.
+        expect((await repo.getAllPlans()).data, hasLength(1));
+      });
+
+      test('multiple matching plans without a pointer fail instead of returning the first', () async {
+        await repository.savePlan(createPlan(planId: 'uuid-a', planDurationDays: 7));
+        await repository.savePlan(createPlan(planId: 'uuid-b', planDurationDays: 14));
+
+        final result = await repository.loadPlan('student-1');
+
+        expect(result.isFailure, isTrue);
+        expect(result.error, contains('Ambiguous'));
+        expect(result.data, isNull);
+      });
+
+      test('an active pointer disambiguates multiple matching plans', () async {
+        await repository.savePlan(createPlan(planId: 'uuid-a', planDurationDays: 7));
+        await repository.savePlan(createPlan(planId: 'uuid-b', planDurationDays: 14));
+        await (await contextRepo()).setActivePlanId('student-1', 'uuid-b');
+
+        final result = await repository.loadPlan('student-1');
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data?.planId, 'uuid-b');
+      });
+
+      test('a dangling active pointer falls back to the only stored plan', () async {
+        await repository.savePlan(createPlan(planId: 'uuid-real'));
+        await (await contextRepo()).setActivePlanId('student-1', 'uuid-gone');
+
+        final result = await repository.loadPlan('student-1');
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data?.planId, 'uuid-real');
+      });
+    });
+
     group('getAllPlans', () {
       test('returns all stored plans', () async {
         await repository.savePlan(createPlan(studentId: 's1'));
@@ -327,4 +397,12 @@ class _ThrowingPlanBox implements Box<PersonalLearningPlan> {
   dynamic noSuchMethod(Invocation invocation) {
     throw Exception('Simulated Hive error');
   }
+}
+
+/// Plan-context repository whose box can never be opened, so reading the
+/// active plan id must fail instead of silently returning `null`.
+class _FailingPlanContextRepository extends PlanContextRepository {
+  @override
+  Future<Result<void>> init() async =>
+      Result.failure('plan context box unavailable');
 }

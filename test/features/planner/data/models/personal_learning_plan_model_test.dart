@@ -134,6 +134,20 @@ void main() {
         expect(plan.metadata, isNull);
       });
 
+      test('degrades a corrupt summary instead of throwing (#2576)', () {
+        final json = {
+          'studentId': studentId,
+          'generatedAt': now.toIso8601String(),
+          'dailyPlans': [],
+          'summary': 'not-a-map',
+          'recommendations': [],
+        };
+        final plan = PersonalLearningPlan.fromJson(json);
+        expect(plan.summary.totalQuestions, 0);
+        expect(plan.summary.totalMinutes, 0);
+        expect(plan.summary.focusAreas, isEmpty);
+      });
+
       test('handles explicit null metadata', () {
         final json = {
           'studentId': studentId,
@@ -386,6 +400,44 @@ void main() {
         expect(daily.priorityTopics.first.topicTitle, 'Algebra');
         expect(daily.priorityTopics.first.subjectId, 'sub-1');
       });
+
+      test('drops corrupt metadata shapes instead of throwing (#2576)', () {
+        final plan = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: {
+            // Not a map at all: the whole section degrades to empty.
+            'subject_plans': 'corrupt',
+          },
+        );
+        expect(plan.subjectPlans, isEmpty);
+
+        final mixed = PersonalLearningPlan(
+          studentId: studentId, generatedAt: now,
+          dailyPlans: [defaultDailyPlan], summary: defaultSummary,
+          recommendations: [],
+          metadata: {
+            'subject_plans': {
+              'sub-1': [
+                'not-a-map',
+                {
+                  'date': now.toIso8601String(),
+                  'dayNumber': 4,
+                  'priorityTopics': [],
+                  'reviewQuestionIds': [],
+                  'stretchGoalQuestionIds': [],
+                  'targetQuestions': 1,
+                  'targetMinutes': 5,
+                },
+              ],
+            },
+          },
+        );
+        // The corrupt entry is skipped; the valid one is still returned.
+        expect(mixed.subjectPlans['sub-1'], hasLength(1));
+        expect(mixed.subjectPlans['sub-1']!.first.dayNumber, 4);
+      });
     });
   });
 
@@ -481,6 +533,33 @@ void main() {
         expect(plan.dayNumber, 3);
         expect(plan.priorityTopics.single.topicId, 't9');
         expect(plan.priorityTopics.single.topicTitle, 'Geometry');
+      });
+
+      test('skips corrupt topic and list entries instead of throwing (#2576)', () {
+        final json = <String, dynamic>{
+          'date': now.toIso8601String(),
+          'dayNumber': 2,
+          'priorityTopics': [
+            'not-a-map',
+            <String, dynamic>{
+              'topicId': 't1', 'topicTitle': 'Algebra',
+              'priority': 0.5, 'reason': 'Weak',
+              'readinessScore': 0.1, 'reviewUrgency': 0.2,
+              'estimatedQuestions': 3, 'estimatedMinutes': 10,
+              'reasons': ['ok'],
+            },
+          ],
+          // Wrong-typed elements are dropped, not cast into a TypeError.
+          'reviewQuestionIds': ['q1', 42],
+          'stretchGoalQuestionIds': 'not-a-list',
+          'targetQuestions': 5,
+          'targetMinutes': 15,
+        };
+        final plan = DailyPlan.fromJson(json);
+        expect(plan.priorityTopics, hasLength(1));
+        expect(plan.priorityTopics.single.topicId, 't1');
+        expect(plan.reviewQuestionIds, ['q1']);
+        expect(plan.stretchGoalQuestionIds, isEmpty);
       });
 
       test('handles missing optional fields', () {
