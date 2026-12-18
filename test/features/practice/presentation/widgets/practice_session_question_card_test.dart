@@ -18,7 +18,9 @@ import 'package:studyking/core/services/vision_interpretation_service.dart';
 import 'package:studyking/features/practice/presentation/widgets/practice_session_question_card.dart';
 import 'package:studyking/features/questions/presentation/widgets/canvas_drawing_widget.dart';
 import 'package:studyking/features/questions/presentation/widgets/graph_drawing_widget.dart';
+import 'package:studyking/features/questions/presentation/widgets/math_input_toolbar.dart';
 import 'package:studyking/features/questions/presentation/widgets/single_answer_widget.dart';
+import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../../helpers/locale_switch_harness.dart';
@@ -59,12 +61,17 @@ class FakeVisionInterpretationService extends VisionInterpretationService {
   Future<Result<String>> interpretImage(Uint8List image) => _interpretation;
 }
 
+class _FakeSettingsRepository extends SettingsRepository {
+  @override
+  Future<Result<SettingsBox>> getSettings() async => Result.success(SettingsBox());
+}
+
 void main() {
   Widget buildApp(Widget widget, {List<Override> overrides = const []}) {
     return ProviderScope(
       overrides: [
         settingsProvider.overrideWith(
-          (ref) => SettingsController(SettingsRepository()),
+          (ref) => SettingsController(_FakeSettingsRepository()),
         ),
         ...overrides,
       ],
@@ -322,6 +329,67 @@ void main() {
       expect(find.text('What is 2+2?'), findsOneWidget);
     });
 
+    testWidgets('renders math expression answer input with toolbar',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.mathExpression),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(TextField), findsOneWidget);
+      expect(find.byType(MathInputToolbar), findsOneWidget);
+    });
+
+    testWidgets('typing a math answer reaches onAnswerSelected',
+        (tester) async {
+      String? captured;
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.mathExpression),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (v) => captured = v,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'x^2 + 1');
+      await tester.pump();
+
+      expect(captured, 'x^2 + 1');
+    });
+
+    testWidgets('toolbar symbol insert reaches onAnswerSelected',
+        (tester) async {
+      String? captured;
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.mathExpression),
+          currentAnswer: null,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (v) => captured = v,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'x');
+      await tester.pump();
+      expect(captured, 'x');
+
+      await tester.tap(find.text('xⁿ'));
+      await tester.pump();
+
+      expect(captured, 'x^');
+    });
+
     testWidgets('shows no options available for single choice without options', (tester) async {
       await tester.pumpWidget(buildApp(
         PracticeSessionQuestionCard(
@@ -518,6 +586,118 @@ void main() {
       expect(captured, 'Option B');
     });
 
+    testWidgets('shows restored draft in typed answer field', (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.typedAnswer),
+          currentAnswer: 'saved draft',
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.controller!.text, 'saved draft');
+
+      // A parent-driven answer change on the same card instance (same
+      // question restored in place) is synced into the field too.
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.typedAnswer),
+          currentAnswer: 'changed draft',
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'changed draft',
+      );
+    });
+
+    testWidgets('shows restored draft in step-by-step answer field',
+        (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.stepByStep),
+          currentAnswer: 'step draft',
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'step draft',
+      );
+    });
+
+    testWidgets('shows restored draft in essay field', (tester) async {
+      await tester.pumpWidget(buildApp(
+        PracticeSessionQuestionCard(
+          question: question(type: QuestionType.essay),
+          currentAnswer: 'long essay draft',
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (_) {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'long essay draft',
+      );
+    });
+
+    testWidgets('typed draft survives navigating away and back',
+        (tester) async {
+      String? captured;
+      Widget cardFor(String id, String keyId, String? answer) {
+        return PracticeSessionQuestionCard(
+          key: ValueKey(keyId),
+          question: question(id: id, text: 'Question $id?', type: QuestionType.typedAnswer),
+          currentAnswer: answer,
+          isSubmitted: false,
+          isFeedbackVisible: false,
+          onAnswerSelected: (v) => captured = v,
+        );
+      }
+
+      await tester.pumpWidget(buildApp(cardFor('q1', 'question_0', null)));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'draft one');
+      expect(captured, 'draft one');
+
+      // Navigate Next: the next question starts empty.
+      await tester.pumpWidget(buildApp(cardFor('q2', 'question_1', null)));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        '',
+      );
+
+      // Navigate Back: the parent restores the saved draft. It must be
+      // visible in the field, and editing continues from that text (so a
+      // submit after restore submits the visible text).
+      await tester.pumpWidget(buildApp(cardFor('q1', 'question_0', captured)));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'draft one',
+      );
+
+      await tester.enterText(find.byType(TextField), 'draft one updated');
+      expect(captured, 'draft one updated');
+    });
+
     testWidgets('handles essay onChanged callback', (tester) async {
       String? captured;
       await tester.pumpWidget(buildApp(
@@ -665,7 +845,7 @@ void main() {
           child: ProviderScope(
             overrides: [
               settingsProvider.overrideWith(
-                (ref) => SettingsController(SettingsRepository()),
+                (ref) => SettingsController(_FakeSettingsRepository()),
               ),
               visionInterpretationServiceProvider.overrideWithValue(
                 FakeVisionInterpretationService(interpretation.future),

@@ -12,6 +12,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get lessonsLoadFailed => 'No se pudieron cargar las lecciones.';
 
   @override
+  String get topicsLoadFailed => 'No se pudieron cargar los temas.';
+
+  @override
+  String get lessonStatusesLoadFailed =>
+      'No se pudo cargar el progreso de las lecciones.';
+
+  @override
   String get roadmapsEmptyHelp =>
       'Cree una ruta de aprendizaje para organizar sus metas y seguir sus avances.';
 
@@ -326,6 +333,17 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String quickPracticeUpToQuestions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Hasta $count preguntas, priorizadas para usted',
+      one: 'Hasta 1 pregunta, priorizada para usted',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get comingSoon => 'Próximamente';
 
   @override
@@ -469,7 +487,17 @@ class AppLocalizationsEs extends AppLocalizations {
   String get correctAnswers => 'Respuestas correctas';
 
   @override
+  String questionNumber(int number) {
+    return 'Pregunta $number';
+  }
+
+  @override
   String get accuracy => 'Exactitud';
+
+  @override
+  String topicAccuracySemantics(String percent) {
+    return '$percent de exactitud';
+  }
 
   @override
   String get examConfiguration => 'Configuración del examen';
@@ -606,8 +634,8 @@ class AppLocalizationsEs extends AppLocalizations {
   String get cancel => 'Cancelar';
 
   @override
-  String selectAvatar(String iconKey) {
-    return 'Seleccionar avatar $iconKey';
+  String selectAvatar(String avatarName) {
+    return 'Seleccionar avatar $avatarName';
   }
 
   @override
@@ -810,6 +838,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get searchModels => 'Buscar modelos';
 
   @override
+  String get noModelsMatch => 'Ningún modelo coincide con tu búsqueda';
+
+  @override
   String get modelRequestTimedOut =>
       'La solicitud del modelo superó el tiempo de espera. Intente de nuevo.';
 
@@ -929,6 +960,37 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get importSuccess => 'Datos restaurados exitosamente';
+
+  @override
+  String importRestoredRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count registros restaurados',
+      one: '1 registro restaurado',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String importSkippedRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count registros omitidos',
+      one: '1 registro omitido',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get importNothingRestored =>
+      'No se restauró nada: todos los registros seleccionados se omitieron.';
+
+  @override
+  String clearStudyDataFailed(String error) {
+    return 'No se pudieron borrar los datos de estudio: $error';
+  }
 
   @override
   String get importFailed => 'Error al restaurar los datos';
@@ -1602,6 +1664,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get sessionDeleted => 'Sesión eliminada';
 
   @override
+  String get sessionRunningCannotDelete =>
+      'Esta sesión aún está en curso. Detén el temporizador antes de eliminarla.';
+
+  @override
   String get undo => 'Deshacer';
 
   @override
@@ -1960,6 +2026,12 @@ class AppLocalizationsEs extends AppLocalizations {
   String get performanceMetrics => 'Métricas de rendimiento';
 
   @override
+  String get studyTimeBySubject => 'Tiempo de estudio por materia';
+
+  @override
+  String get noStudyTimeRecorded => 'Aún no hay tiempo de estudio registrado';
+
+  @override
   String daysCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -2090,6 +2162,10 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get noSourcesAvailable => 'No hay fuentes disponibles';
+
+  @override
+  String get noSourcesMatchFilters =>
+      'Ninguna fuente coincide con los filtros actuales';
 
   @override
   String get howConfident => '¿Qué tan seguro está?';
@@ -2628,6 +2704,10 @@ class AppLocalizationsEs extends AppLocalizations {
       '\n¿Le gustaría reprogramar alguna de estas?';
 
   @override
+  String get mentorPlanningWhichLesson =>
+      '¿A qué lección se refiere? Dígame el tema o la hora de la lección que quiere cambiar:';
+
+  @override
   String mentorRecentSessionOnDate(String date) {
     return 'Su sesión de estudio más reciente fue el $date. ¿Le gustaría programar una nueva lección?';
   }
@@ -2883,6 +2963,36 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get exportInstrumentationDetail =>
       'Analíticas de Progreso: métricas de adherencia al plan y mejora de dominio para análisis.';
+
+  @override
+  String get exportAction => 'Exportar';
+
+  @override
+  String get exportCsvPrompt =>
+      'Exporte su informe de progreso completo como CSV.';
+
+  @override
+  String get exportPdfPrompt =>
+      'Exporte su informe de progreso completo como PDF.';
+
+  @override
+  String get exportJsonPrompt =>
+      'Exporte su informe de progreso completo como JSON.';
+
+  @override
+  String get exportProgressCsvPrompt =>
+      'Exporte sus estadísticas de progreso como CSV.';
+
+  @override
+  String get exportInstrumentationPrompt =>
+      'Exporte sus datos de análisis de progreso.';
+
+  @override
+  String get exportCancelled => 'Exportación cancelada';
+
+  @override
+  String get shareResultUnavailable =>
+      'Se compartió, pero este dispositivo no puede confirmar el resultado';
 
   @override
   String get backupRestoreHint =>
@@ -3246,6 +3356,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get regeneratePlan => 'Regenerar plan';
 
   @override
+  String get regeneratePlanConfirm =>
+      '¿Regenerar este plan? Su cronograma y ritmo actuales se reemplazarán y esto no se puede deshacer.';
+
+  @override
   String get viewAllLessons => 'Ver todas las lecciones';
 
   @override
@@ -3265,6 +3379,18 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get planAdjustmentTitle => 'Ajuste de plan sugerido';
+
+  @override
+  String get createPlanActionTitle => 'Crear plan de estudio';
+
+  @override
+  String createPlanActionDetail(String course, int days) {
+    return 'Un plan de $days días para $course';
+  }
+
+  @override
+  String get planChangedSinceProposal =>
+      'El plan activo cambió desde que se hizo esta propuesta, así que no se creó nada. Pida a su mentor que proponga el plan de nuevo.';
 
   @override
   String get actionNeeded => 'Acción necesaria';
@@ -3506,6 +3632,10 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get weeklyDigestDescription =>
       'Un resumen semanal de tu tiempo de estudio, precisión, áreas por mejorar e insignias.';
+
+  @override
+  String get foregroundDeliveryNotice =>
+      'Los avisos y resúmenes se ejecutan mientras StudyKing está abierto y se ponen al día la próxima vez que lo abra. Solo el recordatorio diario y las alarmas de lecciones los programa el sistema, por lo que siguen funcionando con la aplicación cerrada.';
 
   @override
   String notificationTimeToReviewBody(int days, String topic) {
@@ -3811,6 +3941,10 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get redistribute => 'Redistribuir';
+
+  @override
+  String get redistributeConfirm =>
+      '¿Redistribuir la carga de trabajo pendiente? Esto cambiará su cronograma próximo.';
 
   @override
   String topicCount(int count) {
@@ -4196,6 +4330,16 @@ class AppLocalizationsEs extends AppLocalizations {
   String get dismissAllMissed => 'Descartar todas las perdidas';
 
   @override
+  String get dismissSession => 'Descartar sesión';
+
+  @override
+  String get dismissStaleSessionConfirmation =>
+      '¿Está seguro de que desea descartar esta sesión? Se marcará como completada con el tiempo que ha estudiado hasta ahora.';
+
+  @override
+  String get keepSession => 'Conservar sesión';
+
+  @override
   String missedLessonsCount(int count) {
     return 'Lecciones Perdidas ($count)';
   }
@@ -4215,6 +4359,24 @@ class AppLocalizationsEs extends AppLocalizations {
       'No pude programar la lección. Por favor, inténtelo de nuevo o revise su planificador.';
 
   @override
+  String mentorScheduleFailWithReason(String reason) {
+    return 'No pude programar la lección: $reason';
+  }
+
+  @override
+  String mentorScheduleCapExceeded(int cap, int planned) {
+    return 'No pude reservar la lección: superaría su límite diario de estudio de $cap minutos ($planned minutos ya están planificados para ese día). Pruebe con una lección más corta u otro día.';
+  }
+
+  @override
+  String get mentorSchedulePickTopic => 'Tema de esta lección';
+
+  @override
+  String mentorScheduleTopicNotFound(String topic) {
+    return 'No encontré un tema llamado \"$topic\", así que no he reservado nada. Por favor, elija uno de sus temas existentes e inténtelo de nuevo.';
+  }
+
+  @override
   String toolScheduleLessonResult(String topicTitle) {
     return 'Lección programada: $topicTitle';
   }
@@ -4225,6 +4387,10 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get toolScheduleLessonInvalidTime =>
       'scheduledTime no válido. Proporciona una fecha y hora en formato ISO 8601 (p. ej. 2025-01-31T14:00:00Z).';
+
+  @override
+  String get toolScheduleLessonPastTime =>
+      'scheduledTime debe estar en el futuro e incluir la hora. Proporciona una fecha y hora futuras en formato ISO 8601 (p. ej. 2025-01-31T14:00:00Z).';
 
   @override
   String toolScheduleRestDayResult(String date) {
@@ -4605,6 +4771,11 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String lessonDateTime(String date, String time) {
+    return '$date, $time';
+  }
+
+  @override
   String practiceModeWithSubject(String mode, String subject) {
     return '$mode - $subject';
   }
@@ -4625,6 +4796,11 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String backupExportFailedWithError(String error) {
     return 'Error al exportar la copia de seguridad: $error';
+  }
+
+  @override
+  String backupPartialWarning(String boxes) {
+    return 'No se pudieron abrir estas secciones de datos y faltarán en esta copia: $boxes. ¿Exportar de todos modos?';
   }
 
   @override
@@ -5277,6 +5453,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get searchInText => 'Buscar en texto';
 
   @override
+  String get noSearchMatches =>
+      'No se encontraron coincidencias en esta fuente';
+
+  @override
   String get noExtractedText => 'No hay texto extraído disponible';
 
   @override
@@ -5290,6 +5470,17 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get noChunksAvailable =>
       'No hay contenido estructurado disponible para esta fuente';
+
+  @override
+  String unreadableChunks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'No se pudieron leer $count fragmentos guardados',
+      one: 'No se pudo leer 1 fragmento guardado',
+    );
+    return '$_temp0';
+  }
 
   @override
   String chunkLabel(int number) {
@@ -5494,7 +5685,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String mentorContextPlanAdherence(String percent) {
-    return 'Adherencia al plan: $percent%';
+    return 'Adherencia al plan: $percent';
   }
 
   @override
@@ -5830,6 +6021,21 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String dependenciesUpdateFailed(String error) {
     return 'Error al actualizar dependencias: $error';
+  }
+
+  @override
+  String get dependencyCycleBlocked =>
+      'No se puede guardar: se crearía una dependencia circular.';
+
+  @override
+  String prerequisiteCycleHidden(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count temas están ocultos porque ya dependen de este tema.',
+      one: '1 tema está oculto porque ya depende de este tema.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -6206,6 +6412,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get saveOnly => 'Solo guardar';
 
   @override
+  String get saveAndAddAnother => 'Guardar y agregar otro';
+
+  @override
   String get proceedAnyway => 'Continuar de todos modos';
 
   @override
@@ -6278,6 +6487,22 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get syllabusUploadToggleHint =>
       'Marca esta carga como un plan de estudios para la generación estructurada de temas';
+
+  @override
+  String get curriculumTopicsAvailable =>
+      'Temas del plan de estudios disponibles';
+
+  @override
+  String noCurriculumTopicsFor(String name) {
+    return 'No se encontraron temas del plan de estudios para \"$name\". Puede agregar temas manualmente.';
+  }
+
+  @override
+  String get failedToLoadTopics => 'No se pudieron cargar los temas';
+
+  @override
+  String get undoSkippedSourceExists =>
+      'Deshacer omitido: este recurso ya existe de nuevo.';
 
   @override
   String get backupProvider => 'Proveedor de respaldo';
@@ -6435,6 +6660,27 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get backupEncryptionPasswordHint => 'Dejar vacío sin cifrado';
+
+  @override
+  String get backupPasswordConfirm => 'Confirmar contraseña';
+
+  @override
+  String get backupPasswordMismatch => 'Las contraseñas no coinciden';
+
+  @override
+  String backupPasswordTooShort(int minLength) {
+    return 'Usa al menos $minLength caracteres';
+  }
+
+  @override
+  String get showPassword => 'Mostrar contraseña';
+
+  @override
+  String get hidePassword => 'Ocultar contraseña';
+
+  @override
+  String get backupUnavailableOnWeb =>
+      'La copia de seguridad y la restauración no están disponibles en la versión web. Usa la app móvil o de escritorio.';
 
   @override
   String get practiceTheseTopics => 'Practicar estos temas';
@@ -6808,6 +7054,21 @@ class AppLocalizationsEs extends AppLocalizations {
       'No se pudo leer este archivo. Asegúrese de que sea un PDF o documento válido.';
 
   @override
+  String get pipelineErrorDuplicate =>
+      'Este contenido ya se había subido. No se volvió a subir.';
+
+  @override
+  String pipelineErrorDuplicateTitle(String title) {
+    return 'Este contenido ya se había subido como \"$title\". No se volvió a subir.';
+  }
+
+  @override
+  String get pipelineErrorCancelled => 'El procesamiento fue cancelado.';
+
+  @override
+  String get cancelling => 'Cancelando...';
+
+  @override
   String get pipelineStageExtracting => 'Extrayendo texto del contenido...';
 
   @override
@@ -6877,6 +7138,14 @@ class AppLocalizationsEs extends AppLocalizations {
   String prepCapPercent(int percent) {
     return '$percent%';
   }
+
+  @override
+  String prepRemainingTokens(String tokens) {
+    return '$tokens restantes';
+  }
+
+  @override
+  String get prepCategoryCost => 'Costo de la categoría';
 
   @override
   String get prepBudgetDisabled =>
@@ -7036,6 +7305,14 @@ class AppLocalizationsEs extends AppLocalizations {
       'Cree tarjetas de repaso espaciado';
 
   @override
+  String get generateSlideDecksFromContent =>
+      'Generar presentación de diapositivas desde este contenido';
+
+  @override
+  String get generateSlideDecksFromContentHint =>
+      'Crea una presentación de diapositivas capítulo por capítulo desde este material';
+
+  @override
   String get aiProvider => 'Proveedor de IA';
 
   @override
@@ -7076,4 +7353,28 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get webSessionKeys =>
       'En el navegador, las claves de API se guardan solo durante esta sesión.';
+
+  @override
+  String get acceptableAnswersLabel =>
+      'Respuestas aceptables (separadas por comas, opcional)';
+
+  @override
+  String get correctAnswerRequired => 'Ingresa la respuesta correcta';
+
+  @override
+  String questionsSavedFailedCount(int saved, int failed) {
+    String _temp0 = intl.Intl.pluralLogic(
+      saved,
+      locale: localeName,
+      other: '$saved preguntas guardadas',
+      one: '1 pregunta guardada',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      failed,
+      locale: localeName,
+      other: '$failed no se pudieron guardar',
+      one: '1 no se pudo guardar',
+    );
+    return '$_temp0 — $_temp1';
+  }
 }

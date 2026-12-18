@@ -175,18 +175,28 @@ class MathExpressionWidget extends StatelessWidget {
           ));
         } else if (command == 'infty') {
           spans.add(const TextSpan(text: '\u221E'));
+        } else if (command == 'sum') {
+          spans.add(const TextSpan(
+            text: '\u03A3',
+            style: TextStyle(fontSize: 18, fontWeight: AppWeight.title),
+          ));
+        } else if (command == 'int') {
+          spans.add(const TextSpan(
+            text: '\u222B',
+            style: TextStyle(fontSize: 18, fontWeight: AppWeight.title),
+          ));
         } else if (command == 'rightarrow' || command == 'to') {
           spans.add(const TextSpan(text: '\u2192'));
         } else if (command == 'leftarrow') {
           spans.add(const TextSpan(text: '\u2190'));
         } else if (command == 'pm') {
           spans.add(const TextSpan(text: '\u00B1'));
-        } else if (command == 'ge') {
+        } else if (command == 'ge' || command == 'geq') {
           spans.add(TextSpan(
             text: '\u2265',
             style: TextStyle(color: cs.primary, fontWeight: AppWeight.emphasis),
           ));
-        } else if (command == 'le') {
+        } else if (command == 'le' || command == 'leq') {
           spans.add(TextSpan(
             text: '\u2264',
             style: TextStyle(color: cs.primary, fontWeight: AppWeight.emphasis),
@@ -309,6 +319,7 @@ class MathExpressionWidget extends StatelessWidget {
           i++;
         }
         if (i == start) {
+          spans.add(TextSpan(text: expr[i]));
           i++;
         } else {
           final word = expr.substring(start, i);
@@ -358,7 +369,7 @@ class MathExpressionWidget extends StatelessWidget {
   }
 
   bool _isOperator(String ch) {
-    return ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == '>';
+    return ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == '>' || ch == '<';
   }
 
   TextSpan _buildOperatorSpan(String op, ColorScheme cs) {

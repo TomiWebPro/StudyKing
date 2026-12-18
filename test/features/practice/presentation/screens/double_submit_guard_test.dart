@@ -7,7 +7,6 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/session_model.dart';
-import 'package:studyking/core/data/repositories/question_mastery_state_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/providers/service_providers.dart';
@@ -38,7 +37,6 @@ class _ControllableMasteryRecorder extends MasteryRecorder {
           masteryGraphService: FakeMasteryGraphService(),
           srEngine: SpacedRepetitionEngine(),
           attemptRepo: FakeAttemptRepository(),
-          questionMasteryRepo: QuestionMasteryStateRepository(),
           questionRepo: FakeQuestionRepository(Result.success(const [])),
         );
 

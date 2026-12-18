@@ -159,9 +159,12 @@ class IngestPdfToKbTool extends PrepTool {
     }
 
     // Vision §4.2: respect the preparation budget before spending tokens.
+    // Atomic check-and-reserve (issue #1933): the estimate is held while the
+    // task runs so a concurrent prep task cannot pass the same cap check.
     final budget = _budgetService;
-    if (budget != null &&
-        !budget.canSpend(prepCategory, estimatedTotalTokens)) {
+    final budgetReservation =
+        budget?.tryReserve(prepCategory, estimatedTotalTokens);
+    if (budget != null && budgetReservation == null) {
       _logger.w(
         'PDF ingestion denied: prep budget exhausted for ${prepCategory.taskTypeKey}',
       );
@@ -182,6 +185,21 @@ class IngestPdfToKbTool extends PrepTool {
 
     try {
       final result = await _parseText(textContent, subjectId, topicId, localeName);
+      if (result.isFailure) {
+        // Unparseable/empty LLM output (or a failed LLM call) must not be
+        // reported as a successful ingestion of zero chunks.
+        final error = result.error ?? 'Failed to parse document into chunks';
+        _logger.w('PDF ingestion failed: $error');
+        if (taskId.isNotEmpty) _taskManager?.failTask(taskId, error);
+        return {
+          'success': false,
+          'error': error,
+          'chunkCount': 0,
+          'sourceId': '',
+          'subjectId': subjectId,
+          'topicId': topicId,
+        };
+      }
       final chunks = result.data ?? const <Map<String, String>>[];
 
       // Vision Next-Term §4.1/§4.3: the parsed chunks must become a durable
@@ -237,6 +255,8 @@ class IngestPdfToKbTool extends PrepTool {
       _logger.w('PDF ingestion failed: $e', e);
       if (taskId.isNotEmpty) _taskManager?.failTask(taskId, e.toString());
       return {'success': false, 'error': e.toString()};
+    } finally {
+      budgetReservation?.release();
     }
   }
 
@@ -274,6 +294,31 @@ class IngestPdfToKbTool extends PrepTool {
     if (sourceChunks.isEmpty) return Result.success('');
 
     final body = sourceChunks.map((chunk) => chunk.text).join('\n\n');
+    final contentHash = sha256.convert(utf8.encode(rawText)).toString();
+
+    // Dedupe within this student's sources before spending storage (and
+    // future retrieval noise) on a document that is already ingested: a
+    // deferred/repeated mentor run must return the existing source id, not a
+    // second copy of the same source and chunks (#1419).
+    final existing = await repository.getByStudent(studentId);
+    if (existing.isFailure) {
+      // Best effort: a failed lookup must not lose the newly parsed document.
+      _logger.w(
+        'Knowledge-base duplicate check failed for $studentId; proceeding',
+        existing.error,
+      );
+    } else {
+      for (final candidate in existing.data ?? const <Source>[]) {
+        if (candidate.contentHash == contentHash) {
+          _logger.d(
+            'Knowledge base already ingested: reusing ${candidate.id} '
+            'for $studentId',
+          );
+          return Result.success(candidate.id);
+        }
+      }
+    }
+
     final source = Source(
       id: IdGenerator.generate('src'),
       title: _resolveTitle(title, sourceChunks, rawText),
@@ -288,7 +333,7 @@ class IngestPdfToKbTool extends PrepTool {
       extractionMethod: 'agent_kb_parse',
       chunks: jsonEncode(sourceChunks.map((chunk) => chunk.toJson()).toList()),
       createdAt: DateTime.now(),
-      contentHash: sha256.convert(utf8.encode(rawText)).toString(),
+      contentHash: contentHash,
     );
 
     final saved = await repository.create(source);
@@ -354,29 +399,52 @@ class IngestPdfToKbTool extends PrepTool {
       return Result.failure(llmResult.error ?? 'LLM call failed');
     }
 
-    final chunks = _parseChunks(llmResult.data ?? '');
-    return Result.success(chunks);
+    return _parseChunks(llmResult.data ?? '');
   }
 
-  List<Map<String, String>> _parseChunks(String response) {
+  /// Parses the LLM response into usable chunks. A non-empty response that
+  /// does not decode to a list of chunk maps, and a list that yields zero
+  /// usable chunks (both heading and content empty), are failures — the
+  /// caller has already rejected empty input text, so returning success
+  /// with zero chunks would falsely report a completed ingestion.
+  Result<List<Map<String, String>>> _parseChunks(String response) {
+    Object? decoded;
     try {
       final cleaned = response
           .replaceAll(RegExp(r'^```(?:json)?\s*', multiLine: true), '')
           .replaceAll(RegExp(r'\s*```$', multiLine: true), '')
           .trim();
-      final decoded = jsonDecode(cleaned);
-      if (decoded is List) {
-        return decoded
-            .whereType<Map<String, dynamic>>()
-            .map((m) => {
-                  'heading': (m['heading'] as String? ?? '').toString(),
-                  'content': (m['content'] as String? ?? '').toString(),
-                })
-            .toList();
-      }
+      decoded = jsonDecode(cleaned);
     } catch (e) {
       _logger.w('Failed to parse KB chunk JSON: $e', e);
+      return Result.failure('LLM returned unparseable chunk JSON: $e');
     }
-    return [];
+    if (decoded is! List) {
+      _logger.w(
+        'Failed to parse KB chunk JSON: expected a JSON array, '
+        'got ${decoded.runtimeType}',
+      );
+      return Result.failure(
+        'LLM returned unparseable chunk JSON: expected a JSON array '
+        'of {"heading","content"} objects',
+      );
+    }
+    final chunks = decoded
+        .whereType<Map>()
+        .map((m) => {
+              'heading': m['heading']?.toString() ?? '',
+              'content': m['content']?.toString() ?? '',
+            })
+        .where((c) =>
+            c['heading']!.trim().isNotEmpty ||
+            c['content']!.trim().isNotEmpty)
+        .toList();
+    if (chunks.isEmpty) {
+      _logger.w(
+        'Failed to parse KB chunk JSON: no usable chunks in LLM response',
+      );
+      return Result.failure('LLM returned no usable chunks for the document');
+    }
+    return Result.success(chunks);
   }
 }

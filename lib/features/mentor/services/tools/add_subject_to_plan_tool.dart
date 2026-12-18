@@ -59,7 +59,8 @@ class AddSubjectToPlanTool extends AgentTool {
       'prior plan fragments. The plan must already exist (use create_plan '
       'first if no plan has been made). Use this when the student says they '
       'want to study a new subject, e.g. "I want to study Biology instead '
-      'of Physics". '
+      'of Physics". Do NOT call it for mere mentions of a subject, questions '
+      'about the plan, negations, or hypotheticals. '
       'IMPORTANT: the first call only creates a proposal and returns '
       'requiresConfirmation=true plus a confirmationToken; it does NOT change '
       'the plan. Present the proposed new subject to the student and ask them '
@@ -153,21 +154,29 @@ class AddSubjectToPlanTool extends AgentTool {
       };
     }
 
+    // The normalized proposal actually executed below: normalized subjectId,
+    // parsed integers, and defaults made explicit. The confirmation token is
+    // bound to THIS map (proposed and consumed alike), not the raw LLM args,
+    // so confirming succeeds even when the model re-sends numbers as strings,
+    // omits a field the proposal showed with its default, or echoes the
+    // normalized subjectId instead of the raw spelling.
+    final proposalArgs = <String, dynamic>{
+      'subjectId': subjectId,
+      'subjectTitle': subjectTitle ?? subjectId,
+      'targetDays': targetDays,
+      'targetHoursPerDay': targetHoursPerDay,
+      if (syllabusCode != null && syllabusCode.isNotEmpty)
+        'syllabusCode': syllabusCode,
+    };
+
     final token = args['confirmationToken']?.toString().trim() ?? '';
     if (token.isEmpty) {
-      final newToken = _gate.propose(args);
+      final newToken = _gate.propose(proposalArgs);
       return {
         'success': false,
         'requiresConfirmation': true,
         'confirmationToken': newToken,
-        'proposal': {
-          'subjectId': subjectId,
-          'subjectTitle': subjectTitle ?? subjectId,
-          'targetDays': targetDays,
-          'targetHoursPerDay': targetHoursPerDay,
-          if (syllabusCode != null && syllabusCode.isNotEmpty)
-            'syllabusCode': syllabusCode,
-        },
+        'proposal': proposalArgs,
         // LLM-facing invariant English per AGENTS.md; the model paraphrases
         // this for the student.
         'message':
@@ -180,7 +189,7 @@ class AddSubjectToPlanTool extends AgentTool {
       };
     }
 
-    if (!_gate.consume(token, args)) {
+    if (!_gate.consume(token, proposalArgs)) {
       return {
         'success': false,
         'requiresConfirmation': true,
@@ -213,13 +222,9 @@ class AddSubjectToPlanTool extends AgentTool {
     }
 
     final plan = result.data;
-    // A null (or id-less) plan inside a successful Result means nothing was
-    // persisted: the confirmation token is already consumed, so claiming
-    // success would tell the student the subject was added when it was not.
-    if (plan == null || plan.planId.isEmpty) {
+    if (plan == null || plan.planId.trim().isEmpty) {
       _logger.w(
-        'add_subject_to_plan returned no plan for subject $subjectId; '
-        'nothing was saved',
+        'add_subject_to_plan returned success with no plan; nothing was saved',
       );
       return {
         'success': false,

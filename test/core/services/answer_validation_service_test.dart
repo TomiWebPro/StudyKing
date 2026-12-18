@@ -208,6 +208,56 @@ void main() {
       expect(result.isCorrect, isTrue);
     });
 
+    test('correct single-choice answer without markscheme explanation shows correct message (#1050)', () {
+      final question = _question(
+        id: 'q-sc-correct-msg',
+        type: QuestionType.singleChoice,
+        correctAnswer: 'Option A',
+      );
+
+      final result = service.validateAnswerForQuestion(question, 'option a');
+      expect(result.isCorrect, isTrue);
+      expect(result.explanation, ValidationMessages.english.correct);
+      expect(result.explanation, isNot(contains('Incorrect')));
+    });
+
+    test('incorrect single-choice answer without markscheme explanation shows incorrect message (#1050)', () {
+      final question = _question(
+        id: 'q-sc-wrong-msg',
+        type: QuestionType.singleChoice,
+        correctAnswer: 'Option A',
+      );
+
+      final result = service.validateAnswerForQuestion(question, 'Option B');
+      expect(result.isCorrect, isFalse);
+      expect(result.explanation, ValidationMessages.english.incorrect);
+    });
+
+    test('correct multi-choice answer without markscheme explanation shows correct message (#1050)', () {
+      final question = _question(
+        id: 'q-mc-correct-msg',
+        type: QuestionType.multiChoice,
+        correctAnswer: 'A,B',
+      );
+
+      final result = service.validateAnswerForQuestion(question, 'B,A');
+      expect(result.isCorrect, isTrue);
+      expect(result.explanation, ValidationMessages.english.correct);
+      expect(result.explanation, isNot(contains('incorrect')));
+    });
+
+    test('incorrect multi-choice answer without markscheme explanation shows some-incorrect message (#1050)', () {
+      final question = _question(
+        id: 'q-mc-wrong-msg',
+        type: QuestionType.multiChoice,
+        correctAnswer: 'A,B',
+      );
+
+      final result = service.validateAnswerForQuestion(question, 'A');
+      expect(result.isCorrect, isFalse);
+      expect(result.explanation, ValidationMessages.english.someAnswersIncorrect(''));
+    });
+
     test('returns incorrect for canvas drawing answer via validateAnswerForQuestion (string input is not valid canvas data)', () {
       final question = _question(
         id: 'q-canvas',
@@ -336,8 +386,96 @@ void main() {
       );
       final result = service.validateWithEvaluation(evaluation, 'only a here');
       expect(result.isCorrect, isFalse);
-      // 1 of 2 steps matched: (1/2) * (2.0 + 5.0) = 3.5
-      expect(result.score, closeTo(3.5, 1e-9));
+      // Only step 'a' (2 points) matched: score is the sum of matched
+      // step points, not a step-count ratio of the total.
+      expect(result.score, closeTo(2.0, 1e-9));
+    });
+
+    test('validateWithEvaluation stepBased scales matched points to maxPoints', () {
+      final evaluation = QuestionEvaluation(
+        questionId: 'q1', correctAnswer: 'steps',
+        evaluationType: EvaluationType.stepBased,
+        maxPoints: 10.0,
+        steps: [
+          EvaluationStep(stepNumber: '1', requiredAnswer: 'a', points: 2.0),
+          EvaluationStep(stepNumber: '2', requiredAnswer: 'b', points: 5.0),
+        ],
+      );
+      // Only the 5-point step matched: 5/7 * 10.
+      final partial = service.validateWithEvaluation(evaluation, 'only b here');
+      expect(partial.isCorrect, isFalse);
+      expect(partial.score, closeTo(5.0 / 7.0 * 10.0, 1e-9));
+
+      final full = service.validateWithEvaluation(evaluation, 'a b');
+      expect(full.isCorrect, isTrue);
+      expect(full.score, closeTo(10.0, 1e-9));
+    });
+
+    test('validateWithEvaluation stepBased exact answer without steps is not correct with score 0', () {
+      final evaluation = QuestionEvaluation(
+        questionId: 'q1', correctAnswer: 'steps',
+        evaluationType: EvaluationType.stepBased,
+        steps: [
+          EvaluationStep(stepNumber: '1', requiredAnswer: 'a', points: 2.0),
+          EvaluationStep(stepNumber: '2', requiredAnswer: 'b', points: 5.0),
+        ],
+      );
+      final result = service.validateWithEvaluation(evaluation, 'steps');
+      // isCorrect and score must not contradict: no steps matched means
+      // neither full correctness nor a fabricated full score.
+      expect(result.isCorrect, isFalse);
+      expect(result.score, 0.0);
+    });
+
+    test('validateWithEvaluation non-stepBased with steps keeps match score', () {
+      final evaluation = QuestionEvaluation(
+        questionId: 'q1', correctAnswer: '42',
+        evaluationType: EvaluationType.exactMatch,
+        steps: [
+          EvaluationStep(stepNumber: '1', requiredAnswer: 'step1', points: 2.0),
+          EvaluationStep(stepNumber: '2', requiredAnswer: 'step2', points: 5.0),
+        ],
+      );
+      // Exact match contains no step keywords, but step scoring must not
+      // override the match result for a non-stepBased evaluation.
+      final result = service.validateWithEvaluation(evaluation, '42');
+      expect(result.isCorrect, isTrue);
+      expect(result.score, 1.0);
+      expect(result.feedback, isNot(contains('steps')));
+    });
+
+    test('validateWithEvaluation non-stepBased mismatch with steps scores 0', () {
+      final evaluation = QuestionEvaluation(
+        questionId: 'q1', correctAnswer: '42',
+        evaluationType: EvaluationType.exactMatch,
+        steps: [
+          EvaluationStep(stepNumber: '1', requiredAnswer: 'step1', points: 2.0),
+        ],
+      );
+      final result = service.validateWithEvaluation(evaluation, 'has step1 but wrong');
+      expect(result.isCorrect, isFalse);
+      expect(result.score, 0.0);
+    });
+
+    test('validateWithEvaluation partialMatch awards proportional partial credit', () {
+      final evaluation = QuestionEvaluation(
+        questionId: 'q1', correctAnswer: 'the quick brown fox',
+        evaluationType: EvaluationType.partialMatch,
+        maxPoints: 4.0,
+      );
+      // 2 of 4 correct words present: partial credit, not full correctness.
+      final partial = service.validateWithEvaluation(evaluation, 'quick fox');
+      expect(partial.isCorrect, isFalse);
+      expect(partial.score, closeTo(2.0, 1e-9));
+
+      // All correct words present (with extra words): full match.
+      final full = service.validateWithEvaluation(evaluation, 'the quick brown fox jumps');
+      expect(full.isCorrect, isTrue);
+      expect(full.score, 4.0);
+
+      final none = service.validateWithEvaluation(evaluation, 'quantum physics');
+      expect(none.isCorrect, isFalse);
+      expect(none.score, 0.0);
     });
 
     test('validateWithEvaluation with acceptable answer match', () {

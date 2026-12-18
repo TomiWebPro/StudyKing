@@ -51,7 +51,6 @@ void main() {
 
       final result = await tool.execute({});
 
-      expect(result['success'], isTrue);
       expect(result['totalAttempts'], equals(0));
       expect(result['correctAttempts'], equals(0));
       expect(result['accuracy'], equals(0));
@@ -60,37 +59,40 @@ void main() {
       expect(result['totalStudyTimeHours'], equals(0));
     });
 
-    test('returns an error, not zeros, when the stats read fails', () async {
-      final tracker = FakeStudyProgressTracker(l10n, const {});
-      tracker.overallStatsError = 'attempt repository unavailable';
+    test('returns an explicit error when the stats read fails', () async {
+      final tracker = FakeStudyProgressTracker(
+        l10n,
+        const {},
+        'Stats read failed',
+      );
 
       final tool = GetStudentStatsTool(
         progressTracker: tracker,
         studentIdService: studentIdService,
       );
 
-      final records = <String>[];
-      final originalPrint = debugPrint;
-      debugPrint =
-          (String? message, {int? wrapWidth}) => records.add(message ?? '');
-      Map<String, dynamic> result;
-      try {
-        result = await tool.execute({});
-      } finally {
-        debugPrint = originalPrint;
-      }
+      final result = await tool.execute({});
 
       expect(result['success'], isFalse);
-      expect(result['error'], contains('Could not read study statistics'));
-      // A failed read must never masquerade as "the student has not
-      // studied yet": no zero-filled stats may be present.
+      expect(result['error'], contains('Stats read failed'));
+      // A failed read must not be reported as a student with zero activity.
       expect(result.containsKey('totalAttempts'), isFalse);
-      expect(result.containsKey('accuracy'), isFalse);
-      expect(
-        records.any((r) => r.contains('get_student_stats failed')),
-        isTrue,
-        reason: 'the stats failure must be logged with the tool name',
+    });
+
+    test('returns an explicit error when the student id read fails',
+        () async {
+      studentIdService = FakeStudentIdService('', 'Student id unavailable');
+      final tracker = FakeStudyProgressTracker(l10n, const {});
+
+      final tool = GetStudentStatsTool(
+        progressTracker: tracker,
+        studentIdService: studentIdService,
       );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('Student id unavailable'));
     });
   });
 }

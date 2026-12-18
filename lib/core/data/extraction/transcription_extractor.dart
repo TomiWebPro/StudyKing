@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
+import 'package:studyking/core/data/extraction/youtube_url.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -14,13 +15,16 @@ class TranscriptionSegment {
   final String text;
   final double startSeconds;
   final double endSeconds;
-  final double confidence;
+
+  /// Model confidence in [0, 1], or null when the ASR backend did not
+  /// report one (e.g. a Whisper-compatible server omitting `avg_logprob`).
+  final double? confidence;
 
   const TranscriptionSegment({
     required this.text,
     required this.startSeconds,
     required this.endSeconds,
-    required this.confidence,
+    this.confidence,
   });
 }
 
@@ -50,6 +54,14 @@ class TranscriptionExtractor {
   final http.Client _httpClient;
   final String _localeName;
   final AsrEngine? _asrEngine;
+
+  /// Whether [_httpClient] was created internally (and must be closed by
+  /// [dispose]) rather than injected by the caller.
+  final bool _ownsClient;
+
+  /// Timeout applied to the YouTube transcript/page HTTP GETs, mirroring
+  /// `WebScraper`'s use of [Timeouts.apiCall] for the same pattern.
+  final Duration httpTimeout;
   static final Logger _logger = const Logger('TranscriptionExtractor');
 
   TranscriptionExtractor({
@@ -58,11 +70,14 @@ class TranscriptionExtractor {
     http.Client? httpClient,
     required String localeName,
     AsrEngine? asrEngine,
+    Duration? httpTimeout,
   })  : _llmService = llmService,
         _modelId = modelId,
         _httpClient = httpClient ?? http.Client(),
+        _ownsClient = httpClient == null,
         _localeName = localeName,
-        _asrEngine = asrEngine {
+        _asrEngine = asrEngine,
+        httpTimeout = httpTimeout ?? Timeouts.apiCall {
     if (modelId.isEmpty) {
       _logger.w('TranscriptionExtractor created with empty modelId - LLM transcription will fail');
     }
@@ -98,7 +113,7 @@ class TranscriptionExtractor {
   }) async {
     final effectiveUrl = sourceUrl ?? rawContent;
 
-    if (effectiveUrl.contains('youtube.com') || effectiveUrl.contains('youtu.be')) {
+    if (isYouTubeUrl(effectiveUrl)) {
       return _transcribeYouTube(effectiveUrl);
     }
 
@@ -128,6 +143,59 @@ class TranscriptionExtractor {
       );
     }
     try {
+      if (_asrEngine != null && _asrEngine.isAvailable) {
+        final asrResult = await _asrEngine.transcribeFile(filePath: filePath);
+        if (asrResult.text.isNotEmpty) {
+          return asrResult;
+        }
+        if (asrResult.isError) {
+          // Preserve the ASR failure instead of masking it as an empty
+          // result behind the LLM fallback.
+          _logger.w(
+            'ASR failed for $filePath: ${asrResult.errorMessage}',
+          );
+          return asrResult;
+        }
+        _logger.w('ASR returned empty result for $filePath, falling back to LLM');
+      }
+
+      return await transcribeFileWithLlm(filePath);
+    } catch (e) {
+      _logger.w('Failed to read audio/video file', e);
+      return const TranscriptionResult(
+        text: '',
+        extractionMethod: 'file_read_error',
+      );
+    }
+  }
+
+  /// Transcribes the audio/video file at [filePath] via the LLM only,
+  /// without touching the ASR engine.
+  ///
+  /// `TranscriptionPipeline` calls this after its own ASR attempt returned
+  /// empty: in production the pipeline and this extractor share the same
+  /// ASR engine instance, so falling back through [transcribeAudio] would
+  /// re-run the identical ASR call a second time before reaching the LLM.
+  Future<TranscriptionResult> transcribeFileWithLlm(String filePath) async {
+    if (kIsWeb) {
+      return const TranscriptionResult(
+        text: '',
+        extractionMethod: 'file_web_unsupported',
+      );
+    }
+
+    // No LLM configured: the outcome is file_no_llm regardless of the
+    // file, so return before touching it — reading/base64-encoding a
+    // large recording would be wasted work, and a read error would
+    // dishonestly mask this as file_read_error.
+    if (_llmService == null) {
+      return const TranscriptionResult(
+        text: '',
+        extractionMethod: 'file_no_llm',
+      );
+    }
+
+    try {
       final file = File(filePath);
       if (!file.existsSync()) {
         return const TranscriptionResult(
@@ -136,23 +204,9 @@ class TranscriptionExtractor {
         );
       }
 
-      if (_asrEngine != null && _asrEngine.isAvailable) {
-        final asrResult = await _asrEngine.transcribeFile(filePath: filePath);
-        if (asrResult.text.isNotEmpty) {
-          return asrResult;
-        }
-        _logger.w('ASR returned empty result for $filePath, falling back to LLM');
-      }
-
       final bytes = await file.readAsBytes();
       final base64Str = base64Encode(bytes);
-      if (_llmService != null) {
-        return await _transcribeWithLlm(base64Str);
-      }
-      return const TranscriptionResult(
-        text: '',
-        extractionMethod: 'file_no_llm',
-      );
+      return await _transcribeWithLlm(base64Str);
     } catch (e) {
       _logger.w('Failed to read audio/video file', e);
       return const TranscriptionResult(
@@ -234,20 +288,7 @@ class TranscriptionExtractor {
     }
   }
 
-  String? _extractYoutubeVideoId(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null) return null;
-
-    if (uri.host.contains('youtu.be')) {
-      return uri.pathSegments.isNotEmpty ? uri.pathSegments.first : null;
-    }
-
-    if (uri.host.contains('youtube.com')) {
-      return uri.queryParameters['v'];
-    }
-
-    return null;
-  }
+  String? _extractYoutubeVideoId(String url) => extractYouTubeVideoId(url);
 
   Future<String?> _fetchTranscript(String videoId) async {
     final urls = [
@@ -257,17 +298,24 @@ class TranscriptionExtractor {
 
     for (final url in urls) {
       try {
-        final response = await _httpClient.get(
-          Uri.parse(url),
-          headers: {
-            'User-Agent': ApiConfig.userAgent,
-          },
-        );
+        final response = await _httpClient
+            .get(
+              Uri.parse(url),
+              headers: {
+                'User-Agent': ApiConfig.userAgent,
+              },
+            )
+            .timeout(httpTimeout);
 
         if (response.statusCode == 200 && response.body.isNotEmpty) {
           final body = response.body;
+          final trimmed = body.trim();
 
-          if (body.trim().startsWith('{') || body.trim().startsWith('[')) {
+          if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+            // The body is JSON: either a transcript payload or an error
+            // object/segment list without text. Never fall through to the
+            // plain-text path below for it - a JSON error body must not be
+            // ingested as lecture material.
             try {
               final decoded = jsonDecode(body);
               if (decoded is List && decoded.isNotEmpty) {
@@ -281,9 +329,14 @@ class TranscriptionExtractor {
             } catch (e) {
               _logger.w('Failed to parse YouTube transcript JSON', e);
             }
+            _logger.w(
+              'YouTube transcript API returned JSON without transcript text; '
+              'ignoring it as a transcript',
+            );
+            continue;
           }
 
-          if (!body.trim().startsWith('<') && body.length > 50) {
+          if (!trimmed.startsWith('<') && body.length > 50) {
             return body;
           }
         }
@@ -300,14 +353,16 @@ class TranscriptionExtractor {
 
   Future<String?> _fetchYoutubePageContent(String videoId) async {
     try {
-      final response = await _httpClient.get(
-        Uri.parse('https://www.youtube.com/watch?v=$videoId'),
-        headers: {
-          'User-Agent':
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-          'Accept-Language': 'en-US,en;q=0.9',
-        },
-      );
+      final response = await _httpClient
+          .get(
+            Uri.parse('https://www.youtube.com/watch?v=$videoId'),
+            headers: {
+              'User-Agent':
+                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+              'Accept-Language': 'en-US,en;q=0.9',
+            },
+          )
+          .timeout(httpTimeout);
 
       if (response.statusCode == 200) {
         final body = response.body;
@@ -396,11 +451,10 @@ class TranscriptionExtractor {
     }
   }
 
+  /// Closes the internally created HTTP client, if any. An injected client
+  /// and the [AsrEngine] are shared with other consumers (the engine is owned
+  /// by `whisperAsrEngineProvider`), so they are never disposed here.
   void dispose() {
-    _httpClient.close();
-    final asrEngine = _asrEngine;
-    if (asrEngine is WhisperApiAsrEngine) {
-      asrEngine.dispose();
-    }
+    if (_ownsClient) _httpClient.close();
   }
 }

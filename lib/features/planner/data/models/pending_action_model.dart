@@ -86,4 +86,5 @@ enum PendingActionType {
   schedule,
   reschedule,
   planAdjustment,
+  createPlan,
 }

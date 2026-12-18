@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/mentor/services/mentor_context_builder.dart';
 import 'package:studyking/features/mentor/services/syllabus_focus_service.dart';
 import 'package:studyking/features/mentor/services/tools/switch_syllabus_focus_tool.dart';
@@ -9,6 +10,17 @@ import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 import 'test_helpers.dart';
+
+/// Hand-written mutable clock (no mockito/mocktail) — AGENTS.md.
+class FakeClock implements Clock {
+  DateTime _now;
+  FakeClock(this._now);
+
+  @override
+  DateTime now() => _now;
+
+  void advance(Duration duration) => _now = _now.add(duration);
+}
 
 void main() {
   setUpAll(() async {
@@ -186,6 +198,26 @@ void main() {
       expect(receivedCalls, isEmpty);
     });
 
+    // #1048: unbounded LLM days are clamped and the reported
+    // duration is the effective (stored) one.
+    test('clamps days above the maximum and reports the clamped value',
+        () async {
+      final tool = buildTool();
+
+      final result = await tool.execute({
+        'subjectId': 'math',
+        'subjectTitle': 'Math',
+        'days': 100000,
+      });
+
+      expect(result['success'], isTrue);
+      expect(result['days'], SyllabusFocusService.maxFocusDays);
+      expect(result['message'],
+          contains('for ${SyllabusFocusService.maxFocusDays} days'));
+      expect(receivedCalls.first['days'],
+          SyllabusFocusService.maxFocusDays);
+    });
+
     test('reports failure when onFocusChanged callback fails', () async {
       final tool = buildTool(shouldSucceed: false);
 
@@ -290,11 +322,49 @@ void main() {
       expect(cx.currentSyllabusContext, contains('Math'));
     });
 
-    test('focus matching an absent subjectId falls back to first goal', () {
-      // Focus on a subjectId that is not in goals → falls back to first goal.
-      focusService.setFocus('nonexistent');
+    test('focus matching an absent subjectId is cleared, not swapped for the first goal',
+        () {
+      // Focus on a subjectId that is not in goals → the stale focus must be
+      // cleared and never presented as the active syllabus (#1260).
+      focusService.setFocus('nonexistent', subjectTitle: 'History');
       cx.buildSyllabusContext(goals, [], l10n);
-      expect(cx.currentSyllabusContext, contains('Math'));
+      expect(cx.currentSyllabusContext, contains(l10n.mentorContextSyllabusGoals));
+      expect(cx.currentSyllabusContext, isNot(contains('Active syllabus')));
+      expect(cx.currentSyllabusContext, isNot(contains('History')));
+      expect(focusService.hasFocus, isFalse);
+    });
+
+    // #1048: expired focus days are no longer reported active — the
+    // context builder falls back to implicit resolution.
+    test('expired focus no longer overrides implicit resolution', () {
+      final clock = FakeClock(DateTime(2026, 9, 1, 9));
+      final expiringFocus = SyllabusFocusService(clock: clock)
+        ..setFocus('subj2', subjectTitle: 'Science', days: 1);
+      final expiringCx = MentorContextBuilder(
+        progressTracker: FakeStudyProgressTracker(l10n),
+        masteryService: FakeMasteryGraphService(),
+        plannerService: FakePlannerService(),
+        sessionRepository: FakeSessionRepository(),
+        localeName: 'en',
+        focusService: expiringFocus,
+      );
+      final upcoming = [
+        Session(
+          id: 's1',
+          studentId: 'student-1',
+          subjectId: 'subj1',
+          startTime: DateTime.now().add(const Duration(days: 1)),
+        ),
+      ];
+
+      expiringCx.buildSyllabusContext(goals, upcoming, l10n);
+      expect(expiringCx.currentSyllabusContext, contains('Science'));
+
+      clock.advance(const Duration(days: 2));
+      expect(expiringFocus.hasFocus, isFalse);
+      expiringCx.buildSyllabusContext(goals, upcoming, l10n);
+      expect(expiringCx.currentSyllabusContext, contains('Math'));
+      expect(expiringCx.currentSyllabusContext, isNot(contains('Science')));
     });
   });
 }

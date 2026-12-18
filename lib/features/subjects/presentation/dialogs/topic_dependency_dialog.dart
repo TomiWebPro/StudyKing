@@ -3,6 +3,7 @@ import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
+import 'package:studyking/features/subjects/services/topic_dependency_graph.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class TopicDependencyDialog extends StatefulWidget {
@@ -10,11 +11,16 @@ class TopicDependencyDialog extends StatefulWidget {
   final List<Topic> allTopics;
   final TopicDependency? dependency;
 
+  /// Persisted rows for the topics in [allTopics]; used to hide
+  /// prerequisites that would close a dependency cycle.
+  final List<TopicDependency> allDependencies;
+
   const TopicDependencyDialog({
     super.key,
     required this.topic,
     required this.allTopics,
     this.dependency,
+    this.allDependencies = const [],
   });
 
   @override
@@ -23,6 +29,7 @@ class TopicDependencyDialog extends StatefulWidget {
 
 class _TopicDependencyDialogState extends State<TopicDependencyDialog> {
   late List<String> _selectedPrerequisites;
+  late Set<String> _cycleClosingIds;
   late double _masteryThreshold;
   late bool _isRequired;
   late double _syllabusWeight;
@@ -30,20 +37,36 @@ class _TopicDependencyDialogState extends State<TopicDependencyDialog> {
   @override
   void initState() {
     super.initState();
-    _selectedPrerequisites = List.from(widget.dependency?.prerequisites ?? []);
+    final graph = TopicDependencyGraph(widget.allDependencies);
+    _cycleClosingIds = graph.cycleClosingPrerequisites(
+      widget.topic.id,
+      widget.allTopics
+          .map((t) => t.id)
+          .where((id) => id != widget.topic.id),
+    );
+    // A cycle may already be stored from before this guard existed; drop
+    // it from the selection so saving the dialog cleans it up.
+    _selectedPrerequisites =
+        List.from(widget.dependency?.prerequisites ?? [])
+          ..removeWhere(_cycleClosingIds.contains);
     _masteryThreshold = widget.dependency?.masteryThreshold ?? 0.8;
     _isRequired = widget.dependency?.isRequired ?? true;
     _syllabusWeight = widget.dependency?.syllabusWeight ?? 1.0;
   }
 
-  List<Topic> get _availablePrerequisites =>
-      widget.allTopics.where((t) => t.id != widget.topic.id).toList();
+  List<Topic> get _availablePrerequisites => widget.allTopics
+      .where((t) =>
+          t.id != widget.topic.id && !_cycleClosingIds.contains(t.id))
+      .toList();
 
   TopicDependency _buildDependency() {
     return TopicDependency(
       topicId: widget.topic.id,
       prerequisites: _selectedPrerequisites,
       downstreamTopics: widget.dependency?.downstreamTopics ?? [],
+      dependencyWeights: widget.dependency?.dependencyWeights ?? const {},
+      estimatedQuestions: widget.dependency?.estimatedQuestions ?? 10,
+      estimatedMinutes: widget.dependency?.estimatedMinutes ?? 30,
       masteryThreshold: _masteryThreshold,
       isRequired: _isRequired,
       syllabusWeight: _syllabusWeight,
@@ -94,6 +117,27 @@ class _TopicDependencyDialogState extends State<TopicDependencyDialog> {
                     });
                   },
                 )),
+              if (_cycleClosingIds.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.info_outline,
+                          size: 16,
+                          color: theme.colorScheme.onSurfaceVariant),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          l10n.prerequisiteCycleHidden(_cycleClosingIds.length),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               const Divider(),
               Text(l10n.masteryThreshold(formatPercent(_masteryThreshold * 100, l10n.localeName, minFractionDigits: 0, maxFractionDigits: 0)),
                 style: theme.textTheme.bodyMedium),

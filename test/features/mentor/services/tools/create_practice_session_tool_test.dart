@@ -273,6 +273,53 @@ void main() {
       expect(result['questionIds'], unorderedEquals(['qMath', 'qHist']));
     });
 
+    test('at_risk with empty subjectId behaves like omitted (#1044)',
+        () async {
+      final atRisk = [
+        QuestionMasteryState.initial(
+          studentId: 'student-1',
+          questionId: 'qMath',
+          now: DateTime.now(),
+        ),
+        QuestionMasteryState.initial(
+          studentId: 'student-1',
+          questionId: 'qHist',
+          now: DateTime.now(),
+        ),
+      ];
+      mastery.atRisk = atRisk;
+      questionRepo.setQuestions([
+        _q('qMath', 'math', 'algebra', 3),
+        _q('qHist', 'history', 'rome', 3),
+      ]);
+      final tool = CreatePracticeSessionTool(
+        questionRepo: questionRepo,
+        srService: FakeSpacedRepetitionService(const []),
+        masteryService: mastery,
+        scorer: scorer,
+        examSessionService: examSession,
+        studentIdService: studentIdService,
+      );
+
+      for (final value in ['', '   ']) {
+        final result = await tool.execute({
+          'mode': 'at_risk',
+          'subjectId': value,
+        });
+        expect(result['success'], isTrue, reason: 'subjectId="$value"');
+        expect(result['questionIds'],
+            unorderedEquals(['qMath', 'qHist']),
+            reason: 'subjectId="$value" must not filter to a literal empty subject');
+      }
+
+      // A real (padded) subjectId still scopes.
+      final scoped = await tool.execute({
+        'mode': 'at_risk',
+        'subjectId': ' MATH ',
+      });
+      expect(scoped['questionIds'], equals(['qMath']));
+    });
+
     test('topic_focus mode filters by topic and subject', () async {
       questionRepo.setQuestions([
         _q('q1', 's1', 't1', 1),
@@ -359,6 +406,145 @@ void main() {
       final result = await tool.execute({});
       expect(result['success'], isFalse);
       expect(result['error'], contains('required'));
+    });
+
+    group('repository failures surface as explicit errors', () {
+      CreatePracticeSessionTool buildTool({
+        FakeSpacedRepetitionService? sr,
+      }) =>
+          CreatePracticeSessionTool(
+            questionRepo: questionRepo,
+            srService: sr ?? FakeSpacedRepetitionService(const []),
+            masteryService: mastery,
+            scorer: scorer,
+            examSessionService: examSession,
+            studentIdService: studentIdService,
+          );
+
+      void expectError(Map<String, dynamic> result, String errorPart) {
+        expect(result['success'], isFalse);
+        expect(result['error'], contains(errorPart));
+        // A failed read must not look like a verified-empty session.
+        expect(result['message'], isNull);
+      }
+
+      test('spaced_repetition read failure is not an empty success',
+          () async {
+        final tool = buildTool(
+          sr: FakeSpacedRepetitionService(
+            const [],
+            failure: 'Hive read failed',
+          ),
+        );
+
+        final result = await tool.execute({
+          'mode': 'spaced_repetition',
+          'subjectId': 's1',
+        });
+
+        expectError(result, 'Hive read failed');
+      });
+
+      test('weak_areas mastery read failure is not "no weak areas"',
+          () async {
+        mastery.weakTopicsFailure = 'Mastery read failed';
+        final tool = buildTool();
+
+        final result = await tool.execute({
+          'mode': 'weak_areas',
+          'subjectId': 's1',
+        });
+
+        expectError(result, 'Mastery read failed');
+      });
+
+      test('weak_areas question read failure is not "no questions"',
+          () async {
+        mastery.weakTopics = [
+          MasteryState.initial(
+            studentId: 'student-1',
+            topicId: 't1',
+            subjectId: 's1',
+          ),
+        ];
+        questionRepo.failure = 'Question bank read failed';
+        final tool = buildTool();
+
+        final result = await tool.execute({
+          'mode': 'weak_areas',
+          'subjectId': 's1',
+        });
+
+        expectError(result, 'Question bank read failed');
+      });
+
+      test('topic_focus question read failure is not "no questions"',
+          () async {
+        questionRepo.failure = 'Question bank read failed';
+        final tool = buildTool();
+
+        final result = await tool.execute({
+          'mode': 'topic_focus',
+          'subjectId': 's1',
+          'topicId': 't1',
+        });
+
+        expectError(result, 'Question bank read failed');
+      });
+
+      test('at_risk mastery read failure is not "no at-risk questions"',
+          () async {
+        mastery.atRiskFailure = 'Mastery read failed';
+        final tool = buildTool();
+
+        final result = await tool.execute({'mode': 'at_risk'});
+
+        expectError(result, 'Mastery read failed');
+      });
+
+      test('at_risk question read failure is not "no matching questions"',
+          () async {
+        mastery.atRisk = [
+          QuestionMasteryState.initial(
+            studentId: 'student-1',
+            questionId: 'qA',
+            now: DateTime.now(),
+          ),
+        ];
+        questionRepo.failure = 'Question bank read failed';
+        final tool = buildTool();
+
+        final result = await tool.execute({'mode': 'at_risk'});
+
+        expectError(result, 'Question bank read failed');
+      });
+
+      test('exam question read failure is not "no questions available"',
+          () async {
+        questionRepo.failure = 'Question bank read failed';
+        final tool = buildTool();
+
+        final result = await tool.execute({
+          'mode': 'exam',
+          'subjectId': 's1',
+        });
+
+        expectError(result, 'Question bank read failed');
+      });
+
+      test('student id read failure is not queried with an empty id',
+          () async {
+        studentIdService = FakeStudentIdService('', 'Student id unavailable');
+        final tool = buildTool();
+
+        final result = await tool.execute({
+          'mode': 'weak_areas',
+          'subjectId': 's1',
+        });
+
+        expectError(result, 'Student id unavailable');
+        expect(mastery.weakTopicsCallCount, isZero);
+      });
     });
   });
 }

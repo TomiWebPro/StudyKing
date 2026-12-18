@@ -26,6 +26,44 @@ class _SlideTypeAdapter extends TypeAdapter<SlideType> {
 
 late String _hivePath;
 
+/// Hand-written [BinaryReader] that replays a pre-built Hive field map.
+/// Needed because the normal writer cannot produce frames the adapter must
+/// still tolerate on read (e.g. an out-of-range slide type index).
+class _FieldMapReader implements BinaryReader {
+  _FieldMapReader(this._fields) : _keys = _fields.keys.toList();
+
+  final Map<int, dynamic> _fields;
+  final List<int> _keys;
+  int _position = -1;
+
+  @override
+  int readByte() {
+    _position++;
+    return _position == 0 ? _keys.length : _keys[_position - 1];
+  }
+
+  @override
+  dynamic read([int? typeId]) => _fields[_keys[_position - 1]];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Map<int, dynamic> _blockFields({dynamic slideIndex}) => {
+      0: 'b1',
+      1: 'sub1',
+      2: 'l1',
+      3: 0, // LessonBlockType.text
+      4: 'Intro',
+      5: 0,
+      6: '',
+      7: null,
+      8: null,
+      9: null,
+      10: null,
+      11: slideIndex,
+    };
+
 void main() {
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -96,6 +134,27 @@ void main() {
       expect(restored.answerKey, '');
       expect(restored.slideType, isNull);
       await box.close();
+    });
+
+    test('in-range slide index reads the matching slide type', () {
+      final block = LessonBlockAdapter().read(
+        _FieldMapReader(_blockFields(slideIndex: SlideType.formula.index)),
+      );
+      expect(block.slideType, SlideType.formula);
+    });
+
+    test('out-of-range slide index reads as null, not the last type', () {
+      final block = LessonBlockAdapter().read(
+        _FieldMapReader(_blockFields(slideIndex: 999)),
+      );
+      expect(block.slideType, isNull);
+    });
+
+    test('negative slide index reads as null, not the first type', () {
+      final block = LessonBlockAdapter().read(
+        _FieldMapReader(_blockFields(slideIndex: -1)),
+      );
+      expect(block.slideType, isNull);
     });
   });
 }

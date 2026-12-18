@@ -37,6 +37,22 @@ void main() {
     }
   });
 
+  test('disabled segments never keep the selected fill', () {
+    for (final theme in [AppTheme.lightTheme(), AppTheme.darkTheme()]) {
+      final segments = theme.segmentedButtonTheme.style!;
+      expect(
+        segments.backgroundColor!
+            .resolve({WidgetState.selected, WidgetState.disabled}),
+        isNull,
+        reason: 'a disabled selected segment must not keep the primary fill',
+      );
+      expect(
+        segments.backgroundColor!.resolve({WidgetState.selected}),
+        theme.colorScheme.primary,
+      );
+    }
+  });
+
   test('text buttons match the other action targets', () {
     for (final large in [false, true]) {
       final theme = AppTheme.lightTheme(largeTouchTargets: large);
@@ -675,6 +691,36 @@ void main() {
     });
   });
 
+  test('off switch thumb has at least 3:1 contrast against its track (#852)', () {
+    for (final theme in [
+      AppTheme.lightTheme(),
+      AppTheme.darkTheme(),
+      AppTheme.highContrastLightTheme(),
+      AppTheme.highContrastDarkTheme(),
+    ]) {
+      final switchTheme = theme.switchTheme;
+      final track = switchTheme.trackColor!.resolve({})!;
+      final thumb = switchTheme.thumbColor!.resolve({})!;
+      final levels = [track.computeLuminance(), thumb.computeLuminance()]
+        ..sort();
+      expect(
+        (levels.last + .05) / (levels.first + .05),
+        greaterThanOrEqualTo(3),
+        reason: '${theme.brightness} off-state thumb vs track',
+      );
+
+      // Selected state unchanged: onPrimary thumb on the primary track.
+      expect(
+        switchTheme.thumbColor!.resolve({WidgetState.selected}),
+        theme.colorScheme.onPrimary,
+      );
+      expect(
+        switchTheme.trackColor!.resolve({WidgetState.selected}),
+        theme.colorScheme.primary,
+      );
+    }
+  });
+
   test('off switch tracks have at least 3:1 contrast against the surface', () {
     for (final theme in [AppTheme.lightTheme(), AppTheme.darkTheme()]) {
       final track = theme.switchTheme.trackColor!.resolve({})!;
@@ -686,6 +732,26 @@ void main() {
         (levels.last + .05) / (levels.first + .05),
         greaterThanOrEqualTo(3),
         reason: '${theme.brightness}',
+      );
+    }
+  });
+
+  test('slider inactive tracks have at least 3:1 contrast against the surface in all four theme variants', () {
+    for (final (name, theme) in [
+      ('light', AppTheme.lightTheme()),
+      ('dark', AppTheme.darkTheme()),
+      ('high-contrast light', AppTheme.highContrastLightTheme()),
+      ('high-contrast dark', AppTheme.highContrastDarkTheme()),
+    ]) {
+      final track = theme.sliderTheme.inactiveTrackColor!;
+      final surface = theme.colorScheme.surface;
+      final levels = [track.computeLuminance(), surface.computeLuminance()]
+        ..sort();
+
+      expect(
+        (levels.last + .05) / (levels.first + .05),
+        greaterThanOrEqualTo(3),
+        reason: '$name: inactiveTrackColor $track vs surface $surface',
       );
     }
   });
@@ -752,6 +818,76 @@ void main() {
       final textTheme = AppTheme.createTextTheme(100);
       expect(textTheme.displayLarge?.fontSize, 275.0);
       expect(textTheme.bodyLarge?.fontSize, 100.0);
+    });
+  });
+
+  group('AppTouchTargetsExtension value equality', () {
+    test('identically configured extensions are equal', () {
+      const a = AppTouchTargetsExtension(largeTouchTargets: true);
+      const b = AppTouchTargetsExtension(largeTouchTargets: true);
+      expect(a, b);
+      expect(a.hashCode, b.hashCode);
+    });
+
+    test('differently configured extensions are not equal', () {
+      const a = AppTouchTargetsExtension(largeTouchTargets: true);
+      const b = AppTouchTargetsExtension(largeTouchTargets: false);
+      expect(a, isNot(b));
+    });
+
+    test('identically configured themes compare equal', () {
+      // ThemeData compares its extensions by value; without ==/hashCode on
+      // the extension this is always false and theme dependents rebuild
+      // (#2527).
+      expect(
+        AppTheme.lightTheme(fontSize: 16, largeTouchTargets: false),
+        AppTheme.lightTheme(fontSize: 16, largeTouchTargets: false),
+      );
+      expect(
+        AppTheme.darkTheme(fontSize: 16, largeTouchTargets: true),
+        AppTheme.darkTheme(fontSize: 16, largeTouchTargets: true),
+      );
+    });
+
+    test('different largeTouchTargets settings produce unequal themes', () {
+      expect(
+        AppTheme.lightTheme(largeTouchTargets: false),
+        isNot(AppTheme.lightTheme(largeTouchTargets: true)),
+      );
+    });
+  });
+
+  group('chipTheme label colors', () {
+    test('resolves state-aware foreground colors in every theme', () {
+      for (final theme in [
+        AppTheme.lightTheme(),
+        AppTheme.darkTheme(),
+        AppTheme.highContrastLightTheme(),
+        AppTheme.highContrastDarkTheme(),
+      ]) {
+        final labelColor = theme.chipTheme.labelStyle?.color;
+        expect(labelColor, isNotNull);
+        expect(labelColor, isA<WidgetStateColor>());
+
+        expect(
+          WidgetStateProperty.resolveAs<Color?>(labelColor, {}),
+          theme.colorScheme.onSurfaceVariant,
+        );
+        expect(
+          WidgetStateProperty.resolveAs<Color?>(
+            labelColor,
+            {WidgetState.selected},
+          ),
+          theme.colorScheme.onSecondaryContainer,
+        );
+        expect(
+          WidgetStateProperty.resolveAs<Color?>(
+            labelColor,
+            {WidgetState.disabled},
+          ),
+          theme.colorScheme.onSurface,
+        );
+      }
     });
   });
 }

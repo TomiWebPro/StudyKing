@@ -3,17 +3,36 @@ import 'package:studyking/features/questions/data/models/drawing_models.dart';
 
 class DrawingPainter extends CustomPainter {
   final List<Stroke> strokes;
-  final Color canvasBackgroundColor;
+  final int _contentHash;
 
-  DrawingPainter({required this.strokes, this.canvasBackgroundColor = Colors.white});
+  DrawingPainter({required this.strokes}) : _contentHash = _hashStrokes(strokes);
+
+  static int _hashStrokes(List<Stroke> strokes) {
+    var hash = strokes.length;
+    for (final stroke in strokes) {
+      hash = Object.hash(hash, stroke.tool, stroke.color, stroke.strokeWidth, stroke.points.length);
+      for (final point in stroke.points) {
+        hash = Object.hash(hash, point.point.dx, point.point.dy, point.pressure);
+      }
+    }
+    return hash;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
+    // An eraser must remove the strokes painted before it instead of covering
+    // them with an opaque patch. `BlendMode.clear` only affects the layer it
+    // paints into, so strokes go through a dedicated layer whenever an eraser
+    // is present; whatever sits below (grid, background) stays untouched.
+    final hasEraser = strokes.any((stroke) => stroke.tool == DrawingTool.eraser);
+    if (hasEraser) {
+      canvas.saveLayer(Offset.zero & size, Paint());
+    }
     for (final stroke in strokes) {
       if (stroke.points.isEmpty) continue;
       if (stroke.tool == DrawingTool.eraser) {
         final eraserPaint = Paint()
-          ..color = canvasBackgroundColor
+          ..blendMode = BlendMode.clear
           ..strokeWidth = stroke.strokeWidth
           ..style = PaintingStyle.stroke
           ..strokeCap = StrokeCap.round
@@ -42,6 +61,9 @@ class DrawingPainter extends CustomPainter {
         case DrawingTool.eraser:
           break;
       }
+    }
+    if (hasEraser) {
+      canvas.restore();
     }
   }
 
@@ -81,5 +103,5 @@ class DrawingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant DrawingPainter oldDelegate) =>
-      oldDelegate.strokes != strokes || oldDelegate.canvasBackgroundColor != canvasBackgroundColor;
+      oldDelegate._contentHash != _contentHash;
 }
