@@ -4884,7 +4884,7 @@ void main() {
       );
     });
 
-    test('a malformed data event still logs a parse warning', () async {
+    test('a malformed data event fails the stream and the task', () async {
       final client = _FakeHttpClient();
       client.handler = (_) async {
         return http.Response(
@@ -4897,22 +4897,33 @@ void main() {
           200,
         );
       };
+      final taskManager = LlmTaskManager();
+      await taskManager.init();
       final service = LlmService(
         config: const LlmConfiguration(
           provider: LlmProvider.openRouter,
           apiKey: 'key',
         ),
         httpClient: client,
+        taskManager: taskManager,
+        retryConfig: const LlmRetryConfig(maxAttempts: 0),
       );
 
       await expectLater(
         service.chatStream(message: 'Hi', modelId: 'm-1031-malformed'),
-        emitsInOrder(['Ok', emitsDone]),
+        emitsError(
+          predicate(
+            (Object e) => e.toString().contains('malformed stream chunk'),
+          ),
+        ),
       );
-      // The empty-choices guard must not hide genuine parse failures.
+      // A malformed event must never be swallowed as parse noise: the stream
+      // fails and the task is marked failed, so a truncated answer is never
+      // treated as success.
+      expect(taskManager.tasks.single.status, LlmTaskStatus.failed);
       expect(
         logs.where((l) => l.contains('Failed to parse SSE response')),
-        hasLength(1),
+        isEmpty,
       );
     });
   });
