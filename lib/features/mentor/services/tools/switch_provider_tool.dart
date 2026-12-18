@@ -13,10 +13,11 @@ import 'package:studyking/core/utils/string_extensions.dart';
 ///
 /// The tool validates the provider name and optional arguments, then delegates
 /// the actual configuration update to [onSwitch] — a callback that, in production,
-/// updates the Riverpod [StateProvider]s (`apiKeyProvider`, `llmProviderProvider`,
-/// `apiBaseUrlProvider`, `selectedModelProvider`) and persists to Hive via
-/// `SettingsController.updateSettings`. In tests this callback is a simple
-/// recording stub.
+/// persists provider/endpoint/model via `SettingsController.updateSettings`,
+/// saves the API key through `SecureApiKeyService`, and then updates the
+/// Riverpod [StateProvider]s (`apiKeyProvider`, `llmProviderProvider`,
+/// `apiBaseUrlProvider`, `selectedModelProvider`) so the switch survives a
+/// restart (#2125). In tests this callback is a simple recording stub.
 ///
 /// Ollama (local) does not require an API key; all other providers require one.
 class SwitchProviderTool extends AgentTool {
@@ -107,9 +108,9 @@ class SwitchProviderTool extends AgentTool {
     final baseUrl = args['baseUrl'] as String?;
     final model = args['model'] as String?;
 
-    // Ollama is local and does not require an API key.
-    // All other providers require a non-empty API key.
-    if (provider != LlmProvider.ollama) {
+    // One capability rule from LlmConfiguration: keyless local providers
+    // (Ollama) need no API key; every other provider needs a non-empty one.
+    if (LlmConfiguration.requiresApiKeyFor(provider)) {
       if (apiKey == null || apiKey.normalized.isEmpty) {
         _logger.w('Provider switch to $providerName rejected: API key required');
         return {

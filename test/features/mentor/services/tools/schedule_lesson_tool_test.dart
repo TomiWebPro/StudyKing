@@ -1,18 +1,53 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/mentor/services/tools/schedule_lesson_tool.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../../../../helpers/fakes.dart' as shared_fakes;
 import 'test_helpers.dart';
+
+class _AdvancingClock implements Clock {
+  DateTime _now;
+
+  _AdvancingClock(this._now);
+
+  void advance(Duration duration) {
+    _now = _now.add(duration);
+  }
+
+  @override
+  DateTime now() => _now;
+}
+
+/// Topic store whose read always fails, mirroring an unreadable Hive box.
+class _FailingTopicRepository extends shared_fakes.FakeTopicRepository {
+  @override
+  Future<Result<Topic?>> get(String id) async =>
+      Result.failure('topics box unavailable');
+}
 
 void main() {
   group('ScheduleLessonTool', () {
     late FakePlannerService planner;
+    late shared_fakes.FakeTopicRepository topics;
 
     setUpAll(() async {
       await AppLocalizations.delegate.load(const Locale('en'));
     });
 
-    setUp(() => planner = FakePlannerService());
+    setUp(() {
+      topics = shared_fakes.FakeTopicRepository()
+        ..addTopic(Topic(
+          id: 't1',
+          subjectId: 's1',
+          title: 'Algebra',
+          description: '',
+          syllabusText: '',
+        ));
+      planner = FakePlannerService.withTopics(topicRepository: topics);
+    });
 
     Map<String, dynamic> request({
       String topicId = 't1',
@@ -105,6 +140,77 @@ void main() {
         1,
         reason: 'replaying a consumed token must not double-book',
       );
+    });
+
+    test('an expired token never schedules and returns a fresh proposal',
+        () async {
+      planner.scheduleResult = true;
+      final clock = _AdvancingClock(DateTime(2026, 1, 1, 9));
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+        clock: clock,
+      );
+      final scheduledTime = DateTime(2026, 1, 2, 10);
+
+      final proposal = await tool.execute(
+        request(scheduledTime: scheduledTime),
+      );
+      final token = proposal['confirmationToken'] as String;
+
+      // Move past the 15-minute proposal TTL before confirming. No new
+      // proposal was created in between, so pruning-on-insert never runs:
+      // the expiry must be enforced at confirmation time.
+      clock.advance(const Duration(minutes: 16));
+
+      final result = await tool.execute(
+        request(scheduledTime: scheduledTime, confirmationToken: token),
+      );
+
+      expect(result['success'], isFalse);
+      expect(result['requiresConfirmation'], isTrue);
+      expect(result['confirmationToken'], isNot(equals(token)));
+      expect(result['message'] as String, contains('expired'));
+      expect(
+        planner.scheduleLessonCallCount,
+        0,
+        reason: 'an expired token must never book a lesson',
+      );
+
+      // The expired token was removed, so replaying it cannot book either.
+      await tool.execute(
+        request(scheduledTime: scheduledTime, confirmationToken: token),
+      );
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('a token confirmed within the TTL still books exactly once',
+        () async {
+      planner.scheduleResult = true;
+      final clock = _AdvancingClock(DateTime(2026, 1, 1, 9));
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+        clock: clock,
+      );
+      final scheduledTime = DateTime(2026, 1, 2, 10);
+
+      final proposal = await tool.execute(
+        request(scheduledTime: scheduledTime),
+      );
+      final token = proposal['confirmationToken'] as String;
+
+      // Exactly at the TTL the proposal has not yet exceeded it (mirrors
+      // `ConfirmationGate.consume`, which expires only when age > TTL).
+      clock.advance(const Duration(minutes: 15));
+
+      final result = await tool.execute(
+        request(scheduledTime: scheduledTime, confirmationToken: token),
+      );
+
+      expect(result['success'], isTrue);
+      expect(planner.scheduleLessonCallCount, 1);
+      expect(planner.lastScheduledTime, scheduledTime);
     });
 
     test(
@@ -369,6 +475,92 @@ void main() {
       expect(planner.scheduleLessonCallCount, 0);
     });
 
+    test('rejects a past scheduledTime and never books (#2029)', () async {
+      planner.scheduleResult = true;
+      final clock = _AdvancingClock(DateTime(2026, 1, 10, 12));
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+        clock: clock,
+      );
+
+      final result = await tool.execute(
+        request(scheduledTime: DateTime(2026, 1, 9, 12)),
+      );
+
+      expect(result['success'], isFalse);
+      expect(result['requiresConfirmation'], isNot(isTrue),
+          reason: 'a past time must not even create a proposal');
+      expect(result['confirmationToken'], isNull);
+      expect(result['message'], isA<String>());
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('rejects a past scheduledTime even with a valid token (#2029)',
+        () async {
+      planner.scheduleResult = true;
+      final clock = _AdvancingClock(DateTime(2026, 1, 10, 12));
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+        clock: clock,
+      );
+
+      final proposal = await tool.execute(
+        request(scheduledTime: DateTime(2026, 1, 11, 12)),
+      );
+      final token = proposal['confirmationToken'] as String;
+
+      final result = await tool.execute(
+        request(
+          scheduledTime: DateTime(2026, 1, 9, 12),
+          confirmationToken: token,
+        ),
+      );
+
+      expect(result['success'], isFalse);
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('rejects a date-only scheduledTime instead of booking midnight '
+        '(#2029)', () async {
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final result = await tool.execute({
+        'topicId': 't1',
+        'topicTitle': 'Algebra',
+        'subjectId': 's1',
+        // Far future so only the missing time-of-day can reject it.
+        'scheduledTime': '2030-12-16',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['requiresConfirmation'], isNot(isTrue));
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('accepts a scheduledTime inside the past grace window', () async {
+      final clock = _AdvancingClock(DateTime(2026, 1, 10, 12));
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+        clock: clock,
+      );
+
+      final result = await tool.execute(
+        request(
+          scheduledTime: clock.now().subtract(const Duration(seconds: 30)),
+        ),
+      );
+
+      expect(result['requiresConfirmation'], isTrue,
+          reason: 'a "now" proposal must survive execution latency');
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
     test('returns validation failure when scheduledTime is missing', () async {
       final tool = ScheduleLessonTool(
         plannerService: planner,
@@ -396,6 +588,82 @@ void main() {
 
       expect(result['success'], isFalse);
       expect(result['message'], isA<String>());
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('refuses an unknown topicId before proposing or scheduling',
+        () async {
+      planner.scheduleResult = true;
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final result = await tool.execute(request(topicId: 'ghost-topic'));
+
+      expect(result['success'], isFalse);
+      expect(result['message'], contains('Unknown topicId'));
+      expect(result['requiresConfirmation'], isNot(isTrue),
+          reason: 'a phantom topic must not even create a proposal');
+      expect(result['confirmationToken'], isNull);
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('refuses a subjectId that does not belong to the topic', () async {
+      planner.scheduleResult = true;
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final result = await tool.execute(request(subjectId: 'wrong-subject'));
+
+      expect(result['success'], isFalse);
+      expect(result['message'], contains('does not match topic'));
+      expect(result['requiresConfirmation'], isNot(isTrue));
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('refuses to propose when the topic read fails', () async {
+      planner = FakePlannerService.withTopics(
+        topicRepository: _FailingTopicRepository(),
+      );
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final result = await tool.execute(request());
+
+      expect(result['success'], isFalse);
+      expect(result['message'], contains('Could not verify topic'));
+      expect(result['requiresConfirmation'], isNot(isTrue));
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('an unknown topic never books even with a valid token', () async {
+      planner.scheduleResult = true;
+      final tool = ScheduleLessonTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+      final scheduledTime = DateTime.now();
+
+      final proposal = await tool.execute(
+        request(scheduledTime: scheduledTime),
+      );
+      final token = proposal['confirmationToken'] as String;
+
+      // The topic disappears between proposal and confirmation: the token
+      // matches, but the booking must still be refused.
+      topics.removeTopic('t1');
+
+      final result = await tool.execute(
+        request(scheduledTime: scheduledTime, confirmationToken: token),
+      );
+
+      expect(result['success'], isFalse);
+      expect(result['message'], contains('Unknown topicId'));
       expect(planner.scheduleLessonCallCount, 0);
     });
   });

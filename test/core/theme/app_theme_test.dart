@@ -37,6 +37,22 @@ void main() {
     }
   });
 
+  test('disabled segments never keep the selected fill', () {
+    for (final theme in [AppTheme.lightTheme(), AppTheme.darkTheme()]) {
+      final segments = theme.segmentedButtonTheme.style!;
+      expect(
+        segments.backgroundColor!
+            .resolve({WidgetState.selected, WidgetState.disabled}),
+        isNull,
+        reason: 'a disabled selected segment must not keep the primary fill',
+      );
+      expect(
+        segments.backgroundColor!.resolve({WidgetState.selected}),
+        theme.colorScheme.primary,
+      );
+    }
+  });
+
   test('text buttons match the other action targets', () {
     for (final large in [false, true]) {
       final theme = AppTheme.lightTheme(largeTouchTargets: large);
@@ -720,6 +736,26 @@ void main() {
     }
   });
 
+  test('slider inactive tracks have at least 3:1 contrast against the surface in all four theme variants', () {
+    for (final (name, theme) in [
+      ('light', AppTheme.lightTheme()),
+      ('dark', AppTheme.darkTheme()),
+      ('high-contrast light', AppTheme.highContrastLightTheme()),
+      ('high-contrast dark', AppTheme.highContrastDarkTheme()),
+    ]) {
+      final track = theme.sliderTheme.inactiveTrackColor!;
+      final surface = theme.colorScheme.surface;
+      final levels = [track.computeLuminance(), surface.computeLuminance()]
+        ..sort();
+
+      expect(
+        (levels.last + .05) / (levels.first + .05),
+        greaterThanOrEqualTo(3),
+        reason: '$name: inactiveTrackColor $track vs surface $surface',
+      );
+    }
+  });
+
   group('AppTheme edge cases', () {
     test('calling lightTheme multiple times returns consistent result', () {
       final theme1 = AppTheme.lightTheme();
@@ -818,6 +854,40 @@ void main() {
         AppTheme.lightTheme(largeTouchTargets: false),
         isNot(AppTheme.lightTheme(largeTouchTargets: true)),
       );
+    });
+  });
+
+  group('chipTheme label colors', () {
+    test('resolves state-aware foreground colors in every theme', () {
+      for (final theme in [
+        AppTheme.lightTheme(),
+        AppTheme.darkTheme(),
+        AppTheme.highContrastLightTheme(),
+        AppTheme.highContrastDarkTheme(),
+      ]) {
+        final labelColor = theme.chipTheme.labelStyle?.color;
+        expect(labelColor, isNotNull);
+        expect(labelColor, isA<WidgetStateColor>());
+
+        expect(
+          WidgetStateProperty.resolveAs<Color?>(labelColor, {}),
+          theme.colorScheme.onSurfaceVariant,
+        );
+        expect(
+          WidgetStateProperty.resolveAs<Color?>(
+            labelColor,
+            {WidgetState.selected},
+          ),
+          theme.colorScheme.onSecondaryContainer,
+        );
+        expect(
+          WidgetStateProperty.resolveAs<Color?>(
+            labelColor,
+            {WidgetState.disabled},
+          ),
+          theme.colorScheme.onSurface,
+        );
+      }
     });
   });
 }

@@ -47,29 +47,44 @@ class SettingsService {
     }
   }
 
-  static int getScheduleDurationMinutes() {
-    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return defaultSessionDurationMinutes;
+  /// The student's configured Session Duration, read from the persisted
+  /// settings record (`SettingsBox.sessionDurationMinutes`) so mentor
+  /// scheduling and tutor sessions honour the same setting as the focus
+  /// timer. The two getters below used to read top-level
+  /// `defaultScheduleDuration` / `defaultTeachingDuration` Hive keys that no
+  /// production code ever wrote, so the setting never reached them (#1287).
+  ///
+  /// Returns [fallback] when the settings box is closed, the value is absent,
+  /// or the stored value is unreadable/out of range.
+  static int _readSessionDurationMinutes(int fallback) {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return fallback;
     try {
       final box = Hive.box(HiveBoxNames.settings);
-      final stored = box.get('defaultScheduleDuration', defaultValue: defaultSessionDurationMinutes) as int;
-      return stored > 0 && stored <= 480 ? stored : defaultSessionDurationMinutes;
+      final stored = box.get('settings');
+      int? minutes;
+      if (stored is Map) {
+        minutes = (stored['sessionDurationMinutes'] as num?)?.toInt();
+      }
+      // Boxes written before the settings record existed keep the value at
+      // the top level until SettingsRepository.getSettings() migrates it.
+      minutes ??= (box.get('sessionDurationMinutes') as num?)?.toInt();
+      if (minutes == null) return fallback;
+      if (minutes > 0 && minutes <= 480) return minutes;
+      _logger.w(
+        'sessionDurationMinutes out of range ($minutes), defaulting to $fallback',
+      );
+      return fallback;
     } catch (e) {
-      _logger.w('getScheduleDurationMinutes failed, defaulting to $defaultSessionDurationMinutes', e);
-      return defaultSessionDurationMinutes;
+      _logger.w('Failed to read sessionDurationMinutes, defaulting to $fallback', e);
+      return fallback;
     }
   }
 
-  static int getTeachingDurationMinutes() {
-    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return 45;
-    try {
-      final box = Hive.box(HiveBoxNames.settings);
-      final stored = box.get('defaultTeachingDuration', defaultValue: 45) as int;
-      return stored > 0 && stored <= 480 ? stored : 45;
-    } catch (e) {
-      _logger.w('getTeachingDurationMinutes failed, defaulting to 45', e);
-      return 45;
-    }
-  }
+  static int getScheduleDurationMinutes() =>
+      _readSessionDurationMinutes(defaultSessionDurationMinutes);
+
+  static int getTeachingDurationMinutes() =>
+      _readSessionDurationMinutes(defaultSessionDurationMinutes);
 
   /// Wellbeing reminder keys stored in the settings box as a JSON-encoded list.
   /// Each entry is a map with `reminderType` (bedtime|break|pacing), `time`
