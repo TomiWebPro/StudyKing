@@ -79,12 +79,10 @@ class QuestionEvaluation extends HiveObject {
     required String questionId,
     String? markscheme,
     String? correctAnswer,
-    List<String>? options,
     String? explanation,
   }) => QuestionEvaluation(
     questionId: questionId,
     correctAnswer: markscheme ?? correctAnswer ?? '',
-    acceptableAnswers: options ?? [],
     evaluationType: EvaluationType.exactMatch,
     explanation: explanation,
   );
@@ -134,36 +132,20 @@ class QuestionEvaluation extends HiveObject {
     );
   }
 
+  /// Matches the answer against the correct answer and the explicit
+  /// acceptable alternatives only. Free-text, step-based and file/audio
+  /// answers are graded by the LLM evaluator with manual review, never by
+  /// substring/keyword heuristics here.
   bool isMatch(String userAnswer) {
-    final normalizedAnswer = userAnswer.normalized;
-    final normalizedCorrect = correctAnswer.normalized;
-
-    if (AnswerComparator.areEquivalent(userAnswer, correctAnswer)) return true;
-
-    for (final acceptable in acceptableAnswers) {
-      if (AnswerComparator.areEquivalent(userAnswer, acceptable)) return true;
+    if (AnswerComparator.areEquivalent(userAnswer, correctAnswer)) {
+      return true;
     }
-
-    if (evaluationType == EvaluationType.fuzzyMatch && normalizedAnswer.isNotEmpty) {
-      final answerWords = normalizedAnswer.split(' ');
-      final correctWords = normalizedCorrect.split(' ');
-      if (answerWords.length >= correctWords.length * 0.8) {
-        final matchingRatio = answerWords.where((word) => correctWords.contains(word)).length / correctWords.length;
-        return matchingRatio > 0.7;
+    for (final acceptable in acceptableAnswers) {
+      if (acceptable.normalized.isEmpty) continue;
+      if (AnswerComparator.areEquivalent(userAnswer, acceptable)) {
+        return true;
       }
     }
-
-    if (evaluationType == EvaluationType.partialMatch && normalizedAnswer.isNotEmpty && normalizedCorrect.isNotEmpty) {
-      final answerWords = normalizedAnswer.split(RegExp(r'\s+')).toSet();
-      final correctWords = normalizedCorrect.split(RegExp(r'\s+')).where((word) => word.isNotEmpty);
-      if (correctWords.isNotEmpty && correctWords.every(answerWords.contains)) return true;
-    }
-
-    if (evaluationType == EvaluationType.stepBased && steps != null && steps!.isNotEmpty) {
-      final answerLower = userAnswer.normalized;
-      return steps!.every((step) => answerLower.contains(step.requiredAnswer.normalized));
-    }
-
     return false;
   }
 }

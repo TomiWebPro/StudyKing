@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -48,10 +49,14 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
 
   ConversationMemory _getMemory() {
     if (_memory != null) return _memory!;
-    final llm = _getLlmService();
     _memory = ConversationMemory(
       sessionId: 'quickguide',
-      summarizer: (messages) => _summarizeMessages(messages, llm),
+      // Resolve the service at summarization time, not when the memory is
+      // first created: llmServiceProvider rebuilds when the API key, base
+      // URL, provider or model changes, and the chat stream already picks
+      // up the new instance. Capturing the first one here would keep
+      // history compression on a stale configuration forever (#2382).
+      summarizer: (messages) => _summarizeMessages(messages, _getLlmService()),
     );
     return _memory!;
   }
@@ -216,7 +221,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
         },
         onError: (Object e, StackTrace stackTrace) {
           _logger.w('QuickGuide error', e);
-          buffer.write(_fallbackResponse(text, l10n));
+          _appendStreamError(buffer, text, l10n);
           if (!completer.isCompleted) completer.complete();
         },
         onDone: () {
@@ -227,7 +232,7 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       await completer.future;
     } catch (e) {
       _logger.w('QuickGuide error', e);
-      buffer.write(_fallbackResponse(text, l10n));
+      _appendStreamError(buffer, text, l10n);
     } finally {
       _streamSubscription = null;
       _streamCompleter = null;
@@ -258,6 +263,18 @@ class _QuickGuideScreenState extends ConsumerState<QuickGuideScreen> {
       await _getMemory().addAssistantMessage(buffer.toString());
     }
     _scrollToBottom();
+  }
+
+  /// Appends the failure outcome for a stream that already produced
+  /// [buffer]: keep the partial answer instead of silently concatenating the
+  /// canned fallback onto it; only use the fallback when nothing arrived
+  /// (#2528).
+  void _appendStreamError(StringBuffer buffer, String text, AppLocalizations l10n) {
+    if (buffer.isEmpty) {
+      buffer.write(_fallbackResponse(text, l10n));
+    } else {
+      buffer.write('\n\n${l10n.responseInterrupted}');
+    }
   }
 
   String _fallbackResponse(String text, AppLocalizations l10n) {

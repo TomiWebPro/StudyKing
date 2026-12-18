@@ -1,6 +1,5 @@
 
 import 'package:studyking/core/utils/answer_comparator.dart';
-import 'package:studyking/core/utils/string_extensions.dart';
 
 class CurriculumSeedEntry {
   final String curriculumName;
@@ -620,87 +619,21 @@ const curriculumSeedData = <CurriculumSeedEntry>[
   ),
 ];
 
+/// Exact lookup: returns the seed entry whose [curriculumName] equals
+/// [curriculumName] after normalization, or `null` when none matches.
+///
+/// Deliberately exact (#1694, architect marker
+/// `keyword-intent-curriculum-match`): free text must never be
+/// keyword-scored into a curriculum guess (AGENTS.md: no regex/keyword
+/// matching for user intent). "Math AA" does not select a curriculum
+/// here; on no match (or an ambiguous one) the caller falls back to
+/// placeholder topics and the student picks a curriculum explicitly.
 CurriculumSeedEntry? findSeedEntry(String curriculumName) {
-  for (final entry in curriculumSeedData) {
-    if (AnswerComparator.areEquivalent(entry.curriculumName, curriculumName)) {
-      return entry;
-    }
-  }
-  return null;
-}
-
-/// Fuzzy lookup: returns the seed entry whose [curriculumName] best
-/// matches [keyword] (case-insensitive, trimmed).
-///
-/// Entries are scored by how many keyword tokens they contain, so a
-/// more specific name such as "A Level Chemistry" resolves to
-/// "A-Level Chemistry" instead of the earlier-declared "IB Chemistry"
-/// merely because both contain "chemistry". Ties prefer an entry whose
-/// normalized name starts with the normalized keyword, then the entry
-/// with the shortest extra length. Qualifier tokens (`ib`, `ap`, `hl`,
-/// `sl`) are meaningful, but at least one substantive (>= 3 chars)
-/// token must match so a qualifier alone cannot select a curriculum.
-///
-/// This lets an empty-start student type "Chemistry" or "biology" and
-/// receive a real curriculum (e.g. "IB Chemistry", "A-Level Biology")
-/// instead of placeholder topics.  Returns `null` when no seed
-/// curriculum is a match.
-CurriculumSeedEntry? findSeedEntryByKeyword(String keyword) {
-  final normalized = keyword.normalized;
-  if (normalized.isEmpty) return null;
-
-  const qualifiers = {'ib', 'ap', 'hl', 'sl'};
-  List<String> tokenize(String value) => value
-      .normalized
-      .split(RegExp(r'[^a-z0-9]+'))
-      .where((token) => token.isNotEmpty)
+  final matches = curriculumSeedData
+      .where(
+        (entry) =>
+            AnswerComparator.areEquivalent(entry.curriculumName, curriculumName),
+      )
       .toList();
-
-  final tokens = tokenize(normalized);
-  final meaningful = tokens
-      .where((token) => token.length >= 3 || qualifiers.contains(token))
-      .toList();
-  if (meaningful.isEmpty) return null;
-  final keywordJoined = tokens.join(' ');
-
-  CurriculumSeedEntry? best;
-  var bestScore = 0;
-  var bestStartsWith = false;
-  var bestExtraLength = 0;
-
-  for (final entry in curriculumSeedData) {
-    final entryNormalized = entry.curriculumName.normalized;
-    final entryTokens = tokenize(entryNormalized).toSet();
-
-    var score = 0;
-    var substantiveScore = 0;
-    for (final token in meaningful) {
-      final matched = qualifiers.contains(token)
-          ? entryTokens.contains(token)
-          : entryNormalized.contains(token);
-      if (matched) {
-        score++;
-        if (token.length >= 3) substantiveScore++;
-      }
-    }
-    if (score == 0 || substantiveScore == 0) continue;
-
-    final entryJoined = tokenize(entryNormalized).join(' ');
-    final startsWith = entryJoined.startsWith(keywordJoined);
-    final extraLength = (entryNormalized.length - normalized.length).abs();
-
-    final isBetter = score > bestScore ||
-        (score == bestScore && startsWith && !bestStartsWith) ||
-        (score == bestScore &&
-            startsWith == bestStartsWith &&
-            best != null &&
-            extraLength < bestExtraLength);
-    if (best == null || isBetter) {
-      best = entry;
-      bestScore = score;
-      bestStartsWith = startsWith;
-      bestExtraLength = extraLength;
-    }
-  }
-  return best;
+  return matches.length == 1 ? matches.single : null;
 }

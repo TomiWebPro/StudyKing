@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -629,7 +630,7 @@ void main() {
       expect(find.byIcon(Icons.close), findsOneWidget);
 
       // Restart within the review window: the pending submit must be
-      // dropped and the live transcription kept.
+      // dropped and the live transcription kept (#2795).
       await tester.tap(find.byIcon(Icons.mic_none));
       await tester.pump();
 
@@ -640,6 +641,14 @@ void main() {
       await tester.pump();
 
       expect(submitted, isEmpty);
+
+      // The next take still submits its own transcription exactly once.
+      await tester.tap(find.byType(IconButton));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+
+      expect(submitted, ['Hello world']);
     });
 
     testWidgets('permission denied shows dialog and retry re-requests permission', (tester) async {

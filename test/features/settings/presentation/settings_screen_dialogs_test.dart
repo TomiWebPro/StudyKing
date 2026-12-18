@@ -49,6 +49,37 @@ void main() {
       expect(find.text('System'), findsWidgets);
     });
 
+    testWidgets('theme options stay reachable on a short viewport at 2x text', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpWithSettings(tester, initialSettings: SettingsBox(themeMode: 0));
+
+      // A short landscape phone: the sheet is capped at 9/16 of the viewport,
+      // so the options must scroll instead of overflowing (#2712).
+      tester.view.physicalSize = const Size(800, 360);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pump();
+
+      await scrollToWidget(tester, find.text('Theme'));
+      await tester.tap(find.text('Theme'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+
+      final sheetScrollable = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(Scrollable),
+      );
+      for (final label in ['Light', 'Dark', 'System']) {
+        await tester.scrollUntilVisible(
+          find.text(label).last,
+          50,
+          scrollable: sheetScrollable,
+        );
+        expect(find.text(label).last.hitTestable(), findsOneWidget);
+      }
+    });
+
     testWidgets('tapping font size tile opens font size dialog', (tester) async {
       await pumpWithSettings(tester, initialSettings: SettingsBox(fontSize: 16.0));
 

@@ -132,6 +132,7 @@ class _IntegrationFakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     yield 'This is an integration test response about ${message.split(" ").last}.';
   }
