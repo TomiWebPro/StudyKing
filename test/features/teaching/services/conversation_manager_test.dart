@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:studyking/core/data/extraction/ocr_extractor.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/vision_interpretation_service.dart';
 import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
@@ -58,20 +61,14 @@ class FakeLlmService extends LlmService {
   /// token attribution (Vision Next-Term §0: students must see where tokens go).
   String? lastFeature;
 
-  /// Captures the last image payload passed to chatStreamWithImage, for
-  /// asserting vision turns send pixels as an image content part instead of
-  /// interpolating base64 into the prompt text.
-  String? lastImageDataUrl;
-
-  /// Captures the text message passed alongside the image, for asserting it
-  /// carries no base64 payload.
-  String? lastImageMessage;
-
   /// Captures the `message` and rendered history of the last chatStream
   /// call (#861), so tests can assert the current student message reaches
   /// the LLM exactly once across `message + history`.
   String? lastStreamMessage;
   List<Map<String, String>>? lastStreamHistory;
+
+  /// Captures the multimodal image passed to chatStream (#2427).
+  String? lastImageDataUrl;
 
   @override
   Future<Result<String>> chat({
@@ -106,10 +103,12 @@ class FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     lastSystemPrompt = systemPrompt;
     lastFeature = feature;
     lastStreamMessage = message;
+    lastImageDataUrl = imageDataUrl;
     // Render the request the way LlmService._buildMessages does: memory
     // history (materialised now, before the assistant reply is added) or
     // the explicit history list, followed by `message` appended after.
@@ -130,34 +129,6 @@ class FakeLlmService extends LlmService {
     // Simulate onTokenUsage invoked from _recordCompletion after the
     // streaming response completes.
     onTokenUsage?.call(mockInputTokens, mockOutputTokens, modelId);
-  }
-
-  @override
-  Stream<String> chatStreamWithImage({
-    required String message,
-    required String modelId,
-    required String imageDataUrl,
-    String? systemPrompt,
-    String localeName = 'en',
-    ConversationMemory? memory,
-    List<Map<String, String>>? history,
-    String feature = 'general',
-    String? taskType,
-    String? sessionId,
-  }) {
-    lastImageDataUrl = imageDataUrl;
-    lastImageMessage = message;
-    return chatStream(
-      message: message,
-      modelId: modelId,
-      systemPrompt: systemPrompt,
-      localeName: localeName,
-      memory: memory,
-      history: history,
-      feature: feature,
-      taskType: taskType,
-      sessionId: sessionId,
-    );
   }
 }
 
@@ -204,6 +175,7 @@ class ControllableStreamLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) =>
       controller.stream;
 }
@@ -331,6 +303,7 @@ class _ToolCallFakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     messageCalls.add(message);
     historyCalls.add(List<Map<String, String>>.from(history ?? []));
@@ -344,6 +317,36 @@ class _ToolCallFakeLlmService extends LlmService {
     // Simulate onTokenUsage invoked from _recordCompletion after streaming.
     onTokenUsage?.call(mockInputTokens, mockOutputTokens, modelId);
   }
+}
+
+/// Hand-written fake [OcrExtractor] returning scripted text, so image-answer
+/// grading can be exercised without on-device OCR or network access.
+class _FakeOcrExtractor extends OcrExtractor {
+  final Future<OcrExtractionResult> Function(String rawContent, String? sourceUrl)
+      _onExtract;
+
+  _FakeOcrExtractor(this._onExtract)
+      : super(modelId: 'fake-model', localeName: 'en');
+
+  @override
+  Future<OcrExtractionResult> extractText({
+    required String rawContent,
+    required String? sourceUrl,
+  }) =>
+      _onExtract(rawContent, sourceUrl);
+}
+
+/// Wraps a fake OCR extractor into a real [VisionInterpretationService] that
+/// recognizes [text] from any image.
+VisionInterpretationService fakeVisionService(String text) {
+  return VisionInterpretationService(
+    ocrExtractor: _FakeOcrExtractor(
+      (_, __) async => OcrExtractionResult(
+        text: text,
+        extractionMethod: 'ocr_llm',
+      ),
+    ),
+  );
 }
 
 class FixedClock extends Clock {
@@ -1612,55 +1615,111 @@ void main() {
         );
       });
 
-      test('sends pixels as an image part, not base64 in the prompt text', () async {
-        // Regression test: processImage used to interpolate the data URL into
-        // the prompt text, so the model received a wall of base64 instead of
-        // the student's work. The pixels must travel as an image content
-        // part while the text stays a short prompt.
-        final chunks = await manager.processImage('fakeBase64Data').toList();
+      test('sends the image as image data, not embedded in the prompt text',
+          () async {
+        await manager.processImage('fakeBase64Data').toList();
 
-        // Tutor feedback still streams to the UI and is persisted.
-        expect(chunks.join(), contains('Mock tutor response'));
-        expect(manager.messages.length, equals(2));
-        expect(manager.messages[1].content, contains('Mock tutor response'));
-
-        expect(llmService.lastImageDataUrl,
-            equals('data:image/jpeg;base64,fakeBase64Data'));
-        expect(llmService.lastImageMessage, isNotNull);
-        expect(llmService.lastImageMessage, isNot(contains('data:image')));
-        expect(llmService.lastImageMessage, isNot(contains('fakeBase64Data')));
+        expect(
+          llmService.lastImageDataUrl,
+          'data:image/jpeg;base64,fakeBase64Data',
+          reason: 'the pixel payload must travel as a multimodal part (#2427)',
+        );
+        expect(
+          llmService.lastStreamMessage,
+          isNot(contains('fakeBase64Data')),
+          reason: 'the text prompt must not carry the raw base64 blob',
+        );
       });
 
-      test('routes the image through the agent loop when one is wired', () async {
-        // With an AgentLoop present, processImage must still deliver the
-        // pixels as an image content part on the opening turn (not as text),
-        // while plain text turns keep using the text-only stream.
-        final loop = AgentLoop(
-          llmService: llmService,
-          modelId: 'test-model',
-          toolRegistry: ToolRegistry(),
-        );
+      test('declares png for a PNG drawing payload (#3311)', () async {
+        // The drawing canvas encodes PNG (drawing_capture.dart); the declared
+        // media type must follow the bytes instead of hardcoding JPEG.
+        final png = base64Encode(const [
+          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, //
+          0x00, 0x00, 0x00, 0x0D,
+        ]);
+
+        await manager.processImage(png).toList();
+
+        expect(llmService.lastImageDataUrl, 'data:image/png;base64,$png');
+      });
+
+      test('declares jpeg for a JPEG photo payload (#3311)', () async {
+        final jpeg = base64Encode(const [
+          0xFF, 0xD8, 0xFF, 0xE0, //
+          0x00, 0x10, 0x4A, 0x46,
+        ]);
+
+        await manager.processImage(jpeg).toList();
+
+        expect(llmService.lastImageDataUrl, 'data:image/jpeg;base64,$jpeg');
+      });
+
+      test('an explicit media type wins over sniffing (#3311)', () async {
+        final png = base64Encode(const [
+          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, //
+        ]);
+
+        await manager.processImage(png, mediaType: 'image/png').toList();
+
+        expect(llmService.lastImageDataUrl, 'data:image/png;base64,$png');
+      });
+
+      test(
+          'records an evaluated exercise when an image answers a pending '
+          'exercise (#2099)', () async {
         final imageManager = ConversationManager(
           llmService: llmService,
           modelId: 'test-model',
-          sessionId: 'image-agent-session',
+          sessionId: 'image-exercise-session',
           studentId: 'student-123',
-          topicTitle: 'Fractions',
+          topicTitle: 'Algebra Basics',
           subjectId: 'math',
-          topicId: 't1',
+          topicId: 'topic-1',
           exerciseEvaluator: exerciseEvaluator,
           localeName: 'en',
-          agentLoop: loop,
+          visionInterpretationService: fakeVisionService('x = 5'),
         );
         await imageManager.initialize();
-        expect(imageManager.usesAgentLoop, isTrue);
+        imageManager.phase = ConversationPhase.exercise;
 
-        final chunks = await imageManager.processImage('fakeBase64Data').toList();
+        // Valid base64 image payload.
+        await imageManager.processImage('ZmFrZQ==').toList();
 
-        expect(chunks.join(), contains('Mock tutor response'));
-        expect(llmService.lastImageDataUrl,
-            equals('data:image/jpeg;base64,fakeBase64Data'));
-        expect(llmService.lastImageMessage, isNot(contains('data:image')));
+        expect(imageManager.evaluatedExercises, hasLength(1));
+        final exercise = imageManager.evaluatedExercises.single;
+        // The OCR text is what gets graded, not the raw image payload.
+        expect(exercise.studentAnswer, equals('x = 5'));
+        expect(exercise.evaluable, isTrue);
+        expect(imageManager.lastEvaluationResult, isNotNull);
+        expect(imageManager.phase, equals(ConversationPhase.feedback));
+      });
+
+      test(
+          'records an unreadable image answer as unevaluable instead of '
+          'fabricating a grade', () async {
+        final imageManager = ConversationManager(
+          llmService: llmService,
+          modelId: 'test-model',
+          sessionId: 'image-exercise-session',
+          studentId: 'student-123',
+          topicTitle: 'Algebra Basics',
+          subjectId: 'math',
+          topicId: 'topic-1',
+          exerciseEvaluator: exerciseEvaluator,
+          localeName: 'en',
+          // Empty OCR text: the vision service reports "no text recognized".
+          visionInterpretationService: fakeVisionService(''),
+        );
+        await imageManager.initialize();
+        imageManager.phase = ConversationPhase.exercise;
+
+        await imageManager.processImage('ZmFrZQ==').toList();
+
+        expect(imageManager.evaluatedExercises, hasLength(1));
+        final exercise = imageManager.evaluatedExercises.single;
+        expect(exercise.evaluable, isFalse);
+        expect(exercise.result.score, equals(0.5));
       });
     });
 
@@ -1973,6 +2032,220 @@ void main() {
         expect(manager.phase, equals(ConversationPhase.exercise));
         expect(manager.capturedExerciseQuestion,
             equals('Solve: what is 5 + 5?'));
+      });
+    });
+
+    group('aborted exercise request (#1446)', () {
+      setUp(() async {
+        await manager.initialize();
+      });
+
+      test('a stopped exercise request restores the pre-request phase',
+          () async {
+        llmService.streamChunks = ['Solve: what is 2 + 2?', ' More text.'];
+
+        final done = Completer<void>();
+        final subscription = manager.sendMessage('give me an exercise').listen(
+          (_) => manager.requestStop(),
+          onDone: done.complete,
+        );
+        await done.future.timeout(const Duration(seconds: 2));
+        await subscription.cancel();
+
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(manager.capturedExerciseQuestion, equals(''));
+      });
+
+      test('a stopped exercise request is not graded as the next answer',
+          () async {
+        llmService.streamChunks = ['Solve: what is 2 + 2?'];
+
+        final done = Completer<void>();
+        final subscription = manager.sendMessage('give me an exercise').listen(
+          (_) => manager.requestStop(),
+          onDone: done.complete,
+        );
+        await done.future.timeout(const Duration(seconds: 2));
+        await subscription.cancel();
+
+        await manager.sendMessage('Tell me about fractions').toList();
+
+        expect(manager.exerciseCount, equals(0));
+        expect(manager.evaluatedExercises, isEmpty);
+        expect(exerciseEvaluator.recordedQuestions, isEmpty);
+      });
+
+      test('a failed exercise request restores the pre-request phase',
+          () async {
+        llmService.shouldThrowStream = true;
+
+        await expectLater(
+          manager.sendMessage('give me an exercise').toList(),
+          throwsA(isA<Exception>()),
+        );
+
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(manager.capturedExerciseQuestion, equals(''));
+
+        llmService.shouldThrowStream = false;
+        await manager.sendMessage('Tell me about fractions').toList();
+
+        expect(manager.exerciseCount, equals(0));
+        expect(manager.evaluatedExercises, isEmpty);
+        expect(exerciseEvaluator.recordedQuestions, isEmpty);
+      });
+    });
+
+    group('tutor-posed exercise detection (#1447)', () {
+      setUp(() async {
+        await manager.initialize();
+      });
+
+      test('praise with an exercise keyword and a question mark does not pose an exercise',
+          () async {
+        llmService.streamResponse =
+            'Nice work on that practice question! Ready for another?';
+
+        await manager.sendMessage('Teach me fractions').toList();
+
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(manager.capturedExerciseQuestion, equals(''));
+        expect(manager.exerciseCount, equals(0));
+      });
+
+      test('a sentence posing an exercise is still detected', () async {
+        llmService.streamResponse = "Let's practice: what is 2 + 2?";
+
+        await manager.sendMessage('Teach me fractions').toList();
+
+        expect(manager.phase, equals(ConversationPhase.exercise));
+        expect(manager.capturedExerciseQuestion,
+            equals("Let's practice: what is 2 + 2?"));
+      });
+
+      test('an imperative sentence opener still poses an exercise', () async {
+        llmService.streamResponse =
+            'Here is one. Try this practice problem on fractions.';
+
+        await manager.sendMessage('Teach me fractions').toList();
+
+        expect(manager.phase, equals(ConversationPhase.exercise));
+      });
+
+      test('a pose marker inside a word does not count', () async {
+        llmService.streamResponse = 'I resolved it. Practice helps.';
+
+        await manager.sendMessage('Teach me fractions').toList();
+
+        expect(manager.phase, equals(ConversationPhase.teaching));
+        expect(manager.capturedExerciseQuestion, equals(''));
+      });
+    });
+
+    group('adaptive review pending exercise (#1451)', () {
+      setUp(() async {
+        await manager.initialize();
+      });
+
+      test('an answer to a pending exercise is evaluated during adaptive review',
+          () async {
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        await manager.sendMessage('give me an exercise').toList();
+        exerciseEvaluator.recordedQuestions.clear();
+
+        manager.phase = ConversationPhase.adaptiveReview;
+        await manager.sendMessage('correct').toList();
+
+        expect(exerciseEvaluator.recordedQuestions,
+            equals(['Solve: what is 2 + 2?']));
+        expect(manager.evaluatedExercises, hasLength(1));
+        expect(manager.lastEvaluationResult, isNotNull);
+      });
+
+      test('a correct answer in adaptive review transitions to teaching',
+          () async {
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        await manager.sendMessage('give me an exercise').toList();
+
+        manager.phase = ConversationPhase.adaptiveReview;
+        await manager.sendMessage('correct').toList();
+
+        expect(manager.phase, equals(ConversationPhase.teaching));
+      });
+
+      test('an incorrect answer in adaptive review goes to feedback',
+          () async {
+        llmService.streamResponse = 'Solve: what is 2 + 2?';
+        await manager.sendMessage('give me an exercise').toList();
+
+        manager.phase = ConversationPhase.adaptiveReview;
+        await manager.sendMessage('wrong').toList();
+
+        expect(manager.phase, equals(ConversationPhase.feedback));
+      });
+    });
+
+    group('adaptive review exchange budget (#1452)', () {
+      setUp(() async {
+        await manager.initialize();
+      });
+
+      test('re-entering adaptive review after an exercise override allows three exchanges',
+          () async {
+        await manager.sendMessage('Hello').toList();
+
+        // Two wrong answers reach adaptive review through the feedback branch.
+        manager.phase = ConversationPhase.exercise;
+        await manager.sendMessage('wrong').toList();
+        manager.phase = ConversationPhase.exercise;
+        await manager.sendMessage('wrong').toList();
+        await manager.sendMessage('ok').toList();
+        expect(manager.phase, equals(ConversationPhase.adaptiveReview));
+
+        // Leave the review through an explicit exercise request after one exchange.
+        await manager.sendMessage('I need practice').toList();
+        expect(manager.phase, equals(ConversationPhase.exercise));
+
+        // Build the incorrect streak again and re-enter the review.
+        await manager.sendMessage('wrong').toList();
+        await manager.sendMessage('wrong').toList();
+        await manager.sendMessage('ok').toList();
+        expect(manager.phase, equals(ConversationPhase.adaptiveReview));
+
+        // The fresh review block must allow exactly three exchanges.
+        await manager.sendMessage('tell me more').toList();
+        expect(manager.phase, equals(ConversationPhase.adaptiveReview));
+        await manager.sendMessage('tell me more').toList();
+        expect(manager.phase, equals(ConversationPhase.adaptiveReview));
+        await manager.sendMessage('tell me more').toList();
+        expect(manager.phase, equals(ConversationPhase.teaching));
+      });
+    });
+
+    group('confusion double-count (#1453)', () {
+      setUp(() async {
+        await manager.initialize();
+      });
+
+      test('a confused exercise answer counts as incorrect, not confused',
+          () async {
+        await manager.sendMessage('Hello').toList();
+        manager.phase = ConversationPhase.exercise;
+
+        await manager.sendMessage("wrong, I'm confused").toList();
+
+        expect(manager.consecutiveIncorrectCount, equals(1));
+        expect(manager.confusionSignalCount, equals(0));
+      });
+
+      test('a confusion phrase in a feedback turn still increments the confusion count',
+          () async {
+        await manager.sendMessage('Hello').toList();
+        manager.phase = ConversationPhase.feedback;
+
+        await manager.sendMessage("I'm confused").toList();
+
+        expect(manager.confusionSignalCount, equals(1));
       });
     });
   });

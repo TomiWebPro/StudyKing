@@ -10,6 +10,7 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   bool suggestFailure = false;
   bool regenerateCalled = false;
   double? lastAdjustmentFactor;
+  String? lastStudentId;
 
   _FakePlanAdherenceOrchestrator() : super();
 
@@ -17,6 +18,7 @@ class _FakePlanAdherenceOrchestrator extends PlanAdherenceOrchestrator {
   Future<Result<PersonalLearningPlan?>> suggestRegeneration({required String studentId, double? adjustmentFactor}) async {
     regenerateCalled = true;
     lastAdjustmentFactor = adjustmentFactor;
+    lastStudentId = studentId;
     if (suggestFailure) return Result.failure('suggest failed');
     return Result.success(null);
   }
@@ -67,6 +69,7 @@ class FakePlannerService extends PlannerService {
   FakePlannerService()
       : super(
           planOrchestrator: _FakePlanAdherenceOrchestrator(),
+          fixedStudentId: 'student-1',
         );
 
   @override
@@ -137,6 +140,46 @@ class FakePlannerService extends PlannerService {
     regenerateCalled = true;
     lastAdjustmentFactor = adjustmentFactor;
     return regenerateResult;
+  }
+
+  // createPlan execution (#2781): the UI-confirmed pending action reaches
+  // generatePlan exactly once.
+  int generatePlanCallCount = 0;
+  bool generatePlanShouldFail = false;
+  bool throwOnGeneratePlan = false;
+  bool generatePlanReturnsNull = false;
+  String? lastGenerateCourse;
+  int? lastGenerateDaysValue;
+  int? lastGenerateHoursValue;
+
+  @override
+  Future<Result<PersonalLearningPlan?>> generatePlan({
+    required String course,
+    required int daysValue,
+    required int hoursValue,
+    String? name,
+  }) async {
+    generatePlanCallCount++;
+    lastGenerateCourse = course;
+    lastGenerateDaysValue = daysValue;
+    lastGenerateHoursValue = hoursValue;
+    if (throwOnGeneratePlan) throw Exception('generate plan failed');
+    if (generatePlanShouldFail) return Result.failure('generate plan failure');
+    if (generatePlanReturnsNull) return Result.success(null);
+    return Result.success(PersonalLearningPlan(
+      studentId: 'student-1',
+      generatedAt: DateTime.now(),
+      dailyPlans: const [],
+      summary: PlanSummary(
+        totalQuestions: 0,
+        totalMinutes: 0,
+        newTopics: 0,
+        reviewTopics: 0,
+        estimatedCoverage: 0,
+        focusAreas: const [],
+      ),
+      recommendations: const [],
+    ));
   }
 }
 
@@ -684,6 +727,21 @@ void main() {
           expect(result.error, contains('suggest failed'));
         });
 
+        test('plan adjustment uses the planner student, not the action '
+            'payload student (#2044)', () async {
+          final action = createAction(
+            studentId: 'other-student',
+            actionType: 'planAdjustment',
+            payload: {'adjustmentFactor': 0.8},
+          );
+          final result = await executor.execute(action);
+          expect(result.isSuccess, isTrue);
+          final orch = plannerService.planOrchestrator as _FakePlanAdherenceOrchestrator;
+          expect(orch.lastStudentId, equals('student-1'),
+              reason: 'regeneration must be scoped to the current student, '
+                  'never to a foreign action payload');
+        });
+
         test('executes plan adjustment with zero factor', () async {
           final action = createAction(
             actionType: 'planAdjustment',
@@ -696,6 +754,124 @@ void main() {
           expect(orch.regenerateCalled, isTrue);
           expect(orch.lastAdjustmentFactor, 0.0);
         });
+      });
+
+      group('createPlan', () {
+        PendingActionModel createPlanAction({
+          Object? args,
+          bool includeArgs = true,
+          String expectedActivePlanId = '',
+        }) {
+          return createAction(
+            actionType: 'createPlan',
+            topicTitle: 'Mathematics',
+            payload: {
+              'tool': 'create_plan',
+              if (includeArgs)
+                'args': args ??
+                    {
+                      'course': 'Mathematics',
+                      'daysValue': 7,
+                      'hoursValue': 2,
+                      'replaceExisting': false,
+                    },
+              'expectedActivePlanId': expectedActivePlanId,
+              'activePlanAtProposal': expectedActivePlanId,
+            },
+          );
+        }
+
+        test('executes the confirmed proposal through generatePlan', () async {
+          final result = await executor.execute(createPlanAction());
+
+          expect(result.isSuccess, isTrue);
+          expect(result.data, isTrue);
+          expect(plannerService.generatePlanCallCount, equals(1));
+          expect(plannerService.lastGenerateCourse, equals('Mathematics'));
+          expect(plannerService.lastGenerateDaysValue, equals(7));
+          expect(plannerService.lastGenerateHoursValue, equals(2));
+        });
+
+        test('parses stringified numbers from the stored args', () async {
+          final result = await executor.execute(createPlanAction(args: {
+            'course': 'Mathematics',
+            'daysValue': '7',
+            'hoursValue': '3',
+          }));
+
+          expect(result.data, isTrue);
+          expect(plannerService.lastGenerateDaysValue, equals(7));
+          expect(plannerService.lastGenerateHoursValue, equals(3));
+        });
+
+        test('applies the default hours when the stored args omit it',
+            () async {
+          final result = await executor.execute(createPlanAction(args: {
+            'course': 'Mathematics',
+            'daysValue': 7,
+          }));
+
+          expect(result.data, isTrue);
+          expect(plannerService.lastGenerateHoursValue, equals(2));
+        });
+
+        test('returns success false when generatePlan yields no plan',
+            () async {
+          plannerService.generatePlanReturnsNull = true;
+          final result = await executor.execute(createPlanAction());
+
+          expect(result.isSuccess, isTrue);
+          expect(result.data, isFalse);
+          expect(plannerService.generatePlanCallCount, equals(1));
+        });
+
+        test('returns failure when generatePlan fails', () async {
+          plannerService.generatePlanShouldFail = true;
+          final result = await executor.execute(createPlanAction());
+
+          expect(result.isFailure, isTrue);
+          expect(result.error, contains('generate plan failure'));
+        });
+
+        test('returns failure when generatePlan throws', () async {
+          plannerService.throwOnGeneratePlan = true;
+          final result = await executor.execute(createPlanAction());
+
+          expect(result.isFailure, isTrue);
+        });
+
+        test('returns failure without generating when args are missing',
+            () async {
+          final result =
+              await executor.execute(createPlanAction(includeArgs: false));
+
+          expect(result.isFailure, isTrue);
+          expect(plannerService.generatePlanCallCount, equals(0));
+        });
+
+        test('returns failure without generating when args are not a map',
+            () async {
+          final result = await executor.execute(createPlanAction(args: 'nope'));
+
+          expect(result.isFailure, isTrue);
+          expect(plannerService.generatePlanCallCount, equals(0));
+        });
+
+        for (final invalid in <Map<String, dynamic>>[
+          {'course': '', 'daysValue': 7, 'hoursValue': 2},
+          {'course': 'Mathematics', 'daysValue': 0, 'hoursValue': 2},
+          {'course': 'Mathematics', 'daysValue': 366, 'hoursValue': 2},
+          {'course': 'Mathematics', 'daysValue': 7, 'hoursValue': 0},
+          {'course': 'Mathematics', 'daysValue': 7, 'hoursValue': 25},
+        ]) {
+          test('returns failure without generating for invalid args $invalid',
+              () async {
+            final result = await executor.execute(createPlanAction(args: invalid));
+
+            expect(result.isFailure, isTrue);
+            expect(plannerService.generatePlanCallCount, equals(0));
+          });
+        }
       });
     });
   });

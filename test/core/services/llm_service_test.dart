@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -389,7 +390,7 @@ void main() {
       });
     });
 
-    group('chatStreamWithImage', () {
+    group('chatStream with imageDataUrl', () {
       test('sends image_url part on OpenRouter without base64 in text',
           () async {
         Map<String, dynamic>? capturedBody;
@@ -414,7 +415,7 @@ void main() {
         final service = LlmService(config: config, httpClient: mockClient);
         const imageDataUrl = 'data:image/jpeg;base64,abcd1234';
         final chunks = await service
-            .chatStreamWithImage(
+            .chatStream(
               message: 'Analyze the work.',
               modelId: 'openrouter-model',
               imageDataUrl: imageDataUrl,
@@ -456,7 +457,7 @@ void main() {
         final service = LlmService(config: config, httpClient: mockClient);
         const imageDataUrl = 'data:image/jpeg;base64,abcd1234';
         final chunks = await service
-            .chatStreamWithImage(
+            .chatStream(
               message: 'Analyze the work.',
               modelId: 'llama-model',
               imageDataUrl: imageDataUrl,

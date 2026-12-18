@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
@@ -10,6 +11,7 @@ import 'package:studyking/features/teaching/data/repositories/conversation_repos
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_loop.dart';
+import 'package:studyking/core/services/vision_interpretation_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
 import 'package:studyking/core/constants/timeouts.dart';
 import 'package:studyking/core/utils/clock.dart';
@@ -36,6 +38,11 @@ class ConversationManager {
   final ConversationPromptSet _prompts;
   final Clock _clock;
   final VoiceService? _voiceService;
+
+  /// Optional OCR/vision service used to read the text out of an image answer
+  /// so a hand-drawn or photographed exercise response can be graded like a
+  /// typed one (#2099). Null disables image-answer grading.
+  final VisionInterpretationService? _visionInterpretationService;
 
   /// Optional AgentLoop that drives live tutoring turns through the
   /// think→act→observe tool-calling loop (Vision Next-Term §3.1). When present,
@@ -72,6 +79,28 @@ class ConversationManager {
   /// label as a continuity hint while the prompt's subject context drives the
   /// pivot.
   String get _effectiveTopicContext => topicTitle;
+
+  /// Subject id that mastery/attempt writes made after a mid-lesson syllabus
+  /// switch must be attributed to. Falls back to the lesson's original subject
+  /// when no switch happened. The persisted [TutorSession] keeps the original
+  /// lesson identity.
+  String get effectiveSubjectId => _switchedScopeId ?? subjectId;
+
+  /// Topic scope for mastery/attempt writes made after a switch. The switched
+  /// syllabus carries no topic selection, so the syllabus itself is the topic
+  /// scope: its mastery row stays separate from the topic the student left
+  /// instead of polluting it. Falls back to the lesson's original topic.
+  String get effectiveTopicId => _switchedScopeId ?? topicId;
+
+  /// Stable id of the switched syllabus focus, or null while the lesson still
+  /// runs on its original subject (or the switch cleared the focus).
+  String? get _switchedScopeId {
+    final id = _currentSyllabusId;
+    if (id != null && id.isNotEmpty) return id;
+    final title = _currentSyllabusTitle;
+    if (title != null && title.isNotEmpty) return title;
+    return null;
+  }
 
   /// The syllabus goals TutorService injected at lesson start (Vision Next-Term
   /// §3.1: the tutor must know which syllabi are available so the student can
@@ -215,6 +244,7 @@ class ConversationManager {
     Clock? clock,
     required this.localeName,
     VoiceService? voiceService,
+    VisionInterpretationService? visionInterpretationService,
     this.learningPreferences,
     AgentLoop? agentLoop,
   })  : _llmService = llmService,
@@ -224,6 +254,7 @@ class ConversationManager {
         _prompts = prompts ?? ConversationPromptSet(localeName: localeName),
         _clock = clock ?? SystemClock(),
         _voiceService = voiceService,
+        _visionInterpretationService = visionInterpretationService,
         _agentLoop = agentLoop,
         sessionStartTime = (clock ?? SystemClock()).now(),
         _availableSyllabi = availableSyllabi,
@@ -383,10 +414,20 @@ class ConversationManager {
     // that STARTED in the exercise phase is an exercise ANSWER, so keyword
     // detection must not run on its text afterwards.
     final beganInExercisePhase = phase == ConversationPhase.exercise;
+    // Phase this turn started from. Restored when a stopped/failed exercise
+    // REQUEST never captured its question (#1446), so the tutor does not stay
+    // in the exercise phase and grade the next chat message as an answer.
+    final phaseAtTurnStart = phase;
 
     { final memResult = await _memory.addUserMessage(content); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
 
+    // Whether this turn's student message was graded as an exercise answer
+    // (in the exercise phase or via a pending-question re-entry). A confusion
+    // phrase inside an answer must not double-count with its score (#1453).
+    var evaluatedAsAnswer = false;
+
     if (phase == ConversationPhase.exercise) {
+      evaluatedAsAnswer = true;
       final result = await _evaluateExerciseResponse(content);
       await _persistEvaluationResult(result);
     } else if (phase == ConversationPhase.feedback) {
@@ -412,6 +453,7 @@ class ConversationManager {
           'pending exercise question re-entry',
         );
         phase = ConversationPhase.exercise;
+        evaluatedAsAnswer = true;
         final result = await _evaluateExerciseResponse(content);
         await _persistEvaluationResult(result);
       } else {
@@ -419,6 +461,11 @@ class ConversationManager {
           _lastExerciseQuestion = '';
         }
         if (_consecutiveIncorrect >= 2) {
+          // #1452: a fresh adaptive-review block starts here. Resetting on
+          // entry (not only on the branch's exits) keeps the full exchange
+          // budget even when the previous block was left via an exercise
+          // request / posed-exercise override.
+          _adaptiveReviewExchanges = 0;
           _logTransition(phase, ConversationPhase.adaptiveReview, 'consecutive incorrect >= 2');
           phase = ConversationPhase.adaptiveReview;
         } else {
@@ -429,18 +476,34 @@ class ConversationManager {
     } else if (phase == ConversationPhase.adaptiveReview) {
       _adaptiveReviewExchanges++;
       final lower = content.normalized;
-      final continueKeywords = _getContinueKeywords();
-      if (continueKeywords.any((k) => lower.contains(k))) {
-        _logTransition(phase, ConversationPhase.teaching, 'student indicates understanding');
-        phase = ConversationPhase.teaching;
-        _adaptiveReviewExchanges = 0;
-      } else if (_adaptiveReviewExchanges >= 3) {
-        _logTransition(phase, ConversationPhase.teaching, 'max adaptive review exchanges reached');
-        phase = ConversationPhase.teaching;
-        _adaptiveReviewExchanges = 0;
+      final isUnderstandingSignal =
+          _getContinueKeywords().any((k) => lower.contains(k));
+      final isConfusionSignal =
+          _getConfusionKeywords().any((k) => lower.contains(k));
+      // #1451: a pending exercise question answered during adaptive review is
+      // graded exactly like in the feedback branch. Leaving [phase] at
+      // adaptiveReview while evaluating also makes the 'correct in adaptive
+      // review' success branch reachable instead of dead code.
+      if (_lastExerciseQuestion.isNotEmpty &&
+          !isUnderstandingSignal &&
+          !isConfusionSignal &&
+          !_isExerciseRequest(content)) {
+        evaluatedAsAnswer = true;
+        final result = await _evaluateExerciseResponse(content);
+        await _persistEvaluationResult(result);
+      } else {
+        if (isUnderstandingSignal) {
+          _logTransition(phase, ConversationPhase.teaching, 'student indicates understanding');
+          phase = ConversationPhase.teaching;
+          _adaptiveReviewExchanges = 0;
+        } else if (_adaptiveReviewExchanges >= 3) {
+          _logTransition(phase, ConversationPhase.teaching, 'max adaptive review exchanges reached');
+          phase = ConversationPhase.teaching;
+          _adaptiveReviewExchanges = 0;
+        }
+        _consecutiveIncorrect = 0;
+        _consecutiveConfusionSignals = 0;
       }
-      _consecutiveIncorrect = 0;
-      _consecutiveConfusionSignals = 0;
     }
 
     // Detect exercise requests BEFORE building the prompt so that:
@@ -459,7 +522,12 @@ class ConversationManager {
     if (!beganInExercisePhase) {
       _detectExerciseRequest(content);
     }
-    _updateConfusionSignal(content);
+    // #1453: a graded answer already drives the confusion directive through
+    // its score; counting a confusion phrase inside it as well would
+    // double-count the same turn.
+    if (!evaluatedAsAnswer) {
+      _updateConfusionSignal(content);
+    }
     final paceFeedback = _updatePaceFeedback(content);
 
     final buffer = StringBuffer();
@@ -515,6 +583,13 @@ class ConversationManager {
       }
       _cancelActiveTurn = null;
       _stopRequested = false;
+      // #1446: a failed exercise-request turn never captured its question, so
+      // return to the phase the turn started from instead of leaving the
+      // tutor in exercise phase to grade the next chat message.
+      if (_pendingExerciseQuestionCapture) {
+        _pendingExerciseQuestionCapture = false;
+        phase = phaseAtTurnStart;
+      }
       rethrow;
     } finally {
       _cancelActiveTurn = null;
@@ -536,7 +611,12 @@ class ConversationManager {
       // Do not treat an interrupted exercise-request turn as the generated
       // question, and do not speak the truncated reply. The partial text is
       // already persisted above so the student sees where the tutor stopped.
-      _pendingExerciseQuestionCapture = false;
+      // #1446: restore the pre-request phase as well, otherwise the next
+      // ordinary message is graded against an empty/stale question.
+      if (_pendingExerciseQuestionCapture) {
+        _pendingExerciseQuestionCapture = false;
+        phase = phaseAtTurnStart;
+      }
       _logger.d(
         'Tutor turn stopped by student after ${assistantContent.length} chars',
       );
@@ -574,7 +654,14 @@ class ConversationManager {
     }
   }
 
-  Stream<String> processImage(String base64Image) async* {
+  /// Submits a base64-encoded image for tutor analysis.
+  ///
+  /// [mediaType] declares the payload's MIME type when the caller knows it
+  /// (the drawing canvas always encodes PNG); when omitted it is sniffed
+  /// from the payload's magic bytes, so a PNG drawing is no longer declared
+  /// as JPEG and a picked photo keeps its real type. Unknown or undecodable
+  /// payloads keep the historical `image/jpeg` fallback.
+  Stream<String> processImage(String base64Image, {String? mediaType}) async* {
     _stopRequested = false;
     { final memResult = await _memory.addUserMessage('[Image submitted for analysis]'); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
 
@@ -583,12 +670,13 @@ class ConversationManager {
       phase = ConversationPhase.teaching;
     }
 
-    final imageDataUrl = 'data:image/jpeg;base64,$base64Image';
+    final mimeType = mediaType ?? _imageMediaTypeFromBase64(base64Image);
+    final imageData = 'data:$mimeType;base64,$base64Image';
     final l10n = lookupAppLocalizations(Locale(localeName));
-    // The pixels travel as an `image_url`/`images` content part (see
-    // _turnStream); the text prompt carries only a short reference so the
-    // base64 blob never inflates the prompt or reaches the model as text.
-    final message = l10n.tutorImageAnalysisUserPrompt('[image]');
+    // The image travels as a real multimodal content part (#2427); the text
+    // prompt must not embed the base64 payload. The localized template keeps
+    // its (now empty) placeholder so no l10n regeneration is needed.
+    final message = l10n.tutorImageAnalysisUserPrompt('').trim();
 
     final buffer = StringBuffer();
     // If the student dynamically switched syllabi mid-lesson, make the image
@@ -617,7 +705,7 @@ class ConversationManager {
         userMessage: message,
         systemPrompt: imageSystemPrompt,
         feature: 'teaching_image_analysis',
-        imageDataUrl: imageDataUrl,
+        imageDataUrl: imageData,
       ))) {
         buffer.write(chunk);
         if (buffer.length > 0) {
@@ -648,7 +736,66 @@ class ConversationManager {
       );
       return;
     }
+
+    // An image submitted while an exercise is pending IS the student's
+    // answer: route it through the same evaluation/recording path as a text
+    // answer so it reaches mastery/SM-2 instead of only producing tutor
+    // feedback (#2099).
+    if (phase == ConversationPhase.exercise ||
+        _lastExerciseQuestion.isNotEmpty) {
+      await _evaluateImageAnswer(base64Image);
+    }
+
     _speakResponse(assistantContent);
+  }
+
+  /// Evaluates an image answer submitted for the pending exercise.
+  ///
+  /// Recognizes the answer text with the injected vision service, then reuses
+  /// the text-answer evaluation path. When no text can be recognized the
+  /// attempt is still recorded, but as unevaluable with the neutral
+  /// placeholder: a fabricated wrong grade would poison mastery.
+  Future<void> _evaluateImageAnswer(String base64Image) async {
+    final recognizedText = await _recognizeImageAnswerText(base64Image);
+    if (recognizedText == null) {
+      final l10n = lookupAppLocalizations(Locale(localeName));
+      final placeholder = EvaluationResult(
+        score: 0.5,
+        explanation: l10n.couldNotEvaluateAnswer,
+      );
+      lastEvaluationResult = placeholder;
+      _recordEvaluatedExercise(
+        '[Image answer submitted]',
+        placeholder,
+        evaluable: false,
+      );
+      await _persistEvaluationResult(placeholder);
+      phase = ConversationPhase.feedback;
+      return;
+    }
+    final result = await _evaluateExerciseResponse(recognizedText);
+    await _persistEvaluationResult(result);
+  }
+
+  /// Reads the text of a submitted image answer via the injected vision
+  /// service, or returns null when OCR is unavailable or finds nothing.
+  Future<String?> _recognizeImageAnswerText(String base64Image) async {
+    final vision = _visionInterpretationService;
+    if (vision == null) return null;
+    try {
+      final recognized = await vision.interpretImage(base64Decode(base64Image));
+      if (recognized.isSuccess) {
+        final text = recognized.data!.trim();
+        if (text.isNotEmpty) return text;
+        _logger.w('The image answer contained no recognizable text');
+        return null;
+      }
+      _logger.w('Could not read the image answer: ${recognized.error}');
+      return null;
+    } catch (e) {
+      _logger.w('Failed to interpret the image answer', e);
+      return null;
+    }
   }
 
   /// Wraps [source] so [requestStop] can end the turn immediately, even when
@@ -711,12 +858,6 @@ class ConversationManager {
   ///
   /// When no agent is configured (e.g. no API key), this falls back to a direct
   /// chat stream so teaching degrades gracefully offline.
-  ///
-  /// When [imageDataUrl] is provided (a `data:<mime>;base64,…` or `http(s)`
-  /// URL), the turn is routed through the image-capable streaming path
-  /// ([AgentLoop.runStream] with the image, or [LlmService.chatStreamWithImage]
-  /// for the direct path) so the model receives the pixels as an
-  /// `image_url`/`images` content part instead of a base64 blob in the text.
   Stream<String> _turnStream({
     required String userMessage,
     required String systemPrompt,
@@ -731,7 +872,10 @@ class ConversationManager {
     // history snapshot or the LLM receives it twice on every turn.
     final history = _historyWithoutCurrentUserMessage(userMessage);
     final agentLoop = _agentLoop;
-    if (agentLoop != null) {
+    // The agent loop's tool-calling stream cannot carry image content parts,
+    // so an image turn goes straight to the multimodal LLM stream instead of
+    // silently degrading to text-only (#2427).
+    if (agentLoop != null && imageDataUrl == null) {
       return agentLoop.runStream(
         userMessage: userMessage,
         studentId: studentId,
@@ -739,18 +883,6 @@ class ConversationManager {
         feature: feature,
         history: history,
         onToolCall: _recordToolCallInMemory,
-        sessionId: sessionId,
-        imageDataUrl: imageDataUrl,
-      );
-    }
-    if (imageDataUrl != null && imageDataUrl.isNotEmpty) {
-      return _llmService.chatStreamWithImage(
-        message: userMessage,
-        modelId: _modelId,
-        imageDataUrl: imageDataUrl,
-        memory: _memory,
-        systemPrompt: systemPrompt,
-        feature: feature,
         sessionId: sessionId,
       );
     }
@@ -761,6 +893,7 @@ class ConversationManager {
       systemPrompt: systemPrompt,
       feature: feature,
       sessionId: sessionId,
+      imageDataUrl: imageDataUrl,
     );
   }
 
@@ -1031,13 +1164,16 @@ class ConversationManager {
     return _continueKeywordsByLocale[localeName] ?? _continueKeywordsByLocale['en']!;
   }
 
-  bool _isExerciseRequest(String content) {
-    final lower = content.normalized;
+  List<String> _getExerciseKeywords() {
     if (!_exerciseKeywordsByLocale.containsKey(localeName)) {
       _logger.w('No exercise keywords for locale $localeName, falling back to en');
     }
-    final exerciseKeywords = _exerciseKeywordsByLocale[localeName] ?? _exerciseKeywordsByLocale['en']!;
-    return exerciseKeywords.any((k) => lower.contains(k));
+    return _exerciseKeywordsByLocale[localeName] ?? _exerciseKeywordsByLocale['en']!;
+  }
+
+  bool _isExerciseRequest(String content) {
+    final lower = content.normalized;
+    return _getExerciseKeywords().any((k) => lower.contains(k));
   }
 
   void _detectExerciseRequest(String content) {
@@ -1048,31 +1184,47 @@ class ConversationManager {
     }
   }
 
-  /// Markers that turn an exercise keyword in the TUTOR's reply into a
-  /// posed exercise (#1007): a direct question (`?`) or an imperative
-  /// framing ("try …", "your turn: solve …"). Keyword alone is not
-  /// enough — teaching prose like "practice helps you learn" must not
-  /// grade the student's next message.
-  static const Map<String, List<String>> _exercisePoseMarkersByLocale = {
-    'en': ['?', 'try ', 'your turn', 'solve', 'calculate', 'compute'],
-    'es': ['?', 'tu turno', 'resuelve', 'calcula', 'intenta'],
+  /// Imperative sentence openers that turn an exercise keyword in the TUTOR's
+  /// reply into a posed exercise (#1007, #1447): "try …", "solve …",
+  /// "your turn …". Matched only at the START of a sentence on a word
+  /// boundary, so ordinary prose ("practice helps", "I resolved it") never
+  /// counts.
+  static const Map<String, List<String>> _exerciseImperativeMarkersByLocale = {
+    'en': ['try', 'solve', 'calculate', 'compute', 'your turn'],
+    'es': ['intenta', 'resuelve', 'calcula', 'tu turno'],
   };
 
+  /// One sentence, terminator included when present.
+  static final RegExp _sentencePattern = RegExp(r'[^.!?]+[.!?]?');
+
   /// Whether an assistant reply actually poses an exercise to the student
-  /// (#1007): it contains an exercise keyword for the lesson locale AND a
-  /// question/imperative pose marker. Detected on the assistant message
-  /// because the tutor prompt asks the model to run planned exercises
-  /// inline during teaching, so in a normal lesson the exercise is posed
-  /// while the phase is teaching/feedback and the student's next answer
-  /// would otherwise never be evaluated.
+  /// (#1007, #1447): a single sentence must contain an exercise keyword for
+  /// the lesson locale AND have a real pose shape — end with `?` or start
+  /// with an imperative marker. Keyword and marker in different sentences
+  /// ("Nice work on that practice question! Ready for another?") do not
+  /// count, and the marker is anchored so "resolved"/"unsolved" never match.
+  /// Detected on the assistant message because the tutor prompt asks the
+  /// model to run planned exercises inline during teaching, so in a normal
+  /// lesson the exercise is posed while the phase is teaching/feedback and
+  /// the student's next answer would otherwise never be evaluated.
   bool _assistantReplyPosesExercise(String assistantContent) {
     if (assistantContent.trim().isEmpty) return false;
-    if (!_isExerciseRequest(assistantContent)) return false;
-    final lower = assistantContent.normalized;
-    final markers =
-        _exercisePoseMarkersByLocale[localeName] ??
-            _exercisePoseMarkersByLocale['en']!;
-    return markers.any((m) => lower.contains(m));
+    final keywords = _getExerciseKeywords();
+    final imperatives =
+        _exerciseImperativeMarkersByLocale[localeName] ??
+            _exerciseImperativeMarkersByLocale['en']!;
+    final imperativePattern = RegExp(
+      '^(?:${imperatives.map(RegExp.escape).join('|')})\\b',
+    );
+    for (final match in _sentencePattern.allMatches(assistantContent)) {
+      final sentence = match.group(0)!.normalized;
+      if (sentence.isEmpty) continue;
+      if (!keywords.any((k) => sentence.contains(k))) continue;
+      if (sentence.endsWith('?') || imperativePattern.hasMatch(sentence)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   List<String> _getConfusionKeywords() {
@@ -1254,4 +1406,59 @@ class ConversationManager {
     if (result.isFailure) return null;
     return result.data;
   }
+}
+
+/// MIME type declared for a base64 image payload, derived from its magic
+/// bytes.
+///
+/// Only the signature prefix is decoded (a padded 24-character slice is
+/// always a whole number of base64 quanta), so sniffing a multi-MB drawing
+/// costs nothing. Falls back to `image/jpeg` - the type every image used to
+/// be declared as - when the payload is not decodable or not a recognized
+/// image format.
+String _imageMediaTypeFromBase64(String base64Image) {
+  final prefix =
+      base64Image.length >= 24 ? base64Image.substring(0, 24) : base64Image;
+  List<int> bytes;
+  try {
+    bytes = base64.decode(base64.normalize(prefix));
+  } catch (_) {
+    return 'image/jpeg';
+  }
+  bool startsWith(List<int> signature) {
+    if (bytes.length < signature.length) return false;
+    for (var i = 0; i < signature.length; i++) {
+      if (bytes[i] != signature[i]) return false;
+    }
+    return true;
+  }
+
+  if (startsWith(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])) {
+    return 'image/png';
+  }
+  if (startsWith(const [0xFF, 0xD8, 0xFF])) return 'image/jpeg';
+  if (startsWith(const [0x47, 0x49, 0x46, 0x38])) return 'image/gif';
+  if (startsWith(const [0x52, 0x49, 0x46, 0x46]) &&
+      bytes.length >= 12 &&
+      bytes[8] == 0x57 &&
+      bytes[9] == 0x45 &&
+      bytes[10] == 0x42 &&
+      bytes[11] == 0x50) {
+    return 'image/webp';
+  }
+  if (startsWith(const [0x42, 0x4D])) return 'image/bmp';
+  // HEIF/HEIC photos share the ISO-BMFF `ftyp` box; only the HEIF brands
+  // are images, so a video (e.g. `isom`) keeps the JPEG fallback.
+  if (bytes.length >= 12 &&
+      bytes[4] == 0x66 &&
+      bytes[5] == 0x74 &&
+      bytes[6] == 0x79 &&
+      bytes[7] == 0x70) {
+    final brand = String.fromCharCodes(bytes.sublist(8, 12));
+    if (const {'heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1'}
+        .contains(brand)) {
+      return 'image/heic';
+    }
+  }
+  return 'image/jpeg';
 }

@@ -21,6 +21,8 @@ class ActionExecutor {
           return await _executeReschedule(action);
         case 'planAdjustment':
           return await _executePlanAdjustment(action);
+        case 'createPlan':
+          return await _executeCreatePlan(action);
         default:
           _logger.w('Unknown action type: ${action.actionType}');
           return Result.failure('Unknown action type: ${action.actionType}');
@@ -181,6 +183,61 @@ class ActionExecutor {
     }
   }
 
+  /// Executes a plan-creation proposal the student explicitly accepted in the
+  /// Planner UI. Plan identity is reconciled by
+  /// [PlannerService.acceptPendingAction] right before this runs: this method
+  /// is only reachable from that UI-confirm path, never from an agent tool
+  /// result (create_plan has no consumable confirmation token).
+  Future<Result<bool>> _executeCreatePlan(PendingActionModel action) async {
+    final storedArgs = action.payload['args'];
+    if (storedArgs is! Map) {
+      _logger.w('Missing args for createPlan action ${action.id}');
+      return Result.failure('Missing args for createPlan action');
+    }
+    final args = storedArgs.map((key, value) => MapEntry(key.toString(), value));
+    final course = args['course']?.toString().trim() ?? '';
+    final daysValue = _asInt(args['daysValue']);
+    final hoursValue = _asInt(args['hoursValue']) ?? 2;
+    if (course.isEmpty ||
+        daysValue == null ||
+        daysValue < 1 ||
+        daysValue > 365 ||
+        hoursValue < 1 ||
+        hoursValue > 24) {
+      _logger.w(
+        'Invalid args for createPlan action ${action.id}: '
+        'course=$course days=$daysValue hours=$hoursValue',
+      );
+      return Result.failure('Invalid args for createPlan action');
+    }
+
+    try {
+      final result = await _plannerService.generatePlan(
+        course: course,
+        daysValue: daysValue,
+        hoursValue: hoursValue,
+      );
+      if (result.isFailure) {
+        _logger.w(
+          'Failed to create plan for action ${action.id}: ${result.error}',
+        );
+        return Result.failure(result.error);
+      }
+      return Result.success(result.data != null);
+    } catch (e) {
+      _logger.w('Failed to create plan for action ${action.id}', e);
+      return Result.failure(e.toString());
+    }
+  }
+
+  /// Payload values survive Hive round-trips as JSON scalars, so a number may
+  /// arrive as an int, a double or a numeric string.
+  static int? _asInt(Object? value) {
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value.trim());
+    return null;
+  }
+
   Future<Result<bool>> _executePlanAdjustment(PendingActionModel action) async {
     final adjustmentFactor = (action.payload['adjustmentFactor'] as num?)?.toDouble();
     if (adjustmentFactor == null) {
@@ -189,8 +246,11 @@ class ActionExecutor {
     }
 
     try {
+      // Scope regeneration to the planner's current student, never the
+      // action payload's student (#2044): a stale/forged action must not
+      // regenerate another student's plan.
       final result = await _plannerService.planOrchestrator.suggestRegeneration(
-        studentId: action.studentId,
+        studentId: _plannerService.studentId,
         adjustmentFactor: adjustmentFactor,
       );
       if (result.isFailure) {
