@@ -247,6 +247,117 @@ void main() {
     });
   });
 
+  group('web scraper charset handling (#1314)', () {
+    http.Response bytesResponse(List<int> body, {String? contentType}) =>
+        http.Response.bytes(
+          body,
+          200,
+          headers: {
+            if (contentType != null) 'content-type': contentType,
+          },
+        );
+
+    test('decodes a windows-1252 page with accents and smart quotes',
+        () async {
+      final body = ('<html><body><p>caf\u00e9 na\u00efve \u0093quoted\u0094 '
+              'readable page content for the scraper.</p></body></html>')
+          .codeUnits;
+      final client = MockClient((_) async => bytesResponse(
+            body,
+            contentType: 'text/html; charset=windows-1252',
+          ));
+      final scraper = WebScraper(
+        httpClient: client,
+        hostResolver: _publicHostResolver,
+      );
+      addTearDown(scraper.dispose);
+
+      final result = await scraper.fetchPageContent('https://example.com');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.content, contains('café naïve'));
+      expect(result.data!.content, contains('“quoted”'),
+          reason: '0x93/0x94 are windows-1252 quotes, not U+FFFD or controls');
+    });
+
+    test('sniffs <meta charset> when the header declares none', () async {
+      final body = ('<html><head><meta charset="iso-8859-1"></head>'
+              '<body><p>caf\u00e9 na\u00efve readable page content.</p>'
+              '</body></html>')
+          .codeUnits;
+      final client = MockClient(
+          (_) async => bytesResponse(body, contentType: 'text/html'));
+      final scraper = WebScraper(
+        httpClient: client,
+        hostResolver: _publicHostResolver,
+      );
+      addTearDown(scraper.dispose);
+
+      final result = await scraper.fetchPageContent('https://example.com');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.content, contains('café naïve'));
+    });
+
+    test('sniffs the charset from <meta http-equiv="Content-Type">',
+        () async {
+      final body = ('<html><head><meta http-equiv="Content-Type" '
+              'content="text/html; charset=windows-1252"></head>'
+              '<body><p>caf\u00e9 na\u00efve readable page content.</p>'
+              '</body></html>')
+          .codeUnits;
+      final client = MockClient(
+          (_) async => bytesResponse(body, contentType: 'text/html'));
+      final scraper = WebScraper(
+        httpClient: client,
+        hostResolver: _publicHostResolver,
+      );
+      addTearDown(scraper.dispose);
+
+      final result = await scraper.fetchPageContent('https://example.com');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.content, contains('café naïve'));
+    });
+
+    test('a non-ASCII byte in a us-ascii page does not fail the fetch',
+        () async {
+      final body = 'caf\u00e9 notes with plain readable text'.codeUnits;
+      final client = MockClient((_) async => bytesResponse(
+            body,
+            contentType: 'text/plain; charset=us-ascii',
+          ));
+      final scraper = WebScraper(
+        httpClient: client,
+        hostResolver: _publicHostResolver,
+      );
+      addTearDown(scraper.dispose);
+
+      final result = await scraper.fetchPageContent('https://example.com/notes.txt');
+
+      expect(result.isSuccess, isTrue,
+          reason: 'the body was downloaded; a decode error must not discard it');
+      expect(result.data!.content, contains('café'));
+    });
+
+    test('invalid UTF-8 without a declared charset decodes leniently',
+        () async {
+      final body = 'caf\u00e9 legacy bytes'.codeUnits;
+      final client = MockClient(
+          (_) async => bytesResponse(body, contentType: 'text/plain'));
+      final scraper = WebScraper(
+        httpClient: client,
+        hostResolver: _publicHostResolver,
+      );
+      addTearDown(scraper.dispose);
+
+      final result = await scraper.fetchPageContent('https://example.com/notes.txt');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.content, contains('café'));
+    });
+  });
+
   group('web scraper SSRF guard (#1690)', () {
     test('rejects direct private/loopback/metadata hosts with no request sent',
         () async {

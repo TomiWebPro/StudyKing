@@ -620,6 +620,47 @@ class HiveInitializer {
     }
   }
 
+  /// Deletes the Hive data key and every encrypted box file from this device.
+  ///
+  /// [Box.clear] only removes records: the encrypted box files stay on disk
+  /// and a retained key keeps them decryptable. The account-deletion purge
+  /// calls this after clearing the study data, so neither the ciphertext nor
+  /// the key survives (#1184).
+  ///
+  /// Closes all boxes first, deletes every known box file (manifest and
+  /// migration staging included), then removes the key from the isolated and
+  /// legacy secure storages. A fresh key is provisioned the next time a box
+  /// is opened.
+  static Future<void> clearStorageKey() async {
+    await closeAll();
+    final failures = <(Object, StackTrace)>[];
+    final boxNames = <String>{
+      for (final name in _types.keys) ...[name, '${name}_sk_staging'],
+      _manifestName,
+    };
+    for (final name in boxNames) {
+      try {
+        if (await Hive.boxExists(name)) {
+          await Hive.deleteBoxFromDisk(name);
+        }
+      } catch (e, stack) {
+        _logger.w('Failed to delete the Hive box file $name', e, stack);
+        failures.add((e, stack));
+      }
+    }
+    for (final storage in [dataKeyStorage, _legacyDataKeyStorage]) {
+      try {
+        await storage.delete(key: _keyName);
+      } catch (e, stack) {
+        _logger.w('Failed to delete the Hive data key from secure storage', e, stack);
+        failures.add((e, stack));
+      }
+    }
+    if (failures.isNotEmpty) {
+      Error.throwWithStackTrace(failures.first.$1, failures.first.$2);
+    }
+  }
+
   static void registerAdapters() {
     validateHiveTypeIds();
     visitHiveAdapters(<T>(TypeAdapter<T> adapter) {

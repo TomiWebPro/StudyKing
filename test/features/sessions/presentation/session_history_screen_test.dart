@@ -5,32 +5,21 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
-import 'package:studyking/core/data/hive_box_names.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/student_attempt_model.dart';
-import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
-import 'package:studyking/core/data/models/question_mastery_state_model.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/badge_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/pdf_fonts.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
-import 'package:studyking/features/dashboard/data/adapters/badge_adapter.dart';
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
-import 'package:studyking/features/practice/data/adapters/mastery_state_adapter.dart';
-import 'package:studyking/features/practice/data/adapters/question_mastery_state_adapter.dart';
-import 'package:studyking/features/questions/data/adapters/question_adapter.dart';
-import 'package:studyking/features/questions/data/adapters/question_evaluation_adapter.dart';
-import 'package:studyking/features/questions/data/models/question_evaluation_model.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
-import 'package:studyking/features/subjects/data/adapters/subject_adapter.dart';
-import 'package:studyking/features/subjects/data/adapters/topic_dependency_adapter.dart';
-import 'package:studyking/features/subjects/data/models/topic_dependency_model.dart';
+import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/sessions/presentation/session_history_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../helpers/locale_switch_harness.dart';
@@ -143,6 +132,10 @@ class _FakeAttemptRepository extends AttemptRepository {
   @override
   Future<Result<void>> init() async =>
       failInit ? Result.failure('init failed') : Result.success(null);
+
+  @override
+  Future<Result<List<StudentAttempt>>> getByStudent(String studentId) async =>
+      Result.success(const []);
 }
 
 class _FakeQuestionRepository extends QuestionRepository {
@@ -156,6 +149,64 @@ class _FakeQuestionRepository extends QuestionRepository {
   }
 }
 
+/// In-memory mastery service: the export flow only reads aggregate mastery,
+/// so a fake keeps the widget test free of every Hive-backed repository.
+class _FakeMasteryGraphService extends MasteryGraphService {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<List<MasteryState>>> getAllTopicMastery(String studentId) async =>
+      Result.success(const []);
+}
+
+/// In-memory badge lookup: the export's badge summary is best-effort, so an
+/// empty fake result keeps the flow off the Hive-backed repository.
+class _FakeBadgeService extends BadgeService {
+  @override
+  Future<Result<List<BadgeModel>>> getBadges(String studentId) async =>
+      Result.success(const []);
+}
+
+/// In-memory subject store backing both the subject filter and the PDF
+/// export's subject-name lookup.
+class _FakeSubjectRepository extends SubjectRepository {
+  _FakeSubjectRepository(this._subjects);
+
+  final Map<String, Subject> _subjects;
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<Result<Subject?>> get(String id) async =>
+      Result.success(_subjects[id]);
+
+  @override
+  Future<Result<List<Subject>>> getAll() async =>
+      Result.success(_subjects.values.toList());
+}
+
+Map<String, Subject> _seedSubjects() => {
+      for (final id in const ['math', 'science', 'physics'])
+        id: Subject(
+          id: id,
+          name: id,
+          topicIds: const [],
+          color: '#2196F3',
+          createdAt: DateTime(2024),
+        ),
+      // A production-shaped subject whose generated id differs from its
+      // display name (#1958).
+      'subject_1729': Subject(
+        id: 'subject_1729',
+        name: 'Mathematics',
+        topicIds: const [],
+        color: '#4CAF50',
+        createdAt: DateTime(2024),
+      ),
+    };
+
 Widget _buildTestApp(
   _FakeSessionRepository repository, {
   TestNavigatorObserver? navigatorObserver,
@@ -164,6 +215,7 @@ Widget _buildTestApp(
   AttemptRepository? attemptRepository,
   QuestionRepository? questionRepository,
   MasteryGraphService? masteryGraphService,
+  SubjectRepository? subjectRepository,
 }) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -173,108 +225,18 @@ Widget _buildTestApp(
       sessionRepository: repository,
       fixedStudentId: studentId,
       studentIdService: studentIdService,
-      attemptRepository: attemptRepository,
-      questionRepository: questionRepository,
-      masteryGraphService: masteryGraphService,
+      attemptRepository: attemptRepository ?? _FakeAttemptRepository(),
+      questionRepository: questionRepository ?? _FakeQuestionRepository(),
+      masteryGraphService: masteryGraphService ?? _FakeMasteryGraphService(),
+      subjectRepository:
+          subjectRepository ?? _FakeSubjectRepository(_seedSubjects()),
+      badgeService: _FakeBadgeService(),
     ),
   );
 }
 
-Future<void> _seedSubjects() async {
-  if (!Hive.isAdapterRegistered(11)) {
-    Hive.registerAdapter(SubjectAdapter());
-  }
-  if (!Hive.isBoxOpen(HiveBoxNames.subjects)) {
-    await Hive.openBox<Subject>(HiveBoxNames.subjects);
-  }
-  final box = Hive.box<Subject>(HiveBoxNames.subjects);
-  for (final id in const ['math', 'science', 'physics']) {
-    if (box.get(id) == null) {
-      await box.put(
-        id,
-        Subject(
-          id: id,
-          name: id,
-          topicIds: const [],
-          color: '#2196F3',
-          createdAt: DateTime.now(),
-        ),
-      );
-    }
-  }
-  // A production-shaped subject whose generated id differs from its
-  // display name (#1958).
-  if (box.get('subject_1729') == null) {
-    await box.put(
-      'subject_1729',
-      Subject(
-        id: 'subject_1729',
-        name: 'Mathematics',
-        topicIds: const [],
-        color: '#4CAF50',
-        createdAt: DateTime.now(),
-      ),
-    );
-  }
-}
-
-/// The comprehensive export flow constructs real repositories that
-/// open Hive boxes. Under `testWidgets`, `Hive.openBox` for a
-/// not-yet-open box never completes, so every box the flow needs
-/// must be opened (with the correct type) before any `pumpWidget`.
-Future<void> _seedComprehensiveExportBoxes() async {
-  if (!Hive.isAdapterRegistered(2)) {
-    Hive.registerAdapter(QuestionAdapter());
-  }
-  if (!Hive.isAdapterRegistered(8)) {
-    Hive.registerAdapter(BadgeModelAdapter());
-  }
-  if (!Hive.isAdapterRegistered(14)) {
-    Hive.registerAdapter(QuestionEvaluationAdapter());
-  }
-  if (!Hive.isAdapterRegistered(16)) {
-    Hive.registerAdapter(MasteryStateAdapter());
-  }
-  if (!Hive.isAdapterRegistered(17)) {
-    Hive.registerAdapter(TopicDependencyAdapter());
-  }
-  if (!Hive.isAdapterRegistered(18)) {
-    Hive.registerAdapter(QuestionMasteryStateAdapter());
-  }
-  if (!Hive.isAdapterRegistered(24)) {
-    Hive.registerAdapter(StudentAttemptAdapter());
-  }
-
-  if (!Hive.isBoxOpen(HiveBoxNames.attempts)) {
-    await Hive.openBox<StudentAttempt>(HiveBoxNames.attempts);
-  }
-  if (!Hive.isBoxOpen(HiveBoxNames.questions)) {
-    await Hive.openBox<Question>(HiveBoxNames.questions);
-  }
-  if (!Hive.isBoxOpen(HiveBoxNames.masteryStates)) {
-    await Hive.openBox<MasteryState>(HiveBoxNames.masteryStates);
-  }
-  if (!Hive.isBoxOpen(HiveBoxNames.questionMasteryStates)) {
-    await Hive.openBox<QuestionMasteryState>(HiveBoxNames.questionMasteryStates);
-  }
-  if (!Hive.isBoxOpen(HiveBoxNames.topicDependencies)) {
-    await Hive.openBox<TopicDependency>(HiveBoxNames.topicDependencies);
-  }
-  if (!Hive.isBoxOpen(HiveBoxNames.questionEvaluations)) {
-    await Hive.openBox<QuestionEvaluation>(HiveBoxNames.questionEvaluations);
-  }
-  if (!Hive.isBoxOpen(HiveBoxNames.badges)) {
-    await Hive.openBox<BadgeModel>(HiveBoxNames.badges);
-  }
-  if (!Hive.isBoxOpen(HiveBoxNames.studentId)) {
-    await Hive.openBox(HiveBoxNames.studentId);
-  }
-}
-
 void main() {
   setUpAll(() async {
-    await _seedSubjects();
-    await _seedComprehensiveExportBoxes();
     // Must happen before the first `SharePlus.instance` access so
     // the lazily-created singleton captures the fake.
     SharePlatform.instance = _fakeSharePlatform;
@@ -291,6 +253,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows loading indicator initially', (tester) async {
@@ -307,6 +270,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('displays correct summary for multiple sessions', (tester) async {
@@ -385,6 +349,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows date picker when filter by date is tapped', (tester) async {
@@ -441,6 +406,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows no sessions message when empty', (tester) async {
@@ -491,6 +457,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('displays session list with correct order', (tester) async {
@@ -614,6 +581,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('calculates minutes from milliseconds correctly', (tester) async {
@@ -642,6 +610,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('sub-minute sessions count toward total and average time', (tester) async {
@@ -704,6 +673,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('filters by subject and clears filters', (tester) async {
@@ -744,6 +714,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('dismiss delete supports cancel, delete, and undo', (tester) async {
@@ -881,6 +852,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows export button in app bar', (tester) async {
@@ -1081,6 +1053,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows sessions after successful load', (tester) async {
@@ -1129,6 +1102,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows error snackbar when delete fails', (tester) async {
@@ -1192,6 +1166,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     // Stale: no endTime, not completed, started before the
@@ -1213,13 +1188,19 @@ void main() {
 
       // The stale session shows its banner and the dismiss affordance.
       expect(find.text('Not completed'), findsOneWidget);
-      expect(find.widgetWithText(TextButton, 'Dismiss All Missed'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Dismiss session'), findsOneWidget);
 
-      await tester.tap(find.widgetWithText(TextButton, 'Dismiss All Missed'));
+      await tester.tap(find.widgetWithText(TextButton, 'Dismiss session'));
       await tester.pumpAndSettle();
 
-      // Confirm the dismissal dialog (ElevatedButton "Cancel").
-      await tester.tap(find.widgetWithText(ElevatedButton, 'Cancel'));
+      // The dialog must describe a session (not a lesson) and label the
+      // destructive action as dismissal, with a non-destructive keep (#2463).
+      expect(find.textContaining('dismiss this session'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Keep session'), findsOneWidget);
+      expect(find.textContaining('cancel this lesson'), findsNothing);
+
+      // Confirm the dismissal dialog (ElevatedButton "Dismiss").
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Dismiss'));
       await tester.pumpAndSettle();
 
       // Repository.save returned Result.failure: the session must still be
@@ -1237,9 +1218,9 @@ void main() {
 
       expect(find.text('Not completed'), findsOneWidget);
 
-      await tester.tap(find.widgetWithText(TextButton, 'Dismiss All Missed'));
+      await tester.tap(find.widgetWithText(TextButton, 'Dismiss session'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ElevatedButton, 'Cancel'));
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Dismiss'));
       await tester.pumpAndSettle();
 
       // The save succeeded and the session was marked completed, so the
@@ -1275,7 +1256,7 @@ void main() {
       // not be flagged stale or offered dismissal-as-completed.
       expect(find.byKey(const Key('running1')), findsOneWidget);
       expect(find.text('Not completed'), findsNothing);
-      expect(find.widgetWithText(TextButton, 'Dismiss All Missed'), findsNothing);
+      expect(find.widgetWithText(TextButton, 'Dismiss session'), findsNothing);
       // It is live, so no destructive delete is offered (#2657).
       expect(find.byIcon(Icons.delete_outline), findsNothing);
       expect(find.byIcon(Icons.timer_outlined), findsOneWidget);
@@ -1298,7 +1279,7 @@ void main() {
 
       expect(find.byKey(const Key('running2')), findsOneWidget);
       expect(find.text('Not completed'), findsNothing);
-      expect(find.widgetWithText(TextButton, 'Dismiss All Missed'), findsNothing);
+      expect(find.widgetWithText(TextButton, 'Dismiss session'), findsNothing);
     });
   });
 
@@ -1308,6 +1289,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('subject filter does not open dialog when no sessions', (tester) async {
@@ -1381,6 +1363,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('date picker cancel does not apply filter', (tester) async {
@@ -1436,6 +1419,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('date and subject filters work together', (tester) async {
@@ -1476,6 +1460,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('comprehensive export items are tappable without crash', (tester) async {
@@ -1717,6 +1702,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('navigator observes no pops initially', (tester) async {
@@ -1757,6 +1743,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('renders FocusTraversalGroup for keyboard navigation', (tester) async {
@@ -1814,6 +1801,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets(
@@ -1955,6 +1943,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('error state text follows locale switch', (tester) async {
@@ -1985,6 +1974,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('shows per-session token usage in the session row', (tester) async {
@@ -2105,6 +2095,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('lists and exports only the current student\'s sessions', (tester) async {
@@ -2182,6 +2173,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     testWidgets('filter button shows the subject name, not the raw id', (tester) async {
@@ -2215,6 +2207,7 @@ void main() {
       final view = binding.platformDispatcher.implicitView!;
       view.physicalSize = const Size(1080, 2400);
       view.devicePixelRatio = 1.0;
+      addTearDown(view.reset);
     });
 
     Session seedSession() => Session(

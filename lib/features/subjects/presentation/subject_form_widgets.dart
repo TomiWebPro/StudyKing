@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/utils/color_utils.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/features/subjects/data/curriculum_seed_data.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
 const _commonSyllabi = [
@@ -97,6 +98,65 @@ const _commonSyllabi = [
   'LSAT',
   'DAT',
 ];
+
+/// Suggestion list for the subject-name autocomplete.
+///
+/// Entries backed by a curriculum seed get a marker so the student can see
+/// which suggestions will auto-create topics. Suggestions without a seed
+/// still create a bare subject; the save flow states that explicitly
+/// (#2601).
+Widget _buildNameOptions(
+  BuildContext context,
+  AutocompleteOnSelected<String> onSelected,
+  Iterable<String> options,
+) {
+  final l10n = AppLocalizations.of(context)!;
+  final colorScheme = Theme.of(context).colorScheme;
+  return Align(
+    alignment: Alignment.topLeft,
+    child: Material(
+      elevation: 4.0,
+      borderRadius: BorderRadius.circular(12.0),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 250.0),
+        child: ListView.builder(
+          padding: EdgeInsets.zero,
+          shrinkWrap: true,
+          physics: const ClampingScrollPhysics(),
+          itemCount: options.length,
+          itemBuilder: (context, index) {
+            final option = options.elementAt(index);
+            final hasSeed = findSeedEntry(option) != null;
+            return InkWell(
+              onTap: () => onSelected(option),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 16.0, vertical: 12.0),
+                child: Row(
+                  children: [
+                    Expanded(child: Text(option)),
+                    if (hasSeed) ...[
+                      const SizedBox(width: 8),
+                      Tooltip(
+                        message: l10n.curriculumTopicsAvailable,
+                        child: Icon(
+                          Icons.auto_awesome,
+                          size: 16,
+                          color: colorScheme.primary,
+                          semanticLabel: l10n.curriculumTopicsAvailable,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    ),
+  );
+}
 
 class SubjectColorSelector extends StatelessWidget {
   final String? selectedColor;
@@ -205,6 +265,8 @@ class SubjectFormFields extends StatelessWidget {
 
               return matches.take(10);
             },
+            optionsViewBuilder: (context, onSelected, options) =>
+                _buildNameOptions(context, onSelected, options),
             onSelected: (selection) => nameController.text = selection,
             fieldViewBuilder: (context, controller, focusNode, onSubmit) {
               if (controller.text != nameController.text) {
