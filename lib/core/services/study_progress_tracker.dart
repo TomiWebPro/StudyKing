@@ -1,5 +1,5 @@
-import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/models/session_model.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/localization_helpers.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
@@ -21,6 +21,8 @@ class StudyProgressTracker {
   final MasteryGraphService _masteryService;
   final SessionRepository? _sessionRepo;
   final QuestionLookup? _questionRepo;
+  final BadgeService? _badgeService;
+  final Clock _clock;
   AppLocalizations _l10n;
 
   StudyProgressTracker({
@@ -28,11 +30,15 @@ class StudyProgressTracker {
     MasteryGraphService? masteryService,
     SessionRepository? sessionRepo,
     QuestionLookup? questionRepo,
+    BadgeService? badgeService,
+    Clock? clock,
     required AppLocalizations l10n,
   })  : _attemptRepo = attemptRepo,
         _masteryService = masteryService ?? MasteryGraphService(),
         _sessionRepo = sessionRepo,
         _questionRepo = questionRepo,
+        _badgeService = badgeService,
+        _clock = clock ?? SystemClock(),
         _l10n = l10n;
 
   void updateLocalization(AppLocalizations l10n) {
@@ -57,9 +63,27 @@ class StudyProgressTracker {
           ? totalTimeMs / totalAttempts
           : 0.0;
 
-      final now = DateTime.now();
-      final weekAgo = now.subtract(Timeouts.week);
-      final weeklyAttempts = attempts.where((a) => a.timestamp.isAfter(weekAgo)).length;
+      // One calendar-week window (Monday midnight to the next Monday
+      // midnight, from the canonical time_utils helpers) for every
+      // week-scoped figure: the rolling 7×24h window drifted across DST and
+      // disagreed with the adherence week, and mixing a rolling activity
+      // count with lifetime accuracy/hours under a "weekly" label was
+      // misleading in the digest (#1148).
+      final now = _clock.now();
+      final weekStart = startOfWeek(now);
+      final weekEnd = startOfNextWeek(now);
+      bool inWeek(DateTime moment) =>
+          !moment.isBefore(weekStart) && moment.isBefore(weekEnd);
+      final weeklyAttemptModels =
+          attempts.where((a) => inWeek(a.timestamp)).toList();
+      final weeklyAttempts = weeklyAttemptModels.length;
+      final weeklyCorrect =
+          weeklyAttemptModels.where((a) => a.isCorrect).length;
+      final weeklyAccuracy = weeklyAttempts > 0
+          ? (weeklyCorrect / weeklyAttempts * 100).round()
+          : 0;
+      final weeklyAttemptTimeMs = weeklyAttemptModels.fold<int>(
+          0, (sum, a) => sum + a.timeSpentMs);
 
       final today = now.dateOnly;
       final dailyAttempts = attempts.where((a) {
@@ -68,6 +92,7 @@ class StudyProgressTracker {
       }).length;
 
       var sessionTimeMs = 0;
+      var weeklySessionTimeMs = 0;
       var sessionCount = 0;
       var tutorSessionCount = 0;
       var focusSessionCount = 0;
@@ -84,18 +109,28 @@ class StudyProgressTracker {
               focusSessionCount++;
             }
             sessionTimeMs += s.actualDurationMs;
+            if (inWeek(s.startTime)) weeklySessionTimeMs += s.actualDurationMs;
           }
         }
       }
 
       final totalStudyTimeMs = totalTimeMs + sessionTimeMs;
+      final weeklyStudyTimeMs = weeklyAttemptTimeMs + weeklySessionTimeMs;
 
       return Result.success({
         'totalAttempts': totalAttempts,
         'correctAttempts': correctAttempts,
         'accuracy': (accuracy * 100).round(),
+        // Unrounded twin of `accuracy` for threshold checks: rounding first
+        // let a true 89.5% satisfy the gold badge's `>= 90` (#1264).
+        'accuracyExact': accuracy * 100,
         'avgTimePerQuestion': (avgTimePerQuestion / msPerSecond).round(),
         'totalStudyTimeHours': totalStudyTimeMs / 3600000,
+        // Week-scoped twins of `accuracy`/`totalStudyTimeHours`: the digest
+        // labels all its numbers as weekly, so it must read these instead of
+        // the lifetime values (#1148).
+        'weeklyAccuracy': weeklyAccuracy,
+        'weeklyStudyTimeHours': weeklyStudyTimeMs / 3600000,
         'weeklyActivity': weeklyAttempts,
         'dailyActivity': dailyAttempts,
         'topicsStudied': await _countDistinctTopicsStudied(attempts),
@@ -266,10 +301,19 @@ class StudyProgressTracker {
 
         final isGap = weekAttempts.isEmpty && hasPriorData;
 
+        // ISO week-year, not the calendar year of weekStart:
+        // ISO week 1 can start in December of the previous
+        // calendar year (e.g. Monday 2025-12-29 is ISO
+        // 2026-W01), so pairing weekStart.year with the ISO
+        // week number mislabels the week at every year boundary.
+        // The single canonical computation lives in time_utils.
+        final isoWeek = isoWeekYearAndNumber(weekStart);
+
         trend.add({
-          'week': weekStart.year,
+          'week': isoWeek.year,
+          'weekStart': weekStart,
           'month': weekStart.month,
-          'weekNumber': _isoWeekNumber(weekStart),
+          'weekNumber': isoWeek.week,
           'attempts': weekAttempts.length,
           'accuracy': (accuracy * 100).round(),
           'improvement': 0.0,
@@ -426,29 +470,6 @@ class StudyProgressTracker {
     }
   }
 
-  /// ISO 8601 week number (1-53) of the week containing [date].
-  ///
-  /// Weeks run Monday-Sunday and week 1 contains the year's first
-  /// Thursday, so the week number is unambiguous across years and
-  /// never confused with the calendar month (1-12).
-  int _isoWeekNumber(DateTime date) {
-    // Do the arithmetic on UTC midnights: DateTime.difference
-    // measures elapsed time, which is one hour short of a whole
-    // number of days between the year's first Thursday and any
-    // later Thursday after a spring-forward transition. inDays
-    // then truncates the 7k-day span to 7k-1 and the week number
-    // comes out one too few for every week between the DST
-    // transitions. UTC has no DST, so the day count is exact
-    // calendar days in every timezone.
-    final utcDate = DateTime.utc(date.year, date.month, date.day);
-    final thursday =
-        utcDate.add(Duration(days: DateTime.thursday - utcDate.weekday));
-    final firstJan = DateTime.utc(thursday.year, 1, 1);
-    final firstThursday =
-        firstJan.add(Duration(days: DateTime.thursday - firstJan.weekday));
-    return 1 + thursday.difference(firstThursday).inDays ~/ 7;
-  }
-
   Future<Result<List<Map<String, dynamic>>>> getRecommendations(String studentId) async {
     try {
       final statsResult = await getOverallStats(studentId);
@@ -522,7 +543,7 @@ class StudyProgressTracker {
 
   Future<Result<List<Map<String, dynamic>>>> getBadges(String studentId) async {
     try {
-      final badgeService = BadgeService(
+      final badgeService = _badgeService ?? BadgeService(
         getStats: getOverallStats,
       );
       final badgesResult = await badgeService.getBadges(studentId);
@@ -630,7 +651,7 @@ class StudyProgressTracker {
 
       csvLines.add('"$studentId","totalAttempts","${stats['totalAttempts']}"');
       csvLines.add('"$studentId","correctAttempts","${stats['correctAttempts']}"');
-      csvLines.add('"$studentId","accuracy","${stats['accuracy']}%"');
+      csvLines.add('"$studentId","accuracy","${stats['accuracy']}"');
       csvLines.add('"$studentId","avgTimePerQuestion","${stats['avgTimePerQuestion']}"');
       csvLines.add('"$studentId","totalStudyTimeHours","${(stats['totalStudyTimeHours'] as num).toStringAsFixed(1)}"');
       csvLines.add('"$studentId","weeklyActivity","${stats['weeklyActivity']}"');
@@ -638,7 +659,7 @@ class StudyProgressTracker {
 
       csvLines.add('"Weekly Trend","Week","Attempts","Accuracy"');
       for (var item in trend) {
-        csvLines.add('"$studentId",${item['week']}-W${item['weekNumber']},"${item['attempts']}" ,"${item['accuracy']}%"');
+        csvLines.add('"$studentId",${item['week']}-W${'${item['weekNumber']}'.padLeft(2, '0')},"${item['attempts']}","${item['accuracy']}"');
       }
 
       csvLines.add('"Badges","Badge Name","Date Unlocked"');

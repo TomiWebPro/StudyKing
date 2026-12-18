@@ -601,6 +601,69 @@ void main() {
     });
   });
 
+  group('IdleExecutor portal retry ownership (#2127)', () {
+    test('retryTask re-runs a failed prep task through its idle owner',
+        () async {
+      final manager = LlmTaskManager();
+      final executor = IdleExecutor(llmTaskManager: manager);
+      Future<void>? retryFuture;
+      manager.onRetry = (task) =>
+          retryFuture = executor.retryOwnedTask(task);
+
+      var runs = 0;
+      await executor.enqueuePrepTool(
+        'retryable prep',
+        () async {
+          runs++;
+          return runs == 1
+              ? {'success': false, 'error': 'transient failure'}
+              : {'success': true};
+        },
+        requiresHeavy: false,
+        feature: 'background',
+        taskType: 'background',
+      );
+
+      final failed = manager.tasks.single;
+      expect(failed.status, LlmTaskStatus.failed);
+      expect(failed.sourceId, executor.queue.single.id,
+          reason: 'the parent LlmTask must point back at its idle owner');
+
+      manager.retryTask(failed.id);
+      // retryTask hands the task to the executor; await that retry path so
+      // the re-run completes deterministically.
+      await retryFuture;
+
+      expect(runs, 2, reason: 'Retry must actually re-run the work');
+      expect(
+        manager.tasks.where((t) => t.status == LlmTaskStatus.queued),
+        isEmpty,
+        reason: 'Retry must never leave a dead queued task behind',
+      );
+      expect(executor.queue.single.isCompleted, isTrue);
+      executor.dispose();
+    });
+
+    test('retryOwnedTask ignores a task with no idle owner', () async {
+      final manager = LlmTaskManager();
+      final executor = IdleExecutor(llmTaskManager: manager);
+
+      await executor.retryOwnedTask(LlmTask(
+        id: 'task_orphan',
+        feature: 'chat',
+        modelId: 'm',
+        status: LlmTaskStatus.failed,
+        startTime: DateTime.now(),
+        sourceId: 'idle_missing',
+      ));
+
+      expect(executor.queue, isEmpty, reason: 'an unknown owner is never guessed');
+      expect(manager.tasks, isEmpty,
+          reason: 'no LlmTask may be created for an unowned retry');
+      executor.dispose();
+    });
+  });
+
   group('IdleExecutor per-subject opt-in enforcement', () {
     // Mirrors a PrepBudget whose disabledSubjects contains only 'chemistry':
     // the predicate returns true (enabled) for every subject except chemistry.
@@ -1455,7 +1518,7 @@ void main() {
       executor.dispose();
     });
 
-    test('aggregate bridge records parent category when per-call uses non-prep taskType',
+    test('aggregate bridge re-attributes non-prep per-call usage to the parent category (#1289)',
         () async {
       final meter = LlmUsageMeter();
       final manager = LlmTaskManager();
@@ -1474,9 +1537,10 @@ void main() {
         'classification pipeline (non-prep taskType)',
         () async {
           // Simulate 3 pipeline LLM calls whose per-call taskType is
-          // 'classification' (NOT a PrepCategory key). This covers the
-          // fallback path: the aggregate bridge MUST still fire to attribute
-          // tokens to the parent category 'pdf_ingestion'.
+          // 'classification' (NOT a PrepCategory key). The physical tokens are
+          // already on the meter under that key, so the bridge must
+          // re-attribute them to the parent category 'pdf_ingestion' instead
+          // of recording the same tokens a second time (#1289).
           for (var i = 0; i < 3; i++) {
             final callId = manager.createTask(
               feature: 'pdf_ingestion',
@@ -1515,16 +1579,74 @@ void main() {
 
       final byType = meter.getTotalTokensPerTaskType();
 
-      // Per-call recordings landed under 'classification' (not a PrepCategory
-      // key), so the aggregate bridge fires and records the parent category
-      // 'pdf_ingestion' with the total tokens.
-      expect(byType['classification'], equals(1200));
+      // The per-call entries were re-attributed to the parent prep category:
+      // no 'classification' bucket survives, and no second entry was added.
+      expect(byType['classification'], isNull);
       expect(byType['pdf_ingestion'], equals(1200));
 
-      // Prep tokens come only from the 'pdf_ingestion' bucket (aggregate).
+      // 1200 physical tokens on the meter, not 2400 (#1289 acceptance).
+      expect(meter.getTotalTokens(), equals(1200));
+
+      // Prep tokens come only from the 'pdf_ingestion' bucket.
       expect(budget.totalPrepTokens(), equals(1200));
-      // Classification tokens are live (non-prep).
-      expect(budget.totalLiveTokens(), equals(1200));
+      // A fully-prep run reports 0 live tokens (#1289 acceptance).
+      expect(budget.totalLiveTokens(), equals(0));
+
+      executor.dispose();
+    });
+
+    test('aggregate bridge records unmetered tokens with the real input/output split (#1289)',
+        () async {
+      final meter = LlmUsageMeter();
+      final manager = LlmTaskManager();
+      final budget = PrepBudgetService(
+        meter: meter,
+        budget: PrepBudget.defaults,
+      );
+
+      final executor = IdleExecutor(
+        llmTaskManager: manager,
+        usageMeter: meter,
+        prepBudgetService: budget,
+      );
+
+      await executor.enqueuePrepTool(
+        'pipeline calls that never reached the meter',
+        () async {
+          final callId = manager.createTask(
+            feature: 'pdf_ingestion',
+            modelId: 'gpt-4o-mini',
+            taskType: 'classification',
+          );
+          manager.startTask(callId);
+          // The real split is known to the task manager even though no usage
+          // record reached the meter.
+          manager.completeTaskWithTokenSplit(
+            callId,
+            tokensUsed: 600,
+            inputTokens: 400,
+            outputTokens: 200,
+            estimatedCost: 0.001,
+          );
+          return {'success': true};
+        },
+        requiresHeavy: true,
+        feature: 'pdf_ingestion',
+        taskType: 'pdf_ingestion',
+        estimatedInputTokens: 500,
+        estimatedOutputTokens: 100,
+      );
+
+      await Future.delayed(Duration.zero);
+      await Future.delayed(Duration.zero);
+      await Future.delayed(Duration.zero);
+
+      final aggregate = meter.getRecords().single;
+      expect(aggregate.taskType, equals('pdf_ingestion'));
+      // Real counts, not a fabricated totalTokens ~/ 2 split.
+      expect(aggregate.inputTokens, equals(400));
+      expect(aggregate.outputTokens, equals(200));
+      expect(aggregate.totalTokens, equals(600));
 
       executor.dispose();
     });
@@ -1704,8 +1826,9 @@ void main() {
       if (hivePath.isNotEmpty) {
         try {
           await Directory(hivePath).delete(recursive: true);
-        } catch (_) {
+        } catch (e, stack) {
           // Best-effort cleanup.
+          printOnFailure('Failed to delete temp Hive directory: $e\n$stack');
         }
       }
     });
@@ -2614,13 +2737,13 @@ void main() {
         'retryTaskNow keeps it queued with the gate reason', () async {
       // The reactive gate is consulted before the injection-time callback
       // (fresh predicates from async-loaded budget).
-      PreparationGate().onBudgetChanged(const PrepBudget(
+      final gate = PreparationGate();
+      gate.onBudgetChanged(const PrepBudget(
         enabled: true,
         caps: {},
         disabledSubjects: {'chemistry'},
       ));
-      addTearDown(() => PreparationGate.current = null);
-      final executor = IdleExecutor();
+      final executor = IdleExecutor(preparationGate: gate);
 
       var ran = false;
       await executor.enqueuePrepTool(
@@ -2754,6 +2877,70 @@ void main() {
 
       expect(ran, isTrue);
       expect(executor.queue.first.isCompleted, isTrue);
+
+      executor.dispose();
+    });
+  });
+
+  group('IdleExecutor task cancellation handlers (issue #577)', () {
+    test('handler receives the cancelled task exactly once', () async {
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      final cancelled = <IdleTask>[];
+      executor.addTaskCancellationHandler(cancelled.add);
+
+      await executor.enqueue('cancel me', () async {});
+      final task = executor.queuedTasks.single;
+
+      expect(executor.cancelQueuedTask(task.id), isTrue);
+      expect(cancelled, hasLength(1));
+      expect(cancelled.single, same(task),
+          reason: 'the handler must see the exact queued task');
+      expect(executor.queuedTasks, isEmpty);
+
+      expect(executor.cancelQueuedTask(task.id), isFalse);
+      expect(cancelled, hasLength(1),
+          reason: 'an unknown/already removed id must not re-notify');
+
+      executor.dispose();
+    });
+
+    test('handler is not called for a running or unknown id', () async {
+      final gate = Completer<void>();
+      final executor = IdleExecutor();
+      final cancelled = <IdleTask>[];
+      executor.addTaskCancellationHandler(cancelled.add);
+
+      final run = executor.enqueue('running task', () async {
+        await gate.future;
+      });
+      await Future<void>.delayed(Duration.zero);
+      final running = executor.queue.single;
+      expect(running.isRunning, isTrue);
+
+      expect(executor.cancelQueuedTask(running.id), isFalse);
+      expect(executor.cancelQueuedTask('missing-task'), isFalse);
+      expect(cancelled, isEmpty,
+          reason: 'running/unknown tasks cannot be cancelled from the queue');
+
+      gate.complete();
+      await run;
+      executor.dispose();
+    });
+
+    test('handlers are additive and a throwing handler does not block',
+        () async {
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      final seen = <String>[];
+      executor.addTaskCancellationHandler((_) => throw StateError('boom'));
+      executor.addTaskCancellationHandler((task) => seen.add(task.id));
+
+      await executor.enqueue('cancel me', () async {});
+      final task = executor.queuedTasks.single;
+
+      expect(executor.cancelQueuedTask(task.id), isTrue);
+      expect(seen, [task.id],
+          reason: 'a second owner must still be notified after a failure');
+      expect(executor.queuedTasks, isEmpty);
 
       executor.dispose();
     });
@@ -2940,4 +3127,11 @@ class MutableFakePrepBudgetService extends PrepBudgetService {
 
   @override
   int remainingFor(PrepCategory category) => remainingForValue;
+
+  // The executor takes an atomic reservation (issue #1933), so the toggle
+  // must gate the reservation too: false simulates an exhausted cap, true
+  // delegates to the real ledger-backed reserve on the empty test meter.
+  @override
+  PrepReservation? tryReserve(PrepCategory category, int tokens) =>
+      canSpendValue ? super.tryReserve(category, tokens) : null;
 }

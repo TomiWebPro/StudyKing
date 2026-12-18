@@ -71,10 +71,14 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
               SnackBar(
                 content: Text(l10n.aiTaskFailedNotification(task.feature)),
                 duration: Timeouts.animationMedium,
-                action: SnackBarAction(
-                  label: l10n.retry,
-                  onPressed: () => taskService.retryTask(task.id),
-                ),
+                // No retry handler registered means a retry could not re-run
+                // the work, so the action is hidden (#2127).
+                action: taskService.canRetry
+                    ? SnackBarAction(
+                        label: l10n.retry,
+                        onPressed: () => taskService.retryTask(task.id),
+                      )
+                    : null,
               ),
             );
           });
@@ -83,10 +87,12 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
             SnackBar(
               content: Text(l10n.aiTaskFailedNotification(task.feature)),
               duration: Timeouts.animationMedium,
-              action: SnackBarAction(
-                label: l10n.retry,
-                onPressed: () => taskService.retryTask(task.id),
-              ),
+              action: taskService.canRetry
+                  ? SnackBarAction(
+                      label: l10n.retry,
+                      onPressed: () => taskService.retryTask(task.id),
+                    )
+                  : null,
             ),
           );
         }
@@ -618,7 +624,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                       label: Text(l10n.prepTryNow),
                     ),
                   TextButton.icon(
-                    onPressed: () => queue.cancel(task.id),
+                    onPressed: () => queue.cancel(task),
                     icon: const Icon(Icons.close, size: 18),
                     label: Text(l10n.cancelTask),
                     style: TextButton.styleFrom(foregroundColor: cs.error),
@@ -941,7 +947,7 @@ class _LlmTaskManagerScreenState extends ConsumerState<LlmTaskManagerScreen> {
                   ),
                 ),
               ),
-            if (task.status == LlmTaskStatus.failed)
+            if (task.status == LlmTaskStatus.failed && taskManager.canRetry)
               Align(
                 alignment: AlignmentDirectional.centerEnd,
                 child: TextButton.icon(

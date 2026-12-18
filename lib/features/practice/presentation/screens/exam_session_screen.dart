@@ -1,3 +1,6 @@
+// ignore_for_file: discarded_futures, unawaited_futures
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
@@ -94,7 +97,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     _masteryRecorder = ref.read(masteryRecorderProvider);
     _studentIdService = ref.read(studentIdServiceProvider);
     _examService.timeRemainingNotifier.addListener(_onTimeChanged);
-    _loadQuestions();
+    unawaited(_loadQuestions());
   }
 
   @override
@@ -102,6 +105,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     super.didChangeDependencies();
     _validationService = AnswerValidationService(
       messages: ValidationMessages.fromLocalizations(AppLocalizations.of(context)!),
+      evaluator: ref.read(llmAnswerEvaluatorProvider),
     );
   }
 
@@ -125,6 +129,10 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   int _totalAvailableQuestions = 0;
+  /// A failed question read is tracked separately from an empty bank so the
+  /// config screen can offer an error + retry instead of the upload hint
+  /// (#1951).
+  bool _questionsLoadFailed = false;
 
   Future<void> _loadQuestions() async {
     try {
@@ -132,14 +140,16 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
       if (!mounted) return;
       if (result.isFailure) {
         _logger.w('Failed to load exam questions', result.error);
-        _totalAvailableQuestions = 0;
-        _pool = [];
+        // Leave the pool untouched (#1951): a failed refresh must not
+        // discard the questions a previous read already produced.
         setState(() {
+          _questionsLoadFailed = true;
           _isLoadingConfig = false;
           _isReloadingQuestions = false;
         });
         _showErrorDialog();
       } else if (result.isSuccess && result.data != null && result.data!.isNotEmpty) {
+        _questionsLoadFailed = false;
         _totalAvailableQuestions = result.data!.length;
         _pool = result.data!;
         _config = _buildConfig();
@@ -153,6 +163,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
           _isReloadingQuestions = false;
         });
       } else {
+        _questionsLoadFailed = false;
         _totalAvailableQuestions = 0;
         _pool = [];
         setState(() {
@@ -164,9 +175,8 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     } catch (e) {
       _logger.w('Failed to load exam questions', e);
       if (!mounted) return;
-      _totalAvailableQuestions = 0;
-      _pool = [];
       setState(() {
+        _questionsLoadFailed = true;
         _isLoadingConfig = false;
         _isReloadingQuestions = false;
       });
@@ -174,16 +184,34 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
     }
   }
 
+  /// Re-runs the question read from the error state (#1951).
+  void _retryLoadQuestions() {
+    if (!mounted || _isReloadingQuestions) return;
+    setState(() {
+      _isLoadingConfig = true;
+      _isReloadingQuestions = true;
+      _questionsLoadFailed = false;
+    });
+    _loadQuestions();
+  }
+
   void _showErrorDialog() {
     final l10n = AppLocalizations.of(context)!;
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: Text(l10n.unknownError),
         content: Text(l10n.errorOccurred),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              _retryLoadQuestions();
+            },
+            child: Text(l10n.retry),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
             child: Text(l10n.ok),
           ),
         ],
@@ -304,7 +332,44 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   Future<void> _submitAnswerInternal() async {
     _isSubmitting = true;
     final question = _questions[_currentIndex];
-    final isCorrect = _validateAnswer(question, _currentAnswer!);
+    // Rich answers (graph drawing, file upload, audio recording) cannot
+    // be graded by the synchronous validators: a drawing's pixels, an
+    // uploaded file and a recording's audio need the LLM evaluator
+    // (audio is transcribed and judged on the transcript, never on its
+    // file path). Await its verdict instead of the old sync stubs (any
+    // non-empty drawing counted as correct). Evaluator failures and
+    // manual-review outcomes are never correct.
+    final isRichAnswer = question.type == QuestionType.graphDrawing ||
+        question.type == QuestionType.fileUpload ||
+        question.type == QuestionType.audioRecording;
+    bool isCorrect;
+    if (isRichAnswer &&
+        question.markscheme != null &&
+        question.markscheme!.correctAnswer.isNotEmpty) {
+      final evalResult = await _validationService.evaluateRichAnswer(
+        question,
+        _currentAnswer!,
+      );
+      if (!mounted) return;
+      if (evalResult.isFailure) {
+        _logger.w('Rich answer evaluation failed', evalResult.error);
+        isCorrect = false;
+      } else {
+        final evaluation = evalResult.data!;
+        if (evaluation.needsManualReview) {
+          _logger.w('Rich answer flagged for manual review: ${question.id}');
+        }
+        isCorrect = evaluation.isCorrect;
+      }
+      setState(() => _isCorrect = isCorrect);
+    } else if (isRichAnswer) {
+      // No answer key to grade against: fail closed, never auto-correct.
+      _logger.w('Rich answer has no markscheme; flagging manual review: ${question.id}');
+      setState(() => _isCorrect = false);
+      isCorrect = false;
+    } else {
+      isCorrect = _validateAnswer(question, _currentAnswer!);
+    }
     final timeSpentMs = _computeTimeSpent();
     final userAnswer = _currentAnswer!;
 
@@ -611,7 +676,13 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                     onAnswerSelected: _onAnswerSelected,
                   ),
                   SizedBox(height: ResponsiveUtils.verticalSpacing(context) * 2),
-                  if (!_isSubmitted)
+                  // The confidence must be chosen before submitting: the
+                  // mastery attempt is recorded with it at submit time, so
+                  // changing it afterwards could never reach the persisted
+                  // attempt (#2105).
+                  if (!_isSubmitted) ...[
+                    _buildConfidenceSelector(),
+                    SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                     FilledButton(
                       onPressed: _currentAnswer != null && !_isSubmitting
                           ? _submitAnswer
@@ -619,6 +690,7 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                       style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                       child: Text(l10n.submitAnswer),
                     ),
+                  ],
                     if (_isSubmitted)
                     Column(
                       children: [
@@ -626,8 +698,6 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
                           isCorrect: _isCorrect,
                           explanation: question.explanation,
                         ),
-                        SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
-                        _buildConfidenceSelector(),
                         SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                         PracticeSessionNavButtons(
                           onPrevious: null,
@@ -699,6 +769,19 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   Widget _buildConfigScreen(AppLocalizations l10n) {
+    if (_questionsLoadFailed) {
+      // The read failed, the bank is not empty (#1951): retry the read
+      // instead of offering Upload as if there were no questions.
+      return Scaffold(
+        appBar: AppBar(title: Text(l10n.practiceModeWithSubject(l10n.practiceMode, widget.subjectName))),
+        body: ErrorRetryWidget(
+          title: l10n.somethingWentWrong,
+          retryLabel: l10n.retry,
+          retrying: _isReloadingQuestions,
+          onRetry: _retryLoadQuestions,
+        ),
+      );
+    }
     if (_totalAvailableQuestions == 0) {
       return Scaffold(
         appBar: AppBar(title: Text(l10n.practiceModeWithSubject(l10n.practiceMode, widget.subjectName))),
@@ -1058,13 +1141,29 @@ class _ExamSessionScreenState extends ConsumerState<ExamSessionScreen> {
   }
 
   Widget _buildResultRow(String label, String value) {
+    final textStyle = Theme.of(context).textTheme.bodyLarge;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: Theme.of(context).textTheme.bodyLarge),
-          Text(value, style: Theme.of(context).textTheme.bodyLarge?.copyWith(fontWeight: AppWeight.emphasis)),
+          Expanded(
+            child: Text(
+              label,
+              style: textStyle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              value,
+              style: textStyle?.copyWith(fontWeight: AppWeight.emphasis),
+              textAlign: TextAlign.end,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ],
       ),
     );

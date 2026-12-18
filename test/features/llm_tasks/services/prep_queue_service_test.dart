@@ -61,12 +61,12 @@ void main() {
       expect(notifications, greaterThanOrEqualTo(1));
 
       final queued = service.queuedTasks.single;
-      expect(service.cancel(queued.id), isTrue);
+      expect(service.cancel(queued), isTrue);
       expect(notifications, greaterThanOrEqualTo(2));
       expect(service.queuedTasks, isEmpty);
     });
 
-    test('cancel removes only waiting work and reports unknown ids', () async {
+    test('cancel removes only waiting work and reports unknown tasks', () async {
       final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
       addTearDown(executor.dispose);
       final service = PrepQueueService(executors: [executor]);
@@ -77,11 +77,78 @@ void main() {
         ran = true;
       });
 
-      expect(service.cancel('does-not-exist'), isFalse);
-      expect(service.cancel(service.queuedTasks.single.id), isTrue);
+      final unknown = IdleTask(
+        id: 'does-not-exist',
+        description: 'never queued',
+        createdAt: DateTime.now(),
+      );
+      expect(service.cancel(unknown), isFalse);
+      expect(service.cancel(service.queuedTasks.single), isTrue);
       expect(service.queuedTasks, isEmpty);
       expect(executor.queue, isEmpty);
       expect(ran, isFalse);
+    });
+
+    // Issue #2008: ids are only unique per executor, so cancelling by id could
+    // remove another executor's task that happens to share the id. Identity
+    // matching must remove exactly the task the student pressed cancel on.
+    test('cancel removes only the targeted same-id task across executors',
+        () async {
+      const sharedId = 'idle_1_1700000000000';
+      final taskA = IdleTask(
+        id: sharedId,
+        description: 'executor A task',
+        createdAt: DateTime.now(),
+      );
+      final taskB = IdleTask(
+        id: sharedId,
+        description: 'executor B task',
+        createdAt: DateTime.now(),
+      );
+      final executorA = _QueueOnlyExecutor([taskA]);
+      final executorB = _QueueOnlyExecutor([taskB]);
+      addTearDown(executorA.dispose);
+      addTearDown(executorB.dispose);
+      final service = PrepQueueService(executors: [executorA, executorB]);
+      addTearDown(service.dispose);
+
+      expect(service.queuedTasks, hasLength(2));
+      expect(service.cancel(taskB), isTrue);
+
+      expect(executorB.cancelledIds, [sharedId]);
+      expect(executorB.queuedTasks, isEmpty);
+      expect(executorA.cancelledIds, isEmpty,
+          reason: 'executor A must keep its own task with the same id');
+      expect(executorA.queuedTasks, contains(taskA));
+    });
+
+    test('cancel fires owner cancellation handlers through the executor',
+        () async {
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      addTearDown(executor.dispose);
+      final service = PrepQueueService(executors: [executor]);
+      addTearDown(service.dispose);
+
+      final cancelled = <IdleTask>[];
+      executor.addTaskCancellationHandler(cancelled.add);
+
+      await executor.enqueue('ingest chemistry pdf', () async {});
+      final queued = service.queuedTasks.single;
+      expect(service.cancel(queued), isTrue);
+
+      expect(cancelled, hasLength(1));
+      expect(cancelled.single, same(queued),
+          reason: 'the owner handler must receive the cancelled task');
+      expect(service.queuedTasks, isEmpty);
+
+      final unknown = IdleTask(
+        id: 'does-not-exist',
+        description: 'never queued',
+        createdAt: DateTime.now(),
+      );
+      expect(service.cancel(unknown), isFalse);
+      expect(cancelled, hasLength(1),
+          reason: 'a failed cancel must not notify owners');
     });
 
     test('try now runs deferred work once the gate clears', () async {
@@ -160,4 +227,26 @@ class _BlockedMonitor extends NoopSystemMonitorService {
 
   @override
   bool get canRunHeavyPrepNow => false;
+}
+
+/// Hand-written executor fake exposing a fixed queue, so two executors can
+/// hold distinct tasks that share the same id (ids are only unique per
+/// executor) and a cancel can be traced to the executor that owned the task.
+class _QueueOnlyExecutor extends IdleExecutor {
+  _QueueOnlyExecutor(this._tasks);
+
+  final List<IdleTask> _tasks;
+  final List<String> cancelledIds = [];
+
+  @override
+  List<IdleTask> get queuedTasks => List.unmodifiable(_tasks);
+
+  @override
+  bool cancelQueuedTask(String taskId) {
+    final index = _tasks.indexWhere((task) => task.id == taskId);
+    if (index == -1) return false;
+    _tasks.removeAt(index);
+    cancelledIds.add(taskId);
+    return true;
+  }
 }

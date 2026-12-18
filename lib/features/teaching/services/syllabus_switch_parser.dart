@@ -87,22 +87,29 @@ class SyllabusSwitchParser {
       return const SyllabusSwitchResult(matched: false);
     }
 
+    // Negated switches ("don't switch to Math", "do not change syllabus")
+    // must never be treated as switch intent (#1746).
+    if (_hasNegation(normalized)) {
+      return const SyllabusSwitchResult(matched: false);
+    }
+
     // There is a known title mentioned.  Confirm switch intent via one of:
-    //   • Explicit verbs: switch / change / select / use / open / go to
-    //   • Command-style:  "to [title]", "with [title]", "[title] syllabus"
+    //   • Explicit verbs adjacent to the title: switch / change / select /
+    //     use / open / go to
+    //   • "[title] syllabus" / "[title] please" structured phrasing
     //
     // Verbs must match as whole words: raw substring matching would turn
     // "because" into "use", "reopened" into "open", and "exchange" into
-    // "change", none of which express switch intent.
-    final hasExplicitVerb =
-        _switchKeywords.any((k) => _matchesWholeWord(normalized, k));
-
-    if (hasExplicitVerb) {
+    // "change", none of which express switch intent. A bare preposition
+    // before the title ("question about Math", "help with Math") is a
+    // mention, not a switch, so the old `to|with|for|about <title>`
+    // pattern was dropped (#1746).
+    if (_hasAdjacentSwitchVerb(normalized, matchedTitle)) {
       return SyllabusSwitchResult(matched: true, syllabusTitle: matchedTitle);
     }
 
     // Check for structured phrasing patterns:
-    //   "to Math", "with Math", "Math syllabus", "[title] please"
+    //   "Math syllabus", "[title] please"
     // NOTE: these are NOT raw strings — the ${...} interpolation must
     // execute to embed the (escaped) title into the pattern. The title
     // is escaped from its normalized form because the haystack
@@ -110,7 +117,6 @@ class SyllabusSwitchParser {
     final normalizedTitle = matchedTitle.normalized;
     final titleToken = _tokenPattern(normalizedTitle);
     final patterns = [
-      RegExp('\\b(to|with|for|about)\\s+$titleToken'),
       RegExp('$titleToken\\s+(syllabus|subject|topic)'),
       RegExp('$titleToken\\s+(please|now|thanks)'),
     ];
@@ -142,10 +148,46 @@ class SyllabusSwitchParser {
     return '(?<![a-z0-9])${_escapedMatchPattern(title)}(?![a-z0-9])';
   }
 
-  /// Whether [keyword] occurs in [text] as a whole word or phrase, not as
-  /// a substring of a longer word (e.g. "use" inside "because").
-  static bool _matchesWholeWord(String text, String keyword) {
-    return RegExp('\\b${_escapedMatchPattern(keyword)}\\b').hasMatch(text);
+  /// Whether [text] contains an explicit negation of a switch intent:
+  /// "don't switch", "do not switch", "stop switching", "not switching".
+  /// Covers both the straight and curly apostrophe in "don't".
+  static bool _hasNegation(String text) {
+    if (text.contains('don\u2019t')) return true;
+    return RegExp(r"\b(don't|dont|do not|not|stop|never)\b").hasMatch(text);
+  }
+
+  /// Whether a switch verb occurs adjacent to [title] in [text] — within
+  /// [_maxWordsBetweenVerbAndTitle] intervening words, before or after the
+  /// title ("switch to Math", "change syllabus to Math", "use Math").
+  /// Verbs must match as whole words, not substrings of longer words.
+  static const int _maxWordsBetweenVerbAndTitle = 4;
+
+  static bool _hasAdjacentSwitchVerb(String text, String title) {
+    final titleMatch =
+        RegExp(_tokenPattern(title.normalized)).firstMatch(text);
+    if (titleMatch == null) return false;
+    for (final keyword in _switchKeywords) {
+      final verbPattern = RegExp('\\b${_escapedMatchPattern(keyword)}\\b');
+      for (final verbMatch in verbPattern.allMatches(text)) {
+        final int between;
+        if (verbMatch.end <= titleMatch.start) {
+          between = _wordCount(text.substring(verbMatch.end, titleMatch.start));
+        } else if (titleMatch.end <= verbMatch.start) {
+          between = _wordCount(text.substring(titleMatch.end, verbMatch.start));
+        } else {
+          continue;
+        }
+        if (between <= _maxWordsBetweenVerbAndTitle) return true;
+      }
+    }
+    return false;
+  }
+
+  static int _wordCount(String fragment) {
+    return fragment
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .length;
   }
 
   static String? _matchTitle(String text, List<String> availableTitles) {
