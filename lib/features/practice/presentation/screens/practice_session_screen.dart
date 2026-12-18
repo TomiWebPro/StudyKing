@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:studyking/core/widgets/topic_dropdown.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1532,6 +1533,22 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         builder: (ctx) => StatefulBuilder(
           builder: (ctx, setInnerState) {
             attachRouteDisposal(ctx);
+            final typeDropdown = safeDropdown<String>(
+              items: QuestionType.values.map((t) => DropdownMenuItem(
+                value: t.name,
+                child: Text(questionTypeLabel(t, l10n)),
+              )),
+              current: selectedType,
+              fallback: QuestionType.singleChoice.name,
+            );
+            final difficultyDropdown = safeDropdown<String>(
+              items: ['easy', 'medium', 'hard'].map((d) => DropdownMenuItem(
+                value: d,
+                child: Text(d[0].toUpperCase() + d.substring(1)),
+              )),
+              current: selectedDifficulty,
+              fallback: 'easy',
+            );
             return AlertDialog(
             title: Text(l10n.createQuestion),
             content: SingleChildScrollView(
@@ -1546,12 +1563,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    initialValue: selectedType,
+                    initialValue: typeDropdown.value,
                     decoration: InputDecoration(labelText: l10n.type, border: const OutlineInputBorder()),
-                    items: QuestionType.values.map((t) => DropdownMenuItem(
-                      value: t.name,
-                      child: Text(questionTypeLabel(t, l10n)),
-                    )).toList(),
+                    items: typeDropdown.items,
                     onChanged: (v) {
                       selectedType = v ?? QuestionType.singleChoice.name;
                       setInnerState(() {});
@@ -1566,15 +1580,12 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    initialValue: selectedDifficulty,
+                    initialValue: difficultyDropdown.value,
                     decoration: InputDecoration(
                       labelText: l10n.difficulty,
                       border: const OutlineInputBorder(),
                     ),
-                    items: ['easy', 'medium', 'hard'].map((d) => DropdownMenuItem(
-                      value: d,
-                      child: Text(d[0].toUpperCase() + d.substring(1)),
-                    )).toList(),
+                    items: difficultyDropdown.items,
                     onChanged: (v) => selectedDifficulty = v ?? 'easy',
                   ),
                   if (sourcesForSubject().isNotEmpty) ...[

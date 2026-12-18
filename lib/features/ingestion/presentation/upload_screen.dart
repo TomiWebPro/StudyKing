@@ -10,6 +10,7 @@ import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/widgets/safe_dropdown.dart';
 import 'package:studyking/core/providers/llm_providers.dart' show modelRouterProvider;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/providers/ocr_provider.dart';
@@ -855,6 +856,25 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final subjectDropdown = safeDropdown<String>(
+      items: [
+        DropdownMenuItem(value: '', child: Text(l10n.none)),
+        // While a failed load preserves a preselection that is not in the
+        // (not yet loaded) list, keep a placeholder item so the dropdown
+        // value stays valid instead of silently falling back to None.
+        if (_selectedSubjectId != null &&
+            _selectedSubjectId!.isNotEmpty &&
+            !_subjects.any((s) => s.id == _selectedSubjectId))
+          DropdownMenuItem(
+            value: _selectedSubjectId,
+            child: Text(_selectedSubjectId!),
+          ),
+        ..._subjects.map(
+          (s) => DropdownMenuItem(value: s.id, child: Text(s.name)),
+        ),
+      ],
+      current: _selectedSubjectId ?? '',
+    );
     // Watch the provider-backed bulk service (a ChangeNotifierProvider) so
     // the screen rebuilds when jobs transition, even when the service was
     // not constructor-injected. A constructor-injected service is covered
@@ -946,30 +966,12 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               FocusTraversalOrder(
                 order: const NumericFocusOrder(2),
                 child: DropdownButtonFormField<String>(
-                  initialValue: _selectedSubjectId ?? '',
+                  initialValue: subjectDropdown.value,
                   decoration: InputDecoration(
                     labelText: l10n.subjectOptional,
                     border: const OutlineInputBorder(),
                   ),
-                  items: [
-                    DropdownMenuItem(
-                        value: '', child: Text(l10n.none)),
-                    // While a failed load preserves a preselection that is
-                    // not in the (not yet loaded) list, keep a placeholder
-                    // item so the dropdown value stays valid instead of
-                    // silently falling back to None.
-                    if (_selectedSubjectId != null &&
-                        _selectedSubjectId!.isNotEmpty &&
-                        !_subjects.any((s) => s.id == _selectedSubjectId))
-                      DropdownMenuItem(
-                        value: _selectedSubjectId,
-                        child: Text(_selectedSubjectId!),
-                      ),
-                    ..._subjects.map((s) => DropdownMenuItem(
-                          value: s.id,
-                          child: Text(s.name),
-                        )),
-                  ],
+                  items: subjectDropdown.items,
                   onChanged: (val) {
                     setState(() {
                       _selectedSubjectId = val;
