@@ -1,4 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:studyking/core/services/jev_document_service.dart';
+import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -137,6 +143,50 @@ void main() {
         meter: meter,
       );
     });
+
+    for (final choice in ['ready', 'unsure', 'parse', 'weak']) {
+      test('section check uses LLM unless clearly ready ($choice)', () async {
+        final repo = FakeSourceRepository();
+        final requests = <http.Request>[];
+        final tool = IngestPdfToKbTool(
+          llmService: fakeLlm,
+          modelId: 'test',
+          sourceRepository: repo,
+          studentIdService: FakeStudentIdService(Result.success('s1')),
+          jev: JevDocumentService(
+            key: const ApiCredential('test'),
+            client: MockClient((req) async {
+              requests.add(req);
+              final pick = choice == 'weak' ? 'ready' : choice;
+              return http.Response(jsonEncode({
+                'answers': {
+                  'structure': {
+                    'type': 'choice',
+                    'choice': pick,
+                    'confidence': choice == 'weak' ? .97 : 1,
+                    'probabilities': {'ready': 0, 'parse': 0, 'unsure': 0, pick: 1},
+                  },
+                },
+              }), 200);
+            }),
+          ),
+        );
+        const raw = 'Cells\nCells divide.\n\nPlants\nPlants absorb light.';
+        final result = await tool.execute({'textContent': raw});
+        expect(result['success'], isTrue);
+        final body = jsonDecode(requests.single.body);
+        expect(body['questions']['structure']['criteria'], contains('unsure'));
+        expect(repo.saved.single.content, raw);
+        if (choice == 'ready') {
+          expect(fakeLlm.lastFeature, isNull);
+          expect(repo.saved.single.extractedText, raw);
+          expect(SourceChunk.parse(repo.saved.single.chunks).chunks.last.heading, 'Plants');
+        } else {
+          expect(fakeLlm.lastFeature, 'pdf_ingestion');
+          expect(repo.saved.single.extractedText, contains('Content of section 1'));
+        }
+      });
+    }
 
     group('tool metadata', () {
       test('name returns ingest_pdf_to_kb', () {

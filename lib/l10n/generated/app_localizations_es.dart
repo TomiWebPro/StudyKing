@@ -6515,14 +6515,14 @@ class AppLocalizationsEs extends AppLocalizations {
   String get backupApiKey => 'Clave API de respaldo';
 
   @override
-  String get jevTopicClassification => 'Clasificación de temas con Jev';
+  String get jevTopicClassification => 'Preparación de documentos con Jev';
 
   @override
   String get jevApiKey => 'Clave de API de TypeSafe (opcional)';
 
   @override
   String get jevApiKeyDescription =>
-      'Al añadir una clave, se envían el texto extraído y los nombres de los temas a TypeSafe para su clasificación. Su modelo de lenguaje se encarga de los casos dudosos y los errores. Borre la clave para desactivar Jev.';
+      'Al añadir una clave, se envían el texto extraído y los nombres de los temas a TypeSafe para clasificar temas, detectar texto de relleno y verificar las secciones de los documentos importados por el mentor. Su modelo de lenguaje se encarga de los casos dudosos y los errores. Borre la clave para desactivar Jev.';
 
   @override
   String get backupApiKeyDescription =>

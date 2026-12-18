@@ -8405,9 +8405,9 @@
     "@backupApiKey": {
       "description": "Label for backup API key field"
     },
-    "jevTopicClassification": "Topic classification with Jev",
+    "jevTopicClassification": "Document preparation with Jev",
     "jevApiKey": "TypeSafe API key (optional)",
-    "jevApiKeyDescription": "Adding a key sends extracted text and topic names to TypeSafe for classification. Your LLM handles uncertain matches and errors. Clear the key to disable Jev.",
+    "jevApiKeyDescription": "Adding a key sends extracted text and topic names to TypeSafe to classify topics, identify boilerplate and check section breaks in mentor imports. Your LLM handles uncertain cases and errors. Clear the key to disable Jev.",
     "backupApiKeyDescription": "API key for the backup provider",
     "@backupApiKeyDescription": {
       "description": "Description text for backup API key"

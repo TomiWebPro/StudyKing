@@ -7,13 +7,11 @@ import 'package:studyking/core/providers/app_providers.dart' show localeProvider
 import 'package:studyking/core/providers/idle_executor_providers.dart'
     show idleExecutorProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
-    show jevApiKeyProvider, llmHttpClientFactoryProvider, llmServiceProvider,
-        llmUsageMeterProvider, modelRouterProvider;
+    show jevDocumentServiceProvider, llmServiceProvider, modelRouterProvider;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/providers/ocr_provider.dart';
 import 'package:studyking/features/ingestion/services/bulk_ingestion_service.dart';
-import 'package:studyking/features/ingestion/services/jev_topic_classifier.dart';
 import 'package:studyking/features/ingestion/services/content_pipeline.dart';
 import 'package:studyking/features/ingestion/services/document_extractor.dart';
 import 'package:studyking/features/ingestion/services/page_metadata.dart';
@@ -140,18 +138,6 @@ final flashcardGeneratorProvider = Provider<FlashcardGenerator>((ref) {
   );
 });
 
-final jevTopicClassifierProvider = Provider<JevTopicClassifier?>((ref) {
-  final key = ref.watch(jevApiKeyProvider);
-  if (key.isEmpty) return null;
-  final client = ref.watch(llmHttpClientFactoryProvider)();
-  ref.onDispose(client.close);
-  return JevTopicClassifier(
-    key: key,
-    client: client,
-    meter: ref.watch(llmUsageMeterProvider),
-  );
-});
-
 final contentPipelineProvider = Provider<ContentPipeline>((ref) {
   final llmService = ref.watch(llmServiceProvider);
   final sourceRepository = ref.watch(ingestionSourceRepositoryProvider);
@@ -167,7 +153,7 @@ final contentPipelineProvider = Provider<ContentPipeline>((ref) {
   final transcriptionModelId =
       ref.watch(modelRouterProvider).resolve(LlmTaskType.transcription);
   return ContentPipeline(
-    jev: ref.watch(jevTopicClassifierProvider),
+    jev: ref.watch(jevDocumentServiceProvider),
     llmService: llmService,
     sourceRepository: sourceRepository,
     topicRepository: topicRepository,

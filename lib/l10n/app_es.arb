@@ -8365,9 +8365,9 @@
     "@backupApiKey": {
       "description": "Label for backup API key field"
     },
-    "jevTopicClassification": "Clasificación de temas con Jev",
+    "jevTopicClassification": "Preparación de documentos con Jev",
     "jevApiKey": "Clave de API de TypeSafe (opcional)",
-    "jevApiKeyDescription": "Al añadir una clave, se envían el texto extraído y los nombres de los temas a TypeSafe para su clasificación. Su modelo de lenguaje se encarga de los casos dudosos y los errores. Borre la clave para desactivar Jev.",
+    "jevApiKeyDescription": "Al añadir una clave, se envían el texto extraído y los nombres de los temas a TypeSafe para clasificar temas, detectar texto de relleno y verificar las secciones de los documentos importados por el mentor. Su modelo de lenguaje se encarga de los casos dudosos y los errores. Borre la clave para desactivar Jev.",
     "backupApiKeyDescription": "Clave API para el proveedor de respaldo",
     "@backupApiKeyDescription": {
       "description": "Description text for backup API key"

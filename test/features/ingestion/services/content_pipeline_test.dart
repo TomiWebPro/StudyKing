@@ -8,7 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
-import 'package:studyking/features/ingestion/services/jev_topic_classifier.dart';
+import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -82,6 +82,7 @@ class FakeLlmService extends LlmService {
 /// chat call so tests can assert per-task model routing.
 class ModelCapturingLlmService extends FakeLlmService {
   final List<String> capturedModelIds = [];
+  final List<String> prompts = [];
   final List<String> capturedFeatures = [];
 
   @override
@@ -97,6 +98,7 @@ class ModelCapturingLlmService extends FakeLlmService {
     String? sessionId,
   }) async {
     capturedModelIds.add(modelId);
+    prompts.add(message);
     capturedFeatures.add(feature);
     return Result.success('llm-response');
   }
@@ -649,6 +651,7 @@ class FakeSlideDeckGenerator extends SlideDeckGenerator {
 /// FlashcardGenerator stub returning a configurable [Result] (#1901,#1849).
 class FakeFlashcardGenerator extends FlashcardGenerator {
   final Result<List<Flashcard>> resultToReturn;
+  String? input;
   int calls = 0;
 
   FakeFlashcardGenerator(this.resultToReturn)
@@ -667,6 +670,7 @@ class FakeFlashcardGenerator extends FlashcardGenerator {
     String localeName = 'en',
     int maxCards = 20,
   }) async {
+    input = content;
     calls++;
     return resultToReturn;
   }
@@ -1282,19 +1286,95 @@ void main() {
       expect(parsed[0].mimeType, 'image/jpeg');
     });
 
+    for (final mode in ['mixed', 'all', 'partial index', 'no topics']) {
+      test('Jev keeps uncertain material and source provenance ($mode)', () async {
+        final llm = ModelCapturingLlmService();
+        final flashcards = FakeFlashcardGenerator(Result.success([]));
+        final requests = <http.Request>[];
+        const credits = 'Publication credits';
+        const study = 'Photosynthesis requires light.';
+        final extra = mode == 'partial index' ? '\nExtra notes' : '';
+        final raw = '$credits\n\n$study$extra';
+        final pipeline = ContentPipeline(
+          llmService: llm,
+          jev: JevDocumentService(
+            key: const ApiCredential('test'),
+            client: MockClient((req) async {
+              requests.add(req);
+              final text = jsonDecode(req.body)['state'];
+              final skip = text == credits || mode == 'all';
+              return http.Response(jsonEncode({
+                'answers': {
+                  'topic': {
+                    'type': 'choice', 'choice': 't0', 'confidence': .94,
+                    'probabilities': {'t0': .94, 'unsure': .06},
+                  },
+                  'material': {
+                    'type': 'choice', 'choice': skip ? 'boilerplate' : 'unsure',
+                    'confidence': 1,
+                    'probabilities': {
+                      'study': 0, 'boilerplate': skip ? 1 : 0, 'unsure': skip ? 0 : 1,
+                    },
+                  },
+                },
+              }), 200);
+            }),
+          ),
+          sourceRepository: FakeSourceRepository(),
+          topicRepository: FakeTopicRepository([
+            Topic(id: 'bio', subjectId: '', title: 'Biology',
+                description: '', syllabusText: ''),
+          ]),
+          questionRepository: FakeQuestionRepository(),
+          flashcardGenerator: flashcards,
+          documentExtractor: FakeDocumentExtractor(ExtractionResult(
+            text: raw,
+            chunks: [
+              SourceChunk(chunkIndex: 0, text: credits),
+              SourceChunk(chunkIndex: 1, text: study),
+            ],
+          )),
+          transcriptionModelId: 'transcribe',
+          localeName: 'en',
+        );
+        final result = await pipeline.processFullPipeline(
+          title: 'Notes', content: raw, type: SourceType.pdf, studentId: 's1',
+          classificationModelId: 'classify', summarizationModelId: 'summarize',
+          generationModelId: 'generate', topicId: 'bio',
+          possibleTopics: mode == 'no topics' ? [] : ['Biology'],
+          generateQuestions: true, generateFlashcards: true,
+        );
+        expect(result.isSuccess, isTrue, reason: result.error);
+        expect(result.data!.extractedText, raw);
+        expect(SourceChunk.parse(result.data!.chunks).chunks, hasLength(2));
+        expect(requests, hasLength(2));
+        final questions = jsonDecode(requests.first.body)['questions'] as Map;
+        expect(questions.containsKey('topic'), mode != 'no topics');
+        expect(questions['material']['criteria'], contains('unsure'));
+        if (mode == 'all') {
+          expect(llm.prompts.join(), contains(credits));
+        } else {
+          expect(llm.capturedModelIds, ['summarize', 'generate']);
+          expect(llm.prompts, everyElement(contains(study)));
+          expect(llm.prompts.join(), isNot(contains(credits)));
+        }
+        expect(flashcards.input, mode == 'all' || mode == 'partial index' ? raw : study);
+      });
+    }
+
     for (final accept in [true, false]) {
       test('single source uses Jev with classification fallback (accept=$accept)', () async {
         final llm = ModelCapturingLlmService();
         final pipeline = ContentPipeline(
           llmService: llm,
-          jev: JevTopicClassifier(
+          jev: JevDocumentService(
             key: const ApiCredential('test'),
             client: MockClient((_) async => accept
                 ? http.Response(jsonEncode({
                     'answers': {
                       'topic': {
                         'type': 'choice', 'choice': 't0', 'confidence': .94,
-                        'probabilities': {'t0': .94, 'none': .06},
+                        'probabilities': {'t0': .94, 'unsure': .06},
                       },
                     },
                   }), 200)

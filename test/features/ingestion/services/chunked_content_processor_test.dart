@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
-import 'package:studyking/features/ingestion/services/jev_topic_classifier.dart';
+import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -244,16 +244,18 @@ void main() {
       final processor = ChunkedContentProcessor(
         llmService: llm,
         localeName: 'en',
-        jev: JevTopicClassifier(
+        jev: JevDocumentService(
           key: const ApiCredential('key'),
           client: MockClient((request) async {
             final uncertain = jsonDecode(request.body)['state'] == 'mixed';
             return http.Response(jsonEncode({
               'answers': {
                 'topic': {
-                  'type': 'choice', 'choice': 't0',
-                  'confidence': uncertain ? .55 : .95,
-                  'probabilities': {'t0': .95, 't1': .04, 'none': .01},
+                  'type': 'choice', 'choice': uncertain ? 'unsure' : 't0',
+                  'confidence': .99,
+                  'probabilities': uncertain
+                      ? {'t0': .01, 't1': 0, 'unsure': .99}
+                      : {'t0': .95, 't1': .04, 'unsure': .01},
                 },
               },
             }), 200);

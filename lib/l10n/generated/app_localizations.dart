@@ -10446,7 +10446,7 @@ abstract class AppLocalizations {
   /// No description provided for @jevTopicClassification.
   ///
   /// In en, this message translates to:
-  /// **'Topic classification with Jev'**
+  /// **'Document preparation with Jev'**
   String get jevTopicClassification;
 
   /// No description provided for @jevApiKey.
@@ -10458,7 +10458,7 @@ abstract class AppLocalizations {
   /// No description provided for @jevApiKeyDescription.
   ///
   /// In en, this message translates to:
-  /// **'Adding a key sends extracted text and topic names to TypeSafe for classification. Your LLM handles uncertain matches and errors. Clear the key to disable Jev.'**
+  /// **'Adding a key sends extracted text and topic names to TypeSafe to classify topics, identify boilerplate and check section breaks in mentor imports. Your LLM handles uncertain cases and errors. Clear the key to disable Jev.'**
   String get jevApiKeyDescription;
 
   /// Description text for backup API key

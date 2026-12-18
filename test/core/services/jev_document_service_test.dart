@@ -6,7 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
-import 'package:studyking/features/ingestion/services/jev_topic_classifier.dart';
+import 'package:studyking/core/services/jev_document_service.dart';
 
 void main() {
   const topics = ['Biología', 'Physics'];
@@ -14,7 +14,7 @@ void main() {
   http.Response answer({
     String choice = 't0',
     double confidence = .90,
-    Map<String, double> scores = const {'t0': .88, 't1': .07, 'none': .05},
+    Map<String, double> scores = const {'t0': .9, 't1': .05, 'unsure': .05},
   }) => http.Response(
     jsonEncode({
       'answers': {
@@ -36,7 +36,7 @@ void main() {
       final meter = LlmUsageMeter();
       addTearDown(meter.dispose);
       final requests = <http.Request>[];
-      final classifier = JevTopicClassifier(
+      final classifier = JevDocumentService(
         key: const ApiCredential('separate-key'),
         client: MockClient((req) async {
           requests.add(req);
@@ -59,7 +59,7 @@ void main() {
       expect(body['model'], 'jev-1.16.0');
       expect(body['questions']['topic']['type'], 'choice');
       expect(body['questions']['topic']['criteria']['t0'], 'Biología');
-      expect(body['questions']['topic']['criteria'], contains('none'));
+      expect(body['questions']['topic']['criteria'], contains('unsure'));
       final uncertain = await classifier.classify(
         'other',
         topics,
@@ -75,17 +75,18 @@ void main() {
     'abstains on unknown labels, invalid scores, HTTP errors or malformed data',
     () async {
       for (final response in [
-        answer(choice: 'none', scores: {'t0': 0, 't1': 0, 'none': 1}),
+        answer(choice: 'unsure', scores: {'t0': 0, 't1': 0, 'unsure': 1}),
         answer(choice: 'Biología'),
+        answer(confidence: .99, scores: {'t0': .52, 't1': .47, 'unsure': .01}),
         answer(confidence: 1.1),
-        answer(scores: {'t0': .1, 't1': .8, 'none': .1}),
+        answer(scores: {'t0': .1, 't1': .8, 'unsure': .1}),
         answer(scores: {'t0': .99}),
         http.Response('broken', 200),
         http.Response('{}', 200),
         http.Response('busy', 429),
         http.Response('denied', 401),
       ]) {
-        final classifier = JevTopicClassifier(
+        final classifier = JevDocumentService(
           key: const ApiCredential('key'),
           client: MockClient((_) async => response),
         );
@@ -98,7 +99,7 @@ void main() {
   );
 
   test('times out even if the response never arrives', () async {
-    final classifier = JevTopicClassifier(
+    final classifier = JevDocumentService(
       key: const ApiCredential('key'),
       client: MockClient((_) => Completer<http.Response>().future),
       timeout: const Duration(milliseconds: 5),
@@ -115,7 +116,7 @@ void main() {
       return answer();
     });
     for (final key in ['', 'key']) {
-      final classifier = JevTopicClassifier(
+      final classifier = JevDocumentService(
         key: ApiCredential(key),
         client: client,
       );

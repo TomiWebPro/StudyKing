@@ -229,12 +229,12 @@ void main() {
         llmUsageMeterProvider.overrideWithValue(meter),
       ]);
       addTearDown(container.dispose);
-      expect(container.read(jevTopicClassifierProvider), isNull);
+      expect(container.read(jevDocumentServiceProvider), isNull);
       final key = container.read(jevApiKeyProvider.notifier);
       key.state = const ApiCredential('decision');
-      expect(container.read(jevTopicClassifierProvider), isNotNull);
+      expect(container.read(jevDocumentServiceProvider), isNotNull);
       key.state = const ApiCredential('');
-      expect(container.read(jevTopicClassifierProvider), isNull);
+      expect(container.read(jevDocumentServiceProvider), isNull);
     });
 
     group('documentExtractorProvider', () {

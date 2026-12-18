@@ -28,13 +28,21 @@ final config = LlmConfiguration(
 );
 ```
 
-## Optional topic classification with Jev
+## Optional document preparation with Jev
 
-In **Settings → API Keys → Topic classification with Jev**, enter a separate TypeSafe key and save. Clear the key and save to disable it. The app keeps the key in secure storage on native platforms and in memory for the web session. It never uses the primary or backup LLM key for Jev.
+In **Settings → API Keys → Document preparation with Jev**, enter a separate TypeSafe key and save. Clear the key and save to disable Jev. Native platforms use secure storage. Web keeps the key in session memory. Enabling this feature sends extracted material and candidate topic names to TypeSafe, even with a local primary LLM.
 
-With a key and up to 254 candidate topics, uploads, bulk imports and reclassification send extracted text and topic names to TypeSafe, including when the main LLM runs locally. Each request asks [Jev 1.16](https://docs.typesafe.ai/models) to choose one topic or abstain. A valid choice with at least 0.90 confidence skips the classification LLM call. This initial threshold has not been calibrated on StudyKing materials. The configured LLM handles uncertain choices, abstentions, invalid responses, HTTP errors and timeouts after five seconds. Each chunk falls back independently. The final document confidence for a multi-chunk source is still the winning vote count divided by all chunks.
+[Jev 1.16](https://docs.typesafe.ai/models) can choose **unsure** for every decision. That choice always defers to the existing LLM path, as do missing or invalid answers, errors, timeouts after five seconds, and scores below the cutoffs. The chosen option’s probability and the model’s confidence must both meet the cutoff. These initial cutoffs have not been calibrated on StudyKing materials.
 
-The usage meter records reported Jev tokens under ingestion, including decisions that require a follow-up LLM call. Jev cost estimates use TypeSafe's standard endpoint input rate and free output. Summaries, new syllabus topic names, questions and lessons continue to use their existing models.
+| Decision | Cutoff | Effect |
+|---|---|---|
+| Choose an existing topic | 90% | Skip the classification call for that source or chunk. Up to 254 topics fit alongside the unsure option. |
+| Identify a chunk containing only boilerplate | 98% | Skip its summary and question calls. Omit it from lesson, slide and flashcard prompts only when the chunk index covers the original text. |
+| Confirm section boundaries in a mentor import | 98% | Use the existing headings and bodies directly. Unstructured input and rejected splits go to the LLM parser. |
+
+For multi-chunk sources, topic selection and screening share one request per chunk. If there are no candidate topics, Jev can still screen the chunks. Uncertain material stays in the LLM input. If every chunk is flagged, all chunks are retained. The source library keeps the original text, chunk indices and page references. The stored document confidence is the winning vote count divided by all chunks.
+
+The usage meter records reported Jev tokens under ingestion, including decisions followed by an LLM call. Cost estimates use TypeSafe's standard endpoint input rate and free output. The existing LLMs still write all study materials and extract new syllabus topics.
 
 ## Core Services
 

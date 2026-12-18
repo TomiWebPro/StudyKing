@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
-import 'package:studyking/features/ingestion/services/jev_topic_classifier.dart';
+import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
@@ -11,7 +11,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class ChunkedContentProcessor {
   final LlmService _llmService;
-  final JevTopicClassifier? _jev;
+  final JevDocumentService? _jev;
   final String _localeName;
   final String _feature;
   static final Logger _logger = const Logger('ChunkedContentProcessor');
@@ -94,7 +94,7 @@ class ChunkedContentProcessor {
 
   ChunkedContentProcessor({
     required LlmService llmService,
-    JevTopicClassifier? jev,
+    JevDocumentService? jev,
     required String localeName,
     int maxRetryAttempts = 3,
     Duration retryInitialDelay = const Duration(milliseconds: 500),
@@ -325,7 +325,10 @@ class ChunkedContentProcessor {
     required String subjectId,
   }) async {
     if (chunks.isEmpty) return ClassificationResult(topicId: '', confidence: 0);
-    if (possibleTopics.isEmpty) return ClassificationResult(topicId: '', confidence: 0);
+    if (possibleTopics.isEmpty && _jev == null) {
+      return ClassificationResult(topicId: '', confidence: 0);
+    }
+    final boilerplate = <SourceChunk>{};
 
     final votes = <String, int>{};
     final l10n = lookupAppLocalizations(Locale(_localeName));
@@ -340,6 +343,7 @@ class ChunkedContentProcessor {
           chunk: chunk,
           possibleTopics: possibleTopics,
           modelId: modelId,
+          boilerplate: boilerplate,
           l10n: l10n,
         )),
       );
@@ -355,7 +359,14 @@ class ChunkedContentProcessor {
       }
     }
 
-    if (votes.isEmpty) return ClassificationResult(topicId: '', confidence: 0);
+    // Never filter away an entire document. The original source and its
+    // chunk indices are retained for citations and reprocessing.
+    final studyChunks = boilerplate.isEmpty || boilerplate.length == chunks.length
+        ? chunks
+        : chunks.where((c) => !boilerplate.contains(c)).toList();
+    if (votes.isEmpty) {
+      return ClassificationResult(topicId: '', confidence: 0, studyChunks: studyChunks);
+    }
 
     // Deterministic winner: most votes first, ties break on the topic
     // name (Dart's sort is not stable, so insertion order must not win).
@@ -374,6 +385,7 @@ class ChunkedContentProcessor {
 
     return ClassificationResult(
       topicId: winningTopic,
+      studyChunks: studyChunks,
       confidence: confidence,
     );
   }
@@ -383,13 +395,16 @@ class ChunkedContentProcessor {
     required List<String> possibleTopics,
     required String modelId,
     required AppLocalizations l10n,
+    required Set<SourceChunk> boilerplate,
   }) async {
     try {
-      final decision = await _jev?.classify(
+      final decision = await _jev?.inspect(
         chunk.text, possibleTopics, feature: _feature,
       );
       if (_cancelled) return '';
-      final match = decision?.data;
+      if (decision?.data?.boilerplate == true) boilerplate.add(chunk);
+      if (possibleTopics.isEmpty) return '';
+      final match = decision?.data?.topic;
       if (match != null) return match.title;
 
       final prompt = l10n.classifyUserPrompt(possibleTopics.join(', '), chunk.text);
@@ -700,7 +715,10 @@ class ClassificationResult {
   final String topicId;
   final double confidence;
 
+  final List<SourceChunk>? studyChunks;
+
   ClassificationResult({
+    this.studyChunks,
     required this.topicId,
     required this.confidence,
   });

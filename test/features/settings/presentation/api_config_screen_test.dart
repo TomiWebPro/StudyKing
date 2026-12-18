@@ -1238,7 +1238,7 @@ void main() {
           secureApiKeyService: secure,
         ));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Topic classification with Jev'));
+        await tester.tap(find.text('Document preparation with Jev'));
         await tester.pumpAndSettle();
         final field = find.byType(TextField).last;
         expect(tester.widget<TextField>(field).obscureText, isTrue);

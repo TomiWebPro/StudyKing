@@ -12,7 +12,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
-import 'package:studyking/features/ingestion/services/jev_topic_classifier.dart';
+import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
@@ -69,7 +69,7 @@ class PipelineCancelToken {
 
 class ContentPipeline {
   final LlmService _llmService;
-  final JevTopicClassifier? _jev;
+  final JevDocumentService? _jev;
   final SourceRepository _sourceRepository;
 
   SourceRepository get sourceRepository => _sourceRepository;
@@ -96,7 +96,7 @@ class ContentPipeline {
 
   ContentPipeline({
     required LlmService llmService,
-    JevTopicClassifier? jev,
+    JevDocumentService? jev,
     required SourceRepository sourceRepository,
     required TopicRepository topicRepository,
     required QuestionRepository questionRepository,
@@ -676,6 +676,7 @@ class ContentPipeline {
       _logger.d('Stage 1 complete: text extracted (${extractionResult.text.length} chars) via ${extractionResult.extractionMethod}');
 
       _chunkedProcessor.reset();
+      var studyChunks = chunks;
 
       if (runToken.isCancelled) return await _cancelledRunResult(updated);
       if (possibleTopics.isNotEmpty) {
@@ -691,6 +692,7 @@ class ContentPipeline {
             modelId: classificationModelId,
             subjectId: subjectId,
           );
+          studyChunks = classificationResult.studyChunks ?? chunks;
           matchedTopicId = await _resolveClassifiedTopic(
             classificationResult.topicId,
             possibleTopics,
@@ -754,10 +756,21 @@ class ContentPipeline {
       onProgress?.call(ProcessingStatus.summarizing, _l10n.pipelineStageSummarizing);
       updated = _updateStatus(updated, ProcessingStatus.summarizing);
 
+      if (_jev != null && possibleTopics.isEmpty && chunks.length > 1) {
+        final screened = await _chunkedProcessor.classifyChunks(
+          chunks: chunks,
+          possibleTopics: const [],
+          modelId: classificationModelId,
+          subjectId: subjectId,
+        );
+        if (runToken.isCancelled) return await _cancelledRunResult(updated);
+        studyChunks = screened.studyChunks ?? chunks;
+      }
+
       String summary = '';
       if (chunks.length > 1) {
         final summaryResult = await _chunkedProcessor.generateConsolidatedSummary(
-          chunks: chunks,
+          chunks: studyChunks,
           modelId: summarizationModelId,
         );
         if (summaryResult.isFailure) {
@@ -787,7 +800,7 @@ class ContentPipeline {
         List<String> questionIds;
         if (chunks.length > 1) {
           questionIds = await _generateQuestionsChunked(
-            chunks: chunks,
+            chunks: studyChunks,
             subjectId: subjectId,
             topicId: updated.topicId,
             sourceId: sourceId,
@@ -958,15 +971,16 @@ class ContentPipeline {
       }
 
       if (runToken.isCancelled) return await _cancelledRunResult(updated);
+      final sourceText = updated.extractedText.isNotEmpty ? updated.extractedText : content;
+      final studyText = _studyText(sourceText, chunks, studyChunks);
       if (generateLessons) {
         if (_lessonAgentService != null && updated.topicId.isNotEmpty) {
           onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingLesson);
-          final textForLesson = updated.extractedText.isNotEmpty ? updated.extractedText : content;
           final lessonResult = await _lessonAgentService.generateLessonFromSource(
             subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
             topicId: updated.topicId,
             topicTitle: title,
-            sourceContent: textForLesson,
+            sourceContent: studyText,
             localeName: _localeName,
           );
           if (lessonResult.isFailure || lessonResult.data == null) {
@@ -1023,12 +1037,11 @@ class ContentPipeline {
       if (generateSlideDecks) {
         if (_slideDeckGenerator != null && updated.topicId.isNotEmpty) {
           onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingSlideDeck);
-          final textForSlideDeck = updated.extractedText.isNotEmpty ? updated.extractedText : content;
           final slideDeckResult = await _slideDeckGenerator.generateSlideDeck(
             subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
             topicId: updated.topicId,
             topicTitle: title,
-            sourceContent: textForSlideDeck,
+            sourceContent: studyText,
             localeName: _localeName,
           );
           if (slideDeckResult.isSuccess) {
@@ -1082,9 +1095,8 @@ class ContentPipeline {
         if (_flashcardGenerator != null && updated.topicId.isNotEmpty) {
           onProgress?.call(ProcessingStatus.generatingFlashcards, _l10n.pipelineStageGeneratingFlashcards);
           updated = _updateStatus(updated, ProcessingStatus.generatingFlashcards);
-          final textForFlashcards = updated.extractedText.isNotEmpty ? updated.extractedText : content;
           final flashcardResult = await _flashcardGenerator.generateFlashcards(
-            content: textForFlashcards,
+            content: studyText,
             sourceId: sourceId,
             topicId: updated.topicId,
             subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
@@ -1358,6 +1370,25 @@ class ContentPipeline {
 
   Source _updateStatus(Source source, ProcessingStatus status) {
     return source.copyWith(processingStatus: status.name);
+  }
+
+  // Some extractors supply only a partial chunk index. Never reconstruct
+  // a whole-document prompt from that index unless all text is accounted for.
+  static String _studyText(
+    String original, List<SourceChunk> chunks, List<SourceChunk> retained,
+  ) {
+    if (retained.length == chunks.length) return original;
+    var offset = 0;
+    for (final chunk in chunks) {
+      final start = original.indexOf(chunk.text, offset);
+      if (start < 0 || original.substring(offset, start).trim().isNotEmpty) {
+        return original;
+      }
+      offset = start + chunk.text.length;
+    }
+    if (original.substring(offset).trim().isNotEmpty) return original;
+    final text = retained.map((c) => c.text).join('\n\n');
+    return text.trim().isEmpty ? original : text;
   }
 
   /// Serialises the effective chunk list for persistence (#827). Empty lists
