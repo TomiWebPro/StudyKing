@@ -204,11 +204,34 @@ class _FakePlanAdherenceRepo extends PlanAdherenceRepository {
 class _FakeSessionRepo extends SessionRepository {
   final List<Session> _sessions;
   final bool _throwOnGetByDate;
+  final int _weeklyMs;
+  final bool _failWeekly;
+  final bool _throwOnWeekly;
+  SessionType? lastWeeklyType;
+  String? lastWeeklyStudentId;
   bool used = false;
 
-  _FakeSessionRepo({List<Session> sessions = const [], bool throwOnGetByDate = false})
-      : _sessions = sessions,
-        _throwOnGetByDate = throwOnGetByDate;
+  _FakeSessionRepo({
+    List<Session> sessions = const [],
+    bool throwOnGetByDate = false,
+    int weeklyMs = 0,
+    bool failWeekly = false,
+    bool throwOnWeekly = false,
+  })  : _sessions = sessions,
+        _throwOnGetByDate = throwOnGetByDate,
+        _weeklyMs = weeklyMs,
+        _failWeekly = failWeekly,
+        _throwOnWeekly = throwOnWeekly;
+
+  @override
+  Future<Result<int>> getWeeklyDurationMs(
+      {required String studentId, required SessionType? type}) async {
+    lastWeeklyType = type;
+    lastWeeklyStudentId = studentId;
+    if (_throwOnWeekly) throw Exception('getWeeklyDurationMs error');
+    if (_failWeekly) return Result.failure('weekly failed');
+    return Result.success(_weeklyMs);
+  }
 
   @override
   Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
@@ -678,6 +701,44 @@ void main() {
       expect(result.totalSessions, 1);
       expect(result.completedSessions, 1);
       expect(result.plannedMinutes, 60);
+    });
+  });
+
+  group('dashboardWeeklyFocusMsProvider', () {
+    test('returns the weekly focus duration and asks for focus sessions',
+        () async {
+      final sessionRepo = _FakeSessionRepo(weeklyMs: 5400000);
+      final container = _createContainer(sessionRepo: sessionRepo);
+      addTearDown(container.dispose);
+
+      final result =
+          await container.read(dashboardWeeklyFocusMsProvider('s1').future);
+
+      expect(result, 5400000);
+      expect(sessionRepo.lastWeeklyType, SessionType.focus);
+      expect(sessionRepo.lastWeeklyStudentId, 's1');
+    });
+
+    test('returns 0 when the repository reports a failure', () async {
+      final sessionRepo = _FakeSessionRepo(failWeekly: true);
+      final container = _createContainer(sessionRepo: sessionRepo);
+      addTearDown(container.dispose);
+
+      final result =
+          await container.read(dashboardWeeklyFocusMsProvider('s1').future);
+
+      expect(result, 0);
+    });
+
+    test('returns 0 when the repository throws', () async {
+      final sessionRepo = _FakeSessionRepo(throwOnWeekly: true);
+      final container = _createContainer(sessionRepo: sessionRepo);
+      addTearDown(container.dispose);
+
+      final result =
+          await container.read(dashboardWeeklyFocusMsProvider('s1').future);
+
+      expect(result, 0);
     });
   });
 
