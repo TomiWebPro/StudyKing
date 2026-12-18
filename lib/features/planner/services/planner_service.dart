@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/widgets.dart' show Locale;
+import 'package:flutter/widgets.dart' show Locale, visibleForTesting;
 import 'package:uuid/uuid.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/planner/data/repositories/plan_repository.dart';
@@ -100,8 +100,7 @@ class PlannerService {
   final Set<String> _acceptingPendingActionIds = {};
 
   ActionExecutor get actionExecutor {
-    _actionExecutor ??= ActionExecutor(plannerService: this);
-    return _actionExecutor!;
+    return _actionExecutor ??= ActionExecutor(plannerService: this);
   }
 
   PlannerService({
@@ -1062,7 +1061,8 @@ class PlannerService {
       savedSessionId = session.id;
       var lessonStateSaved = true;
       Session finalSession = session;
-      if (lessonAgentService != null && topicId.isNotEmpty) {
+      final lessonAgent = lessonAgentService;
+      if (lessonAgent != null && topicId.isNotEmpty) {
         final executor = idleExecutor;
         if (executor != null) {
           // Vision Next-Term §4.1: lesson pre-generation is preparation and
@@ -1080,7 +1080,7 @@ class PlannerService {
           }
         } else {
           try {
-            final lessonResult = await lessonAgentService!.generateLesson(
+            final lessonResult = await lessonAgent.generateLesson(
               subjectId: subjectId,
               topicId: topicId,
               topicTitle: topicTitle,
@@ -1199,6 +1199,17 @@ class PlannerService {
     Session session,
     String topicTitle,
   ) async {
+    final lessonAgent = lessonAgentService;
+    if (lessonAgent == null) {
+      _logger.w(
+        'Lesson pre-generation is not configured; skipping prep for '
+        'session ${session.id}',
+      );
+      return {
+        'success': false,
+        'error': 'Lesson pre-generation is not configured',
+      };
+    }
     try {
       final booked = (await sessionRepo.get(session.id)).data;
       if (booked == null ||
@@ -1207,7 +1218,7 @@ class PlannerService {
           booked.lessonReady == true) {
         return {'success': false, 'error': 'Session no longer needs preparation'};
       }
-      final lessonResult = await lessonAgentService!.generateLesson(
+      final lessonResult = await lessonAgent.generateLesson(
         subjectId: session.subjectId ?? '',
         topicId: session.topicId ?? '',
         topicTitle: topicTitle,
@@ -1266,6 +1277,16 @@ class PlannerService {
       return {'success': false, 'error': e.toString()};
     }
   }
+
+  /// Runs the lesson-prep task body for [session]: generates the lesson and
+  /// links it back. Exposed for tests because the production caller runs it
+  /// inside the [IdleExecutor] closure, so the missing-[lessonAgentService]
+  /// guard in [_generateAndLinkLesson] is unreachable through the public API.
+  @visibleForTesting
+  Future<Map<String, dynamic>> runLessonPrep(
+    Session session,
+    String topicTitle,
+  ) => _generateAndLinkLesson(session, topicTitle);
 
   Future<bool> _persistLessonState(String sessionId, Session session) async {
     final saveResult = await sessionRepo.save(sessionId, session);

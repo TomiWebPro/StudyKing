@@ -434,6 +434,140 @@ void main() {
       });
     });
 
+    group('Nullable service force-unwraps', () {
+      // Baseline allowlist: pre-existing `!` uses on nullable collaborator
+      // fields (type ending in Service/Manager/Repository/Agent/Executor/
+      // Controller, plus the speech/TTS plugins). The value is the exact
+      // number of sites (as counted by the scanner below) that may remain in
+      // the file. The three files fixed for #303 are pinned at 0. Any
+      // *additional* site in an allowlisted file fails this guard, as does
+      // any site in a file not listed here. When an intentional site is
+      // removed, lower the baseline (or delete the entry); never raise one
+      // for new code.
+      final nullableServiceBaseline = <String, int>{
+        'lib/core/services/voice_service.dart': 0,
+        'lib/features/planner/services/planner_service.dart': 0,
+        'lib/features/teaching/presentation/tutor_screen.dart': 0,
+        'lib/core/services/engagement_scheduler.dart': 1,
+        'lib/core/services/llm_agent/agent_loop.dart': 1,
+        'lib/core/services/llm_agent/idle_executor.dart': 1,
+        'lib/features/ingestion/presentation/upload_screen.dart': 1,
+        'lib/features/llm_tasks/presentation/llm_task_manager_screen.dart': 1,
+        'lib/features/mentor/presentation/mentor_screen.dart': 2,
+        'lib/features/mentor/services/mentor_context_builder.dart': 3,
+        'lib/features/questions/presentation/widgets/canvas_drawing_widget.dart': 1,
+        'lib/features/quickguide/presentation/quick_guide_screen.dart': 1,
+        'lib/features/teaching/services/tutor_service.dart': 4,
+      };
+
+      // A nullable field/parameter whose type names a collaborator that
+      // should be injected rather than force-unwrapped. Deliberately
+      // line-based: multi-line initializers and generic wrappers such as
+      // `List<FooService>?` are out of scope, so the scan stays simple and
+      // the non-vacuity check below catches a wholesale regex break.
+      final declarationPattern = RegExp(
+        r'^\s*(?:(?:late|static|final|const)\s+)*'
+        r'([A-Za-z_][\w.]*(?:<[^;=]*>)?)\?\s+'
+        r'(\w+)\s*(?:=[^;]*)?;',
+      );
+      final serviceTypePattern = RegExp(
+        r'^(?:.*\.)?[A-Za-z_]\w*(?:Service|Manager|Repository|Agent|Executor|Controller)$',
+      );
+      const extraServiceTypes = {'SpeechToText', 'FlutterTts'};
+
+      String baseTypeName(String type) {
+        var name = type;
+        final generic = name.indexOf('<');
+        if (generic >= 0) name = name.substring(0, generic);
+        final dot = name.lastIndexOf('.');
+        if (dot >= 0) name = name.substring(dot + 1);
+        return name;
+      }
+
+      // Same comment handling as the throw guard above: a `!` mentioned in
+      // prose must not count as a site.
+      String stripComments(String content) {
+        final out = StringBuffer();
+        var inBlockComment = false;
+        for (final line in content.split('\n')) {
+          var text = line;
+          if (inBlockComment) {
+            final end = text.indexOf('*/');
+            if (end < 0) continue;
+            text = text.substring(end + 2);
+            inBlockComment = false;
+          }
+          final start = text.indexOf('/*');
+          if (start >= 0) {
+            final end = text.indexOf('*/', start + 2);
+            if (end < 0) {
+              inBlockComment = true;
+              text = text.substring(0, start);
+            } else {
+              text = text.substring(0, start) + text.substring(end + 2);
+            }
+          }
+          final slashes = text.indexOf('//');
+          if (slashes >= 0) text = text.substring(0, slashes);
+          out.writeln(text);
+        }
+        return out.toString();
+      }
+
+      test('no force-unwrap on a nullable service field beyond baseline', () {
+        final files = <String>[];
+        for (final entity in Directory(libDir).listSync(recursive: true)) {
+          if (entity is File && entity.path.endsWith('.dart')) {
+            files.add(entity.path.replaceAll(r'\', '/'));
+          }
+        }
+
+        final violations = <String>[];
+        var scannedFields = 0;
+        for (final path in files) {
+          final relative = path.substring(projectRoot.length + 1);
+          final content = stripComments(File(path).readAsStringSync());
+          final names = <String>{};
+          for (final line in content.split('\n')) {
+            final match = declarationPattern.firstMatch(line);
+            if (match == null) continue;
+            final type = match.group(1)!;
+            if (serviceTypePattern.hasMatch(type) ||
+                extraServiceTypes.contains(baseTypeName(type))) {
+              names.add(match.group(2)!);
+            }
+          }
+          if (names.isEmpty) continue;
+          scannedFields += names.length;
+          var count = 0;
+          for (final name in names) {
+            count += RegExp('(?<![\\w\$])${RegExp.escape(name)}!(?!=)')
+                .allMatches(content)
+                .length;
+          }
+          final allowed = nullableServiceBaseline[relative] ?? 0;
+          if (count > allowed) {
+            final baseline = nullableServiceBaseline.containsKey(relative)
+                ? ' (allowed baseline: $allowed)'
+                : '';
+            violations.add(
+              '$relative: $count force-unwrap(s) on nullable service '
+              'field(s)$baseline',
+            );
+          }
+        }
+
+        if (scannedFields == 0) {
+          fail('No nullable service fields found under $libDir; '
+              'the force-unwrap guard would be vacuous');
+        }
+        if (violations.isNotEmpty) {
+          fail('Force-unwraps on nullable service fields '
+              '(${violations.length}):\n${violations.join('\n')}');
+        }
+      });
+    });
+
     group('Service/Repository throw statements', () {
       // Baseline allowlist: pre-existing, intentional `throw`/`rethrow`/
       // `Future.error` sites. The value is the exact number of sites (as

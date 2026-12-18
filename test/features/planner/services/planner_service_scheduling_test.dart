@@ -792,6 +792,32 @@ void main() {
       createdAt: DateTime.now(),
     );
 
+    test('null lessonAgentService returns the not-configured failure map', () async {
+      final svc = createPlannerService(
+        repository: masteryRepo,
+        topicRepository: topicRepo,
+        planRepo: planRepo,
+        roadmapRepo: roadmapRepo,
+        sessionRepo: repo,
+        pendingActionRepo: pendingActionRepo,
+        planOrchestrator: planOrchestrator,
+      );
+      final session = Session(
+        id: 'session-null-agent',
+        studentId: 'test-student',
+        startTime: DateTime.now(),
+        lessonReady: false,
+      );
+      await repo.save(session.id, session);
+
+      final result = await svc.runLessonPrep(session, 'Kinematics');
+
+      expect(result, {
+        'success': false,
+        'error': 'Lesson pre-generation is not configured',
+      });
+    });
+
     test('returns before generating and enqueues one lesson_prep task', () async {
       var generationCalls = 0;
       final svc = createPlannerService(
