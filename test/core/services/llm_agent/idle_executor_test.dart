@@ -2604,6 +2604,70 @@ void main() {
     });
   });
 
+  group('IdleExecutor task cancellation handlers (issue #577)', () {
+    test('handler receives the cancelled task exactly once', () async {
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      final cancelled = <IdleTask>[];
+      executor.addTaskCancellationHandler(cancelled.add);
+
+      await executor.enqueue('cancel me', () async {});
+      final task = executor.queuedTasks.single;
+
+      expect(executor.cancelQueuedTask(task.id), isTrue);
+      expect(cancelled, hasLength(1));
+      expect(cancelled.single, same(task),
+          reason: 'the handler must see the exact queued task');
+      expect(executor.queuedTasks, isEmpty);
+
+      expect(executor.cancelQueuedTask(task.id), isFalse);
+      expect(cancelled, hasLength(1),
+          reason: 'an unknown/already removed id must not re-notify');
+
+      executor.dispose();
+    });
+
+    test('handler is not called for a running or unknown id', () async {
+      final gate = Completer<void>();
+      final executor = IdleExecutor();
+      final cancelled = <IdleTask>[];
+      executor.addTaskCancellationHandler(cancelled.add);
+
+      final run = executor.enqueue('running task', () async {
+        await gate.future;
+      });
+      await Future<void>.delayed(Duration.zero);
+      final running = executor.queue.single;
+      expect(running.isRunning, isTrue);
+
+      expect(executor.cancelQueuedTask(running.id), isFalse);
+      expect(executor.cancelQueuedTask('missing-task'), isFalse);
+      expect(cancelled, isEmpty,
+          reason: 'running/unknown tasks cannot be cancelled from the queue');
+
+      gate.complete();
+      await run;
+      executor.dispose();
+    });
+
+    test('handlers are additive and a throwing handler does not block',
+        () async {
+      final executor = IdleExecutor(shouldDeferForQuietHours: (_) => true);
+      final seen = <String>[];
+      executor.addTaskCancellationHandler((_) => throw StateError('boom'));
+      executor.addTaskCancellationHandler((task) => seen.add(task.id));
+
+      await executor.enqueue('cancel me', () async {});
+      final task = executor.queuedTasks.single;
+
+      expect(executor.cancelQueuedTask(task.id), isTrue);
+      expect(seen, [task.id],
+          reason: 'a second owner must still be notified after a failure');
+      expect(executor.queuedTasks, isEmpty);
+
+      executor.dispose();
+    });
+  });
+
   group('IdleExecutor prep attribution (issue #575)', () {
     test('concurrent foreground LLM work is not charged to the prep task',
         () async {
