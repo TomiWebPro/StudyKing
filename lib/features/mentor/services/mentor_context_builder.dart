@@ -390,7 +390,7 @@ class MentorContextBuilder {
       // Never render a failed mastery read as "no weak topics": the mentor
       // would tell the student they have no weak areas when the box read
       // failed (architect rework: failure-as-empty).
-      buffer.writeln('$bullet${l10n.mentorContextWeakTopics}: unavailable (mastery read failed)');
+      buffer.writeln('$bullet${l10n.mentorContextWeakTopics} unavailable (mastery read failed)');
     } else if ((weakTopicsResult.data ?? const <MasteryState>[]).isNotEmpty) {
       final weakTopics = weakTopicsResult.data ?? const <MasteryState>[];
       buffer.writeln('$bullet${l10n.mentorContextWeakTopics}');

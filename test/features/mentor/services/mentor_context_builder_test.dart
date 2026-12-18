@@ -41,6 +41,8 @@ class _FakeSessionRepo extends SessionRepository {
   int _todayDurationMs = 0;
   Map<String, int> _todayDurationBySubject = {};
   bool _failTodayDuration = false;
+  bool _failTodaySessions = false;
+  bool _failTodayDurationBySubject = false;
 
   void setAllSessions(List<Session> sessions) => _allSessions = sessions;
   void setTodaySessions(List<Session> sessions) => _todaySessions = sessions;
@@ -48,12 +50,17 @@ class _FakeSessionRepo extends SessionRepository {
   void setTodayDurationBySubject(Map<String, int> map) =>
       _todayDurationBySubject = Map<String, int>.from(map);
   void setFailTodayDuration(bool v) => _failTodayDuration = v;
+  void setFailTodaySessions(bool v) => _failTodaySessions = v;
+  void setFailTodayDurationBySubject(bool v) => _failTodayDurationBySubject = v;
 
   @override
   Future<Result<List<Session>>> getAll() async => Result.success(_allSessions);
 
   @override
-  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async => Result.success(_todaySessions);
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async =>
+      _failTodaySessions
+          ? Result.failure('simulated getByDate failure')
+          : Result.success(_todaySessions);
 
   @override
   Future<Result<int>> getTodayDurationMs(String studentId) async => _failTodayDuration
@@ -62,20 +69,27 @@ class _FakeSessionRepo extends SessionRepository {
 
   @override
   Future<Result<Map<String, int>>> getTodayDurationBySubject(String studentId) async =>
-      Result.success(Map<String, int>.from(_todayDurationBySubject));
+      _failTodayDurationBySubject
+          ? Result.failure('simulated by-subject duration read failure')
+          : Result.success(Map<String, int>.from(_todayDurationBySubject));
 }
 
 class _FakeMasteryGraphService extends MasteryGraphService {
   List<MasteryState> _weakTopics = [];
   List<QuestionMasteryState> _atRiskQuestions = [];
   bool _atRiskFailure = false;
+  bool _weakTopicsFailure = false;
 
   void setWeakTopics(List<MasteryState> topics) => _weakTopics = topics;
   void setAtRiskQuestions(List<QuestionMasteryState> qs) => _atRiskQuestions = qs;
   void setAtRiskFailure(bool v) => _atRiskFailure = v;
+  void setWeakTopicsFailure(bool v) => _weakTopicsFailure = v;
 
   @override
-  Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async => Result.success(_weakTopics);
+  Future<Result<List<MasteryState>>> getWeakTopics(String studentId, {String? subjectId}) async =>
+      _weakTopicsFailure
+          ? Result.failure('simulated getWeakTopics failure')
+          : Result.success(_weakTopics);
 
   @override
   Future<Result<List<QuestionMasteryState>>> getAtRiskQuestions(String studentId, {double threshold = 0.5}) async {
@@ -306,6 +320,7 @@ class _FakeLearningMethodAnalyticsService
     extends LearningMethodAnalyticsService {
   Map<String, dynamic> insights;
   int initCalls = 0;
+  bool failInsights = false;
 
   _FakeLearningMethodAnalyticsService(this.insights);
 
@@ -318,6 +333,9 @@ class _FakeLearningMethodAnalyticsService
   Future<Result<Map<String, dynamic>>> getLearningInsights(
     String studentId,
   ) async {
+    if (failInsights) {
+      return Result.failure('simulated learning insights failure');
+    }
     return Result.success(insights);
   }
 }
@@ -409,6 +427,81 @@ void main() {
         // ...while count lines degrade to explicit zero defaults.
         expect(result.data, contains('Total attempts: 0'));
         expect(result.data, contains('Weekly activity: 0'));
+      });
+
+      test('a failed weak-topics read is marked unavailable, never '
+          '"no weak topics" (architect rework)', () async {
+        final mastery = _FakeMasteryGraphService()
+          ..setWeakTopicsFailure(true);
+        final builder = _createBuilder(masteryService: mastery);
+
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(
+          result.data,
+          contains('unavailable (mastery read failed)'),
+        );
+      });
+
+      test('a failed today-sessions read is marked unavailable, never '
+          '"no sessions today" (architect rework)', () async {
+        final sessions = _FakeSessionRepo()..setFailTodaySessions(true);
+        final builder = _createBuilder(sessionRepository: sessions);
+
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(
+          result.data,
+          contains("Today's sessions: unavailable (session history read failed)"),
+        );
+      });
+
+      test('a failed learning-insights read is marked unavailable, never '
+          'default insights (architect rework)', () async {
+        final analytics = _FakeLearningMethodAnalyticsService({})
+          ..failInsights = true;
+        final builder = _createBuilder(learningAnalyticsService: analytics);
+
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(
+          result.data,
+          contains('Learning Method Insights: unavailable (analytics read failed)'),
+        );
+      });
+
+      test('a failed at-risk read is marked unavailable, never '
+          '"no recent mistakes" (architect rework)', () async {
+        final mastery = _FakeMasteryGraphService()..setAtRiskFailure(true);
+        final builder = _createBuilder(masteryService: mastery);
+
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(
+          result.data,
+          contains('Recent mistakes unavailable (mastery read failed)'),
+        );
+      });
+
+      test('a failed per-subject duration read is marked unavailable, never '
+          'an empty breakdown (architect rework)', () async {
+        final sessions = _FakeSessionRepo()
+          ..setFailTodayDurationBySubject(true);
+        final builder = _createBuilder(sessionRepository: sessions);
+
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(
+          result.data,
+          contains(
+            'Per-subject study time today: unavailable (session read failed)',
+          ),
+        );
       });
 
       test('non-numeric stat values are omitted, never interpolated raw '
@@ -2732,13 +2825,19 @@ void main() {
         expect(result.data, isNot(contains('Recent mistakes')));
       });
 
-      test('degrades gracefully when the mastery service fails', () async {
+      test('surfaces an unavailable marker when the mastery service fails '
+          '(architect rework: failure-as-empty)', () async {
         final mastery = _FakeMasteryGraphService();
         mastery.setAtRiskFailure(true);
         final builder = _createBuilder(masteryService: mastery);
         final result = await builder.buildContextPrompt();
         expect(result.isSuccess, isTrue);
-        expect(result.data, isNot(contains('Recent mistakes')));
+        // A failed read must not look like "no recent mistakes": the mentor
+        // would then tell the student they have none, as a fabricated fact.
+        expect(
+          result.data,
+          contains('Recent mistakes unavailable (mastery read failed)'),
+        );
       });
 
       test('caps the number of per-question mistake lines', () async {

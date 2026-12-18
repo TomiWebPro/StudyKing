@@ -25,12 +25,14 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class _FakeSessions extends SessionRepository {
   @override
-  Future<Result<List<Session>>> getByDate(DateTime d) async =>
+  Future<Result<List<Session>>> getByDate(String studentId, DateTime d) async =>
       Result.success(const []);
   @override
-  Future<Result<int>> getTodayDurationMs() async => Result.success(0);
+  Future<Result<int>> getTodayDurationMs(String studentId) async =>
+      Result.success(0);
   @override
-  Future<Result<Map<String, int>>> getTodayDurationBySubject() async =>
+  Future<Result<Map<String, int>>> getTodayDurationBySubject(
+          String studentId) async =>
       Result.success(const {});
   @override
   Future<Result<int>> getConsecutiveStudyDays() async => Result.success(0);
