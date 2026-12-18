@@ -577,6 +577,10 @@ void main() {
       });
 
       test('returns the intended failure instead of throwing when the box is closed', () async {
+        // The shared lessons box is open from setUp, and Repository.isOpen
+        // lazily attaches to a globally open box, so close it first to
+        // exercise the genuinely closed-box path.
+        await Hive.close();
         final closedRepo = LessonRepository();
 
         final result = await closedRepo.setValidationStatus(
