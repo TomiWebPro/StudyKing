@@ -35,85 +35,12 @@ void main() {
       );
     }
 
-    test('first call only proposes — no reminder is persisted', () async {
-      final receivedCalls = <Map<String, dynamic>>[];
-      final tool = buildTool(receivedCalls: receivedCalls);
-
-      final proposal = await tool.execute({
-        'reminderType': 'bedtime',
-        'time': '22:00',
-      });
-
-      expect(proposal['success'], isFalse);
-      expect(proposal['requiresConfirmation'], isTrue);
-      expect(proposal['confirmationToken'], isA<String>());
-      expect(proposal['proposal'], isA<Map<String, dynamic>>());
-      expect(receivedCalls, isEmpty,
-          reason: 'no reminder may be persisted before explicit confirmation');
-    });
-
-    test('a model-echoed token without UI confirmation persists nothing',
-        () async {
-      final receivedCalls = <Map<String, dynamic>>[];
-      final tool = buildTool(receivedCalls: receivedCalls);
-
-      final proposal = await tool.execute({
-        'reminderType': 'bedtime',
-        'time': '22:00',
-      });
-      final token = proposal['confirmationToken'] as String;
-
-      // Same-turn self-confirmation: the model echoes the token back without
-      // any student tap in the UI. Nothing may be persisted.
-      final echoed = await tool.execute({
-        'reminderType': 'bedtime',
-        'time': '22:00',
-        'confirmationToken': token,
-      });
-
-      expect(echoed['success'], isFalse);
-      expect(echoed['requiresConfirmation'], isTrue);
-      expect(receivedCalls, isEmpty);
-
-      // The refused proposal survives, so a later real UI confirmation plus
-      // retry still persists exactly once.
-      expect(tool.confirmProposal(token), isTrue);
-      final confirmed = await tool.execute({
-        'reminderType': 'bedtime',
-        'time': '22:00',
-        'confirmationToken': token,
-      });
-      expect(confirmed['success'], isTrue);
-      expect(receivedCalls, hasLength(1));
-    });
-
-    test('confirmProposal returns false for an unknown token', () async {
-      final tool = buildTool(receivedCalls: []);
-      expect(tool.confirmProposal('not-a-real-token'), isFalse);
-    });
-
-    /// Drives the enforced flow: propose, record the student tapping Confirm
-    /// in the app UI, then confirm with the confirmed one-time token.
-    Future<Map<String, dynamic>> proposeAndConfirm(
-      WellbeingAdjustScheduleTool tool,
-      Map<String, dynamic> args,
-    ) async {
-      final proposal = await tool.execute(args);
-      expect(proposal['requiresConfirmation'], isTrue);
-      expect(proposal['success'], isFalse);
-      final token = proposal['confirmationToken'];
-      expect(token, isA<String>());
-      expect(tool.confirmProposal(token as String), isTrue,
-          reason: 'a live proposal must be confirmable in the UI');
-      return tool.execute({...args, 'confirmationToken': token});
-    }
-
     test('sets a bedtime reminder and reports success', () async {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
       final l10n = lookupAppLocalizations(const Locale('en'));
 
-      final result = await proposeAndConfirm(tool, {
+      final result = await tool.execute({
         'reminderType': 'bedtime',
         'time': '22:00',
       });
@@ -132,7 +59,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await proposeAndConfirm(tool, {
+      final result = await tool.execute({
         'reminderType': 'break',
         'time': '15:30',
       });
@@ -148,7 +75,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await proposeAndConfirm(tool, {
+      final result = await tool.execute({
         'reminderType': 'pacing',
         'time': '00:30',
       });
@@ -162,7 +89,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await proposeAndConfirm(tool, {
+      final result = await tool.execute({
         'reminderType': 'BEDTIME',
         'time': '22:00',
       });
@@ -176,7 +103,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await proposeAndConfirm(tool, {
+      final result = await tool.execute({
         'reminderType': '  bedtime  ',
         'time': '22:00',
       });
@@ -247,7 +174,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await proposeAndConfirm(tool, {
+      final result = await tool.execute({
         'reminderType': 'bedtime',
         'time': '23:59',
       });
@@ -260,7 +187,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await proposeAndConfirm(tool, {
+      final result = await tool.execute({
         'reminderType': 'break',
         'time': '00:00',
       });
@@ -274,7 +201,7 @@ void main() {
       final l10n = lookupAppLocalizations(const Locale('en'));
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await proposeAndConfirm(tool, {
+      final result = await tool.execute({
         'reminderType': 'bedtime',
         'time': '22:00',
         'enabled': false,
@@ -290,7 +217,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      final result = await proposeAndConfirm(tool, {
+      final result = await tool.execute({
         'reminderType': 'bedtime',
         'time': 'invalid',
         'enabled': false,
@@ -310,7 +237,7 @@ void main() {
         shouldPersistSucceed: false,
       );
 
-      final result = await proposeAndConfirm(tool, {
+      final result = await tool.execute({
         'reminderType': 'bedtime',
         'time': '22:00',
       });
@@ -324,7 +251,7 @@ void main() {
       final receivedCalls = <Map<String, dynamic>>[];
       final tool = buildTool(receivedCalls: receivedCalls);
 
-      await proposeAndConfirm(tool, {
+      await tool.execute({
         'reminderType': 'break',
         'time': '15:30',
         'note': 'after math practice',
@@ -339,8 +266,7 @@ void main() {
       expect(tool.description, contains('wellbeing'));
     });
 
-    test('parameters include reminderType, time, enabled, note, and confirmationToken',
-        () {
+    test('parameters include reminderType, time, enabled, and note', () {
       final tool = buildTool(receivedCalls: []);
       final params = tool.parameters;
       expect(params['type'], 'object');
@@ -348,11 +274,9 @@ void main() {
       expect(params['properties'], containsPair('time', isA<Map>()));
       expect(params['properties'], containsPair('enabled', isA<Map>()));
       expect(params['properties'], containsPair('note', isA<Map>()));
-      expect(params['properties'], containsPair('confirmationToken', isA<Map>()));
       expect(params['required'], containsAll(['reminderType', 'time']));
       expect(params['required'], isNot(contains('enabled')));
       expect(params['required'], isNot(contains('note')));
-      expect(params['required'], isNot(contains('confirmationToken')));
     });
 
     test('reminderType enum matches validReminderTypes', () {

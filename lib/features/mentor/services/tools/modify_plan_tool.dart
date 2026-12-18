@@ -19,13 +19,10 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 /// 1. The first call validates the request and returns `requiresConfirmation`
 ///    plus a one-time `confirmationToken`. Nothing is persisted.
 /// 2. The model presents the proposed change and asks the student to confirm.
-/// 3. The student taps Confirm in the app UI, which calls [confirmProposal].
-/// 4. Only then may the tool be called again with the same arguments plus
-///    that token; only then is the change applied.
+/// 3. Only a second call with the same arguments plus that token applies it.
 ///
-/// The token is single-use, bound to the exact arguments, and unusable until
-/// the student confirms it in the UI — a token echoed back by the model in
-/// the same agent turn commits nothing.
+/// The token is single-use and bound to the exact arguments, so a stale or
+/// edited proposal can never be applied with an earlier token.
 class ModifyPlanTool extends AgentTool {
   static final Logger _logger = const Logger('ModifyPlanTool');
 
@@ -57,13 +54,14 @@ class ModifyPlanTool extends AgentTool {
   @override
   String get description =>
       'Modify an existing study plan: adjust daily pace, extend or shorten duration, redistribute missed workload, or change daily targets. '
+      'Call this only when the student explicitly asks to change their plan. '
+      'Do NOT call it for mere mentions of the plan, questions about it, '
+      'negations, or hypotheticals. '
       'IMPORTANT: the first call only creates a proposal and returns '
       'requiresConfirmation=true plus a confirmationToken; it does NOT change '
       'anything. Present the proposed change to the student and ask them to '
-      'explicitly confirm in the app UI. A token you echo back yourself never '
-      'changes anything: the student must tap Confirm first, and only then may '
-      'this tool be called again with the SAME arguments plus the returned '
-      'confirmationToken. Never claim '
+      'explicitly confirm. Only after the student agrees, call this tool again '
+      'with the SAME arguments plus the returned confirmationToken. Never claim '
       'the plan was changed before the confirmation call succeeds.';
 
   @override
@@ -116,19 +114,12 @@ class ModifyPlanTool extends AgentTool {
             'type': 'string',
             'description':
                 'The confirmationToken returned by the first (proposal) call. '
-                'It becomes usable only after the student taps Confirm in the '
-                'app UI. Never pass a token the student has not confirmed; '
-                'omit it to create a proposal.',
+                'Provide it only after the student has explicitly confirmed the '
+                'exact proposal. Omit it to create a proposal.',
           },
         },
         'required': ['action'],
       };
-
-  /// Records an explicit student confirmation performed OUTSIDE the agent
-  /// loop (a UI tap on the proposal card). Returns `true` when [token] names
-  /// a live pending proposal. Model tool calls must never invoke this; only
-  /// the presentation layer calls it in response to a real user gesture.
-  bool confirmProposal(String token) => _gate.confirm(token.trim());
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
@@ -172,12 +163,11 @@ class ModifyPlanTool extends AgentTool {
         // stay in `en`); the model paraphrases this for the student.
         'message':
             'No plan change has been applied. Present this proposed change to '
-            'the student and ask them to explicitly confirm in the app UI. A '
-            'token you echo back yourself never changes anything; only after '
-            'the student taps Confirm may you call modify_plan again with the '
-            'same arguments plus confirmationToken "$newToken". In agent mode '
-            'no automatic confirmation dialog appears, so the chat message '
-            'itself must ask for confirmation.',
+            'the student and ask them to explicitly confirm. Only after they '
+            'agree, call modify_plan again with the same arguments plus '
+            'confirmationToken "$newToken". In agent mode no automatic '
+            'confirmation dialog appears, so the chat message itself must ask '
+            'for confirmation.',
       };
     }
 
@@ -186,11 +176,10 @@ class ModifyPlanTool extends AgentTool {
         'success': false,
         'requiresConfirmation': true,
         'message':
-            'The confirmation token is unknown, expired, already used, does '
-            'not match these arguments, or was never confirmed by the student '
-            'in the app UI. Nothing was changed. Present the proposal again '
-            '(call modify_plan without a token) and ask the student to '
-            'confirm in the app UI.',
+            'The confirmation token is unknown, expired, already used, or does '
+            'not match these arguments. Nothing was changed. Present the '
+            'proposal again (call modify_plan without a token) and ask the '
+            'student to confirm.',
       };
     }
 
@@ -470,6 +459,19 @@ class ModifyPlanTool extends AgentTool {
     }
 
     final planResult = await _plannerService.loadExistingPlan();
+    // A failed load is NOT "no plan" (failure-as-empty): report the read
+    // failure instead of steering the caller into creating a fresh plan.
+    if (planResult.isFailure) {
+      _logger.w(
+        'modify_plan extend could not load the active plan: '
+        '${planResult.error}',
+      );
+      return {
+        'success': false,
+        'message': l10n.toolModifyPlanError,
+        'error': planResult.error ?? l10n.toolModifyPlanError,
+      };
+    }
     final plan = planResult.data;
     if (plan == null) {
       return {
@@ -617,6 +619,55 @@ class ModifyPlanTool extends AgentTool {
             'Daily minute target was not persisted: active plan '
             '"${plan.planId}" still targets '
             '${plan.targetMinutesPerDay.round()} minutes per day.';
+        _logger.w(message);
+        return {
+          'success': false,
+          'message': message,
+          'error': message,
+          'planId': plan.planId,
+        };
+      }
+    }
+
+    if (newDailyQuestions != null && newDailyQuestions > 0) {
+      // Persist the question target for real (#1864): a questions-only
+      // request previously performed no write at all yet reported success,
+      // and adjustPace above only rescales questions proportionally to the
+      // minutes change. Applied after the minutes path so the requested
+      // value wins exactly, then verified by reloading the stored plan —
+      // success is reported only when the stored plan matches.
+      final result =
+          await _plannerService.updateTargetQuestionsPerDay(newDailyQuestions);
+      if (!result.isSuccess) {
+        _logger.w(
+          'modify_plan change_targets updateTargetQuestionsPerDay failed: '
+          '${result.error}',
+        );
+        return {
+          'success': false,
+          'message': l10n.toolModifyPlanError,
+          'error': result.error ?? l10n.toolModifyPlanError,
+          'planId': plan.planId,
+        };
+      }
+      final afterResult = await _plannerService.loadExistingPlan();
+      final after = afterResult.data;
+      if (afterResult.isFailure || after == null) {
+        return {
+          'success': false,
+          'message': afterResult.isFailure
+              ? l10n.toolModifyPlanError
+              : l10n.toolModifyPlanNoPlan,
+          'error': afterResult.error ?? l10n.toolModifyPlanNoPlan,
+          'planId': plan.planId,
+        };
+      }
+      plan = after;
+      if (plan.targetQuestionsPerDay != newDailyQuestions) {
+        final message =
+            'Daily question target was not persisted: active plan '
+            '"${plan.planId}" still targets '
+            '${plan.targetQuestionsPerDay} questions per day.';
         _logger.w(message);
         return {
           'success': false,

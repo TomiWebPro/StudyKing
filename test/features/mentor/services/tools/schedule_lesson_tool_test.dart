@@ -1,18 +1,99 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
+import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/llm_agent/agent_loop.dart';
+import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/features/mentor/services/tools/schedule_lesson_tool.dart';
+import 'package:studyking/features/planner/services/action_executor.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+import '../../../../helpers/fakes.dart' as shared_fakes;
 import 'test_helpers.dart';
+
+class _AdvancingClock implements Clock {
+  DateTime _now;
+
+  _AdvancingClock(this._now);
+
+  void advance(Duration duration) {
+    _now = _now.add(duration);
+  }
+
+  @override
+  DateTime now() => _now;
+}
+
+/// Topic store whose read always fails, mirroring an unreadable Hive box.
+class _FailingTopicRepository extends shared_fakes.FakeTopicRepository {
+  @override
+  Future<Result<Topic?>> get(String id) async =>
+      Result.failure('topics box unavailable');
+}
+
+/// Scripted [LlmService] that feeds deterministic agent responses to the real
+/// [AgentLoop] parser, so a "model-only loop" can be exercised without a
+/// network call.
+class _ScriptedLlmService extends LlmService {
+  final List<String> _script;
+
+  _ScriptedLlmService(List<String> script)
+      : _script = List<String>.of(script),
+        super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'fake-key-for-model-only-loop',
+          ),
+        );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    if (_script.isEmpty) return Result.success('done');
+    return Result.success(_script.removeAt(0));
+  }
+}
 
 void main() {
   group('ScheduleLessonTool', () {
     late FakePlannerService planner;
+    late shared_fakes.FakeTopicRepository topics;
+    late FakePendingActionRepository pendingRepo;
 
     setUpAll(() async {
       await AppLocalizations.delegate.load(const Locale('en'));
     });
 
-    setUp(() => planner = FakePlannerService());
+    setUp(() {
+      topics = shared_fakes.FakeTopicRepository()
+        ..addTopic(Topic(
+          id: 't1',
+          subjectId: 's1',
+          title: 'Algebra',
+          description: '',
+          syllabusText: '',
+        ));
+      planner = FakePlannerService.withTopics(topicRepository: topics)
+        ..studentIdOverride = 'student-1';
+      pendingRepo = FakePendingActionRepository();
+    });
+
+    ScheduleLessonTool buildTool({Clock? clock}) => ScheduleLessonTool(
+      plannerService: planner,
+      localeName: 'en',
+      clock: clock,
+      pendingActionRepo: pendingRepo,
+    );
 
     Map<String, dynamic> request({
       String topicId = 't1',
@@ -20,341 +101,202 @@ void main() {
       String subjectId = 's1',
       DateTime? scheduledTime,
       Object? durationMinutes,
-      String? confirmationToken,
     }) {
       return {
         'topicId': topicId,
         'topicTitle': topicTitle,
         'subjectId': subjectId,
-        'scheduledTime': (scheduledTime ?? DateTime.now()).toIso8601String(),
+        'scheduledTime':
+            (scheduledTime ?? DateTime.now().add(const Duration(hours: 2)))
+                .toIso8601String(),
         if (durationMinutes != null) 'durationMinutes': durationMinutes,
-        if (confirmationToken != null) 'confirmationToken': confirmationToken,
       };
     }
 
-    /// Records the student tapping Confirm in the app UI, then replays the
-    /// tool call with the confirmed token.
-    Future<Map<String, dynamic>> confirmAndExecute(
-      ScheduleLessonTool tool,
-      Map<String, dynamic> Function(String token) buildRequest,
-      String token,
-    ) async {
-      expect(tool.confirmProposal(token), isTrue,
-          reason: 'a live proposal must be confirmable in the UI');
-      return tool.execute(buildRequest(token));
-    }
-
-    test('first call proposes and never schedules', () async {
-      planner.scheduleResult = true;
-      final tool = ScheduleLessonTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
-      final scheduledTime = DateTime.now();
+    test('first call records a UI-bound pending action and never schedules',
+        () async {
+      final tool = buildTool();
+      final scheduledTime = DateTime.now().add(const Duration(hours: 2));
 
       final result = await tool.execute(request(scheduledTime: scheduledTime));
 
       expect(result['success'], isFalse);
       expect(result['requiresConfirmation'], isTrue);
-      expect(result['confirmationToken'], isA<String>());
-      expect(result['confirmationToken'] as String, isNotEmpty);
+      expect(result['confirmationToken'], isNull,
+          reason: 'the model must never receive a consumable token');
+      expect(result['pendingActionId'], isA<String>());
       expect(result['proposal'], isA<Map<String, dynamic>>());
-      expect(planner.scheduleLessonCallCount, 0);
+      expect(planner.scheduleLessonCallCount, 0,
+          reason: 'a proposal must never reach the planner');
+      expect(pendingRepo.actions, hasLength(1));
+
+      final action = pendingRepo.actions.values.single;
+      expect(action.studentId, 'student-1');
+      expect(action.actionType, 'schedule');
+      expect(action.topicTitle, 'Algebra');
+      expect(action.payload['tool'], 'schedule_lesson');
+      expect(action.payload['topicId'], 't1');
+      expect(action.payload['subjectId'], 's1');
+      expect(action.payload['scheduledTime'],
+          scheduledTime.toIso8601String());
+      expect(action.payload['durationMinutes'], 30);
+      expect(action.payload['confirmationToken'], isNull);
     });
 
-    test(
-      'confirmed token schedules exactly once with the proposed values',
-      () async {
-        planner.scheduleResult = true;
-        final tool = ScheduleLessonTool(
-          plannerService: planner,
-          localeName: 'en',
-        );
-        final scheduledTime = DateTime.now();
+    test('re-proposing the same request reuses the pending action', () async {
+      final tool = buildTool();
+      final scheduledTime = DateTime.now().add(const Duration(hours: 2));
 
-        final proposal = await tool.execute(
-          request(scheduledTime: scheduledTime),
-        );
-        final token = proposal['confirmationToken'] as String;
+      final first = await tool.execute(request(scheduledTime: scheduledTime));
+      final second = await tool.execute(request(scheduledTime: scheduledTime));
 
-        final result = await confirmAndExecute(
-          tool,
-          (t) => request(scheduledTime: scheduledTime, confirmationToken: t),
-          token,
-        );
-
-        expect(result['success'], isTrue);
-        expect(result['message'], isA<String>());
-        expect(planner.scheduleLessonCallCount, 1);
-        expect(planner.lastScheduledTime, scheduledTime);
-      },
-    );
-
-    test(
-      'a model-echoed token without UI confirmation books nothing',
-      () async {
-        planner.scheduleResult = true;
-        final tool = ScheduleLessonTool(
-          plannerService: planner,
-          localeName: 'en',
-        );
-        final scheduledTime = DateTime.now();
-
-        final proposal = await tool.execute(
-          request(scheduledTime: scheduledTime),
-        );
-        final token = proposal['confirmationToken'] as String;
-
-        // Same-turn self-confirmation: the model echoes the token back
-        // without any student tap in the UI. Nothing may be booked.
-        final echoed = await tool.execute(
-          request(scheduledTime: scheduledTime, confirmationToken: token),
-        );
-
-        expect(echoed['success'], isFalse);
-        expect(echoed['requiresConfirmation'], isTrue);
-        expect(planner.scheduleLessonCallCount, 0);
-
-        // The refused proposal survives, so a later real UI confirmation
-        // plus retry still books exactly once.
-        final confirmed = await confirmAndExecute(
-          tool,
-          (t) => request(scheduledTime: scheduledTime, confirmationToken: t),
-          token,
-        );
-        expect(confirmed['success'], isTrue);
-        expect(planner.scheduleLessonCallCount, 1);
-      },
-    );
-
-    test('confirmProposal returns false for an unknown token', () async {
-      final tool = ScheduleLessonTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
-
-      expect(tool.confirmProposal('not-a-real-token'), isFalse);
+      expect(pendingRepo.actions, hasLength(1),
+          reason: 'a chatty model must not flood the student with duplicates');
+      expect(second['pendingActionId'], first['pendingActionId']);
     });
 
-    test('a confirmation token is single-use', () async {
-      planner.scheduleResult = true;
-      final tool = ScheduleLessonTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
-      final scheduledTime = DateTime.now();
+    test('a different time is queued as a separate action', () async {
+      final tool = buildTool();
+      final scheduledTime = DateTime.now().add(const Duration(hours: 2));
 
-      final proposal = await tool.execute(
-        request(scheduledTime: scheduledTime),
+      await tool.execute(request(scheduledTime: scheduledTime));
+      await tool.execute(
+        request(scheduledTime: scheduledTime.add(const Duration(hours: 1))),
       );
-      final token = proposal['confirmationToken'] as String;
 
-      final first = await confirmAndExecute(
-        tool,
-        (t) => request(scheduledTime: scheduledTime, confirmationToken: t),
-        token,
-      );
-      expect(first['success'], isTrue);
-      expect(planner.scheduleLessonCallCount, 1);
-
-      final replay = await tool.execute(
-        request(scheduledTime: scheduledTime, confirmationToken: token),
-      );
-      expect(replay['requiresConfirmation'], isTrue);
-      expect(replay['confirmationToken'], isNot(equals(token)));
-      expect(
-        planner.scheduleLessonCallCount,
-        1,
-        reason: 'replaying a consumed token must not double-book',
-      );
+      expect(pendingRepo.actions, hasLength(2));
     });
 
-    test(
-      'unknown token does not schedule and returns a fresh proposal',
-      () async {
-        final tool = ScheduleLessonTool(
-          plannerService: planner,
-          localeName: 'en',
-        );
+    test('a different duration is queued as a separate action', () async {
+      final tool = buildTool();
+      final scheduledTime = DateTime.now().add(const Duration(hours: 2));
 
-        final result = await tool.execute(
-          request(confirmationToken: 'not-a-real-token'),
-        );
-
-        expect(result['requiresConfirmation'], isTrue);
-        expect(result['confirmationToken'], isNot(equals('not-a-real-token')));
-        expect(planner.scheduleLessonCallCount, 0);
-      },
-    );
-
-    test('editing the proposal invalidates the original token', () async {
-      planner.scheduleResult = true;
-      final tool = ScheduleLessonTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
-      final proposedTime = DateTime.now();
-
-      final proposal = await tool.execute(request(scheduledTime: proposedTime));
-      final token = proposal['confirmationToken'] as String;
-
-      final edited = await tool.execute(
-        request(
-          scheduledTime: proposedTime.add(const Duration(hours: 1)),
-          confirmationToken: token,
-        ),
+      await tool.execute(request(scheduledTime: scheduledTime));
+      await tool.execute(
+        request(scheduledTime: scheduledTime, durationMinutes: 45),
       );
 
-      expect(edited['requiresConfirmation'], isTrue);
-      expect(
-        planner.scheduleLessonCallCount,
-        0,
-        reason: 'a token for a different time must never book',
-      );
-
-      // The stale token is gone; the edited proposal now needs its own token.
-      final editedToken = edited['confirmationToken'] as String;
-      final confirmed = await confirmAndExecute(
-        tool,
-        (t) => request(
-          scheduledTime: proposedTime.add(const Duration(hours: 1)),
-          confirmationToken: t,
-        ),
-        editedToken,
-      );
-      expect(confirmed['success'], isTrue);
-      expect(planner.scheduleLessonCallCount, 1);
+      expect(pendingRepo.actions, hasLength(2));
     });
 
-    test(
-      'a UI-confirmed token mismatched to edited arguments is discarded',
-      () async {
-        planner.scheduleResult = true;
-        final tool = ScheduleLessonTool(
-          plannerService: planner,
-          localeName: 'en',
-        );
-        final proposedTime = DateTime.now();
+    test('a model-only loop cannot book schedule_lesson', () async {
+      final tool = buildTool();
+      final scheduledTime =
+          DateTime.now().add(const Duration(hours: 2)).toIso8601String();
+      final registry = ToolRegistry()..register(tool);
+      final llm = _ScriptedLlmService([
+        'TOOL_CALL: schedule_lesson\n'
+            'ARGUMENTS: {"topicId": "t1", "topicTitle": "Algebra", '
+            '"subjectId": "s1", "scheduledTime": "$scheduledTime"}',
+        'TOOL_CALL: schedule_lesson\n'
+            'ARGUMENTS: {"topicId": "t1", "topicTitle": "Algebra", '
+            '"subjectId": "s1", "scheduledTime": "$scheduledTime", '
+            '"confirmationToken": "invented-token"}',
+        'Your lesson is booked.',
+      ]);
+      final loop = AgentLoop(
+        llmService: llm,
+        modelId: 'test-model',
+        toolRegistry: registry,
+      );
 
-        final proposal = await tool.execute(
-          request(scheduledTime: proposedTime),
-        );
-        final token = proposal['confirmationToken'] as String;
-        expect(tool.confirmProposal(token), isTrue);
+      final response = await loop.run(
+        userMessage: 'Book Algebra tomorrow at 10.',
+        studentId: 'student-1',
+        systemPrompt: 'You are an academic mentor.',
+      );
 
-        // Student confirmed, but the model edited the time: the mismatch
-        // branch must refuse and discard the token (no booking).
-        final mismatched = await tool.execute(
-          request(
-            scheduledTime: proposedTime.add(const Duration(hours: 1)),
-            confirmationToken: token,
-          ),
-        );
+      expect(response.toolCalls, hasLength(2),
+          reason: 'the model iterated and re-called the tool with a token');
+      expect(planner.scheduleLessonCallCount, 0,
+          reason: 'without a UI confirmation event nothing may be booked');
+      expect(pendingRepo.actions, hasLength(1));
+    });
 
-        expect(mismatched['success'], isFalse);
-        expect(mismatched['requiresConfirmation'], isTrue);
-        expect(planner.scheduleLessonCallCount, 0);
-
-        // The discarded token cannot be reused even with the original
-        // arguments, and is no longer confirmable.
-        final retry = await tool.execute(
-          request(
-            scheduledTime: proposedTime,
-            confirmationToken: token,
-          ),
-        );
-        expect(retry['success'], isFalse);
-        expect(planner.scheduleLessonCallCount, 0);
-        expect(tool.confirmProposal(token), isFalse);
-      },
-    );
-
-    test('oldest pending proposal is evicted beyond the pending cap',
+    test('accepting the pending action in the UI books exactly once',
         () async {
-      final tool = ScheduleLessonTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
-      final base = DateTime(2026, 1, 1, 9);
+      final tool = buildTool();
+      final scheduledTime = DateTime.now().add(const Duration(hours: 2));
 
-      // _maxPendingProposals is 32; the 33rd proposal evicts the oldest.
-      String? firstToken;
-      String? lastToken;
-      for (var i = 0; i < 33; i++) {
-        final proposal = await tool.execute(
-          request(
-            scheduledTime: base.add(Duration(minutes: i)),
-          ),
-        );
-        final token = proposal['confirmationToken'] as String;
-        firstToken ??= token;
-        lastToken = token;
-      }
-
-      expect(
-        tool.confirmProposal(firstToken!),
-        isFalse,
-        reason: 'evicted proposals can no longer be confirmed',
+      await tool.execute(
+        request(scheduledTime: scheduledTime, durationMinutes: 45),
       );
-      expect(tool.confirmProposal(lastToken!), isTrue);
+      final action = pendingRepo.actions.values.single;
+
+      final executor = ActionExecutor(plannerService: planner);
+      final result = await executor.execute(action);
+
+      expect(result.isSuccess, isTrue);
+      expect(planner.scheduleLessonCallCount, 1);
+      expect(planner.lastScheduledTime, scheduledTime);
+      expect(planner.lastScheduledDurationMinutes, 45);
+    });
+
+    test('refuses to propose when the student id is unavailable', () async {
+      planner.studentIdOverride = '';
+      final tool = buildTool();
+
+      final result = await tool.execute(request());
+
+      expect(result['success'], isFalse);
+      expect(result['requiresConfirmation'], isNot(isTrue));
+      expect(pendingRepo.actions, isEmpty);
       expect(planner.scheduleLessonCallCount, 0);
     });
 
-    test(
-      'reports failure when the confirmed scheduling does not succeed',
-      () async {
-        planner.scheduleResult = false;
-        final tool = ScheduleLessonTool(
-          plannerService: planner,
-          localeName: 'en',
-        );
-        final scheduledTime = DateTime.now();
+    test('refuses to propose when the pending store cannot be opened',
+        () async {
+      pendingRepo.failOnInit = true;
+      final tool = buildTool();
 
-        final proposal = await tool.execute(
-          request(scheduledTime: scheduledTime),
-        );
-        final token = proposal['confirmationToken'] as String;
+      final result = await tool.execute(request());
 
-        final result = await confirmAndExecute(
-          tool,
-          (t) => request(scheduledTime: scheduledTime, confirmationToken: t),
-          token,
-        );
+      expect(result['success'], isFalse);
+      expect(result['requiresConfirmation'], isNot(isTrue));
+      expect(planner.scheduleLessonCallCount, 0);
+    });
 
-        expect(result['success'], isFalse);
-        expect(result['message'], isA<String>());
-        expect(planner.scheduleLessonCallCount, 1);
-      },
-    );
+    test('refuses to propose when pending actions cannot be read', () async {
+      pendingRepo.failOnGetPending = true;
+      final tool = buildTool();
 
-    test('parses a stringified durationMinutes without throwing', () async {
-      planner.scheduleResult = true;
-      final tool = ScheduleLessonTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
-      final scheduledTime = DateTime.now();
+      final result = await tool.execute(request());
 
-      final proposal = await tool.execute(
-        request(scheduledTime: scheduledTime, durationMinutes: '45'),
-      );
-      final token = proposal['confirmationToken'] as String;
+      expect(result['success'], isFalse);
+      expect(result['requiresConfirmation'], isNot(isTrue));
+      expect(planner.scheduleLessonCallCount, 0);
+    });
 
-      final result = await confirmAndExecute(
-        tool,
-        (t) => request(
-          scheduledTime: scheduledTime,
-          durationMinutes: '45',
-          confirmationToken: t,
-        ),
-        token,
-      );
+    test('refuses to propose when the pending action cannot be saved',
+        () async {
+      pendingRepo.failOnCreate = true;
+      final tool = buildTool();
 
-      // The LLM emitted "45" as a string; the parsed value
-      // must reach the planner service.
-      expect(result['success'], isTrue);
-      expect(planner.scheduleLessonCallCount, 1);
-      expect(planner.lastScheduledDurationMinutes, equals(45));
+      final result = await tool.execute(request());
+
+      expect(result['success'], isFalse);
+      expect(result['requiresConfirmation'], isNot(isTrue));
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('parses a stringified durationMinutes into the proposal', () async {
+      final tool = buildTool();
+
+      await tool.execute(request(durationMinutes: '45'));
+
+      final action = pendingRepo.actions.values.single;
+      expect(action.payload['durationMinutes'], 45);
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('accepts boundary durationMinutes=240', () async {
+      final tool = buildTool();
+
+      final result = await tool.execute(request(durationMinutes: 240));
+
+      expect(result['requiresConfirmation'], isTrue);
+      final action = pendingRepo.actions.values.single;
+      expect(action.payload['durationMinutes'], 240);
     });
 
     for (final badDuration in [0, -30, 241]) {
@@ -362,10 +304,7 @@ void main() {
         'rejects out-of-range durationMinutes=$badDuration without '
         'proposing or scheduling',
         () async {
-          final tool = ScheduleLessonTool(
-            plannerService: planner,
-            localeName: 'en',
-          );
+          final tool = buildTool();
 
           final result = await tool.execute(
             request(durationMinutes: badDuration),
@@ -376,73 +315,14 @@ void main() {
           expect(result['message'], contains('240'));
           expect(result['requiresConfirmation'], isNot(isTrue),
               reason: 'an invalid duration must not create a proposal');
+          expect(pendingRepo.actions, isEmpty);
           expect(planner.scheduleLessonCallCount, 0);
         },
       );
     }
 
-    test(
-      'confirmed call with an out-of-range duration never schedules',
-      () async {
-        planner.scheduleResult = true;
-        final tool = ScheduleLessonTool(
-          plannerService: planner,
-          localeName: 'en',
-        );
-        final scheduledTime = DateTime.now();
-
-        final proposal = await tool.execute(
-          request(scheduledTime: scheduledTime),
-        );
-        final token = proposal['confirmationToken'] as String;
-
-        final result = await tool.execute(
-          request(
-            scheduledTime: scheduledTime,
-            durationMinutes: 999,
-            confirmationToken: token,
-          ),
-        );
-
-        expect(result['success'], isFalse);
-        expect(result['message'], contains('durationMinutes'));
-        expect(planner.scheduleLessonCallCount, 0);
-      },
-    );
-
-    test('accepts boundary durationMinutes=240', () async {
-      planner.scheduleResult = true;
-      final tool = ScheduleLessonTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
-      final scheduledTime = DateTime.now();
-
-      final proposal = await tool.execute(
-        request(scheduledTime: scheduledTime, durationMinutes: 240),
-      );
-      final token = proposal['confirmationToken'] as String;
-
-      final result = await confirmAndExecute(
-        tool,
-        (t) => request(
-          scheduledTime: scheduledTime,
-          durationMinutes: 240,
-          confirmationToken: t,
-        ),
-        token,
-      );
-
-      expect(result['success'], isTrue);
-      expect(planner.scheduleLessonCallCount, 1);
-      expect(planner.lastScheduledDurationMinutes, equals(240));
-    });
-
     test('returns validation failure for a relative date string', () async {
-      final tool = ScheduleLessonTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
+      final tool = buildTool();
 
       final result = await tool.execute({
         'topicId': 't1',
@@ -458,14 +338,12 @@ void main() {
           const Locale('en'),
         ).toolScheduleLessonInvalidTime,
       );
+      expect(pendingRepo.actions, isEmpty);
       expect(planner.scheduleLessonCallCount, 0);
     });
 
     test('returns validation failure for a non-ISO date string', () async {
-      final tool = ScheduleLessonTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
+      final tool = buildTool();
 
       final result = await tool.execute({
         'topicId': 't1',
@@ -476,14 +354,62 @@ void main() {
 
       expect(result['success'], isFalse);
       expect(result['message'], isA<String>());
+      expect(pendingRepo.actions, isEmpty);
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('rejects a past scheduledTime and never proposes (#2029)', () async {
+      final clock = _AdvancingClock(DateTime(2026, 1, 10, 12));
+      final tool = buildTool(clock: clock);
+
+      final result = await tool.execute(
+        request(scheduledTime: DateTime(2026, 1, 9, 12)),
+      );
+
+      expect(result['success'], isFalse);
+      expect(result['requiresConfirmation'], isNot(isTrue),
+          reason: 'a past time must not even create a proposal');
+      expect(result['confirmationToken'], isNull);
+      expect(result['message'], isA<String>());
+      expect(pendingRepo.actions, isEmpty);
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('rejects a date-only scheduledTime instead of proposing midnight '
+        '(#2029)', () async {
+      final tool = buildTool();
+
+      final result = await tool.execute({
+        'topicId': 't1',
+        'topicTitle': 'Algebra',
+        'subjectId': 's1',
+        // Far future so only the missing time-of-day can reject it.
+        'scheduledTime': '2030-12-16',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['requiresConfirmation'], isNot(isTrue));
+      expect(pendingRepo.actions, isEmpty);
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('accepts a scheduledTime inside the past grace window', () async {
+      final clock = _AdvancingClock(DateTime(2026, 1, 10, 12));
+      final tool = buildTool(clock: clock);
+
+      final result = await tool.execute(
+        request(
+          scheduledTime: clock.now().subtract(const Duration(seconds: 30)),
+        ),
+      );
+
+      expect(result['requiresConfirmation'], isTrue,
+          reason: 'a "now" proposal must survive execution latency');
       expect(planner.scheduleLessonCallCount, 0);
     });
 
     test('returns validation failure when scheduledTime is missing', () async {
-      final tool = ScheduleLessonTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
+      final tool = buildTool();
 
       final result = await tool.execute({
         'topicId': 't1',
@@ -493,19 +419,59 @@ void main() {
 
       expect(result['success'], isFalse);
       expect(result['message'], isA<String>());
+      expect(pendingRepo.actions, isEmpty);
       expect(planner.scheduleLessonCallCount, 0);
     });
 
     test('returns validation failure when a required field is empty', () async {
-      final tool = ScheduleLessonTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
+      final tool = buildTool();
 
       final result = await tool.execute(request(topicTitle: ''));
 
       expect(result['success'], isFalse);
       expect(result['message'], isA<String>());
+      expect(pendingRepo.actions, isEmpty);
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('refuses an unknown topicId before proposing or scheduling',
+        () async {
+      final tool = buildTool();
+
+      final result = await tool.execute(request(topicId: 'ghost-topic'));
+
+      expect(result['success'], isFalse);
+      expect(result['message'], contains('Unknown topicId'));
+      expect(result['requiresConfirmation'], isNot(isTrue),
+          reason: 'a phantom topic must not even create a proposal');
+      expect(pendingRepo.actions, isEmpty);
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('refuses a subjectId that does not belong to the topic', () async {
+      final tool = buildTool();
+
+      final result = await tool.execute(request(subjectId: 'wrong-subject'));
+
+      expect(result['success'], isFalse);
+      expect(result['message'], contains('does not match topic'));
+      expect(result['requiresConfirmation'], isNot(isTrue));
+      expect(pendingRepo.actions, isEmpty);
+      expect(planner.scheduleLessonCallCount, 0);
+    });
+
+    test('refuses to propose when the topic read fails', () async {
+      planner = FakePlannerService.withTopics(
+        topicRepository: _FailingTopicRepository(),
+      )..studentIdOverride = 'student-1';
+      final tool = buildTool();
+
+      final result = await tool.execute(request());
+
+      expect(result['success'], isFalse);
+      expect(result['message'], contains('Could not verify topic'));
+      expect(result['requiresConfirmation'], isNot(isTrue));
+      expect(pendingRepo.actions, isEmpty);
       expect(planner.scheduleLessonCallCount, 0);
     });
   });

@@ -398,7 +398,7 @@ void main() {
         expect(queued.single.description, 'deferred pdf parse');
         expect(queued.single.deferredReason, PrepDeferralReason.quietHours);
 
-        expect(service.cancel(queued.single.id), isTrue);
+        expect(service.cancel(queued.single), isTrue);
         expect(container.read(queuedPrepTasksProvider), isEmpty,
             reason: 'cancelling from the portal must clear the visible queue');
       });

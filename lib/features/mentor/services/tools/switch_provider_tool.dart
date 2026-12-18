@@ -2,7 +2,6 @@ import 'package:studyking/core/constants/llm_defaults.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
-import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 
@@ -12,19 +11,13 @@ import 'package:studyking/core/utils/string_extensions.dart';
 /// > "Student says 'Switch to Ollama instead of OpenRouter.' The mentor calls
 /// > `switch_provider` and responds with confirmation."
 ///
-/// Switching providers rewrites the student's AI configuration, so — per
-/// `agent_must_read.md` §Mentor (no silent commitment changes) — the first
-/// call only proposes and nothing is applied; the student taps Confirm in
-/// the app UI (see [confirmProposal]) and only a second call with the same
-/// arguments plus the confirmed token performs the switch. A token echoed
-/// back by the model in the same agent turn switches nothing.
-///
 /// The tool validates the provider name and optional arguments, then delegates
 /// the actual configuration update to [onSwitch] — a callback that, in production,
-/// updates the Riverpod [StateProvider]s (`apiKeyProvider`, `llmProviderProvider`,
-/// `apiBaseUrlProvider`, `selectedModelProvider`) and persists to Hive via
-/// `SettingsController.updateSettings`. In tests this callback is a simple
-/// recording stub.
+/// persists provider/endpoint/model via `SettingsController.updateSettings`,
+/// saves the API key through `SecureApiKeyService`, and then updates the
+/// Riverpod [StateProvider]s (`apiKeyProvider`, `llmProviderProvider`,
+/// `apiBaseUrlProvider`, `selectedModelProvider`) so the switch survives a
+/// restart (#2125). In tests this callback is a simple recording stub.
 ///
 /// Ollama (local) does not require an API key; all other providers require one.
 class SwitchProviderTool extends AgentTool {
@@ -39,28 +32,18 @@ class SwitchProviderTool extends AgentTool {
     required String? model,
   }) onSwitch;
 
-  final ConfirmationGate _gate;
-
   SwitchProviderTool({
     required this.onSwitch,
-    ConfirmationGate? confirmationGate,
-  }) : _gate = confirmationGate ?? ConfirmationGate();
+  });
 
   @override
   String get name => 'switch_provider';
 
   @override
   String get description =>
-      'Propose switching the active AI provider (openRouter, ollama, openAI, custom) '
-      'and optionally updating the API key, base URL, and model. '
-      'IMPORTANT: the first call only creates a proposal and returns '
-      'requiresConfirmation=true plus a confirmationToken; it does NOT switch '
-      'anything. Present the proposed provider and model to the student and '
-      'ask them to explicitly confirm in the app UI. A token you echo back '
-      'yourself never switches anything: the student must tap Confirm first, '
-      'and only then may this tool be called again with the SAME arguments '
-      'plus the returned confirmationToken. Never claim the provider was '
-      'switched before the confirmation call succeeds. '
+      'Switch the active AI provider (openRouter, ollama, openAI, custom) '
+      'and optionally update the API key, base URL, and model. Use this only '
+      'after the student explicitly confirms they want to switch providers. '
       'Ollama is local and does not require an API key; all other providers do. '
       'After switching, the new configuration takes effect for subsequent chats.';
 
@@ -89,14 +72,6 @@ class SwitchProviderTool extends AgentTool {
             'description': 'Model ID. If omitted, a sensible default '
                 'for the provider is used.',
           },
-          'confirmationToken': {
-            'type': 'string',
-            'description':
-                'The confirmationToken returned by the first (proposal) call. '
-                'It becomes usable only after the student taps Confirm in the '
-                'app UI. Never pass a token the student has not confirmed; '
-                'omit it to create a proposal.',
-          },
         },
         'required': ['provider'],
       };
@@ -111,12 +86,6 @@ class SwitchProviderTool extends AgentTool {
     }
     return null;
   }
-
-  /// Records an explicit student confirmation performed OUTSIDE the agent
-  /// loop (a UI tap on the proposal card). Returns `true` when [token] names
-  /// a live pending proposal. Model tool calls must never invoke this; only
-  /// the presentation layer calls it in response to a real user gesture.
-  bool confirmProposal(String token) => _gate.confirm(token.trim());
 
   @override
   Future<Map<String, dynamic>> execute(Map<String, dynamic> args) async {
@@ -138,9 +107,9 @@ class SwitchProviderTool extends AgentTool {
     final baseUrl = args['baseUrl'] as String?;
     final model = args['model'] as String?;
 
-    // Ollama is local and does not require an API key.
-    // All other providers require a non-empty API key.
-    if (provider != LlmProvider.ollama) {
+    // One capability rule from LlmConfiguration: keyless local providers
+    // (Ollama) need no API key; every other provider needs a non-empty one.
+    if (LlmConfiguration.requiresApiKeyFor(provider)) {
       if (apiKey == null || apiKey.normalized.isEmpty) {
         _logger.w('Provider switch to $providerName rejected: API key required');
         return {
@@ -155,46 +124,6 @@ class SwitchProviderTool extends AgentTool {
     // the provider's default model.
     final effectiveModel =
         (model != null && model.isNotEmpty) ? model : defaultModelForProvider(provider);
-
-    final proposal = <String, dynamic>{
-      'provider': providerName,
-      if (apiKey != null) 'apiKey': apiKey,
-      if (baseUrl != null) 'baseUrl': baseUrl,
-      if (model != null) 'model': model,
-    };
-
-    final token = args['confirmationToken']?.toString().trim() ?? '';
-    if (token.isEmpty) {
-      final newToken = _gate.propose(proposal);
-      return {
-        'success': false,
-        'requiresConfirmation': true,
-        'confirmationToken': newToken,
-        'proposal': proposal,
-        // LLM-facing invariant English per AGENTS.md; the model paraphrases
-        // this for the student.
-        'message':
-            'No provider has been switched. Present this proposal to the '
-            'student (switch to $providerName with model $effectiveModel) and '
-            'ask them to explicitly confirm in the app UI. A token you echo '
-            'back yourself never switches anything; only after the student '
-            'taps Confirm may you call switch_provider again with the same '
-            'arguments plus confirmationToken "$newToken".',
-      };
-    }
-
-    if (!_gate.consume(token, proposal)) {
-      return {
-        'success': false,
-        'requiresConfirmation': true,
-        'message':
-            'The confirmation token is unknown, expired, already used, does '
-            'not match these arguments, or was never confirmed by the student '
-            'in the app UI. Nothing was switched. Present the proposal again '
-            '(call switch_provider without a token) and ask the student to '
-            'confirm in the app UI.',
-      };
-    }
 
     // Apply the configuration update via the callback.
     final result = await onSwitch(

@@ -3,6 +3,25 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/questions/presentation/painters/grid_painter.dart';
 
+int _alphaAt(List<int> pixels, int width, int x, int y) =>
+    (pixels[y * width + x] >> 24) & 0xFF;
+
+bool _regionHasInk(
+  List<int> pixels,
+  int width,
+  int x0,
+  int x1,
+  int y0,
+  int y1,
+) {
+  for (var y = y0; y <= y1; y++) {
+    for (var x = x0; x <= x1; x++) {
+      if (_alphaAt(pixels, width, x, y) > 0) return true;
+    }
+  }
+  return false;
+}
+
 void main() {
   group('GridPainter', () {
     test('paint draws without error', () {
@@ -134,6 +153,40 @@ void main() {
       final p2 = GridPainter(showAxes: true, axisColor: Colors.red);
       expect(p1.shouldRepaint(p2), isTrue);
     });
+
+    test('shouldRepaint returns true for different pixelsPerUnit (#2891)', () {
+      final p1 = GridPainter(pixelsPerUnit: 20);
+      final p2 = GridPainter(pixelsPerUnit: 40);
+      expect(p1.shouldRepaint(p2), isTrue);
+    });
+
+    test('shouldRepaint returns true for different textDirection (#2891)', () {
+      final p1 = GridPainter(textDirection: TextDirection.ltr);
+      final p2 = GridPainter(textDirection: TextDirection.rtl);
+      expect(p1.shouldRepaint(p2), isTrue);
+    });
+
+    test('shouldRepaint returns false when all painted inputs match', () {
+      final p1 = GridPainter(
+        gridColor: Colors.grey,
+        showAxes: true,
+        axisColor: Colors.black,
+        originX: 10,
+        originY: 20,
+        pixelsPerUnit: 25,
+        textDirection: TextDirection.rtl,
+      );
+      final p2 = GridPainter(
+        gridColor: Colors.grey,
+        showAxes: true,
+        axisColor: Colors.black,
+        originX: 10,
+        originY: 20,
+        pixelsPerUnit: 25,
+        textDirection: TextDirection.rtl,
+      );
+      expect(p1.shouldRepaint(p2), isFalse);
+    });
   });
 
   group('GridPainter - pixel verification', () {
@@ -240,6 +293,46 @@ void main() {
       painter.paint(canvas, size);
       final picture = pictureRecorder.endRecording();
       expect(picture, isA<ui.Picture>());
+    });
+
+    test('grid lines follow pixelsPerUnit spacing (#2891)', () async {
+      final pictureRecorder = ui.PictureRecorder();
+      final canvas = Canvas(pictureRecorder);
+      const size = Size(100, 100);
+      final painter = GridPainter(gridColor: Colors.black, pixelsPerUnit: 10);
+      painter.paint(canvas, size);
+      final picture = pictureRecorder.endRecording();
+      final image = await picture.toImage(100, 100);
+      final pixels = (await image.toByteData())!.buffer.asUint32List();
+      expect(_alphaAt(pixels, 100, 5, 10), greaterThan(0),
+          reason: 'horizontal line at y=10');
+      expect(_alphaAt(pixels, 100, 10, 5), greaterThan(0),
+          reason: 'vertical line at x=10');
+      expect(_alphaAt(pixels, 100, 5, 5), 0,
+          reason: 'no line between grid lines');
+    });
+
+    test('axis arrowheads are painted inside the canvas bounds (#2891)',
+        () async {
+      final pictureRecorder = ui.PictureRecorder();
+      final canvas = Canvas(pictureRecorder);
+      const size = Size(200, 200);
+      final painter = GridPainter(
+        showAxes: true,
+        gridColor: Colors.grey,
+        axisColor: Colors.black,
+      );
+      painter.paint(canvas, size);
+      final picture = pictureRecorder.endRecording();
+      final image = await picture.toImage(200, 200);
+      final pixels = (await image.toByteData())!.buffer.asUint32List();
+
+      // y-axis arrowhead: wings extend down from the tip at (100, 0).
+      expect(_regionHasInk(pixels, 200, 102, 105, 1, 7), isTrue,
+          reason: 'y-axis arrowhead must be visible inside the canvas');
+      // x-axis arrowhead: wings extend left from the tip at (200, 100).
+      expect(_regionHasInk(pixels, 200, 193, 198, 102, 106), isTrue,
+          reason: 'x-axis arrowhead must be visible inside the canvas');
     });
   });
 }

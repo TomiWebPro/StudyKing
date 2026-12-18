@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/providers/service_providers.dart';
+import 'package:studyking/core/services/instrumentation_service.dart';
 import '../../helpers/fakes.dart';
 
 void main() {
@@ -59,6 +60,60 @@ void main() {
       final a = container.read(studentIdServiceProvider);
       final b = container.read(studentIdServiceProvider);
       expect(identical(a, b), isTrue);
+    });
+
+    test('masteryImprovementTrackerProvider returns one shared tracker (#2448)', () {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      // The tracker keeps the previous mastery state per topic in memory:
+      // consumers must get the same instance or every metric is dropped.
+      final a = container.read(masteryImprovementTrackerProvider);
+      final b = container.read(masteryImprovementTrackerProvider);
+      expect(identical(a, b), isTrue);
+      expect(a, isA<MasteryImprovementTracker>());
+    });
+
+    test('instrumentationServiceProvider shares that tracker (#2448)', () {
+      final container = ProviderContainer();
+      addTearDown(() => container.dispose());
+      final serviceA = container.read(instrumentationServiceProvider);
+      final serviceB = container.read(instrumentationServiceProvider);
+      expect(identical(serviceA, serviceB), isTrue);
+      expect(serviceA, isA<InstrumentationService>());
+    });
+
+    test('voiceServiceProvider disposes its service on container teardown (#2019)', () async {
+      final container = ProviderContainer();
+      final service = container.read(voiceServiceProvider);
+      var streamClosed = false;
+      final subscription = service.listeningState.listen(
+        (_) {},
+        onDone: () => streamClosed = true,
+      );
+
+      container.dispose();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(streamClosed, isTrue,
+          reason: 'container teardown must close the service StreamControllers');
+      await subscription.cancel();
+    });
+
+    test('handwritingRecognitionServiceProvider disposes its service on container teardown (#2019)', () async {
+      final container = ProviderContainer();
+      final service = container.read(handwritingRecognitionServiceProvider);
+      var streamClosed = false;
+      final subscription = service.recognizedText.listen(
+        (_) {},
+        onDone: () => streamClosed = true,
+      );
+
+      container.dispose();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(streamClosed, isTrue,
+          reason: 'container teardown must close the service StreamControllers');
+      await subscription.cancel();
     });
   });
 }

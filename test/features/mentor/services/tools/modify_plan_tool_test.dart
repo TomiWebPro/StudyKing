@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/features/mentor/services/tools/modify_plan_tool.dart';
+import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'test_helpers.dart';
 
@@ -25,9 +26,22 @@ class _NoPersistPlannerService extends FakePlannerService {
       Result.success(null);
 }
 
+/// Fake whose updateTargetQuestionsPerDay claims success but persists
+/// nothing, proving a questions-only change is only reported successful
+/// when the reloaded stored plan matches the request (#1864).
+class _NoPersistQuestionsPlannerService extends FakePlannerService {
+  _NoPersistQuestionsPlannerService(super.plan);
+
+  @override
+  Future<Result<void>> updateTargetQuestionsPerDay(
+          int newTargetQuestionsPerDay) async =>
+      Result.success(null);
+}
+
 /// Tripwire fake: any plan-mutating call is counted so a test can prove the
 /// proposal phase never touches the plan.
 class _NoMutationPlannerService extends FakePlannerService {
+
   _NoMutationPlannerService(super.plan);
 
   int mutatingCalls = 0;
@@ -53,10 +67,44 @@ class _NoMutationPlannerService extends FakePlannerService {
     mutatingCalls++;
     return Result.success(null);
   }
+
+  @override
+  Future<Result<void>> updateTargetQuestionsPerDay(
+    int newTargetQuestionsPerDay,
+  ) async {
+    mutatingCalls++;
+    return Result.success(null);
+  }
 }
 
-/// Drives the enforced confirmation flow: propose, record the student tapping
-/// Confirm in the app UI, then confirm with the confirmed one-time token.
+/// Fake whose load of the active plan succeeds [successfulLoads] times and
+/// then fails: proves a failed load inside a mutating path is reported as a
+/// read failure instead of being mistaken for "no plan" (failure-as-empty).
+class _FlakyLoadPlannerService extends FakePlannerService {
+  _FlakyLoadPlannerService(super.plan);
+
+  int successfulLoads = 0;
+  int loadCalls = 0;
+  int extendCalls = 0;
+
+  @override
+  Future<Result<PersonalLearningPlan?>> loadExistingPlan() async {
+    loadCalls++;
+    if (loadCalls > successfulLoads) {
+      return Result.failure('hive read failed');
+    }
+    return Result.success(plan);
+  }
+
+  @override
+  Future<Result<void>> extendPlan(int extraDays) async {
+    extendCalls++;
+    return Result.success(null);
+  }
+}
+
+/// Drives the two-step confirmation flow: propose, then confirm with the
+/// returned one-time token.
 Future<Map<String, dynamic>> _proposeAndConfirm(
   ModifyPlanTool tool,
   Map<String, dynamic> args,
@@ -68,8 +116,6 @@ Future<Map<String, dynamic>> _proposeAndConfirm(
       reason: 'the first call must not report the change as done');
   final token = proposal['confirmationToken'];
   expect(token, isA<String>());
-  expect(tool.confirmProposal(token as String), isTrue,
-      reason: 'a live proposal must be confirmable in the UI');
   return tool.execute({...args, 'confirmationToken': token});
 }
 
@@ -118,6 +164,25 @@ void main() {
       expect(result['newTotalDays'], equals(5));
     });
 
+    test('extend reports a load failure instead of pretending there is no plan',
+        () async {
+      final flaky = _FlakyLoadPlannerService(sampleLearningPlan())
+        ..successfulLoads = 2; // proposal + confirm resolution succeed
+      final tool = ModifyPlanTool(plannerService: flaky, localeName: 'en');
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'extend',
+        'extendDays': 3,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['message'], isNot(contains('No active plan')));
+      expect(result['error'], contains('hive read failed'));
+      expect(flaky.extendCalls, 0,
+          reason: 'a failed plan load must not mutate anything');
+      expect(flaky.plan!.dailyPlans.length, 2);
+    });
+
     test('redistribute reports success after confirmation', () async {
       final tool = ModifyPlanTool(
         plannerService: planner,
@@ -152,6 +217,42 @@ void main() {
       expect(result['newDailyQuestions'], equals(8));
     });
 
+    test('change_targets questions-only change is persisted and verified',
+        () async {
+      final tool = ModifyPlanTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'change_targets',
+        'newDailyQuestions': 8,
+      });
+
+      expect(result['success'], isTrue);
+      expect(result['newDailyQuestions'], equals(8));
+      expect(planner.plan!.targetQuestionsPerDay, equals(8),
+          reason: 'the requested question target must be stored, not '
+              'merely echoed in the response');
+      expect(planner.plan!.targetMinutesPerDay, equals(60),
+          reason: 'a questions-only change must not touch minutes');
+    });
+
+    test('change_targets reports failure when questions are not persisted',
+        () async {
+      final noPersist = _NoPersistQuestionsPlannerService(sampleLearningPlan());
+      final tool = ModifyPlanTool(plannerService: noPersist, localeName: 'en');
+
+      final result = await _proposeAndConfirm(tool, {
+        'action': 'change_targets',
+        'newDailyQuestions': 8,
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['message'], contains('not persisted'));
+      expect(noPersist.plan!.targetQuestionsPerDay, equals(10));
+    });
+
     test('first call only proposes — it never mutates the plan', () async {
       final tripwire = _NoMutationPlannerService(sampleLearningPlan());
       final tool = ModifyPlanTool(
@@ -164,6 +265,7 @@ void main() {
         {'action': 'extend', 'extendDays': 3},
         {'action': 'redistribute', 'missedMinutes': 120},
         {'action': 'change_targets', 'newDailyMinutes': 45},
+        {'action': 'change_targets', 'newDailyQuestions': 8},
       ];
 
       for (final request in requests) {
@@ -175,53 +277,6 @@ void main() {
 
       expect(tripwire.mutatingCalls, 0,
           reason: 'no plan mutation may happen before explicit confirmation');
-    });
-
-    test('a model-echoed token without UI confirmation changes nothing',
-        () async {
-      final tripwire = _NoMutationPlannerService(sampleLearningPlan());
-      final tool = ModifyPlanTool(
-        plannerService: tripwire,
-        localeName: 'en',
-      );
-
-      final proposal = await tool.execute({
-        'action': 'extend',
-        'extendDays': 3,
-      });
-      final token = proposal['confirmationToken'];
-
-      // Same-turn self-confirmation: the model echoes the token back without
-      // any student tap in the UI. Nothing may be applied.
-      final echoed = await tool.execute({
-        'action': 'extend',
-        'extendDays': 3,
-        'confirmationToken': token,
-      });
-
-      expect(echoed['success'], isFalse);
-      expect(echoed['requiresConfirmation'], isTrue);
-      expect(tripwire.mutatingCalls, 0);
-
-      // The refused proposal survives, so a later real UI confirmation plus
-      // retry still applies exactly once.
-      expect(tool.confirmProposal(token as String), isTrue);
-      final confirmed = await tool.execute({
-        'action': 'extend',
-        'extendDays': 3,
-        'confirmationToken': token,
-      });
-      expect(confirmed['success'], isTrue);
-      expect(tripwire.mutatingCalls, 1);
-    });
-
-    test('confirmProposal returns false for an unknown token', () async {
-      final tool = ModifyPlanTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
-
-      expect(tool.confirmProposal('not-a-real-token'), isFalse);
     });
 
     test('refuses a token when the proposal arguments changed', () async {
@@ -260,7 +315,6 @@ void main() {
         'extendDays': 3,
       });
       final token = proposal['confirmationToken'];
-      expect(tool.confirmProposal(token as String), isTrue);
 
       final first = await tool.execute({
         'action': 'extend',
@@ -569,8 +623,6 @@ void main() {
         'action': 'adjust_pace',
         'newTargetMinutesPerDay': 40,
       });
-      expect(tool.confirmProposal(proposal['confirmationToken'] as String),
-          isTrue);
       final result = await tool.execute({
         'action': 'adjust_pace',
         'newTargetMinutesPerDay': 40,

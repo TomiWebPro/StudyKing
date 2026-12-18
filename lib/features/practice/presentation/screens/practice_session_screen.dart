@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -47,6 +48,8 @@ import 'package:studyking/features/practice/presentation/widgets/mistake_review_
 import 'package:studyking/features/practice/services/question_type_localizer.dart';
 import 'package:studyking/core/widgets/loading_indicator.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/clock.dart';
+import 'package:studyking/core/services/voice_service.dart';
 
 /// Submitted answer state for one question, keyed by question id so
 /// Back/Next navigation restores that question's own answer, correctness
@@ -88,6 +91,10 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   late final DifficultyController _difficultyAdapter;
   late final TopicRepository _topicRepo;
   late final SourceRepository _sourceRepo;
+  late final Clock _clock;
+  /// Captured in initState because dispose cannot use ref (#2107).
+  late final VoiceService _voiceService;
+  bool _hasRecordedAdherence = false;
   List<Topic> _topics = [];
   List<Source> _sources = [];
   List<Question> _questions = [];
@@ -96,6 +103,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   String? _currentAnswer;
   bool _isSubmitted = false;
   bool _isSubmitting = false;
+  /// The in-flight answer submit, kept so an exit confirmed mid-write can
+  /// await it before snapshotting the session counts (#2254).
+  Future<void>? _pendingSubmit;
   bool _isFeedbackVisible = false;
   bool _isSessionComplete = false;
   bool _sessionAutoSaved = false;
@@ -131,14 +141,17 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     _difficultyAdapter = DifficultyController();
     _topicRepo = ref.read(topicRepositoryProvider);
     _sourceRepo = ref.read(sourceRepositoryProvider);
+    _clock = ref.read(practiceClockProvider);
+    _voiceService = ref.read(voiceServiceProvider);
     final sessionRepo = ref.read(sessionRepositoryProvider);
     _sessionService = PracticeSessionService(
       sessionRepo: sessionRepo,
       srService: _srService,
       studentIdService: _studentIdService,
       subjectId: widget.args.subjectId,
+      clock: _clock,
     );
-    _loadQuestions();
+    unawaited(_loadQuestions());
     _loadTopicsAndSources();
     _sessionService.startTimer();
     _sessionService.elapsedNotifier.addListener(_onElapsedChanged);
@@ -149,6 +162,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     super.didChangeDependencies();
     _validationService = AnswerValidationService(
       messages: ValidationMessages.fromLocalizations(AppLocalizations.of(context)!),
+      evaluator: ref.read(llmAnswerEvaluatorProvider),
     );
   }
 
@@ -173,13 +187,29 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       }
 
       final result = await _questionRepo.getBySubject(widget.args.subjectId);
-      if (result.isFailure || result.data == null) {
+      if (result.isFailure) {
+        // A failed read is not an empty bank (#1659): offer an error with
+        // retry instead of the "No Questions Available" upload dialog.
+        if (!mounted) return;
+        AppErrorHandler.handleError(context, result.error ?? 'Questions Load failed', 'Questions Load',
+            retry: true, retryCallback: _retryLoadQuestions);
+        return;
+      }
+      if (result.data == null) {
         if (!mounted) return;
         setState(() => _questions = []);
         _showNoQuestionsDialog();
         return;
       }
       var filteredQuestions = result.data!;
+      final sourceId = widget.args.sourceId;
+      if (sourceId != null && sourceId.isNotEmpty) {
+        // Source practice must serve only questions linked to the selected
+        // source (#637); `sourceId` used to be ignored entirely.
+        filteredQuestions = filteredQuestions
+            .where((q) => q.sourceIds.contains(sourceId))
+            .toList();
+      }
       if (widget.args.topicId != null && widget.args.topicId!.isNotEmpty) {
         filteredQuestions = filteredQuestions.where((q) => q.topicId == widget.args.topicId).toList();
       }
@@ -221,7 +251,13 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   Future<void> _loadOrderedQuestions() async {
     try {
       final result = await _questionRepo.getBySubject(widget.args.subjectId);
-      if (result.isFailure || result.data == null) {
+      if (result.isFailure) {
+        if (!mounted) return;
+        AppErrorHandler.handleError(context, result.error ?? 'Questions Load failed', 'Questions Load',
+            retry: true, retryCallback: _retryLoadQuestions);
+        return;
+      }
+      if (result.data == null) {
         if (!mounted) return;
         setState(() => _questions = []);
         _showNoQuestionsDialog();
@@ -256,15 +292,22 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   Future<void> _loadSrDueQuestions() async {
     try {
       final result = await _srService.getPracticeQuestions(widget.args.subjectId);
-      if (result.isFailure || result.data == null || result.data!.isEmpty) {
+      if (result.isFailure) {
+        if (!mounted) return;
+        AppErrorHandler.handleError(context, result.error ?? 'Questions Load failed', 'Questions Load',
+            retry: true, retryCallback: _retryLoadQuestions);
+        return;
+      }
+      if (result.data == null || result.data!.isEmpty) {
         if (!mounted) return;
         setState(() => _questions = []);
         _showNoQuestionsDialog();
         return;
       }
       var dueQuestions = result.data!;
-      dueQuestions.sort((a, b) => (a.nextReview ?? DateTime.now())
-          .compareTo(b.nextReview ?? DateTime.now()));
+      final now = _clock.now();
+      dueQuestions.sort((a, b) =>
+          (a.nextReview ?? now).compareTo(b.nextReview ?? now));
       final count = PracticeSessionSizer.cappedCount(
         dueQuestions.length,
         preferredCount: widget.args.questionCount,
@@ -283,20 +326,42 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   Future<void> _retryLoadQuestions() => _loadQuestions();
 
   Future<void> _loadTopicsAndSources() async {
+    // Each list is replaced only when its read succeeds: a failed init or
+    // read must not overwrite the dialog lists with empty ones (a
+    // Result.failure never throws, so a catch block cannot see it).
+    List<Topic>? topics;
+    List<Source>? sources;
     try {
-      await _topicRepo.init();
-      await _sourceRepo.init();
-      final topicsResult = await _topicRepo.getBySubject(widget.args.subjectId);
-      final sourcesResult = await _sourceRepo.getAll();
-      if (mounted) {
-        setState(() {
-          _topics = topicsResult.data ?? [];
-          _sources = sourcesResult.data ?? [];
-        });
+      final topicsInit = await _topicRepo.init();
+      if (topicsInit.isFailure) {
+        _logger.w('Failed to initialize topic repository for create dialog', topicsInit.error);
+      } else {
+        final topicsResult = await _topicRepo.getBySubject(widget.args.subjectId);
+        if (topicsResult.isFailure) {
+          _logger.w('Failed to load topics for create dialog', topicsResult.error);
+        } else {
+          topics = topicsResult.data;
+        }
       }
     } catch (e) {
-      _logger.w('Failed to load topics and sources for create dialog', e);
+      _logger.w('Failed to load topics for create dialog', e);
     }
+    try {
+      await _sourceRepo.init();
+      final sourcesResult = await _sourceRepo.getAll();
+      if (sourcesResult.isFailure) {
+        _logger.w('Failed to load sources for create dialog', sourcesResult.error);
+      } else {
+        sources = sourcesResult.data;
+      }
+    } catch (e) {
+      _logger.w('Failed to load sources for create dialog', e);
+    }
+    if (!mounted) return;
+    setState(() {
+      _topics = topics ?? _topics;
+      _sources = sources ?? _sources;
+    });
   }
 
   void _initializeSession() {
@@ -311,7 +376,8 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     _isFeedbackVisible = false;
     _isCorrect = false;
     _currentConfidence = 3;
-    _questionStartTime = DateTime.now();
+    _questionStartTime = _clock.now();
+    _hasRecordedAdherence = false;
     _submittedByQuestionId.clear();
     _draftAnswerByQuestionId.clear();
     if (mounted) setState(() {});
@@ -367,7 +433,27 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   }
 
   Future<void> _submitAnswer() async {
+    // A submit is already in flight (e.g. the student pressed Submit and
+    // then tried to exit): await that same future instead of starting a
+    // second attempt or returning immediately. Returning here was what
+    // let the exit path persist a session whose answer was still being
+    // recorded.
+    final inFlight = _pendingSubmit;
+    if (inFlight != null) {
+      await inFlight;
+      return;
+    }
     if (_currentAnswer == null || _questions.isEmpty || _isSubmitting) return;
+    final future = _submitAnswerInternal();
+    _pendingSubmit = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_pendingSubmit, future)) _pendingSubmit = null;
+    }
+  }
+
+  Future<void> _submitAnswerInternal() async {
     // The submit button stays disabled until the awaited mastery write
     // completes, so guard the async window: a fast second tap must not
     // append the answer and record the attempt a second time.
@@ -402,12 +488,45 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
             content: Text(AppLocalizations.of(context)!.somethingWentWrong),
           ),
         );
+        // A non-gradable question must fail open (#2445): advance past it
+        // so the student is never trapped with no forward control.
+        _nextQuestion();
       }
       return;
     }
-    final isCorrect = _validateAnswer(question, _currentAnswer!);
+    // Rich answers (graph drawing, file upload, audio recording) cannot
+    // be graded by the synchronous validators: a drawing's pixels, an
+    // uploaded file and a recording's audio need the LLM evaluator
+    // (audio is transcribed and judged on the transcript, never on its
+    // file path). Await its verdict instead of the old sync stubs (any
+    // non-empty drawing counted as correct). Evaluator failures and
+    // manual-review outcomes are never correct.
+    final isRichAnswer = question.type == QuestionType.graphDrawing ||
+        question.type == QuestionType.fileUpload ||
+        question.type == QuestionType.audioRecording;
+    bool isCorrect;
+    if (isRichAnswer) {
+      final evalResult = await _validationService.evaluateRichAnswer(
+        question,
+        _currentAnswer!,
+      );
+      if (!mounted) return;
+      if (evalResult.isFailure) {
+        _logger.w('Rich answer evaluation failed', evalResult.error);
+        isCorrect = false;
+      } else {
+        final evaluation = evalResult.data!;
+        if (evaluation.needsManualReview) {
+          _logger.w('Rich answer flagged for manual review: ${question.id}');
+        }
+        isCorrect = evaluation.isCorrect;
+      }
+      setState(() => _isCorrect = isCorrect);
+    } else {
+      isCorrect = _validateAnswer(question, _currentAnswer!);
+    }
     final timeSpentMs = _questionStartTime != null
-        ? DateTime.now().difference(_questionStartTime!).inMilliseconds
+        ? _clock.now().difference(_questionStartTime!).inMilliseconds
         : 0;
     final userAnswer = _currentAnswer!;
 
@@ -453,7 +572,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     ));
     if (!isCorrect) {
       _mistakeQuestionIds.add(question.id);
-      _maybeQueueRetryVariant(question);
+      unawaited(_maybeQueueRetryVariant(question));
     }
     _submittedByQuestionId[question.id] = _SubmittedAnswer(
       answer: userAnswer,
@@ -539,7 +658,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       _currentConfidence = 3;
     }
     _isSubmitting = false;
-    _questionStartTime = DateTime.now();
+    _questionStartTime = _clock.now();
   }
 
   void _nextQuestion() {
@@ -612,12 +731,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       final shouldFinalize = await _showMistakeReview();
       if (!shouldFinalize) return;
       if (!mounted) return;
-      final breakdown = _computeTopicBreakdown();
-      Navigator.pop(context, PracticeSessionResult(
-        questionsAnswered: _questions.length,
-        correctAnswers: _correctAnswers,
-        topicBreakdown: breakdown,
-      ));
+      // Finalise in place like the mistake-free path so a session with
+      // mistakes also shows the inline results screen (#2565). The
+      // PracticeSessionResult pop now happens only when the student
+      // leaves the results screen (see the PopScope in build).
+      await _finalizeSession();
     } else {
       await _finalizeSession();
       // _finalizeSession only marks the session complete when the auto-save
@@ -635,6 +753,23 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       subjectId: widget.args.subjectId,
       after: _sessionService.sessionStartTime,
     );
+    if (mistakesResult.isFailure) {
+      // A failed lookup is not "no mistakes": surface it and stay on
+      // the session (return false) so a later Next tap retries the
+      // review instead of silently finalising without it.
+      _logger.w(
+        'Failed to load mistakes for review',
+        mistakesResult.error,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.somethingWentWrong),
+          ),
+        );
+      }
+      return false;
+    }
     final mistakes = mistakesResult.data ?? [];
     if (!mounted || mistakes.isEmpty) return true;
     final completer = Completer<bool>();
@@ -704,10 +839,14 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       _isSessionComplete = false;
       _sessionAutoSaved = false;
       _isSavingSession = false;
+      _hasRecordedAdherence = false;
       _currentAnswer = null;
       _isSubmitted = false;
       _isSubmitting = false;
       _isFeedbackVisible = false;
+      _isCorrect = false;
+      _currentConfidence = 3;
+      _questionStartTime = _clock.now();
     });
     _sessionService.startTimer();
   }
@@ -726,10 +865,14 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       _isSessionComplete = false;
       _sessionAutoSaved = false;
       _isSavingSession = false;
+      _hasRecordedAdherence = false;
       _currentAnswer = null;
       _isSubmitted = false;
       _isSubmitting = false;
       _isFeedbackVisible = false;
+      _isCorrect = false;
+      _currentConfidence = 3;
+      _questionStartTime = _clock.now();
     });
     _sessionService.startTimer();
   }
@@ -775,7 +918,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   }
 
   Future<void> _recordAdherence() async {
-    final elapsedMinutes = DateTime.now()
+    // Guarded like the save-once flag: a retry after a failed mistake
+    // lookup re-enters _completeSession and must not double-count.
+    if (_hasRecordedAdherence) return;
+    _hasRecordedAdherence = true;
+    final elapsedMinutes = _clock.now()
         .difference(_sessionService.sessionStartTime)
         .inMinutes;
     final planOrchestrator = ref.read(planOrchestratorProvider);
@@ -789,6 +936,18 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   Future<void> _finalizeSession() async {
     if (_isSessionComplete) return;
     _sessionService.cancelTimer();
+    // An answer submit may still be writing mastery/SM-2 data: await it
+    // before snapshotting the counts, or the saved session (and results)
+    // would miss the attempt that is about to be recorded (#2254).
+    final pendingSubmit = _pendingSubmit;
+    if (pendingSubmit != null) {
+      try {
+        await pendingSubmit;
+      } catch (e) {
+        _logger.w('In-flight submit failed before finalizing session', e);
+      }
+      if (!mounted) return;
+    }
     if (!await _autoSaveSessionOnce()) {
       // Either a save is already in flight (concurrent completion tap)
       // or the save just failed (snackbar already shown): stay on the
@@ -824,7 +983,17 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     );
     if (result == true) {
       await _finalizeSession();
-      return false;
+      if (!mounted) return false;
+      if (_isSessionComplete) {
+        // Exit leaves the session in one action (#2459): after the save
+        // succeeded, pop with the result instead of switching to the
+        // inline results screen and making the student press back again.
+        Navigator.pop(context, PracticeSessionResult(
+          questionsAnswered: _questions.length,
+          correctAnswers: _correctAnswers,
+          topicBreakdown: _computeTopicBreakdown(),
+        ));
+      }
     }
     return false;
   }
@@ -845,8 +1014,9 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
       _isFeedbackVisible = false;
       _sessionAutoSaved = false;
       _isSavingSession = false;
+      _hasRecordedAdherence = false;
     });
-    _loadQuestions();
+    unawaited(_loadQuestions());
     _sessionService.startTimer();
   }
 
@@ -938,6 +1108,12 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     _voiceCaptureGeneration++;
     _voiceSubscription?.cancel();
     _voiceTimeout?.cancel();
+    // Leaving the screen must never leave the microphone open: mirror
+    // _cancelVoiceCapture through the service captured in initState,
+    // since ref is not usable during dispose (#2107).
+    if (_voiceService.isListening) {
+      unawaited(_voiceService.stopListening());
+    }
     _sessionService.elapsedNotifier.removeListener(_onElapsedChanged);
     _sessionService.dispose();
     super.dispose();
@@ -974,6 +1150,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
         child: PracticeResultsScreen(
           totalQuestions: _questions.length,
           correctAnswers: _correctAnswers,
+          answeredQuestions: _answerRecords.length,
           onPracticeAgain: _restartSession,
           topicBreakdown: _computeTopicBreakdown(),
           reviewQuestions: _buildReviewData(),
@@ -1119,7 +1296,12 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
                                     _buildConfidenceSelector(),
                                     SizedBox(height: ResponsiveUtils.verticalSpacing(context)),
                                     PracticeSessionNavButtons(
-                                      onPrevious: _previousQuestion,
+                                      // Disabled on the first question: a
+                                      // tappable-but-inert Previous button
+                                      // gives no feedback (#2568).
+                                      onPrevious: _currentIndex > 0
+                                          ? _previousQuestion
+                                          : null,
                                       onNext: _nextQuestion,
                                     ),
                                   ],
@@ -1173,6 +1355,11 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   /// stuck on. (issues/open/practice-ask-tutor-help-missing.md)
   void _askTutorForHelp() {
     if (_questions.isEmpty || _currentIndex >= _questions.length) return;
+    // The practice route stays mounted underneath the pushed tutor route, so
+    // an in-flight voice capture (and its 15s timeout) would survive the push
+    // and later overwrite the current answer. Every other navigation action
+    // cancels capture; this one must too (#2514).
+    _cancelVoiceCapture();
     final question = _questions[_currentIndex];
     final topicTitle =
         (question.topic != null && question.topic!.isNotEmpty)

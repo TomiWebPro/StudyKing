@@ -6,14 +6,33 @@ import 'package:studyking/core/utils/study_utils.dart';
 class SettingsService {
   static final Logger _logger = const Logger('SettingsService');
 
+  /// Conservative daily cap applied when a stored `dailyCapMinutes`
+  /// value is present but unreadable (#1758). Returning 0 there would
+  /// silently disable the overwork guard ("no limit"); an absent key
+  /// still means an explicit/no limit (0).
+  static const int conservativeDailyCapMinutes = 120;
+
   static int getDailyCapMinutes() {
     if (!Hive.isBoxOpen(HiveBoxNames.settings)) return 0;
     try {
       final box = Hive.box(HiveBoxNames.settings);
-      return box.get('dailyCapMinutes', defaultValue: 0) as int;
+      final raw = box.get('dailyCapMinutes');
+      if (raw == null) return 0;
+      final int? minutes;
+      if (raw is num) {
+        minutes = raw.round();
+      } else {
+        minutes = int.tryParse('$raw') ?? double.tryParse('$raw')?.round();
+      }
+      if (minutes != null && minutes >= 0) return minutes;
+      _logger.w(
+        'getDailyCapMinutes: unreadable dailyCapMinutes value '
+        '(got ${raw.runtimeType}: $raw), defaulting to $conservativeDailyCapMinutes',
+      );
+      return conservativeDailyCapMinutes;
     } catch (e) {
-      _logger.w('getDailyCapMinutes failed, defaulting to 0', e);
-      return 0;
+      _logger.w('getDailyCapMinutes failed, defaulting to $conservativeDailyCapMinutes', e);
+      return conservativeDailyCapMinutes;
     }
   }
 
@@ -28,29 +47,44 @@ class SettingsService {
     }
   }
 
-  static int getScheduleDurationMinutes() {
-    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return defaultSessionDurationMinutes;
+  /// The student's configured Session Duration, read from the persisted
+  /// settings record (`SettingsBox.sessionDurationMinutes`) so mentor
+  /// scheduling and tutor sessions honour the same setting as the focus
+  /// timer. The two getters below used to read top-level
+  /// `defaultScheduleDuration` / `defaultTeachingDuration` Hive keys that no
+  /// production code ever wrote, so the setting never reached them (#1287).
+  ///
+  /// Returns [fallback] when the settings box is closed, the value is absent,
+  /// or the stored value is unreadable/out of range.
+  static int _readSessionDurationMinutes(int fallback) {
+    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return fallback;
     try {
       final box = Hive.box(HiveBoxNames.settings);
-      final stored = box.get('defaultScheduleDuration', defaultValue: defaultSessionDurationMinutes) as int;
-      return stored > 0 && stored <= 480 ? stored : defaultSessionDurationMinutes;
+      final stored = box.get('settings');
+      int? minutes;
+      if (stored is Map) {
+        minutes = (stored['sessionDurationMinutes'] as num?)?.toInt();
+      }
+      // Boxes written before the settings record existed keep the value at
+      // the top level until SettingsRepository.getSettings() migrates it.
+      minutes ??= (box.get('sessionDurationMinutes') as num?)?.toInt();
+      if (minutes == null) return fallback;
+      if (minutes > 0 && minutes <= 480) return minutes;
+      _logger.w(
+        'sessionDurationMinutes out of range ($minutes), defaulting to $fallback',
+      );
+      return fallback;
     } catch (e) {
-      _logger.w('getScheduleDurationMinutes failed, defaulting to $defaultSessionDurationMinutes', e);
-      return defaultSessionDurationMinutes;
+      _logger.w('Failed to read sessionDurationMinutes, defaulting to $fallback', e);
+      return fallback;
     }
   }
 
-  static int getTeachingDurationMinutes() {
-    if (!Hive.isBoxOpen(HiveBoxNames.settings)) return 45;
-    try {
-      final box = Hive.box(HiveBoxNames.settings);
-      final stored = box.get('defaultTeachingDuration', defaultValue: 45) as int;
-      return stored > 0 && stored <= 480 ? stored : 45;
-    } catch (e) {
-      _logger.w('getTeachingDurationMinutes failed, defaulting to 45', e);
-      return 45;
-    }
-  }
+  static int getScheduleDurationMinutes() =>
+      _readSessionDurationMinutes(defaultSessionDurationMinutes);
+
+  static int getTeachingDurationMinutes() =>
+      _readSessionDurationMinutes(defaultSessionDurationMinutes);
 
   /// Wellbeing reminder keys stored in the settings box as a JSON-encoded list.
   /// Each entry is a map with `reminderType` (bedtime|break|pacing), `time`

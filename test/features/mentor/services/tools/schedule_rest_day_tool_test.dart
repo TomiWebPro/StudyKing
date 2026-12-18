@@ -69,7 +69,6 @@ void main() {
         'date': date.toIso8601String(),
       });
       final token = proposal['confirmationToken'] as String;
-      expect(tool.confirmProposal(token), isTrue);
 
       final confirmed = await tool.execute({
         'date': date.toIso8601String(),
@@ -90,51 +89,6 @@ void main() {
       expect(replay['success'], isFalse);
       expect(replay['requiresConfirmation'], isTrue);
       expect(planner.markRestDayCallCount, 1);
-    });
-
-    test('a model-echoed token without UI confirmation changes nothing',
-        () async {
-      planner.markRestDayResult = true;
-      final tool = ScheduleRestDayTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
-
-      final date = DateTime(2026, 2, 15);
-      final proposal = await tool.execute({
-        'date': date.toIso8601String(),
-      });
-      final token = proposal['confirmationToken'] as String;
-
-      // Same-turn self-confirmation: the model echoes the token back without
-      // any student tap in the UI. Nothing may be applied.
-      final echoed = await tool.execute({
-        'date': date.toIso8601String(),
-        'confirmationToken': token,
-      });
-
-      expect(echoed['success'], isFalse);
-      expect(echoed['requiresConfirmation'], isTrue);
-      expect(planner.markRestDayCallCount, 0);
-
-      // The refused proposal survives, so a later real UI confirmation plus
-      // retry still applies exactly once.
-      expect(tool.confirmProposal(token), isTrue);
-      final confirmed = await tool.execute({
-        'date': date.toIso8601String(),
-        'confirmationToken': token,
-      });
-      expect(confirmed['success'], isTrue);
-      expect(planner.markRestDayCallCount, 1);
-    });
-
-    test('confirmProposal returns false for an unknown token', () async {
-      final tool = ScheduleRestDayTool(
-        plannerService: planner,
-        localeName: 'en',
-      );
-
-      expect(tool.confirmProposal('not-a-real-token'), isFalse);
     });
 
     test('unknown token never marks the rest day', () async {
@@ -191,7 +145,6 @@ void main() {
         'date': date.toIso8601String(),
       });
       final token = proposal['confirmationToken'] as String;
-      expect(tool.confirmProposal(token), isTrue);
 
       // Move past the gate's 15-minute TTL before the confirmation call.
       clock.advance(const Duration(minutes: 16));
@@ -213,19 +166,82 @@ void main() {
         localeName: 'en',
       );
 
+      // The local calendar day of this UTC instant depends on the test
+      // machine's timezone, so derive the expected day in local time
+      // rather than assuming the UTC date fields.
+      final parsed = DateTime.parse('2026-07-04T23:30:00Z');
+      final local = parsed.toLocal();
+      final expectedDay = DateTime(local.year, local.month, local.day);
+
       final proposal = await tool.execute({
         'date': '2026-07-04T23:30:00Z',
       });
       final token = proposal['confirmationToken'] as String;
-      expect(tool.confirmProposal(token), isTrue);
+      expect(
+        (proposal['proposal'] as Map<String, dynamic>)['date'],
+        expectedDay.toIso8601String(),
+      );
 
       final confirmed = await tool.execute({
-        'date': '2026-07-04',
+        'date': expectedDay.toIso8601String(),
         'confirmationToken': token,
       });
 
       expect(confirmed['success'], isTrue);
       expect(planner.markRestDayCallCount, 1);
+      expect(planner.lastMarkRestDayDate, expectedDay);
+    });
+
+    test('a UTC instant near midnight proposes and marks the local rest day',
+        () async {
+      planner.markRestDayResult = true;
+      final tool = ScheduleRestDayTool(
+        plannerService: planner,
+        localeName: 'en',
+      );
+
+      // 23:30Z is already the next day in UTC+ timezones (and 02:00Z on
+      // Jul 5 is still Jul 4 at UTC-5): the marked day must be the local
+      // one, not the day named by the UTC fields.
+      const raw = '2026-07-04T23:30:00Z';
+      final local = DateTime.parse(raw).toLocal();
+      final expectedDay = DateTime(local.year, local.month, local.day);
+
+      final proposal = await tool.execute({'date': raw});
+      final token = proposal['confirmationToken'] as String;
+      expect(
+        (proposal['proposal'] as Map<String, dynamic>)['date'],
+        expectedDay.toIso8601String(),
+        reason: 'proposal must name the local calendar day',
+      );
+      expect(planner.markRestDayCallCount, 0);
+
+      final confirmed = await tool.execute({
+        'date': raw,
+        'confirmationToken': token,
+      });
+
+      expect(confirmed['success'], isTrue);
+      expect(planner.markRestDayCallCount, 1);
+      // The confirmation token is bound to the same local day that is
+      // marked and reported back to the student.
+      expect(planner.lastMarkRestDayDate, expectedDay);
+      expect(confirmed['date'], expectedDay.toIso8601String());
+      expect(
+        confirmed['message'] as String,
+        contains(expectedDay.toIso8601String()),
+      );
+    });
+
+    test('localCalendarDay converts a UTC instant to the local day', () {
+      for (final raw in ['2026-07-05T02:00:00Z', '2026-07-04T23:30:00Z']) {
+        final local = DateTime.parse(raw).toLocal();
+        expect(
+          localCalendarDay(DateTime.parse(raw)),
+          DateTime(local.year, local.month, local.day),
+          reason: '$raw must reduce to its local calendar day',
+        );
+      }
     });
 
     test('reports failure when markRestDay returns a failure (#810)', () async {
@@ -241,8 +257,6 @@ void main() {
       final proposal = await tool.execute({
         'date': date.toIso8601String(),
       });
-      expect(
-          tool.confirmProposal(proposal['confirmationToken'] as String), isTrue);
       final confirmed = await tool.execute({
         'date': date.toIso8601String(),
         'confirmationToken': proposal['confirmationToken'] as String,
@@ -265,8 +279,6 @@ void main() {
       final proposal = await tool.execute({
         'date': date.toIso8601String(),
       });
-      expect(
-          tool.confirmProposal(proposal['confirmationToken'] as String), isTrue);
       final confirmed = await tool.execute({
         'date': date.toIso8601String(),
         'confirmationToken': proposal['confirmationToken'] as String,

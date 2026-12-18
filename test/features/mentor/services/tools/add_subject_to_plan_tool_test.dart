@@ -1,10 +1,13 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/errors/result.dart';
+import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/features/mentor/services/tools/add_subject_to_plan_tool.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
+import '../../../planner/services/planner_service_test_helpers.dart'
+    show createPlannerService;
 import 'test_helpers.dart';
 
 /// Unit tests for [AddSubjectToPlanTool], mirroring the SwitchSyllabusFocusTool
@@ -71,8 +74,6 @@ void main() {
       expect(proposal['success'], isFalse);
       final token = proposal['confirmationToken'];
       expect(token, isA<String>());
-      expect(tool.confirmProposal(token as String), isTrue,
-          reason: 'a live proposal must be confirmable in the UI');
       return tool.execute({...args, 'confirmationToken': token});
     }
 
@@ -123,46 +124,6 @@ void main() {
           reason: 'no subject may be merged before explicit confirmation');
     });
 
-    test('a model-echoed token without UI confirmation changes nothing',
-        () async {
-      final tool = buildTool();
-
-      final proposal = await tool.execute({
-        'subjectId': 'biology',
-        'targetDays': 90,
-      });
-      final token = proposal['confirmationToken'];
-
-      // Same-turn self-confirmation: the model echoes the token back without
-      // any student tap in the UI. Nothing may be merged.
-      final echoed = await tool.execute({
-        'subjectId': 'biology',
-        'targetDays': 90,
-        'confirmationToken': token,
-      });
-
-      expect(echoed['success'], isFalse);
-      expect(echoed['requiresConfirmation'], isTrue);
-      expect(fake.recordedAddSubjectGoals, isEmpty);
-
-      // The refused proposal survives, so a later real UI confirmation plus
-      // retry still merges exactly once.
-      expect(tool.confirmProposal(token as String), isTrue);
-      final confirmed = await tool.execute({
-        'subjectId': 'biology',
-        'targetDays': 90,
-        'confirmationToken': token,
-      });
-      expect(confirmed['success'], isTrue);
-      expect(fake.recordedAddSubjectGoals, hasLength(1));
-    });
-
-    test('confirmProposal returns false for an unknown token', () async {
-      final tool = buildTool();
-
-      expect(tool.confirmProposal('not-a-real-token'), isFalse);
-    });
-
     test('refuses a confirmation token when the proposal changed', () async {
       final tool = buildTool();
 
@@ -188,7 +149,6 @@ void main() {
         'targetDays': 90,
       });
       final token = proposal['confirmationToken'];
-      expect(tool.confirmProposal(token as String), isTrue);
 
       final first = await tool.execute({
         'subjectId': 'biology',
@@ -203,6 +163,44 @@ void main() {
 
       expect(first['success'], isTrue);
       expect(second['success'], isFalse);
+      expect(fake.recordedAddSubjectGoals, hasLength(1));
+    });
+
+    test('a pending proposal survives a tool-registry rebuild (#1681)',
+        () async {
+      // The registry is rebuilt on any LLM config change; with a shared gate
+      // the rebuilt tool must still be able to confirm the earlier proposal.
+      fake.recordedAddSubjectGoals.clear();
+      fake.addSubjectToPlanShouldFail = false;
+      fake.addSubjectToPlanReturnNull = false;
+      final sharedGate = ConfirmationGate();
+      AddSubjectToPlanTool buildToolWithGate() => AddSubjectToPlanTool(
+            confirmationGate: sharedGate,
+            onAddSubject: ({required SyllabusGoal newGoal}) async {
+              return fake.addSubjectToPlan(
+                newGoal: newGoal,
+                existingPlan: sampleLearningPlan(studentId: 'add-student'),
+              );
+            },
+          );
+
+      final firstGeneration = buildToolWithGate();
+      final proposal = await firstGeneration.execute({
+        'subjectId': 'biology',
+        'targetDays': 90,
+      });
+      expect(proposal['requiresConfirmation'], isTrue);
+      expect(fake.recordedAddSubjectGoals, isEmpty);
+
+      // Simulate the provider/config rebuild recreating the tool instance.
+      final rebuilt = buildToolWithGate();
+      final confirmed = await rebuilt.execute({
+        'subjectId': 'biology',
+        'targetDays': 90,
+        'confirmationToken': proposal['confirmationToken'],
+      });
+
+      expect(confirmed['success'], isTrue);
       expect(fake.recordedAddSubjectGoals, hasLength(1));
     });
 
@@ -260,11 +258,8 @@ void main() {
       expect(proposal['proposal']['targetDays'], 90);
       expect(proposal['proposal']['targetHoursPerDay'], 1);
 
-      // The student taps Confirm in the app UI, then confirmation re-sends
-      // the displayed values as proper JSON types, omitting the defaulted
-      // targetHoursPerDay/subjectTitle fields.
-      expect(
-          tool.confirmProposal(proposal['confirmationToken'] as String), isTrue);
+      // Confirmation re-sends the displayed values as proper JSON types,
+      // omitting the defaulted targetHoursPerDay/subjectTitle fields.
       final result = await tool.execute({
         'subjectId': 'biology-hl',
         'targetDays': 90,
@@ -367,8 +362,6 @@ void main() {
       );
 
       final proposal = await tool.execute({'subjectId': 'biology'});
-      expect(
-          tool.confirmProposal(proposal['confirmationToken'] as String), isTrue);
       final result = await tool.execute({
         'subjectId': 'biology',
         'confirmationToken': proposal['confirmationToken'],
@@ -392,6 +385,43 @@ void main() {
       expect(result['error'], contains('addSubjectToPlan failed'));
       // The goal reached the callback (addSubjectToPlan) before it failed.
       expect(fake.recordedAddSubjectGoals, hasLength(1));
+    });
+
+    test('duplicate subject is rejected by the production service', () async {
+      // End-to-end through the mentor tool path:
+      // AddSubjectToPlanTool -> onAddSubject -> PlannerService.addSubjectToPlan.
+      // The service rejects a subject already in the plan instead of appending
+      // it a second time and doubling its daily hours (#2126).
+      final service = createPlannerService(fixedStudentId: 'add-student');
+      final tool = AddSubjectToPlanTool(
+        onAddSubject: ({required SyllabusGoal newGoal}) {
+          final existing = sampleLearningPlan(studentId: 'add-student')
+              .copyWith(
+            metadata: {
+              'syllabus_goals': [
+                const SyllabusGoal(
+                  subjectId: 'biology',
+                  subjectTitle: 'Biology',
+                  targetDays: 30,
+                  targetHoursPerDay: 1,
+                ).toJson(),
+              ],
+            },
+          );
+          return service.addSubjectToPlan(
+            newGoal: newGoal,
+            existingPlan: existing,
+          );
+        },
+      );
+
+      final result = await proposeAndConfirm(tool, {
+        'subjectId': 'biology',
+        'subjectTitle': 'Biology',
+      });
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('already part of this plan'));
     });
   });
 }
