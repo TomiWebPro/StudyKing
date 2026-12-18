@@ -63,8 +63,11 @@ void main() {
       expect(restored.totalAttempts, state.totalAttempts);
       expect(restored.correctAttempts, state.correctAttempts);
       expect(restored.averageTimeMs, state.averageTimeMs);
-      expect(restored.lastAttempt, state.lastAttempt);
-      expect(restored.lastUpdated, state.lastUpdated);
+      // toJson serializes UTC, so compare instants, not zones.
+      expect(restored.lastAttempt.millisecondsSinceEpoch,
+          state.lastAttempt.millisecondsSinceEpoch);
+      expect(restored.lastUpdated.millisecondsSinceEpoch,
+          state.lastUpdated.millisecondsSinceEpoch);
       expect(restored.currentStreak, state.currentStreak);
       expect(restored.bestStreak, state.bestStreak);
       expect(restored.recentConfidence, state.recentConfidence);

@@ -143,10 +143,10 @@ void main() {
           variantService: fakeVariantService,
           questionRepo: _FakeQuestionRepoWithGet(),
         );
-        expect(tool.estimatedInputTokens, greaterThan(0));
-        expect(tool.estimatedOutputTokens, greaterThan(0));
-        expect(tool.estimatedTotalTokens,
-            equals(tool.estimatedInputTokens + tool.estimatedOutputTokens));
+        final estimate = tool.estimateTokens({'questionId': 'q1'});
+        expect(estimate.input, greaterThan(0));
+        expect(estimate.output, greaterThan(0));
+        expect(estimate.total, equals(estimate.input + estimate.output));
       });
 
       test('cpuClass is heavy and needsNetwork is true', () {
@@ -281,6 +281,56 @@ void main() {
         expect(result['success'], isFalse);
         expect(result['error'], contains('count'));
       });
+
+      test('clamps an over-limit count to the maximum before generation',
+          () async {
+        final question = _buildTestQuestion('q1');
+        final repo = _FakeQuestionRepoWithGet({'q1': question});
+        var capturedCount = 0;
+        fakeVariantService.onGenerate =
+            (source, {count = 3, String? taskType}) async {
+          capturedCount = count ?? 3;
+          return Result.success([_buildTestQuestion('v1')]);
+        };
+
+        final tool = EnqueueQuestionVariantsTool(
+          variantService: fakeVariantService,
+          questionRepo: repo,
+        );
+
+        final result = await tool.execute({'questionId': 'q1', 'count': 500});
+
+        expect(result['success'], isTrue);
+        expect(capturedCount, EnqueueQuestionVariantsTool.maxVariantCount);
+        expect(result['count'], EnqueueQuestionVariantsTool.maxVariantCount);
+      });
+
+      test('token estimate scales with count and clamps at the maximum', () {
+        final tool = EnqueueQuestionVariantsTool(
+          variantService: fakeVariantService,
+          questionRepo: _FakeQuestionRepoWithGet(),
+        );
+        int totalFor(int count) =>
+            tool.estimateTokens({'questionId': 'q1', 'count': count}).total;
+
+        final forOne = totalFor(1);
+        final forDefault = totalFor(EnqueueQuestionVariantsTool.defaultVariantCount);
+        final forMax = totalFor(EnqueueQuestionVariantsTool.maxVariantCount);
+
+        expect(forOne, lessThan(forDefault));
+        expect(forDefault, lessThan(forMax));
+        expect(
+          totalFor(500),
+          equals(forMax),
+          reason: 'over-limit estimates must be charged at the clamped count',
+        );
+        // The tool schema advertises the same bound to the LLM.
+        final countSchema =
+            tool.parameters['properties']['count'] as Map<String, dynamic>;
+        expect(countSchema['maximum'],
+            EnqueueQuestionVariantsTool.maxVariantCount);
+        expect(countSchema['minimum'], 1);
+      });
     });
 
     group('budget enforcement', () {
@@ -328,6 +378,62 @@ void main() {
 
         expect(result['success'], isTrue);
         expect(result['variantCount'], 1);
+      });
+
+      test('budget gate charges the count-scaled estimate, not a fixed fee',
+          () async {
+        final question = _buildTestQuestion('q1');
+        final repo = _FakeQuestionRepoWithGet({'q1': question});
+        var generationCalls = 0;
+        fakeVariantService.onGenerate =
+            (source, {count = 3, String? taskType}) async {
+          generationCalls++;
+          return Result.success([_buildTestQuestion('v1')]);
+        };
+
+        // Cap covers the default-count estimate but not the max-count
+        // estimate: count=5 must be denied before any generation, while
+        // count=3 still proceeds.
+        final estimator = EnqueueQuestionVariantsTool(
+          variantService: fakeVariantService,
+          questionRepo: repo,
+        );
+        final maxEstimate = estimator.estimateTokens(
+          {
+            'questionId': 'q1',
+            'count': EnqueueQuestionVariantsTool.maxVariantCount,
+          },
+          context: {'source': question.toJson()},
+        );
+        final meter = LlmUsageMeter();
+        final budget = PrepBudgetService(
+          meter: meter,
+          budget: PrepBudget(enabled: true, caps: {
+            PrepCategory.questionVariants: maxEstimate.total - 1,
+          }),
+        );
+        final tool = EnqueueQuestionVariantsTool(
+          variantService: fakeVariantService,
+          questionRepo: repo,
+          budgetService: budget,
+        );
+
+        final denied = await tool.execute({
+          'questionId': 'q1',
+          'count': EnqueueQuestionVariantsTool.maxVariantCount,
+        });
+        expect(denied['success'], isFalse);
+        expect(denied['error'], contains('budget'));
+        expect(denied['deferrable'], isTrue);
+        expect(generationCalls, 0,
+            reason: 'over-budget request must not reach generation');
+
+        final allowed = await tool.execute({
+          'questionId': 'q1',
+          'count': EnqueueQuestionVariantsTool.defaultVariantCount,
+        });
+        expect(allowed['success'], isTrue);
+        expect(generationCalls, 1);
       });
     });
 
