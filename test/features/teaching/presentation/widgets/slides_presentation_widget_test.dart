@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/core/data/enums.dart';
@@ -384,6 +385,123 @@ void main() {
       expect(find.byTooltip(l10nEs.slideGridTooltip), findsOneWidget);
       expect(find.byTooltip('Full screen'), findsNothing);
       expect(find.byTooltip('Slide grid'), findsNothing);
+    });
+  });
+
+  group('SlidesPresentationWidget system UI', () {
+    late List<MethodCall> chromeCalls;
+
+    void mockSystemChrome(WidgetTester tester, {bool fail = false}) {
+      chromeCalls = [];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'SystemChrome.setEnabledSystemUIMode' ||
+              call.method == 'SystemChrome.setPreferredOrientations') {
+            chromeCalls.add(call);
+            if (fail) {
+              throw PlatformException(code: 'unavailable');
+            }
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+    }
+
+    testWidgets('entering and leaving fullscreen applies and restores chrome',
+        (tester) async {
+      mockSystemChrome(tester);
+      await tester.pumpWidget(buildApp(
+        SlidesPresentationWidget(blocks: [slideBlock()]),
+      ));
+      await tester.pumpAndSettle();
+      chromeCalls.clear();
+
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pumpAndSettle();
+
+      expect(
+        chromeCalls.map((call) => call.method),
+        [
+          'SystemChrome.setEnabledSystemUIMode',
+          'SystemChrome.setPreferredOrientations',
+        ],
+      );
+      expect(chromeCalls.first.arguments, 'SystemUiMode.immersiveSticky');
+      expect(chromeCalls.last.arguments, isNotEmpty);
+
+      chromeCalls.clear();
+      await tester.tap(find.byIcon(Icons.fullscreen_exit));
+      await tester.pumpAndSettle();
+
+      expect(
+        chromeCalls.map((call) => call.method),
+        [
+          'SystemChrome.setEnabledSystemUIMode',
+          'SystemChrome.setPreferredOrientations',
+        ],
+      );
+      expect(chromeCalls.first.arguments, 'SystemUiMode.edgeToEdge');
+      expect(chromeCalls.last.arguments, isEmpty);
+    });
+
+    testWidgets('disposing while fullscreen restores chrome', (tester) async {
+      mockSystemChrome(tester);
+      await tester.pumpWidget(buildApp(
+        SlidesPresentationWidget(blocks: [slideBlock()]),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pumpAndSettle();
+      chromeCalls.clear();
+
+      await tester.pumpWidget(buildApp(const SizedBox.shrink()));
+      await tester.pump();
+
+      expect(
+        chromeCalls.map((call) => call.method),
+        [
+          'SystemChrome.setEnabledSystemUIMode',
+          'SystemChrome.setPreferredOrientations',
+        ],
+      );
+      expect(chromeCalls.first.arguments, 'SystemUiMode.edgeToEdge');
+      expect(chromeCalls.last.arguments, isEmpty);
+    });
+
+    testWidgets('platform failures are logged, not left unhandled',
+        (tester) async {
+      mockSystemChrome(tester, fail: true);
+      final logs = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+
+      try {
+        await tester.pumpWidget(buildApp(
+          SlidesPresentationWidget(blocks: [slideBlock()]),
+        ));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byIcon(Icons.fullscreen));
+        await tester.pumpAndSettle();
+        // Leave fullscreen so dispose has nothing to restore after the
+        // debugPrint capture is removed.
+        await tester.tap(find.byIcon(Icons.fullscreen_exit));
+        await tester.pumpAndSettle();
+      } finally {
+        debugPrint = originalDebugPrint;
+      }
+
+      expect(tester.takeException(), isNull);
+      expect(
+        logs,
+        anyElement(contains('Failed to enter full-screen system UI')),
+      );
     });
   });
 }

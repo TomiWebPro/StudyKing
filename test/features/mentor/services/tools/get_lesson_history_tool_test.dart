@@ -323,5 +323,95 @@ void main() {
       expect(result['totalFound'], equals(0));
       expect(result['message'], contains('No lessons'));
     });
+
+    test('surfaces a lesson read failure instead of "No lessons found" '
+        'in every filter branch (#2296)', () async {
+      lessonRepo = FakeLessonRepository([_lesson('l1', DateTime.now())])
+        ..failure = 'lesson box unavailable';
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: studentIdService,
+      );
+
+      for (final args in <Map<String, dynamic>>[
+        {},
+        {'subjectId': 's1'},
+        {'topicId': 't1'},
+        {'subjectId': 's1', 'topicId': 't1'},
+      ]) {
+        final result = await tool.execute(args);
+        expect(result['success'], isFalse, reason: 'args=$args');
+        expect(result['error'], contains('loading lessons'),
+            reason: 'args=$args');
+        expect(result['error'], contains('lesson box unavailable'),
+            reason: 'args=$args');
+        expect(result['message'], isNull, reason: 'args=$args');
+      }
+    });
+
+    test('surfaces a tutor-session read failure instead of dropping '
+        'performance (#2296)', () async {
+      lessonRepo = FakeLessonRepository([_lesson('l1', DateTime.now())]);
+      sessionRepo = FakeTutorSessionRepository()
+        ..failure = 'session box unavailable';
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('tutor sessions'));
+      expect(result['error'], contains('session box unavailable'));
+      expect(result['lessons'], isNull);
+    });
+
+    test('surfaces a student id read failure (#2296)', () async {
+      lessonRepo = FakeLessonRepository([_lesson('l1', DateTime.now())]);
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: FakeStudentIdService('student-1', 'id read failed'),
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('id read failed'));
+      expect(sessionRepo.getStudentSessionsCallCount, equals(0));
+    });
+
+    test('never queries sessions with an empty student id (#2296)',
+        () async {
+      lessonRepo = FakeLessonRepository([_lesson('l1', DateTime.now())]);
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: FakeStudentIdService(''),
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isFalse);
+      expect(result['error'], contains('empty'));
+      expect(sessionRepo.getStudentSessionsCallCount, equals(0));
+    });
+
+    test('healthy reads report success', () async {
+      lessonRepo = FakeLessonRepository([_lesson('l1', DateTime.now())]);
+      final tool = GetLessonHistoryTool(
+        lessonRepository: lessonRepo,
+        tutorSessionRepository: sessionRepo,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['success'], isTrue);
+      expect(result['totalFound'], equals(1));
+    });
   });
 }

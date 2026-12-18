@@ -423,6 +423,49 @@ void main() {
       expect(recent.length, limit);
       expect(recent.first.startTime.isAfter(recent.last.startTime), isTrue);
     });
+
+    test('never returns a future or cancelled session (#1995)', () async {
+      final now = DateTime.now();
+      fakeSessionRepo.addSession(Session(
+        id: 'past',
+        startTime: now.subtract(const Duration(days: 1)),
+        studentId: studentId,
+      ));
+      fakeSessionRepo.addSession(Session(
+        id: 'future',
+        startTime: now.add(const Duration(days: 1)),
+        studentId: studentId,
+      ));
+      fakeSessionRepo.addSession(Session(
+        id: 'cancelled',
+        startTime: now.subtract(const Duration(hours: 2)),
+        studentId: studentId,
+        status: SessionStatus.cancelled,
+      ));
+
+      // limit 1: a future or cancelled session would outrank the past one.
+      final result = await service.getRecentLessons(studentId, limit: 1);
+      expect(result.isSuccess, true);
+      expect(result.data!.single.id, 'past');
+    });
+
+    test('does not mutate the repository list when filtering', () async {
+      final now = DateTime.now();
+      fakeSessionRepo.addSession(Session(
+        id: 'past',
+        startTime: now.subtract(const Duration(days: 1)),
+        studentId: studentId,
+      ));
+      fakeSessionRepo.addSession(Session(
+        id: 'future',
+        startTime: now.add(const Duration(days: 1)),
+        studentId: studentId,
+      ));
+
+      await service.getRecentLessons(studentId);
+      final all = await fakeSessionRepo.getByStudent(studentId);
+      expect(all.data!.length, 2);
+    });
   });
 
   group('getUpcomingLessons', () {
