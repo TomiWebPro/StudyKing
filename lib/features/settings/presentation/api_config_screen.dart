@@ -1022,7 +1022,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         Semantics(
           header: true,
           child: Text(
-            l10n.aiModel,
+            l10n.backupProvider,
             style: theme.textTheme.titleMedium?.copyWith(
               fontWeight: AppWeight.emphasis,
             ),
@@ -1043,8 +1043,29 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           }).toList(),
           onChanged: (value) {
             if (value == null) return;
+            final providerChanged = value != _selectedBackupProvider;
+
+            if (providerChanged && _backupModelController.text.isNotEmpty) {
+              showDialog(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: Text(l10n.providerChangedTitle),
+                  content: Text(l10n.providerChangedBody),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: Text(l10n.ok),
+                    ),
+                  ],
+                ),
+              );
+            }
+
             setState(() {
               _selectedBackupProvider = value;
+              // Re-picking the current provider also fires onChanged; only a
+              // real provider switch invalidates the previously typed model.
+              if (providerChanged) _backupModelController.text = '';
               final currentUrl = _backupBaseUrlController.text;
               if (currentUrl.isEmpty || _knownDefaultUrls.contains(currentUrl)) {
                 _backupBaseUrlController.text = _defaultUrlFor(value);
