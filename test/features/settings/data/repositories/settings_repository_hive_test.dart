@@ -827,6 +827,18 @@ void main() {
         final result = await repository.getSettings();
         expect(result.isSuccess, isTrue);
       });
+
+      // #1231: secure keys are only cleared after the box clear succeeded.
+      test('clears both the box and the secure keys on success', () async {
+        await repository.updateSettings(SettingsUpdate(apiKey: 'sk-clear-me'));
+        expect((await SecureApiKeyService().getApiKey()).data, 'sk-clear-me');
+
+        final result = await repository.clearSettings();
+
+        expect(result.isSuccess, isTrue);
+        expect((await SecureApiKeyService().getApiKey()).data, isEmpty);
+        expect((await repository.getSettings()).data!.apiKey, isEmpty);
+      });
     });
 
     group('clearProfile', () {
@@ -975,9 +987,13 @@ void main() {
       });
 
       test('clearSettings handles Hive error gracefully', () async {
+        await repository.saveApiKey(service: 'default', key: 'sk-must-survive');
         await Hive.close();
         final result = await repository.clearSettings();
         expect(result.isFailure, isTrue);
+        // #1231: the failed box clear must not have destroyed the keys.
+        expect((await SecureApiKeyService().getApiKey()).data,
+            'sk-must-survive');
       });
 
       test('clearProfile handles Hive error gracefully', () async {

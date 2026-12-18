@@ -202,6 +202,91 @@ void main() {
       expect(result.isFailure, isTrue);
     });
 
+    // #1230: linkVariant must be idempotent and must not leave stale family
+    // links behind when a variant is re-linked to a different base.
+    test('linkVariant is idempotent for the same pair', () async {
+      await repository.create(_q('base'));
+      await repository.create(_q('v1'));
+
+      for (var i = 0; i < 3; i++) {
+        final result = await repository.linkVariant(
+          baseId: 'base',
+          variantId: 'v1',
+          groupId: 'g1',
+        );
+        expect(result.isSuccess, isTrue);
+      }
+
+      final base = (await repository.get('base')).data!;
+      final variant = (await repository.get('v1')).data!;
+      expect(base.variantIds.where((id) => id == 'v1').length, 1);
+      expect(variant.variantIds.where((id) => id == 'base').length, 1);
+    });
+
+    test('re-linking a variant to a new base detaches it from the old base',
+        () async {
+      await repository.create(_q('baseA'));
+      await repository.create(_q('baseB'));
+      await repository.create(_q('v1'));
+
+      expect(
+        (await repository.linkVariant(
+                baseId: 'baseA', variantId: 'v1', groupId: 'gA'))
+            .isSuccess,
+        isTrue,
+      );
+      expect(
+        (await repository.linkVariant(
+                baseId: 'baseB', variantId: 'v1', groupId: 'gB'))
+            .isSuccess,
+        isTrue,
+      );
+
+      final oldBase = (await repository.get('baseA')).data!;
+      final newBase = (await repository.get('baseB')).data!;
+      final variant = (await repository.get('v1')).data!;
+      expect(oldBase.variantIds, isNot(contains('v1')),
+          reason: 'the old base must not keep a stale link');
+      expect(newBase.variantIds, contains('v1'));
+      expect(variant.variantIds, contains('baseB'));
+      expect(variant.variantIds, isNot(contains('baseA')));
+      expect(variant.variantGroupId, 'gB');
+    });
+
+    test('getVariantFamily never mixes members of two groups', () async {
+      // Legacy inconsistent state: the base still links a question that was
+      // moved to a different group.
+      await repository.create(_q('base', variantGroupId: 'g1', variantIds: ['v1']));
+      await repository.create(_q('v1', variantGroupId: 'g2'));
+      await repository.create(_q('v2', variantGroupId: 'g1'));
+
+      final result = await repository.getVariantFamily('base');
+
+      expect(result.isSuccess, isTrue);
+      final ids = result.data!.map((q) => q.id).toList();
+      expect(ids, containsAll(['base', 'v2']));
+      expect(ids, isNot(contains('v1')),
+          reason: 'a member of another group must not leak into this family');
+    });
+
+    test('linkVariant rejects a base that already heads another group',
+        () async {
+      await repository.create(_q('base', variantGroupId: 'g-old'));
+      await repository.create(_q('v1'));
+
+      final result = await repository.linkVariant(
+        baseId: 'base',
+        variantId: 'v1',
+        groupId: 'g-new',
+      );
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, contains('Question_already_in_group'));
+      final base = (await repository.get('base')).data!;
+      expect(base.variantGroupId, 'g-old');
+      expect(base.variantIds, isEmpty);
+    });
+
     test('getByVariantGroupId fails when box is closed', () async {
       final closed = QuestionRepository()
         ..attachBox(_ClosedBox());

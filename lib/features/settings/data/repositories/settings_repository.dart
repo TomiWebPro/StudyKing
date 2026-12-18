@@ -365,9 +365,12 @@ class SettingsRepository {
     if (boxResult.isFailure) return Result.failure(boxResult.error);
     final box = boxResult.data!;
     try {
-      final cleared=await _keys.clearAll();
-      if(cleared.isFailure) return cleared;
+      // Clear the Hive box first (#1231): clearing the secure API keys is
+      // irreversible, so it must only happen once the box clear succeeded.
+      // A failing box clear then leaves both stores untouched.
       await box.clear();
+      final cleared = await _keys.clearAll();
+      if (cleared.isFailure) return cleared;
       return Result.success(null);
     } catch (e) {
       _logger.w('Failed to clear settings', e);

@@ -105,6 +105,30 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(result.data, 1);
     });
+
+    test('deleteBySource removes only that source\'s cards', () async {
+      await repo.create(_card(id: 'fc1', sourceId: 's1'));
+      await repo.create(_card(id: 'fc2', sourceId: 's1'));
+      await repo.create(_card(id: 'fc3', sourceId: 's2'));
+
+      final result = await repo.deleteBySource('s1');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 2);
+      final remaining = (await repo.getAll()).data!;
+      expect(remaining.map((f) => f.id), ['fc3']);
+    });
+
+    test('deleteByTopic removes only that topic\'s cards', () async {
+      await repo.create(_card(id: 'fc1', topicId: 't1'));
+      await repo.create(_card(id: 'fc2', topicId: 't2'));
+
+      final result = await repo.deleteByTopic('t1');
+
+      expect(result.isSuccess, isTrue);
+      expect(result.data, 1);
+      expect((await repo.getAll()).data!.single.id, 'fc2');
+    });
   });
 
   group('init', () {

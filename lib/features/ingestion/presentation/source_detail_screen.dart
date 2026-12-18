@@ -20,6 +20,7 @@ import 'package:studyking/core/data/models/source_figure.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
 import 'package:studyking/features/ingestion/providers/ingestion_providers.dart';
+import 'package:studyking/features/ingestion/services/source_artifact_service.dart';
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
@@ -44,6 +45,7 @@ class SourceDetailScreen extends ConsumerStatefulWidget {
   final QuestionRepository? questionRepo;
   final StudyGuideRepository? studyGuideRepo;
   final StudyGuideGenerator? studyGuideGenerator;
+  final SourceArtifactService? artifactService;
 
   const SourceDetailScreen({
     super.key,
@@ -54,6 +56,7 @@ class SourceDetailScreen extends ConsumerStatefulWidget {
     this.questionRepo,
     this.studyGuideRepo,
     this.studyGuideGenerator,
+    this.artifactService,
   });
 
   @override
@@ -70,6 +73,8 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
       widget.studyGuideRepo ?? ref.read(studyGuideRepoProvider);
   late final StudyGuideGenerator _studyGuideGenerator =
       widget.studyGuideGenerator ?? ref.read(studyGuideGeneratorProvider);
+  late final SourceArtifactService _artifactService =
+      widget.artifactService ?? ref.read(sourceArtifactServiceProvider);
 
   Source? _source;
   Subject? _subject;
@@ -1225,6 +1230,19 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
       }
     }
 
+    // Snapshot the generated learning materials too so Undo can restore them
+    // (#1201). A failed snapshot must not block the source delete; the
+    // cascade below still removes whatever is on disk.
+    final artifactsResult =
+        await _artifactService.snapshotForSource(widget.sourceId);
+    final artifacts = artifactsResult.data ?? const GeneratedArtifacts();
+    if (artifactsResult.isFailure) {
+      _logger.w(
+        'Failed to snapshot generated artifacts for ${widget.sourceId}',
+        artifactsResult.error,
+      );
+    }
+
     // Delete the source FIRST: if this fails the source stays and its
     // questions must not already be destroyed.
     final result = await _sourceRepo.delete(widget.sourceId);
@@ -1266,6 +1284,22 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
             ),
           );
         }
+      }
+      // #1201: generated flashcards/study guides/concept maps must not
+      // outlive the source they were generated from.
+      final artifactsDeleted =
+          await _artifactService.deleteForSource(widget.sourceId);
+      if (artifactsDeleted.isFailure) {
+        _logger.w(
+          'Failed to delete generated artifacts for ${widget.sourceId}',
+          artifactsDeleted.error,
+        );
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(l10n.somethingWentWrong),
+            backgroundColor: errorColor,
+          ),
+        );
       }
       messenger.showSnackBar(
         SnackBar(
@@ -1321,6 +1355,20 @@ class _SourceDetailScreenState extends ConsumerState<SourceDetailScreen> {
                 messenger.showSnackBar(
                   SnackBar(content: Text(l10n.somethingWentWrong)),
                 );
+              } else if (!artifacts.isEmpty) {
+                // #1201: put the generated learning materials back together
+                // with the source Undo just restored.
+                final restored =
+                    await _artifactService.restore(artifacts);
+                if (restored.isFailure) {
+                  _logger.w(
+                    'Failed to restore generated artifacts for ${source.id}',
+                    restored.error,
+                  );
+                  messenger.showSnackBar(
+                    SnackBar(content: Text(l10n.somethingWentWrong)),
+                  );
+                }
               }
             },
           ),
