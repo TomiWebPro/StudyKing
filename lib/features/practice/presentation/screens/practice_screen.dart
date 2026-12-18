@@ -1354,8 +1354,23 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   Widget _buildActivitySection() {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final detail = theme.textTheme.labelLarge?.copyWith(
-        color: theme.colorScheme.onSurface,fontWeight: FontWeight.w600);
+    final cs = theme.colorScheme;
+    // Recent Sessions row hierarchy (#231): the subject is the primary label,
+    // the date is secondary metadata in a lighter ink, and the score is the
+    // emphasised result with tabular figures so percentages keep a stable
+    // width across rows.
+    final subjectStyle = theme.textTheme.bodyMedium?.copyWith(
+      color: cs.onSurface,
+    );
+    final dateStyle = theme.textTheme.labelMedium?.copyWith(
+      color: cs.onSurfaceVariant,
+    );
+    final scoreStyle = theme.textTheme.labelMedium?.copyWith(
+      color: cs.onSurfaceVariant,
+      fontWeight: FontWeight.w600,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final isXs = ResponsiveUtils.breakpointOf(context).isXs;
     if (_activityLoadFailed) {
       return ErrorRetryWidget(
         title: l10n.practiceLoadFailed,
@@ -1473,15 +1488,12 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                subject.name,
-                                style: theme.textTheme.bodyMedium,
-                              ),
+                              Text(subject.name, style: subjectStyle),
                               Wrap(
                                 spacing: 12,
                                 children: [
-                                  Text(date, style: detail),
-                                  Text(score, style: detail),
+                                  Text(date, style: dateStyle),
+                                  Text(score, style: scoreStyle),
                                 ],
                               ),
                             ],
@@ -1495,21 +1507,35 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
                             Icon(
                               Icons.check_circle,
                               size: AppIconSize.small,
-                              color: theme.colorScheme.onSurfaceVariant,
+                              color: cs.onSurfaceVariant,
                             ),
                             const SizedBox(width: 6),
                             if (subject != null)
-                              Expanded(
-                                child: Text(
-                                  subject.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: detail,
-                                ),
-                              ),
-                            Text(date, style: detail),
+                              // Phones keep the right-aligned metadata edge;
+                              // from sm up the row stays one visual group, so
+                              // the metadata follows the subject instead of
+                              // being pushed to the opposite edge (#231).
+                              isXs
+                                  ? Expanded(
+                                      child: Text(
+                                        subject.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: subjectStyle,
+                                      ),
+                                    )
+                                  : Flexible(
+                                      child: Text(
+                                        subject.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: subjectStyle,
+                                      ),
+                                    ),
                             const SizedBox(width: 8),
-                            Text(score, style: detail),
+                            Text(date, style: dateStyle),
+                            const SizedBox(width: 8),
+                            Text(score, style: scoreStyle),
                           ],
                         ),
                       );
