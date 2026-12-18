@@ -545,11 +545,14 @@ class _FixedJobsBulkService extends BulkIngestionService {
   List<BulkIngestionJob> get jobs => List.unmodifiable(_fixedJobs);
 }
 
-/// A [FilePickerPlatform] fake that returns a configurable number of files.
+/// A [FilePickerPlatform] fake that returns a configurable number of files
+/// and records the extensions the picker was allowed to return.
 class _FakeMultiFilePicker extends FilePickerPlatform {
   final int fileCount;
+  final List<String>? fileNames;
+  List<String>? lastAllowedExtensions;
 
-  _FakeMultiFilePicker(this.fileCount);
+  _FakeMultiFilePicker(this.fileCount, {this.fileNames});
 
   @override
   Future<FilePickerResult?> pickFiles({
@@ -566,10 +569,13 @@ class _FakeMultiFilePicker extends FilePickerPlatform {
     bool readSequential = false,
     bool cancelUploadOnWindowBlur = true,
   }) async {
+    lastAllowedExtensions = allowedExtensions;
+    final names =
+        fileNames ?? List.generate(fileCount, (i) => 'file_$i.pdf');
     return FilePickerResult(
-      List.generate(fileCount, (i) => PlatformFile(
-            path: '/test/file_$i.pdf',
-            name: 'file_$i.pdf',
+      List.generate(names.length, (i) => PlatformFile(
+            path: '/test/${names[i]}',
+            name: names[i],
             size: 1024,
           )),
     );
@@ -2030,6 +2036,135 @@ void main() {
         expect(find.text('Cancel'), findsNothing);
         expect(find.text('Retry'), findsNothing);
         expect(find.byIcon(Icons.close), findsNothing);
+      });
+    });
+
+    group('supported file formats (#497)', () {
+      testWidgets('file picker allows every implemented document format',
+          (tester) async {
+        final picker = _FakeMultiFilePicker(1);
+        final previousPlatform = FilePickerPlatform.instance;
+        FilePickerPlatform.instance = picker;
+
+        try {
+          await tester.pumpWidget(_buildWidget());
+          await tester.pump();
+
+          await tester.ensureVisible(find.text('File'));
+          await tester.pump();
+          await tester.tap(find.text('File'));
+          await tester.pump();
+
+          final allowed = picker.lastAllowedExtensions ?? const <String>[];
+          expect(
+            allowed,
+            containsAll(<String>[
+              'pdf', 'txt', 'md', 'docx', 'epub', 'xlsx', 'pptx', 'odt',
+              'pages', 'numbers', 'key', 'rtf', 'jpg', 'mp3', 'mp4',
+            ]),
+          );
+        } finally {
+          FilePickerPlatform.instance = previousPlatform;
+        }
+      });
+
+      testWidgets('spreadsheet and slide-deck picks enqueue as documents',
+          (tester) async {
+        final bulkService = BulkIngestionService(
+          pipeline: _FakeContentPipeline(),
+          idleExecutor: _SyncIdleExecutor(),
+        );
+        final previousPlatform = FilePickerPlatform.instance;
+        FilePickerPlatform.instance = _FakeMultiFilePicker(
+          0,
+          fileNames: ['question-bank.xlsx', 'deck.pptx'],
+        );
+
+        try {
+          await tester.pumpWidget(
+              _buildWidgetWithBulkService(bulkService: bulkService));
+          await tester.pump();
+
+          await tester.ensureVisible(find.text('File'));
+          await tester.pump();
+          await tester.tap(find.text('File'));
+          await tester.pump();
+
+          await tester.enterText(find.byType(TextField).first, 'Bank');
+          await tester.pump();
+
+          final uploadButton =
+              find.widgetWithText(FilledButton, 'Upload & Analyze');
+          await tester.ensureVisible(uploadButton);
+          await tester.pump();
+          await tester.tap(uploadButton);
+          await tester.pump();
+          await tester.pumpAndSettle();
+
+          expect(bulkService.totalCount, 2);
+          expect(
+            bulkService.jobs.map((job) => job.sourceType),
+            everyElement(SourceType.document),
+          );
+        } finally {
+          FilePickerPlatform.instance = previousPlatform;
+        }
+      });
+    });
+
+    group('video URL inference (#498)', () {
+      for (final url in <String>[
+        'https://vimeo.com/123456789',
+        'https://cdn.example.com/lecture.m3u8',
+      ]) {
+        testWidgets('routes $url to the video extraction path',
+            (tester) async {
+          final pipeline = _FakeContentPipeline();
+
+          await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+          await tester.pump();
+
+          await tester.tap(find.text('URL / Link'));
+          await tester.pump();
+
+          await tester.enterText(find.byType(TextField).first, 'Video Notes');
+          await tester.pump();
+          await enterTextInLastField(tester, url);
+
+          final saveOnlyButton =
+              find.widgetWithText(OutlinedButton, 'Save Only');
+          await tester.ensureVisible(saveOnlyButton);
+          await tester.pump();
+          await tester.tap(saveOnlyButton);
+          await tester.pump();
+
+          expect(pipeline.processUploadCalled, isTrue);
+          expect(pipeline.lastSourceType, SourceType.video);
+          expect(pipeline.lastSourceUrl, url);
+        });
+      }
+
+      testWidgets('keeps plain web URLs as external resources',
+          (tester) async {
+        final pipeline = _FakeContentPipeline();
+
+        await tester.pumpWidget(_buildWidget(pipeline: pipeline));
+        await tester.pump();
+
+        await tester.tap(find.text('URL / Link'));
+        await tester.pump();
+
+        await tester.enterText(find.byType(TextField).first, 'Web Notes');
+        await tester.pump();
+        await enterTextInLastField(tester, 'https://example.com/article');
+
+        final saveOnlyButton = find.widgetWithText(OutlinedButton, 'Save Only');
+        await tester.ensureVisible(saveOnlyButton);
+        await tester.pump();
+        await tester.tap(saveOnlyButton);
+        await tester.pump();
+
+        expect(pipeline.lastSourceType, SourceType.externalResource);
       });
     });
   });
