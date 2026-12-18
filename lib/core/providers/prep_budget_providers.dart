@@ -47,6 +47,8 @@ final prepBudgetSettingsProvider =
     ref.watch(prepBudgetRepositoryProvider),
     onLoadErrorChanged: (error) =>
         ref.read(prepBudgetLoadErrorProvider.notifier).state = error,
+    onSaveErrorChanged: (error) =>
+        ref.read(prepBudgetSaveErrorProvider.notifier).state = error,
   );
 });
 
@@ -56,16 +58,33 @@ final prepBudgetSettingsProvider =
 /// silently presenting permissive defaults (issue #1068).
 final prepBudgetLoadErrorProvider = StateProvider<String?>((ref) => null);
 
+/// Error from the most recent attempt to persist a prep-budget edit, or null
+/// when the last save succeeded. The controller reverts the optimistic edit on
+/// failure, so Settings shows this instead of a toggle that silently lies
+/// about what was saved (issue #1557).
+final prepBudgetSaveErrorProvider = StateProvider<String?>((ref) => null);
+
 class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   static final Logger _logger = const Logger('PrepBudgetSettingsController');
   final PrepBudgetRepository _repository;
   final void Function(String? error)? _onLoadErrorChanged;
+  final void Function(String? error)? _onSaveErrorChanged;
   bool _initialized = false;
+  bool _isLoading = false;
 
   /// Error from the most recent failed load/init, or null when the last
   /// load succeeded. Exposed so the Settings UI (and tests) can surface the
   /// failure and offer [reload] instead of presenting permissive defaults.
   String? loadError;
+
+  /// Error from the most recent failed save, or null when the last save
+  /// succeeded. The edit that failed has already been reverted from [state].
+  String? saveError;
+
+  /// Whether the initial (or a retried) load is still in flight. Settings
+  /// disables its controls while true, and edits are ignored, so a late load
+  /// can never silently revert a just-made toggle (issue #1557).
+  bool get isLoading => _isLoading;
 
   // Reactive preparation gate wired so IdleExecutor can always see fresh
   // budget predicates (subject-opt-in in particular must reflect the loaded
@@ -78,7 +97,9 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   PrepBudgetSettingsController(
     this._repository, {
     void Function(String? error)? onLoadErrorChanged,
+    void Function(String? error)? onSaveErrorChanged,
   })  : _onLoadErrorChanged = onLoadErrorChanged,
+        _onSaveErrorChanged = onSaveErrorChanged,
         super(PrepBudget.denyAll) {
     _load();
   }
@@ -86,6 +107,11 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   void _setLoadError(String? error) {
     loadError = error;
     _onLoadErrorChanged?.call(error);
+  }
+
+  void _setSaveError(String? error) {
+    saveError = error;
+    _onSaveErrorChanged?.call(error);
   }
 
   /// Retries loading the persisted budget (Settings "Retry" affordance).
@@ -97,15 +123,21 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
   Future<void> _load() async {
     if (_initialized) return;
     _initialized = true;
+    _isLoading = true;
+    // Notify so a reload disables the Settings controls for its duration
+    // (issue #1557).
+    state = state.copyWith();
     final initResult = await _repository.init();
     if (!mounted) return;
     if (initResult.isFailure) {
       final error = initResult.error ?? 'Failed to open prep budget storage';
       _logger.w('Prep budget repository init failed: $error');
+      _isLoading = false;
       _failLoad(error);
       return;
     }
     final result = _repository.load();
+    _isLoading = false;
     if (result.isSuccess && result.data != null) {
       _setLoadError(null);
       state = result.data!;
@@ -128,26 +160,49 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
     state = state.copyWith();
   }
 
-  /// Toggles the "Prepare while I'm away" master switch.
-  Future<void> setEnabled(bool value) async {
-    final updated = state.copyWith(enabled: value);
+  /// Applies [updated] optimistically, persists it, and reverts on failure
+  /// (issue #1557).
+  ///
+  /// A failed save must never leave the toggle showing a value that was not
+  /// persisted; the previous budget is restored and [saveError] (mirrored to
+  /// [prepBudgetSaveErrorProvider]) is set so Settings can show the failure.
+  /// Edits are ignored while a load is in flight: the late load result would
+  /// silently overwrite them, and saving the fail-closed placeholder would
+  /// clobber the persisted budget.
+  Future<void> _persist(PrepBudget updated, String failureMessage) async {
+    if (_isLoading) {
+      _logger.w('$failureMessage: edit ignored while the prep budget is loading');
+      return;
+    }
+    final previous = state;
     state = updated;
     final result = await _repository.save(updated);
+    if (!mounted) return;
     if (result.isFailure) {
-      _logger.w('Failed to persist prep budget: ${result.error}');
+      if (identical(state, updated)) {
+        state = previous;
+      } else {
+        // A newer value replaced the optimistic one meanwhile (e.g. a
+        // completed reload); keep it but still notify so the error surfaces.
+        state = state.copyWith();
+      }
+      _logger.w('$failureMessage: ${result.error}');
+      _setSaveError(result.error ?? failureMessage);
+    } else {
+      _setSaveError(null);
     }
   }
 
+  /// Toggles the "Prepare while I'm away" master switch.
+  Future<void> setEnabled(bool value) =>
+      _persist(state.copyWith(enabled: value), 'Failed to persist prep budget');
+
   /// Sets an absolute token cap for [category].
-  Future<void> setCategoryCap(PrepCategory category, int tokens) async {
+  Future<void> setCategoryCap(PrepCategory category, int tokens) {
     final updated = state.copyWith(caps: {
       for (final c in PrepCategory.values) c: c == category ? tokens : (state.caps[c] ?? 0),
     });
-    state = updated;
-    final result = await _repository.save(updated);
-    if (result.isFailure) {
-      _logger.w('Failed to persist prep budget: ${result.error}');
-    }
+    return _persist(updated, 'Failed to persist prep budget');
   }
 
   /// Sets a category cap from a percentage of [PrepBudget.referenceTotalTokens].
@@ -156,7 +211,7 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
 
   /// Configures the quiet-hours window (vision §4.2). Pass null for either
   /// hour to disable quiet hours. Hours are clamped to 0–23.
-  Future<void> setQuietHours({int? startHour, int? endHour}) async {
+  Future<void> setQuietHours({int? startHour, int? endHour}) {
     // Build directly rather than via copyWith: the ?? cascade in copyWith
     // treats an explicit null as "keep current value", so passing null here
     // (i.e. clearing quiet hours) would be silently ignored. Constructing the
@@ -169,29 +224,23 @@ class PrepBudgetSettingsController extends StateNotifier<PrepBudget> {
       disabledSubjects: Set<String>.of(state.disabledSubjects),
       window: state.window,
     );
-    state = updated;
-    final result = await _repository.save(updated);
-    if (result.isFailure) {
-      _logger.w('Failed to persist quiet hours: ${result.error}');
-    }
+    return _persist(updated, 'Failed to persist quiet hours');
   }
 
   /// Toggles per-subject preparation opt-in (vision §4.2 "per-syllabus opt-in").
   /// When [enabled] is false the subject is added to the disabled set;
   /// when true it is removed.
-  Future<void> setSubjectPrepEnabled(String subjectId, bool enabled) async {
+  Future<void> setSubjectPrepEnabled(String subjectId, bool enabled) {
     final current = Set<String>.of(state.disabledSubjects);
     if (enabled) {
       current.remove(subjectId);
     } else {
       current.add(subjectId);
     }
-    final updated = state.copyWith(disabledSubjects: current);
-    state = updated;
-    final result = await _repository.save(updated);
-    if (result.isFailure) {
-      _logger.w('Failed to persist subject prep preference: ${result.error}');
-    }
+    return _persist(
+      state.copyWith(disabledSubjects: current),
+      'Failed to persist subject prep preference',
+    );
   }
 }
 
@@ -214,16 +263,16 @@ final prepBudgetServiceProvider = Provider<PrepBudgetService>((ref) {
 /// automatically via Riverpod rebuilds — eliminating the timing gap where a
 /// task would execute because `disabledSubjects` was still empty.
 ///
-/// Also exposes a static [current] reference so tests can install a hand-built
-/// gate (e.g. with known `disabledSubjects`) and have IdleExecutor pick it up
-/// without fighting Riverpod's override semantics. The provider wiring
-/// (`preparationGateProvider`) automatically assigns the constructed instance
-/// to [current].
+/// The last gate constructed by [preparationGateProvider] in this isolate, or
+/// null once its scope has been disposed. Kept for observability and assertions
+/// only: [IdleExecutor] takes its gate by injection, never from here, so a
+/// stale gate from a dead scope can never gate live work (issue #2163).
 class PreparationGate extends StateNotifier<PreparationGateState> {
   static final Logger _logger = const Logger('PreparationGate');
 
-  /// Current active gate — set by [preparationGateProvider] and also
-  /// accessible to tests that want to inject their own instance.
+  /// Current active gate — set by the [PreparationGate] constructor and
+  /// cleared by [preparationGateProvider]'s dispose hook. Never consulted for
+  /// gating decisions; inject a gate explicitly instead.
   static PreparationGate? current;
 
   PreparationGate() : super(const PreparationGateState()) {
@@ -263,6 +312,15 @@ final preparationGateProvider = Provider<PreparationGate>((ref) {
   gate.onBudgetChanged(budget);
   ref.listen<PrepBudget>(prepBudgetSettingsProvider, (_, next) {
     gate.onBudgetChanged(next);
+  });
+  // A disposed scope must not leave its gate installed (and never disposed):
+  // IdleExecutor no longer reads the static fallback, but clearing it keeps
+  // `current` honest for observers and tests, and disposing releases the
+  // StateNotifier so a dead scope can never gate live work (issue #2163).
+  ref.onDispose(() {
+    if (PreparationGate.current == gate) PreparationGate.current = null;
+    if (settings.preparationGate == gate) settings.preparationGate = null;
+    gate.dispose();
   });
   return gate;
 });

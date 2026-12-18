@@ -133,6 +133,7 @@ class FakePlanRepository extends PlanRepository {
 
 class FakeRoadmapRepository extends RoadmapRepository {
   final Map<String, RoadmapModel> _roadmaps = {};
+  bool failOnSave = false;
 
   @override
   Future<Result<void>> init() async {
@@ -141,6 +142,7 @@ class FakeRoadmapRepository extends RoadmapRepository {
 
   @override
   Future<Result<void>> saveRoadmap(RoadmapModel roadmap) async {
+    if (failOnSave) return Result.failure('save roadmap failure');
     _roadmaps[roadmap.id] = roadmap;
     return Result.success(null);
   }
@@ -166,6 +168,7 @@ class FakeRoadmapRepository extends RoadmapRepository {
 class FakeSessionRepository extends SessionRepository {
   final Map<String, Session> _sessions = {};
   bool throwOnGet = false;
+  bool returnFailureOnGet = false;
   bool throwOnSave = false;
   bool throwOnGetAll = false;
   bool returnFailureOnGetAll = false;
@@ -191,6 +194,7 @@ class FakeSessionRepository extends SessionRepository {
   @override
   Future<Result<Session?>> get(String id) async {
     if (throwOnGet) throw Exception('get session error');
+    if (returnFailureOnGet) return Result.failure('get session failure');
     return Result.success(_sessions[id]);
   }
 
@@ -535,9 +539,17 @@ class RecordingNotificationService extends NotificationService {
   final List<({String sessionId, String lessonTitle, DateTime startTime})>
       scheduled = [];
   final List<String> cancelled = [];
+  bool failCancels = false;
+
+  /// IDs the fake OS still holds, fed to [pendingNotificationIds].
+  final Set<int> pendingIds = {};
 
   @override
-  Future<Result<void>> scheduleLessonReminder({
+  Future<Result<Set<int>>> pendingNotificationIds() async =>
+      Result.success(Set.of(pendingIds));
+
+  @override
+  Future<Result<int?>> scheduleLessonReminder({
     required String sessionId,
     required String lessonTitle,
     required DateTime startTime,
@@ -545,11 +557,14 @@ class RecordingNotificationService extends NotificationService {
     scheduled.add(
       (sessionId: sessionId, lessonTitle: lessonTitle, startTime: startTime),
     );
-    return Result.success(null);
+    return Result.success(NotificationService.lessonNotificationId(sessionId));
   }
 
   @override
   Future<Result<void>> cancelLessonReminder(String sessionId) async {
+    if (failCancels) {
+      return Result.failure('simulated lesson reminder cancel failure');
+    }
     cancelled.add(sessionId);
     return Result.success(null);
   }

@@ -610,6 +610,50 @@ void main() {
       expect(submitted, isEmpty);
     });
 
+    testWidgets('restart during review delay cancels the stale timer and submits once per take', (tester) async {
+      await tester.pumpWidget(wrapApp(
+        VoiceBar(
+          controller: controller,
+          onTranscriptionSubmitted: (text) => submitted.add(text),
+        ),
+      ));
+
+      // First take: record, then stop -> review overlay armed, nothing submitted yet.
+      await tester.tap(find.byIcon(Icons.mic_none));
+      await tester.pump();
+      controller.addTranscription('First take');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.mic));
+      await tester.pump();
+
+      expect(find.byIcon(Icons.close), findsOneWidget);
+      expect(submitted, isEmpty);
+
+      // Restart before the 2s review timer fires.
+      await tester.tap(find.byIcon(Icons.mic_none));
+      await tester.pump();
+
+      expect(controller.isListening, isTrue);
+      expect(find.byIcon(Icons.close), findsNothing);
+      // The pending take is flushed exactly once and the overlay is gone.
+      expect(submitted, ['First take']);
+
+      // Elapsing the original review delay must not submit mid-recording.
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(submitted, ['First take']);
+
+      // Second take: its transcription is submitted once when it stops.
+      controller.addTranscription('Second take');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.mic));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+
+      expect(submitted, ['First take', 'Second take']);
+    });
+
     testWidgets('permission denied shows dialog and retry re-requests permission', (tester) async {
       final deniedController = FakeVoiceService();
       deniedController.setPermissionResult(false);

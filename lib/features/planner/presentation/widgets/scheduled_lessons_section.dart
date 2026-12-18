@@ -28,6 +28,9 @@ class ScheduledLessonsSection extends ConsumerWidget {
         children: [
           SectionHeader(icon: Icons.schedule, title: l10n.scheduledLessons),
           ...lessons.take(3).map((lesson) {
+            final date = DateFormat.MMMd(
+              l10n.localeName,
+            ).format(lesson.startTime);
             final time = DateFormat.jm(
               l10n.localeName,
             ).format(lesson.startTime);
@@ -55,7 +58,7 @@ class ScheduledLessonsSection extends ConsumerWidget {
                 subtitle: Text(
                   l10n.lessonTimeStatus(
                     lesson.topicId ?? '',
-                    time,
+                    l10n.lessonDateTime(date, time),
                     isCompleted ? ', ${l10n.completed}' : '',
                   ),
                   style: Theme.of(context).textTheme.bodySmall,

@@ -107,6 +107,10 @@ class _FlashcardReviewScreenState extends ConsumerState<FlashcardReviewScreen> {
       _index++;
       _revealed = false;
     });
+    // The dashboard keeps this provider subscribed (wantKeepAlive), so a
+    // cached Future would otherwise show the pre-review due count until an
+    // app restart. Invalidate so the next read refetches.
+    ref.invalidate(flashcardDueCountProvider);
   }
 
   @override

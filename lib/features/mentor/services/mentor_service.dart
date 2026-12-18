@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/data/database_service.dart';
+import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/utils/date_utils.dart';
+import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/mentor/services/mentor_planning_intent_resolver.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/logger.dart';
@@ -246,20 +248,12 @@ class MentorService {
       // word-by-word response while tool calls are executing (vision
       // next-term §2.1 + agent_must_read.md conversational mentor mode).
       final buffer = StringBuffer();
-      var agentHandledSchedule = false;
-      var agentHandledPlan = false;
       await for (final chunk in _agent.chatStream(
         message: message,
         systemPrompt: systemPrompt,
         feature: 'mentor',
         history: history,
         onToolCall: (call) async {
-          if (call.toolName == 'schedule_lesson') {
-            agentHandledSchedule = true;
-          }
-          if (call.toolName == 'create_plan') {
-            agentHandledPlan = true;
-          }
           // Tool results are persisted to conversation memory: redact any key
           // material (notably the switch_provider API key) so secrets never
           // reach long-term storage outside the secure credential store.
@@ -275,20 +269,13 @@ class MentorService {
       final content = buffer.toString();
       await _memory.addAssistantMessage(content);
       await _storeMentorSessionSummary(content);
-      // The agent's schedule_lesson/create_plan tools own their confirmation
-      // flows (they return proposal tokens on the first call). The resolver
-      // below must not surface a second proposal for an intent the agent
-      // already handled — Vision §Mentor "no silent schedule changes"
-      // demands exactly one confirmation path per turn.
-      final clarification = await _checkAndHandlePlanningIntent(
-        message,
-        agentHandledSchedule: agentHandledSchedule,
-        agentHandledPlan: agentHandledPlan,
-      );
-      if (clarification != null) {
-        yield clarification;
-        await _memory.addAssistantMessage(clarification);
-      }
+      // The agent's own tools (schedule_lesson, schedule_rest_day,
+      // wellbeing_adjust_schedule, create_plan, modify_plan,
+      // add_subject_to_plan) are the ONLY planning-intent mechanism in agent
+      // mode: their MCP-style descriptions decide when to act and when not
+      // to. Running the separate intent resolver here as well would decide
+      // the same message twice and could surface a second proposal after the
+      // agent already acted (#2549) — so nothing runs after the agent turn.
       return;
     }
 
@@ -365,15 +352,20 @@ class MentorService {
       'appears, so the chat message itself must ask for confirmation.';
 
   static const String _agentPlanMutationRule =
-      'AGENT PLAN-MUTATION RULE: create_plan, modify_plan and '
-      'add_subject_to_plan never change the plan on their first call either. '
-      'They return requiresConfirmation=true and a confirmationToken. '
-      'Present the proposed new/replacement plan, pace/duration/subject '
-      'change to the student and ask them to explicitly confirm. Do NOT say '
-      'the plan was created or changed yet. Only after the student agrees, '
-      'call the same tool again with the same arguments plus the '
-      'confirmationToken. For create_plan replacing an active plan, the '
-      'arguments must also carry replaceExisting=true.';
+      'AGENT PLAN-MUTATION RULE: create_plan never creates a plan. It records '
+      'the proposal (bound to the plan currently active) as a pending action '
+      'and returns requiresConfirmation=true WITHOUT a confirmationToken: the '
+      'student must confirm it themselves in the Planner UI under Pending '
+      'Actions, and you cannot confirm it for them. Present the proposed '
+      'new/replacement plan to the student and tell them to confirm it in the '
+      'Planner. Do NOT say the plan was created yet. For create_plan replacing '
+      'an active plan, the arguments must also carry replaceExisting=true. '
+      'modify_plan and add_subject_to_plan also never change the plan on '
+      'their first call: they return requiresConfirmation=true and a '
+      'confirmationToken. Present the proposed pace/duration/subject change '
+      'to the student and ask them to explicitly confirm; only after the '
+      'student agrees, call the same tool again with the same arguments plus '
+      'the confirmationToken.';
 
   String _mentorSystemPrompt() {
     final l10n = lookupAppLocalizations(Locale(_localeName));
@@ -440,18 +432,19 @@ class MentorService {
   }
 
   /// Resolves the planning intent of [originalMessage] through the LLM
-  /// tool-call decision ([_planningIntentResolver]) — never through keyword
-  /// matching over the student's text (AGENTS.md binding rule; #1468).
+  /// tool-call decision ([_planningIntentResolver]) for the no-agent chat
+  /// paths — never through keyword matching over the student's text
+  /// (AGENTS.md binding rule; #1468). Agent-mode turns never reach this
+  /// method: there the agent's structured tool calls are the single
+  /// scheduling-intent mechanism (#2549).
   ///
   /// Returns a clarification question the caller must yield to the student
   /// when the decision is ambiguous, and null otherwise. A `no_match`
   /// decision (or a failed resolution) leaves every pending proposal unset so
   /// the message flows on untouched.
   Future<String?> _checkAndHandlePlanningIntent(
-    String originalMessage, {
-    bool agentHandledSchedule = false,
-    bool agentHandledPlan = false,
-  }) async {
+    String originalMessage,
+  ) async {
     final lessonsResult = await _plannerService.getScheduledLessons();
     if (lessonsResult.isFailure) {
       _logger.w(
@@ -474,6 +467,7 @@ class MentorService {
     final result = await _planningIntentResolver.resolve(
       message: originalMessage,
       candidates: candidates,
+      topicCandidates: (await loadTopicChoices()).data ?? const [],
     );
     if (result.isFailure) {
       // No structured decision (no API key, LLM failure, unparseable
@@ -490,19 +484,35 @@ class MentorService {
       case MentorPlanningIntent.noMatch:
         return null;
       case MentorPlanningIntent.ambiguous:
+        if (decision.ambiguousAction == MentorPlanningIntent.schedule) {
+          // Topic unresolved: open the schedule dialog with a topic picker
+          // (Confirm stays disabled until the student picks one).
+          _pendingSchedule = _scheduleHandler.extractScheduleProposal(
+            '',
+            decision.durationMinutes ?? 0,
+          );
+          return null;
+        }
         return _buildPlanningClarification(candidates);
       case MentorPlanningIntent.schedule:
-        if (agentHandledSchedule) return null;
-        final topicTitle = decision.topicTitle?.trim();
+        final topic = decision.topic;
+        if (topic == null) {
+          // Unresolved topic: the dialog shows the picker and cannot confirm
+          // until a topic is selected. Never guess a topic.
+          _pendingSchedule = _scheduleHandler.extractScheduleProposal(
+            '',
+            decision.durationMinutes ?? 0,
+          );
+          return null;
+        }
         _pendingSchedule = _scheduleHandler.extractScheduleProposal(
-          (topicTitle == null || topicTitle.isEmpty)
-              ? 'general'
-              : topicTitle,
+          topic.title,
           decision.durationMinutes ?? 0,
+          topicId: topic.topicId,
+          subjectId: topic.subjectId,
         );
         return null;
       case MentorPlanningIntent.plan:
-        if (agentHandledPlan) return null;
         _pendingPlan = PlanProposal(
           days: decision.days ?? 30,
           goal: decision.goal,
@@ -548,6 +558,38 @@ class MentorService {
 
   Future<Result<String>> confirmSchedule(ScheduleProposal proposal) async {
     return _scheduleHandler.confirmSchedule(proposal);
+  }
+
+  /// Topics the student can schedule against, as structured candidates for
+  /// the LLM tool call and the confirmation picker (#2836).
+  ///
+  /// Ordered by title so the picker and the prompt are stable. A failed read
+  /// is a failure (never an empty "free choice" list): callers treat it as
+  /// "no candidates" and the UI keeps Confirm disabled.
+  Future<Result<List<MentorTopicCandidate>>> loadTopicChoices() async {
+    final initResult = await _database.topicRepository.init();
+    if (initResult.isFailure) {
+      _logger.w(
+        'Failed to init topic repository for scheduling',
+        initResult.error,
+      );
+    }
+    final allResult = await _database.topicRepository.getAll();
+    if (allResult.isFailure) {
+      _logger.w('Failed to load topics for scheduling', allResult.error);
+      return Result.failure(allResult.error);
+    }
+    final topics = (allResult.data ?? const <Topic>[])
+        .map(
+          (t) => MentorTopicCandidate(
+            topicId: t.id,
+            subjectId: t.subjectId,
+            title: t.title,
+          ),
+        )
+        .toList()
+      ..sort((a, b) => a.title.normalized.compareTo(b.title.normalized));
+    return Result.success(topics);
   }
 
   Future<Result<String>> suggestReschedule(String sessionId) async {
@@ -680,6 +722,26 @@ class MentorService {
     final result = await _nudgeRepo.getRecentByStudent(_studentId, limit: limit);
     if (result.isFailure) {
       _logger.w('Failed to load recent nudges', result.error);
+    }
+    return result;
+  }
+
+  /// Nudges the student has not acted upon yet, newest first. The Mentor
+  /// screen shows these once and marks them acted upon (#1254).
+  Future<Result<List<EngagementNudgeModel>>> getUnactedNudges() async {
+    final result = await _nudgeRepo.getUnactedByStudent(_studentId);
+    if (result.isFailure) {
+      _logger.w('Failed to load unacted nudges', result.error);
+    }
+    return result;
+  }
+
+  /// Marks a displayed nudge acted upon so it is not replayed on the next
+  /// Mentor entry (#1254).
+  Future<Result<void>> markNudgeActedUpon(String id) async {
+    final result = await _nudgeRepo.markActedUpon(id);
+    if (result.isFailure) {
+      _logger.w('Failed to mark nudge $id acted upon', result.error);
     }
     return result;
   }

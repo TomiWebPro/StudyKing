@@ -10,19 +10,29 @@ import 'package:studyking/core/services/llm/model_router.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/system_monitor_service.dart';
+import 'dart:async' show unawaited;
+
 import 'package:studyking/core/providers/app_providers.dart';
 import 'package:studyking/core/providers/service_providers.dart'
     show studentIdValueProvider;
 
+// #2282: these services are handed out through synchronous providers
+// (many consumers watch them), so init cannot be awaited here. Instead
+// each service makes pre-init use safe: persistence chains await the
+// in-flight init, the box load merges rather than clobbering tasks /
+// records created in the init window, and an init failure is caught
+// and logged by the service (never an unhandled async error, never a
+// silent save skip). Await `ready` where an async boundary exists.
+
 final llmTaskManagerProvider = Provider<LlmTaskManager>((ref) {
   final manager = LlmTaskManager();
-  manager.init();
+  unawaited(manager.init());
   return manager;
 });
 
 final llmUsageMeterProvider = Provider<LlmUsageMeter>((ref) {
   final meter = LlmUsageMeter();
-  meter.init();
+  unawaited(meter.init());
   ref.onDispose(meter.dispose);
   return meter;
 });
@@ -66,7 +76,9 @@ final systemMonitorServiceProvider = Provider<SystemMonitorService>((ref) {
 
 final llmResponseCacheProvider = Provider<LlmResponseCache>((ref) {
   final cache = LlmResponseCache();
-  cache.init();
+  // See #2282 note above: writes made while init is in flight are
+  // deferred by the cache until the box is ready.
+  unawaited(cache.init());
   return cache;
 });
 

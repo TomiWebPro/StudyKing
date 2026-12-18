@@ -4,6 +4,7 @@ import 'package:studyking/core/constants/app_radius.dart';
 import 'package:studyking/core/theme/app_typography.dart';
 import 'package:studyking/core/theme/app_icon_size.dart';
 import 'package:flutter/services.dart';
+import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/presentation/widgets/lesson_block_card.dart';
@@ -27,11 +28,18 @@ class SlidesPresentationWidget extends StatefulWidget {
 }
 
 class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
+  static final Logger _logger = const Logger('SlidesPresentationWidget');
+
   late final PageController _pageController;
   int _currentIndex = 0;
   bool _isFullScreen = false;
   bool _showThumbnailGrid = false;
   bool _showControls = true;
+
+  /// Serializes system UI/orientation updates: each platform-channel call is
+  /// awaited in order, and a dispose-time restore always runs after any
+  /// in-flight full-screen toggle instead of racing it.
+  Future<void> _systemUiUpdates = Future<void>.value();
 
   @override
   void initState() {
@@ -46,28 +54,43 @@ class _SlidesPresentationWidgetState extends State<SlidesPresentationWidget> {
   void dispose() {
     _pageController.dispose();
     if (_isFullScreen) {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-      SystemChrome.setPreferredOrientations([]);
+      // dispose() cannot await; queue the restore behind any pending update
+      // and let the chain log failures instead of leaving them unhandled.
+      _queueSystemUiUpdate(enabled: false);
     }
     super.dispose();
   }
 
-  void _toggleFullScreen() {
-    setState(() {
-      _isFullScreen = !_isFullScreen;
-      if (_isFullScreen) {
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-        SystemChrome.setPreferredOrientations([
-          DeviceOrientation.landscapeLeft,
-          DeviceOrientation.landscapeRight,
-          DeviceOrientation.portraitUp,
-          DeviceOrientation.portraitDown,
-        ]);
-      } else {
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-        SystemChrome.setPreferredOrientations([]);
-      }
+  void _queueSystemUiUpdate({required bool enabled}) {
+    _systemUiUpdates = _systemUiUpdates
+        .then((_) => _applySystemUi(enabled: enabled))
+        .catchError((Object error, StackTrace stack) {
+      _logger.w(
+        'Failed to ${enabled ? 'enter' : 'exit'} full-screen system UI',
+        error,
+        stack,
+      );
     });
+  }
+
+  Future<void> _applySystemUi({required bool enabled}) async {
+    if (enabled) {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.portraitDown,
+      ]);
+    } else {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      await SystemChrome.setPreferredOrientations([]);
+    }
+  }
+
+  void _toggleFullScreen() {
+    setState(() => _isFullScreen = !_isFullScreen);
+    _queueSystemUiUpdate(enabled: _isFullScreen);
   }
 
   void _toggleThumbnailGrid() {

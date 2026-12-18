@@ -131,6 +131,33 @@ void main() {
       expect(find.byType(PracticeModeOption), findsNothing);
     });
 
+    testWidgets('long subject list scrolls so the last subject is reachable',
+        (tester) async {
+      final subjects = List.generate(
+        10,
+        (i) => Subject(id: 's$i', name: 'Subject ${i + 1}'),
+      );
+      Subject? selected;
+      await tester.pumpWidget(_buildTestApp(
+        PracticeModeSheet(
+          subjects: subjects,
+          onSubjectSelected: (s) => selected = s,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // No RenderFlex overflow: the list scrolls instead of clipping.
+      expect(tester.takeException(), isNull);
+
+      await tester.drag(find.byType(ListView), const Offset(0, -400));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Subject 10'));
+      await tester.pumpAndSettle();
+
+      expect(selected, isNotNull);
+      expect(selected!.id, 's9');
+    });
+
     testWidgets('static show displays bottom sheet', (tester) async {
       Subject? selected;
       await tester.pumpWidget(_buildTestApp(

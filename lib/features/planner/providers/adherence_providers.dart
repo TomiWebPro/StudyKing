@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'planner_providers.dart' show plannerServiceProvider, clockProvider;
@@ -39,7 +40,7 @@ class AdherenceSummaryData {
 final adherenceSummaryProvider =
     FutureProvider.family<AdherenceSummaryData, String>((ref, studentId) async {
   final service = ref.watch(plannerServiceProvider);
-  final recordsResult = await service.getAdherenceRecords();
+  final recordsResult = await service.getAdherenceRecordsFor(studentId);
   if (recordsResult.isFailure) {
     final error = recordsResult.error ?? 'Failed to load adherence records';
     _logger.w('Failed to load adherence records: $error');
@@ -67,9 +68,9 @@ final adherenceSummaryProvider =
 
     final totalDays = dayScores.length;
     final completedDays =
-        dayScores.values.where((score) => score >= 0.5).length;
+        dayScores.values.where((score) => score >= lowAdherenceThreshold).length;
     final lowAdherenceDays =
-        dayScores.values.where((score) => score < 0.3).length;
+        dayScores.values.where((score) => score < criticalAdherenceThreshold).length;
     final averageAdherence = totalDays > 0
         ? dayScores.values.fold<double>(0, (sum, score) => sum + score) /
             totalDays
@@ -87,7 +88,7 @@ final adherenceSummaryProvider =
     for (var i = sortedDays.length - 1; i >= 0; i--) {
       final day = sortedDays[i];
       final daysDiff = _calendarDayDiff(now, day);
-      if (dayScores[day]! < 0.5 || daysDiff < 0) {
+      if (dayScores[day]! < lowAdherenceThreshold || daysDiff < 0) {
         break;
       }
       if (currentStreak == 0) {
@@ -104,12 +105,12 @@ final adherenceSummaryProvider =
     }
 
     // Best streak: longest run of consecutive calendar days with
-    // adherence >= 0.5 (a gap day breaks the run).
+    // adherence >= lowAdherenceThreshold (a gap day breaks the run).
     int bestStreak = 0;
     int runStreak = 0;
     DateTime? previousDay;
     for (final day in sortedDays) {
-      if (dayScores[day]! >= 0.5) {
+      if (dayScores[day]! >= lowAdherenceThreshold) {
         if (previousDay != null &&
             _calendarDayDiff(day, previousDay) == 1) {
           runStreak++;
@@ -181,12 +182,22 @@ final todayAdherenceProvider =
     FutureProvider.family<TodayAdherenceData, String>((ref, studentId) async {
   final service = ref.watch(plannerServiceProvider);
   try {
-    final metricsResult = await service.getAdherenceMetrics();
+    final metricsResult = await service.getAdherenceMetricsFor(studentId);
+    if (metricsResult.isFailure) {
+      final error = metricsResult.error ?? 'Failed to load adherence metrics';
+      _logger.w('Failed to load adherence metrics: $error');
+      throw Exception(error);
+    }
     final metrics = metricsResult.data ?? {};
     final actualMinutes = metrics['actualMinutesToday'] ?? 0;
     final actualQuestions = metrics['actualQuestionsToday'] ?? 0;
 
-    final planResult = await service.loadExistingPlan();
+    final planResult = await service.loadExistingPlanFor(studentId);
+    if (planResult.isFailure) {
+      final error = planResult.error ?? 'Failed to load plan';
+      _logger.w('Failed to load plan for today adherence: $error');
+      throw Exception(error);
+    }
     final plan = planResult.data;
     if (plan == null) {
       return TodayAdherenceData(
@@ -218,7 +229,9 @@ final todayAdherenceProvider =
       progress: progress,
     );
   } catch (e) {
+    // A failed read is not an idle day: surface it as an async error
+    // instead of fabricating zero activity (#2368).
     _logger.w('Failed to load today adherence', e);
-    return const TodayAdherenceData();
+    rethrow;
   }
 });
