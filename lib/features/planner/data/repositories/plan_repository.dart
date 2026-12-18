@@ -39,12 +39,11 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
   ///    silently degrading to a guess,
   /// 2. otherwise the stored plans owned by the student are collected:
   ///    exactly one resolves, none resolves to `null`, and several are
-  ///    ambiguous and fail (the first box entry is never picked).
+  ///    ambiguous and also resolve to `null` (the first box entry is never
+  ///    picked).
   Future<Result<PersonalLearningPlan?>> loadPlan(String studentId) async {
-    return Result.capture(
-      () async => (await _resolvePlanForStudent(studentId))?.value,
-      context: 'loadPlan',
-    );
+    final resolved = await _resolvePlanForStudent(studentId);
+    return resolved.map((entry) => entry?.value);
   }
 
   Future<Result<PersonalLearningPlan?>> loadPlanById(String planId) async {
@@ -63,12 +62,22 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
   /// Deletes the plan resolved for [studentId] (see [loadPlan]), or the
   /// plan stored under [studentId] when it is itself a plan id.
   Future<Result<void>> deletePlan(String studentId) async {
-    return Result.capture(() async {
-      final resolved = await _resolvePlanForStudent(studentId);
-      if (resolved == null) return;
-      await box.delete(resolved.key);
-      await _clearActivePlanIdIfMatches(studentId, resolved.key);
+    final resolved = await _resolvePlanForStudent(studentId);
+    if (resolved.isFailure) {
+      return Result.failure(
+        resolved.error ?? 'Unknown error',
+        errorKind: resolved.errorKind,
+      );
+    }
+    final entry = resolved.data;
+    // Nothing to delete (missing or ambiguous): never guess one of several.
+    if (entry == null) return Result.success(null);
+    final deleteResult = await Result.capture(() async {
+      await box.delete(entry.key);
     }, context: 'deletePlan');
+    if (deleteResult.isFailure) return deleteResult;
+    await _clearActivePlanIdIfMatches(studentId, entry.key);
+    return Result.success(null);
   }
 
   Future<Result<void>> deletePlanById(String planId) async {
@@ -76,10 +85,8 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
   }
 
   Future<Result<bool>> hasPlan(String studentId) async {
-    return Result.capture(
-      () async => (await _resolvePlanForStudent(studentId)) != null,
-      context: 'hasPlan',
-    );
+    final resolved = await _resolvePlanForStudent(studentId);
+    return resolved.map((entry) => entry != null);
   }
 
   Future<Result<List<PersonalLearningPlan>>> getAllPlans() async {
@@ -88,19 +95,37 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
 
   /// Finds the box entry for [studentId]'s active/legacy plan.
   ///
-  /// Throws when the underlying box or the plan-context read fails, or when
-  /// several plans match without an active pointer to disambiguate them;
-  /// callers wrap this in `Result.capture` so every failure surfaces as
-  /// `Result.failure` instead of a silently wrong plan.
-  Future<MapEntry<String, PersonalLearningPlan>?> _resolvePlanForStudent(
+  /// Returns a failure when the box or the plan-context read fails, so an
+  /// unreadable pointer never degrades into a guess. When no active pointer
+  /// disambiguates several stored plans, the result is `null` (ambiguous)
+  /// rather than the first box entry.
+  Future<Result<MapEntry<String, PersonalLearningPlan>?>> _resolvePlanForStudent(
     String studentId,
   ) async {
+    final activeIdResult = await _activePlanIdFor(studentId);
+    if (activeIdResult.isFailure) {
+      return Result.failure(
+        activeIdResult.error ?? 'Unknown plan context error',
+        errorKind: activeIdResult.errorKind,
+      );
+    }
+    return Result.captureSync(
+      () => _lookupPlan(studentId, activeIdResult.data),
+      context: 'planResolution',
+    );
+  }
+
+  /// Looks [studentId]'s plan up in the learning-plans box.
+  ///
+  /// Prefers [activeId]; a stale pointer falls back to the plans owned by
+  /// the student. Returns `null` when none or several match (ambiguous).
+  MapEntry<String, PersonalLearningPlan>? _lookupPlan(
+    String studentId,
+    String? activeId,
+  ) {
     final planBox = box;
-    // Touch the plan box first so an unopened/throwing box fails fast,
-    // before any plan-context I/O.
     final direct = planBox.get(studentId);
 
-    final activeId = await _activePlanIdFor(studentId);
     if (activeId != null && activeId.isNotEmpty) {
       final active = planBox.get(activeId);
       if (active != null && active.studentId == studentId) {
@@ -130,10 +155,7 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
         '${matches.length} plans match $studentId and no active plan id '
         'disambiguates them (${matches.keys.join(', ')}); refusing to guess.',
       );
-      throw StateError(
-        'Ambiguous plan for $studentId: ${matches.length} plans match and no '
-        'active plan id is set',
-      );
+      return null;
     }
     if (matches.isEmpty) return null;
     final only = matches.entries.first;
@@ -142,13 +164,13 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
 
   /// Reads the student's active plan id.
   ///
-  /// Throws when the plan-context box cannot be initialised or read; the
-  /// callers wrap this in `Result.capture`, so an unreadable pointer is
-  /// surfaced as `Result.failure` rather than silently degrading to a scan.
-  Future<String?> _activePlanIdFor(String studentId) async {
+  /// Returns a failure when the plan-context box cannot be initialised or
+  /// read, so an unreadable pointer surfaces as `Result.failure` rather
+  /// than silently degrading to a scan.
+  Future<Result<String?>> _activePlanIdFor(String studentId) async {
     final initResult = await _planContextRepository.init();
     if (initResult.isFailure) {
-      throw StateError(
+      return Result.failure(
         'Plan context init failed for $studentId: ${initResult.error}',
       );
     }
@@ -156,11 +178,11 @@ class PlanRepository extends Repository<PersonalLearningPlan> {
       studentId,
     );
     if (activeResult.isFailure) {
-      throw StateError(
+      return Result.failure(
         'Reading active plan id failed for $studentId: ${activeResult.error}',
       );
     }
-    return activeResult.data;
+    return Result.success(activeResult.data);
   }
 
   Future<void> _clearActivePlanIdIfMatches(

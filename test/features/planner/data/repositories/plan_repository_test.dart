@@ -347,15 +347,15 @@ void main() {
         expect((await repo.getAllPlans()).data, hasLength(1));
       });
 
-      test('multiple matching plans without a pointer fail instead of returning the first', () async {
+      test('multiple matching plans without a pointer resolve to null, not the first', () async {
         await repository.savePlan(createPlan(planId: 'uuid-a', planDurationDays: 7));
         await repository.savePlan(createPlan(planId: 'uuid-b', planDurationDays: 14));
 
         final result = await repository.loadPlan('student-1');
 
-        expect(result.isFailure, isTrue);
-        expect(result.error, contains('Ambiguous'));
+        expect(result.isSuccess, isTrue);
         expect(result.data, isNull);
+        expect((await repository.hasPlan('student-1')).data, isFalse);
       });
 
       test('an active pointer disambiguates multiple matching plans', () async {
