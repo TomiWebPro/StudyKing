@@ -83,6 +83,8 @@ final llmResponseCacheProvider = Provider<LlmResponseCache>((ref) {
 
 final backupLlmProviderProvider = StateProvider<LlmProvider>((ref) => LlmProvider.openRouter);
 
+final jevApiKeyProvider = StateProvider<ApiCredential>((ref) => const ApiCredential(''));
+
 final backupApiKeyProvider = StateProvider<ApiCredential>((ref) => const ApiCredential(''));
 
 final backupBaseUrlProvider = StateProvider<String>((ref) => '');

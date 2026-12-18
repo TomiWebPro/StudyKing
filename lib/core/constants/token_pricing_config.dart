@@ -1,4 +1,16 @@
 class TokenPricingConfig {
+  static const jevModel = 'jev-1.16.0';
+
+  // Standard endpoint rates from https://docs.typesafe.ai/models.
+  static TokenPricingConfig jevPricing(DateTime timestamp) {
+    final introductory = timestamp.isBefore(DateTime.utc(2027));
+    return TokenPricingConfig(
+      inputCostPerToken: (introductory ? 0.021 : 0.042) / 1000000,
+      outputCostPerToken: 0,
+      cachedInputCostPerToken: 0,
+    );
+  }
+
   final double cachedInputCostPerToken;
   final double inputCostPerToken;
   final double outputCostPerToken;

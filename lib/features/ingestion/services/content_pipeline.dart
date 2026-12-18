@@ -12,6 +12,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/features/ingestion/services/jev_topic_classifier.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
@@ -68,6 +69,7 @@ class PipelineCancelToken {
 
 class ContentPipeline {
   final LlmService _llmService;
+  final JevTopicClassifier? _jev;
   final SourceRepository _sourceRepository;
 
   SourceRepository get sourceRepository => _sourceRepository;
@@ -94,6 +96,7 @@ class ContentPipeline {
 
   ContentPipeline({
     required LlmService llmService,
+    JevTopicClassifier? jev,
     required SourceRepository sourceRepository,
     required TopicRepository topicRepository,
     required QuestionRepository questionRepository,
@@ -110,6 +113,7 @@ class ContentPipeline {
     AsrEngine? asrEngine,
     String feature = 'pdf_ingestion',
   })  : _llmService = llmService,
+        _jev = jev,
         _sourceRepository = sourceRepository,
         _topicRepository = topicRepository,
         _questionRepository = questionRepository,
@@ -120,7 +124,12 @@ class ContentPipeline {
             documentExtractor ?? DocumentExtractor(llmService: llmService, modelId: transcriptionModelId, localeName: localeName, asrEngine: asrEngine),
         _webScraper = webScraper ?? WebScraper(),
         _chunkedProcessor = chunkedProcessor ??
-            ChunkedContentProcessor(llmService: llmService, localeName: localeName, feature: feature),
+            ChunkedContentProcessor(
+              llmService: llmService,
+              jev: jev,
+              localeName: localeName,
+              feature: feature,
+            ),
         _subjectRepository = subjectRepository ?? SubjectRepository(),
         _questionValidator = questionValidator ?? const QuestionValidator(),
         _localeName = localeName,
@@ -690,13 +699,25 @@ class ContentPipeline {
           matchedTopicConfidence = classificationResult.confidence.toStringAsFixed(2);
           _logger.d('Chunked classification: topic="${classificationResult.topicId}" confidence=${classificationResult.confidence.toStringAsFixed(2)}');
         } else {
-          matchedTopicId = await _classifyTopic(
-            textToClassify,
-            possibleTopics,
-            classificationModelId,
-            subjectId,
+          final decision = await _jev?.classify(
+            textToClassify, possibleTopics, feature: _feature,
           );
-          matchedTopicConfidence = '';
+          if (runToken.isCancelled) return await _cancelledRunResult(updated);
+          final match = decision?.data;
+          if (match != null) {
+            matchedTopicId = await _resolveClassifiedTopic(
+              match.title, possibleTopics, subjectId,
+            );
+            matchedTopicConfidence = match.confidence.toStringAsFixed(2);
+          } else {
+            matchedTopicId = await _classifyTopic(
+              textToClassify,
+              possibleTopics,
+              classificationModelId,
+              subjectId,
+            );
+            matchedTopicConfidence = '';
+          }
         }
 
         if (matchedTopicId.isNotEmpty) {

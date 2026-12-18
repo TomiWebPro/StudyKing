@@ -14,7 +14,7 @@ import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/core/providers/app_providers.dart'
     show apiBaseUrlProvider, apiKeyProvider, llmProviderProvider, selectedModelProvider, settingsProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
-    show backupLlmProviderProvider, backupApiKeyProvider, backupBaseUrlProvider, backupModelProvider;
+    show jevApiKeyProvider, backupLlmProviderProvider, backupApiKeyProvider, backupBaseUrlProvider, backupModelProvider;
 import 'package:studyking/core/providers/secure_api_key_provider.dart';
 import 'package:studyking/core/constants/app_api_config.dart';
 import 'package:studyking/core/constants/timeouts.dart';
@@ -32,6 +32,9 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   final TextEditingController _apiKeyController = TextEditingController();
   final TextEditingController _baseUrlController = TextEditingController();
 
+  final _jevApiKeyController = TextEditingController();
+  String _initialJevApiKey = '';
+  bool _obscureJevApiKey = true;
   final TextEditingController _backupApiKeyController = TextEditingController();
   final TextEditingController _backupBaseUrlController = TextEditingController();
   final TextEditingController _backupModelController = TextEditingController();
@@ -143,6 +146,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     _loadCurrentValues();
     _apiKeyController.addListener(_onFieldChanged);
     _baseUrlController.addListener(_onFieldChanged);
+    _jevApiKeyController.addListener(_onFieldChanged);
     _backupApiKeyController.addListener(_onFieldChanged);
     _backupBaseUrlController.addListener(_onFieldChanged);
     _backupModelController.addListener(_onFieldChanged);
@@ -152,11 +156,13 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
   void dispose() {
     _apiKeyController.removeListener(_onFieldChanged);
     _baseUrlController.removeListener(_onFieldChanged);
+    _jevApiKeyController.removeListener(_onFieldChanged);
     _backupApiKeyController.removeListener(_onFieldChanged);
     _backupBaseUrlController.removeListener(_onFieldChanged);
     _backupModelController.removeListener(_onFieldChanged);
     _apiKeyController.dispose();
     _baseUrlController.dispose();
+    _jevApiKeyController.dispose();
     _backupApiKeyController.dispose();
     _backupBaseUrlController.dispose();
     _backupModelController.dispose();
@@ -173,6 +179,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
           _baseUrlController.text != _initialBaseUrl ||
           _selectedProvider != _initialProvider ||
           _selectedModel != _initialSelectedModel ||
+          _jevApiKeyController.text != _initialJevApiKey ||
           _backupApiKeyController.text != _initialBackupApiKey ||
           _backupBaseUrlController.text != _initialBackupBaseUrl ||
           _backupModelController.text != _initialBackupModel ||
@@ -199,6 +206,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       _initialProvider = provider;
       _initialSelectedModel = model;
       _selectedBackupProvider = backupProvider;
+      _initialJevApiKey = ref.read(jevApiKeyProvider).reveal();
+      _jevApiKeyController.text = _initialJevApiKey;
       _backupApiKeyController.text = backupApiKey;
       _backupBaseUrlController.text = backupBaseUrl;
       _backupModelController.text = backupModel;
@@ -239,6 +248,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
     try {
       final apiKey = _apiKeyController.text.trim();
       final baseUrl = _baseUrlController.text.trim();
+      final jevApiKey = _jevApiKeyController.text.trim();
       final backupApiKey = _backupApiKeyController.text.trim();
       final backupBaseUrl = _backupBaseUrlController.text.trim();
       final backupModel = _backupModelController.text.trim();
@@ -290,6 +300,16 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         return;
       }
 
+      if (jevApiKey != _initialJevApiKey) {
+        final saved = await secureService.saveJevApiKey(jevApiKey);
+        if (saved.isFailure) {
+          _logger.w('Failed to save Jev API key');
+          showSaveError();
+          return;
+        }
+        ref.read(jevApiKeyProvider.notifier).state = ApiCredential(jevApiKey);
+      }
+
       // Mirror into the live providers only after every write succeeded, so a
       // failed save cannot leave the UI (or llmServiceProvider) on values that
       // were never persisted.
@@ -316,6 +336,7 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
         _initialBaseUrl = baseUrl;
         _initialProvider = _selectedProvider;
         _initialSelectedModel = model;
+        _initialJevApiKey = jevApiKey;
         _initialBackupApiKey = backupApiKey;
         _initialBackupBaseUrl = backupBaseUrl;
         _initialBackupModel = backupModel;
@@ -647,6 +668,24 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
               controller: _backupModelController,
               hint: l10n.backupModelHint,
               description: l10n.backupModelDescription,
+            ),
+            const Divider(height: 32),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: Text(l10n.jevTopicClassification),
+              initiallyExpanded: _initialJevApiKey.isNotEmpty,
+              children: [
+                _buildApiSection(
+                  title: l10n.jevApiKey,
+                  controller: _jevApiKeyController,
+                  hint: 'TypeSafe',
+                  description: l10n.jevApiKeyDescription,
+                  obscureText: _obscureJevApiKey,
+                  onToggleVisibility: () => setState(() {
+                    _obscureJevApiKey = !_obscureJevApiKey;
+                  }),
+                ),
+              ],
             ),
             const SizedBox(height: 32),
             SizedBox(

@@ -28,6 +28,14 @@ final config = LlmConfiguration(
 );
 ```
 
+## Optional topic classification with Jev
+
+In **Settings → API Keys → Topic classification with Jev**, enter a separate TypeSafe key and save. Clear the key and save to disable it. The app keeps the key in secure storage on native platforms and in memory for the web session. It never uses the primary or backup LLM key for Jev.
+
+With a key and up to 254 candidate topics, uploads, bulk imports and reclassification send extracted text and topic names to TypeSafe, including when the main LLM runs locally. Each request asks [Jev 1.16](https://docs.typesafe.ai/models) to choose one topic or abstain. A valid choice with at least 0.90 confidence skips the classification LLM call. This initial threshold has not been calibrated on StudyKing materials. The configured LLM handles uncertain choices, abstentions, invalid responses, HTTP errors and timeouts after five seconds. Each chunk falls back independently. The final document confidence for a multi-chunk source is still the winning vote count divided by all chunks.
+
+The usage meter records reported Jev tokens under ingestion, including decisions that require a follow-up LLM call. Jev cost estimates use TypeSafe's standard endpoint input rate and free output. Summaries, new syllabus topic names, questions and lessons continue to use their existing models.
+
 ## Core Services
 
 ### LlmService (`lib/core/services/llm/llm_chat_service.dart`)

@@ -18,6 +18,7 @@ void resetLlmConfig(WidgetRef ref) {
   ref.read(llmProviderProvider.notifier).state = LlmProvider.openRouter;
   ref.read(selectedModelProvider.notifier).state = '';
   ref.read(backupLlmProviderProvider.notifier).state = LlmProvider.openRouter;
+  ref.read(jevApiKeyProvider.notifier).state = const ApiCredential('');
   ref.read(backupApiKeyProvider.notifier).state = const ApiCredential('');
   ref.read(backupBaseUrlProvider.notifier).state = '';
   ref.read(backupModelProvider.notifier).state = '';

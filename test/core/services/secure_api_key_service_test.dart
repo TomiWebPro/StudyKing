@@ -85,6 +85,20 @@ void main() {
       service = SecureApiKeyService(storage: storage);
     });
 
+    test('Jev key stays separate, is removable and is wiped by clearAll', () async {
+      await service.saveApiKey('primary');
+      await service.saveBackupApiKey('backup');
+      await service.saveJevApiKey('decision');
+      expect((await service.getJevApiKey()).data, 'decision');
+      expect((await service.getApiKey()).data, 'primary');
+      expect((await service.getBackupApiKey()).data, 'backup');
+      await service.saveJevApiKey('');
+      expect((await service.getJevApiKey()).data, isEmpty);
+      await service.saveJevApiKey('again');
+      await service.clearAll();
+      expect((await service.getJevApiKey()).data, isEmpty);
+    });
+
     group('saveApiKey', () {
       test('stores API key', () async {
         await service.saveApiKey('test-api-key');

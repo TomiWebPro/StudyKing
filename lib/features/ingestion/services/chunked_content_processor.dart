@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/features/ingestion/services/jev_topic_classifier.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
@@ -10,6 +11,7 @@ import 'package:studyking/l10n/generated/app_localizations.dart';
 
 class ChunkedContentProcessor {
   final LlmService _llmService;
+  final JevTopicClassifier? _jev;
   final String _localeName;
   final String _feature;
   static final Logger _logger = const Logger('ChunkedContentProcessor');
@@ -92,11 +94,13 @@ class ChunkedContentProcessor {
 
   ChunkedContentProcessor({
     required LlmService llmService,
+    JevTopicClassifier? jev,
     required String localeName,
     int maxRetryAttempts = 3,
     Duration retryInitialDelay = const Duration(milliseconds: 500),
     String feature = 'pdf_ingestion',
   })  : _llmService = llmService,
+        _jev = jev,
         _localeName = localeName,
         _maxRetryAttempts = maxRetryAttempts,
         _retryInitialDelay = retryInitialDelay,
@@ -381,6 +385,13 @@ class ChunkedContentProcessor {
     required AppLocalizations l10n,
   }) async {
     try {
+      final decision = await _jev?.classify(
+        chunk.text, possibleTopics, feature: _feature,
+      );
+      if (_cancelled) return '';
+      final match = decision?.data;
+      if (match != null) return match.title;
+
       final prompt = l10n.classifyUserPrompt(possibleTopics.join(', '), chunk.text);
       final result = await _chatWithRetry(
         message: prompt,

@@ -1,5 +1,9 @@
 import 'dart:convert';
 
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/features/ingestion/services/jev_topic_classifier.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/core/errors/result.dart';
@@ -8,6 +12,7 @@ import 'package:studyking/features/ingestion/services/chunked_content_processor.
 
 class FakeLlmService extends LlmService {
   final String response;
+  final calls = <String>[];
 
   FakeLlmService(this.response)
       : super(config: const LlmConfiguration(
@@ -29,6 +34,7 @@ class FakeLlmService extends LlmService {
     String? taskType,
     String? sessionId,
   }) async {
+    calls.add(modelId);
     return Result.success(response);
   }
 }
@@ -233,6 +239,42 @@ void main() {
   });
 
   group('ChunkedContentProcessor.classifyChunks', () {
+    test('only uncertain chunks fall back and all votes count', () async {
+      final llm = FakeLlmService('Physics');
+      final processor = ChunkedContentProcessor(
+        llmService: llm,
+        localeName: 'en',
+        jev: JevTopicClassifier(
+          key: const ApiCredential('key'),
+          client: MockClient((request) async {
+            final uncertain = jsonDecode(request.body)['state'] == 'mixed';
+            return http.Response(jsonEncode({
+              'answers': {
+                'topic': {
+                  'type': 'choice', 'choice': 't0',
+                  'confidence': uncertain ? .55 : .95,
+                  'probabilities': {'t0': .95, 't1': .04, 'none': .01},
+                },
+              },
+            }), 200);
+          }),
+        ),
+      );
+      final result = await processor.classifyChunks(
+        chunks: [
+          SourceChunk(chunkIndex: 0, text: 'Cells'),
+          SourceChunk(chunkIndex: 1, text: 'mixed'),
+          SourceChunk(chunkIndex: 2, text: 'Plants'),
+        ],
+        possibleTopics: ['Biology', 'Physics'],
+        modelId: 'fallback', subjectId: 'science',
+      );
+      expect(llm.calls, ['fallback']);
+      expect(result.topicId, 'Biology');
+      expect(result.confidence, 2 / 3);
+      expect(processor.failedChunkCount, 0);
+    });
+
     test('aggregates LLM votes into a winning topic', () async {
       final processor = ChunkedContentProcessor(
         llmService: FakeLlmService('Biology'),

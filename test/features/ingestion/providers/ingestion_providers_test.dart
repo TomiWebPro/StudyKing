@@ -4,6 +4,8 @@ import 'package:hive/hive.dart';
 import 'package:http/http.dart' as http;
 import 'dart:io' show Directory, InternetAddress, HttpClient, HttpOverrides;
 import 'package:studyking/core/data/enums.dart';
+import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
@@ -218,6 +220,21 @@ void main() {
     setUp(() {
       AppConstants.initialize();
       initSettingsRepository(_FakeSettingsRepository());
+    });
+
+    test('Jev is opt-in and disabled again when its key is removed', () {
+      final meter = LlmUsageMeter();
+      addTearDown(meter.dispose);
+      final container = ProviderContainer(overrides: [
+        llmUsageMeterProvider.overrideWithValue(meter),
+      ]);
+      addTearDown(container.dispose);
+      expect(container.read(jevTopicClassifierProvider), isNull);
+      final key = container.read(jevApiKeyProvider.notifier);
+      key.state = const ApiCredential('decision');
+      expect(container.read(jevTopicClassifierProvider), isNotNull);
+      key.state = const ApiCredential('');
+      expect(container.read(jevTopicClassifierProvider), isNull);
     });
 
     group('documentExtractorProvider', () {
@@ -435,8 +452,9 @@ void main() {
         () async {
           final dir = await Directory.systemTemp.createTemp();
           addTearDown(() async {
-            final cacheName = HiveScrapeCache().boxName;
-            if (Hive.isBoxOpen(cacheName)) await Hive.box(cacheName).close();
+            // Other providers also open boxes under this temporary Hive root.
+            // Windows cannot remove the directory while any handle is open.
+            await Hive.close();
             await dir.delete(recursive: true);
           });
           Hive.init(dir.path);

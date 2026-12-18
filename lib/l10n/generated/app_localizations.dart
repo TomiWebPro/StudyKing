@@ -10443,6 +10443,24 @@ abstract class AppLocalizations {
   /// **'Backup API Key'**
   String get backupApiKey;
 
+  /// No description provided for @jevTopicClassification.
+  ///
+  /// In en, this message translates to:
+  /// **'Topic classification with Jev'**
+  String get jevTopicClassification;
+
+  /// No description provided for @jevApiKey.
+  ///
+  /// In en, this message translates to:
+  /// **'TypeSafe API key (optional)'**
+  String get jevApiKey;
+
+  /// No description provided for @jevApiKeyDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Adding a key sends extracted text and topic names to TypeSafe for classification. Your LLM handles uncertain matches and errors. Clear the key to disable Jev.'**
+  String get jevApiKeyDescription;
+
   /// Description text for backup API key
   ///
   /// In en, this message translates to:

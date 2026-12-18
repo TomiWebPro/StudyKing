@@ -5,6 +5,10 @@ import 'dart:typed_data' show Uint8List;
 import 'package:crypto/crypto.dart' show sha256;
 
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:studyking/core/services/secure_api_key_service.dart';
+import 'package:studyking/features/ingestion/services/jev_topic_classifier.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -1277,6 +1281,51 @@ void main() {
       expect(parsed[0].caption, 'Revenue chart');
       expect(parsed[0].mimeType, 'image/jpeg');
     });
+
+    for (final accept in [true, false]) {
+      test('single source uses Jev with classification fallback (accept=$accept)', () async {
+        final llm = ModelCapturingLlmService();
+        final pipeline = ContentPipeline(
+          llmService: llm,
+          jev: JevTopicClassifier(
+            key: const ApiCredential('test'),
+            client: MockClient((_) async => accept
+                ? http.Response(jsonEncode({
+                    'answers': {
+                      'topic': {
+                        'type': 'choice', 'choice': 't0', 'confidence': .94,
+                        'probabilities': {'t0': .94, 'none': .06},
+                      },
+                    },
+                  }), 200)
+                : http.Response('unavailable', 503)),
+          ),
+          sourceRepository: FakeSourceRepository(),
+          topicRepository: FakeTopicRepository([
+            Topic(id: 'bio', subjectId: '', title: 'Biology',
+                description: '', syllabusText: ''),
+          ]),
+          questionRepository: FakeQuestionRepository(),
+          documentExtractor: FakeDocumentExtractor(ExtractionResult(
+            text: 'Cells', extractionMethod: 'pdf_text_direct',
+          )),
+          transcriptionModelId: 'transcribe',
+          localeName: 'en',
+        );
+        final result = await pipeline.processFullPipeline(
+          title: 'Notes', content: 'Cells', type: SourceType.pdf, studentId: 's1',
+          classificationModelId: 'classify', summarizationModelId: 'summarize',
+          generationModelId: 'generate', possibleTopics: ['Biology'],
+          generateQuestions: false,
+        );
+        expect(result.isSuccess, isTrue);
+        expect(llm.capturedModelIds, [if (!accept) 'classify', 'summarize']);
+        if (accept) {
+          expect(result.data!.topicId, 'bio');
+          expect(result.data!.topicConfidence, '0.94');
+        }
+      });
+    }
 
     test('routes per-task models to classification, summarization and generation', () async {
       final fakeLlm = ModelCapturingLlmService();

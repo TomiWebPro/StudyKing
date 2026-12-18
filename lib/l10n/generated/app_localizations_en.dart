@@ -6446,6 +6446,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get backupApiKey => 'Backup API Key';
 
   @override
+  String get jevTopicClassification => 'Topic classification with Jev';
+
+  @override
+  String get jevApiKey => 'TypeSafe API key (optional)';
+
+  @override
+  String get jevApiKeyDescription =>
+      'Adding a key sends extracted text and topic names to TypeSafe for classification. Your LLM handles uncertain matches and errors. Clear the key to disable Jev.';
+
+  @override
   String get backupApiKeyDescription => 'API key for the backup provider';
 
   @override

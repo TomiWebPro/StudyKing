@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:studyking/core/data/hive_initializer.dart';
+import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:studyking/core/data/hive_box_names.dart';
@@ -231,7 +232,10 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
     String? sessionId,
     DateTime? timestamp,
   }) {
-    final pricing = UsageRecord.pricingConfig;
+    final recordedAt = timestamp ?? DateTime.now();
+    final pricing = modelId == TokenPricingConfig.jevModel
+        ? TokenPricingConfig.jevPricing(recordedAt)
+        : UsageRecord.pricingConfig;
     final cost = pricing.calculateTotalCost(inputTokens, outputTokens, 0);
     final record = LlmUsageRecord(
       id: id,
@@ -240,7 +244,7 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
       inputTokens: inputTokens,
       outputTokens: outputTokens,
       cost: cost,
-      timestamp: timestamp ?? DateTime.now(),
+      timestamp: recordedAt,
       success: success,
       taskType: taskType,
       sessionId: sessionId,
