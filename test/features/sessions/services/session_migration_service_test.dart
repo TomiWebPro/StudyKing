@@ -1,4 +1,3 @@
-// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:convert';
 import 'dart:io';
 
@@ -129,7 +128,7 @@ void main() {
       );
       await focusBox.put('dup', jsonEncode(createFocusSessionJson(id: 'f2')));
 
-      focusBox.put(
+      await focusBox.put(
         's3',
         jsonEncode(
           createFocusSessionJson(id: 'f3', endTime: null, durationMinutes: 0),
@@ -187,7 +186,7 @@ void main() {
       await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
 
       final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
-      focusBox.put('corrupt', 'not-valid-json-at-all{{{');
+      await focusBox.put('corrupt', 'not-valid-json-at-all{{{');
 
       await SessionMigrationService.migrateIfNeeded();
 
@@ -228,7 +227,7 @@ void main() {
       await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
 
       final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
-      focusBox.put(
+      await focusBox.put(
         'partial',
         jsonEncode({'id': 'partial-1', 'studentId': 'stu-1'}),
       );
@@ -244,7 +243,7 @@ void main() {
       await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
 
       final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
-      focusBox.put('s1', jsonEncode(createFocusSessionJson(id: 'f1')));
+      await focusBox.put('s1', jsonEncode(createFocusSessionJson(id: 'f1')));
 
       await SessionMigrationService.migrateIfNeeded();
       await SessionMigrationService.migrateIfNeeded();
@@ -264,7 +263,7 @@ void main() {
 
         // A row exactly as FocusSession.toJson emits it in production:
         // both per-topic keys present but empty.
-        focusBox.put(
+        await focusBox.put(
           'prod',
           jsonEncode(
             FocusSession(
@@ -275,7 +274,7 @@ void main() {
             ).toJson(),
           ),
         );
-        focusBox.put(
+        await focusBox.put(
           'empty',
           jsonEncode(createFocusSessionJson(id: 'empty-1')),
         );
@@ -297,7 +296,7 @@ void main() {
       final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
       final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
 
-      focusBox.put(
+      await focusBox.put(
         'keep-breakdown',
         jsonEncode(
           createFocusSessionJson(
@@ -314,7 +313,7 @@ void main() {
           ),
         ),
       );
-      focusBox.put(
+      await focusBox.put(
         'keep-mastery',
         jsonEncode(
           createFocusSessionJson(
@@ -339,7 +338,7 @@ void main() {
 
       final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
       final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
-      focusBox.put(
+      await focusBox.put(
         'prod',
         jsonEncode(
           createFocusSessionJson(
@@ -381,7 +380,7 @@ void main() {
 
       final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
       final sessionsBox = Hive.box<Session>(HiveBoxNames.sessionsTyped);
-      focusBox.put(
+      await focusBox.put(
         'open',
         jsonEncode(
           createFocusSessionJson(
@@ -461,7 +460,10 @@ void main() {
         await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
 
         final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
-        focusBox.put('s1', jsonEncode(createFocusSessionJson(id: 'ok-1')));
+        await focusBox.put(
+          's1',
+          jsonEncode(createFocusSessionJson(id: 'ok-1')),
+        );
 
         final result = await SessionMigrationService.migrateIfNeeded();
         expect(result.isSuccess, isTrue);
@@ -493,7 +495,7 @@ void main() {
           await Hive.openBox<Session>(HiveBoxNames.sessionsTyped);
 
           final focusBox = Hive.box<String>(HiveBoxNames.focusSessions);
-          focusBox.put(
+          await focusBox.put(
             's1',
             jsonEncode(createFocusSessionJson(id: 'f1', createdAt: null)),
           );
@@ -530,6 +532,13 @@ class _RecordingSourceBox implements Box<String> {
 
   final Box<String> _inner;
   final List<String> events;
+
+  @override
+  Iterable<dynamic> get keys => _inner.keys;
+
+  @override
+  String? get(dynamic key, {String? defaultValue}) =>
+      _inner.get(key, defaultValue: defaultValue);
 
   @override
   Map<dynamic, String> toMap() => _inner.toMap();
