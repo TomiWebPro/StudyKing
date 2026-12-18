@@ -607,7 +607,8 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
         }
       } else if (result.imageData != null) {
         final base64Drawing = base64Encode(result.imageData!);
-        await for (final chunk in _manager!.processImage(base64Drawing)) {
+        await for (final chunk in _manager!
+            .processImage(base64Drawing, mediaType: 'image/png')) {
           if (!mounted) return;
           buffer.write(chunk);
           _updateStreamingMessage(buffer);
