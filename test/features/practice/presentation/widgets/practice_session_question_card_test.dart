@@ -438,7 +438,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('Diagram'), findsOneWidget);
+      expect(find.text('Canvas'), findsOneWidget);
       expect(find.text('What is 2+2?'), findsAtLeastNWidgets(1));
     });
 
@@ -507,7 +507,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('Graph'), findsOneWidget);
+      expect(find.text('Graph Drawing'), findsOneWidget);
       expect(find.text('What is 2+2?'), findsAtLeastNWidgets(1));
       expect(find.byType(GraphDrawingWidget), findsOneWidget);
     });
