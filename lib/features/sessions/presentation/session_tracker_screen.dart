@@ -179,14 +179,16 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       if (!mounted) return;
       if (streakResult.isFailure) {
         _logger.w('Failed to load consecutive study days', streakResult.error);
-        setState(() => _currentStreak = 0);
+        // A failed read must surface the error/retry state, never a
+        // plausible "0-day streak" (architect-marker: failure-as-empty).
+        setState(() => _hasError = true);
         return;
       }
       setState(() => _currentStreak = streakResult.data ?? 0);
     } catch (e) {
       _logger.w('Failed to calculate streak', e);
       if (mounted) {
-        setState(() => _currentStreak = 0);
+        setState(() => _hasError = true);
       }
     }
   }
