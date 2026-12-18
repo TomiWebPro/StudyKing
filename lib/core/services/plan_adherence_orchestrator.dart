@@ -173,7 +173,7 @@ class PlanAdherenceOrchestrator {
       final actualByDay = <DateTime, int>{};
       final scoreSumByDay = <DateTime, double>{};
       final countByDay = <DateTime, int>{};
-      for (final record in records) {
+      for (final record in records.where((m) => m.countsTowardAdherence)) {
         final day = record.date.dateOnly;
         final planned = plannedByDay[day] ?? 0;
         if (record.plannedMinutes > planned) {
@@ -290,7 +290,9 @@ class PlanAdherenceOrchestrator {
         return Result.failure(
             metricsResult.error ?? 'Failed to read adherence records');
       }
-      final metrics = metricsResult.data ?? [];
+      // Off-plan rows carry no adherence: exclude them from every average.
+      final metrics =
+          (metricsResult.data ?? []).where((m) => m.countsTowardAdherence).toList();
       if (metrics.isEmpty) {
         return Result.success({
           'totalDays': 0,
@@ -333,7 +335,8 @@ class PlanAdherenceOrchestrator {
         return Result.failure(
             weeklyResult.error ?? 'Failed to read weekly adherence');
       }
-      final weekly = weeklyResult.data ?? [];
+      final weekly =
+          (weeklyResult.data ?? []).where((m) => m.countsTowardAdherence);
       final weeklyTrend = weekly.map((m) => m.adherenceScore).toList();
 
       return Result.success({

@@ -88,6 +88,22 @@ class InMemorySessionRepository extends SessionRepository {
   }
 
   @override
+  Future<Result<List<Session>>> getByStudentAndDate(
+    String studentId,
+    DateTime date,
+  ) async {
+    if (_failNextOperations) return Result.failure('Simulated failure');
+    final start = DateTime(date.year, date.month, date.day);
+    final end = DateTime(start.year, start.month, start.day + 1);
+    return Result.success(_store.values
+        .where((s) =>
+            s.studentId == studentId &&
+            !s.startTime.isBefore(start) &&
+            s.startTime.isBefore(end))
+        .toList());
+  }
+
+  @override
   Future<Result<List<Session>>> getBySubject(String subjectId) async {
     if (_failNextOperations) return Result.failure('Simulated failure');
     return Result.success(
@@ -397,6 +413,33 @@ void main() {
         await repo.save('s2', createSession(id: 's2', studentId: 'stu2'));
         final result = await repo.getByStudent('stu1');
         expect(result.data?.length, 1);
+      });
+    });
+
+    group('getByStudentAndDate', () {
+      final day = DateTime(2024, 1, 15);
+
+      test('returns only the given student\'s sessions on that day', () async {
+        await repo.save('s1',
+            createSession(id: 's1', studentId: 'stu1', startTime: DateTime(2024, 1, 15, 10, 0)));
+        await repo.save('s2',
+            createSession(id: 's2', studentId: 'stu2', startTime: DateTime(2024, 1, 15, 11, 0)));
+        await repo.save('s3',
+            createSession(id: 's3', studentId: 'stu1', startTime: DateTime(2024, 1, 16, 10, 0)));
+        final result = await repo.getByStudentAndDate('stu1', day);
+        expect(result.isSuccess, isTrue);
+        expect(result.data?.map((s) => s.id), ['s1']);
+      });
+
+      test('handles date boundaries per student', () async {
+        await repo.save('s1',
+            createSession(id: 's1', studentId: 'stu1', startTime: DateTime(2024, 1, 15, 0, 0, 0)));
+        await repo.save('s2',
+            createSession(id: 's2', studentId: 'stu1', startTime: DateTime(2024, 1, 15, 23, 59, 59)));
+        await repo.save('s3',
+            createSession(id: 's3', studentId: 'stu2', startTime: DateTime(2024, 1, 15, 12, 0)));
+        final result = await repo.getByStudentAndDate('stu1', day);
+        expect(result.data?.length, 2);
       });
     });
 
@@ -978,6 +1021,12 @@ void main() {
         expect(result.isFailure, isTrue);
       });
 
+      test('getByStudentAndDate returns failure', () async {
+        final result =
+            await repo.getByStudentAndDate('stu1', DateTime(2024, 1, 15));
+        expect(result.isFailure, isTrue);
+      });
+
       test('getBySubject returns failure', () async {
         final result = await repo.getBySubject('sub1');
         expect(result.isFailure, isTrue);
@@ -1335,6 +1384,78 @@ void main() {
       final result = await repository.getConsecutiveStudyDays();
       expect(result.isSuccess, isTrue);
       expect(result.data, 1);
+    });
+  });
+
+  group('SessionRepository.getByStudentAndDate (Hive-backed)', () {
+    late SessionRepository repository;
+
+    setUpAll(() {
+      final adapter = SessionAdapter();
+      if (!Hive.isAdapterRegistered(adapter.typeId)) {
+        Hive.registerAdapter(adapter);
+      }
+    });
+
+    setUp(() async {
+      final dir = await Directory.systemTemp.createTemp('session_repo_student_day_test_');
+      Hive.init(dir.path);
+      repository = SessionRepository();
+      await repository.init();
+    });
+
+    tearDown(() async {
+      await repository.box.close();
+      await Hive.deleteBoxFromDisk(HiveBoxNames.sessionsTyped);
+    });
+
+    test('returns only the given student\'s sessions on that calendar day',
+        () async {
+      await repository.save(
+        'mine',
+        createSession(
+          id: 'mine',
+          studentId: 'stu1',
+          startTime: DateTime(2024, 1, 15, 10, 0),
+        ),
+      );
+      await repository.save(
+        'other-student',
+        createSession(
+          id: 'other-student',
+          studentId: 'stu2',
+          startTime: DateTime(2024, 1, 15, 11, 0),
+        ),
+      );
+      await repository.save(
+        'other-day',
+        createSession(
+          id: 'other-day',
+          studentId: 'stu1',
+          startTime: DateTime(2024, 1, 16, 10, 0),
+        ),
+      );
+
+      final result =
+          await repository.getByStudentAndDate('stu1', DateTime(2024, 1, 15));
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.map((s) => s.id), ['mine']);
+    });
+
+    test('returns empty when the student has no sessions that day', () async {
+      await repository.save(
+        'other-student',
+        createSession(
+          id: 'other-student',
+          studentId: 'stu2',
+          startTime: DateTime(2024, 1, 15, 11, 0),
+        ),
+      );
+
+      final result =
+          await repository.getByStudentAndDate('stu1', DateTime(2024, 1, 15));
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isEmpty);
     });
   });
 }

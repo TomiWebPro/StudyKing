@@ -28,13 +28,20 @@ const int lateNightHour = 22;
 const int msPerSecond = 1000;
 const int msPerMinute = 60000;
 
-double calculateAdherenceScore({
+/// Adherence for a day, or `null` when it is not applicable.
+///
+/// A day with no planned questions and no planned minutes (a rest day, or a
+/// day outside the plan) has nothing to adhere to. Returning `1.0` there made
+/// off-plan days look perfect and inflated averages, streaks and the plan
+/// regeneration factor. Callers must treat `null` as "not applicable" and
+/// exclude the day from aggregates instead of scoring it.
+double? calculateAdherenceScore({
   required int plannedQuestions,
   required int actualQuestions,
   required int plannedMinutes,
   required int actualMinutes,
 }) {
-  if (plannedQuestions == 0 && plannedMinutes == 0) return 1.0;
+  if (plannedQuestions <= 0 && plannedMinutes <= 0) return null;
 
   final questionScore = plannedQuestions > 0
       ? (actualQuestions / plannedQuestions).clamp(0.0, 1.0)

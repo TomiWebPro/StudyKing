@@ -147,7 +147,9 @@ class InstrumentationService {
         actualQuestions: actualQuestions,
         plannedMinutes: plannedMinutes,
         actualMinutes: actualMinutes,
-        adherenceScore: score,
+        adherenceScore: score ?? 0.0,
+        // No planned workload is a not-applicable day, not a perfect one.
+        isOffPlan: score == null,
       );
       final createResult = await _adherenceRepository?.create(model);
       if (createResult != null && createResult.isFailure) {
@@ -200,7 +202,7 @@ class InstrumentationService {
         if (weeklyResult.isFailure) {
           _logger.w('getWeekly failed for $studentId: ${weeklyResult.error}');
         }
-        final weeklyMetrics = weeklyResult.data ?? [];
+        final weeklyMetrics = (weeklyResult.data ?? []).where((m) => m.countsTowardAdherence).toList();
         weeklyMetricsCount = weeklyMetrics.length;
         weeklyAdherenceAvg = weeklyMetrics.isEmpty
             ? 0.0

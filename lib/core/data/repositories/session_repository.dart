@@ -61,6 +61,25 @@ class SessionRepository extends Repository<Session> {
     }, context: 'getByDate');
   }
 
+  /// Canonical student-scoped day query: student identity is an explicit
+  /// parameter, never ambient state, so a caller can never accidentally fold
+  /// another student's sessions into this student's stats.
+  Future<Result<List<Session>>> getByStudentAndDate(
+      String studentId, DateTime date) async {
+    return Result.capture(() async {
+      final start = date.dateOnly;
+      // Calendar-day bound: DST-transition days are 23h/25h long, so a fixed
+      // 24h span (`start.add(Timeouts.day)`) is not the next local midnight.
+      final end = DateTime(start.year, start.month, start.day + 1);
+      return box.values
+          .where((s) =>
+              s.studentId == studentId &&
+              !s.startTime.isBefore(start) &&
+              s.startTime.isBefore(end))
+          .toList();
+    }, context: 'getByStudentAndDate');
+  }
+
   /// Global: type filter across every profile (export/grouping only).
   Future<Result<List<Session>>> getByType(SessionType type) async {
     return Result.capture(() async {

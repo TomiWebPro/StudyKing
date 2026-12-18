@@ -77,6 +77,7 @@ import 'package:studyking/features/planner/data/repositories/pending_action_repo
 import 'package:studyking/features/planner/data/repositories/student_availability_repository.dart';
 import 'package:studyking/features/planner/data/repositories/roadmap_repository.dart';
 import 'package:studyking/features/dashboard/data/repositories/badge_repository.dart';
+import 'package:studyking/features/dashboard/providers/dashboard_data_providers.dart';
 import 'package:studyking/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:studyking/features/focus_mode/presentation/focus_timer_screen.dart';
 import 'package:studyking/features/mentor/presentation/mentor_screen.dart';
@@ -353,9 +354,11 @@ Widget _buildTestApp({
   SettingsRepository? settingsRepository,
   StudentIdService? studentIdService,
   PlannerService? plannerService,
+  List<Override> extraOverrides = const [],
 }) {
   return ProviderScope(
     overrides: [
+      ...extraOverrides,
       if (databaseService != null)
         databaseProvider.overrideWithValue(databaseService),
       if (studentIdService != null)
@@ -634,7 +637,9 @@ void main() {
       tester.view.physicalSize = const Size(375, 800);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
-      await tester.pumpWidget(_buildTestApp());
+      await tester.pumpWidget(_buildTestApp(extraOverrides: [
+        dashboardInitProvider.overrideWith((ref) => Future.value()),
+      ]));
       await pumpAndSettleSafe(tester);
 
       await tester.tap(find.byTooltip('More options'));
@@ -656,7 +661,9 @@ void main() {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1200, 800);
       addTearDown(tester.view.reset);
-      await tester.pumpWidget(_buildTestApp());
+      await tester.pumpWidget(_buildTestApp(extraOverrides: [
+        dashboardInitProvider.overrideWith((ref) => Future.value()),
+      ]));
       await pumpAndSettleSafe(tester);
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();

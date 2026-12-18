@@ -1168,8 +1168,52 @@ void main() {
           expect(result.isSuccess, isTrue);
         });
 
-        test('records adherence with good score', () async {
+        test('records an off-plan day as not applicable, not as a perfect day',
+            () async {
           final now = DateTime.now();
+          // The plan covers only a past date, so today is outside
+          // plan.dailyPlans: no targets exist for today.
+          final plan = PersonalLearningPlan(
+            studentId: 'student1',
+            generatedAt: now.subtract(const Duration(days: 10)),
+            dailyPlans: [
+              DailyPlan(
+                date: now.subtract(const Duration(days: 10)),
+                dayNumber: 1,
+                priorityTopics: [],
+                reviewQuestionIds: [],
+                stretchGoalQuestionIds: [],
+                targetQuestions: 15,
+                targetMinutes: 30,
+                focus: 'Study',
+              ),
+            ],
+            summary: PlanSummary(
+              totalQuestions: 15, totalMinutes: 30,
+              newTopics: 1, reviewTopics: 0,
+              estimatedCoverage: 0.5, focusAreas: [],
+            ),
+            recommendations: [],
+          );
+          await planRepo.savePlan(plan);
+
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 5,
+            actualMinutes: 20,
+          );
+          expect(result.isSuccess, isTrue);
+          expect(adherenceRepo.records, hasLength(1));
+          final record = adherenceRepo.records.first;
+          expect(record.isOffPlan, isTrue);
+          expect(record.countsTowardAdherence, isFalse);
+          // 0/0 planned is not 100% adherence: it must not inflate averages,
+          // streaks or the regeneration factor.
+          expect(record.adherenceScore, 0.0);
+          expect(record.adherenceScore, isNot(1.0));
+        });
+
+        test('records adherence with good score', () async {          final now = DateTime.now();
           final plan = PersonalLearningPlan(
             studentId: 'student1',
             generatedAt: now,

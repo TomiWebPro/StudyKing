@@ -32,6 +32,13 @@ class PlanAdherenceModel extends HiveObject {
   @HiveField(9)
   final Map<String, dynamic>? metadata;
 
+  /// True when the record was written for a day with no planned workload
+  /// (outside the plan's dates, or a rest day). Off-plan records are kept for
+  /// audit, but they carry no adherence: they must never contribute to
+  /// averages, streaks or the regeneration factor.
+  @HiveField(10)
+  final bool isOffPlan;
+
   PlanAdherenceModel({
     required this.id,
     required this.studentId,
@@ -43,7 +50,11 @@ class PlanAdherenceModel extends HiveObject {
     this.adherenceScore = 0.0,
     this.planId,
     this.metadata,
+    this.isOffPlan = false,
   });
+
+  /// Whether this record represents real planned work and may be counted.
+  bool get countsTowardAdherence => !isOffPlan;
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -56,6 +67,7 @@ class PlanAdherenceModel extends HiveObject {
     'adherenceScore': adherenceScore,
     'planId': planId,
     'metadata': metadata,
+    'isOffPlan': isOffPlan,
   };
 
   factory PlanAdherenceModel.fromJson(Map<String, dynamic> json) => PlanAdherenceModel(
@@ -69,6 +81,7 @@ class PlanAdherenceModel extends HiveObject {
     adherenceScore: (json['adherenceScore'] ?? 0.0).toDouble(),
     planId: json['planId'],
     metadata: json['metadata'] != null ? Map<String, dynamic>.from(json['metadata']) : null,
+    isOffPlan: json['isOffPlan'] ?? false,
   );
 
   PlanAdherenceModel copyWith({
@@ -82,6 +95,7 @@ class PlanAdherenceModel extends HiveObject {
     double? adherenceScore,
     String? planId,
     Map<String, dynamic>? metadata,
+    bool? isOffPlan,
   }) {
     return PlanAdherenceModel(
       id: id ?? this.id,
@@ -94,6 +108,7 @@ class PlanAdherenceModel extends HiveObject {
       adherenceScore: adherenceScore ?? this.adherenceScore,
       planId: planId ?? this.planId,
       metadata: metadata ?? this.metadata,
+      isOffPlan: isOffPlan ?? this.isOffPlan,
     );
   }
 }

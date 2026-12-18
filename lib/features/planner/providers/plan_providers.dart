@@ -137,7 +137,7 @@ final planProgressProvider = FutureProvider<PlanProgressData>((ref) async {
   // single good record cannot mask several bad ones on the same day.
   final scoresByDay = <DateTime, double>{};
   final recordsByDay = <DateTime, List<double>>{};
-  for (final r in adherenceRecords) {
+  for (final r in adherenceRecords.where((m) => m.countsTowardAdherence)) {
     recordsByDay.putIfAbsent(r.date.dateOnly, () => []).add(r.adherenceScore);
   }
   for (final entry in recordsByDay.entries) {

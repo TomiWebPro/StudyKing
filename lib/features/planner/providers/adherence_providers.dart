@@ -46,7 +46,9 @@ final adherenceSummaryProvider =
     _logger.w('Failed to load adherence records: $error');
     throw Exception(error);
   }
-  final records = recordsResult.data ?? [];
+  // Off-plan rows carry no adherence: excluding them here keeps them out of
+  // the average, every streak and the weekly trend in one place.
+  final records = (recordsResult.data ?? []).where((m) => m.countsTowardAdherence).toList();
   if (records.isEmpty) {
     return const AdherenceSummaryData();
   }

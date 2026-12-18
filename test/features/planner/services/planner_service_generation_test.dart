@@ -1009,7 +1009,9 @@ void main() {
         () async {
       // recordDailyAdherence does not exclude rest days: it scores the day
       // against the stored targets. With the rest-day shape preserved the
-      // targets are 0/0, which scores 1.0 instead of penalizing the student.
+      // targets are 0/0, which has nothing to adhere to (#2629): the row is
+      // persisted as an explicit off-plan record with no usable score, so it
+      // can never penalize - or inflate - the student's averages or streaks.
       final existingResult = await service.generatePlanFromSyllabus(
         syllabusGoals: const [
           SyllabusGoal(
@@ -1064,7 +1066,8 @@ void main() {
       expect(records, hasLength(1));
       expect(records.single.plannedQuestions, 0);
       expect(records.single.plannedMinutes, 0);
-      expect(records.single.adherenceScore, 1.0);
+      expect(records.single.isOffPlan, isTrue);
+      expect(records.single.adherenceScore, 0.0);
     });
 
     test('keeps a completed study day completed across a subject add',

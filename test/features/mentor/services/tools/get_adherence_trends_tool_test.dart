@@ -122,12 +122,14 @@ void main() {
       // Each calendar day's adherence is re-derived from its summed
       // actuals against the day's plan targets, then days are
       // averaged once each.
-      final dayScores = records.map((m) => calculateAdherenceScore(
-            plannedQuestions: m.plannedQuestions,
-            actualQuestions: m.actualQuestions,
-            plannedMinutes: m.plannedMinutes,
-            actualMinutes: m.actualMinutes,
-          ));
+      final dayScores = records
+          .map((m) => calculateAdherenceScore(
+                plannedQuestions: m.plannedQuestions,
+                actualQuestions: m.actualQuestions,
+                plannedMinutes: m.plannedMinutes,
+                actualMinutes: m.actualMinutes,
+              ))
+          .whereType<double>();
       final trueAvg = dayScores.reduce((a, b) => a + b) / dayScores.length;
       final expectedRounded = double.parse(trueAvg.toStringAsFixed(2));
       expect(result['averageAdherence'], equals(expectedRounded));
@@ -168,12 +170,13 @@ void main() {
       final buckets = result['weeklyAdherence'] as List<double>;
       expect(buckets.length, equals(2));
 
+      // These records all carry plan targets, so the score is applicable.
       double dayScore(PlanAdherenceModel m) => calculateAdherenceScore(
             plannedQuestions: m.plannedQuestions,
             actualQuestions: m.actualQuestions,
             plannedMinutes: m.plannedMinutes,
             actualMinutes: m.actualMinutes,
-          );
+          )!;
 
       final expectedFirst = double.parse(
         ((dayScore(records[0]) + dayScore(records[1])) / 2)
@@ -267,7 +270,7 @@ void main() {
             actualQuestions: 10,
             plannedMinutes: 120,
             actualMinutes: 60,
-          ).toStringAsFixed(2),
+          )!.toStringAsFixed(2),
         )),
       );
     });
@@ -381,6 +384,51 @@ void main() {
       expect(result['averageAdherence'], equals(0.0));
       expect(result['trend'], equals('insufficient_data'));
       expect(result['totalDays'], equals(0));
+      expect(result['perDayBreakdown'], equals([]));
+      expect(result['recommendation'], contains('No adherence data'));
+    });
+
+    test('a legacy zero-planned record is not scored as a day', () async {
+      final day = DateTime.now().subtract(const Duration(days: 1)).dateOnly;
+      repo = FakePlanAdherenceRepository([
+        // Off-plan row: filtered before aggregation.
+        PlanAdherenceModel(
+          id: 'off-1',
+          studentId: 'student-1',
+          date: day,
+          plannedQuestions: 0,
+          actualQuestions: 3,
+          plannedMinutes: 0,
+          actualMinutes: 5,
+          adherenceScore: 0.0,
+          isOffPlan: true,
+        ),
+        // Legacy row written before isOffPlan existed: no planned workload,
+        // so it has no adherence to report even though it is not flagged.
+        PlanAdherenceModel(
+          id: 'legacy-1',
+          studentId: 'student-1',
+          date: day.add(const Duration(hours: 1)),
+          plannedQuestions: 0,
+          actualQuestions: 1,
+          plannedMinutes: 0,
+          actualMinutes: 2,
+          adherenceScore: 1.0,
+        ),
+      ]);
+      orchestrator = FakePlanAdherenceOrchestrator(repo);
+
+      final tool = GetAdherenceTrendsTool(
+        orchestrator: orchestrator,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['averageAdherence'], equals(0.0));
+      expect(result['trend'], equals('insufficient_data'));
+      expect(result['totalDays'], equals(0));
+      expect(result['missedDays'], equals(0));
       expect(result['perDayBreakdown'], equals([]));
       expect(result['recommendation'], contains('No adherence data'));
     });
