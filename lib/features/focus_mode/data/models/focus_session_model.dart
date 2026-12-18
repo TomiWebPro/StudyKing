@@ -54,7 +54,10 @@ class FocusSession {
     correctAnswers: json['correctAnswers'] ?? 0,
     accuracy: (json['accuracy'] as num?)?.toDouble() ?? 0.0,
     subjectIds: List<String>.from(json['subjectIds'] ?? []),
-    masteryChanges: Map<String, double>.from(json['masteryChanges'] ?? {}),
+    masteryChanges: (json['masteryChanges'] as Map?)?.map(
+          (k, v) => MapEntry(k as String, (v as num).toDouble()),
+        ) ??
+        const {},
     sessionType: FocusSessionType.values.firstWhere(
       (t) => t.name == json['sessionType'],
       orElse: () => FocusSessionType.spacedRepetition,

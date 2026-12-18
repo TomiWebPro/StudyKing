@@ -47,6 +47,7 @@ class _FakeLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     yield 'stream response';
   }
@@ -68,18 +69,49 @@ class _MockHttpClient extends http.BaseClient {
   }
 }
 
+/// Records whether [close] was called, so ownership tests can assert that a
+/// consumer never closes an injected client.
+class _TrackingHttpClient extends http.BaseClient {
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    return http.StreamedResponse(Stream.value(const <int>[]), 200);
+  }
+
+  @override
+  void close() {
+    closed = true;
+  }
+}
+
+/// Whisper engine that records whether anything disposed it: the engine is
+/// shared across consumers and owned by `whisperAsrEngineProvider`.
+class _TrackingWhisperEngine extends WhisperApiAsrEngine {
+  _TrackingWhisperEngine()
+      : super(apiKey: 'sk-test-key', httpClient: _TrackingHttpClient());
+
+  bool disposed = false;
+
+  @override
+  void dispose() {
+    disposed = true;
+    super.dispose();
+  }
+}
+
 void main() {
   group('TranscriptionResult', () {
-    test('isError returns true when errorMessage is set', () {
+    test('isError returns true when a failure is set', () {
       const result = TranscriptionResult(
         text: '',
         extractionMethod: 'test',
-        errorMessage: 'error',
+        failure: TranscriptionFailure(TranscriptionErrorCode.llmFailed),
       );
       expect(result.isError, isTrue);
     });
 
-    test('isError returns false when errorMessage is null', () {
+    test('isError returns false when failure is null', () {
       const result = TranscriptionResult(
         text: 'hello',
         extractionMethod: 'test',
@@ -92,12 +124,11 @@ void main() {
         text: 'transcript',
         durationSeconds: 120,
         extractionMethod: 'youtube',
-        errorMessage: null,
       );
       expect(result.text, 'transcript');
       expect(result.durationSeconds, 120);
       expect(result.extractionMethod, 'youtube');
-      expect(result.errorMessage, isNull);
+      expect(result.failure, isNull);
     });
   });
 
@@ -249,7 +280,8 @@ void main() {
 
         expect(result.text, '');
         expect(result.extractionMethod, 'transcription_llm_failed');
-        expect(result.errorMessage, contains('Network error'));
+        expect(result.failure?.code, TranscriptionErrorCode.extractorException);
+        expect(result.failure?.technicalDetail, contains('Network error'));
         extractor.dispose();
       });
 
@@ -564,6 +596,66 @@ void main() {
         extractor.dispose();
       });
 
+      test('does not persist a JSON error body as the transcript', () async {
+        // Longer than 50 chars: the old plain-text fallback would have
+        // returned this error object verbatim as the transcript.
+        final errorBody = jsonEncode({
+          'error': 'Video unavailable',
+          'detail':
+              'This video is private or has been removed by the uploader',
+        });
+        expect(errorBody.length, greaterThan(50));
+
+        final mockClient = _MockHttpClient((Uri url) async {
+          if (url.toString().contains('youtubetranscript.com')) {
+            return http.Response(errorBody, 200);
+          }
+          return http.Response('', 404);
+        });
+
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          httpClient: mockClient,
+          localeName: 'en',
+        );
+        final result = await extractor.transcribeVideo(
+          rawContent: 'https://youtube.com/watch?v=abc123',
+          sourceUrl: null,
+        );
+
+        expect(result.text, '');
+        expect(result.extractionMethod, 'youtube_no_transcript');
+        extractor.dispose();
+      });
+
+      test('does not persist a JSON segment list without text', () async {
+        final segmentBody = jsonEncode([
+          {'start': 0.0, 'duration': 1.5, 'transcript': 'not a text field'},
+        ]);
+        expect(segmentBody.length, greaterThan(50));
+
+        final mockClient = _MockHttpClient((Uri url) async {
+          if (url.toString().contains('youtubetranscript.com')) {
+            return http.Response(segmentBody, 200);
+          }
+          return http.Response('', 404);
+        });
+
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          httpClient: mockClient,
+          localeName: 'en',
+        );
+        final result = await extractor.transcribeVideo(
+          rawContent: 'https://youtube.com/watch?v=abc123',
+          sourceUrl: null,
+        );
+
+        expect(result.text, '');
+        expect(result.extractionMethod, 'youtube_no_transcript');
+        extractor.dispose();
+      });
+
       test('handles invalid JSON in transcript response', () async {
         final mockClient = _MockHttpClient((Uri url) async {
           if (url.toString().contains('youtubetranscript.com')) {
@@ -673,7 +765,7 @@ void main() {
         // LLM hallucination fallback removed; YouTube without captions returns empty
         expect(result.text, '');
         expect(result.extractionMethod, 'youtube_no_transcript');
-        expect(result.errorMessage, isNotNull);
+        expect(result.failure?.code, TranscriptionErrorCode.youtubeNoCaptions);
         extractor.dispose();
       });
 
@@ -697,7 +789,7 @@ void main() {
         // LLM hallucination fallback removed; YouTube without captions returns empty
         expect(result.text, '');
         expect(result.extractionMethod, 'youtube_no_transcript');
-        expect(result.errorMessage, isNotNull);
+        expect(result.failure?.code, TranscriptionErrorCode.youtubeNoCaptions);
         extractor.dispose();
       });
 
@@ -775,7 +867,7 @@ void main() {
 
         expect(result.text, '');
         expect(result.extractionMethod, 'youtube_no_transcript');
-        expect(result.errorMessage, isNotNull);
+        expect(result.failure?.code, TranscriptionErrorCode.youtubeNoCaptions);
         // Three bounded GETs at 50ms each — far under the 3x500ms stall.
         expect(stopwatch.elapsed, lessThan(const Duration(seconds: 2)));
       });
@@ -844,7 +936,7 @@ void main() {
         // LLM hallucination fallback removed; YouTube without captions returns empty
         expect(result.text, '');
         expect(result.extractionMethod, 'youtube_no_transcript');
-        expect(result.errorMessage, isNotNull);
+        expect(result.failure?.code, TranscriptionErrorCode.youtubeNoCaptions);
         extractor.dispose();
       });
 
@@ -866,7 +958,7 @@ void main() {
         // LLM hallucination fallback removed; YouTube without captions returns empty
         expect(result.text, '');
         expect(result.extractionMethod, 'youtube_no_transcript');
-        expect(result.errorMessage, isNotNull);
+        expect(result.failure?.code, TranscriptionErrorCode.youtubeNoCaptions);
         extractor.dispose();
       });
 
@@ -888,7 +980,7 @@ void main() {
         // LLM hallucination fallback removed; YouTube without captions returns empty
         expect(result.text, '');
         expect(result.extractionMethod, 'youtube_no_transcript');
-        expect(result.errorMessage, isNotNull);
+        expect(result.failure?.code, TranscriptionErrorCode.youtubeNoCaptions);
         extractor.dispose();
       });
 
@@ -972,6 +1064,34 @@ void main() {
       test('can be called without error', () {
         final extractor = TranscriptionExtractor(modelId: 'test-model', localeName: 'en');
         expect(() => extractor.dispose(), returnsNormally);
+      });
+
+      test('does not close an injected http client', () {
+        final client = _TrackingHttpClient();
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          httpClient: client,
+        );
+
+        extractor.dispose();
+
+        expect(client.closed, isFalse);
+      });
+
+      test('does not dispose the shared ASR engine', () {
+        final engine = _TrackingWhisperEngine();
+        final extractor = TranscriptionExtractor(
+          modelId: 'test-model',
+          localeName: 'en',
+          asrEngine: engine,
+        );
+
+        extractor.dispose();
+
+        // The engine is owned by whisperAsrEngineProvider and shared with
+        // the pipeline and the document extractor.
+        expect(engine.disposed, isFalse);
       });
     });
 
@@ -1120,7 +1240,10 @@ void main() {
               return const TranscriptionResult(
                 text: '',
                 extractionMethod: 'whisper_api_error',
-                errorMessage: 'Whisper API error: 429',
+                failure: TranscriptionFailure(
+                  TranscriptionErrorCode.asrHttpError,
+                  params: {'statusCode': 429},
+                ),
               );
             },
           ),
@@ -1137,7 +1260,8 @@ void main() {
         expect(result.text, '');
         expect(result.isError, isTrue);
         expect(result.extractionMethod, 'whisper_api_error');
-        expect(result.errorMessage, contains('429'));
+        expect(result.failure?.code, TranscriptionErrorCode.asrHttpError);
+        expect(result.failure?.params['statusCode'], 429);
         expect(asrCalls, 1);
         expect(chatCalls, 0);
       });

@@ -11,6 +11,7 @@ final _l10n = AppLocalizationsEn();
 Widget buildWidget({
   String? instruction,
   ValueChanged<Uint8List>? onDrawingComplete,
+  Future<Uint8List?> Function()? captureOverride,
 }) {
   return MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -19,6 +20,7 @@ Widget buildWidget({
       body: GraphDrawingWidget(
         instruction: instruction,
         onDrawingComplete: onDrawingComplete ?? ((_) {}),
+        captureOverride: captureOverride,
       ),
     ),
   );
@@ -64,6 +66,52 @@ void main() {
       });
     });
 
+    group('capture failure', () {
+      testWidgets('failed capture is not reported as saved and never calls back',
+          (tester) async {
+        Uint8List? captured;
+        await tester.pumpWidget(buildWidget(
+          onDrawingComplete: (data) => captured = data,
+          captureOverride: () async => null,
+        ));
+
+        final gesture = await tester.startGesture(const Offset(200, 150));
+        await gesture.moveBy(const Offset(50, 50));
+        await gesture.up();
+        await tester.pump();
+
+        await tester.tap(find.widgetWithText(ElevatedButton, _l10n.saveDrawing));
+        await tester.pumpAndSettle();
+
+        expect(
+          captured,
+          isNull,
+          reason: 'a failed capture must not hand a payload to the caller',
+        );
+        expect(find.text(_l10n.failedToSaveDrawing), findsOneWidget);
+        expect(find.text(_l10n.drawingSaved), findsNothing);
+      });
+
+      testWidgets('empty capture payload is not reported as saved',
+          (tester) async {
+        Uint8List? captured;
+        await tester.pumpWidget(buildWidget(
+          onDrawingComplete: (data) => captured = data,
+          captureOverride: () async => Uint8List(0),
+        ));
+
+        final gesture = await tester.startGesture(const Offset(200, 150));
+        await gesture.moveBy(const Offset(50, 50));
+        await gesture.up();
+        await tester.pump();
+
+        await tester.tap(find.widgetWithText(ElevatedButton, _l10n.saveDrawing));
+        await tester.pumpAndSettle();
+
+        expect(captured, isNull);
+        expect(find.text(_l10n.failedToSaveDrawing), findsOneWidget);
+      });
+    });
     group('line tool stroke persists (#1207)', () {
       testWidgets('line tool keeps its stroke after pan end', (tester) async {
         await tester.pumpWidget(buildWidget());

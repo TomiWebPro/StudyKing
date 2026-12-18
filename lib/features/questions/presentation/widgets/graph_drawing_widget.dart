@@ -1,24 +1,29 @@
-import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/logger.dart';
-import 'package:flutter/rendering.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/features/questions/data/models/drawing_models.dart';
 import 'package:studyking/features/questions/presentation/painters/drawing_painter.dart';
 import 'package:studyking/features/questions/presentation/painters/grid_painter.dart';
+import 'drawing_capture.dart';
 
 class GraphDrawingWidget extends StatefulWidget {
   final String? instruction;
   final ValueChanged<Uint8List> onDrawingComplete;
   final bool largeTouchTargets;
 
+  /// Test seam: replaces the repaint-boundary capture so widget tests can
+  /// force a failed capture without driving the rasterizer.
+  @visibleForTesting
+  final Future<Uint8List?> Function()? captureOverride;
+
   const GraphDrawingWidget({
     super.key,
     this.instruction,
     required this.onDrawingComplete,
     this.largeTouchTargets = false,
+    this.captureOverride,
   });
 
   /// Maximum number of undo/redo history snapshots retained in memory.
@@ -80,29 +85,31 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
             onPanStart: _handlePanStart,
             onPanUpdate: _handlePanUpdate,
             onPanEnd: _handlePanEnd,
-            child: Container(
+            child: SizedBox(
               width: double.infinity,
               height: (MediaQuery.sizeOf(context).height * 0.4).clamp(200.0, 500.0),
-              decoration: BoxDecoration(
-                border: Border.all(color: _isDrawing ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.outline, width: _isDrawing ? 2 : 1),
-                borderRadius: BorderRadius.circular(8),
-              ),
               child: Stack(
                 children: [
+                  // Capture only the graph layers: the hint and the editor
+                  // buttons are chrome and must stay out of the saved PNG.
                   Positioned.fill(
-                    child: RepaintBoundary(
-                      key: _paintKey,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          RepaintBoundary(child: _buildGrid(context)),
-                          CustomPaint(
-                            painter: DrawingPainter(
-                              strokes: _strokes,
-                              canvasBackgroundColor: Theme.of(context).colorScheme.surface,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: RepaintBoundary(
+                        key: _paintKey,
+                        child: Stack(
+                          children: [
+                            Positioned.fill(
+                              child: ColoredBox(color: Theme.of(context).colorScheme.surface),
                             ),
-                          ),
-                        ],
+                            Positioned.fill(child: RepaintBoundary(child: _buildGrid(context))),
+                            Positioned.fill(
+                              child: CustomPaint(
+                                painter: DrawingPainter(strokes: _strokes),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -130,6 +137,23 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
                         const SizedBox(width: 8),
                         _buildIconButton(icon: Icons.delete_outline, onTap: _handleClear, label: l10n.clearAllDrawings),
                       ],
+                    ),
+                  ),
+                  // The border is an overlay so its width changes never shift
+                  // the capture boundary the strokes are stored against.
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          border: Border.all(
+                            color: _isDrawing
+                                ? Theme.of(context).colorScheme.primary
+                                : Theme.of(context).colorScheme.outline,
+                            width: _isDrawing ? 2 : 1,
+                          ),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -414,6 +438,15 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
     });
     try {
       final data = await _generateDrawingData();
+      if (data == null || data.isEmpty) {
+        _logger.w('Drawing capture failed; not reporting an empty drawing as saved');
+        if (mounted) {
+          setState(() {
+            _saveSucceeded = false;
+          });
+        }
+        return;
+      }
       widget.onDrawingComplete(data);
       _trimHistory(_undoStack);
       _trimHistory(_redoStack);
@@ -438,11 +471,9 @@ class _GraphDrawingWidgetState extends State<GraphDrawingWidget> {
     }
   }
 
-  Future<Uint8List> _generateDrawingData() async {
-    final boundary = _paintKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
-    if (boundary == null) return Uint8List(0);
-    final image = await boundary.toImage(pixelRatio: 2);
-    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-    return byteData?.buffer.asUint8List() ?? Uint8List(0);
+  Future<Uint8List?> _generateDrawingData() {
+    final override = widget.captureOverride;
+    if (override != null) return override();
+    return captureDrawingPng(_paintKey);
   }
 }

@@ -9,17 +9,19 @@ import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/core/data/models/markscheme_model.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/utils/question_export_utils.dart';
+import 'package:studyking/core/utils/share_outcome.dart';
 
 /// Captures the [ShareParams] the export utilities hand to share_plus.
 class _CapturingSharePlatform extends SharePlatform {
   final calls = <ShareParams>[];
   Object? error;
+  ShareResultStatus status = ShareResultStatus.success;
 
   @override
   Future<ShareResult> share(ShareParams params) async {
     if (error != null) throw error!;
     calls.add(params);
-    return const ShareResult('shared', ShareResultStatus.success);
+    return ShareResult('shared', status);
   }
 }
 
@@ -37,6 +39,7 @@ void main() {
   setUp(() {
     sharePlatform.calls.clear();
     sharePlatform.error = null;
+    sharePlatform.status = ShareResultStatus.success;
     tmpDir = Directory.systemTemp.createTempSync('q_export_test_');
   });
 
@@ -257,6 +260,21 @@ void main() {
           params.sharePositionOrigin,
           const Rect.fromLTWH(10, 20, 30, 40),
         );
+      });
+
+      test('reports the platform outcome instead of assuming success',
+          () async {
+        sharePlatform.status = ShareResultStatus.dismissed;
+        final export = QuestionExportFile(
+          fileName: QuestionExportUtils.csvFileName,
+          mimeType: QuestionExportUtils.csvMimeType,
+          bytes: Uint8List.fromList(utf8.encode('id')),
+        );
+
+        final result = await QuestionExportUtils.shareFile(export);
+
+        expect(result.isSuccess, true);
+        expect(result.data, ShareOutcome.dismissed);
       });
 
       test('returns failure when the share platform throws', () async {

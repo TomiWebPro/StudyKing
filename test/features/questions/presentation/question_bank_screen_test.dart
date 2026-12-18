@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -11,11 +12,13 @@ import 'package:studyking/core/data/models/subject_model.dart';
 import 'package:studyking/core/data/models/topic_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/answer_validation_service.dart';
+import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
-import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider, sourceRepositoryProvider;
+import 'package:studyking/features/questions/providers/question_providers.dart' show questionRepositoryProvider, questionVariantServiceProvider, sourceRepositoryProvider;
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
 import 'package:studyking/features/questions/presentation/question_bank_screen.dart';
+import 'package:studyking/features/questions/services/question_variant_service.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
@@ -157,6 +160,37 @@ class _FakeSourceRepo extends SourceRepository {
   Future<Result<List<Source>>> getAll() async => Result.success(List.from(_sources));
 }
 
+/// Minimal [LlmService] stand-in: the fake variant service below overrides
+/// every method the screen calls, so members are never reached.
+class _DummyLlmService implements LlmService {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Hand-written fake that records calls and lets each test decide how the
+/// generation future resolves (a parked [Completer] models the in-flight run).
+class _FakeVariantService extends QuestionVariantService {
+  _FakeVariantService(this._onGenerate)
+      : super(
+          questionRepo: _FakeQuestionRepo([]),
+          llmService: _DummyLlmService(),
+          modelId: 'test-model',
+        );
+
+  final Future<Result<List<Question>>> Function(Question source) _onGenerate;
+  final List<Question> generateCalls = [];
+
+  @override
+  Future<Result<List<Question>>> generateVariants(
+    Question source, {
+    int count = 3,
+    String? taskType,
+  }) {
+    generateCalls.add(source);
+    return _onGenerate(source);
+  }
+}
+
 /// Points path_provider at a real temp directory so the export writes a file.
 class _FakePathProvider extends Fake
     with MockPlatformInterfaceMixin
@@ -206,6 +240,7 @@ Widget _buildWidget({
   SubjectRepository? subjectRepo,
   TopicRepository? topicRepo,
   SourceRepository? sourceRepo,
+  QuestionVariantService? variantService,
   TestNavigatorObserver? navigatorObserver,
   String? initialQuestionId,
 }) {
@@ -219,6 +254,8 @@ Widget _buildWidget({
         topicRepositoryProvider.overrideWithValue(topicRepo),
       if (sourceRepo != null)
         sourceRepositoryProvider.overrideWithValue(sourceRepo),
+      if (variantService != null)
+        questionVariantServiceProvider.overrideWithValue(variantService),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -481,8 +518,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('All subjects'), findsWidgets);
-      // Two chips show "All types": type filter and model filter (both default to All types)
-      expect(find.text('All types'), findsNWidgets(2));
+      // Type and provenance chips carry distinct labels: "All types" vs "All models".
+      expect(find.text('All types'), findsOneWidget);
+      expect(find.text('All models'), findsOneWidget);
       expect(find.text('All sources'), findsOneWidget);
     });
 
@@ -834,6 +872,121 @@ void main() {
 
       expect(find.text('What is Newton\'s first law?'), findsNothing);
       expect(find.text('Questions: 2'), findsOneWidget);
+    });
+
+    testWidgets('single delete failure is logged and surfaced, question kept',
+        (tester) async {
+      final logs = <String>[];
+      final previousDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logs.add(message);
+      };
+      try {
+        final repo = _FakeQuestionRepo(List.from(mockQuestions));
+        repo.deleteFailIds = {'q1'};
+        await tester.pumpWidget(_buildWidget(
+          questionRepo: repo,
+          subjectRepo: _FakeSubjectRepo(subjects),
+          topicRepo: _FakeTopicRepo(topics),
+          sourceRepo: _FakeSourceRepo([]),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byType(PopupMenuButton<String>).first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete').first);
+        await tester.pumpAndSettle();
+
+        // A failed write must keep the row, explain the failure, and be
+        // logged - previously the dialog closed and nothing happened (#1363).
+        expect(find.text('What is Newton\'s first law?'), findsOneWidget);
+        expect(find.text('Questions: 3'), findsOneWidget);
+        expect(find.text('Something went wrong'), findsOneWidget);
+        expect(find.text('Question deleted'), findsNothing);
+        expect(
+          logs.where((line) => line.contains('Failed to delete question q1')),
+          isNotEmpty,
+        );
+      } finally {
+        debugPrint = previousDebugPrint;
+      }
+    });
+
+    testWidgets('variant generation is not re-entrant for one question',
+        (tester) async {
+      final completer = Completer<Result<List<Question>>>();
+      final service = _FakeVariantService((_) => completer.future);
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(List.from(mockQuestions)),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+        variantService: service,
+      ));
+      await tester.pumpAndSettle();
+
+      Finder variantEntry() => find.descendant(
+            of: find.byType(PopupMenuItem<String>),
+            matching: find.text('Generate variants'),
+          );
+
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(variantEntry());
+      await tester.pump();
+
+      // Double tap while the first LLM call is still in flight: the second
+      // run must be dropped instead of splitting the variant family (#1359).
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      final inFlightItem = tester.widget<PopupMenuItem<String>>(
+        find.ancestor(
+          of: variantEntry(),
+          matching: find.byType(PopupMenuItem<String>),
+        ),
+      );
+      expect(inFlightItem.enabled, isFalse,
+          reason: 'the guard must also disable the menu entry while held');
+      await tester.tap(variantEntry());
+      await tester.pump();
+
+      expect(service.generateCalls, hasLength(1));
+
+      completer.complete(Result.success(<Question>[]));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('variant generation failure surfaces the error',
+        (tester) async {
+      final service = _FakeVariantService(
+        (_) async => Result.failure('variant generation failed'),
+      );
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(List.from(mockQuestions)),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+        variantService: service,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(PopupMenuButton<String>).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(
+        of: find.byType(PopupMenuItem<String>),
+        matching: find.text('Generate variants'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(service.generateCalls, hasLength(1));
+      // The "generating" snackbar is shown first; let it expire so the
+      // queued error snackbar becomes visible.
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+
+      expect(find.text('variant generation failed'), findsOneWidget);
     });
 
     testWidgets('multi-select delete removes selected questions', (tester) async {
@@ -1822,8 +1975,8 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // The last "All types" chip is the AI/Manual provenance filter.
-      await tester.tap(find.text('All types').last);
+      // The "All models" chip is the AI/Manual provenance filter.
+      await tester.tap(find.text('All models').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('AI-generated').last);
       await tester.pumpAndSettle();
@@ -2029,6 +2182,190 @@ void main() {
       expect(stored.single.markscheme?.acceptableAnswers, ['Delta']);
     });
 
+    testWidgets('comma-joined multi-choice key preloads and survives save (#2442)',
+        (tester) async {
+      final stored = [
+        Question(
+          id: 'comma-q',
+          text: 'Pick Beta and Delta',
+          type: QuestionType.multiChoice,
+          difficulty: 2,
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['Alpha', 'Beta', 'Gamma', 'Delta'],
+          // Variant generation / CSV import persist the key comma-joined.
+          markscheme: Markscheme(correctAnswer: 'Beta,Delta'),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('Pick Beta and Delta'));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Question'), findsOneWidget);
+
+      List<bool?> checkboxValues() => tester
+          .widgetList<Checkbox>(find.byType(Checkbox))
+          .map((c) => c.value)
+          .toList();
+      expect(checkboxValues(), [false, true, false, true]);
+
+      await tapSave(tester);
+
+      // Unchanged save must not wipe the key (clearMarkscheme regression).
+      expect(stored.single.markscheme, isNotNull);
+      expect(stored.single.markscheme?.correctAnswer, 'Beta');
+      expect(stored.single.markscheme?.acceptableAnswers, ['Delta']);
+
+      // Reopening the saved question still checks both options.
+      await tester.tap(find.text('Pick Beta and Delta'));
+      await tester.pumpAndSettle();
+      expect(checkboxValues(), [false, true, false, true]);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('pipe-joined key unions with acceptable answers (#2442)',
+        (tester) async {
+      final stored = [
+        Question(
+          id: 'pipe-q',
+          text: 'Pick four',
+          type: QuestionType.multiChoice,
+          difficulty: 2,
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['Alpha', 'Beta', 'Gamma', 'Delta', 'Echo'],
+          markscheme: Markscheme(
+            correctAnswer: 'Beta||Gamma',
+            acceptableAnswers: const ['Delta,Echo'],
+          ),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('Pick four'));
+      await tester.pumpAndSettle();
+
+      final checkboxes = tester
+          .widgetList<Checkbox>(find.byType(Checkbox))
+          .map((c) => c.value)
+          .toList();
+      expect(checkboxes, [false, true, true, true, true]);
+
+      await tapSave(tester);
+
+      expect(stored.single.markscheme?.correctAnswer, 'Beta');
+      expect(stored.single.markscheme?.acceptableAnswers,
+          ['Gamma', 'Delta', 'Echo']);
+    });
+
+    testWidgets('comma-containing options survive edit round-trip (#2442)',
+        (tester) async {
+      final stored = [
+        Question(
+          id: 'comma-opt-q',
+          text: 'Pick the comma options',
+          type: QuestionType.multiChoice,
+          difficulty: 2,
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['Alpha, beta', 'Gamma, delta', 'Plain'],
+          markscheme: Markscheme(
+            correctAnswer: 'Alpha, beta',
+            acceptableAnswers: const ['Gamma, delta'],
+          ),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('Pick the comma options'));
+      await tester.pumpAndSettle();
+
+      final checkboxes = tester
+          .widgetList<Checkbox>(find.byType(Checkbox))
+          .map((c) => c.value)
+          .toList();
+      expect(checkboxes, [true, true, false]);
+
+      await tapSave(tester);
+
+      expect(stored.single.options,
+          ['Alpha, beta', 'Gamma, delta', 'Plain']);
+      expect(stored.single.markscheme?.correctAnswer, 'Alpha, beta');
+      expect(stored.single.markscheme?.acceptableAnswers, ['Gamma, delta']);
+    });
+
+    testWidgets('created multi-choice key with comma options reloads intact (#2442)',
+        (tester) async {
+      final stored = <Question>[];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+          _dialogField('Question text'), 'Pick comma options');
+      await tester.pump();
+      await _chooseDialogDropdown(tester, 2, 'Multiple Select');
+
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.hintText == 'Add Option 1',
+        ),
+        'Alpha, beta',
+      );
+      await tester.pump();
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.hintText == 'Add Option 2',
+        ),
+        'Gamma, delta',
+      );
+      await tester.pump();
+
+      final dialogCheckboxes = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(Checkbox),
+      );
+      await tester.ensureVisible(dialogCheckboxes.first);
+      await tester.pumpAndSettle();
+      await tester.tap(dialogCheckboxes.at(0));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(dialogCheckboxes.at(1));
+      await tester.pumpAndSettle();
+      await tester.tap(dialogCheckboxes.at(1));
+      await tester.pumpAndSettle();
+
+      await tapSave(tester);
+
+      expect(stored, hasLength(1));
+      expect(stored.single.type, QuestionType.multiChoice);
+      expect(stored.single.markscheme?.correctAnswer, 'Alpha, beta');
+      expect(stored.single.markscheme?.acceptableAnswers, ['Gamma, delta']);
+
+      // Reload via the edit dialog: both comma-containing options checked.
+      await tester.tap(find.text('Pick comma options'));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Question'), findsOneWidget);
+      final reloaded = tester
+          .widgetList<Checkbox>(find.byType(Checkbox))
+          .map((c) => c.value)
+          .toList();
+      expect(reloaded, [true, true]);
+
+      await tapSave(tester);
+      expect(stored.single.markscheme?.correctAnswer, 'Alpha, beta');
+      expect(stored.single.markscheme?.acceptableAnswers, ['Gamma, delta']);
+    });
+
     testWidgets('removing an option shifts multi-choice correct set (#1003)',
         (tester) async {
       final stored = [multiChoiceQuestion()];
@@ -2094,6 +2431,16 @@ void main() {
     });
 
     Future<void> fillCreateDialog(WidgetTester tester, String text) async {
+      // A choice question needs a correct option before it can be saved
+      // (#1464); these tests exercise the save-and-add-another mechanics.
+      // Select it first, while the dialog content is still short enough for
+      // the radio to be hit-testable.
+      final radio = find.byType(Radio<int?>).first;
+      await tester.ensureVisible(radio);
+      await tester.pumpAndSettle();
+      await tester.tap(radio);
+      await tester.pump();
+
       await tester.enterText(_dialogField('Question text'), text);
       await tester.pump();
       await tester.enterText(
@@ -2209,6 +2556,162 @@ void main() {
       await tester.tap(find.text('Cancel').first);
       await tester.pumpAndSettle();
       expect(find.text('Create Question'), findsNothing);
+    });
+
+    testWidgets(
+        'save failure without save-and-add-another keeps the draft dialog open (#645)',
+        (tester) async {
+      final stored = <Question>[];
+      final repo = _FakeQuestionRepo(stored)..createShouldFail = true;
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: repo,
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+
+      await fillCreateDialog(
+          tester, 'Draft question that must survive a failed save');
+      await tapSave(tester);
+
+      // The failed save must not close the dialog or wipe the draft.
+      expect(find.text('Create Question'), findsOneWidget);
+      expect(stored, isEmpty);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      final questionField =
+          tester.widget<TextField>(_dialogField('Question text'));
+      expect(questionField.controller!.text,
+          'Draft question that must survive a failed save');
+      final option1Field = tester.widget<TextField>(find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == 'Add Option 1',
+      ));
+      expect(option1Field.controller!.text, 'Option 1 text');
+
+      // Once the write recovers, the same draft is persisted and the dialog
+      // closes.
+      repo.createShouldFail = false;
+      await tapSave(tester);
+      expect(find.text('Create Question'), findsNothing);
+      expect(stored, hasLength(1));
+      expect(stored.single.text,
+          'Draft question that must survive a failed save');
+    });
+  });
+
+  group('QuestionBankScreen - edit preserves markscheme alternatives (#640)', () {
+    Question richSingleQuestion() => Question(
+          id: 'rich-single-q',
+          text: 'Capital of France?',
+          type: QuestionType.singleChoice,
+          difficulty: 1,
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['Paris', 'Lyon', 'Marseille'],
+          markscheme: Markscheme(
+            questionId: 'rich-single-q',
+            correctAnswer: 'Paris',
+            acceptableAnswers: const ['Paris, France'],
+            explanation: 'Paris is the capital',
+            markschemePoints: 2,
+            steps: [
+              MarkSchemeStep(
+                stepNumber: '1',
+                requiredAnswer: 'Paris',
+                points: 2,
+                description: 'Name the capital',
+              ),
+            ],
+          ),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        );
+
+    Future<void> openEdit(WidgetTester tester, List<Question> stored) async {
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(stored),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(stored.single.text));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Question'), findsOneWidget);
+    }
+
+    Future<void> tapSave(WidgetTester tester) async {
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+        'editing only the text keeps acceptable answers, steps, explanation and points',
+        (tester) async {
+      final stored = [richSingleQuestion()];
+      await openEdit(tester, stored);
+
+      await tester.enterText(
+          _dialogField('Question text'), 'Capital city of France?');
+      await tester.pump();
+
+      await tapSave(tester);
+
+      final markscheme = stored.single.markscheme!;
+      expect(stored.single.text, 'Capital city of France?');
+      expect(markscheme.questionId, 'rich-single-q');
+      expect(markscheme.correctAnswer, 'Paris');
+      expect(markscheme.acceptableAnswers, ['Paris, France']);
+      expect(markscheme.explanation, 'Paris is the capital');
+      expect(markscheme.markschemePoints, 2);
+      expect(markscheme.steps.map((s) => s.requiredAnswer).toList(), ['Paris']);
+    });
+
+    testWidgets('retargeting the correct option drops stale acceptable answers',
+        (tester) async {
+      final stored = [richSingleQuestion()];
+      await openEdit(tester, stored);
+
+      final radios = find.byType(Radio<int?>);
+      expect(radios, findsNWidgets(3));
+      await tester.ensureVisible(radios.at(1));
+      await tester.pumpAndSettle();
+      await tester.tap(radios.at(1));
+      await tester.pump();
+
+      await tapSave(tester);
+
+      final markscheme = stored.single.markscheme!;
+      expect(markscheme.correctAnswer, 'Lyon');
+      // The old alternative belonged to the old key and must not grade it.
+      expect(markscheme.acceptableAnswers, isEmpty);
+      expect(markscheme.steps, hasLength(1));
+    });
+
+    testWidgets('emptying every option clears the markscheme', (tester) async {
+      final stored = [richSingleQuestion()];
+      await openEdit(tester, stored);
+
+      for (var i = 1; i <= 3; i++) {
+        final field = find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.hintText == 'Add Option $i',
+        );
+        await tester.ensureVisible(field);
+        await tester.pumpAndSettle();
+        await tester.enterText(field, '');
+        await tester.pump();
+      }
+
+      await tapSave(tester);
+
+      expect(stored.single.options, isEmpty);
+      expect(stored.single.markscheme, isNull);
     });
   });
 
@@ -2489,6 +2992,198 @@ void main() {
         saved.data!.firstWhere((q) => q.id == 'q1').text,
         'What is Newton\'s third law?',
       );
+    });
+  });
+
+  group('QuestionBankScreen - answer key correctness (#1464, #1465)', () {
+    Future<void> pumpBank(WidgetTester tester, List<Question> stored) async {
+      await tester.pumpWidget(_buildWidget(
+        questionRepo: _FakeQuestionRepo(stored),
+        subjectRepo: _FakeSubjectRepo(subjects),
+        topicRepo: _FakeTopicRepo(topics),
+        sourceRepo: _FakeSourceRepo([]),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> tapSave(WidgetTester tester) async {
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> fillCreateTextAndOptions(WidgetTester tester, String text) async {
+      await tester.enterText(_dialogField('Question text'), text);
+      await tester.pump();
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.hintText == 'Add Option 1',
+        ),
+        'Option 1 text',
+      );
+      await tester.pump();
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.hintText == 'Add Option 2',
+        ),
+        'Option 2 text',
+      );
+      await tester.pump();
+    }
+
+    testWidgets(
+        'create single-choice question without a correct option is blocked (#1464)',
+        (tester) async {
+      final stored = <Question>[];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      await fillCreateTextAndOptions(tester, 'Pick one');
+
+      await tapSave(tester);
+
+      // Dialog stays open with an inline error; nothing persisted.
+      expect(find.text('Create Question'), findsOneWidget);
+      final errorText = find.text('Enter the correct answer');
+      expect(errorText, findsOneWidget);
+      await tester.ensureVisible(errorText);
+      await tester.pumpAndSettle();
+      expect(stored, isEmpty);
+
+      // Selecting an option clears the error and lets the save through.
+      final radio = find.byType(Radio<int?>).first;
+      await tester.ensureVisible(radio);
+      await tester.pumpAndSettle();
+      await tester.tap(radio);
+      await tester.pump();
+      expect(errorText, findsNothing);
+
+      await tapSave(tester);
+
+      expect(find.text('Create Question'), findsNothing);
+      expect(stored, hasLength(1));
+      expect(stored.single.markscheme?.correctAnswer, 'Option 1 text');
+    });
+
+    testWidgets(
+        'create multi-choice question without a correct option is blocked (#1464)',
+        (tester) async {
+      final stored = <Question>[];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      await _chooseDialogDropdown(tester, 2, 'Multiple Select');
+      await fillCreateTextAndOptions(tester, 'Pick all that apply');
+
+      await tapSave(tester);
+
+      expect(find.text('Create Question'), findsOneWidget);
+      final errorText = find.text('Enter the correct answer');
+      expect(errorText, findsOneWidget);
+      await tester.ensureVisible(errorText);
+      await tester.pumpAndSettle();
+      expect(stored, isEmpty);
+
+      // Checking a box clears the error and lets the save through.
+      final checkbox = find.byType(Checkbox).first;
+      await tester.ensureVisible(checkbox);
+      await tester.pumpAndSettle();
+      await tester.tap(checkbox);
+      await tester.pump();
+      expect(errorText, findsNothing);
+
+      await tapSave(tester);
+
+      expect(find.text('Create Question'), findsNothing);
+      expect(stored, hasLength(1));
+      expect(stored.single.markscheme?.correctAnswer, 'Option 1 text');
+    });
+
+    testWidgets(
+        'deleting the correct option and saving clears the markscheme (#1465)',
+        (tester) async {
+      final stored = [
+        Question(
+          id: 'stale-q',
+          text: 'Pick B',
+          type: QuestionType.singleChoice,
+          difficulty: 1,
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['A', 'B', 'C'],
+          markscheme: Markscheme(correctAnswer: 'B'),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('Pick B'));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Question'), findsOneWidget);
+
+      // Remove the option that is the current answer key (B, second field).
+      final removeButtons = find.byIcon(Icons.remove_circle_outline);
+      expect(removeButtons, findsNWidgets(3));
+      await tester.ensureVisible(removeButtons.at(1));
+      await tester.pumpAndSettle();
+      await tester.tap(removeButtons.at(1));
+      await tester.pumpAndSettle();
+
+      await tapSave(tester);
+
+      // The stale key is gone instead of surviving copyWith.
+      expect(stored.single.options, ['A', 'C']);
+      expect(stored.single.markscheme, isNull);
+    });
+
+    testWidgets(
+        'saved choice question never keeps a key whose option was removed (#1465)',
+        (tester) async {
+      final stored = [
+        Question(
+          id: 'stale-multi-q',
+          text: 'Pick the primes',
+          type: QuestionType.multiChoice,
+          difficulty: 1,
+          subjectId: 'sub1',
+          topicId: 't1',
+          options: const ['2', '3', '4'],
+          markscheme: Markscheme(
+            correctAnswer: '3',
+            acceptableAnswers: const ['4'],
+          ),
+          validationStatus: ValidationStatus.approved,
+          createdAt: DateTime(2024, 1, 15),
+          updatedAt: DateTime(2024, 1, 15),
+        ),
+      ];
+      await pumpBank(tester, stored);
+
+      await tester.tap(find.text('Pick the primes'));
+      await tester.pumpAndSettle();
+
+      // Remove the option backing the secondary acceptable answer (4).
+      final removeButtons = find.byIcon(Icons.remove_circle_outline);
+      expect(removeButtons, findsNWidgets(3));
+      await tester.ensureVisible(removeButtons.at(2));
+      await tester.pumpAndSettle();
+      await tester.tap(removeButtons.at(2));
+      await tester.pumpAndSettle();
+
+      await tapSave(tester);
+
+      expect(stored.single.options, ['2', '3']);
+      // Only the surviving correct option remains: the acceptable answer
+      // backed by the removed option (4) is gone, never stored stale.
+      final markscheme = stored.single.markscheme;
+      expect(markscheme, isNotNull);
+      expect(markscheme!.correctAnswer, '3');
+      expect(markscheme.acceptableAnswers, isEmpty);
     });
   });
 }

@@ -80,6 +80,44 @@ Widget _buildApp(_FakeFlashcardRepository repo) {
   );
 }
 
+/// Mirrors the dashboard: it watches [flashcardDueCountProvider] and stays in
+/// the tree (kept alive under the pushed route) while a review is in progress.
+class _DueCountHost extends ConsumerWidget {
+  const _DueCountHost();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final due = ref.watch(flashcardDueCountProvider).valueOrNull;
+    return Scaffold(
+      body: Column(
+        children: [
+          Text('due:${due ?? 'loading'}'),
+          ElevatedButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const FlashcardReviewScreen(),
+              ),
+            ),
+            child: const Text('Review'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Widget _buildHostApp(_FakeFlashcardRepository repo) {
+  return ProviderScope(
+    overrides: [flashcardRepoProvider.overrideWithValue(repo)],
+    child: MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: const Locale('en'),
+      home: const _DueCountHost(),
+    ),
+  );
+}
+
 void main() {
   group('FlashcardReviewScreen', () {
     testWidgets('shows the first due card and reveals the answer on tap', (
@@ -219,6 +257,40 @@ void main() {
 
       expect(find.textContaining('you reviewed 1 card'), findsOneWidget);
       expect(find.text('Close'), findsOneWidget);
+    });
+
+    testWidgets('the watched due count refreshes after a review is saved', (
+      tester,
+    ) async {
+      final repo = _FakeFlashcardRepository();
+      await repo.create(_card(id: 'fc1', front: 'Front', back: 'Back'));
+
+      await tester.pumpWidget(_buildHostApp(repo));
+      await tester.pumpAndSettle();
+      expect(find.text('due:1'), findsOneWidget);
+      final getAllCallsBeforeReview = repo.getAllCalls;
+
+      await tester.tap(find.text('Review'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Show answer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Good'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+
+      expect(
+        repo.getAllCalls,
+        greaterThan(getAllCallsBeforeReview),
+        reason: 'a saved review must invalidate the cached due count',
+      );
+      expect(
+        find.text('due:0'),
+        findsOneWidget,
+        reason: 'the reviewed card is no longer due',
+      );
     });
   });
 }

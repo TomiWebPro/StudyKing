@@ -31,5 +31,17 @@ void main() {
     test('saved language is normalized', () {
       expect(resolveInitialLanguageCode('  ES ', const Locale('en')), 'es');
     });
+
+    test('unsupported saved language falls back to English (#1921)', () {
+      expect(resolveInitialLanguageCode('fr', const Locale('es')), 'en');
+      expect(resolveInitialLanguageCode('zz', const Locale('es')), 'en');
+    });
+
+    test('region variant saved language resolves to its base language (#1921)',
+        () {
+      expect(resolveInitialLanguageCode('es-MX', const Locale('en')), 'es');
+      expect(resolveInitialLanguageCode('es_MX', const Locale('en')), 'es');
+      expect(resolveInitialLanguageCode('en-US', const Locale('es')), 'en');
+    });
   });
 }
