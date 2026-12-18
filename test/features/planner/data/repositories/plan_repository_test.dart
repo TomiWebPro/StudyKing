@@ -347,6 +347,19 @@ void main() {
         expect((await repo.getAllPlans()).data, hasLength(1));
       });
 
+      test('deletePlan completes when clearing the active pointer fails', () async {
+        final repo = PlanRepository(
+          planContextRepository: _FailingClearPlanContextRepository(),
+        );
+        await repo.init();
+        await repo.savePlan(createPlan(planId: 'uuid-1'));
+
+        final deleted = await repo.deletePlan('student-1');
+
+        expect(deleted.isSuccess, isTrue);
+        expect((await repo.getAllPlans()).data, isEmpty);
+      });
+
       test('multiple matching plans without a pointer resolve to null, not the first', () async {
         await repository.savePlan(createPlan(planId: 'uuid-a', planDurationDays: 7));
         await repository.savePlan(createPlan(planId: 'uuid-b', planDurationDays: 14));
@@ -377,6 +390,60 @@ void main() {
 
         expect(result.isSuccess, isTrue);
         expect(result.data?.planId, 'uuid-real');
+      });
+    });
+
+    group('plan context maintenance (#2410)', () {
+      Future<PlanContextRepository> contextRepo() async {
+        final ctx = PlanContextRepository();
+        await ctx.init();
+        return ctx;
+      }
+
+      test('deletePlan clears the matching active pointer', () async {
+        await repository.savePlan(createPlan(planId: 'uuid-1'));
+        final ctx = await contextRepo();
+        await ctx.setActivePlanId('student-1', 'uuid-1');
+
+        await repository.deletePlan('student-1');
+
+        expect((await ctx.getActivePlanId('student-1')).data, isNull);
+      });
+
+      test('deletePlan still deletes when clearing the pointer fails', () async {
+        final repo = PlanRepository(
+          planContextRepository: _FailingClearPlanContextRepository(),
+        );
+        await repo.init();
+        await repo.savePlan(createPlan(planId: 'uuid-1'));
+        final ctx = await contextRepo();
+        await ctx.setActivePlanId('student-1', 'uuid-1');
+
+        final result = await repo.deletePlan('student-1');
+
+        expect(result.isSuccess, isTrue);
+        expect((await repo.getAllPlans()).data, isEmpty);
+        // The clear failed, so the stale pointer is still stored.
+        expect((await ctx.getActivePlanId('student-1')).data, 'uuid-1');
+      });
+
+      test('loadPlanById and deletePlanById address the raw key', () async {
+        await repository.savePlan(createPlan(planId: 'uuid-1'));
+
+        expect((await repository.loadPlanById('uuid-1')).data?.planId, 'uuid-1');
+
+        await repository.deletePlanById('uuid-1');
+
+        expect((await repository.loadPlanById('uuid-1')).data, isNull);
+      });
+
+      test('getAllPlansForStudent scopes by student', () async {
+        await repository.savePlan(createPlan(studentId: 's1', planId: 'p1'));
+        await repository.savePlan(createPlan(studentId: 's2', planId: 'p2'));
+
+        final plans = await repository.getAllPlansForStudent('s1');
+
+        expect(plans.data!.map((p) => p.planId), ['p1']);
       });
     });
 
@@ -428,4 +495,25 @@ class _FailingActiveIdPlanContextRepository extends PlanContextRepository {
   @override
   Future<Result<String?>> getActivePlanId(String studentId) async =>
       Result.failure('active plan id unreadable');
+}
+
+/// Plan-context repository whose pointer can be read but not cleared.
+class _FailingClearPlanContextRepository extends PlanContextRepository {
+  @override
+  Future<Result<void>> clearActivePlanId(String studentId) async =>
+      Result.failure('active plan id not clearable');
+}
+
+/// Plan-context repository that resolves the pointer but cannot clear it.
+class _FailingClearPlanContextRepository extends PlanContextRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<String?>> getActivePlanId(String studentId) async =>
+      Result.success('uuid-1');
+
+  @override
+  Future<Result<void>> clearActivePlanId(String studentId) async =>
+      Result.failure('clear failed');
 }

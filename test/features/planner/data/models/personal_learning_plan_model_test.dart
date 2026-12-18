@@ -179,6 +179,55 @@ void main() {
         expect(plan.syllabusGoals, []);
         expect(plan.subjectPlans, {});
       });
+
+      test('decodes nested subject plans, recommendations and daily-plan lists (#2576)', () {
+        final dailyPlanJson = {
+          'date': now.toIso8601String(),
+          'dayNumber': 2,
+          'priorityTopics': [
+            {
+              'topicId': 't1',
+              'topicTitle': 'Algebra',
+              'priority': 0.9,
+              'reason': 'Weak area',
+            }
+          ],
+          'reviewQuestionIds': ['q1'],
+          'stretchGoalQuestionIds': ['q2'],
+          'targetQuestions': 12,
+          'targetMinutes': 25,
+        };
+        final json = {
+          'studentId': studentId,
+          'generatedAt': now.toIso8601String(),
+          'dailyPlans': [dailyPlanJson],
+          'summary': {
+            'totalQuestions': 12, 'totalMinutes': 25,
+            'newTopics': 1, 'reviewTopics': 1,
+            'estimatedCoverage': 0.5, 'focusAreas': ['Algebra'],
+          },
+          'recommendations': [
+            {
+              'topicId': 't1',
+              'reason': 'Weak area',
+              'recommendationType': 'practice',
+              'priority': 0.9,
+              'explanations': ['needs work'],
+            }
+          ],
+          'metadata': {
+            'subject_plans': {
+              'Math': [dailyPlanJson],
+            },
+          },
+        };
+        final plan = PersonalLearningPlan.fromJson(json);
+        expect(plan.dailyPlans.single.priorityTopics.single.topicId, 't1');
+        expect(plan.dailyPlans.single.reviewQuestionIds, ['q1']);
+        expect(plan.recommendations.single.topicId, 't1');
+        expect(plan.subjectPlans['Math'], hasLength(1));
+        expect(plan.subjectPlans['Math']!.single.dayNumber, 2);
+      });
     });
 
     group('serialization roundtrip', () {
