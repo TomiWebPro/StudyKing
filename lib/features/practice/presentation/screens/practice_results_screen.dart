@@ -6,6 +6,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 class QuestionReviewData {
@@ -294,17 +295,20 @@ class PracticeResultsScreen extends StatelessWidget {
         buffer.writeln('${l10n.aiGenerated}: ${aiQs.where((r) => r.isCorrect).length}/${aiQs.length}');
       }
     }
-    try {
-      final result = await SharePlus.instance.share(
-        ShareParams(text: buffer.toString(), subject: l10n.sessionResults),
-      );
-      // `unavailable` means the platform shared the content but cannot
-      // report what the user did with it - not a failure.
-      _logger.d('Share finished with status ${result.status.name}');
-    } catch (error, stack) {
-      _logger.w('Failed to share practice results', error, stack);
-      if (!context.mounted) return;
+    final shareResult = await ShareHelper.shareWithOutcome(
+      ShareParams(text: buffer.toString(), subject: l10n.sessionResults),
+    );
+    if (!context.mounted) return;
+    if (shareResult.isFailure) {
+      _logger.w('Failed to share practice results', shareResult.error);
       messenger?.showSnackBar(SnackBar(content: Text(l10n.shareFailed)));
+      return;
+    }
+    final outcome = shareResult.data!;
+    _logger.d('Share finished with status ${outcome.name}');
+    final message = ShareHelper.outcomeMessage(l10n, outcome);
+    if (message != null) {
+      messenger?.showSnackBar(SnackBar(content: Text(message)));
     }
   }
 

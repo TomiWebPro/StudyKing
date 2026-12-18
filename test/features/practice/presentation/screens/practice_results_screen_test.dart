@@ -16,17 +16,19 @@ import '../../../../helpers/navigator_observer_helper.dart';
 class _FakeSharePlatform extends SharePlatform {
   final List<ShareParams> sharedParams = [];
   bool fail = false;
+  ShareResultStatus status = ShareResultStatus.success;
 
   void reset() {
     sharedParams.clear();
     fail = false;
+    status = ShareResultStatus.success;
   }
 
   @override
   Future<ShareResult> share(ShareParams params) async {
     if (fail) throw Exception('share unavailable');
     sharedParams.add(params);
-    return const ShareResult('ok', ShareResultStatus.success);
+    return ShareResult('ok', status);
   }
 }
 
@@ -610,6 +612,59 @@ void main() {
 
       expect(find.text('Could not share the results.'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a dismissed share sheet is reported as cancelled (#2460)',
+        (tester) async {
+      _fakeSharePlatform.status = ShareResultStatus.dismissed;
+      await pumpScreen(
+        tester,
+        PracticeResultsScreen(
+          totalQuestions: 5,
+          correctAnswers: 3,
+          onPracticeAgain: () {},
+        ),
+      );
+
+      await tapShare(tester);
+
+      expect(find.text('Export cancelled'), findsOneWidget);
+    });
+
+    testWidgets('an unreportable share outcome is not reported as success (#2460)',
+        (tester) async {
+      _fakeSharePlatform.status = ShareResultStatus.unavailable;
+      await pumpScreen(
+        tester,
+        PracticeResultsScreen(
+          totalQuestions: 5,
+          correctAnswers: 3,
+          onPracticeAgain: () {},
+        ),
+      );
+
+      await tapShare(tester);
+
+      expect(
+        find.text('Shared, but this device cannot confirm the result'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a confirmed share shows no outcome snackbar (#2460)',
+        (tester) async {
+      await pumpScreen(
+        tester,
+        PracticeResultsScreen(
+          totalQuestions: 5,
+          correctAnswers: 3,
+          onPracticeAgain: () {},
+        ),
+      );
+
+      await tapShare(tester);
+
+      expect(find.byType(SnackBar), findsNothing);
     });
 
     testWidgets('long topic name at 2.0x text scale does not overflow (#2461)', (tester) async {

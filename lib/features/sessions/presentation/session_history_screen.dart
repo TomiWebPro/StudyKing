@@ -10,6 +10,7 @@ import 'package:studyking/core/theme/app_theme.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
+import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/core/utils/study_time.dart';
 import 'package:studyking/core/utils/time_utils.dart';
@@ -396,11 +397,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
   /// platform cannot report what happened - neither is a success (#1334).
   void _showShareOutcome(AppLocalizations l10n, ShareOutcome outcome) {
     if (!mounted) return;
-    final message = switch (outcome) {
-      ShareOutcome.shared => null,
-      ShareOutcome.dismissed => l10n.exportCancelled,
-      ShareOutcome.unavailable => l10n.shareResultUnavailable,
-    };
+    final message = ShareHelper.outcomeMessage(l10n, outcome);
     if (message == null) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message)),
