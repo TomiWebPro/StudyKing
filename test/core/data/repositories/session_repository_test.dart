@@ -1386,4 +1386,76 @@ void main() {
       expect(result.data, 1);
     });
   });
+
+  group('SessionRepository.getByStudentAndDate (Hive-backed)', () {
+    late SessionRepository repository;
+
+    setUpAll(() {
+      final adapter = SessionAdapter();
+      if (!Hive.isAdapterRegistered(adapter.typeId)) {
+        Hive.registerAdapter(adapter);
+      }
+    });
+
+    setUp(() async {
+      final dir = await Directory.systemTemp.createTemp('session_repo_student_day_test_');
+      Hive.init(dir.path);
+      repository = SessionRepository();
+      await repository.init();
+    });
+
+    tearDown(() async {
+      await repository.box.close();
+      await Hive.deleteBoxFromDisk(HiveBoxNames.sessionsTyped);
+    });
+
+    test('returns only the given student\'s sessions on that calendar day',
+        () async {
+      await repository.save(
+        'mine',
+        createSession(
+          id: 'mine',
+          studentId: 'stu1',
+          startTime: DateTime(2024, 1, 15, 10, 0),
+        ),
+      );
+      await repository.save(
+        'other-student',
+        createSession(
+          id: 'other-student',
+          studentId: 'stu2',
+          startTime: DateTime(2024, 1, 15, 11, 0),
+        ),
+      );
+      await repository.save(
+        'other-day',
+        createSession(
+          id: 'other-day',
+          studentId: 'stu1',
+          startTime: DateTime(2024, 1, 16, 10, 0),
+        ),
+      );
+
+      final result =
+          await repository.getByStudentAndDate('stu1', DateTime(2024, 1, 15));
+      expect(result.isSuccess, isTrue);
+      expect(result.data!.map((s) => s.id), ['mine']);
+    });
+
+    test('returns empty when the student has no sessions that day', () async {
+      await repository.save(
+        'other-student',
+        createSession(
+          id: 'other-student',
+          studentId: 'stu2',
+          startTime: DateTime(2024, 1, 15, 11, 0),
+        ),
+      );
+
+      final result =
+          await repository.getByStudentAndDate('stu1', DateTime(2024, 1, 15));
+      expect(result.isSuccess, isTrue);
+      expect(result.data, isEmpty);
+    });
+  });
 }

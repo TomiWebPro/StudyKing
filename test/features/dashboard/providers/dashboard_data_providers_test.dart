@@ -205,11 +205,16 @@ class _FakePlanAdherenceRepo extends PlanAdherenceRepository {
 class _FakeSessionRepo extends SessionRepository {
   final List<Session> _sessions;
   final bool _throwOnGetByDate;
+  final bool _returnFailureOnGetByDate;
   bool used = false;
 
-  _FakeSessionRepo({List<Session> sessions = const [], bool throwOnGetByDate = false})
-      : _sessions = sessions,
-        _throwOnGetByDate = throwOnGetByDate;
+  _FakeSessionRepo({
+    List<Session> sessions = const [],
+    bool throwOnGetByDate = false,
+    bool returnFailureOnGetByDate = false,
+  })  : _sessions = sessions,
+        _throwOnGetByDate = throwOnGetByDate,
+        _returnFailureOnGetByDate = returnFailureOnGetByDate;
 
   @override
   Future<Result<List<Session>>> getByDate(String studentId, DateTime date) async {
@@ -225,6 +230,9 @@ class _FakeSessionRepo extends SessionRepository {
   Future<Result<List<Session>>> getByStudentAndDate(
       String studentId, DateTime date) async {
     if (_throwOnGetByDate) throw Exception('getByStudentAndDate error');
+    if (_returnFailureOnGetByDate) {
+      return Result.failure('getByStudentAndDate failure');
+    }
     final start = DateTime(date.year, date.month, date.day);
     final end = DateTime(start.year, start.month, start.day + 1);
     return Result.success(_sessions
@@ -605,6 +613,16 @@ void main() {
   group('dashboardFocusStatsProvider', () {
     test('returns null when no sessions today', () async {
       final sessionRepo = _FakeSessionRepo(sessions: []);
+      final container = _createContainer(sessionRepo: sessionRepo);
+      addTearDown(container.dispose);
+
+      final result = await container.read(dashboardFocusStatsProvider('s1').future);
+      expect(result, isNull);
+    });
+
+    test('returns null when the session read fails', () async {
+      final sessionRepo =
+          _FakeSessionRepo(returnFailureOnGetByDate: true);
       final container = _createContainer(sessionRepo: sessionRepo);
       addTearDown(container.dispose);
 

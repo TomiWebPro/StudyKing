@@ -388,6 +388,51 @@ void main() {
       expect(result['recommendation'], contains('No adherence data'));
     });
 
+    test('a legacy zero-planned record is not scored as a day', () async {
+      final day = DateTime.now().subtract(const Duration(days: 1)).dateOnly;
+      repo = FakePlanAdherenceRepository([
+        // Off-plan row: filtered before aggregation.
+        PlanAdherenceModel(
+          id: 'off-1',
+          studentId: 'student-1',
+          date: day,
+          plannedQuestions: 0,
+          actualQuestions: 3,
+          plannedMinutes: 0,
+          actualMinutes: 5,
+          adherenceScore: 0.0,
+          isOffPlan: true,
+        ),
+        // Legacy row written before isOffPlan existed: no planned workload,
+        // so it has no adherence to report even though it is not flagged.
+        PlanAdherenceModel(
+          id: 'legacy-1',
+          studentId: 'student-1',
+          date: day.add(const Duration(hours: 1)),
+          plannedQuestions: 0,
+          actualQuestions: 1,
+          plannedMinutes: 0,
+          actualMinutes: 2,
+          adherenceScore: 1.0,
+        ),
+      ]);
+      orchestrator = FakePlanAdherenceOrchestrator(repo);
+
+      final tool = GetAdherenceTrendsTool(
+        orchestrator: orchestrator,
+        studentIdService: studentIdService,
+      );
+
+      final result = await tool.execute({});
+
+      expect(result['averageAdherence'], equals(0.0));
+      expect(result['trend'], equals('insufficient_data'));
+      expect(result['totalDays'], equals(0));
+      expect(result['missedDays'], equals(0));
+      expect(result['perDayBreakdown'], equals([]));
+      expect(result['recommendation'], contains('No adherence data'));
+    });
+
     test('parses a stringified days argument without throwing',
         () async {
       final recent = _recordAt(
