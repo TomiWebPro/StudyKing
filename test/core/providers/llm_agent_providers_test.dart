@@ -204,7 +204,6 @@ class _FakeSettingsRepository extends SettingsRepository {
   final bool failUpdates;
   SettingsBox persisted = SettingsBox();
   final List<SettingsUpdate> updates = [];
-  final List<LlmProvider> savedProviders = [];
 
   @override
   Future<Result<SettingsBox>> getSettings() async => Result.success(persisted);
@@ -218,14 +217,6 @@ class _FakeSettingsRepository extends SettingsRepository {
       selectedModel: update.selectedModel,
       llmProviderName: update.llmProviderName,
     );
-    return Result.success(null);
-  }
-
-  @override
-  Future<Result<void>> saveProvider(LlmProvider provider) async {
-    savedProviders.add(provider);
-    if (failUpdates) return Result.failure('settings storage unavailable');
-    persisted = persisted.copyWith(llmProviderName: provider.name);
     return Result.success(null);
   }
 }
@@ -897,7 +888,7 @@ void main() {
       expect(update.llmProviderName, 'openAI');
       expect(update.apiBaseUrl, ApiConfig.openAIDefaultUrl);
       expect(update.selectedModel, 'gpt-4o');
-      expect(settingsRepo.savedProviders, [LlmProvider.openAI]);
+      expect(settingsRepo.persisted.llmProviderName, 'openAI');
       expect(secure.savedKey, 'sk-new-openai-key');
 
       // Restart simulation: a fresh container reads the persisted settings

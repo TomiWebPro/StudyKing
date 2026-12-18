@@ -359,7 +359,6 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
                     selectedModel: effectiveModel,
                     llmProviderName: provider.name,
                   ),
-                  llmProvider: provider,
                 );
         if (settingsResult.isFailure) {
           return Result.failure(
