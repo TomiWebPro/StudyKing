@@ -750,7 +750,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         // counts and the summary stats so they are not stale on return
         // (#622).
         _loadDueCounts();
-        _loadStats();
+        await _loadStats();
       }
     } catch (e) {
       _logger.w('Failed to start weak-areas practice', e);
@@ -793,7 +793,7 @@ class _FocusTimerScreenState extends ConsumerState<FocusTimerScreen> with Widget
         // counts and the summary stats so they are not stale on return
         // (#622).
         _loadDueCounts();
-        _loadStats();
+        await _loadStats();
       }
     } catch (e) {
       _logger.w('Failed to start spaced repetition session', e);
