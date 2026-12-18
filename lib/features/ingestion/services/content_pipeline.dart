@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/topic_title_matcher.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/models/question_model.dart';
@@ -683,55 +684,38 @@ class ContentPipeline {
         onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageClassifyingTopic);
         updated = _updateStatus(updated, ProcessingStatus.classifying);
 
-        String matchedTopicId;
-        String matchedTopicConfidence;
-        if (chunks.length > 1) {
-          final classificationResult = await _chunkedProcessor.classifyChunks(
-            chunks: chunks,
-            possibleTopics: possibleTopics,
-            modelId: classificationModelId,
-            subjectId: subjectId,
-          );
-          studyChunks = classificationResult.studyChunks ?? chunks;
-          matchedTopicId = await _resolveClassifiedTopic(
-            classificationResult.topicId,
-            possibleTopics,
-            subjectId,
-          );
-          matchedTopicConfidence = classificationResult.confidence.toStringAsFixed(2);
-          _logger.d('Chunked classification: topic="${classificationResult.topicId}" confidence=${classificationResult.confidence.toStringAsFixed(2)}');
-        } else {
-          final decision = await _jev?.classify(
-            textToClassify, possibleTopics, feature: _feature,
-          );
-          if (runToken.isCancelled) return await _cancelledRunResult(updated);
-          final match = decision?.data;
-          if (match != null) {
-            matchedTopicId = await _resolveClassifiedTopic(
-              match.title, possibleTopics, subjectId,
-            );
-            matchedTopicConfidence = match.confidence.toStringAsFixed(2);
-          } else {
-            matchedTopicId = await _classifyTopic(
-              textToClassify,
-              possibleTopics,
-              classificationModelId,
-              subjectId,
-            );
-            matchedTopicConfidence = '';
-          }
-        }
-
+        // One classification path for every source size: the processor
+        // canonicalizes each classifier answer before voting and reports one
+        // confidence meaning plus the classifier provenance, so the stored
+        // topicConfidence is comparable whether Jev, the LLM or both answered
+        // (#3304).
+        final classificationResult = await _chunkedProcessor.classifyChunks(
+          chunks: chunks,
+          possibleTopics: possibleTopics,
+          modelId: classificationModelId,
+          subjectId: subjectId,
+        );
+        if (runToken.isCancelled) return await _cancelledRunResult(updated);
+        studyChunks = classificationResult.studyChunks ?? chunks;
+        final matchedTopicId = await _resolveClassifiedTopic(
+          classificationResult.topicId,
+          possibleTopics,
+          subjectId,
+        );
         if (matchedTopicId.isNotEmpty) {
           updated = updated.copyWith(
             topicId: matchedTopicId,
-            topicConfidence: matchedTopicConfidence,
+            topicConfidence: classificationResult.confidence.toStringAsFixed(2),
+            topicClassifier: classificationResult.classifier,
           );
           final topicSave = await _saveSource(updated);
           if (topicSave.isFailure) {
             return Result.failure(topicSave.error);
           }
         }
+        _logger.d(
+          'Classification: topic="${classificationResult.topicId}" confidence=${classificationResult.confidence.toStringAsFixed(2)} classifier=${classificationResult.classifier}',
+        );
         _logger.d('Stage 2 complete: topic classified');
       } else if (subjectId.isNotEmpty &&
           (type == SourceType.syllabus || syllabusMode)) {
@@ -1475,41 +1459,7 @@ class ContentPipeline {
     return Result.failure(message);
   }
 
-  /// Picks the topic title an LLM/classification answer refers to (#682).
-  ///
-  /// An exact normalized match always wins, regardless of list order.
-  /// Otherwise containment in either direction is accepted and the
-  /// longest (most specific) candidate wins; ties break on the
-  /// normalized title so the result never depends on insertion order.
-  String? _bestMatchingTitle(String needle, Iterable<String> candidates) {
-    final normalizedNeedle = needle.normalized;
-    if (normalizedNeedle.isEmpty) return null;
-
-    String? bestContainment;
-    var bestContainmentLength = -1;
-    for (final candidate in candidates) {
-      final normalizedCandidate = candidate.normalized;
-      if (normalizedCandidate.isEmpty) continue;
-      if (normalizedCandidate == normalizedNeedle) return candidate;
-      if (normalizedCandidate.contains(normalizedNeedle) ||
-          normalizedNeedle.contains(normalizedCandidate)) {
-        final length = normalizedCandidate.length;
-        if (length > bestContainmentLength ||
-            (length == bestContainmentLength &&
-                bestContainment != null &&
-                normalizedCandidate.compareTo(
-                      bestContainment.normalized,
-                    ) <
-                    0)) {
-          bestContainment = candidate;
-          bestContainmentLength = length;
-        }
-      }
-    }
-    return bestContainment;
-  }
-
-  /// Repository counterpart of [_bestMatchingTitle] (#682): an exact
+  /// Repository counterpart of [canonicalTopicTitle] (#682): an exact
   /// normalized title match always wins; otherwise the longest stored
   /// title containing [topicTitle] wins (ties break on title, then id),
   /// so the result never depends on Hive insertion order.
@@ -1618,7 +1568,7 @@ class ContentPipeline {
     if (classifiedTopicName.isEmpty) return '';
 
     final topicTitle =
-        _bestMatchingTitle(classifiedTopicName, possibleTopics);
+        canonicalTopicTitle(classifiedTopicName, possibleTopics);
     if (topicTitle == null) return '';
 
     return _findOrCreateTopicId(
@@ -1735,42 +1685,6 @@ class ContentPipeline {
       );
     }
     return questionIds;
-  }
-
-  Future<String> _classifyTopic(
-    String content,
-    List<String> possibleTopics,
-    String classificationModelId,
-    String subjectId,
-  ) async {
-    if (possibleTopics.isEmpty) return '';
-    try {
-      final l10n = lookupAppLocalizations(Locale(_localeName));
-      final prompt = l10n.classifyUserPrompt(possibleTopics.join(', '), content);
-
-      final result = await _llmService.chat(
-        message: prompt,
-        modelId: classificationModelId,
-        systemPrompt: l10n.classifySystemPrompt,
-        feature: _feature,
-        taskType: _feature,
-      );
-      if (result.isFailure) return '';
-      final response = result.data!;
-
-      final cleaned = response.trim();
-      final topicTitle = _bestMatchingTitle(cleaned, possibleTopics);
-      if (topicTitle == null) return '';
-
-      return await _findOrCreateTopicId(
-        topicTitle,
-        subjectId,
-        'Auto-created from syllabus upload',
-      );
-    } catch (e) {
-      _logger.w('Classification failed', e);
-      return '';
-    }
   }
 
   Future<List<String>> _extractTopicsFromSyllabus(

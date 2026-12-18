@@ -274,7 +274,103 @@ void main() {
       expect(llm.calls, ['fallback']);
       expect(result.topicId, 'Biology');
       expect(result.confidence, 2 / 3);
+      // The LLM answered one chunk (for the losing topic), so it attempted a
+      // vote but contributed none to the winner's provenance.
+      expect(result.classifier, 'jev');
+      expect(result.classifierTallies['jev'], (votes: 2, attempted: 2));
+      expect(result.classifierTallies['llm'], (votes: 0, attempted: 1));
       expect(processor.failedChunkCount, 0);
+    });
+
+    test('case and punctuation variants of one topic do not split the tally',
+        () async {
+      // Jev answers the exact candidate title while the LLM answers free text
+      // ("biology."). Without canonicalization these become two rival votes
+      // and the winner is persisted with confidence 0.5 (architect marker:
+      // mixed-classifier-topic-tally, #3304).
+      final llm = FakeLlmService('biology.');
+      final processor = ChunkedContentProcessor(
+        llmService: llm,
+        localeName: 'en',
+        jev: JevDocumentService(
+          key: const ApiCredential('key'),
+          client: MockClient((request) async {
+            final uncertain = jsonDecode(request.body)['state'] == 'mixed';
+            if (uncertain) return http.Response(jsonEncode({'answers': {}}), 200);
+            return http.Response(jsonEncode({
+              'answers': {
+                'topic': {
+                  'type': 'choice', 'choice': 't0', 'confidence': .99,
+                  'probabilities': {'t0': .99, 't1': .005, 'unsure': .005},
+                },
+              },
+            }), 200);
+          }),
+        ),
+      );
+      final result = await processor.classifyChunks(
+        chunks: [
+          SourceChunk(chunkIndex: 0, text: 'Cells'),
+          SourceChunk(chunkIndex: 1, text: 'mixed'),
+        ],
+        possibleTopics: ['Biology', 'Physics'],
+        modelId: 'fallback', subjectId: 'science',
+      );
+      expect(llm.calls, ['fallback']);
+      expect(result.topicId, 'Biology');
+      expect(result.confidence, 1.0);
+      expect(result.classifier, 'jev+llm');
+    });
+
+    test('confidence is the share of attempted chunks agreeing with the '
+        'winner, never a classifier probability', () async {
+      // 5 chunks: Jev votes Biology twice, the LLM votes Biology once and a
+      // different topic once, and one LLM call fails. Confidence is
+      // 3 agreed / 5 attempted - one documented meaning for every path
+      // (architect marker: mixed-classifier-topic-tally, #3304).
+      final processor = ChunkedContentProcessor(
+        llmService: _ContentBasedLlmService({
+          'llm-biology': 'biology',
+          'llm-chemistry': 'Chemistry',
+        }),
+        localeName: 'en',
+        maxRetryAttempts: 0,
+        retryInitialDelay: Duration.zero,
+        jev: JevDocumentService(
+          key: const ApiCredential('key'),
+          client: MockClient((request) async {
+            final text = jsonDecode(request.body)['state'];
+            if (text != 'jev-one' && text != 'jev-two') {
+              return http.Response(jsonEncode({'answers': {}}), 200);
+            }
+            return http.Response(jsonEncode({
+              'answers': {
+                'topic': {
+                  'type': 'choice', 'choice': 't0', 'confidence': .97,
+                  'probabilities': {'t0': .97, 't1': .02, 'unsure': .01},
+                },
+              },
+            }), 200);
+          }),
+        ),
+      );
+      final result = await processor.classifyChunks(
+        chunks: [
+          SourceChunk(chunkIndex: 0, text: 'jev-one'),
+          SourceChunk(chunkIndex: 1, text: 'jev-two'),
+          SourceChunk(chunkIndex: 2, text: 'llm-biology'),
+          SourceChunk(chunkIndex: 3, text: 'llm-chemistry'),
+          SourceChunk(chunkIndex: 4, text: 'llm-fails'),
+        ],
+        possibleTopics: ['Biology', 'Chemistry'],
+        modelId: 'fallback', subjectId: 'science',
+      );
+      expect(result.topicId, 'Biology');
+      expect(result.confidence, closeTo(3 / 5, 1e-9));
+      expect(result.classifier, 'jev+llm');
+      expect(result.classifierTallies['jev'], (votes: 2, attempted: 2));
+      expect(result.classifierTallies['llm'], (votes: 1, attempted: 3));
+      expect(processor.failedChunkCount, 1);
     });
 
     test('aggregates LLM votes into a winning topic', () async {

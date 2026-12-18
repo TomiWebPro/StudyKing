@@ -40,7 +40,9 @@ In **Settings → API Keys → Document preparation with Jev**, enter a separate
 | Identify a chunk containing only boilerplate | 98% | Skip its summary and question calls. Omit it from lesson, slide and flashcard prompts only when the chunk index covers the original text. |
 | Confirm section boundaries in a mentor import | 98% | Use the existing headings and bodies directly. Unstructured input and rejected splits go to the LLM parser. |
 
-For multi-chunk sources, topic selection and screening share one request per chunk. If there are no candidate topics, Jev can still screen the chunks. Uncertain material stays in the LLM input. If every chunk is flagged, all chunks are retained. The source library keeps the original text, chunk indices and page references. The stored document confidence is the winning vote count divided by all chunks.
+Topic selection and screening share one request per chunk. If there are no candidate topics, Jev can still screen the chunks. Uncertain material stays in the LLM input. If every chunk is flagged, all chunks are retained. The source library keeps the original text, chunk indices and page references.
+
+Every classifier answer - Jev's exact candidate title or the LLM's free text - is resolved to one canonical candidate topic before it is counted, so case or punctuation variants ("Biology", "biology.") never split the vote. Votes are tallied per classifier, and the stored confidence has one documented meaning: the winning vote count divided by every chunk attempted, with failures counting against it. The classifier(s) that earned the winning votes are stored alongside it as provenance (`jev`, `llm`, `jev+llm`).
 
 The usage meter records reported Jev tokens under ingestion, including decisions followed by an LLM call. Cost estimates use TypeSafe's standard endpoint input rate and free output. The existing LLMs still write all study materials and extract new syllabus topics.
 

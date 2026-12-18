@@ -6,6 +6,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/topic_title_matcher.dart';
 import 'package:studyking/features/ingestion/data/models/source_chunk.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 
@@ -17,6 +18,11 @@ class ChunkedContentProcessor {
   static final Logger _logger = const Logger('ChunkedContentProcessor');
 
   static const int maxCharsPerChunk = 3000;
+
+  /// Classifier names recorded in [ClassificationResult.classifier] and
+  /// persisted as `Source.topicClassifier`.
+  static const String classifierJev = 'jev';
+  static const String classifierLlm = 'llm';
   static const int _parallelBatchSize = 3;
   static const Duration _delayBetweenBatches = Duration(milliseconds: 500);
 
@@ -329,8 +335,8 @@ class ChunkedContentProcessor {
       return ClassificationResult(topicId: '', confidence: 0);
     }
     final boilerplate = <SourceChunk>{};
-
-    final votes = <String, int>{};
+    final jevTally = _ClassifierTally();
+    final llmTally = _ClassifierTally();
     final l10n = lookupAppLocalizations(Locale(_localeName));
 
     for (var i = 0; i < chunks.length; i += _parallelBatchSize) {
@@ -339,18 +345,31 @@ class ChunkedContentProcessor {
       final batch = chunks.sublist(i, batchEnd);
 
       final results = await Future.wait(
-        batch.map((chunk) => _classifyChunk(
-          chunk: chunk,
-          possibleTopics: possibleTopics,
-          modelId: modelId,
-          boilerplate: boilerplate,
-          l10n: l10n,
-        )),
+        batch.map(
+          (chunk) => _classifyChunk(
+            chunk: chunk,
+            possibleTopics: possibleTopics,
+            modelId: modelId,
+            boilerplate: boilerplate,
+            l10n: l10n,
+          ),
+        ),
       );
 
+      // Every answer is resolved to one canonical candidate title before it
+      // is counted, and it is counted under the classifier that produced it.
+      // Jev returns an exact candidate title while the LLM returns free text,
+      // so raw answers are not comparable: "Biology" and "biology." must not
+      // become two rival votes for the same topic (#3304).
       for (final result in results) {
-        if (result.isNotEmpty) {
-          votes[result] = (votes[result] ?? 0) + 1;
+        if (result == null) continue;
+        final tally = result.fromJev ? jevTally : llmTally;
+        tally.attempted++;
+        final answer = result.answer;
+        if (answer == null) continue;
+        final canonical = canonicalTopicTitle(answer, possibleTopics);
+        if (canonical != null) {
+          tally.votes[canonical] = (tally.votes[canonical] ?? 0) + 1;
         }
       }
 
@@ -361,11 +380,23 @@ class ChunkedContentProcessor {
 
     // Never filter away an entire document. The original source and its
     // chunk indices are retained for citations and reprocessing.
-    final studyChunks = boilerplate.isEmpty || boilerplate.length == chunks.length
+    final studyChunks =
+        boilerplate.isEmpty || boilerplate.length == chunks.length
         ? chunks
         : chunks.where((c) => !boilerplate.contains(c)).toList();
+
+    final votes = <String, int>{};
+    for (final tally in [jevTally, llmTally]) {
+      for (final entry in tally.votes.entries) {
+        votes[entry.key] = (votes[entry.key] ?? 0) + entry.value;
+      }
+    }
     if (votes.isEmpty) {
-      return ClassificationResult(topicId: '', confidence: 0, studyChunks: studyChunks);
+      return ClassificationResult(
+        topicId: '',
+        confidence: 0,
+        studyChunks: studyChunks,
+      );
     }
 
     // Deterministic winner: most votes first, ties break on the topic
@@ -378,19 +409,47 @@ class ChunkedContentProcessor {
       });
 
     final winningTopic = sortedVotes.first.key;
+    final winningVotes = sortedVotes.first.value;
     // Denominator is every chunk attempted, not only successful votes:
     // failed/empty classifications count against confidence, so a run
     // where most chunks failed cannot be persisted as high-confidence (#2337).
-    final confidence = sortedVotes.first.value / chunks.length;
+    // This is the ONE meaning persisted as topicConfidence: the share of
+    // attempted chunks that agreed on the persisted topic - never a
+    // classifier's self-reported probability (#3304).
+    final confidence = winningVotes / chunks.length;
+    final provenance = [
+      if (jevTally.votesFor(winningTopic) > 0) classifierJev,
+      if (llmTally.votesFor(winningTopic) > 0) classifierLlm,
+    ].join('+');
+    _logger.d(
+      'Chunk classification: "$winningTopic" $winningVotes/${chunks.length} '
+      'chunks (jev ${jevTally.votesFor(winningTopic)}/${jevTally.attempted}, '
+      'llm ${llmTally.votesFor(winningTopic)}/${llmTally.attempted})',
+    );
 
     return ClassificationResult(
       topicId: winningTopic,
       studyChunks: studyChunks,
       confidence: confidence,
+      classifier: provenance,
+      classifierTallies: {
+        if (jevTally.attempted > 0)
+          classifierJev: (
+            votes: jevTally.votesFor(winningTopic),
+            attempted: jevTally.attempted,
+          ),
+        if (llmTally.attempted > 0)
+          classifierLlm: (
+            votes: llmTally.votesFor(winningTopic),
+            attempted: llmTally.attempted,
+          ),
+      },
     );
   }
 
-  Future<String> _classifyChunk({
+  /// One chunk's classifier answer plus which classifier produced it, or
+  /// null when cancellation stopped the chunk before any classifier ran.
+  Future<({String? answer, bool fromJev})?> _classifyChunk({
     required SourceChunk chunk,
     required List<String> possibleTopics,
     required String modelId,
@@ -399,15 +458,20 @@ class ChunkedContentProcessor {
   }) async {
     try {
       final decision = await _jev?.inspect(
-        chunk.text, possibleTopics, feature: _feature,
+        chunk.text,
+        possibleTopics,
+        feature: _feature,
       );
-      if (_cancelled) return '';
+      if (_cancelled) return null;
       if (decision?.data?.boilerplate == true) boilerplate.add(chunk);
-      if (possibleTopics.isEmpty) return '';
+      if (possibleTopics.isEmpty) return (answer: null, fromJev: _jev != null);
       final match = decision?.data?.topic;
-      if (match != null) return match.title;
+      if (match != null) return (answer: match.title, fromJev: true);
 
-      final prompt = l10n.classifyUserPrompt(possibleTopics.join(', '), chunk.text);
+      final prompt = l10n.classifyUserPrompt(
+        possibleTopics.join(', '),
+        chunk.text,
+      );
       final result = await _chatWithRetry(
         message: prompt,
         modelId: modelId,
@@ -420,13 +484,13 @@ class ChunkedContentProcessor {
           result.error,
         );
         failedChunkCount++;
-        return '';
+        return (answer: null, fromJev: false);
       }
-      return result.data!.trim();
+      return (answer: result.data!.trim(), fromJev: false);
     } catch (e) {
       _logger.w('Chunk classification failed for chunk ${chunk.chunkIndex}', e);
       failedChunkCount++;
-      return '';
+      return (answer: null, fromJev: false);
     }
   }
 
@@ -712,8 +776,27 @@ class _HeadingCandidate {
 }
 
 class ClassificationResult {
+  /// Canonical title of the winning topic, or '' when nothing was classified.
   final String topicId;
+
+  /// Share (0..1) of all attempted chunks whose canonical answer agreed on
+  /// [topicId]. This is the ONE meaning persisted as `Source.topicConfidence`:
+  /// the winning vote count divided by every chunk attempted (failures
+  /// included, #2337) - never a classifier's self-reported probability and
+  /// never a raw-string vote share (#3304).
   final double confidence;
+
+  /// Classifier(s) that produced [topicId]'s winning votes: [classifierJev],
+  /// [classifierLlm], both joined with '+', or '' when no topic won.
+  /// Persisted as `Source.topicClassifier` so the stored confidence keeps its
+  /// provenance.
+  final String classifier;
+
+  /// Per-classifier vote count for the winner and chunks that classifier
+  /// attempted, e.g. `{'jev': (votes: 2, attempted: 3)}`. Keeps each
+  /// classifier's own denominator visible even though one confidence is
+  /// persisted.
+  final Map<String, ({int votes, int attempted})> classifierTallies;
 
   final List<SourceChunk>? studyChunks;
 
@@ -721,7 +804,18 @@ class ClassificationResult {
     this.studyChunks,
     required this.topicId,
     required this.confidence,
+    this.classifier = '',
+    this.classifierTallies = const {},
   });
+}
+
+/// One classifier's vote tally: the canonical votes it cast and how many
+/// chunks it attempted (its own denominator).
+class _ClassifierTally {
+  final Map<String, int> votes = {};
+  int attempted = 0;
+
+  int votesFor(String topic) => votes[topic] ?? 0;
 }
 
 class ChunkQuestionResult {

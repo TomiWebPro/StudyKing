@@ -1402,7 +1402,15 @@ void main() {
         expect(llm.capturedModelIds, [if (!accept) 'classify', 'summarize']);
         if (accept) {
           expect(result.data!.topicId, 'bio');
-          expect(result.data!.topicConfidence, '0.94');
+          // One documented meaning for every source size: the share of
+          // attempted chunks agreeing on the persisted topic (1 of 1 here),
+          // not Jev's self-reported 0.94 probability (#3304).
+          expect(result.data!.topicConfidence, '1.00');
+          expect(result.data!.topicClassifier, 'jev');
+        } else {
+          expect(result.data!.topicId, isEmpty);
+          expect(result.data!.topicConfidence, isEmpty);
+          expect(result.data!.topicClassifier, isEmpty);
         }
       });
     }
@@ -1433,9 +1441,6 @@ void main() {
             content: '',
             metadata: const PageMetadata(),
           )),
-        ),
-        chunkedProcessor: FakeChunkedContentProcessor(
-          ClassificationResult(topicId: '', confidence: 0),
         ),
         transcriptionModelId: 'transcription-model',
         localeName: 'en',
@@ -2443,9 +2448,6 @@ void main() {
           Result.success(
             ScrapedPage(content: '', metadata: const PageMetadata()),
           ),
-        ),
-        chunkedProcessor: FakeChunkedContentProcessor(
-          ClassificationResult(topicId: '', confidence: 0),
         ),
         transcriptionModelId: 'm',
         localeName: 'en',
