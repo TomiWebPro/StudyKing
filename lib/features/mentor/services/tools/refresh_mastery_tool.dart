@@ -9,10 +9,9 @@ import 'package:studyking/features/mentor/services/tools/prep_tool.dart';
 /// Refresh mastery analysis as an off-period prep task (Vision Next-Term
 /// §4.1, §4.3).
 ///
-/// Identifies weak topics and at-risk questions, producing readiness
-/// scoring and mastery-refresh proposals for the mentor to review. Proposals
-/// are returned, never silently committed — follow-up actions require mentor
-/// confirmation per `agent_must_read.md` §Mentor.
+/// Identifies weak topics and at-risk questions and reports their counts for
+/// the mentor to review. This is a read-only summary: no readiness scores or
+/// proposed actions are produced, and nothing is committed.
 ///
 /// This tool is [PrepCpuClass.light] — it only reads existing data, no LLM
 /// calls — so it proceeds immediately even under CPU pressure.
@@ -43,8 +42,9 @@ class RefreshMasteryTool extends PrepTool {
 
   @override
   String get description =>
-      'Analyze weak topics and at-risk questions, then produce readiness '
-      'scoring and mastery-refresh proposals for the mentor to review.';
+      'Summarize weak topics and at-risk questions for the mentor to review. '
+      'Returns counts only (weakTopicCount, atRiskQuestionCount) - no '
+      'readiness scores or proposed actions are produced.';
 
   @override
   Map<String, dynamic> get parameters => {
@@ -58,11 +58,15 @@ class RefreshMasteryTool extends PrepTool {
         'required': [],
       };
 
+  // No LLM call: the tool only reads mastery data, so it declares a zero
+  // token estimate. The IdleExecutor cap gate is skipped for zero-estimate
+  // tasks (the master switch still applies) - otherwise an exhausted
+  // background cap would defer this free task forever (#2027).
   @override
-  int get estimatedInputTokens => 500;
+  int get estimatedInputTokens => 0;
 
   @override
-  int get estimatedOutputTokens => 500;
+  int get estimatedOutputTokens => 0;
 
   @override
   PrepCpuClass get cpuClass => PrepCpuClass.light;
@@ -102,11 +106,17 @@ class RefreshMasteryTool extends PrepTool {
 
     try {
       final weakResult = await _masteryService.getWeakTopics(studentId);
+      if (weakResult.isFailure) {
+        return _failure(taskId, 'getWeakTopics', weakResult.error);
+      }
       final atRiskResult =
           await _masteryService.getAtRiskQuestions(studentId);
+      if (atRiskResult.isFailure) {
+        return _failure(taskId, 'getAtRiskQuestions', atRiskResult.error);
+      }
 
-      final weakTopics = weakResult.data ?? [];
-      final atRiskQuestions = atRiskResult.data ?? [];
+      final weakTopics = weakResult.data!;
+      final atRiskQuestions = atRiskResult.data!;
 
       if (taskId.isNotEmpty) {
         _taskManager?.completeTask(
@@ -120,12 +130,25 @@ class RefreshMasteryTool extends PrepTool {
         'studentId': studentId,
         'weakTopicCount': weakTopics.length,
         'atRiskQuestionCount': atRiskQuestions.length,
-        'needsReviewTopics': weakTopics.length,
       };
     } catch (e) {
       _logger.w('Mastery refresh failed: $e', e);
       if (taskId.isNotEmpty) _taskManager?.failTask(taskId, e.toString());
       return {'success': false, 'error': e.toString()};
     }
+  }
+
+  /// Reports a failed mastery read as a failure: the parent task is marked
+  /// failed and the tool returns `success: false` with the error, so the
+  /// mentor never reads a masked failure as "nothing to review" (#2404).
+  Map<String, dynamic> _failure(
+    String taskId,
+    String operation,
+    String? error,
+  ) {
+    final message = '$operation failed: ${error ?? 'Unknown error'}';
+    _logger.w('Mastery refresh failed: $message');
+    if (taskId.isNotEmpty) _taskManager?.failTask(taskId, message);
+    return {'success': false, 'error': message};
   }
 }

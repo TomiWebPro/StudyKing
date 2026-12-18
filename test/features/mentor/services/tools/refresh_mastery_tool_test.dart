@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/data/models/mastery_state_model.dart';
 import 'package:studyking/core/data/models/question_mastery_state_model.dart';
+import 'package:studyking/core/services/llm_agent/idle_executor.dart';
 import 'package:studyking/core/services/llm_task_manager.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/prep_budget.dart';
@@ -47,14 +48,14 @@ void main() {
         expect(params['required'], isEmpty);
       });
 
-      test('estimated tokens are small (light prep)', () {
+      test('estimated tokens are zero (no LLM call, #2027)', () {
         final tool = RefreshMasteryTool(
           masteryService: mastery,
           studentIdService: studentIdService,
         );
-        expect(tool.estimatedInputTokens, 500);
-        expect(tool.estimatedOutputTokens, 500);
-        expect(tool.estimatedTotalTokens, 1000);
+        expect(tool.estimatedInputTokens, 0);
+        expect(tool.estimatedOutputTokens, 0);
+        expect(tool.estimatedTotalTokens, 0);
       });
 
       test('cpuClass is light and needsNetwork is false', () {
@@ -104,7 +105,17 @@ void main() {
         expect(result['studentId'], 'student-1');
         expect(result['weakTopicCount'], equals(2));
         expect(result['atRiskQuestionCount'], equals(1));
-        expect(result['needsReviewTopics'], equals(2));
+        // #2059: the payload is exactly what the description advertises -
+        // counts only, with no duplicated needsReviewTopics key.
+        expect(
+          result.keys.toSet(),
+          equals({
+            'success',
+            'studentId',
+            'weakTopicCount',
+            'atRiskQuestionCount',
+          }),
+        );
       });
 
       test('uses explicit studentId when provided', () async {
@@ -142,7 +153,6 @@ void main() {
         expect(result['success'], isTrue);
         expect(result['weakTopicCount'], equals(0));
         expect(result['atRiskQuestionCount'], equals(0));
-        expect(result['needsReviewTopics'], equals(0));
       });
 
       test('returns failure when no student ID is available', () async {
@@ -155,6 +165,47 @@ void main() {
         final result = await tool.execute({});
         expect(result['success'], isFalse);
         expect(result['error'], contains('No student ID'));
+      });
+
+      test('a failed weak-topics read is a failure, not zero counts (#2404)',
+          () async {
+        mastery =
+            FakeMasteryGraphService(weakTopicsFailure: 'mastery box closed');
+        final tm = LlmTaskManager();
+        final tool = RefreshMasteryTool(
+          masteryService: mastery,
+          studentIdService: studentIdService,
+          taskManager: tm,
+        );
+
+        final result = await tool.execute({});
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('mastery box closed'));
+        expect(result.containsKey('weakTopicCount'), isFalse);
+        expect(result.containsKey('atRiskQuestionCount'), isFalse);
+        expect(tm.tasks.single.status, LlmTaskStatus.failed);
+      });
+
+      test('a failed at-risk read is a failure, not zero counts (#2404)',
+          () async {
+        mastery = FakeMasteryGraphService(
+          atRiskFailure: 'question mastery read failed',
+        );
+        final tm = LlmTaskManager();
+        final tool = RefreshMasteryTool(
+          masteryService: mastery,
+          studentIdService: studentIdService,
+          taskManager: tm,
+        );
+
+        final result = await tool.execute({});
+
+        expect(result['success'], isFalse);
+        expect(result['error'], contains('question mastery read failed'));
+        expect(result.containsKey('weakTopicCount'), isFalse);
+        expect(result.containsKey('atRiskQuestionCount'), isFalse);
+        expect(tm.tasks.single.status, LlmTaskStatus.failed);
       });
     });
 
@@ -227,6 +278,54 @@ void main() {
         );
         final result = await tool.execute({});
         expect(result['success'], isTrue);
+      });
+
+      test('a deferred refresh_mastery task runs with the background cap exhausted (#2027)',
+          () async {
+        final meter = LlmUsageMeter();
+        meter.recordUsage(
+          id: 'exhausted-background',
+          feature: 'prep',
+          modelId: 'gpt-4',
+          inputTokens: 50000,
+          outputTokens: 0,
+          taskType: PrepCategory.background.taskTypeKey,
+        );
+        final budget = PrepBudgetService(
+          meter: meter,
+          budget: const PrepBudget(
+            enabled: true,
+            caps: {PrepCategory.background: 50000},
+          ),
+        );
+        final tool = RefreshMasteryTool(
+          masteryService: mastery,
+          studentIdService: studentIdService,
+        );
+        final executor = IdleExecutor(prepBudgetService: budget);
+
+        // Mirrors AgentLoop._deferPrepTool: the tool's own estimate decides
+        // whether the executor's cap gate can defer it.
+        await executor.enqueuePrepTool(
+          'refresh_mastery (preparation)',
+          () => tool.execute({}),
+          requiresHeavy: tool.cpuClass != PrepCpuClass.light,
+          feature: tool.prepCategory.taskTypeKey,
+          taskType: tool.prepCategory.taskTypeKey,
+          estimatedInputTokens: tool.estimatedInputTokens,
+          estimatedOutputTokens: tool.estimatedOutputTokens,
+        );
+
+        // The executor runs the enqueued task asynchronously; let the tool's
+        // mastery reads complete before asserting on the queue entry.
+        await Future<void>.delayed(Duration.zero);
+
+        expect(executor.queue.first.deferredReason, isNull);
+        expect(executor.queue.first.error, isNull);
+        expect(executor.queue.first.isCompleted, isTrue,
+            reason: 'A no-LLM task must not be deferred by an exhausted cap');
+
+        executor.dispose();
       });
     });
   });
