@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:studyking/core/theme/app_theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:studyking/core/widgets/widgets.dart';
+import 'package:studyking/core/widgets/stat_tile.dart';
 
 Widget wrapApp(Widget child) {
   return MaterialApp(
@@ -203,6 +204,23 @@ void main() {
       expect(find.bySemanticsLabel('Accuracy 95%'), findsOneWidget);
       expect(find.bySemanticsLabel('Accuracy'), findsNothing);
       expect(find.bySemanticsLabel('95%'), findsNothing);
+    });
+
+    testWidgets('forwards valueScale to the stat tile', (tester) async {
+      await tester.pumpWidget(
+        wrapApp(
+          const MetricCard(
+            icon: Icons.star,
+            value: '12',
+            label: 'Topics',
+            accent: Colors.amber,
+            valueScale: 0.5,
+          ),
+        ),
+      );
+
+      final tile = tester.widget<StatTile>(find.byType(StatTile));
+      expect(tile.valueScale, 0.5);
     });
   });
 }
