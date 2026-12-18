@@ -651,6 +651,76 @@ void main() {
     });
   });
 
+  group('SourceChunkIndex', () {
+    String chunksJson(List<Map<String, dynamic>> chunks) => jsonEncode(chunks);
+
+    test('reuses parsed chunks across several queries', () {
+      final index = SourceChunkIndex([
+        Source(
+          id: 's1',
+          title: 'Chem',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          subjectId: 'chem',
+          chunks: chunksJson([
+            {'chunkIndex': 0, 'text': 'Aldol condensation mechanism'},
+            {'chunkIndex': 1, 'text': 'SN2 backside attack'},
+          ]),
+        ),
+      ]);
+
+      // The same parsed source serves every query instead of being re-read and
+      // re-parsed per query (#2309).
+      expect(index.search('aldol').single.chunkIndex, 0);
+      expect(index.search('sn2').single.chunkIndex, 1);
+      expect(index.search('missing'), isEmpty);
+    });
+
+    test('honours subjectId and limit like searchChunks', () {
+      final index = SourceChunkIndex([
+        Source(
+          id: 's1',
+          title: 'Chem',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          subjectId: 'chem',
+          chunks: chunksJson([
+            {'chunkIndex': 0, 'text': 'aldol condensation one'},
+            {'chunkIndex': 1, 'text': 'aldol condensation two'},
+          ]),
+        ),
+        Source(
+          id: 's2',
+          title: 'Bio',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          subjectId: 'bio',
+          chunks: chunksJson([
+            {'chunkIndex': 0, 'text': 'aldol in biology'},
+          ]),
+        ),
+      ]);
+
+      expect(index.search('aldol', subjectId: 'bio').single.sourceId, 's2');
+      expect(index.search('aldol', limit: 1).length, 1);
+    });
+
+    test('keeps the extractedText fallback for legacy sources (#827)', () {
+      final index = SourceChunkIndex([
+        Source(
+          id: 's1',
+          title: 'Pasted Notes',
+          type: SourceType.pdf,
+          studentId: 'stu1',
+          chunks: '',
+          extractedText: 'The aldol condensation forms a carbon-carbon bond.',
+        ),
+      ]);
+
+      expect(index.search('aldol').single.excerpt, contains('aldol condensation'));
+    });
+  });
+
   group('SourceRepository.create result propagation', () {
     test('create returns success when the underlying save succeeds', () async {
       final repo = InMemorySourceRepository();
