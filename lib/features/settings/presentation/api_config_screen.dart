@@ -1,3 +1,4 @@
+import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -301,7 +302,8 @@ class _ApiConfigScreenState extends ConsumerState<ApiConfigScreen> {
       }
 
       if (jevApiKey != _initialJevApiKey) {
-        final saved = await secureService.saveJevApiKey(jevApiKey);
+        final saved = await secureService.saveForService(
+            JevClassifierDescriptor.credentialService, jevApiKey);
         if (saved.isFailure) {
           _logger.w('Failed to save Jev API key');
           showSaveError();

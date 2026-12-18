@@ -11,6 +11,17 @@ class TokenPricingConfig {
     );
   }
 
+  /// Model→pricing lookup. The usage meter prices a record by its model id
+  /// through this table instead of branching on any classifier's model id,
+  /// so a new model is one entry here and no change in `LlmUsageMeter`.
+  static final Map<String, TokenPricingConfig Function(DateTime)>
+      _modelPricing = {jevModel: jevPricing};
+
+  /// Pricing for [modelId] at [timestamp], or null when the model has no
+  /// entry here (callers fall back to their own default pricing).
+  static TokenPricingConfig? pricingFor(String modelId, DateTime timestamp) =>
+      _modelPricing[modelId]?.call(timestamp);
+
   final double cachedInputCostPerToken;
   final double inputCostPerToken;
   final double outputCostPerToken;

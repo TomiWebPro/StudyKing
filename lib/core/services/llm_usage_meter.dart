@@ -233,9 +233,9 @@ class LlmUsageMeter extends ChangeNotifier with InitGate {
     DateTime? timestamp,
   }) {
     final recordedAt = timestamp ?? DateTime.now();
-    final pricing = modelId == TokenPricingConfig.jevModel
-        ? TokenPricingConfig.jevPricing(recordedAt)
-        : UsageRecord.pricingConfig;
+    final pricing =
+        TokenPricingConfig.pricingFor(modelId, recordedAt) ??
+        UsageRecord.pricingConfig;
     final cost = pricing.calculateTotalCost(inputTokens, outputTokens, 0);
     final record = LlmUsageRecord(
       id: id,

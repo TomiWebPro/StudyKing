@@ -4,7 +4,6 @@ import 'package:studyking/core/errors/result.dart';
 
 class SecureApiKeyService {
   static const _primary = 'sk_api_key';
-  static const _jev = 'sk_jev_api_key';
   static const _backup = 'sk_backup_api_key';
   static const _prefix = 'sk_provider_';
   static final _session = <String, String>{};
@@ -43,17 +42,15 @@ class SecureApiKeyService {
     context: 'getBackupApiKey',
   );
 
-  Future<Result<void>> saveJevApiKey(String key) =>
-      Result.capture(() => _write(_jev, key), context: 'saveJevApiKey');
-  Future<Result<String>> getJevApiKey() => Result.capture(
-    () async => await _read(_jev) ?? '',
-    context: 'getJevApiKey',
-  );
-
   Future<Result<void>> saveForService(String service, String key) =>
       Result.capture(() async {
-        if (service != 'default') await _write('$_prefix$service', key);
-        await _write(_primary, key);
+        // Each service owns its own slot: saving a per-service credential
+        // (e.g. Jev) must never overwrite the active primary key.
+        if (service == 'default') {
+          await _write(_primary, key);
+        } else {
+          await _write('$_prefix$service', key);
+        }
       }, context: 'saveForService');
 
   Future<Result<String?>> getForService(String service) => Result.capture(
@@ -66,7 +63,6 @@ class SecureApiKeyService {
   Future<Result<void>> clearAll() => Result.capture(() async {
     await _write(_primary, '');
     await _write(_backup, '');
-    await _write(_jev, '');
     final names = kIsWeb ? _session.keys : (await _storage.readAll()).keys;
     for (final name in names.where((n) => n.startsWith(_prefix)).toList()) {
       await _write(name, '');

@@ -18,6 +18,7 @@ import 'core/providers/app_providers.dart';
 import 'core/services/llm/llm_chat_service.dart' show LlmProvider;
 import 'core/providers/llm_providers.dart';
 import 'core/providers/ai_config_provider.dart';
+import 'core/services/jev_document_service.dart';
 import 'core/services/secure_api_key_service.dart';
 import 'core/constants/app_constants.dart';
 import 'core/utils/responsive.dart';
@@ -424,7 +425,8 @@ Future<Result<void>> _runAppInitialization({
           '${secureBackupKeyResult.error}',
         );
       }
-      final jevKey = await secureApiKeyService.getJevApiKey();
+      final jevKey = await secureApiKeyService
+          .getForService(JevClassifierDescriptor.credentialService);
       if (jevKey.isFailure) {
         _mainLogger.w('Could not load Jev key. Using LLM topic classification.');
       }

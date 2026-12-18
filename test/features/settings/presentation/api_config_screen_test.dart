@@ -106,8 +106,8 @@ class FakeSecureApiKeyService extends SecureApiKeyService {
   String? savedJevKey;
 
   @override
-  Future<Result<void>> saveJevApiKey(String key) async {
-    savedJevKey = key;
+  Future<Result<void>> saveForService(String service, String key) async {
+    if (service == 'jev') savedJevKey = key;
     return Result.success(null);
   }
 

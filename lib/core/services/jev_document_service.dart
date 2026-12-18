@@ -13,11 +13,49 @@ typedef TopicMatch = ({String title, double confidence});
 
 typedef ChunkDecision = ({TopicMatch? topic, bool boilerplate});
 
+/// The one descriptor of the Jev document-preparation classifier: endpoint,
+/// model, credential service id, timeout, decision thresholds and pricing.
+///
+/// Everything that identifies or tunes the classifier lives here, so rotating
+/// its endpoint or model is a one-line change, its key goes through the
+/// generic per-service credential API, and its price comes from the shared
+/// model→pricing table instead of a model-id branch in the usage meter
+/// (#3304).
+class JevClassifierDescriptor {
+  JevClassifierDescriptor({
+    this.service = credentialService,
+    Uri? endpoint,
+    this.model = TokenPricingConfig.jevModel,
+    this.timeout = const Duration(seconds: 5),
+    this.topicThreshold = 0.90,
+    this.materialThreshold = 0.98,
+    this.structureThreshold = 0.98,
+  }) : endpoint = endpoint ?? Uri.https('api.typesafe.ai', '/v1/systemone');
+
+  /// Service id for the generic per-service credential API
+  /// ([SecureApiKeyService.saveForService] / [SecureApiKeyService.getForService]).
+  static const String credentialService = 'jev';
+
+  final String service;
+  final Uri endpoint;
+  final String model;
+  final Duration timeout;
+
+  /// Minimum model confidence AND best-option probability for each decision.
+  final double topicThreshold;
+  final double materialThreshold;
+  final double structureThreshold;
+
+  /// Pricing for [model] from the shared model→pricing table, so the usage
+  /// meter never branches on this classifier's model id.
+  TokenPricingConfig pricing(DateTime timestamp) =>
+      TokenPricingConfig.pricingFor(model, timestamp) ??
+      const TokenPricingConfig();
+}
+
 /// All decisions include an explicit escape to the existing LLM path.
 class JevDocumentService {
   static final _logger = const Logger('JevDocumentService');
-  static final _endpoint = Uri.https('api.typesafe.ai', '/v1/systemone');
-  static const _model = TokenPricingConfig.jevModel;
   static const _unsure =
       'I am not sure. Defer to the LLM if the task is '
       'hard, ambiguous, incomplete, or requires reasoning. Never guess.';
@@ -41,17 +79,17 @@ class JevDocumentService {
   final ApiCredential _key;
   final http.Client _client;
   final LlmUsageMeter? _meter;
-  final Duration _timeout;
+  final JevClassifierDescriptor _descriptor;
 
   JevDocumentService({
     required ApiCredential key,
     required http.Client client,
     LlmUsageMeter? meter,
-    Duration timeout = const Duration(seconds: 5),
+    JevClassifierDescriptor? descriptor,
   }) : _key = key,
        _client = client,
        _meter = meter,
-       _timeout = timeout;
+       _descriptor = descriptor ?? JevClassifierDescriptor();
 
   Future<Result<TopicMatch?>> classify(
     String text,
@@ -99,8 +137,8 @@ class JevDocumentService {
         ),
     });
     return result.map((answers) {
-      final topic = _choice(answers['topic'], candidates, .90);
-      final material = _choice(answers['material'], _material, .98);
+      final topic = _choice(answers['topic'], candidates, _descriptor.topicThreshold);
+      final material = _choice(answers['material'], _material, _descriptor.materialThreshold);
       final title = titles[topic?.key];
       return (
         topic: title == null
@@ -123,7 +161,7 @@ class JevDocumentService {
     });
     return result.map(
       (answers) =>
-          _choice(answers['structure'], _structure, .98)?.key == 'ready',
+          _choice(answers['structure'], _structure, _descriptor.structureThreshold)?.key == 'ready',
     );
   }
 
@@ -167,7 +205,7 @@ class JevDocumentService {
     final abort = Completer<void>();
     try {
       final request =
-          http.AbortableRequest('POST', _endpoint, abortTrigger: abort.future)
+          http.AbortableRequest('POST', _descriptor.endpoint, abortTrigger: abort.future)
             ..followRedirects = false
             ..headers.addAll({
               'Authorization': 'Bearer ${_key.reveal()}',
@@ -175,7 +213,7 @@ class JevDocumentService {
             })
             ..bodyBytes = utf8.encode(
               jsonEncode({
-                'model': _model,
+                'model': _descriptor.model,
                 'state': state,
                 'questions': questions,
               }),
@@ -183,7 +221,7 @@ class JevDocumentService {
       final response = await _client
           .send(request)
           .then(http.Response.fromStream)
-          .timeout(_timeout);
+          .timeout(_descriptor.timeout);
       if (response.statusCode != 200) {
         _logger.w('Jev returned HTTP ${response.statusCode}. Using LLM.');
         return Result.failure('Jev request failed');
@@ -195,7 +233,7 @@ class JevDocumentService {
         if (input >= 0 && output >= 0) {
           _meter?.recordUsage(
             id: IdGenerator.generate('jev'),
-            modelId: _model,
+            modelId: _descriptor.model,
             feature: feature,
             taskType: feature,
             inputTokens: input,

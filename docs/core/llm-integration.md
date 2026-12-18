@@ -44,6 +44,8 @@ Topic selection and screening share one request per chunk. If there are no candi
 
 Every classifier answer - Jev's exact candidate title or the LLM's free text - is resolved to one canonical candidate topic before it is counted, so case or punctuation variants ("Biology", "biology.") never split the vote. Votes are tallied per classifier, and the stored confidence has one documented meaning: the winning vote count divided by every chunk attempted, with failures counting against it. The classifier(s) that earned the winning votes are stored alongside it as provenance (`jev`, `llm`, `jev+llm`).
 
+The Jev classifier is described in one place (`JevClassifierDescriptor`: endpoint, model, credential service id, timeout, thresholds and pricing). Its key uses the same generic per-service credential API as other services, and the usage meter prices any model through a model→pricing lookup instead of a classifier-specific branch.
+
 The usage meter records reported Jev tokens under ingestion, including decisions followed by an LLM call. Cost estimates use TypeSafe's standard endpoint input rate and free output. The existing LLMs still write all study materials and extract new syllabus topics.
 
 ## Core Services

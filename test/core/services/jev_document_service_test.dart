@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:studyking/core/constants/token_pricing_config.dart';
 import 'package:studyking/core/services/llm_usage_meter.dart';
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'package:studyking/core/services/jev_document_service.dart';
@@ -102,11 +103,30 @@ void main() {
     final classifier = JevDocumentService(
       key: const ApiCredential('key'),
       client: MockClient((_) => Completer<http.Response>().future),
-      timeout: const Duration(milliseconds: 5),
+      descriptor: JevClassifierDescriptor(
+        timeout: const Duration(milliseconds: 5),
+      ),
     );
     final result = await classifier.classify('text', topics, feature: feature);
     expect(result.isFailure, isTrue);
     expect(result.data, isNull);
+  });
+
+  test('descriptor is the one source of endpoint, model and pricing', () {
+    final descriptor = JevClassifierDescriptor();
+    expect(descriptor.endpoint.toString(), 'https://api.typesafe.ai/v1/systemone');
+    expect(descriptor.service, JevClassifierDescriptor.credentialService);
+    expect(descriptor.model, TokenPricingConfig.jevModel);
+    expect(
+      descriptor.pricing(DateTime.utc(2026)).inputCostPerToken,
+      closeTo(0.021 / 1000000, 1e-12),
+    );
+    // The usage meter resolves the same price through the shared
+    // model->pricing lookup, with no classifier-specific branch.
+    expect(
+      TokenPricingConfig.pricingFor(descriptor.model, DateTime.utc(2026)),
+      isNotNull,
+    );
   });
 
   test('no key or too many options sends no data', () async {
