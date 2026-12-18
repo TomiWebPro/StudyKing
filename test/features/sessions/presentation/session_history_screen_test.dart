@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show MethodChannel;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 import 'package:studyking/core/data/models/session_model.dart';
@@ -17,8 +18,16 @@ import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/utils/pdf_fonts.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
+import 'package:studyking/core/providers/study_progress_provider.dart'
+    show studyProgressTrackerProvider;
 import 'package:studyking/features/dashboard/data/models/badge_model.dart';
+import 'package:studyking/features/practice/providers/practice_providers.dart'
+    show attemptRepositoryProvider, masteryGraphServiceProvider;
 import 'package:studyking/features/questions/data/repositories/question_repository.dart';
+import 'package:studyking/features/questions/providers/question_providers.dart'
+    show questionRepositoryProvider;
+import 'package:studyking/features/sessions/providers/session_providers.dart'
+    show sessionRepositoryProvider;
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
 import 'package:studyking/features/sessions/presentation/session_history_screen.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
@@ -1661,20 +1670,30 @@ void main() {
       expect(find.text('Export failed: Something went wrong'), findsNothing);
     });
 
-    // #833 regression: the comprehensive export must wire the session
-    // repository (and mastery service) into the tracker like the
-    // Dashboard does, or session time and counts silently disappear.
-    testWidgets('comprehensive export includes session time and counts (#833)', (tester) async {
+    // #833 regression: the comprehensive export must produce the same stats
+    // as the shared tracker provider the Dashboard and mentor read. Comparing
+    // against the provider (not hardcoded numbers) means a dependency added
+    // to one copy but forgotten in the other fails this test (#833, #1743).
+    testWidgets('comprehensive export stats equal the shared tracker provider (#833)',
+        (tester) async {
       final now = DateTime.now();
-      final repo = _FakeSessionRepository(seed: [
+      final sessionRepo = _FakeSessionRepository(seed: [
         Session(
           id: 's1', studentId: 'u1', subjectId: 'math',
           startTime: now, actualDurationMs: 1800000, // 30 minutes
           type: SessionType.tutoring,
         ),
       ]);
+      final attemptRepo = _FakeAttemptRepository();
+      final questionRepo = _FakeQuestionRepository();
+      final masteryService = _FakeMasteryGraphService();
 
-      await tester.pumpWidget(_buildTestApp(repo));
+      await tester.pumpWidget(_buildTestApp(
+        sessionRepo,
+        attemptRepository: attemptRepo,
+        questionRepository: questionRepo,
+        masteryGraphService: masteryService,
+      ));
       await tester.pumpAndSettle();
 
       _fakeSharePlatform.sharedFileContents.clear();
@@ -1687,12 +1706,29 @@ void main() {
           jsonDecode(_fakeSharePlatform.sharedFileContents.last) as Map<String, dynamic>;
       final stats = exported['overallStats'] as Map<String, dynamic>;
 
-      // Same values dashboardStudyProgressTrackerProvider reports for the
-      // same data: 30 minutes of session time, one tutoring session.
-      expect(stats['sessionCount'], 1);
-      expect(stats['tutorSessionCount'], 1);
-      expect(stats['focusSessionCount'], 0);
-      expect((stats['totalStudyTimeHours'] as num).toDouble(), 0.5);
+      // The shared tracker over the same repositories is the source of truth
+      // for what the export must report.
+      final container = ProviderContainer(overrides: [
+        attemptRepositoryProvider.overrideWithValue(attemptRepo),
+        sessionRepositoryProvider.overrideWithValue(sessionRepo),
+        questionRepositoryProvider.overrideWithValue(questionRepo),
+        masteryGraphServiceProvider.overrideWithValue(masteryService),
+      ]);
+      addTearDown(container.dispose);
+      final expected =
+          (await container.read(studyProgressTrackerProvider).getOverallStats('u1'))
+              .data!;
+
+      // Sanity-check the fixture itself: the seeded session must be visible.
+      expect(expected['sessionCount'], 1);
+      expect(expected['tutorSessionCount'], 1);
+      expect((expected['totalStudyTimeHours'] as num).toDouble(), 0.5);
+
+      expect(
+        stats,
+        equals(expected),
+        reason: 'comprehensive export must match the shared tracker provider',
+      );
     });
   });
 
@@ -1905,9 +1941,9 @@ void main() {
         await tester.pumpWidget(_buildTestApp(repo));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.widgetWithText(TextButton, 'Dismiss All Missed'));
+        await tester.tap(find.widgetWithText(TextButton, 'Dismiss session'));
         await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(ElevatedButton, 'Cancel'));
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Dismiss'));
         await tester.pumpAndSettle();
 
         // The save is still in flight: remove the route so the State is

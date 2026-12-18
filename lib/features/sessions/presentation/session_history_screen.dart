@@ -14,7 +14,7 @@ import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/core/services/badge_service.dart';
-import 'package:studyking/core/services/study_progress_tracker.dart';
+import 'package:studyking/core/providers/study_progress_provider.dart';
 import 'package:studyking/core/data/repositories/attempt_repository.dart';
 import 'package:studyking/core/data/repositories/topic_repository.dart';
 import 'package:studyking/core/data/repositories/session_repository.dart';
@@ -328,18 +328,18 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
               return;
             }
             final studentId = studentIdResult.data!;
-            final tracker = StudyProgressTracker(
+            // One shared construction point (#833): the same wiring the
+            // Dashboard and mentor read, so session time and the
+            // session/tutor/focus counts cannot silently disappear from the
+            // comprehensive report.
+            final tracker = createStudyProgressTracker(
               attemptRepo: attemptRepo,
-              // Same wiring as dashboardStudyProgressTrackerProvider (#833):
-              // without the session repository the comprehensive report
-              // silently omits session time and the session/tutor/focus
-              // counts, so the same data exports differently from here and
-              // from the Dashboard.
               sessionRepo: _sessionRepository,
               masteryService: masteryService,
               questionRepo: questionRepo,
               badgeService: widget.badgeService,
               l10n: l10n,
+              debugName: 'SessionHistoryScreen comprehensive export',
             );
             final exportService = ProgressExportService(
               attemptRepo: attemptRepo,
