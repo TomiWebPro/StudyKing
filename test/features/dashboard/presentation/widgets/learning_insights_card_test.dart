@@ -8,11 +8,27 @@ import 'package:studyking/l10n/generated/app_localizations_es.dart';
 final _l10n = AppLocalizationsEn();
 final _l10nEs = AppLocalizationsEs();
 
-Widget _wrap(Map<String, dynamic>? insights, {Locale locale = const Locale('en')}) => MaterialApp(
+Widget _wrap(
+  Map<String, dynamic>? insights, {
+  Locale locale = const Locale('en'),
+  double textScale = 1.0,
+  double width = 800,
+}) =>
+    MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: locale,
-      home: Scaffold(body: LearningInsightsCard(insights: insights)),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: TextScaler.linear(textScale),
+        ),
+        child: child!,
+      ),
+      home: Scaffold(
+        body: Center(
+          child: SizedBox(width: width, child: LearningInsightsCard(insights: insights)),
+        ),
+      ),
     );
 
 void main() {
@@ -82,6 +98,28 @@ void main() {
       expect(find.text('Optimal Session'), findsNothing);
       expect(find.text('40 minutes'), findsNothing);
     });
+
+    for (final scale in [1.5, 2.0]) {
+      testWidgets('does not overflow at ${scale}x text scale with Spanish labels on a narrow surface', (tester) async {
+        await tester.pumpWidget(
+          _wrap(
+            {
+              'hasData': true,
+              'preferredBlockType': 'exercise',
+              'optimalSessionMinutes': 25,
+              'prefersVisual': true,
+              'srEffectiveness': 0.9,
+            },
+            locale: const Locale('es'),
+            textScale: scale,
+            width: 240,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text(_l10nEs.learningStyleInsightsTitle), findsOneWidget);
+      });
+    }
 
     testWidgets('minutes value uses singular plural form for one minute', (tester) async {
       await tester.pumpWidget(_wrap({

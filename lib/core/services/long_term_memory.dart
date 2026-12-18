@@ -107,7 +107,7 @@ class LongTermMemory {
     return _store.getSessionSummary(studentId, sessionId);
   }
 
-  Future<String> generateAndStoreSummary({
+  Future<Result<String>> generateAndStoreSummary({
     required LlmService llmService,
     required String modelId,
     required String studentId,
@@ -122,7 +122,7 @@ class LongTermMemory {
     // via the LLM only to discard it would waste tokens on top of losing data.
     if (!_store.isInitialized) {
       _logger.w('Session summary skipped: AgentMemoryStore not initialized');
-      return '';
+      return Result.failure('AgentMemoryStore not initialized');
     }
     final prompt = _buildSummaryPrompt(
       topicTitle: topicTitle ?? 'General',
@@ -141,16 +141,16 @@ class LongTermMemory {
 
     if (result.isFailure) {
       _logger.w('Failed to generate session summary', result.error);
-      return '';
+      return Result.failure(result.error ?? 'Failed to generate session summary');
     }
 
     final summary = result.data!;
     final storeResult = await storeSessionSummary(studentId, sessionId, summary);
     if (storeResult.isFailure) {
       _logger.w('Failed to persist generated session summary', storeResult.error);
-      return '';
+      return Result.failure(storeResult.error ?? 'Failed to persist session summary');
     }
-    return summary;
+    return Result.success(summary);
   }
 
   String _buildSummaryPrompt({
@@ -276,11 +276,22 @@ class LongTermMemory {
     return buffer.toString();
   }
 
+  /// Clears everything LongTermMemory holds for [studentId]: the agent-memory
+  /// entries (facts, profile, session summaries/index) and the pending action
+  /// items. Both stores are attempted so one failing box cannot leave the
+  /// other half of the student's memory behind; the first failure is returned.
   Future<Result<void>> clearStudentMemory(String studentId) async {
-    final result = await _store.clearStudentMemory(studentId);
-    if (result.isFailure) {
-      _logger.w('Failed to clear student memory for $studentId', result.error);
+    final memoryResult = await _store.clearStudentMemory(studentId);
+    if (memoryResult.isFailure) {
+      _logger.w('Failed to clear student memory for $studentId', memoryResult.error);
     }
-    return result;
+
+    final pendingResult = await _pendingActionRepo.clearAll(studentId);
+    if (pendingResult.isFailure) {
+      _logger.w(
+          'Failed to clear pending actions for $studentId', pendingResult.error);
+    }
+
+    return memoryResult.isFailure ? memoryResult : pendingResult;
   }
 }

@@ -9,8 +9,11 @@ import 'package:share_plus/share_plus.dart';
 
 import '../data/models/question_model.dart';
 import '../../core/errors/result.dart';
+import 'csv_encoding.dart';
 import 'logger.dart';
+import 'share_helper.dart';
 import 'share_origin.dart';
+import 'share_outcome.dart';
 
 /// An encoded question-bank export.
 ///
@@ -101,7 +104,7 @@ class QuestionExportUtils {
     Directory? directory,
   }) {
     return _export(
-      buildCsv(questions),
+      csvBytes(buildCsv(questions)),
       fileName: csvFileName,
       mimeType: csvMimeType,
       questionCount: questions.length,
@@ -114,7 +117,7 @@ class QuestionExportUtils {
     Directory? directory,
   }) {
     return _export(
-      buildJson(questions),
+      Uint8List.fromList(utf8.encode(buildJson(questions))),
       fileName: jsonFileName,
       mimeType: jsonMimeType,
       questionCount: questions.length,
@@ -126,13 +129,12 @@ class QuestionExportUtils {
   /// for an in-memory share; on IO platforms the file is written first and
   /// its path returned alongside the bytes.
   static Future<Result<QuestionExportFile>> _export(
-    String content, {
+    Uint8List bytes, {
     required String fileName,
     required String mimeType,
     required int questionCount,
     Directory? directory,
   }) async {
-    final bytes = Uint8List.fromList(utf8.encode(content));
     if (kIsWeb) {
       _logger.i('Encoded $questionCount questions as $fileName for web share');
       return Result.success(QuestionExportFile(
@@ -144,7 +146,7 @@ class QuestionExportUtils {
     try {
       final dir = directory ?? await getTemporaryDirectory();
       final file = File('${dir.path}/$fileName');
-      await file.writeAsString(content);
+      await file.writeAsBytes(bytes);
       _logger.i(
         'Exported $questionCount questions to $fileName: ${file.path}',
       );
@@ -160,31 +162,26 @@ class QuestionExportUtils {
     }
   }
 
-  /// Shares a previously encoded export.
+  /// Shares a previously encoded export through the app's single share
+  /// entry point ([ShareHelper.shareWithOutcome]).
   ///
   /// Web shares the bytes with `XFile.fromData` (a filesystem path cannot
   /// be read there); IO platforms share the written file, falling back to
   /// the bytes when no file was produced.
-  static Future<Result<void>> shareFile(
+  static Future<Result<ShareOutcome>> shareFile(
     QuestionExportFile export, {
     Rect? sharePositionOrigin,
-  }) async {
-    try {
-      final origin = sharePositionOrigin ?? defaultSharePositionOrigin();
-      final file = export.path != null && !kIsWeb
-          ? XFile(export.path!)
-          : XFile.fromData(
-              export.bytes,
-              name: export.fileName,
-              mimeType: export.mimeType,
-            );
-      await SharePlus.instance.share(
-        ShareParams(files: [file], sharePositionOrigin: origin),
-      );
-      return Result.success(null);
-    } catch (e) {
-      _logger.w('Failed to share ${export.fileName}', e);
-      return Result.failure(e.toString());
-    }
+  }) {
+    final origin = sharePositionOrigin ?? defaultSharePositionOrigin();
+    final file = export.path != null && !kIsWeb
+        ? XFile(export.path!)
+        : XFile.fromData(
+            export.bytes,
+            name: export.fileName,
+            mimeType: export.mimeType,
+          );
+    return ShareHelper.shareWithOutcome(
+      ShareParams(files: [file], sharePositionOrigin: origin),
+    );
   }
 }

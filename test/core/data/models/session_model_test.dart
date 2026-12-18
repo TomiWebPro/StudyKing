@@ -569,8 +569,9 @@ void main() {
         expect(json['subjectId'], 'subject-1');
         expect(json['topicId'], 'topic-1');
         expect(json['type'], 'tutoring');
-        expect(json['startTime'], now.toIso8601String());
-        expect(json['endTime'], now.add(const Duration(hours: 1)).toIso8601String());
+        expect(json['startTime'], now.toUtc().toIso8601String());
+        expect(json['endTime'],
+            now.add(const Duration(hours: 1)).toUtc().toIso8601String());
         expect(json['plannedDurationMinutes'], 60);
         expect(json['actualDurationMs'], 3600000);
         expect(json['questionsAnswered'], 10);
@@ -578,7 +579,7 @@ void main() {
         expect(json['completed'], isTrue);
         expect(json['sourceId'], 'source-1');
         expect(json['tags'], ['important']);
-        expect(json['createdAt'], now.toIso8601String());
+        expect(json['createdAt'], now.toUtc().toIso8601String());
       });
 
       test('serializes with null optionals', () {
@@ -732,13 +733,25 @@ void main() {
         }
       });
 
-      test('throws on malformed startTime', () {
+      test('falls back when startTime is malformed instead of throwing', () {
         final json = {
           'id': 's1',
           'studentId': 's1',
           'startTime': 'not-a-date',
         };
-        expect(() => Session.fromJson(json), throwsA(isA<FormatException>()));
+        final session = Session.fromJson(json);
+        expect(session.startTime.millisecondsSinceEpoch, 0);
+      });
+
+      test('falls back to an empty id when id is missing or mistyped', () {
+        final missing = Session.fromJson({'startTime': now.toIso8601String()});
+        expect(missing.id, '');
+
+        final mistyped = Session.fromJson({
+          'id': 42,
+          'startTime': now.toIso8601String(),
+        });
+        expect(mistyped.id, '');
       });
 
       test('handles null createdAt defaults to now', () {
@@ -994,7 +1007,9 @@ void main() {
         expect(restored.id, original.id);
         expect(restored.studentId, original.studentId);
         expect(restored.type, original.type);
-        expect(restored.startTime, original.startTime);
+        // toJson serializes UTC, so compare instants, not zones.
+        expect(restored.startTime.millisecondsSinceEpoch,
+            original.startTime.millisecondsSinceEpoch);
         expect(restored.questionsAnswered, original.questionsAnswered);
         expect(restored.correctAnswers, original.correctAnswers);
       });

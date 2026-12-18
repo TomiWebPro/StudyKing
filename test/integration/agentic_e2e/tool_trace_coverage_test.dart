@@ -2004,8 +2004,15 @@ void main() {
             as Map<String, dynamic>;
         expect(confirmed['success'], isTrue);
         expect(plannerService.markRestDayCallCount, 1);
-        expect(plannerService.lastMarkRestDayDate,
-            DateTime.parse('2026-02-20T10:00:00Z'));
+        // Issue #731 acceptance: the marked day is the student's local
+        // calendar day, not the raw UTC instant the model emitted. The
+        // 10:00Z instant must first be converted to local time, then
+        // reduced to a day-only date (markRestDay operates on days).
+        final expectedLocalDay = DateTime.parse('2026-02-20T10:00:00Z').toLocal();
+        expect(
+            plannerService.lastMarkRestDayDate,
+            DateTime(expectedLocalDay.year, expectedLocalDay.month,
+                expectedLocalDay.day));
       });
 
       test('invalid date string returns failure without crashing', () async {

@@ -108,6 +108,48 @@ class _FakeLlmService extends LlmService {
   }
 }
 
+/// Hand-written fake [LlmService] whose [chat] always fails, so the summary
+/// failure path is observable by the caller (#1683).
+class _FailingLlmService extends LlmService {
+  int chatCalls = 0;
+
+  _FailingLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    chatCalls++;
+    return Result.failure('llm exploded');
+  }
+}
+
+/// Ready store whose summary write always fails (#1683 persistence path).
+class _FailingStoreAgentMemoryStore extends _ReadyFakeAgentMemoryStore {
+  @override
+  Future<Result<void>> storeSessionSummary(
+    String studentId,
+    String sessionId,
+    String summary,
+  ) async {
+    return Result.failure('disk full');
+  }
+}
+
 /// Mimics Hive `put(key, item)` semantics: storing under an existing id
 /// overwrites the previous value, so id collisions lose items.
 class _HiveLikePendingActionRepository extends PendingActionRepository {
@@ -130,6 +172,12 @@ class _HiveLikePendingActionRepository extends PendingActionRepository {
           .where((a) => a.studentId == studentId && a.status == 'pending')
           .toList(),
     );
+  }
+
+  @override
+  Future<Result<void>> clearAll(String studentId) async {
+    storage.removeWhere((_, action) => action.studentId == studentId);
+    return Result.success(null);
   }
 }
 
@@ -181,6 +229,12 @@ class _FakePendingActionRepository extends PendingActionRepository {
           .toList()
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt)),
     );
+  }
+
+  @override
+  Future<Result<void>> clearAll(String studentId) async {
+    _actions.removeWhere((a) => a.studentId == studentId);
+    return Result.success(null);
   }
 }
 
@@ -382,20 +436,40 @@ void main() {
   });
 
   group('LongTermMemory - clearStudentMemory', () {
-    test('clears all data for a student', () async {
+    test('clears all data for a student, including pending actions', () async {
       await ltm.rememberFact('student1', 'key', 'value');
       await ltm.storeSessionSummary('student1', 's1', 'summary');
       await ltm.storeStudentProfile('student1', {'key': 'val'});
-      await ltm.addActionItem('student1', 'review');
+      await ltm.addActionItem('student1', 'review', topicTitle: 'Stoichiometry');
+      await ltm.addActionItem('student2', 'schedule', topicTitle: 'Algebra');
 
-      await ltm.clearStudentMemory('student1');
+      final result = await ltm.clearStudentMemory('student1');
+      expect(result.isSuccess, isTrue);
 
       expect(ltm.recallFact('student1', 'key').data, isNull);
       expect(ltm.getSessionSummary('student1', 's1'), isNull);
       expect(ltm.getStudentProfile('student1'), isNull);
       final items = await ltm.getPendingActionItems('student1');
       expect(items.isSuccess, isTrue);
-      expect(items.data, hasLength(1));
+      expect(items.data, isEmpty,
+          reason: 'pending actions belong to the cleared memory');
+
+      // Other students' memory is untouched.
+      final other = await ltm.getPendingActionItems('student2');
+      expect(other.data, hasLength(1));
+      expect(other.data!.first.topicTitle, 'Algebra');
+    });
+
+    test('propagates a pending-action clear failure', () async {
+      final failingLtm = LongTermMemory(
+        store: _FakeAgentMemoryStore(),
+        pendingActionRepo: _FailingClearPendingActionRepository(),
+      );
+
+      final result = await failingLtm.clearStudentMemory('student1');
+
+      expect(result.isFailure, isTrue);
+      expect(result.error, 'clear failed');
     });
   });
 
@@ -516,7 +590,7 @@ void main() {
         sessionId: 's1',
         conversationMessages: const [],
       );
-      expect(summary, isEmpty);
+      expect(summary.isFailure, isTrue);
       expect(fakeLlm.chatCalls, 0,
           reason: 'no tokens spent when the store cannot persist');
     });
@@ -535,13 +609,54 @@ void main() {
         sessionId: 's1',
         conversationMessages: const [],
       );
-      expect(summary, 'generated summary');
+      expect(summary.isSuccess, isTrue);
+      expect(summary.data, 'generated summary');
       expect(fakeLlm.chatCalls, 1);
       expect(
         readyLtm.getSessionSummary('student1', 's1'),
         'generated summary',
         reason: 'tutor lesson summary persists once the store is initialized',
       );
+    });
+
+    test('surfaces an LLM failure instead of an empty summary', () async {
+      // #1683: a failed generation must be distinguishable from a legitimately
+      // empty summary, so the caller can react.
+      final failingLlm = _FailingLlmService();
+      final readyLtm = LongTermMemory(
+        store: _ReadyFakeAgentMemoryStore(),
+        pendingActionRepo: _FakePendingActionRepository(),
+      );
+      final summary = await readyLtm.generateAndStoreSummary(
+        llmService: failingLlm,
+        modelId: 'test-model',
+        studentId: 'student1',
+        sessionId: 's1',
+        conversationMessages: const [],
+      );
+      expect(summary.isFailure, isTrue);
+      expect(summary.error, contains('llm exploded'));
+      expect(failingLlm.chatCalls, 1);
+    });
+
+    test('surfaces a persistence failure instead of an empty summary',
+        () async {
+      // #1683: a summary that could not be stored must not look like success.
+      final readyLlm = _FakeLlmService();
+      final failingStore = _FailingStoreAgentMemoryStore();
+      final ltm = LongTermMemory(
+        store: failingStore,
+        pendingActionRepo: _FakePendingActionRepository(),
+      );
+      final summary = await ltm.generateAndStoreSummary(
+        llmService: readyLlm,
+        modelId: 'test-model',
+        studentId: 'student1',
+        sessionId: 's1',
+        conversationMessages: const [],
+      );
+      expect(summary.isFailure, isTrue);
+      expect(summary.error, contains('disk full'));
     });
   });
 
@@ -610,5 +725,15 @@ class _FailingPendingActionRepository extends PendingActionRepository {
   @override
   Future<Result<List<PendingActionModel>>> getPending(String studentId) async {
     return Result.failure('pending fetch failed');
+  }
+}
+
+class _FailingClearPendingActionRepository extends PendingActionRepository {
+  @override
+  Future<Result<void>> init() async => Result.success(null);
+
+  @override
+  Future<Result<void>> clearAll(String studentId) async {
+    return Result.failure('clear failed');
   }
 }
