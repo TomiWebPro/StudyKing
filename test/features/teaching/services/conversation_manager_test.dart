@@ -1654,7 +1654,7 @@ void main() {
         // Retry: only the reply is regenerated.
         llmService.shouldThrowStream = false;
         llmService.streamResponse = 'Great job!';
-        await m.sendMessage('correct', isRetry: true).toList();
+        await m.sendMessage('correct').toList();
 
         expect(studentRows(), equals(1));
         expect(
@@ -1666,6 +1666,33 @@ void main() {
         );
         expect(m.evaluatedExercises, hasLength(1));
         expect(m.exerciseCount, equals(1));
+        // The retry does not re-enter the pending exercise: the failed
+        // attempt already graded this answer and left the tutor in feedback.
+        expect(m.phase, equals(ConversationPhase.feedback));
+      });
+
+      test(
+          'a completed turn clears the retry markers: sending the same '
+          'message again is a new turn (#2251)', () async {
+        final repo = FakeConversationRepo();
+        final m = persistedManager(repo);
+        await m.initialize();
+
+        await m.sendMessage('Hello').toList();
+        await m.sendMessage('Hello').toList();
+
+        expect(
+          repo.savedMessages.where((msg) =>
+              msg.role == MessageRole.student && msg.content == 'Hello'),
+          hasLength(2),
+        );
+        expect(
+          m.messages
+              .where((msg) =>
+                  msg.role == MessageRole.student && msg.content == 'Hello')
+              .length,
+          equals(2),
+        );
       });
     });
 

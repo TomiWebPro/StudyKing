@@ -213,6 +213,11 @@ class ConversationManager {
   }
 
   bool _pendingExerciseQuestionCapture = false;
+
+  /// Pre-stream markers for the last started turn (#2251). Kept while its
+  /// reply stream is failing so a retry of the same message is idempotent;
+  /// cleared once the turn completes.
+  _TurnRecord? _unfinishedTurn;
   String localeName;
   int totalTokensUsed = 0;
 
@@ -378,11 +383,11 @@ class ConversationManager {
 
   /// Sends a student message through a tutor turn.
   ///
-  /// [isRetry] must be true only when re-running a turn whose stream failed:
-  /// that attempt already persisted the student message and graded any
-  /// pending exercise answer, so the retry just regenerates the tutor reply
-  /// instead of duplicating the persisted message and the evaluation (#2251).
-  Stream<String> sendMessage(String content, {bool isRetry = false}) async* {
+  /// Re-sending the same message after a failed reply stream is a retry of
+  /// the same turn: the turn markers below keep the already-persisted student
+  /// message and the already-graded exercise answer from being repeated
+  /// (#2251).
+  Stream<String> sendMessage(String content) async* {
     _stopRequested = false;
     if (phase == ConversationPhase.greeting) {
       _logTransition(phase, ConversationPhase.teaching, 'initial greeting');
@@ -415,125 +420,163 @@ class ConversationManager {
       return;
     }
 
-    // Captured before any evaluation below mutates [phase] (#862): a turn
-    // that STARTED in the exercise phase is an exercise ANSWER, so keyword
-    // detection must not run on its text afterwards.
-    final beganInExercisePhase = phase == ConversationPhase.exercise;
+    // Turn markers for #2251. A retry after a failed reply stream re-sends
+    // the same student message; keying idempotence to the turn itself (not to
+    // a caller-supplied flag) keeps the message persisted and the exercise
+    // answer graded exactly once.
+    final previousTurn = _unfinishedTurn;
+    final turn = previousTurn != null && previousTurn.content == content
+        ? previousTurn
+        : _TurnRecord(content, phaseAtTurnStart: phase);
+    _unfinishedTurn = turn;
     // Phase this turn started from. Restored when a stopped/failed exercise
     // REQUEST never captured its question (#1446), so the tutor does not stay
     // in the exercise phase and grade the next chat message as an answer.
-    final phaseAtTurnStart = phase;
+    final phaseAtTurnStart = turn.phaseAtTurnStart;
 
-    { final memResult = await _memory.addUserMessage(content); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
+    PaceFeedback? paceFeedback;
+    if (turn.preStreamDone) {
+      // The failed attempt already ran the pre-stream half of this turn:
+      // reusing its outcome avoids a duplicate persisted message, a second
+      // evaluation of the same answer, and double phase/counter updates.
+      paceFeedback = turn.paceFeedback;
+    } else {
+      // Captured before any evaluation below mutates [phase] (#862): a turn
+      // that STARTED in the exercise phase is an exercise ANSWER, so keyword
+      // detection must not run on its text afterwards.
+      final beganInExercisePhase = phase == ConversationPhase.exercise;
 
-    // Whether this turn's student message was graded as an exercise answer
-    // (in the exercise phase or via a pending-question re-entry). A confusion
-    // phrase inside an answer must not double-count with its score (#1453).
-    var evaluatedAsAnswer = false;
-
-    if (phase == ConversationPhase.exercise) {
-      evaluatedAsAnswer = true;
-      final result = await _evaluateExerciseResponse(content);
-      await _persistEvaluationResult(result);
-    } else if (phase == ConversationPhase.feedback) {
-      final lower = content.normalized;
-      final isUnderstandingSignal =
-          _getContinueKeywords().any((k) => lower.contains(k));
-      final isConfusionSignal =
-          _getConfusionKeywords().any((k) => lower.contains(k));
-      // While an exercise question is still pending, a further student
-      // answer (not a continue/confusion signal, and not a request for a
-      // new exercise) is another exercise answer: evaluate it against the
-      // pending question instead of treating it as plain chat, so every
-      // answer in the exercise block is recorded for lesson-end mastery/SM-2.
-      // The pending question is cleared only when the student signals
-      // understanding/continuation.
-      if (_lastExerciseQuestion.isNotEmpty &&
-          !isUnderstandingSignal &&
-          !isConfusionSignal &&
-          !_isExerciseRequest(content)) {
-        _logTransition(
-          phase,
-          ConversationPhase.exercise,
-          'pending exercise question re-entry',
-        );
-        phase = ConversationPhase.exercise;
-        evaluatedAsAnswer = true;
-        final result = await _evaluateExerciseResponse(content);
-        await _persistEvaluationResult(result);
-      } else {
-        if (isUnderstandingSignal && !isConfusionSignal) {
-          _lastExerciseQuestion = '';
-        }
-        if (_consecutiveIncorrect >= 2) {
-          // #1452: a fresh adaptive-review block starts here. Resetting on
-          // entry (not only on the branch's exits) keeps the full exchange
-          // budget even when the previous block was left via an exercise
-          // request / posed-exercise override.
-          _adaptiveReviewExchanges = 0;
-          _logTransition(phase, ConversationPhase.adaptiveReview, 'consecutive incorrect >= 2');
-          phase = ConversationPhase.adaptiveReview;
+      if (!turn.messagePersisted) {
+        final memResult = await _memory.addUserMessage(content);
+        if (memResult.isFailure) {
+          _logger.w('Failed to persist message: ${memResult.error}');
         } else {
-          _logTransition(phase, ConversationPhase.teaching, 'student answered correctly');
-          phase = ConversationPhase.teaching;
+          turn.messagePersisted = true;
         }
       }
-    } else if (phase == ConversationPhase.adaptiveReview) {
-      _adaptiveReviewExchanges++;
-      final lower = content.normalized;
-      final isUnderstandingSignal =
-          _getContinueKeywords().any((k) => lower.contains(k));
-      final isConfusionSignal =
-          _getConfusionKeywords().any((k) => lower.contains(k));
-      // #1451: a pending exercise question answered during adaptive review is
-      // graded exactly like in the feedback branch. Leaving [phase] at
-      // adaptiveReview while evaluating also makes the 'correct in adaptive
-      // review' success branch reachable instead of dead code.
-      if (_lastExerciseQuestion.isNotEmpty &&
-          !isUnderstandingSignal &&
-          !isConfusionSignal &&
-          !_isExerciseRequest(content)) {
+
+      // Whether this turn's student message was graded as an exercise answer
+      // (in the exercise phase or via a pending-question re-entry). A confusion
+      // phrase inside an answer must not double-count with its score (#1453).
+      var evaluatedAsAnswer = false;
+
+      if (phase == ConversationPhase.exercise) {
         evaluatedAsAnswer = true;
-        final result = await _evaluateExerciseResponse(content);
-        await _persistEvaluationResult(result);
-      } else {
-        if (isUnderstandingSignal) {
-          _logTransition(phase, ConversationPhase.teaching, 'student indicates understanding');
-          phase = ConversationPhase.teaching;
-          _adaptiveReviewExchanges = 0;
-        } else if (_adaptiveReviewExchanges >= 3) {
-          _logTransition(phase, ConversationPhase.teaching, 'max adaptive review exchanges reached');
-          phase = ConversationPhase.teaching;
-          _adaptiveReviewExchanges = 0;
+        if (!turn.answerGraded) {
+          final result = await _evaluateExerciseResponse(content);
+          await _persistEvaluationResult(result);
+          turn.answerGraded = true;
         }
-        _consecutiveIncorrect = 0;
-        _consecutiveConfusionSignals = 0;
+      } else if (phase == ConversationPhase.feedback) {
+        final lower = content.normalized;
+        final isUnderstandingSignal =
+            _getContinueKeywords().any((k) => lower.contains(k));
+        final isConfusionSignal =
+            _getConfusionKeywords().any((k) => lower.contains(k));
+        // While an exercise question is still pending, a further student
+        // answer (not a continue/confusion signal, and not a request for a
+        // new exercise) is another exercise answer: evaluate it against the
+        // pending question instead of treating it as plain chat, so every
+        // answer in the exercise block is recorded for lesson-end mastery/SM-2.
+        // The pending question is cleared only when the student signals
+        // understanding/continuation.
+        if (_lastExerciseQuestion.isNotEmpty &&
+            !isUnderstandingSignal &&
+            !isConfusionSignal &&
+            !_isExerciseRequest(content)) {
+          _logTransition(
+            phase,
+            ConversationPhase.exercise,
+            'pending exercise question re-entry',
+          );
+          phase = ConversationPhase.exercise;
+          evaluatedAsAnswer = true;
+          if (!turn.answerGraded) {
+            final result = await _evaluateExerciseResponse(content);
+            await _persistEvaluationResult(result);
+            turn.answerGraded = true;
+          }
+        } else {
+          if (isUnderstandingSignal && !isConfusionSignal) {
+            _lastExerciseQuestion = '';
+          }
+          if (_consecutiveIncorrect >= 2) {
+            // #1452: a fresh adaptive-review block starts here. Resetting on
+            // entry (not only on the branch's exits) keeps the full exchange
+            // budget even when the previous block was left via an exercise
+            // request / posed-exercise override.
+            _adaptiveReviewExchanges = 0;
+            _logTransition(phase, ConversationPhase.adaptiveReview, 'consecutive incorrect >= 2');
+            phase = ConversationPhase.adaptiveReview;
+          } else {
+            _logTransition(phase, ConversationPhase.teaching, 'student answered correctly');
+            phase = ConversationPhase.teaching;
+          }
+        }
+      } else if (phase == ConversationPhase.adaptiveReview) {
+        _adaptiveReviewExchanges++;
+        final lower = content.normalized;
+        final isUnderstandingSignal =
+            _getContinueKeywords().any((k) => lower.contains(k));
+        final isConfusionSignal =
+            _getConfusionKeywords().any((k) => lower.contains(k));
+        // #1451: a pending exercise question answered during adaptive review is
+        // graded exactly like in the feedback branch. Leaving [phase] at
+        // adaptiveReview while evaluating also makes the 'correct in adaptive
+        // review' success branch reachable instead of dead code.
+        if (_lastExerciseQuestion.isNotEmpty &&
+            !isUnderstandingSignal &&
+            !isConfusionSignal &&
+            !_isExerciseRequest(content)) {
+          evaluatedAsAnswer = true;
+          if (!turn.answerGraded) {
+            final result = await _evaluateExerciseResponse(content);
+            await _persistEvaluationResult(result);
+            turn.answerGraded = true;
+          }
+        } else {
+          if (isUnderstandingSignal) {
+            _logTransition(phase, ConversationPhase.teaching, 'student indicates understanding');
+            phase = ConversationPhase.teaching;
+            _adaptiveReviewExchanges = 0;
+          } else if (_adaptiveReviewExchanges >= 3) {
+            _logTransition(phase, ConversationPhase.teaching, 'max adaptive review exchanges reached');
+            phase = ConversationPhase.teaching;
+            _adaptiveReviewExchanges = 0;
+          }
+          _consecutiveIncorrect = 0;
+          _consecutiveConfusionSignals = 0;
+        }
       }
+
+      // Detect exercise requests BEFORE building the prompt so that:
+      // (1) the request turn itself streams under the exercise-phase
+      //     prompt, and (2) the capture block below runs with the flag
+      //     already set, storing the generated exercise question (not the
+      //     follow-up teaching reply) in _lastExerciseQuestion.
+      //
+      // Skipped when the turn began in the exercise phase (#862): that turn
+      // was an answer to the pending exercise (already evaluated above), so
+      // a keyword inside the answer text (e.g. "I practiced this before")
+      // must not re-enter the exercise phase or overwrite
+      // [_lastExerciseQuestion] with the tutor's feedback reply. Explicit
+      // exercise requests from teaching/adaptiveReview/feedback turns still
+      // run detection below as before.
+      if (!beganInExercisePhase) {
+        _detectExerciseRequest(content);
+      }
+      // #1453: a graded answer already drives the confusion directive through
+      // its score; counting a confusion phrase inside it as well would
+      // double-count the same turn.
+      if (!evaluatedAsAnswer) {
+        _updateConfusionSignal(content);
+      }
+      paceFeedback = _updatePaceFeedback(content);
+      turn
+        ..preStreamDone = true
+        ..paceFeedback = paceFeedback;
     }
 
-    // Detect exercise requests BEFORE building the prompt so that:
-    // (1) the request turn itself streams under the exercise-phase
-    //     prompt, and (2) the capture block below runs with the flag
-    //     already set, storing the generated exercise question (not the
-    //     follow-up teaching reply) in _lastExerciseQuestion.
-    //
-    // Skipped when the turn began in the exercise phase (#862): that turn
-    // was an answer to the pending exercise (already evaluated above), so
-    // a keyword inside the answer text (e.g. "I practiced this before")
-    // must not re-enter the exercise phase or overwrite
-    // [_lastExerciseQuestion] with the tutor's feedback reply. Explicit
-    // exercise requests from teaching/adaptiveReview/feedback turns still
-    // run detection below as before.
-    if (!beganInExercisePhase) {
-      _detectExerciseRequest(content);
-    }
-    // #1453: a graded answer already drives the confusion directive through
-    // its score; counting a confusion phrase inside it as well would
-    // double-count the same turn.
-    if (!evaluatedAsAnswer) {
-      _updateConfusionSignal(content);
-    }
-    final paceFeedback = _updatePaceFeedback(content);
 
     final buffer = StringBuffer();
     var emittedLength = 0;
@@ -604,6 +647,10 @@ class ConversationManager {
       unawaited(iterator.cancel());
     }
 
+    // The reply stream finished (normally or stopped by the student): a
+    // later identical message is a new turn, not a retry of this one.
+    _unfinishedTurn = null;
+
     final stopped = _stopRequested;
     _cancelActiveTurn = null;
     _stopRequested = false;
@@ -650,100 +697,6 @@ class ConversationManager {
     if (enableVoiceOutput) {
       _speakResponse(assistantContent);
     }
-  }
-
-  /// Runs the pre-stream half of a tutor turn for [content]: persists the
-  /// student message, grades a pending exercise answer, and updates the
-  /// phase, confusion and adaptive-pace signals.
-  ///
-  /// Returns the pace directive to inject into this turn's prompt. A retry of
-  /// a failed turn skips this entirely, because the failed attempt already ran
-  /// it: re-running would persist the same message twice and append a second
-  /// `EvaluatedExercise` (plus a second mastery/SM-2 attempt) for one answer
-  /// (#2251).
-  Future<PaceFeedback?> _beginTurn(String content) async {
-    // Captured before any evaluation below mutates [phase] (#862): a turn
-    // that STARTED in the exercise phase is an exercise ANSWER, so keyword
-    // detection must not run on its text afterwards.
-    final beganInExercisePhase = phase == ConversationPhase.exercise;
-
-    { final memResult = await _memory.addUserMessage(content); if (memResult.isFailure) _logger.w('Failed to persist message: ${memResult.error}'); }
-
-    if (phase == ConversationPhase.exercise) {
-      final result = await _evaluateExerciseResponse(content);
-      await _persistEvaluationResult(result);
-    } else if (phase == ConversationPhase.feedback) {
-      final lower = content.normalized;
-      final isUnderstandingSignal =
-          _getContinueKeywords().any((k) => lower.contains(k));
-      final isConfusionSignal =
-          _getConfusionKeywords().any((k) => lower.contains(k));
-      // While an exercise question is still pending, a further student
-      // answer (not a continue/confusion signal, and not a request for a
-      // new exercise) is another exercise answer: evaluate it against the
-      // pending question instead of treating it as plain chat, so every
-      // answer in the exercise block is recorded for lesson-end mastery/SM-2.
-      // The pending question is cleared only when the student signals
-      // understanding/continuation.
-      if (_lastExerciseQuestion.isNotEmpty &&
-          !isUnderstandingSignal &&
-          !isConfusionSignal &&
-          !_isExerciseRequest(content)) {
-        _logTransition(
-          phase,
-          ConversationPhase.exercise,
-          'pending exercise question re-entry',
-        );
-        phase = ConversationPhase.exercise;
-        final result = await _evaluateExerciseResponse(content);
-        await _persistEvaluationResult(result);
-      } else {
-        if (isUnderstandingSignal && !isConfusionSignal) {
-          _lastExerciseQuestion = '';
-        }
-        if (_consecutiveIncorrect >= 2) {
-          _logTransition(phase, ConversationPhase.adaptiveReview, 'consecutive incorrect >= 2');
-          phase = ConversationPhase.adaptiveReview;
-        } else {
-          _logTransition(phase, ConversationPhase.teaching, 'student answered correctly');
-          phase = ConversationPhase.teaching;
-        }
-      }
-    } else if (phase == ConversationPhase.adaptiveReview) {
-      _adaptiveReviewExchanges++;
-      final lower = content.normalized;
-      final continueKeywords = _getContinueKeywords();
-      if (continueKeywords.any((k) => lower.contains(k))) {
-        _logTransition(phase, ConversationPhase.teaching, 'student indicates understanding');
-        phase = ConversationPhase.teaching;
-        _adaptiveReviewExchanges = 0;
-      } else if (_adaptiveReviewExchanges >= 3) {
-        _logTransition(phase, ConversationPhase.teaching, 'max adaptive review exchanges reached');
-        phase = ConversationPhase.teaching;
-        _adaptiveReviewExchanges = 0;
-      }
-      _consecutiveIncorrect = 0;
-      _consecutiveConfusionSignals = 0;
-    }
-
-    // Detect exercise requests BEFORE building the prompt so that:
-    // (1) the request turn itself streams under the exercise-phase
-    //     prompt, and (2) the capture block below runs with the flag
-    //     already set, storing the generated exercise question (not the
-    //     follow-up teaching reply) in _lastExerciseQuestion.
-    //
-    // Skipped when the turn began in the exercise phase (#862): that turn
-    // was an answer to the pending exercise (already evaluated above), so
-    // a keyword inside the answer text (e.g. "I practiced this before")
-    // must not re-enter the exercise phase or overwrite
-    // [_lastExerciseQuestion] with the tutor's feedback reply. Explicit
-    // exercise requests from teaching/adaptiveReview/feedback turns still
-    // run detection below as before.
-    if (!beganInExercisePhase) {
-      _detectExerciseRequest(content);
-    }
-    _updateConfusionSignal(content);
-    return _updatePaceFeedback(content);
   }
 
   Future<void> _speakResponse(String text) async {
@@ -813,6 +766,10 @@ class ConversationManager {
       _stopRequested = false;
       rethrow;
     }
+
+    // The reply stream finished (normally or stopped by the student): a
+    // later identical message is a new turn, not a retry of this one.
+    _unfinishedTurn = null;
 
     final stopped = _stopRequested;
     _cancelActiveTurn = null;
@@ -1515,4 +1472,25 @@ class ConversationManager {
     if (result.isFailure) return null;
     return result.data;
   }
+}
+
+/// Idempotence markers for the last started tutor turn (#2251).
+///
+/// A retry after a failed reply stream re-sends the same student message.
+/// That retry is the same turn, not a new one: [messagePersisted] and
+/// [answerGraded] record the side effects already applied and
+/// [preStreamDone] records that the phase/confusion/pace updates were already
+/// run, so none of them is repeated.
+class _TurnRecord {
+  _TurnRecord(this.content, {required this.phaseAtTurnStart});
+
+  final String content;
+
+  /// Phase the turn started from, kept across a retry for the #1446 restore.
+  final ConversationPhase phaseAtTurnStart;
+
+  bool messagePersisted = false;
+  bool answerGraded = false;
+  bool preStreamDone = false;
+  PaceFeedback? paceFeedback;
 }

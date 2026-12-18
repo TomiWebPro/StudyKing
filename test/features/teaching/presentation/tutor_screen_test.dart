@@ -224,6 +224,7 @@ class _FailSecondStreamThenRecoverLlmService extends LlmService {
     String localeName = 'en',
     ConversationMemory? memory,
     List<Map<String, String>>? history,
+    String? imageDataUrl,
     String feature = 'general',
     String? taskType,
     String? sessionId,

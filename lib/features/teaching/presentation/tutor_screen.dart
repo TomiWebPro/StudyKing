@@ -362,20 +362,23 @@ class _TutorScreenState extends ConsumerState<TutorScreen>
     if (text == null || text.isEmpty || _isSending || _manager == null) return;
     _retryMessage = null;
     // The failed turn already persisted this message and graded any exercise
-    // answer, so the retry must not repeat either (#2251).
+    // answer; the manager keys the retry to that unfinished turn (#2251).
     await _sendText(text, isRetry: true);
   }
 
+  /// Sends [text] through the tutor.
+  ///
+  /// [isRetry] is display-only: a retried message is already in the manager
+  /// history, so it must not be rendered twice. The manager keys the retry
+  /// idempotence to the unfinished turn itself (#2251).
   Future<void> _sendText(String text, {bool isRetry = false}) async {
     setState(() => _isSending = true);
     final buffer = StringBuffer();
-    // On a retry the student message is already in the manager history;
-    // appending it again would render it twice while the reply streams.
     _beginStreamingExchange(studentContent: isRetry ? null : text);
     setState(() {});
     _scrollToBottom();
     try {
-      await for (final chunk in _manager!.sendMessage(text, isRetry: isRetry)) {
+      await for (final chunk in _manager!.sendMessage(text)) {
         if (!mounted) return;
         buffer.write(chunk);
         _updateStreamingMessage(buffer);
