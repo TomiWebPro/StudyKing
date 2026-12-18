@@ -15,6 +15,7 @@ class StudyTimerService {
   final SessionRepository _repository;
   final NotificationService? _notificationService;
   final Clock _clock;
+  final StudentIdService? _studentIdService;
   /// Explicit student id for tests/embeddable callers; production resolves
   /// the current profile from [StudentIdService.shared] (same pattern as
   /// `PlannerService.fixedStudentId`).
@@ -25,6 +26,12 @@ class StudyTimerService {
   bool _isPaused = false;
   Future<Result<Session>>? _completingFuture;
   Future<Result<Session>>? _cancellingFuture;
+  /// Bounded backoff retry for a failed automatic completion (#2253):
+  /// re-arming the tick timer instead would retry the save once per second
+  /// forever while the repository keeps failing.
+  Timer? _autoCompleteRetryTimer;
+  int _autoCompleteFailures = 0;
+  static const int _maxAutoCompleteRetries = 3;
   final List<void Function(Session)> _onSessionComplete = [];
   final List<void Function(int elapsedMs)> _onTick = [];
   DateTime? _lastTickTime;
@@ -33,10 +40,12 @@ class StudyTimerService {
     required SessionRepository repository,
     NotificationService? notificationService,
     Clock? clock,
+    StudentIdService? studentIdService,
     this.fixedStudentId,
   })  : _repository = repository,
         _notificationService = notificationService,
-        _clock = clock ?? SystemClock();
+        _clock = clock ?? SystemClock(),
+        _studentIdService = studentIdService;
 
   /// The profile whose sessions this timer reads and writes. Every
   /// per-student repository read is scoped to it (#2876).
@@ -91,17 +100,24 @@ class StudyTimerService {
     }
   }
 
-  /// Minutes already committed to today's planned (not yet completed)
+  /// Minutes already committed to today's planned (not yet started)
   /// sessions — booked lessons count against the cap before they happen,
-  /// not only once their actual minutes land (#814). Completed/ended
-  /// sessions are excluded: their actual minutes already count via
-  /// [SessionRepository.getTodayStats] and must not be double-counted.
+  /// not only once their actual minutes land (#814).
+  ///
+  /// Only `status == planned` sessions that have not actually happened
+  /// count (#1458): a completed/ended session's actual minutes already
+  /// count via [SessionRepository.getTodayDurationMs], and a *running*
+  /// session is also already inside it (counted up to now), so counting
+  /// its planned minutes here would double-count it. Legacy rows that
+  /// really happened but kept the default `planned` status are excluded by
+  /// the canonical [SessionRepository.sessionActuallyHappened] predicate.
   Future<Result<int>> _todayPlannedMinutes() async {
     final todayResult = await _repository.getByDate(studentId, _clock.now());
     if (todayResult.isFailure) return Result.failure(todayResult.error);
     var total = 0;
     for (final s in todayResult.data ?? const <Session>[]) {
-      if (s.completed || s.endTime != null) continue;
+      if (s.status != SessionStatus.planned) continue;
+      if (SessionRepository.sessionActuallyHappened(s)) continue;
       total += s.plannedDurationMinutes ?? 0;
     }
     return Result.success(total);
@@ -113,10 +129,12 @@ class StudyTimerService {
       if (capResult.isFailure) return Result.failure(capResult.error);
       final capMinutes = capResult.data!;
       if (capMinutes <= 0) return Result.success(false);
-      // Daily cap counts all study time: explicit all-types (type: null, #2686).
-      final todayStatsResult = await _repository.getTodayStats(studentId: studentId, type: null);
-      if (todayStatsResult.isFailure) return Result.failure(todayStatsResult.error);
-      final todayMinutes = (todayStatsResult.data!['totalMs'] as int? ?? 0) ~/ msPerMinute;
+      // Canonical today total: split at midnight and includes a running
+      // session up to now (#1458). getTodayStats attributes whole sessions
+      // to their start day instead.
+      final todayResult = await _repository.getTodayDurationMs(studentId);
+      if (todayResult.isFailure) return Result.failure(todayResult.error);
+      final todayMinutes = (todayResult.data ?? 0) ~/ msPerMinute;
       final plannedResult = await _todayPlannedMinutes();
       if (plannedResult.isFailure) return Result.failure(plannedResult.error);
       final plannedMinutes = plannedResult.data!;
@@ -159,10 +177,10 @@ class StudyTimerService {
       if (capResult.isFailure) return Result.failure(capResult.error);
       final capMinutes = capResult.data!;
       if (capMinutes <= 0) return Result.success(-1);
-      // Daily cap counts all study time: explicit all-types (type: null, #2686).
-      final todayStatsResult = await _repository.getTodayStats(studentId: studentId, type: null);
-      if (todayStatsResult.isFailure) return Result.failure(todayStatsResult.error);
-      final todayMinutes = (todayStatsResult.data!['totalMs'] as int? ?? 0) ~/ msPerMinute;
+      // Same canonical today total as [isDailyCapReached] (#1458).
+      final todayResult = await _repository.getTodayDurationMs(studentId);
+      if (todayResult.isFailure) return Result.failure(todayResult.error);
+      final todayMinutes = (todayResult.data ?? 0) ~/ msPerMinute;
       final plannedResult = await _todayPlannedMinutes();
       if (plannedResult.isFailure) return Result.failure(plannedResult.error);
       return Result.success(capMinutes - todayMinutes - plannedResult.data!);
@@ -189,7 +207,7 @@ class StudyTimerService {
       }
 
       final now = _clock.now();
-      _currentSession = Session(
+      final session = Session(
         id: '${type.name}_${now.millisecondsSinceEpoch}_${plannedDurationMinutes}m',
         studentId: studentId ?? '',
         subjectId: subjectId,
@@ -204,22 +222,42 @@ class StudyTimerService {
         status: SessionStatus.inProgress,
       );
 
+      // Persist first and start ticking only on success: a failed save
+      // must not leave a phantom active session with a live timer that
+      // the screen renders as running (#618, #642).
+      final saveResult = await _repository.save(session.id, session);
+      if (saveResult.isFailure) {
+        _logger.w('Failed to persist started session', saveResult.error);
+        _resetSessionState();
+        return Result.failure(saveResult.error);
+      }
+
+      _autoCompleteRetryTimer?.cancel();
+      _autoCompleteRetryTimer = null;
+      _autoCompleteFailures = 0;
+      _currentSession = session;
       _elapsedMs = 0;
       _isPaused = false;
       _startTimer();
-
-      final saveResult =
-          await _repository.save(_currentSession!.id, _currentSession!);
-      if (saveResult.isFailure) {
-        _logger.w('Failed to persist started session', saveResult.error);
-        return Result.failure(saveResult.error);
-      }
-      _logger.i('Session started: ${_currentSession!.id} type: ${type.name}');
-      return Result.success(_currentSession!);
+      _logger.i('Session started: ${session.id} type: ${type.name}');
+      return Result.success(session);
     } catch (e) {
       _logger.w('Failed to start session: $e');
+      _resetSessionState();
       return Result.failure('StudyTimerService.startSession: $e');
     }
+  }
+
+  /// Clears the active-session state and stops every timer. Used when a
+  /// session start fails so nothing keeps ticking for a session that was
+  /// never persisted (#618, #642).
+  void _resetSessionState() {
+    _timer?.cancel();
+    _timer = null;
+    _lastTickTime = null;
+    _currentSession = null;
+    _elapsedMs = 0;
+    _isPaused = false;
   }
 
   void _startTimer() {
@@ -253,6 +291,9 @@ class StudyTimerService {
     if (_currentSession == null) return Result.success(null);
     _isPaused = true;
     _lastTickTime = null;
+    // A paused session must not be auto-completed behind the user's back.
+    _autoCompleteRetryTimer?.cancel();
+    _autoCompleteRetryTimer = null;
     _logger.i('Session paused');
     return Result.success(null);
   }
@@ -309,17 +350,52 @@ class StudyTimerService {
                 'Automatic session completion failed; session restored for retry',
                 result.error,
               );
+              _scheduleAutoCompleteRetry();
+            } else {
+              _autoCompleteFailures = 0;
             }
           })
           .catchError((Object e) {
             _logger.w('Automatic session completion threw', e);
+            _scheduleAutoCompleteRetry();
           }),
     );
   }
 
-  /// Restores the pre-completion state after a failed save and
-  /// restarts the tick timer, so the session is retryable instead of
-  /// stuck (timer cancelled, session already marked completed).
+  /// Retries a failed automatic completion with exponential backoff
+  /// instead of re-arming the tick timer: the tick would fire again
+  /// immediately (elapsed already >= planned) and hammer the save once per
+  /// second forever while the repository keeps failing (#2253).
+  ///
+  /// After [_maxAutoCompleteRetries] attempts the session stays restored
+  /// and paused at its planned duration, so the user can retry manually
+  /// (End button or resume) instead of the service spinning silently.
+  void _scheduleAutoCompleteRetry() {
+    if (_autoCompleteFailures >= _maxAutoCompleteRetries) {
+      _logger.w(
+        'Automatic session completion failed $_maxAutoCompleteRetries times; '
+        'leaving the session paused for a manual retry',
+      );
+      if (_currentSession != null) _isPaused = true;
+      return;
+    }
+    _autoCompleteFailures++;
+    final delay = Timeouts.second * (1 << _autoCompleteFailures);
+    _autoCompleteRetryTimer?.cancel();
+    _autoCompleteRetryTimer = Timer(delay, () {
+      _autoCompleteRetryTimer = null;
+      if (_currentSession == null || _completingFuture != null) return;
+      _completeInBackground();
+    });
+  }
+
+  /// Restores the pre-completion state after a failed save, so the
+  /// session is retryable instead of stuck (session already marked
+  /// completed). The tick timer is only restarted when the planned
+  /// duration has not been reached yet: re-arming it at the planned
+  /// duration would immediately retry the failed completion once per
+  /// second (#2253) instead of the bounded backoff in
+  /// [_scheduleAutoCompleteRetry].
   void _restoreAfterFailedComplete(
     Session session,
     int elapsedMs,
@@ -332,7 +408,10 @@ class StudyTimerService {
     _currentSession = session;
     _elapsedMs = elapsedMs;
     _isPaused = isPaused;
-    _startTimer();
+    final plannedMs = (session.plannedDurationMinutes ?? 25) * msPerMinute;
+    if (_elapsedMs < plannedMs) {
+      _startTimer();
+    }
   }
 
   Future<Result<Session>> _completeSession() async {
@@ -377,6 +456,11 @@ class StudyTimerService {
       return Result.failure(saveResult.error);
     }
 
+    // A completed session is real activity: refresh lastActivityAt
+    // so absence gates reflect this session, not the app launch.
+    await (_studentIdService ?? StudentIdService.shared)
+        .updateLastActivity();
+
     final completed = completingSession;
     final elapsedMs = completingSession.actualDurationMs;
     if (identical(_currentSession, completingSession)) {
@@ -384,6 +468,10 @@ class StudyTimerService {
       _elapsedMs = 0;
       _isPaused = false;
     }
+    // The completion succeeded: drop any pending backoff retry (#2253).
+    _autoCompleteRetryTimer?.cancel();
+    _autoCompleteRetryTimer = null;
+    _autoCompleteFailures = 0;
 
     // Sub-minute completions are not announced: the localized
     // body only carries whole minutes, so anything shorter would
@@ -471,6 +559,10 @@ class StudyTimerService {
       _elapsedMs = 0;
       _isPaused = false;
     }
+    // Cancelled: drop any pending backoff retry (#2253).
+    _autoCompleteRetryTimer?.cancel();
+    _autoCompleteRetryTimer = null;
+    _autoCompleteFailures = 0;
 
     _logger.i('Session cancelled: ${cancelled.id}');
     return Result.success(cancelled);
@@ -572,6 +664,8 @@ class StudyTimerService {
     try {
       _timer?.cancel();
       _timer = null;
+      _autoCompleteRetryTimer?.cancel();
+      _autoCompleteRetryTimer = null;
       return Result.success(null);
     } catch (e) {
       _logger.w('dispose failed', e);
