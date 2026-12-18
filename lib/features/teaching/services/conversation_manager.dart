@@ -1287,8 +1287,20 @@ class ConversationManager {
     _logger.i('Phase transition: ${from.name} → ${to.name} ($reason)');
   }
 
-  void clearMessages() {
+  /// Clears the in-memory history and the persisted transcript for this
+  /// session, so a cleared private study conversation cannot be reloaded
+  /// from disk (#647).
+  Future<void> clearMessages() async {
     _memory.clear();
+    final repo = _persistenceRepo;
+    if (repo == null) return;
+    final result = await repo.deleteSessionMessages(sessionId);
+    if (result.isFailure) {
+      _logger.w(
+        'Failed to delete persisted conversation messages',
+        result.error,
+      );
+    }
   }
 
   Future<void> addAssistantMessage(String content) async {

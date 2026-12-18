@@ -14,6 +14,7 @@ import 'package:studyking/core/services/llm/llm_chat_service.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
 import 'package:studyking/features/practice/services/spaced_repetition_service.dart';
 import 'package:studyking/features/teaching/data/repositories/conversation_repository.dart';
+import 'package:studyking/features/teaching/data/models/conversation_message_model.dart';
 import 'package:studyking/features/lessons/data/models/lesson_block_model.dart';
 import 'package:studyking/features/lessons/data/repositories/lesson_repository.dart';
 import 'package:studyking/features/subjects/data/repositories/subject_repository.dart';
@@ -28,6 +29,7 @@ import 'package:studyking/core/providers/shared_providers.dart' show settingsPro
 import 'package:studyking/core/providers/llm_agent_providers.dart' show llmAgentProvider;
 import 'package:studyking/core/services/student_id_service.dart';
 import 'package:studyking/core/services/voice_service.dart';
+import 'package:studyking/core/widgets/screen_app_bar.dart' show AppBarAction;
 import 'package:studyking/features/settings/data/models/settings_box.dart';
 import 'package:studyking/features/settings/data/models/settings_update.dart';
 import 'package:studyking/features/settings/data/repositories/settings_repository.dart';
@@ -323,6 +325,10 @@ class _FakeTutorService extends TutorService {
   int cancelCalls = 0;
   int endLessonCalls = 0;
 
+  /// The manager's message snapshot at the moment each `endLesson` ran, so
+  /// tests can assert an in-flight reply was awaited before the save.
+  final List<List<ConversationMessage>> managerMessagesAtEnd = [];
+
   /// Number of initial `endLesson` calls that return a failure (#1008).
   final int endLessonFailures;
 
@@ -385,6 +391,9 @@ class _FakeTutorService extends TutorService {
   @override
   Future<Result<void>> endLesson() async {
     endLessonCalls++;
+    managerMessagesAtEnd.add(
+      lastManager == null ? <ConversationMessage>[] : List.of(lastManager!.messages),
+    );
     if (endLessonCalls <= endLessonFailures) {
       return Result.failure('Simulated persistence failure');
     }
@@ -538,6 +547,162 @@ class _GatedPersistTutorService extends _FakeTutorService {
       persistStarted: _persistStarted,
     );
     await manager.initialize();
+    lastManager = manager;
+    return Result.success(manager);
+  }
+}
+
+/// LLM whose greeting stream completes immediately and whose next stream
+/// emits one chunk, waits for [gate], then emits a late chunk - so a test can
+/// discard the lesson mid-stream and release the late chunk while the pop
+/// transition (State still mounted) is running (#1357).
+class _GatedStreamLlmService extends LlmService {
+  _GatedStreamLlmService(this.gate)
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  final Completer<void> gate;
+  int _streamCalls = 0;
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
+  }
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async* {
+    _streamCalls++;
+    if (_streamCalls == 1) {
+      yield 'Welcome to the lesson!';
+      return;
+    }
+    yield 'partial tutor reply';
+    await gate.future;
+    yield ' late chunk';
+  }
+}
+
+/// LLM with distinct reply chunks: the greeting completes immediately, then
+/// the next reply streams one chunk, pauses, and streams a final chunk - so
+/// the ending path can be observed mid-reply (#1448).
+class _SlowDistinctStreamLlmService extends LlmService {
+  _SlowDistinctStreamLlmService()
+      : super(
+          config: const LlmConfiguration(
+            provider: LlmProvider.openRouter,
+            apiKey: 'test-key',
+          ),
+        );
+
+  int _streamCalls = 0;
+
+  @override
+  Future<Result<String>> chat({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async {
+    return Result.success('{"goals":["goal1"],"sections":[{"title":"intro","duration":10,"type":"explanation"}],"checkpoints":["cp1"],"estimatedDifficulty":2}');
+  }
+
+  @override
+  Stream<String> chatStream({
+    required String message,
+    required String modelId,
+    String? systemPrompt,
+    String localeName = 'en',
+    ConversationMemory? memory,
+    List<Map<String, String>>? history,
+    String feature = 'general',
+    String? taskType,
+    String? sessionId,
+  }) async* {
+    _streamCalls++;
+    if (_streamCalls == 1) {
+      yield 'Greeting complete.';
+      return;
+    }
+    yield 'first reply chunk';
+    await Future.delayed(const Duration(seconds: 2));
+    yield ' second reply chunk';
+  }
+}
+
+/// ConversationManager that records [requestStop] calls so the discard
+/// mid-stream path can assert the turn was actually stopped (#1357).
+class _StopTrackingConversationManager extends ConversationManager {
+  _StopTrackingConversationManager({required super.llmService})
+      : super(
+          modelId: 'test-model',
+          sessionId: 'test-session',
+          studentId: 'test-student-id',
+          topicTitle: 'Algebra',
+          subjectId: 'math',
+          topicId: '',
+          exerciseEvaluator: _FakeExerciseEvaluator(),
+          localeName: 'en',
+        );
+
+  int stopCalls = 0;
+
+  @override
+  void requestStop() {
+    stopCalls++;
+    super.requestStop();
+  }
+}
+
+/// TutorService that builds a [_StopTrackingConversationManager] so the
+/// discard branch's stop request can be asserted.
+class _StopTrackingTutorService extends _FakeTutorService {
+  _StopTrackingTutorService({required super.llmService});
+
+  _StopTrackingConversationManager? trackingManager;
+
+  @override
+  Future<Result<ConversationManager>> startLesson({
+    required String studentId,
+    required String subjectId,
+    required String topicId,
+    required String topicTitle,
+    int durationMinutes = 45,
+    String? scheduledSessionId,
+    String? openedLessonId,
+    String localeName = 'en',
+  }) async {
+    final manager = _StopTrackingConversationManager(llmService: llm);
+    await manager.initialize();
+    trackingManager = manager;
     lastManager = manager;
     return Result.success(manager);
   }
@@ -1583,6 +1748,167 @@ void main() {
         // Pre-fix, the post-await path ran _beginStreamingExchange and
         // setState on the disposed State ("setState() called after
         // dispose()").
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'clear conversation is disabled while a reply is streaming (#1204)',
+      (tester) async {
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: _FakeTutorService(llmService: _SlowStreamLlmService()),
+          ),
+        ));
+        await tester.pump();
+        // Let the greeting stream finish.
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        await tester.enterText(find.byType(TextField), 'Explain this');
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('partial tutor reply'), findsOneWidget);
+
+        // While streaming, the overflow entry for clearing has no action.
+        await tester.tap(find.byIcon(Icons.more_vert));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        final clearItem = tester.widget<PopupMenuItem<AppBarAction>>(
+          find.ancestor(
+            of: find.byIcon(Icons.refresh),
+            matching: find.byType(PopupMenuItem<AppBarAction>),
+          ),
+        );
+        expect(clearItem.enabled, isFalse);
+        await tester.tap(find.byIcon(Icons.refresh));
+        await tester.pump();
+        expect(find.byType(AlertDialog), findsNothing);
+
+        // Dismiss the menu and let the stream complete.
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        // Once the turn is over the action is available again.
+        await tester.tap(find.byIcon(Icons.more_vert));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.byIcon(Icons.refresh));
+        await tester.pump();
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'discarding mid-stream stops the turn without an uncaught error (#1357)',
+      (tester) async {
+        final gate = Completer<void>();
+        final tutorService = _StopTrackingTutorService(
+          llmService: _GatedStreamLlmService(gate),
+        );
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: tutorService,
+          ),
+        ));
+        await tester.pump();
+        // Greeting stream (first call) completes immediately.
+        await tester.pump(const Duration(seconds: 2));
+
+        await tester.enterText(find.byType(TextField), 'Hello tutor');
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pump();
+        expect(find.text('partial tutor reply'), findsOneWidget);
+
+        // Back → Discard and Exit while the reply is streaming.
+        await tester.state<NavigatorState>(find.byType(Navigator)).maybePop();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.byType(AlertDialog), findsOneWidget);
+        await tester.tap(
+          find.widgetWithText(OutlinedButton, 'Discard and Exit'),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        // The discard branch stopped the in-flight turn.
+        expect(tutorService.trackingManager!.stopCalls, 1);
+
+        // Release the late chunk while the pop transition is still running:
+        // the stream handler must not dereference the nulled manager.
+        gate.complete();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'ending mid-stream stops and awaits the turn before saving (#1448)',
+      (tester) async {
+        final tutorService = _FakeTutorService(
+          llmService: _SlowDistinctStreamLlmService(),
+        );
+        await tester.pumpWidget(_wrapApp(
+          TutorScreen(
+            topicId: '',
+            topicTitle: 'Algebra',
+            subjectId: 'math',
+            tutorService: tutorService,
+          ),
+        ));
+        await tester.pump();
+        // Let the greeting stream finish.
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+
+        await tester.enterText(find.byType(TextField), 'Explain this');
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pump();
+        expect(find.text('first reply chunk'), findsOneWidget);
+
+        // End the lesson while the reply is still streaming.
+        await tester.tap(find.byIcon(Icons.more_vert));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.byIcon(Icons.stop_circle_outlined));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.widgetWithText(FilledButton, 'End Lesson'));
+        await tester.pump();
+        await tester.pump();
+        expect(tutorService.endLessonCalls, 1);
+        // The save ran only after the in-flight reply had been persisted:
+        // its snapshot already contains the partial assistant message.
+        expect(
+          tutorService.managerMessagesAtEnd.single.any(
+            (m) => m.role == MessageRole.tutor && m.content == 'first reply chunk',
+          ),
+          isTrue,
+          reason: 'the streaming turn must complete before the session '
+              'snapshot is taken',
+        );
+        expect(find.text('Lesson Complete'), findsOneWidget);
+
+        // The delayed final chunk must not arrive after the summary.
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+        expect(find.textContaining('second reply chunk'), findsNothing);
+        expect(tutorService.endLessonCalls, 1);
         expect(tester.takeException(), isNull);
       },
     );
