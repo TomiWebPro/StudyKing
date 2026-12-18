@@ -1,37 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/study_streak.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/features/planner/data/models/personal_learning_plan_model.dart';
 import 'package:studyking/features/planner/data/models/plan_adherence_model.dart';
 import 'planner_providers.dart' show plannerServiceProvider, clockProvider;
 
 final _logger = const Logger('AdherenceProviders');
-
-/// Calendar-day difference `a - b` in whole days. Both arguments are
-/// local calendar midnights; the computation is done on UTC-normalized
-/// dates so a DST transition (a 23h or 25h calendar day) cannot shift
-/// the result the way elapsed-time `difference().inDays` does.
-int _calendarDayDiff(DateTime a, DateTime b) {
-  final utcA = DateTime.utc(a.year, a.month, a.day);
-  final utcB = DateTime.utc(b.year, b.month, b.day);
-  return utcA.difference(utcB).inDays;
-}
-
-/// Whether every calendar day strictly between [earlier] and [later] is
-/// a rest day, so a run of good adherence days continues across them.
-bool _consecutiveAcrossRestDays(
-  DateTime earlier,
-  DateTime later,
-  Set<DateTime> restDays,
-) {
-  final span = _calendarDayDiff(later, earlier);
-  if (span <= 0) return false;
-  for (var i = 1; i < span; i++) {
-    final day = DateTime(earlier.year, earlier.month, earlier.day + i);
-    if (!restDays.contains(day)) return false;
-  }
-  return true;
-}
 
 class AdherenceSummaryData {
   final double averageAdherence;
@@ -115,58 +90,12 @@ final adherenceSummaryProvider =
             totalDays
         : 0.0;
 
-    final sortedDays = dayScores.keys.toList()..sort();
     final now = ref.watch(clockProvider).now().dateOnly;
 
-    // Walk calendar days backwards from today, bridging rest days:
-    // nothing was planned on them, so they neither extend nor break a
-    // streak. The first non-rest day may be missing only when it is
-    // today (the day is still in progress); any other gap, or a day
-    // below the good threshold, ends the streak.
-    int currentStreak = 0;
-    var walk = now;
-    var firstActiveDay = true;
-    while (true) {
-      if (restDays.contains(walk)) {
-        walk = DateTime(walk.year, walk.month, walk.day - 1);
-        continue;
-      }
-      final score = dayScores[walk];
-      if (score == null) {
-        if (firstActiveDay && walk == now) {
-          firstActiveDay = false;
-          walk = DateTime(walk.year, walk.month, walk.day - 1);
-          continue;
-        }
-        break;
-      }
-      if (score < 0.5) break;
-      currentStreak++;
-      firstActiveDay = false;
-      walk = DateTime(walk.year, walk.month, walk.day - 1);
-    }
-
-    // Best streak: longest run of good days, bridging rest days (a gap
-    // only breaks the run when a non-rest day is missing).
-    int bestStreak = 0;
-    int runStreak = 0;
-    DateTime? previousDay;
-    for (final day in sortedDays) {
-      if (dayScores[day]! >= 0.5) {
-        if (previousDay != null &&
-            _consecutiveAcrossRestDays(previousDay, day, restDays)) {
-          runStreak++;
-        } else {
-          runStreak = 1;
-        }
-        if (runStreak > bestStreak) {
-          bestStreak = runStreak;
-        }
-      } else {
-        runStreak = 0;
-      }
-      previousDay = day;
-    }
+    // Streak semantics (rest days neutral, in-progress grace for today)
+    // live in the shared day walk so the summary and the plan
+    // regeneration trigger cannot disagree about the same week.
+    final streaks = adherenceStreaks(dayScores, now, restDays: restDays);
 
     final trend = <double>[];
     for (var i = 6; i >= 0; i--) {
@@ -194,8 +123,8 @@ final adherenceSummaryProvider =
       totalDays: totalDays,
       completedDays: completedDays,
       lowAdherenceDays: lowAdherenceDays,
-      currentStreak: currentStreak,
-      bestStreak: bestStreak,
+      currentStreak: streaks.current,
+      bestStreak: streaks.best,
       weeklyTrend: trend,
     );
   } catch (e) {
