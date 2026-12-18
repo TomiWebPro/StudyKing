@@ -31,6 +31,8 @@ linter:
   # producing the lint.
   rules:
     - use_directional_edge_insets: true
+    - unawaited_futures
+    - discarded_futures
     # avoid_print: false  # Uncomment to disable the `avoid_print` rule
     # prefer_single_quotes: true  # Uncomment to enable the `prefer_single_quotes` rule
 

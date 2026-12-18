@@ -1,0 +1,55 @@
+name: Screen goldens
+
+# Deterministic render/compare gate for the registry-driven screen golden
+# matrix (#2359). Golden PNGs are untracked fixtures
+# (test/goldens/.gitignore), so instead of comparing against a committed
+# baseline this job renders the matrix twice and requires the two runs to be
+# byte-identical (scripts/check_screen_goldens.sh). It also exports the
+# rendered PNGs as an artifact for visual review.
+#
+# Runs on demand and on PRs that touch the matrix, the registry or the
+# rendering helpers - not on every push (the render is minutes long).
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'test/features/screen_golden_matrix_test.dart'
+      - 'test/helpers/screen_golden_registry.dart'
+      - 'test/helpers/visual_goldens.dart'
+      - 'packages/flutter_to_image/**'
+      - 'lib/**/presentation/**'
+      - 'lib/core/theme/**'
+
+jobs:
+  determinism:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+
+      - name: Precache artifacts
+        run: flutter precache
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Render twice and compare
+        run: bash scripts/check_screen_goldens.sh flutter
+
+      - name: Render goldens for review
+        if: ${{ !cancelled() }}
+        run: STUDYKING_SCREENSHOT_OUTPUT=build/screen_goldens flutter test test/features/screen_golden_matrix_test.dart
+
+      - name: Upload rendered goldens
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: screen-goldens
+          path: build/screen_goldens
+          if-no-files-found: ignore

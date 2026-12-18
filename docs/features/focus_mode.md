@@ -22,7 +22,7 @@ Focus Mode combines a Pomodoro-style timer with inline question practice, allowi
 Manages question selection for focus-mode practice:
 
 - `getDueQuestions(studentId, subjectIds, limit)` — Get questions due for spaced repetition review, prioritizing weak topics
-- `getWeakAreaQuestions(studentId, subjectIds, limit)` — Get questions from topics with accuracy below 60%
+- `getWeakAreaQuestions(studentId, subjectIds, limit)` — Get questions from topics with accuracy below 70% (the shared `MasteryStateRepository.weakTopicAccuracyThreshold`, also used by the mastery snapshot)
 - `getQuestionsForSessionType(sessionType, studentId, subjectIds, limit)` — Route to the appropriate question-fetching strategy based on session type
 
 Inline practice session lifecycle is owned by `FocusTimerScreen`: it runs
@@ -67,7 +67,7 @@ Handles the actual timer logic: start, pause, resume, complete, cancel. Manages 
 - Questions are loaded based on the selected `FocusSessionType`:
   - **Quick Practice** — Random questions from selected subjects
   - **Spaced Repetition** — Questions due for review, prioritized by weak topics
-  - **Weak Area Attack** — Questions from topics below 60% accuracy
+  - **Weak Area Attack** — Questions from topics below 70% accuracy (shared weak-topic threshold, see above)
   - **Free Focus** — Same as spaced repetition, without question tracking
 - Each question shows a validation/feedback step, then a confidence selector
 - On completion, a summary is shown with per-topic accuracy breakdown

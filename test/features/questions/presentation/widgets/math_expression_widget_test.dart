@@ -70,6 +70,28 @@ void main() {
       expect(spans.whereType<TextSpan>().any((s) => s.text == '\u2260'), isTrue);
     });
 
+    testWidgets('parses comparison aliases geq and leq', (tester) async {
+      await tester.pumpWidget(buildWidget(expression: r'x \geq 5 \leq 10'));
+
+      final spans = _getSpans(tester);
+      expect(spans.whereType<TextSpan>().any((s) => s.text == '\u2265'), isTrue);
+      expect(spans.whereType<TextSpan>().any((s) => s.text == '\u2264'), isTrue);
+    });
+
+    testWidgets('parses sum command into sigma', (tester) async {
+      await tester.pumpWidget(buildWidget(expression: r'\sum{x}'));
+
+      final spans = _getSpans(tester);
+      expect(spans.whereType<TextSpan>().any((s) => s.text == '\u03A3'), isTrue);
+    });
+
+    testWidgets('parses int command into integral sign', (tester) async {
+      await tester.pumpWidget(buildWidget(expression: r'\int{x}'));
+
+      final spans = _getSpans(tester);
+      expect(spans.whereType<TextSpan>().any((s) => s.text == '\u222B'), isTrue);
+    });
+
     testWidgets('renders integer numbers with secondary color', (tester) async {
       await tester.pumpWidget(buildWidget(expression: '42'));
       final cs = Theme.of(tester.element(find.byType(MathExpressionWidget))).colorScheme;
