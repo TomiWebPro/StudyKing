@@ -34,6 +34,7 @@ class FakeSettingsRepository implements SettingsRepository {
   SettingsBox settings = SettingsBox();
   final Map<String, dynamic> auxiliaryValues = {};
   bool failAuxiliaryWrite = false;
+  bool failAuxiliaryRead = false;
   bool _shouldThrow = false;
   bool failUpdateSettings = false;
 
@@ -105,6 +106,9 @@ class FakeSettingsRepository implements SettingsRepository {
   Future<Result<void>> clearProfile() async => Result.success(null);
   @override
   Result<T> readAuxiliaryValue<T>(String key, {required T defaultValue}) {
+    if (failAuxiliaryRead) {
+      return Result.failure('Simulated auxiliary read failure');
+    }
     final stored = auxiliaryValues[key];
     return Result.success(stored is T ? stored : defaultValue);
   }

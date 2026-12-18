@@ -2464,15 +2464,6 @@
       }
     }
   },
-  "connectionLastTested": "Última prueba: {date}",
-  "@connectionLastTested": {
-    "description": "Connection health subtitle showing when the last API connection test ran",
-    "placeholders": {
-      "date": {
-        "type": "String"
-      }
-    }
-  },
   "connectionFailed": "Conexión fallida: {error}",
   "@connectionFailed": {
     "description": "Error message for connection test",

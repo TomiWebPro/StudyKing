@@ -2470,15 +2470,6 @@
       }
     }
   },
-  "connectionLastTested": "Last tested: {date}",
-  "@connectionLastTested": {
-    "description": "Connection health subtitle showing when the last API connection test ran",
-    "placeholders": {
-      "date": {
-        "type": "String"
-      }
-    }
-  },
   "connectionFailed": "Connection failed: {error}",
   "@connectionFailed": {
     "description": "Error message for connection test",

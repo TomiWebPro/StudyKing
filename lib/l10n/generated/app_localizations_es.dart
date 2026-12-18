@@ -1957,11 +1957,6 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String connectionLastTested(String date) {
-    return 'Última prueba: $date';
-  }
-
-  @override
   String connectionFailed(String error) {
     return 'Conexión fallida: $error';
   }

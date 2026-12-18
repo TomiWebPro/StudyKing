@@ -3308,12 +3308,6 @@ abstract class AppLocalizations {
   /// **'Connection successful! Latency: {latency}ms'**
   String connectionSuccessful(int latency);
 
-  /// Connection health subtitle showing when the last API connection test ran
-  ///
-  /// In en, this message translates to:
-  /// **'Last tested: {date}'**
-  String connectionLastTested(String date);
-
   /// Error message for connection test
   ///
   /// In en, this message translates to:
