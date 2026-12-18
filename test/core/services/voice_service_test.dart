@@ -45,6 +45,13 @@ void main() {
       expect(service.startListening(), completes);
     });
 
+    test('startListening returns a failure Result when uninitialized', () async {
+      final service = VoiceService(platform: TargetPlatform.linux);
+      final result = await service.startListening();
+      expect(result.isFailure, isTrue);
+      expect(service.isListening, isFalse);
+    });
+
     test('stopListening does not throw', () async {
       final service = VoiceService();
       expect(service.stopListening(), completes);
