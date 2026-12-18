@@ -5,6 +5,7 @@ import 'package:studyking/core/data/repository.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/clock.dart';
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/study_time.dart';
 import 'package:studyking/core/utils/study_utils.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 
@@ -114,9 +115,10 @@ class SessionRepository extends Repository<Session> {
   Future<Result<int>> getTotalStudyTimeForSubject(String subjectId) async {
     return Result.capture(() async {
       final all = box.values.toList();
+      final now = _clock.now();
       return all
           .where((s) => s.subjectId == subjectId)
-          .fold<int>(0, (sum, s) => sum + s.actualDurationMs);
+          .fold<int>(0, (sum, s) => sum + creditedStudyDurationMs(s, now));
     }, context: 'getTotalStudyTimeForSubject');
   }
 
@@ -332,7 +334,7 @@ class SessionRepository extends Repository<Session> {
               !s.startTime.isBefore(weekStart) &&
               s.startTime.isBefore(weekEnd) &&
               (type == null || s.type == type))
-          .fold<int>(0, (sum, s) => sum + s.actualDurationMs);
+          .fold<int>(0, (sum, s) => sum + creditedStudyDurationMs(s, now));
     }, context: 'getWeeklyDurationMs');
   }
 
@@ -347,7 +349,8 @@ class SessionRepository extends Repository<Session> {
     final sessions = type == null
         ? sessionsResult.data!
         : sessionsResult.data!.where((s) => s.type == type).toList();
-    final totalMs = sessions.fold<int>(0, (sum, s) => sum + s.actualDurationMs);
+    final totalMs = sessions.fold<int>(
+        0, (sum, s) => sum + creditedStudyDurationMs(s, now));
     final completed = sessions.where((s) => s.completed).length;
     final plannedMinutes = sessions.fold<int>(0, (sum, s) =>
         sum + (s.plannedDurationMinutes ?? 0));
@@ -368,7 +371,9 @@ class SessionRepository extends Repository<Session> {
     final sessions = sessionsResult.data!
         .where((s) => s.studentId == studentId)
         .toList();
-    final totalMs = sessions.fold<int>(0, (sum, s) => sum + s.actualDurationMs);
+    final now = _clock.now();
+    final totalMs = sessions.fold<int>(
+        0, (sum, s) => sum + creditedStudyDurationMs(s, now));
     final totalQuestions = sessions.fold<int>(0, (sum, s) => sum + s.questionsAnswered);
     final totalCorrect = sessions.fold<int>(0, (sum, s) => sum + s.correctAnswers);
     return Result.success({

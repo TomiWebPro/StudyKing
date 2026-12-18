@@ -11,6 +11,7 @@ import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/utils/responsive.dart';
 import 'package:studyking/core/utils/share_outcome.dart';
+import 'package:studyking/core/utils/study_time.dart';
 import 'package:studyking/core/utils/time_utils.dart';
 import 'package:studyking/core/widgets/widgets.dart';
 import 'package:studyking/core/services/mastery_graph_service.dart';
@@ -785,8 +786,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       // No planned duration recorded (legacy rows): an explicitly running
       // session gets the maximum timer length, plus the recent window,
       // before it can be considered abandoned.
-      const maxTimerDuration = Duration(minutes: 180);
-      return elapsed > maxTimerDuration + Timeouts.recentSessionWindow;
+      return elapsed > maxTimerSessionDuration + Timeouts.recentSessionWindow;
     }
     return elapsed > Timeouts.recentSessionWindow;
   }
@@ -811,25 +811,29 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> with Automa
       ),
     );
     if (confirmed == true && mounted) {
-      // Dismissal must write a proper end state, not just completed:true
-      // with endTime still null and a zero persisted duration: close the
-      // session out with an end time and the elapsed duration. A recorded
-      // duration is kept; otherwise elapsed time is capped at the planned
-      // duration when one was recorded (the timer would have stopped there).
+      // Canonical study-time rule (#2562, architect-marker:
+      // canonical-study-time): [creditedStudyDurationMs] decides how much
+      // time this session actually earned. A started session (inProgress,
+      // or a recorded actualDurationMs) closes as completed with exactly
+      // that credited time. A never-started planned lesson was missed, not
+      // studied: close it as cancelled with zero credited minutes so it
+      // cannot inflate totals, streaks, or the daily cap.
       final now = DateTime.now();
-      final elapsedMs = now.difference(session.startTime).inMilliseconds;
-      final plannedMs = session.plannedDuration?.inMilliseconds;
-      final dismissedDurationMs = session.actualDurationMs > 0
-          ? session.actualDurationMs
-          : (plannedMs != null && elapsedMs > plannedMs)
-              ? plannedMs
-              : elapsedMs;
-      final dismissed = session.copyWith(
-        completed: true,
-        status: SessionStatus.completed,
-        endTime: now,
-        actualDurationMs: dismissedDurationMs,
-      );
+      final creditedMs = creditedStudyDurationMs(session, now);
+      final started = SessionRepository.sessionActuallyHappened(session);
+      final dismissed = started
+          ? session.copyWith(
+              completed: true,
+              status: SessionStatus.completed,
+              endTime: now,
+              actualDurationMs: creditedMs,
+            )
+          : session.copyWith(
+              completed: false,
+              status: SessionStatus.cancelled,
+              endTime: now,
+              actualDurationMs: 0,
+            );
       final saveResult = await _sessionRepository.save(dismissed.id, dismissed);
       if (saveResult.isFailure) {
         _logger.w('Failed to dismiss stale session', saveResult.error);
