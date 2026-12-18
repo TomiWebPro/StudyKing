@@ -878,7 +878,24 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen>
   Future<void> _showExamHistory() async {
     final l10n = AppLocalizations.of(context)!;
     try {
-      final historyResult = await ExamSessionService.getSavedExamResults();
+      // History is per-student (#2111): without a resolved id the dialog
+      // would either be empty or, worse, mix profiles after a restore.
+      final studentResult = _studentIdService.getStudentId();
+      final studentId = studentResult.data ?? '';
+      if (studentResult.isFailure || studentId.isEmpty) {
+        _logger.w(
+          'Failed to resolve student id for exam history',
+          studentResult.error,
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(l10n.noExamHistory)));
+        }
+        return;
+      }
+      final historyResult =
+          await ExamSessionService.getSavedExamResults(studentId: studentId);
       if (historyResult.isFailure) {
         _logger.w('Failed to load exam history', historyResult.error);
         if (mounted) {
