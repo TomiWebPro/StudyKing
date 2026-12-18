@@ -56,6 +56,12 @@ void main() {
       expect(chunks.length, greaterThan(1));
       for (var i = 0; i < chunks.length; i++) {
         expect(chunks[i].chunkIndex, i);
+        // #1315: the ceiling holds even without any section structure.
+        expect(
+          chunks[i].text.length,
+          lessThanOrEqualTo(ChunkedContentProcessor.maxCharsPerChunk),
+          reason: 'chunk $i exceeds the ceiling',
+        );
       }
     });
 
