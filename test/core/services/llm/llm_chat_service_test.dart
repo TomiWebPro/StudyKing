@@ -4634,6 +4634,30 @@ void main() {
         );
       }
     });
+
+    test('OpenAI flushes a final unterminated event before failing', () async {
+      final client = _FakeHttpClient();
+      client.handler = (_) async => http.Response('data: not-json\n', 200);
+      const config = LlmConfiguration(
+        provider: LlmProvider.openAI,
+        apiKey: 'key',
+      );
+      final service = LlmService(
+        config: config,
+        httpClient: client,
+        retryConfig: const LlmRetryConfig(maxAttempts: 0),
+      );
+      // The event never ends with a blank line, so it is only handed to the
+      // parser by the end-of-stream flush - and must still fail the stream.
+      await expectLater(
+        service.chatStream(message: 'Hi', modelId: 'm-eof-flush').toList(),
+        throwsA(
+          predicate(
+            (Object e) => e.toString().contains('malformed stream chunk'),
+          ),
+        ),
+      );
+    });
   });
 
   group('empty backup model failover (#1135)', () {
