@@ -54,6 +54,7 @@ void visualMatrix(
   List<double> scales = const [1, 1.5, 2],
   bool checkPhoneAccessibility = false,
   AccessibilityGuideline contrastGuideline = textContrastGuideline,
+  bool assertScaleVariantsDiffer = false,
 }) {
   if (const {
     'app_shell',
@@ -117,7 +118,22 @@ void visualMatrix(
               pixelRatio: 2,
             );
 
-            if (scale == 1) expect(scaled, orderedEquals(png));
+            if (scale == 1) {
+              expect(scaled, orderedEquals(png));
+            } else if (assertScaleVariantsDiffer) {
+              // Golden PNGs are untracked local fixtures, so the golden
+              // comparison alone is vacuous on a clean checkout. This
+              // in-memory assertion keeps the text-scale sweep meaningful:
+              // an identical render means the scale never reached the widget.
+              expect(
+                scaled,
+                isNot(equals(png)),
+                reason:
+                    '$name ${locale.languageCode} ${size.width.toInt()} '
+                    '${scale}x render is byte-identical to the 1.0x render - '
+                    'the text scale never reached the widget',
+              );
+            }
             await expectVisualGolden(
               scaled,
               buildGoldenPathWithTextScale(name, locale, size, scale, mode),
