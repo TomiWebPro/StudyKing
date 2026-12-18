@@ -97,10 +97,8 @@ class TopicDependency extends HiveObject {
 
   static String _requireTopicId(Map<String, dynamic> json) {
     final topicId = json['topicId'];
-    if (topicId is! String) {
-      throw FormatException('TopicDependency missing topicId', json);
-    }
-    return topicId;
+    if (topicId is String) return topicId;
+    throw FormatException('TopicDependency missing topicId', json);
   }
 
   static Map<String, double> _weightsFromJson(Map<dynamic, dynamic> raw) =>
