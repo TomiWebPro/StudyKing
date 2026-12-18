@@ -562,6 +562,135 @@ void main() {
         expect(result.data, contains('day 3 of 4'));
       });
 
+      PlannedTopic planTopic(String id, String title) => PlannedTopic(
+            topicId: id,
+            topicTitle: title,
+            priority: 0.8,
+            reason: 'weak topic',
+            readinessScore: 0.4,
+            reviewUrgency: 0.6,
+            estimatedQuestions: 5,
+            estimatedMinutes: 20,
+            reasons: const ['weak topic'],
+          );
+
+      DailyPlan planDay(
+        DateTime date,
+        int dayNumber, {
+        List<PlannedTopic> topics = const [],
+        int targetQuestions = 10,
+        int targetMinutes = 30,
+      }) =>
+          DailyPlan(
+            date: date,
+            dayNumber: dayNumber,
+            priorityTopics: topics,
+            reviewQuestionIds: const [],
+            stretchGoalQuestionIds: const [],
+            targetQuestions: targetQuestions,
+            targetMinutes: targetMinutes,
+          );
+
+      PersonalLearningPlan detailedPlan(List<DailyPlan> days) =>
+          PersonalLearningPlan(
+            studentId: 'test-student',
+            generatedAt: days.isEmpty ? DateTime.now() : days.first.date,
+            dailyPlans: days,
+            summary: PlanSummary(
+              totalQuestions: 40,
+              totalMinutes: 120,
+              newTopics: 3,
+              reviewTopics: 2,
+              estimatedCoverage: 0.75,
+              focusAreas: const ['Algebra', 'Geometry'],
+            ),
+            recommendations: const [],
+          );
+
+      test('includes today\'s plan topics, targets and plan totals (#1480)',
+          () async {
+        final now = DateTime.now();
+        final planner = _FakePlannerService()
+          ..setPlan(detailedPlan([
+            planDay(now, 1,
+                topics: [planTopic('t1', 'Algebra')],
+                targetQuestions: 12,
+                targetMinutes: 45),
+            planDay(now.add(const Duration(days: 1)), 2,
+                topics: [planTopic('t2', 'Geometry')]),
+          ]));
+
+        final builder = _createBuilder(plannerService: planner);
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, contains('Plan schedule for today'));
+        expect(result.data, contains('Algebra'));
+        expect(result.data, contains('Geometry'));
+        expect(result.data, contains('12 questions / 45 minutes'));
+        expect(result.data, contains('Plan totals: 40 questions / 120 minutes'));
+        expect(result.data, contains('focus areas: Algebra, Geometry'));
+      });
+
+      test('bounds the plan schedule to today and the next two days (#1480)',
+          () async {
+        final now = DateTime.now();
+        final planner = _FakePlannerService()
+          ..setPlan(detailedPlan([
+            planDay(now, 1, topics: [planTopic('t1', 'Today topic')]),
+            planDay(now.add(const Duration(days: 1)), 2,
+                topics: [planTopic('t2', 'Tomorrow topic')]),
+            planDay(now.add(const Duration(days: 2)), 3,
+                topics: [planTopic('t3', 'Day after topic')]),
+            planDay(now.add(const Duration(days: 3)), 4,
+                topics: [planTopic('t4', 'Beyond horizon topic')]),
+          ]));
+
+        final builder = _createBuilder(plannerService: planner);
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, contains('Today topic'));
+        expect(result.data, contains('Tomorrow topic'));
+        expect(result.data, contains('Day after topic'));
+        expect(result.data, isNot(contains('Beyond horizon topic')));
+      });
+
+      test('caps priority topics per plan day (#1480)', () async {
+        final now = DateTime.now();
+        final planner = _FakePlannerService()
+          ..setPlan(detailedPlan([
+            planDay(now, 1, topics: [
+              for (var i = 0; i < 8; i++) planTopic('t$i', 'Topic $i'),
+            ]),
+          ]));
+
+        final builder = _createBuilder(plannerService: planner);
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, contains('Topic 4'));
+        expect(result.data, isNot(contains('Topic 5')));
+      });
+
+      test('omits the plan schedule for an expired plan (#1480)', () async {
+        final now = DateTime.now();
+        final planner = _FakePlannerService()
+          ..setPlan(detailedPlan([
+            planDay(now.subtract(const Duration(days: 2)), 1,
+                topics: [planTopic('t1', 'Stale topic')]),
+            planDay(now.subtract(const Duration(days: 1)), 2),
+          ]));
+
+        final builder = _createBuilder(plannerService: planner);
+        final result = await builder.buildContextPrompt();
+
+        expect(result.isSuccess, isTrue);
+        expect(result.data, isNot(contains('Plan schedule')));
+        expect(result.data, isNot(contains('Stale topic')));
+        expect(result.data, isNot(contains('Plan totals')));
+      });
+
       test('includes upcoming lessons', () async {
         final planner = _FakePlannerService();
         planner.setScheduledLessons([

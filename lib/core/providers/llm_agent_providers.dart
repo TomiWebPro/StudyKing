@@ -37,6 +37,7 @@ import 'package:studyking/features/mentor/services/tools/get_student_stats_tool.
 import 'package:studyking/features/mentor/services/tools/generate_lesson_blocks_tool.dart';
 import 'package:studyking/features/mentor/services/tools/create_plan_tool.dart';
 import 'package:studyking/features/mentor/services/tools/modify_plan_tool.dart';
+import 'package:studyking/features/mentor/services/tools/get_daily_plan_tool.dart';
 import 'package:studyking/features/mentor/services/tools/add_subject_to_plan_tool.dart';
 import 'package:studyking/features/mentor/services/tools/get_weak_topics_tool.dart';
 import 'package:studyking/features/mentor/services/tools/get_adherence_trends_tool.dart';
@@ -224,6 +225,9 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
       pendingActionRepo: plannerService.pendingActionRepo,
     ),
     ModifyPlanTool(plannerService: plannerService, localeName: localeName),
+    // Read-only counterpart to modify_plan (#1480): the mentor must be able to
+    // inspect the schedule before proposing changes to it.
+    GetDailyPlanTool(plannerService: plannerService),
     // Vision Next-Term §3.1 (scenario_longterm_user_accelerates Step 2): add a
     // new subject to the student's existing plan. The callback loads the active
     // plan and delegates to PlannerService.addSubjectToPlan, which merges the

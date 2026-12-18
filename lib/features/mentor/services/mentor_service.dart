@@ -409,11 +409,36 @@ class MentorService {
     }
   }
 
+  /// Stable long-term-memory session id for this student's mentor
+  /// conversation.
+  ///
+  /// Reusing one id per student makes every summary overwrite the previous
+  /// one instead of minting a new memory session for each message (#1476).
+  /// It matches the conversation memory's session id, so the rolling summary
+  /// and the conversation it summarizes always refer to the same session.
+  String get _mentorMemorySessionId => 'mentor_$_studentId';
+
+  /// Assistant replies between long-term-memory summary writes.
+  ///
+  /// Summarizing on every reply spent an extra LLM call per message and fed a
+  /// near-duplicate summary of the same rolling window into every later
+  /// prompt (#1476). The first reply still summarizes (so a short
+  /// conversation is remembered at all) and later summaries run every
+  /// [_summaryEveryTurns] turns, always overwriting the same session with the
+  /// latest conversation content.
+  static const int _summaryEveryTurns = 5;
+
+  /// Assistant replies since the last summary attempt.
+  int _turnsSinceSummary = 0;
+
   Future<void> _storeMentorSessionSummary(String responseContent) async {
     final ltm = _longTermMemory;
     if (ltm == null) return;
+    final shouldSummarize = _turnsSinceSummary == 0 ||
+        _turnsSinceSummary % _summaryEveryTurns == 0;
+    _turnsSinceSummary++;
+    if (!shouldSummarize) return;
     try {
-      final sessionId = 'mentor_${DateTime.now().millisecondsSinceEpoch}';
       final messages = ConversationMemory.fromConversationMessages(
         _memory.getHistory(),
       );
@@ -422,7 +447,7 @@ class MentorService {
         llmService: _llmService,
         modelId: _modelId,
         studentId: _studentId,
-        sessionId: sessionId,
+        sessionId: _mentorMemorySessionId,
         conversationMessages: messages,
         topicTitle: 'Mentor Session',
       );

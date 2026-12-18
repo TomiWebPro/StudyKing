@@ -165,6 +165,18 @@ class MentorContextBuilder {
   /// Upper bound on assigned homework items shown per recap.
   static const int _maxRecapHomework = 2;
 
+  /// Upper bound on plan days detailed in the mentor context: today plus the
+  /// next two days is what scheduling questions ("what's planned today?",
+  /// "can I fit this in?") actually need (#1480).
+  static const int _maxPlanDaysInContext = 3;
+
+  /// Upper bound on priority topics listed per plan day (prompt stays
+  /// bounded even for days with long topic lists).
+  static const int _maxPlanTopicsPerDay = 5;
+
+  /// Upper bound on plan-wide focus areas listed in the summary totals line.
+  static const int _maxPlanFocusAreas = 3;
+
   Future<Result<String>> buildContextPrompt({String? userMessage}) async {
     try {
       final statsResult = await _progressTracker.getOverallStats(_plannerService.studentId);
@@ -267,6 +279,9 @@ class MentorContextBuilder {
       if (planDay != null) {
         buffer.writeln('$bullet${l10n.mentorContextPlanPhase(planDay, plan.dailyPlans.length)}');
       }
+      // The mentor manages the schedule, so it must see the actual day-by-day
+      // plan (topics, targets, totals), not just the phase line (#1480).
+      _appendPlanSchedule(buffer, plan, bullet);
       if (adherenceDeviation != null) {
         buffer.writeln('$bullet${l10n.mentorContextPlanAdherence(formatPercent(adherenceDeviation.averageAdherence * 100, _localeName, minFractionDigits: 1, maxFractionDigits: 1))}');
         if (adherenceDeviation.consecutiveLowDays > 0) {
@@ -804,6 +819,74 @@ class MentorContextBuilder {
       if (dDay == today) return day.dayNumber;
     }
     return null;
+  }
+
+  /// Appends today's and the next days' plan entries (bounded) plus the
+  /// plan-wide summary totals.
+  ///
+  /// The mentor previously received only the phase line, so it could not
+  /// answer "what's on my plan today?" or judge whether new work fits the
+  /// schedule it is supposed to manage (#1480). Days outside the horizon
+  /// (expired/future plan) are omitted, mirroring the phase line's #1261
+  /// treatment, so an inactive plan is never described as if it were current.
+  /// LLM-facing text stays invariant English per AGENTS.md i18n rules.
+  void _appendPlanSchedule(
+    StringBuffer buffer,
+    PersonalLearningPlan plan,
+    String bullet,
+  ) {
+    final today = DateTime.now().dateOnly;
+    final horizon =
+        today.add(const Duration(days: _maxPlanDaysInContext - 1));
+    final days = plan.dailyPlans
+        .where((day) {
+          final date = day.date.dateOnly;
+          return !date.isBefore(today) && !date.isAfter(horizon);
+        })
+        .take(_maxPlanDaysInContext)
+        .toList();
+    if (days.isEmpty) return;
+
+    buffer.writeln(
+      '$bullet Plan schedule for today and the next '
+      '${_maxPlanDaysInContext - 1} day(s):',
+    );
+    for (final day in days) {
+      final topics = day.priorityTopics
+          .map((topic) => topic.topicTitle)
+          .where((title) => title.isNotEmpty)
+          .take(_maxPlanTopicsPerDay)
+          .toList();
+      final topicPart =
+          topics.isEmpty ? 'no topics assigned' : topics.join(', ');
+      final focusPart = (day.focus != null && day.focus!.isNotEmpty)
+          ? '; focus: ${day.focus}'
+          : '';
+      final restPart = day.isRestDay ? '; REST DAY' : '';
+      buffer.writeln(
+        '  - ${_formatPlanDate(day.date)} (day ${day.dayNumber}): $topicPart; '
+        'targets ${day.targetQuestions} questions / ${day.targetMinutes} '
+        'minutes$focusPart$restPart',
+      );
+    }
+
+    final summary = plan.summary;
+    final focusAreas =
+        summary.focusAreas.take(_maxPlanFocusAreas).join(', ');
+    buffer.writeln(
+      '  $bullet Plan totals: ${summary.totalQuestions} questions / '
+      '${summary.totalMinutes} minutes; new topics ${summary.newTopics}, '
+      'review topics ${summary.reviewTopics}; estimated coverage '
+      '${(summary.estimatedCoverage * 100).round()}%'
+      '${focusAreas.isEmpty ? '' : '; focus areas: $focusAreas'}',
+    );
+  }
+
+  /// Locale-neutral ISO date for LLM-facing plan lines.
+  static String _formatPlanDate(DateTime date) {
+    final month = date.month.toString().padLeft(2, '0');
+    final day = date.day.toString().padLeft(2, '0');
+    return '${date.year}-$month-$day';
   }
 
   /// Formats the newest accuracy points for a readiness trend line.
