@@ -843,6 +843,56 @@ class TutorService {
     try {
       final now = _clock.now();
       final elapsedMs = _elapsedMinutes(session) * msPerMinute;
+      final endTime = session.endTime ?? now;
+      final tutorMetadata = TutorMetadata(
+        topicTitle: session.topicTitle,
+        lessonPlanJson: session.lessonPlanJson,
+        confidenceRating: session.confidenceRating,
+        tutorNotes: session.tutorNotes,
+        topicsCovered: session.topicsCovered,
+        totalMessages: session.totalMessages,
+        totalTokensUsed: session.totalTokensUsed,
+      );
+
+      // One Session per lesson (#1445): when the lesson was opened from a
+      // booked planner session, fold the tutor outcome into that record
+      // instead of inserting a second row. Otherwise the booked row keeps its
+      // wall-clock interval and `getTodayDurationMs` counts the lesson twice.
+      // The booked record keeps its id (planner/reminder link);
+      // `_updateScheduledSession` only completes it.
+      final scheduledSessionId = _scheduledSessionId;
+      if (scheduledSessionId != null) {
+        final existingResult =
+            await _database.sessionRepository.get(scheduledSessionId);
+        final existing = existingResult.data;
+        if (existing != null) {
+          final merged = existing.copyWith(
+            startTime: session.startTime,
+            endTime: endTime,
+            actualDurationMs: elapsedMs,
+            questionsAnswered: session.questionsAsked,
+            correctAnswers: session.questionsCorrect,
+            tutorSessionId: session.id,
+            tutorMetadata: tutorMetadata,
+          );
+          final mergeResult = await _database.sessionRepository
+              .save(merged.id, merged);
+          if (mergeResult.isFailure) {
+            _logger.w(
+              'Failed to merge tutor session ${session.id} into booked '
+              'session $scheduledSessionId',
+              mergeResult.error,
+            );
+          }
+          return;
+        }
+        _logger.w(
+          'Booked session $scheduledSessionId not found; saving tutor '
+          'session ${session.id} as a standalone Session',
+          existingResult.error,
+        );
+      }
+
       final sessionToSave = Session(
         id: session.id,
         studentId: session.studentId,
@@ -851,20 +901,12 @@ class TutorService {
         sourceId: session.id,
         type: SessionType.tutoring,
         startTime: session.startTime,
-        endTime: session.endTime ?? now,
+        endTime: endTime,
         actualDurationMs: elapsedMs,
         questionsAnswered: session.questionsAsked,
         correctAnswers: session.questionsCorrect,
         completed: session.status == SessionStatus.completed,
-        tutorMetadata: TutorMetadata(
-          topicTitle: session.topicTitle,
-          lessonPlanJson: session.lessonPlanJson,
-          confidenceRating: session.confidenceRating,
-          tutorNotes: session.tutorNotes,
-          topicsCovered: session.topicsCovered,
-          totalMessages: session.totalMessages,
-          totalTokensUsed: session.totalTokensUsed,
-        ),
+        tutorMetadata: tutorMetadata,
       );
       final saveAsResult = await _database.sessionRepository
           .save(sessionToSave.id, sessionToSave);
@@ -890,11 +932,12 @@ class TutorService {
         // reminded". Capture the armed flag before clearing it so the OS
         // one-shot is cancelled only when it was actually scheduled (#2175).
         final hadReminder = existing.reminderScheduled;
+        // `_saveAsSessionModel` already merged the lesson outcome (start/end
+        // time, duration, tutor metadata) into this record (#1445); here the
+        // booked row is only marked complete and its reminder disarmed.
         final completedSession = existing.copyWith(
           status: SessionStatus.completed,
           completed: true,
-          endTime: session.endTime ?? _clock.now(),
-          tutorSessionId: session.id,
           reminderScheduled: false,
         );
         final completedSaveResult = await _database.sessionRepository
