@@ -110,6 +110,10 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
   List<MasteryState>? injectedMasteryStates;
   int getMasteryStateCallCount = 0;
 
+  /// When true [getAllMasteryStates] fails, exercising the callers'
+  /// failure branches.
+  bool failOnGetAll = false;
+
   @override
   Future<Result<void>> init() async => Result.success(null);
 
@@ -129,6 +133,7 @@ class FakeMasteryGraphRepository extends MasteryGraphRepository {
 
   @override
   Future<Result<List<MasteryState>>> getAllMasteryStates(String studentId) async {
+    if (failOnGetAll) return Result.failure('mastery read failed');
     final states = injectedMasteryStates;
     if (states != null) {
       return Result.success(states);
@@ -1440,6 +1445,88 @@ void main() {
             logs.any((l) =>
                 l.contains('[W]') &&
                 l.contains('Failed to persist daily adherence')),
+            isTrue,
+          );
+        });
+
+        test('logs a mastery read failure during milestone linking', () async {
+          final logs = <String>[];
+          final original = debugPrint;
+          debugPrint = (String? message, {int? wrapWidth}) {
+            if (message != null) logs.add(message);
+          };
+          addTearDown(() => debugPrint = original);
+
+          final now = DateTime.now();
+          await planRepo.savePlan(
+              _singleDayPlan(_dayWithTopics(now, ['topic1'])));
+          masteryRepo.failOnGetAll = true;
+
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 15,
+            actualMinutes: 30,
+          );
+
+          // The failure is logged, not fatal: the adherence record is
+          // still written and no milestone is completed from guesswork.
+          expect(result.isSuccess, isTrue);
+          expect(adherenceRepo.records, hasLength(1));
+          expect(roadmapRepo.saveCount, 0);
+          expect(
+            logs.any((l) =>
+                l.contains('[W]') &&
+                l.contains('Failed to read mastery states for roadmap linking')),
+            isTrue,
+          );
+        });
+
+        test('logs a failed roadmap save during milestone linking', () async {
+          final logs = <String>[];
+          final original = debugPrint;
+          debugPrint = (String? message, {int? wrapWidth}) {
+            if (message != null) logs.add(message);
+          };
+          addTearDown(() => debugPrint = original);
+
+          final now = DateTime.now();
+          await planRepo.savePlan(
+              _singleDayPlan(_dayWithTopics(now, ['topic1'])));
+          masteryRepo.injectedMasteryStates = [
+            MasteryState.initial(studentId: 'student1', topicId: 'topic1')
+                .copyWith(totalAttempts: 2, lastAttempt: now),
+          ];
+          await roadmapRepo.saveRoadmap(RoadmapModel(
+            id: 'rm-1',
+            studentId: 'student1',
+            goal: 'Goal',
+            createdAt: now,
+            milestones: [
+              MilestoneModel(
+                id: 'ms-1',
+                title: 'Week 1',
+                deadline: now,
+                topicsCovered: ['topic1'],
+                order: 1,
+              ),
+            ],
+          ));
+          roadmapRepo.failOnSave = true;
+
+          final result = await svc.recordDailyAdherence(
+            studentId: 'student1',
+            actualQuestions: 15,
+            actualMinutes: 30,
+          );
+
+          // The save Result is checked and logged; the adherence write
+          // does not silently claim the milestone was persisted.
+          expect(result.isSuccess, isTrue);
+          expect(adherenceRepo.records, hasLength(1));
+          expect(
+            logs.any((l) =>
+                l.contains('[W]') &&
+                l.contains('Failed to update roadmap milestones')),
             isTrue,
           );
         });
