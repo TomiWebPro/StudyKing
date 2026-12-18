@@ -12,6 +12,7 @@ import 'package:studyking/core/utils/csv_encoding.dart';
 import 'package:studyking/core/utils/number_format_utils.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/utils/pdf_fonts.dart';
+import 'package:studyking/core/utils/share_helper.dart';
 import 'package:studyking/core/utils/share_origin.dart';
 import 'package:studyking/core/utils/share_outcome.dart';
 import 'package:studyking/core/utils/study_utils.dart';
@@ -506,22 +507,16 @@ class ProgressExportService {
           'exportComprehensiveCSV failed for $studentId: ${csvResult.error}');
       return Result.failure(csvResult.error ?? 'Failed to export CSV');
     }
-    try {
-      final shareResult = await SharePlus.instance.share(
-        ShareParams(
-          files: [
-            XFile.fromData(csvBytes(csvResult.data!), name: '$filename.csv', mimeType: 'text/csv'),
-          ],
-          text: l10n.pdfProgressReport,
-          sharePositionOrigin:
-              sharePositionOrigin ?? defaultSharePositionOrigin(),
-        ),
-      );
-      return Result.success(shareResult.outcome);
-    } catch (e) {
-      _logger.w('Failed to share CSV for $studentId: $e', e);
-      return Result.failure('Failed to share CSV: $e');
-    }
+    return ShareHelper.shareWithOutcome(
+      ShareParams(
+        files: [
+          XFile.fromData(csvBytes(csvResult.data!), name: '$filename.csv', mimeType: 'text/csv'),
+        ],
+        text: l10n.pdfProgressReport,
+        sharePositionOrigin:
+            sharePositionOrigin ?? defaultSharePositionOrigin(),
+      ),
+    );
   }
 
   Future<Result<ShareOutcome>> shareComprehensiveJSON(
@@ -530,7 +525,7 @@ class ProgressExportService {
     AppLocalizations l10n, {
     Rect? sharePositionOrigin,
   }) async {
-    return Result.capture(() async {
+    final jsonResult = await Result.capture(() async {
       final overallStatsResult = await _tracker.getOverallStats(studentId);
       if (overallStatsResult.isFailure) {
         _logger.w('getOverallStats failed for $studentId: ${overallStatsResult.error}');
@@ -567,18 +562,21 @@ class ProgressExportService {
         'badges': badges,
       });
 
-      final shareResult = await SharePlus.instance.share(
-        ShareParams(
-          files: [
-            XFile.fromData(Uint8List.fromList(utf8.encode(json)), name: '$filename.json', mimeType: 'application/json'),
-          ],
-          text: l10n.pdfProgressReport,
-          sharePositionOrigin:
-              sharePositionOrigin ?? defaultSharePositionOrigin(),
-        ),
-      );
-      return shareResult.outcome;
+      return json;
     }, context: 'shareComprehensiveJSON');
+    if (jsonResult.isFailure) {
+      return Result.failure(jsonResult.error);
+    }
+    return ShareHelper.shareWithOutcome(
+      ShareParams(
+        files: [
+          XFile.fromData(Uint8List.fromList(utf8.encode(jsonResult.data!)), name: '$filename.json', mimeType: 'application/json'),
+        ],
+        text: l10n.pdfProgressReport,
+        sharePositionOrigin:
+            sharePositionOrigin ?? defaultSharePositionOrigin(),
+      ),
+    );
   }
 
   Future<Result<ShareOutcome>> shareComprehensivePDF(
@@ -593,21 +591,15 @@ class ProgressExportService {
           'exportComprehensivePDF failed for $studentId: ${pdfResult.error}');
       return Result.failure(pdfResult.error ?? 'Failed to export PDF');
     }
-    try {
-      final shareResult = await SharePlus.instance.share(
-        ShareParams(
-          files: [
-            XFile.fromData(Uint8List.fromList(pdfResult.data!), name: '$filename.pdf', mimeType: 'application/pdf'),
-          ],
-          text: l10n.pdfProgressReport,
-          sharePositionOrigin:
-              sharePositionOrigin ?? defaultSharePositionOrigin(),
-        ),
-      );
-      return Result.success(shareResult.outcome);
-    } catch (e) {
-      _logger.w('Failed to share PDF for $studentId: $e', e);
-      return Result.failure('Failed to share PDF: $e');
-    }
+    return ShareHelper.shareWithOutcome(
+      ShareParams(
+        files: [
+          XFile.fromData(Uint8List.fromList(pdfResult.data!), name: '$filename.pdf', mimeType: 'application/pdf'),
+        ],
+        text: l10n.pdfProgressReport,
+        sharePositionOrigin:
+            sharePositionOrigin ?? defaultSharePositionOrigin(),
+      ),
+    );
   }
 }

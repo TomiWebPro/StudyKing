@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -6,12 +7,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_constants.dart';
 import 'package:studyking/core/data/models/session_model.dart';
 import 'package:studyking/core/data/models/subject_model.dart';
-import 'package:studyking/core/providers/app_providers.dart' show settingsProvider;
+import 'package:studyking/core/providers/app_providers.dart'
+    show engagementAdherenceRepoProvider, settingsProvider;
 import 'package:studyking/features/subjects/providers/subject_repository_provider.dart';
 import 'package:studyking/core/routes/app_router.dart';
 import 'package:studyking/core/services/instrumentation_service.dart';
 import 'package:studyking/core/providers/service_providers.dart';
-import 'package:studyking/core/data/repositories/plan_adherence_repository.dart';
 import 'package:studyking/features/practice/providers/practice_providers.dart'
     show masteryGraphServiceProvider;
 import 'package:studyking/core/utils/id_generator.dart';
@@ -25,6 +26,8 @@ import 'package:studyking/core/data/repositories/session_repository.dart';
 import 'package:studyking/features/sessions/presentation/utils/session_utils.dart';
 import 'package:studyking/features/sessions/presentation/widgets/session_analytics.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
+
+enum _TrackerBackAction { stay, save, discard }
 
 class SessionTrackerScreen extends ConsumerStatefulWidget {
   final SessionRepository? sessionRepository;
@@ -198,6 +201,77 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     _timer = Timer.periodic(Timeouts.second, (_) => _updateElapsed());
   }
 
+  /// Back during tracking must not silently drop the tracked period
+  /// (#1753): offer Stay (timer keeps running), Save and Exit (persists
+  /// exactly one completed session for the tracked elapsed time), or
+  /// Discard and Exit (repository left unchanged).
+  Future<void> _confirmBackDuringTracking() async {
+    if (!_isTrackingSession || _isEndingSession || !mounted) return;
+    final l10n = AppLocalizations.of(context)!;
+    final navigator = Navigator.of(context);
+    final action = await showDialog<_TrackerBackAction>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.unsavedChanges),
+        content: Text(l10n.unsavedChangesDescription),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, _TrackerBackAction.stay),
+            child: Text(l10n.stay),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, _TrackerBackAction.discard),
+            child: Text(l10n.discardAndExit),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, _TrackerBackAction.save),
+            child: Text(l10n.saveAndExit),
+          ),
+        ],
+      ),
+    );
+    if (action == null ||
+        action == _TrackerBackAction.stay ||
+        !mounted ||
+        !_isTrackingSession) {
+      return;
+    }
+
+    if (action == _TrackerBackAction.discard) {
+      _timer?.cancel();
+      setState(() {
+        _isTrackingSession = false;
+        _sessionStartTime = null;
+        _elapsedSeconds = 0;
+      });
+      // Pop after the rebuild so PopScope (canPop now true) allows it.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) navigator.pop();
+      });
+      return;
+    }
+
+    // Save and exit: capture the elapsed period at confirmation time so
+    // the persisted duration matches the tracked time even if the write
+    // itself takes a while. Delegates to the same completion routine as
+    // the End button so persistence, adherence/mastery bookkeeping, the
+    // refresh and error handling exist once (#1753).
+    final startTime = _sessionStartTime;
+    if (startTime == null) return;
+    final endTime = DateTime.now();
+    setState(() => _isEndingSession = true);
+    final saved = await _completeTrackedSession(
+      startTime: startTime,
+      endTime: endTime,
+      questionsAnswered: 0,
+      correctAnswers: 0,
+    );
+    if (!saved || !mounted) return;
+    // The completion routine already reset the tracking state, so
+    // PopScope's canPop is true and the route can pop normally.
+    navigator.pop();
+  }
+
   void _updateElapsed() {
     if (_sessionStartTime == null) return;
     if (mounted) {
@@ -212,59 +286,65 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     _timer = Timer.periodic(Timeouts.second, (_) => _updateElapsed());
   }
 
-  Future<void> _endSession() async {
-    if (_isEndingSession) return;
-    _timer?.cancel();
-
-    if (_sessionStartTime == null) return;
-
-    final endTime = DateTime.now();
-    final startTime = _sessionStartTime!;
-    final duration = endTime.difference(startTime).inMilliseconds;
-
-    if (!mounted) return;
-
-    // Set the in-flight flag before the dialog: a second tap while the
-    // save chain runs must not open another dialog and persist a second
-    // session for the same study period.
-    setState(() => _isEndingSession = true);
-
-    final stats = await showDialog<_SessionEndStats>(
-      context: context,
-      builder: (context) => const _SessionEndDialog(),
-    );
-
-    if (!mounted) return;
-
-    if (stats == null) {
-      // Dialog dismissed without saving: keep tracking and re-enable End.
-      setState(() => _isEndingSession = false);
-      _resumeTimer();
-      return;
+  /// Reads the student id for session completion.
+  ///
+  /// Returns null (after surfacing the failure) when the id cannot be
+  /// read, so a session is never silently persisted under an empty
+  /// student id.
+  String? _readStudentId() {
+    final fixed = widget.fixedStudentId;
+    if (fixed != null && fixed.isNotEmpty) return fixed;
+    final result = ref.read(studentIdServiceProvider).getStudentId();
+    final id = result.data ?? '';
+    if (result.isFailure || id.isEmpty) {
+      _logger.w('Failed to read student id for session completion',
+          result.error ?? 'empty student id');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.errorOccurred)),
+        );
+      }
+      return null;
     }
+    return id;
+  }
 
-    final questionsAnswered = stats.questionsAnswered;
-    final correctAnswers = stats.correctAnswers;
-    final studentId = widget.fixedStudentId ?? (ref.read(studentIdServiceProvider).getStudentId().data ?? '');
-
-    final id = IdGenerator.generate('session');
+  /// The single completion path for a tracked period, shared by the End
+  /// button and the back-save action (#1753): persists exactly one
+  /// completed [Session], then runs the plan-adherence and mastery
+  /// bookkeeping and refreshes the session list.
+  ///
+  /// Returns false when nothing was persisted (student id unavailable or
+  /// save failed) and leaves the in-flight flag cleared; the caller
+  /// decides whether to keep tracking and resume the timer.
+  Future<bool> _completeTrackedSession({
+    required DateTime startTime,
+    required DateTime endTime,
+    required int questionsAnswered,
+    required int correctAnswers,
+  }) async {
+    final studentId = _readStudentId();
+    if (studentId == null) {
+      if (mounted) setState(() => _isEndingSession = false);
+      return false;
+    }
+    final duration = endTime.difference(startTime).inMilliseconds;
 
     try {
       final session = Session(
-        id: id,
+        id: IdGenerator.generate('session'),
         startTime: startTime,
         endTime: endTime,
         actualDurationMs: duration,
         questionsAnswered: questionsAnswered,
         correctAnswers: correctAnswers,
         studentId: studentId,
-        subjectId: _selectedSubjectId,
+        subjectId: _selectedSubjectId.isEmpty ? null : _selectedSubjectId,
         type: SessionType.manual,
         completed: true,
         status: SessionStatus.completed,
       );
-      final saveResult =
-          await _sessionRepository.save(session.id, session);
+      final saveResult = await _sessionRepository.save(session.id, session);
       if (saveResult.isFailure) {
         // Repository.save reports write failures as Result.failure (it does
         // not throw), so the checked result — not the catch below — is the
@@ -277,14 +357,11 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                   .failedToSaveSession(saveResult.error ?? '')),
             ),
           );
-          // Keep tracking so the period is not lost; re-enable End and
-          // resume the timer so the failure can be retried.
           setState(() => _isEndingSession = false);
-          _resumeTimer();
         }
         // Skip adherence/mastery tracking for the session that was not
         // persisted.
-        return;
+        return false;
       }
     } catch (e) {
       _logger.w('Failed to save manual session', e);
@@ -293,9 +370,8 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
           SnackBar(content: Text(AppLocalizations.of(context)!.failedToSaveSession(''))),
         );
         setState(() => _isEndingSession = false);
-        _resumeTimer();
       }
-      return;
+      return false;
     }
 
     // Track plan adherence via InstrumentationService
@@ -305,25 +381,31 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       final planResult = await planRepo.loadPlan(studentId);
       final plan = planResult.data;
       if (plan != null) {
+        final now = DateTime.now();
         final todayPlan = plan.dailyPlans.where((d) =>
-            d.date.year == DateTime.now().year &&
-            d.date.month == DateTime.now().month &&
-            d.date.day == DateTime.now().day).firstOrNull;
+            d.date.year == now.year &&
+            d.date.month == now.month &&
+            d.date.day == now.day).firstOrNull;
         if (todayPlan != null) {
-          final instrumentation = InstrumentationService(
-            adherenceRepository: PlanAdherenceRepository(),
-          );
-          await instrumentation.init();
-          final recordResult = await instrumentation.recordPlanAdherence(
-            studentId: studentId,
-            date: DateTime.now(),
-            plannedQuestions: todayPlan.targetQuestions,
-            actualQuestions: questionsAnswered,
-            plannedMinutes: todayPlan.targetMinutes,
-            actualMinutes: duration ~/ msPerMinute,
-          );
-          if (recordResult.isFailure) {
-            _logger.w('Failed to record plan adherence for $studentId: ${recordResult.error}');
+          final adherenceRepo = ref.read(engagementAdherenceRepoProvider);
+          final initResult = await adherenceRepo.init();
+          if (initResult.isFailure) {
+            _logger.w('Failed to init plan adherence repository', initResult.error);
+          } else {
+            final instrumentation = InstrumentationService(
+              adherenceRepository: adherenceRepo,
+            );
+            final recordResult = await instrumentation.recordPlanAdherence(
+              studentId: studentId,
+              date: now,
+              plannedQuestions: todayPlan.targetQuestions,
+              actualQuestions: questionsAnswered,
+              plannedMinutes: todayPlan.targetMinutes,
+              actualMinutes: duration ~/ msPerMinute,
+            );
+            if (recordResult.isFailure) {
+              _logger.w('Failed to record plan adherence for $studentId: ${recordResult.error}');
+            }
           }
         }
       }
@@ -350,8 +432,9 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       _logger.w('Failed to track mastery improvement after session', e);
     }
 
-    if (!mounted) return;
+    if (!mounted) return true;
 
+    _timer?.cancel();
     setState(() {
       _isTrackingSession = false;
       _sessionStartTime = null;
@@ -359,6 +442,48 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
     });
 
     await _loadSessions();
+    return true;
+  }
+
+  Future<void> _endSession() async {
+    if (_isEndingSession) return;
+    _timer?.cancel();
+
+    if (_sessionStartTime == null) return;
+
+    final endTime = DateTime.now();
+    final startTime = _sessionStartTime!;
+
+    if (!mounted) return;
+
+    // Set the in-flight flag before the dialog: a second tap while the
+    // save chain runs must not open another dialog and persist a second
+    // session for the same study period.
+    setState(() => _isEndingSession = true);
+
+    final stats = await showDialog<_SessionEndStats>(
+      context: context,
+      builder: (context) => const _SessionEndDialog(),
+    );
+
+    if (!mounted) return;
+
+    if (stats == null) {
+      // Dialog dismissed without saving: keep tracking and re-enable End.
+      setState(() => _isEndingSession = false);
+      _resumeTimer();
+      return;
+    }
+
+    final saved = await _completeTrackedSession(
+      startTime: startTime,
+      endTime: endTime,
+      questionsAnswered: stats.questionsAnswered,
+      correctAnswers: stats.correctAnswers,
+    );
+    // A failed completion keeps tracking so the period is not lost;
+    // resume the timer so it can be retried.
+    if (!saved && mounted) _resumeTimer();
   }
 
   @override
@@ -404,7 +529,13 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
       );
     }
 
-    return Scaffold(
+    return PopScope(
+      canPop: !_isTrackingSession,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        await _confirmBackDuringTracking();
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: Text(l10n.studySessionTracker),
       ),
@@ -471,7 +602,9 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
                             child: Text(s.name, overflow: TextOverflow.ellipsis),
                           )).toList(),
                           onChanged: (v) {
-                            if (v != null) setState(() => _selectedSubjectId = v);
+                            if (v != null) {
+                              setState(() => _selectedSubjectId = v);
+                            }
                           },
                         ),
                       ),
@@ -567,6 +700,7 @@ class _SessionTrackerScreenState extends ConsumerState<SessionTrackerScreen> wit
         ),
       ),
       ),
+    ),
     );
   }
 

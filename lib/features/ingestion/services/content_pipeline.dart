@@ -7,11 +7,13 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
 import 'package:studyking/core/utils/string_extensions.dart';
+import 'package:studyking/core/utils/topic_title_matcher.dart';
 import 'package:studyking/core/data/enums.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import 'package:studyking/core/data/models/question_model.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm/llm_chat_service.dart';
+import 'package:studyking/core/services/jev_document_service.dart';
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/data/models/source_model.dart';
 import 'package:studyking/features/ingestion/data/repositories/source_repository.dart';
@@ -68,6 +70,7 @@ class PipelineCancelToken {
 
 class ContentPipeline {
   final LlmService _llmService;
+  final JevDocumentService? _jev;
   final SourceRepository _sourceRepository;
 
   SourceRepository get sourceRepository => _sourceRepository;
@@ -94,6 +97,7 @@ class ContentPipeline {
 
   ContentPipeline({
     required LlmService llmService,
+    JevDocumentService? jev,
     required SourceRepository sourceRepository,
     required TopicRepository topicRepository,
     required QuestionRepository questionRepository,
@@ -110,6 +114,7 @@ class ContentPipeline {
     AsrEngine? asrEngine,
     String feature = 'pdf_ingestion',
   })  : _llmService = llmService,
+        _jev = jev,
         _sourceRepository = sourceRepository,
         _topicRepository = topicRepository,
         _questionRepository = questionRepository,
@@ -120,7 +125,12 @@ class ContentPipeline {
             documentExtractor ?? DocumentExtractor(llmService: llmService, modelId: transcriptionModelId, localeName: localeName, asrEngine: asrEngine),
         _webScraper = webScraper ?? WebScraper(),
         _chunkedProcessor = chunkedProcessor ??
-            ChunkedContentProcessor(llmService: llmService, localeName: localeName, feature: feature),
+            ChunkedContentProcessor(
+              llmService: llmService,
+              jev: jev,
+              localeName: localeName,
+              feature: feature,
+            ),
         _subjectRepository = subjectRepository ?? SubjectRepository(),
         _questionValidator = questionValidator ?? const QuestionValidator(),
         _localeName = localeName,
@@ -667,48 +677,45 @@ class ContentPipeline {
       _logger.d('Stage 1 complete: text extracted (${extractionResult.text.length} chars) via ${extractionResult.extractionMethod}');
 
       _chunkedProcessor.reset();
+      var studyChunks = chunks;
 
       if (runToken.isCancelled) return await _cancelledRunResult(updated);
       if (possibleTopics.isNotEmpty) {
         onProgress?.call(ProcessingStatus.classifying, _l10n.pipelineStageClassifyingTopic);
         updated = _updateStatus(updated, ProcessingStatus.classifying);
 
-        String matchedTopicId;
-        String matchedTopicConfidence;
-        if (chunks.length > 1) {
-          final classificationResult = await _chunkedProcessor.classifyChunks(
-            chunks: chunks,
-            possibleTopics: possibleTopics,
-            modelId: classificationModelId,
-            subjectId: subjectId,
-          );
-          matchedTopicId = await _resolveClassifiedTopic(
-            classificationResult.topicId,
-            possibleTopics,
-            subjectId,
-          );
-          matchedTopicConfidence = classificationResult.confidence.toStringAsFixed(2);
-          _logger.d('Chunked classification: topic="${classificationResult.topicId}" confidence=${classificationResult.confidence.toStringAsFixed(2)}');
-        } else {
-          matchedTopicId = await _classifyTopic(
-            textToClassify,
-            possibleTopics,
-            classificationModelId,
-            subjectId,
-          );
-          matchedTopicConfidence = '';
-        }
-
+        // One classification path for every source size: the processor
+        // canonicalizes each classifier answer before voting and reports one
+        // confidence meaning plus the classifier provenance, so the stored
+        // topicConfidence is comparable whether Jev, the LLM or both answered
+        // (#3304).
+        final classificationResult = await _chunkedProcessor.classifyChunks(
+          chunks: chunks,
+          possibleTopics: possibleTopics,
+          modelId: classificationModelId,
+          subjectId: subjectId,
+        );
+        if (runToken.isCancelled) return await _cancelledRunResult(updated);
+        studyChunks = classificationResult.studyChunks ?? chunks;
+        final matchedTopicId = await _resolveClassifiedTopic(
+          classificationResult.topicId,
+          possibleTopics,
+          subjectId,
+        );
         if (matchedTopicId.isNotEmpty) {
           updated = updated.copyWith(
             topicId: matchedTopicId,
-            topicConfidence: matchedTopicConfidence,
+            topicConfidence: classificationResult.confidence.toStringAsFixed(2),
+            topicClassifier: classificationResult.classifier,
           );
           final topicSave = await _saveSource(updated);
           if (topicSave.isFailure) {
             return Result.failure(topicSave.error);
           }
         }
+        _logger.d(
+          'Classification: topic="${classificationResult.topicId}" confidence=${classificationResult.confidence.toStringAsFixed(2)} classifier=${classificationResult.classifier}',
+        );
         _logger.d('Stage 2 complete: topic classified');
       } else if (subjectId.isNotEmpty &&
           (type == SourceType.syllabus || syllabusMode)) {
@@ -733,10 +740,21 @@ class ContentPipeline {
       onProgress?.call(ProcessingStatus.summarizing, _l10n.pipelineStageSummarizing);
       updated = _updateStatus(updated, ProcessingStatus.summarizing);
 
+      if (_jev != null && possibleTopics.isEmpty && chunks.length > 1) {
+        final screened = await _chunkedProcessor.classifyChunks(
+          chunks: chunks,
+          possibleTopics: const [],
+          modelId: classificationModelId,
+          subjectId: subjectId,
+        );
+        if (runToken.isCancelled) return await _cancelledRunResult(updated);
+        studyChunks = screened.studyChunks ?? chunks;
+      }
+
       String summary = '';
       if (chunks.length > 1) {
         final summaryResult = await _chunkedProcessor.generateConsolidatedSummary(
-          chunks: chunks,
+          chunks: studyChunks,
           modelId: summarizationModelId,
         );
         if (summaryResult.isFailure) {
@@ -766,7 +784,7 @@ class ContentPipeline {
         List<String> questionIds;
         if (chunks.length > 1) {
           questionIds = await _generateQuestionsChunked(
-            chunks: chunks,
+            chunks: studyChunks,
             subjectId: subjectId,
             topicId: updated.topicId,
             sourceId: sourceId,
@@ -937,15 +955,16 @@ class ContentPipeline {
       }
 
       if (runToken.isCancelled) return await _cancelledRunResult(updated);
+      final sourceText = updated.extractedText.isNotEmpty ? updated.extractedText : content;
+      final studyText = _studyText(sourceText, chunks, studyChunks);
       if (generateLessons) {
         if (_lessonAgentService != null && updated.topicId.isNotEmpty) {
           onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingLesson);
-          final textForLesson = updated.extractedText.isNotEmpty ? updated.extractedText : content;
           final lessonResult = await _lessonAgentService.generateLessonFromSource(
             subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
             topicId: updated.topicId,
             topicTitle: title,
-            sourceContent: textForLesson,
+            sourceContent: studyText,
             localeName: _localeName,
           );
           if (lessonResult.isFailure || lessonResult.data == null) {
@@ -1002,12 +1021,11 @@ class ContentPipeline {
       if (generateSlideDecks) {
         if (_slideDeckGenerator != null && updated.topicId.isNotEmpty) {
           onProgress?.call(ProcessingStatus.generatingQuestions, _l10n.pipelineStageGeneratingSlideDeck);
-          final textForSlideDeck = updated.extractedText.isNotEmpty ? updated.extractedText : content;
           final slideDeckResult = await _slideDeckGenerator.generateSlideDeck(
             subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
             topicId: updated.topicId,
             topicTitle: title,
-            sourceContent: textForSlideDeck,
+            sourceContent: studyText,
             localeName: _localeName,
           );
           if (slideDeckResult.isSuccess) {
@@ -1061,9 +1079,8 @@ class ContentPipeline {
         if (_flashcardGenerator != null && updated.topicId.isNotEmpty) {
           onProgress?.call(ProcessingStatus.generatingFlashcards, _l10n.pipelineStageGeneratingFlashcards);
           updated = _updateStatus(updated, ProcessingStatus.generatingFlashcards);
-          final textForFlashcards = updated.extractedText.isNotEmpty ? updated.extractedText : content;
           final flashcardResult = await _flashcardGenerator.generateFlashcards(
-            content: textForFlashcards,
+            content: studyText,
             sourceId: sourceId,
             topicId: updated.topicId,
             subjectId: updated.subjectId.isNotEmpty ? updated.subjectId : subjectId,
@@ -1339,6 +1356,25 @@ class ContentPipeline {
     return source.copyWith(processingStatus: status.name);
   }
 
+  // Some extractors supply only a partial chunk index. Never reconstruct
+  // a whole-document prompt from that index unless all text is accounted for.
+  static String _studyText(
+    String original, List<SourceChunk> chunks, List<SourceChunk> retained,
+  ) {
+    if (retained.length == chunks.length) return original;
+    var offset = 0;
+    for (final chunk in chunks) {
+      final start = original.indexOf(chunk.text, offset);
+      if (start < 0 || original.substring(offset, start).trim().isNotEmpty) {
+        return original;
+      }
+      offset = start + chunk.text.length;
+    }
+    if (original.substring(offset).trim().isNotEmpty) return original;
+    final text = retained.map((c) => c.text).join('\n\n');
+    return text.trim().isEmpty ? original : text;
+  }
+
   /// Serialises the effective chunk list for persistence (#827). Empty lists
   /// persist as `''`, matching the [SourceChunk] storage convention.
   static String _chunksToJson(List<SourceChunk> chunks) {
@@ -1423,44 +1459,10 @@ class ContentPipeline {
     return Result.failure(message);
   }
 
-  /// Picks the topic title an LLM/classification answer refers to (#682).
-  ///
-  /// An exact normalized match always wins, regardless of list order.
-  /// Otherwise containment in either direction is accepted and the
-  /// longest (most specific) candidate wins; ties break on the
-  /// normalized title so the result never depends on insertion order.
-  String? _bestMatchingTitle(String needle, Iterable<String> candidates) {
-    final normalizedNeedle = needle.normalized;
-    if (normalizedNeedle.isEmpty) return null;
-
-    String? bestContainment;
-    var bestContainmentLength = -1;
-    for (final candidate in candidates) {
-      final normalizedCandidate = candidate.normalized;
-      if (normalizedCandidate.isEmpty) continue;
-      if (normalizedCandidate == normalizedNeedle) return candidate;
-      if (normalizedCandidate.contains(normalizedNeedle) ||
-          normalizedNeedle.contains(normalizedCandidate)) {
-        final length = normalizedCandidate.length;
-        if (length > bestContainmentLength ||
-            (length == bestContainmentLength &&
-                bestContainment != null &&
-                normalizedCandidate.compareTo(
-                      bestContainment.normalized,
-                    ) <
-                    0)) {
-          bestContainment = candidate;
-          bestContainmentLength = length;
-        }
-      }
-    }
-    return bestContainment;
-  }
-
-  /// Repository counterpart of [_bestMatchingTitle] (#682): an exact
-  /// normalized title match always wins; otherwise the longest stored
-  /// title containing [topicTitle] wins (ties break on title, then id),
-  /// so the result never depends on Hive insertion order.
+  /// Repository counterpart of [matchesTopicTitle] (#682): an exact
+  /// normalized title match always wins; otherwise the longest stored title
+  /// containing [topicTitle] on token boundaries wins (ties break on title,
+  /// then id), so the result never depends on Hive insertion order.
   Topic? _bestMatchingTopic(
     String topicTitle,
     List<Topic> topics, {
@@ -1484,7 +1486,7 @@ class ContentPipeline {
       final normalizedTitle = topic.title.normalized;
       if (normalizedTitle.isEmpty) continue;
       if (normalizedTitle == normalizedNeedle) return topic;
-      if (normalizedTitle.contains(normalizedNeedle)) {
+      if (matchesTopicTitle(normalizedTitle, normalizedNeedle)) {
         final length = normalizedTitle.length;
         if (length > bestContainmentLength ||
             (length == bestContainmentLength &&
@@ -1558,6 +1560,14 @@ class ContentPipeline {
     return '';
   }
 
+  /// Resolves the classifier's answer to one of [possibleTopics] by exact
+  /// normalized key equality, then to a stored topic id.
+  ///
+  /// The classifier now answers with a candidate key (structured choice), so
+  /// the answer either is a candidate or is not a usable answer: no
+  /// substring/containment guessing is applied to it (#3304). Legacy stored
+  /// titles are still matched on token boundaries inside
+  /// [_findOrCreateTopicId] (#682).
   Future<String> _resolveClassifiedTopic(
     String classifiedTopicName,
     List<String> possibleTopics,
@@ -1565,9 +1575,12 @@ class ContentPipeline {
   ) async {
     if (classifiedTopicName.isEmpty) return '';
 
-    final topicTitle =
-        _bestMatchingTitle(classifiedTopicName, possibleTopics);
-    if (topicTitle == null) return '';
+    final normalizedAnswer = classifiedTopicName.normalized;
+    final topicTitle = possibleTopics.firstWhere(
+      (candidate) => candidate.normalized == normalizedAnswer,
+      orElse: () => '',
+    );
+    if (topicTitle.isEmpty) return '';
 
     return _findOrCreateTopicId(
       topicTitle,
@@ -1683,42 +1696,6 @@ class ContentPipeline {
       );
     }
     return questionIds;
-  }
-
-  Future<String> _classifyTopic(
-    String content,
-    List<String> possibleTopics,
-    String classificationModelId,
-    String subjectId,
-  ) async {
-    if (possibleTopics.isEmpty) return '';
-    try {
-      final l10n = lookupAppLocalizations(Locale(_localeName));
-      final prompt = l10n.classifyUserPrompt(possibleTopics.join(', '), content);
-
-      final result = await _llmService.chat(
-        message: prompt,
-        modelId: classificationModelId,
-        systemPrompt: l10n.classifySystemPrompt,
-        feature: _feature,
-        taskType: _feature,
-      );
-      if (result.isFailure) return '';
-      final response = result.data!;
-
-      final cleaned = response.trim();
-      final topicTitle = _bestMatchingTitle(cleaned, possibleTopics);
-      if (topicTitle == null) return '';
-
-      return await _findOrCreateTopicId(
-        topicTitle,
-        subjectId,
-        'Auto-created from syllabus upload',
-      );
-    } catch (e) {
-      _logger.w('Classification failed', e);
-      return '';
-    }
   }
 
   Future<List<String>> _extractTopicsFromSyllabus(

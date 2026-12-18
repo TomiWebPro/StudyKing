@@ -61,6 +61,7 @@ class _StubLlmService extends LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {}
 }
 

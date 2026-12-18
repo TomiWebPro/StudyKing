@@ -13,6 +13,7 @@ import 'package:studyking/core/providers/prep_budget_providers.dart';
 import 'package:studyking/core/errors/result.dart';
 import 'package:studyking/core/services/llm_agent/llm_agent.dart';
 import 'package:studyking/core/services/llm_agent/agent_tool.dart';
+import 'package:studyking/core/services/llm_agent/confirmation_gate.dart';
 import 'package:studyking/core/services/settings_service.dart';
 import 'package:studyking/core/services/long_term_memory.dart';
 import 'package:studyking/core/services/student_id_service.dart';
@@ -72,6 +73,17 @@ String defaultBaseUrlForProvider(LlmProvider provider) {
   }
 }
 
+/// Shared, long-lived [ConfirmationGate] for all gated agent tools (#1681).
+///
+/// Deliberately watches nothing: the tools registry is rebuilt whenever the
+/// LLM provider/config changes (it watches [llmServiceProvider]), and a
+/// per-tool gate would lose the pending proposal created before the rebuild.
+/// Keeping the gate here lets a proposal made by one registry generation be
+/// confirmed by the next.
+final confirmationGateProvider = Provider<ConfirmationGate>((ref) {
+  return ConfirmationGate();
+});
+
 final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerService = ref.watch(plannerServiceProvider);
   final questionRepo = ref.watch(questionRepositoryProvider);
   final progressTracker = ref.watch(mentorProgressTrackerProvider);
@@ -89,6 +101,9 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
   final subjectRepo = ref.watch(subjectRepositoryProvider);
   final topicRepo = ref.watch(topicRepositoryProvider);
   final sourceRepo = ref.watch(sourceRepositoryProvider);
+  // One shared gate for every gated tool (#1681): a provider/config rebuild
+  // recreates the tools, but a pending confirmation must survive it.
+  final confirmationGate = ref.watch(confirmationGateProvider);
 
   // Vision Next-Term §4.3 LLM prep toolbox dependencies. These are watched so
   // the prep tools can record spend against the correct [PrepCategory.taskTypeKey]
@@ -190,7 +205,11 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
       },
     ),
     ScheduleLessonTool(plannerService: plannerService, localeName: localeName),
-    ScheduleRestDayTool(plannerService: plannerService, localeName: localeName),
+    ScheduleRestDayTool(
+      plannerService: plannerService,
+      localeName: localeName,
+      confirmationGate: confirmationGate,
+    ),
     WellbeingAdjustScheduleTool(
       localeName: localeName,
       onAdjust: ({
@@ -223,7 +242,13 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
       localeName: localeName,
       pendingActionRepo: plannerService.pendingActionRepo,
     ),
-    ModifyPlanTool(plannerService: plannerService, localeName: localeName),
+    // Shared gate (#1681): the pending proposal survives a provider/config
+    // rebuild of the tool registry instead of living in a throwaway instance.
+    ModifyPlanTool(
+      plannerService: plannerService,
+      localeName: localeName,
+      confirmationGate: confirmationGate,
+    ),
     // Vision Next-Term §3.1 (scenario_longterm_user_accelerates Step 2): add a
     // new subject to the student's existing plan. The callback loads the active
     // plan and delegates to PlannerService.addSubjectToPlan, which merges the
@@ -232,6 +257,7 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     // fragments). Failure when no existing plan exists, directing the student to
     // create_plan first.
     AddSubjectToPlanTool(
+      confirmationGate: confirmationGate,
       onAddSubject: ({required SyllabusGoal newGoal}) async {
         final existingResult = await plannerService.loadExistingPlan();
         // A failed load is NOT an empty planner (#2131): surfacing it as
@@ -394,6 +420,7 @@ final llmAgentToolsProvider = Provider<List<AgentTool>>((ref) {  final plannerSe
     // Now the agent can call them and they stamp the correct taskTypeKey that
     // [PrepBudgetService.spendingByCategory] reads live.
     IngestPdfToKbTool(
+      jev: ref.watch(jevDocumentServiceProvider),
       llmService: llmService,
       modelId: modelId,
       taskManager: taskManager,
@@ -464,14 +491,12 @@ final llmAgentProvider = Provider.family<LlmAgent?, String>((ref, studentId) {
   final systemMonitor = ref.watch(systemMonitorServiceProvider);
   final prepBudget = ref.watch(prepBudgetSettingsProvider);
 
-  // Keyless local providers (Ollama) build an agent without an API key so
-  // offline/local-first students still reach CreatePlanTool and the mentor
-  // loop (dry-run scenario_new_user_learn_chemistry step 3). Cloud providers
+  // The one capability decision from the configuration: keyless local
+  // providers (Ollama) build an agent without an API key so offline/
+  // local-first students still reach CreatePlanTool and the mentor loop
+  // (dry-run scenario_new_user_learn_chemistry step 3); cloud providers
   // still require a key.
-  if (llmService.config.apiKey.isEmpty &&
-      llmService.config.provider != LlmProvider.ollama) {
-    return null;
-  }
+  if (!llmService.config.canUseProvider) return null;
 
   final taskManager = ref.watch(llmTaskManagerProvider);
   final usageMeter = ref.watch(llmUsageMeterProvider);

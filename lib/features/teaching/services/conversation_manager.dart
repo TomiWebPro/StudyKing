@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
@@ -675,7 +676,10 @@ class ConversationManager {
 
     final imageData = 'data:image/jpeg;base64,$base64Image';
     final l10n = lookupAppLocalizations(Locale(localeName));
-    final message = l10n.tutorImageAnalysisUserPrompt(imageData);
+    // The image travels as a real multimodal content part (#2427); the text
+    // prompt must not embed the base64 payload. The localized template keeps
+    // its (now empty) placeholder so no l10n regeneration is needed.
+    final message = l10n.tutorImageAnalysisUserPrompt('').trim();
 
     final buffer = StringBuffer();
     // If the student dynamically switched syllabi mid-lesson, make the image
@@ -704,6 +708,7 @@ class ConversationManager {
         userMessage: message,
         systemPrompt: imageSystemPrompt,
         feature: 'teaching_image_analysis',
+        imageDataUrl: imageData,
       ))) {
         buffer.write(chunk);
         if (buffer.length > 0) {
@@ -860,6 +865,7 @@ class ConversationManager {
     required String userMessage,
     required String systemPrompt,
     required String feature,
+    String? imageDataUrl,
   }) {
     // #861: both downstream paths append [userMessage] to the request
     // themselves (AgentLoop.runStream builds `history + userMessage`, and
@@ -869,7 +875,10 @@ class ConversationManager {
     // history snapshot or the LLM receives it twice on every turn.
     final history = _historyWithoutCurrentUserMessage(userMessage);
     final agentLoop = _agentLoop;
-    if (agentLoop != null) {
+    // The agent loop's tool-calling stream cannot carry image content parts,
+    // so an image turn goes straight to the multimodal LLM stream instead of
+    // silently degrading to text-only (#2427).
+    if (agentLoop != null && imageDataUrl == null) {
       return agentLoop.runStream(
         userMessage: userMessage,
         studentId: studentId,
@@ -887,6 +896,7 @@ class ConversationManager {
       systemPrompt: systemPrompt,
       feature: feature,
       sessionId: sessionId,
+      imageDataUrl: imageDataUrl,
     );
   }
 

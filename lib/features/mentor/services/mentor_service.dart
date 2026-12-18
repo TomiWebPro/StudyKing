@@ -158,8 +158,9 @@ class MentorService {
   ScheduleProposal? get pendingScheduleProposal => _pendingSchedule;
   PlanProposal? get pendingPlanProposal => _pendingPlan;
   String? get pendingRescheduleSessionId => _pendingRescheduleSessionId;
-  bool get hasApiKey => _llmService.config.provider == LlmProvider.ollama ||
-      _llmService.config.apiKey.isNotEmpty;
+  /// Whether the mentor can reach the LLM: the one capability decision
+  /// from [LlmConfiguration] (keyless local providers included).
+  bool get hasApiKey => _llmService.config.canUseProvider;
   bool get wasThrottleActive => _llmService.wasThrottleActive;
 
   void clearPendingSchedule() => _pendingSchedule = null;
@@ -418,7 +419,7 @@ class MentorService {
         _memory.getHistory(),
       );
       if (messages.length < 2) return;
-      await ltm.generateAndStoreSummary(
+      final summaryResult = await ltm.generateAndStoreSummary(
         llmService: _llmService,
         modelId: _modelId,
         studentId: _studentId,
@@ -426,6 +427,12 @@ class MentorService {
         conversationMessages: messages,
         topicTitle: 'Mentor Session',
       );
+      if (summaryResult.isFailure) {
+        _logger.w(
+          'Failed to store mentor session summary',
+          summaryResult.error,
+        );
+      }
     } catch (e) {
       _logger.w('Failed to store mentor session summary', e);
     }

@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:studyking/core/constants/app_config.dart';
 import 'package:studyking/core/data/extraction/asr_engine.dart';
@@ -7,7 +8,7 @@ import 'package:studyking/core/providers/app_providers.dart' show localeProvider
 import 'package:studyking/core/providers/idle_executor_providers.dart'
     show idleExecutorProvider;
 import 'package:studyking/core/providers/llm_providers.dart'
-    show llmServiceProvider, modelRouterProvider;
+    show jevDocumentServiceProvider, llmServiceProvider, modelRouterProvider;
 import 'package:studyking/core/services/llm/model_router.dart' show LlmTaskType;
 import 'package:studyking/core/utils/logger.dart';
 import 'package:studyking/core/providers/ocr_provider.dart';
@@ -153,6 +154,7 @@ final contentPipelineProvider = Provider<ContentPipeline>((ref) {
   final transcriptionModelId =
       ref.watch(modelRouterProvider).resolve(LlmTaskType.transcription);
   return ContentPipeline(
+    jev: ref.watch(jevDocumentServiceProvider),
     llmService: llmService,
     sourceRepository: sourceRepository,
     topicRepository: topicRepository,

@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -1318,7 +1319,7 @@ class TutorService {
         manager.messages,
       );
       if (messages.length < 2) return;
-      await ltm.generateAndStoreSummary(
+      final summaryResult = await ltm.generateAndStoreSummary(
         llmService: _llmService,
         modelId: _modelId,
         studentId: session.studentId,
@@ -1329,6 +1330,9 @@ class TutorService {
         correctCount: session.questionsCorrect,
         confidenceRating: session.confidenceRating / 5.0,
       );
+      if (summaryResult.isFailure) {
+        _logger.w('Failed to generate session summary', summaryResult.error);
+      }
     } catch (e) {
       _logger.w('Failed to generate session summary', e);
     }

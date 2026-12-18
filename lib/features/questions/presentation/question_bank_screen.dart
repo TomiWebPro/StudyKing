@@ -1,3 +1,4 @@
+// ignore_for_file: discarded_futures, unawaited_futures
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -29,6 +30,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:studyking/core/widgets/dialog_utils.dart';
 import 'package:studyking/core/utils/question_export_utils.dart';
 import 'package:studyking/core/utils/question_import_utils.dart';
+import 'package:studyking/core/utils/share_helper.dart';
 
 class QuestionBankScreen extends ConsumerStatefulWidget {
   final String? initialQuestionId;
@@ -474,9 +476,17 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
       result.data!,
       sharePositionOrigin: _sharePositionOrigin(),
     );
-    if (shareResult.isFailure && mounted) {
+    if (!mounted) return;
+    if (shareResult.isFailure) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.exportFailed(l10n.somethingWentWrong))),
+      );
+      return;
+    }
+    final message = ShareHelper.outcomeMessage(l10n, shareResult.data!);
+    if (message != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
       );
     }
   }
@@ -1944,7 +1954,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
                 ),
                 const SizedBox(width: 8),
                 _filterChip(
-                  label: _modelFilter == null ? l10n.allTypes : (_modelFilter! ? l10n.manual : l10n.aiGenerated),
+                  label: _modelFilter == null ? l10n.allModels : (_modelFilter! ? l10n.manual : l10n.aiGenerated),
                   selected: _modelFilter != null,
                   onTap: () => _showModelFilter(l10n),
                   onClear: _modelFilter != null ? () => setState(() => _modelFilter = null) : null,
@@ -2038,7 +2048,7 @@ class _QuestionBankScreenState extends ConsumerState<QuestionBankScreen> {
         mainAxisSize: MainAxisSize.min,
         children: [
           ListTile(
-            title: Text(l10n.allTypes),
+            title: Text(l10n.allModels),
             trailing: _modelFilter == null ? const Icon(Icons.check) : null,
             onTap: () {
               Navigator.pop(ctx);

@@ -344,7 +344,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Draw a circle'), findsWidgets);
-        expect(find.text('Diagram'), findsOneWidget);
+        expect(find.text('Canvas'), findsOneWidget);
       });
 
       testWidgets('renders typedAnswer question type', (tester) async {
@@ -399,7 +399,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Draw a graph'), findsWidgets);
-        expect(find.text('Graph'), findsOneWidget);
+        expect(find.text('Graph Drawing'), findsOneWidget);
       });
 
       testWidgets('renders file upload button for fileUpload question type', (tester) async {

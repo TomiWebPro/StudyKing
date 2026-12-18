@@ -29,6 +29,7 @@ void main() {
         'https://custom.example/v1';
     container.read(llmProviderProvider.notifier).state = LlmProvider.openAI;
     container.read(selectedModelProvider.notifier).state = 'custom-model';
+    container.read(jevApiKeyProvider.notifier).state = const ApiCredential('jev');
     container.read(backupApiKeyProvider.notifier).state =
         const ApiCredential('sk-backup');
     container.read(backupBaseUrlProvider.notifier).state =
@@ -43,6 +44,7 @@ void main() {
     resetLlmConfig(capturedRef);
 
     expect(container.read(apiKeyProvider).isEmpty, isTrue);
+    expect(container.read(jevApiKeyProvider).isEmpty, isTrue);
     expect(container.read(backupApiKeyProvider).isEmpty, isTrue);
     expect(container.read(apiBaseUrlProvider),
         ApiConfig.openRouterBaseUrlString);

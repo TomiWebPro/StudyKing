@@ -1,10 +1,12 @@
 import 'package:studyking/core/services/secure_api_key_service.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:studyking/core/utils/logger.dart';
+import 'package:studyking/core/utils/ssrf_guard.dart';
 import 'package:studyking/l10n/generated/app_localizations.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../errors/result.dart';
@@ -17,6 +19,41 @@ import 'llm_response_cache.dart' show LlmResponseCache;
 import 'model_router.dart' show LlmTaskType;
 
 enum LlmProvider { openRouter, ollama, openAI, custom }
+
+/// Why a [LlmConfiguration] cannot be used for an LLM call.
+///
+/// Produced by [LlmConfiguration.providerSetupIssue] so every consumer
+/// (services, providers, screens) reports the same reason for the same
+/// configuration instead of re-deriving "is this provider usable".
+enum LlmProviderSetupIssue {
+  /// The provider needs an API key and none is configured.
+  missingApiKey('API key is empty'),
+
+  /// A custom provider has no base URL of its own, so there is nowhere
+  /// safe to send its key (#1923).
+  missingCustomBaseUrl('Base URL required for custom provider');
+
+  const LlmProviderSetupIssue(this.message);
+
+  /// Canonical short English message for logs and `Result.failure` values.
+  ///
+  /// Never render this to the user: [localizedMessage] maps the issue to
+  /// the ARB-backed UI text (#1904).
+  final String message;
+}
+
+extension LlmProviderSetupIssueL10n on LlmProviderSetupIssue {
+  /// Localized user-facing explanation of this setup reason.
+  ///
+  /// UI surfaces, and the plain-text [LlmService.chatStream] view that has
+  /// no typed channel, must use this instead of [LlmProviderSetupIssue.message]
+  /// so no English service text is shown or persisted (#1904).
+  String localizedMessage(AppLocalizations l10n) => switch (this) {
+        LlmProviderSetupIssue.missingApiKey => l10n.llmSetupMissingApiKey,
+        LlmProviderSetupIssue.missingCustomBaseUrl =>
+          l10n.llmSetupMissingCustomBaseUrl,
+      };
+}
 
 class LlmConfiguration {
   final LlmProvider provider;
@@ -65,9 +102,43 @@ class LlmConfiguration {
     this.onTokenUsage,
   }):_inlineKey=apiKey,_inlineBackup=backupApiKey;
 
+  /// Providers that run without an API key (keyless local servers such
+  /// as Ollama).
+  static bool isKeylessProvider(LlmProvider provider) =>
+      provider == LlmProvider.ollama;
+
+  /// Whether [provider] needs an API key before it can be used.
+  static bool requiresApiKeyFor(LlmProvider provider) =>
+      !isKeylessProvider(provider);
+
+  /// Whether the active provider needs an API key (false for keyless
+  /// local providers such as Ollama).
+  bool get requiresApiKey => requiresApiKeyFor(provider);
+
+  /// Why this configuration cannot be used for a call, or null when it
+  /// can.
+  ///
+  /// This is the single capability decision for the whole app: keyless
+  /// local providers need no key, every other provider needs one, and a
+  /// custom provider additionally needs its own base URL so the request
+  /// never falls back to another provider's host with the custom key
+  /// (#1923).
+  LlmProviderSetupIssue? get providerSetupIssue {
+    if (requiresApiKey && apiKey.isEmpty) {
+      return LlmProviderSetupIssue.missingApiKey;
+    }
+    if (provider == LlmProvider.custom && baseUrl.trim().isEmpty) {
+      return LlmProviderSetupIssue.missingCustomBaseUrl;
+    }
+    return null;
+  }
+
+  /// Whether this configuration can perform an LLM call.
+  bool get canUseProvider => providerSetupIssue == null;
+
   bool get hasBackup =>
       backupProvider != null &&
-      (backupProvider == LlmProvider.ollama ||
+      (!requiresApiKeyFor(backupProvider!) ||
           backupApiKey?.isNotEmpty == true);
 
   LlmConfiguration copyWithBackup({
@@ -241,8 +312,9 @@ class _LlmTaskCancelled implements Exception {
 /// One event from [LlmService.chatStreamEvents].
 ///
 /// A stream is a sequence of [LlmStreamContent] events followed, on success,
-/// by exactly one [LlmStreamDone]. A failed stream ends with an error and no
-/// done event.
+/// by exactly one [LlmStreamDone]. A stream that cannot start because the
+/// provider is not configured ends with one [LlmStreamSetupError]. A failed
+/// stream ends with an error and no done event.
 sealed class LlmStreamEvent {
   const LlmStreamEvent();
 }
@@ -252,6 +324,18 @@ final class LlmStreamContent extends LlmStreamEvent {
   const LlmStreamContent(this.text);
 
   final String text;
+}
+
+/// The stream could not start because the active provider is not
+/// configured (#1904).
+///
+/// Carries the typed [LlmProviderSetupIssue] instead of English text: the
+/// UI maps it to an ARB key at its own boundary, so no service-authored
+/// English can be persisted into conversation history.
+final class LlmStreamSetupError extends LlmStreamEvent {
+  const LlmStreamSetupError(this.issue);
+
+  final LlmProviderSetupIssue issue;
 }
 
 /// Terminal event of a successful stream.
@@ -284,6 +368,10 @@ class LlmService {
   final LlmUsageMeter? _usageMeter;
   final LlmResponseCache? _cache;
   final LlmRetryConfig _retryConfig;
+
+  /// DNS resolver used by [SsrfGuard] before fetching a remote image
+  /// (injectable so tests never touch real DNS, like `OcrExtractor`).
+  final PublicHostResolver? _hostResolver;
 
   /// Mutable, post-construction hook for consumers (e.g. ConversationManager)
   /// to receive actual API-returned input + output token counts on every LLM
@@ -373,6 +461,7 @@ class LlmService {
     LlmUsageMeter? usageMeter,
     LlmResponseCache? cache,
     LlmRetryConfig? retryConfig,
+    PublicHostResolver? hostResolver,
     int rateLimitCapacity = _defaultBucketCapacity,
     Duration rateLimitRefill = _defaultBucketRefill,
   }) : _httpClient = httpClient ?? http.Client(),
@@ -380,6 +469,7 @@ class LlmService {
        _usageMeter = usageMeter,
        _cache = cache,
        _retryConfig = retryConfig ?? const LlmRetryConfig(),
+       _hostResolver = hostResolver,
        // Validate eagerly (#1950): impossible bucket sizing must fail at
        // construction, not on the first throttled call.
        _bucketCapacity = TokenBucket._validateCapacity(rateLimitCapacity),
@@ -440,6 +530,101 @@ class LlmService {
         ? (streamError['message']?.toString() ?? streamError.toString())
         : streamError.toString();
     throw _ProviderHttpError(0, '$providerName stream error: $detail');
+  }
+
+  /// Parses one OpenAI-compatible SSE `data:` chunk (#1679).
+  ///
+  /// Returns the text delta carried by the chunk (empty for a known-benign
+  /// non-content shape), any usage payload, and the provider's finish reason
+  /// when one is present. Only these benign shapes are tolerated: usage-only
+  /// chunks (missing or empty `choices`), finish-reason events (no `delta`)
+  /// and role/tool-call deltas (no `content`).
+  ///
+  /// Anything else that should have carried content but could not be parsed
+  /// throws [_ProviderHttpError], so the stream fails instead of silently
+  /// dropping the chunk and caching a truncated answer as success.
+  static ({
+    String content,
+    Map<String, dynamic>? usage,
+    String? finishReason,
+  }) _parseSseChunk(String dataStr, String providerName) {
+    Object? decoded;
+    try {
+      decoded = jsonDecode(dataStr);
+    } catch (e) {
+      _malformedChunk(providerName, 'sent a malformed stream chunk: $e');
+    }
+    if (decoded is! Map<String, dynamic>) {
+      _malformedChunk(providerName, 'sent a non-object stream chunk');
+    }
+    final data = decoded;
+
+    _throwIfStreamError(data, providerName);
+
+    final usage = data['usage'];
+    if (usage != null && usage is! Map<String, dynamic>) {
+      _malformedChunk(providerName, 'sent a malformed usage payload');
+    }
+    final usageMap = usage as Map<String, dynamic>?;
+
+    final choices = data['choices'];
+    if (choices == null) {
+      // Usage-only event (stream_options.include_usage) - benign.
+      if (usageMap == null) {
+        _malformedChunk(
+          providerName,
+          'sent a chunk with neither choices nor usage',
+        );
+      }
+      return (content: '', usage: usageMap, finishReason: null);
+    }
+    if (choices is! List) {
+      _malformedChunk(providerName, 'sent a malformed choices list');
+    }
+    if (choices.isEmpty) {
+      // Documented usage-only shape: empty choices + usage - benign.
+      return (content: '', usage: usageMap, finishReason: null);
+    }
+    final choice = choices.first;
+    if (choice is! Map<String, dynamic>) {
+      _malformedChunk(providerName, 'sent a malformed choice');
+    }
+    final finishReason = choice['finish_reason'] as String?;
+    final delta = choice['delta'];
+    if (delta == null) {
+      // finish_reason-only event: no content expected - benign.
+      return (content: '', usage: usageMap, finishReason: finishReason);
+    }
+    if (delta is! Map<String, dynamic>) {
+      _malformedChunk(providerName, 'sent a malformed delta');
+    }
+    final content = delta['content'];
+    if (content == null) {
+      // Role-only or tool-call delta: no text content expected - benign.
+      return (content: '', usage: usageMap, finishReason: finishReason);
+    }
+    if (content is! String) {
+      _malformedChunk(providerName, 'sent non-text content in a stream chunk');
+    }
+    return (content: content, usage: usageMap, finishReason: finishReason);
+  }
+
+  /// Single failure constructor for malformed provider chunks: the 502
+  /// semantics live in one place instead of a throw at every validation step.
+  static Never _malformedChunk(String providerName, String detail) {
+    throw _ProviderHttpError(502, '$providerName $detail');
+  }
+
+  /// Truncated stream (#1136): fail retryably instead of recording success,
+  /// so the partial text is never cached as the answer.
+  static Never _throwTruncatedStream() {
+    throw const _ProviderHttpError(502, 'Stream ended before completion');
+  }
+
+  /// Image attachment failures fail the stream with the resolver's named
+  /// reason instead of sending a prompt that claims an unattached image.
+  static Never _throwImageFailure(String message) {
+    throw _ProviderHttpError(400, message);
   }
 
   /// Handles a provider-reported stream termination reason (#1410).
@@ -572,6 +757,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
     required Stream<LlmStreamEvent> Function({
       required String message,
       required String modelId,
@@ -581,6 +767,7 @@ class LlmService {
       String feature,
       String? taskType,
       String? sessionId,
+      String? imageDataUrl,
     })
     primaryStream,
     void Function()? onFallback,
@@ -603,6 +790,7 @@ class LlmService {
           feature: feature,
           taskType: taskType,
           sessionId: sessionId,
+          imageDataUrl: imageDataUrl,
         )) {
           yield event;
           hasEmitted = true;
@@ -655,6 +843,7 @@ class LlmService {
               feature: feature,
               taskType: taskType,
               sessionId: sessionId,
+              imageDataUrl: imageDataUrl,
             );
             return;
           }
@@ -686,6 +875,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     final resolvedModelId = _resolvedBackupModelId(modelId);
     if (resolvedModelId.isEmpty) {
@@ -729,6 +919,7 @@ class LlmService {
       feature: feature,
       taskType: taskType,
       sessionId: sessionId,
+      imageDataUrl: imageDataUrl,
     );
   }
 
@@ -971,12 +1162,13 @@ class LlmService {
     String? sessionId,
     String? imageDataUrl,
   }) async {
-    // Keyless local providers (Ollama) need no API key: _callOllama sends
-    // no Authorization header, so the fail-fast below applies only to cloud
-    // providers (agent_must_read.md local-first + offline support;
-    // dry-run scenario_new_user_learn_chemistry step 3).
-    if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
-      return Result.failure('API key is empty');
+    // One capability decision on the configuration: keyless local
+    // providers (Ollama) need no API key, cloud providers do, and a custom
+    // provider needs its own base URL (agent_must_read.md local-first +
+    // offline support; dry-run scenario_new_user_learn_chemistry step 3).
+    final setupIssue = config.providerSetupIssue;
+    if (setupIssue != null) {
+      return Result.failure(setupIssue.message);
     }
     if (modelId.isEmpty) {
       return Result.failure(
@@ -1095,6 +1287,10 @@ class LlmService {
   /// on success by exactly one [LlmStreamDone] carrying the provider's
   /// finish reason.
   ///
+  /// When the provider is not configured the stream ends with one
+  /// [LlmStreamSetupError]; the reason is never streamed as English text
+  /// (#1904).
+  ///
   /// The truncation outcome lives in that terminal event, never in a field
   /// on this shared service: concurrent streams each keep their own outcome,
   /// so one stream can never clear or read another's (#1410).
@@ -1108,13 +1304,14 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
-    // Mirrors chat(): keyless local providers (Ollama) stay usable without
-    // a key; cloud providers still surface the setup prompt.
-    if (config.apiKey.isEmpty && config.provider != LlmProvider.ollama) {
-      yield const LlmStreamContent(
-        'API key not configured. Please set up an API key in Settings to use AI features.',
-      );
+    // Mirrors chat(): the same capability decision from the configuration.
+    // The reason travels as a typed event; localizing it is the UI's job
+    // (see LlmStreamSetupError), so nothing English enters the stream.
+    final setupIssue = config.providerSetupIssue;
+    if (setupIssue != null) {
+      yield LlmStreamSetupError(setupIssue);
       return;
     }
     if (modelId.isEmpty) {
@@ -1127,7 +1324,7 @@ class LlmService {
     final effectiveSystemPrompt =
         systemPrompt ?? defaultSystemPromptForLocale(localeName);
 
-    final cacheMessage = _cacheInput(message, memory, history, null);
+    final cacheMessage = _cacheInput(message, memory, history, imageDataUrl);
     final cached = _cache?.get(modelId, effectiveSystemPrompt, cacheMessage);
     if (cached != null && cached.isNotEmpty) {
       _logger.w('Cache hit (stream) for feature=$feature, model=$modelId');
@@ -1148,6 +1345,7 @@ class LlmService {
       feature: feature,
       taskType: taskType,
       sessionId: sessionId,
+      imageDataUrl: imageDataUrl,
       onFallback: () => usedBackup = true,
       primaryStream:
           ({
@@ -1159,6 +1357,7 @@ class LlmService {
             String feature = 'general',
             String? taskType,
             String? sessionId,
+            String? imageDataUrl,
           }) {
             switch (config.provider) {
               case LlmProvider.openRouter:
@@ -1171,6 +1370,7 @@ class LlmService {
                   feature: feature,
                   taskType: taskType,
                   sessionId: sessionId,
+                  imageDataUrl: imageDataUrl,
                 );
               case LlmProvider.ollama:
                 return _streamOllama(
@@ -1182,6 +1382,7 @@ class LlmService {
                   feature: feature,
                   taskType: taskType,
                   sessionId: sessionId,
+                  imageDataUrl: imageDataUrl,
                 );
               case LlmProvider.openAI:
                 return _streamOpenAI(
@@ -1193,6 +1394,7 @@ class LlmService {
                   feature: feature,
                   taskType: taskType,
                   sessionId: sessionId,
+                  imageDataUrl: imageDataUrl,
                 );
               case LlmProvider.custom:
                 return _streamOpenAI(
@@ -1204,6 +1406,7 @@ class LlmService {
                   feature: feature,
                   taskType: taskType,
                   sessionId: sessionId,
+                  imageDataUrl: imageDataUrl,
                 );
             }
           },
@@ -1211,6 +1414,10 @@ class LlmService {
       switch (event) {
         case LlmStreamContent(:final text):
           fullContent.write(text);
+          yield event;
+        case LlmStreamSetupError():
+          // Only produced before the provider call starts, but forward it
+          // rather than silently dropping a typed failure.
           yield event;
         case LlmStreamDone(finishReason: final reason):
           finishReason = reason;
@@ -1246,6 +1453,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) {
     return chatStreamEvents(
       message: message,
@@ -1257,9 +1465,16 @@ class LlmService {
       feature: feature,
       taskType: taskType,
       sessionId: sessionId,
-    ).where((event) => event is LlmStreamContent).map(
-          (event) => (event as LlmStreamContent).text,
-        );
+      imageDataUrl: imageDataUrl,
+    ).map((event) => switch (event) {
+          LlmStreamContent(:final text) => text,
+          // This view has no typed channel, so it localizes the setup
+          // reason through the ARB at the locale it already carries.
+          // Typed consumers handle LlmStreamSetupError themselves.
+          LlmStreamSetupError(:final issue) =>
+            issue.localizedMessage(lookupAppLocalizations(Locale(localeName))),
+          LlmStreamDone() => null,
+        }).where((text) => text != null).cast<String>();
   }
 
   String _cacheInput(
@@ -1288,7 +1503,7 @@ class LlmService {
     required String systemPrompt,
     ConversationMemory? memory,
     List<Map<String, String>>? history,
-    String? imageDataUrl,
+    _ResolvedImagePayload? image,
   }) {
     final messages = <Map<String, dynamic>>[];
     messages.add({'role': 'system', 'content': systemPrompt});
@@ -1301,18 +1516,20 @@ class LlmService {
       messages.addAll(history);
     }
 
-    if (imageDataUrl == null || imageDataUrl.isEmpty) {
+    if (image == null) {
       messages.add({'role': 'user', 'content': message});
     } else {
       // OpenAI-compatible multimodal content: the model receives the actual
-      // pixels, not a base64 blob embedded in the text prompt.
+      // pixels, not a base64 blob embedded in the text prompt. The resolver
+      // already fetched a remote URL once, so both provider families get the
+      // same normalized data URL instead of disagreeing about the input.
       messages.add({
         'role': 'user',
         'content': [
           {'type': 'text', 'text': message},
           {
             'type': 'image_url',
-            'image_url': {'url': imageDataUrl},
+            'image_url': {'url': image.dataUrl},
           },
         ],
       });
@@ -1320,17 +1537,278 @@ class LlmService {
     return messages;
   }
 
-  /// Extracts the base64 payload from a `data:<mime>;base64,…` URL.
+  /// Hard ceiling on image payloads, matching `OcrExtractor.maxImageBytes`:
+  /// the same 10MB one OCR image may occupy, enforced before a byte past it
+  /// is materialized (and before base64 inflates it ~33% further).
+  static const int _maxImageBytes = 10 * 1024 * 1024;
+
+  /// Image types the multimodal providers accept. Anything else is rejected
+  /// here with a named reason instead of failing opaquely at the provider.
+  static const Set<String> _allowedImageMimeTypes = {
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+    'image/gif',
+  };
+
+  /// Redirect hops allowed while resolving one remote image; every hop is
+  /// re-validated by [SsrfGuard] before a request is sent to it.
+  static const int _maxImageRedirects = 5;
+
+  /// Resolves the optional image for one provider call, once.
   ///
-  /// Returns `null` for remote URLs and malformed data URLs, so Ollama only
-  /// receives inline images it can actually decode.
-  static String? _inlineBase64FromDataUrl(String? dataUrl) {
-    if (dataUrl == null || !dataUrl.startsWith('data:')) return null;
+  /// Success carries `null` when no image was requested; otherwise the image
+  /// is resolved by [_resolveImagePayload] and any rejection becomes a failure
+  /// with the named reason in the message and a structured kind. Every
+  /// provider path (OpenAI-style and Ollama, chat and stream) funnels through
+  /// this, so they all agree on what `imageDataUrl` means and can never send a
+  /// prompt that claims an image is attached when it is not.
+  Future<Result<_ResolvedImagePayload?>> _resolveOptionalImage(
+    String? imageDataUrl, {
+    required Completer<void>? cancelCompleter,
+    required String taskId,
+  }) async {
+    if (imageDataUrl == null || imageDataUrl.isEmpty) {
+      return Result.success(null);
+    }
+    final resolution = await _resolveImagePayload(
+      imageDataUrl,
+      cancelCompleter: cancelCompleter,
+      taskId: taskId,
+    );
+    switch (resolution) {
+      case _ImageResolved(:final payload):
+        return Result.success(payload);
+      case _ImageRejected(:final reason, :final detail):
+        return Result.failure(
+          'Image could not be attached (${reason.name}): $detail',
+          errorKind: reason.errorKind,
+        );
+    }
+  }
+
+  /// Resolves [imageDataUrl] exactly once into the payload every provider
+  /// path shares (#2426, #2427).
+  ///
+  /// Inline `data:<mime>;base64,…` URLs are decoded locally. Remote images
+  /// must be `https` and are fetched with manual redirects so every hop
+  /// re-passes [SsrfGuard] - the same guard the OCR and web-scrape download
+  /// paths use - bounded by [_maxImageBytes] and restricted to
+  /// [_allowedImageMimeTypes]. The outcome is typed ([_ImageResolved] /
+  /// [_ImageRejected] with a named [_ImagePayloadError]), never a bare null.
+  Future<_ImageResolution> _resolveImagePayload(
+    String imageDataUrl, {
+    required Completer<void>? cancelCompleter,
+    required String taskId,
+  }) async {
+    final uri = Uri.tryParse(imageDataUrl);
+    // Inline images are checked before URI parsing: some data URLs are not
+    // valid URIs but are still perfectly decodable base64 payloads.
+    if (imageDataUrl.startsWith('data:')) {
+      return _decodeInlineImage(imageDataUrl);
+    }
+    if (uri == null) {
+      return const _ImageRejected(
+        _ImagePayloadError.invalidUrl,
+        'not a parseable URL',
+      );
+    }
+    if (uri.scheme != 'https') {
+      return _ImageRejected(
+        _ImagePayloadError.invalidUrl,
+        'only https image URLs are fetched (got "${uri.scheme}")',
+      );
+    }
+    var current = uri;
+    for (var hop = 0; hop <= _maxImageRedirects; hop++) {
+      final allowed = await SsrfGuard.isAllowedPublicUrl(
+        current,
+        allowedSchemes: const {'https'},
+        hostResolver: _hostResolver,
+      );
+      if (!allowed) {
+        return _ImageRejected(
+          _ImagePayloadError.blockedHost,
+          'private or internal address: ${current.host}',
+        );
+      }
+      try {
+        final request = http.Request('GET', current);
+        // Manual redirects: the client must not follow a hop whose host has
+        // not been through the guard yet.
+        request.followRedirects = false;
+        final response = await _withCancellation(
+          _httpClient.send(request).timeout(_requestTimeout),
+          cancelCompleter,
+          taskId,
+        );
+        final isRedirectStatus = response.statusCode == 301 ||
+            response.statusCode == 302 ||
+            response.statusCode == 303 ||
+            response.statusCode == 307 ||
+            response.statusCode == 308;
+        if (isRedirectStatus) {
+          final location = _headerValue(response.headers, 'location');
+          await response.stream.listen(null).cancel();
+          if (location == null || location.isEmpty) {
+            return const _ImageRejected(
+              _ImagePayloadError.fetchFailed,
+              'redirect without a location',
+            );
+          }
+          current = current.resolve(location);
+          if (current.scheme != 'https') {
+            return const _ImageRejected(
+              _ImagePayloadError.invalidUrl,
+              'redirect left https',
+            );
+          }
+          continue;
+        }
+        if (response.statusCode != 200) {
+          await response.stream.listen(null).cancel();
+          return _ImageRejected(
+            _ImagePayloadError.fetchFailed,
+            'HTTP ${response.statusCode}',
+          );
+        }
+        if ((response.contentLength ?? 0) > _maxImageBytes) {
+          await response.stream.listen(null).cancel();
+          return const _ImageRejected(
+            _ImagePayloadError.tooLarge,
+            'content-length exceeds the 10MB ceiling',
+          );
+        }
+        final bytes = BytesBuilder(copy: false);
+        await for (final chunk in response.stream) {
+          if (bytes.length + chunk.length > _maxImageBytes) {
+            return const _ImageRejected(
+              _ImagePayloadError.tooLarge,
+              'download exceeds the 10MB ceiling',
+            );
+          }
+          bytes.add(chunk);
+        }
+        final payload = bytes.takeBytes();
+        if (payload.isEmpty) {
+          return const _ImageRejected(
+            _ImagePayloadError.fetchFailed,
+            'empty response body',
+          );
+        }
+        final headerMime =
+            (_headerValue(response.headers, 'content-type') ?? '')
+                .split(';')
+                .first
+                .trim()
+                .toLowerCase();
+        // Prefer the bytes themselves: a mislabeled content-type must not let
+        // a non-image through, nor reject a real image.
+        final mimeType = _sniffImageMime(payload) ?? headerMime;
+        if (!_allowedImageMimeTypes.contains(mimeType)) {
+          return _ImageRejected(
+            _ImagePayloadError.unsupportedType,
+            'unsupported image type: '
+            '${mimeType.isEmpty ? 'unknown' : mimeType}',
+          );
+        }
+        return _ImageResolved(
+          _ResolvedImagePayload(
+            base64Data: base64Encode(payload),
+            mimeType: mimeType,
+          ),
+        );
+      } on _LlmTaskCancelled {
+        rethrow;
+      } catch (e) {
+        _logger.w('Failed to fetch remote image: $e');
+        return _ImageRejected(_ImagePayloadError.fetchFailed, e.toString());
+      }
+    }
+    return const _ImageRejected(
+      _ImagePayloadError.fetchFailed,
+      'too many redirects',
+    );
+  }
+
+  /// Case-insensitive header lookup: provider/fake responses do not always
+  /// normalize header names the way dart:io does.
+  static String? _headerValue(Map<String, String> headers, String name) {
+    final direct = headers[name];
+    if (direct != null) return direct;
+    for (final entry in headers.entries) {
+      if (entry.key.toLowerCase() == name) return entry.value;
+    }
+    return null;
+  }
+
+  /// Decodes an inline `data:<mime>;base64,…` image, enforcing the same mime
+  /// allowlist and byte ceiling as the remote path.
+  _ImageResolution _decodeInlineImage(String dataUrl) {
+    const prefix = 'data:';
     const marker = ';base64,';
     final markerIndex = dataUrl.indexOf(marker);
-    if (markerIndex < 0) return null;
+    if (!dataUrl.startsWith(prefix) || markerIndex < 0) {
+      return const _ImageRejected(
+        _ImagePayloadError.invalidUrl,
+        'malformed data URL',
+      );
+    }
+    final declaredMime =
+        dataUrl.substring(prefix.length, markerIndex).trim().toLowerCase();
     final encoded = dataUrl.substring(markerIndex + marker.length);
-    return encoded.isEmpty ? null : encoded;
+    if (encoded.isEmpty) {
+      return const _ImageRejected(
+        _ImagePayloadError.invalidUrl,
+        'empty data URL payload',
+      );
+    }
+    // Reject before decoding: base64 expands 4 chars to at most 3 bytes.
+    final padding =
+        encoded.endsWith('==') ? 2 : (encoded.endsWith('=') ? 1 : 0);
+    final decodedLength = (encoded.length ~/ 4) * 3 - padding;
+    if (decodedLength > _maxImageBytes) {
+      return const _ImageRejected(
+        _ImagePayloadError.tooLarge,
+        'payload exceeds the 10MB ceiling',
+      );
+    }
+    if (!_allowedImageMimeTypes.contains(declaredMime)) {
+      return _ImageRejected(
+        _ImagePayloadError.unsupportedType,
+        'unsupported image type: '
+        '${declaredMime.isEmpty ? 'unknown' : declaredMime}',
+      );
+    }
+    return _ImageResolved(
+      _ResolvedImagePayload(base64Data: encoded, mimeType: declaredMime),
+    );
+  }
+
+  /// Detects the image type from magic bytes, or null when unrecognized.
+  static String? _sniffImageMime(Uint8List bytes) {
+    bool startsWith(List<int> signature) {
+      if (bytes.length < signature.length) return false;
+      for (var i = 0; i < signature.length; i++) {
+        if (bytes[i] != signature[i]) return false;
+      }
+      return true;
+    }
+
+    if (startsWith(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])) {
+      return 'image/png';
+    }
+    if (startsWith(const [0xFF, 0xD8, 0xFF])) return 'image/jpeg';
+    if (startsWith(const [0x47, 0x49, 0x46, 0x38])) return 'image/gif';
+    if (bytes.length >= 12 &&
+        startsWith(const [0x52, 0x49, 0x46, 0x46]) &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return 'image/webp';
+    }
+    return null;
   }
 
   /// Registers the portal-cancel completer for [taskId] and marks it
@@ -1558,12 +2036,24 @@ class LlmService {
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final url = _openRouterUrl;
+      final imageResult = await _resolveOptionalImage(
+        imageDataUrl,
+        cancelCompleter: cancelCompleter,
+        taskId: taskId,
+      );
+      if (imageResult.isFailure) {
+        _failTask(taskId, imageResult.error!);
+        return Result.failure(
+          imageResult.error,
+          errorKind: imageResult.errorKind,
+        );
+      }
       final messages = _buildMessages(
         message: message,
         systemPrompt: systemPrompt,
         memory: memory,
         history: history,
-        imageDataUrl: imageDataUrl,
+        image: imageResult.data,
       );
       final response = await _withCancellation(
         _httpClient
@@ -1644,6 +2134,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     final taskId =
         _taskManager?.createTask(
@@ -1672,11 +2163,20 @@ class LlmService {
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final url = _openRouterUrl;
+      final imageResult = await _resolveOptionalImage(
+        imageDataUrl,
+        cancelCompleter: cancelCompleter,
+        taskId: taskId,
+      );
+      if (imageResult.isFailure) {
+        _throwImageFailure(imageResult.error!);
+      }
       messages = _buildMessages(
         message: message,
         systemPrompt: systemPrompt,
         memory: memory,
         history: history,
+        image: imageResult.data,
       );
 
       final request = http.Request('POST', Uri.parse('$url/chat/completions'));
@@ -1733,29 +2233,16 @@ class LlmService {
               sawTerminator = true;
               break;
             }
-            try {
-              final data = jsonDecode(dataStr) as Map<String, dynamic>;
-              _throwIfStreamError(data, 'OpenRouter');
-              final usage = data['usage'] as Map<String, dynamic>?;
-              if (usage != null) {
-                lastUsage = usage;
-              }
-              final choice = data['choices']?[0];
-              if (choice != null) {
-                final reason = choice['finish_reason'] as String?;
-                if (reason != null) finishReason = reason;
-                final delta = choice['delta'] as Map<String, dynamic>?;
-                final content = delta?['content'] as String?;
-                if (content != null && content.isNotEmpty) {
-                  fullContent += content;
-                  yield LlmStreamContent(content);
-                }
-              }
-            } catch (e) {
-              // Provider mid-stream failures (data: {"error": ...}) must fail
-              // the call, never be logged-and-ignored as parse noise (#387).
-              if (e is _ProviderHttpError) rethrow;
-              _logger.w('Failed to parse SSE response: $e');
+            final chunk = _parseSseChunk(dataStr, 'OpenRouter');
+            if (chunk.usage != null) {
+              lastUsage = chunk.usage;
+            }
+            if (chunk.finishReason != null) {
+              finishReason = chunk.finishReason;
+            }
+            if (chunk.content.isNotEmpty) {
+              fullContent += chunk.content;
+              yield LlmStreamContent(chunk.content);
             }
           }
         }
@@ -1769,7 +2256,7 @@ class LlmService {
       if (!sawTerminator) {
         // Truncated stream (#1136): fail (retryable) instead of recording
         // success, so the partial text is never cached as the answer.
-        throw const _ProviderHttpError(502, 'Stream ended before completion');
+        _throwTruncatedStream();
       }
       // Provider-reported termination (#1410): content_filter fails the call,
       // length marks the answer truncated.
@@ -1871,10 +2358,26 @@ class LlmService {
       }
       final userMessage = <String, dynamic>{'role': 'user', 'content': message};
       // Ollama expects raw base64 in an `images` array on the message rather
-      // than OpenAI-style `image_url` content parts.
-      final inlineImage = _inlineBase64FromDataUrl(imageDataUrl);
-      if (inlineImage != null) {
-        userMessage['images'] = [inlineImage];
+      // than OpenAI-style `image_url` content parts; the shared resolver
+      // validates/fetches the image once for every provider path (#2426).
+      final imageResult = await _resolveOptionalImage(
+        imageDataUrl,
+        cancelCompleter: cancelCompleter,
+        taskId: taskId,
+      );
+      if (imageResult.isFailure) {
+        // #2426: never send a prompt that claims an image is attached when
+        // it could not be. Failing loudly beats returning a fabricated or
+        // empty OCR as Result.success.
+        _failTask(taskId, imageResult.error!);
+        return Result.failure(
+          imageResult.error,
+          errorKind: imageResult.errorKind,
+        );
+      }
+      final resolvedImage = imageResult.data;
+      if (resolvedImage != null) {
+        userMessage['images'] = [resolvedImage.base64Data];
       }
       ollamaMessages.add(userMessage);
 
@@ -1951,6 +2454,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     final taskId =
         _taskManager?.createTask(
@@ -1971,7 +2475,7 @@ class LlmService {
     // Declared before the try (#897) so the catch can estimate with the
     // payload actually sent; assigned inside the try so a build failure is
     // still caught and fails the persisted task (#887).
-    List<Map<String, String>>? ollamaMessages;
+    List<Map<String, dynamic>>? ollamaMessages;
     try {
       // Setup inside the try (#887): a throttle/URL/message failure must
       // fail the persisted task instead of leaving it `running` forever.
@@ -1981,7 +2485,7 @@ class LlmService {
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.ollamaDefaultUrl);
-      ollamaMessages = <Map<String, String>>[
+      ollamaMessages = <Map<String, dynamic>>[
         {'role': 'system', 'content': systemPrompt},
       ];
       if (memory != null) {
@@ -1991,7 +2495,20 @@ class LlmService {
       } else if (history != null) {
         ollamaMessages.addAll(history);
       }
-      ollamaMessages.add({'role': 'user', 'content': message});
+      final userMessage = <String, dynamic>{'role': 'user', 'content': message};
+      final imageResult = await _resolveOptionalImage(
+        imageDataUrl,
+        cancelCompleter: cancelCompleter,
+        taskId: taskId,
+      );
+      if (imageResult.isFailure) {
+        _throwImageFailure(imageResult.error!);
+      }
+      final resolvedImage = imageResult.data;
+      if (resolvedImage != null) {
+        userMessage['images'] = [resolvedImage.base64Data];
+      }
+      ollamaMessages.add(userMessage);
 
       final request = http.Request('POST', Uri.parse('$baseUrl/api/chat'));
       request.headers['Content-Type'] = 'application/json';
@@ -2074,7 +2591,7 @@ class LlmService {
       if (!sawTerminator) {
         // Truncated stream (#1136): fail (retryable) instead of recording
         // success, so the partial text is never cached as the answer.
-        throw const _ProviderHttpError(502, 'Stream ended before completion');
+        _throwTruncatedStream();
       }
       // Provider-reported termination (#1410): content_filter fails the call,
       // length marks the answer truncated.
@@ -2170,12 +2687,24 @@ class LlmService {
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
+      final imageResult = await _resolveOptionalImage(
+        imageDataUrl,
+        cancelCompleter: cancelCompleter,
+        taskId: taskId,
+      );
+      if (imageResult.isFailure) {
+        _failTask(taskId, imageResult.error!);
+        return Result.failure(
+          imageResult.error,
+          errorKind: imageResult.errorKind,
+        );
+      }
       final messages = _buildMessages(
         message: message,
         systemPrompt: systemPrompt,
         memory: memory,
         history: history,
-        imageDataUrl: imageDataUrl,
+        image: imageResult.data,
       );
       final response = await _withCancellation(
         _httpClient
@@ -2252,6 +2781,7 @@ class LlmService {
     String feature = 'general',
     String? taskType,
     String? sessionId,
+    String? imageDataUrl,
   }) async* {
     final taskId =
         _taskManager?.createTask(
@@ -2280,11 +2810,20 @@ class LlmService {
       await _throttle();
       _throwIfCancelled(cancelCompleter, taskId);
       final baseUrl = _baseUrl(ApiConfig.openAIDefaultUrl);
+      final imageResult = await _resolveOptionalImage(
+        imageDataUrl,
+        cancelCompleter: cancelCompleter,
+        taskId: taskId,
+      );
+      if (imageResult.isFailure) {
+        _throwImageFailure(imageResult.error!);
+      }
       messages = _buildMessages(
         message: message,
         systemPrompt: systemPrompt,
         memory: memory,
         history: history,
+        image: imageResult.data,
       );
 
       final request = http.Request(
@@ -2341,29 +2880,16 @@ class LlmService {
               sawTerminator = true;
               break;
             }
-            try {
-              final data = jsonDecode(dataStr) as Map<String, dynamic>;
-              _throwIfStreamError(data, 'OpenAI');
-              final usage = data['usage'] as Map<String, dynamic>?;
-              if (usage != null) {
-                lastUsage = usage;
-              }
-              final choice = data['choices']?[0];
-              if (choice != null) {
-                final reason = choice['finish_reason'] as String?;
-                if (reason != null) finishReason = reason;
-                final delta = choice['delta'] as Map<String, dynamic>?;
-                final content = delta?['content'] as String?;
-                if (content != null && content.isNotEmpty) {
-                  fullContent += content;
-                  yield LlmStreamContent(content);
-                }
-              }
-            } catch (e) {
-              // Provider mid-stream failures (data: {"error": ...}) must fail
-              // the call, never be logged-and-ignored as parse noise (#387).
-              if (e is _ProviderHttpError) rethrow;
-              _logger.w('Failed to parse SSE response: $e');
+            final chunk = _parseSseChunk(dataStr, 'OpenAI');
+            if (chunk.usage != null) {
+              lastUsage = chunk.usage;
+            }
+            if (chunk.finishReason != null) {
+              finishReason = chunk.finishReason;
+            }
+            if (chunk.content.isNotEmpty) {
+              fullContent += chunk.content;
+              yield LlmStreamContent(chunk.content);
             }
           }
         }
@@ -2377,7 +2903,7 @@ class LlmService {
       if (!sawTerminator) {
         // Truncated stream (#1136): fail (retryable) instead of recording
         // success, so the partial text is never cached as the answer.
-        throw const _ProviderHttpError(502, 'Stream ended before completion');
+        _throwTruncatedStream();
       }
       // Provider-reported termination (#1410): content_filter fails the call,
       // length marks the answer truncated.
@@ -2546,4 +3072,60 @@ class LlmService {
       sessionId: sessionId,
     );
   }
+}
+
+/// One validated image payload, resolved once and shared by every provider
+/// path so OpenAI-style and Ollama-style requests agree on what
+/// `imageDataUrl` means (bytes + declared type, not a URL one provider may
+/// fetch later and another may not).
+class _ResolvedImagePayload {
+  const _ResolvedImagePayload({
+    required this.base64Data,
+    required this.mimeType,
+  });
+
+  final String base64Data;
+  final String mimeType;
+
+  String get dataUrl => 'data:$mimeType;base64,$base64Data';
+}
+
+/// Named failure reasons for `_resolveImagePayload` - carried instead of
+/// a bare null so callers (and the PR reply) can say exactly why an image was
+/// not attached.
+enum _ImagePayloadError {
+  invalidUrl,
+  blockedHost,
+  fetchFailed,
+  tooLarge,
+  unsupportedType,
+}
+
+extension on _ImagePayloadError {
+  /// Structured kind for [Result] failures, so retry logic can distinguish a
+  /// transient fetch failure from a URL/type rejection.
+  ResultErrorKind get errorKind => switch (this) {
+        _ImagePayloadError.fetchFailed => ResultErrorKind.network,
+        _ImagePayloadError.invalidUrl ||
+        _ImagePayloadError.unsupportedType =>
+          ResultErrorKind.malformedResponse,
+        _ImagePayloadError.blockedHost || _ImagePayloadError.tooLarge =>
+          ResultErrorKind.unknown,
+      };
+}
+
+/// Outcome of resolving one image URL: a payload or a named rejection.
+sealed class _ImageResolution {
+  const _ImageResolution();
+}
+
+final class _ImageResolved extends _ImageResolution {
+  const _ImageResolved(this.payload);
+  final _ResolvedImagePayload payload;
+}
+
+final class _ImageRejected extends _ImageResolution {
+  const _ImageRejected(this.reason, this.detail);
+  final _ImagePayloadError reason;
+  final String detail;
 }
